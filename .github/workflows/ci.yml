@@ -1,4 +1,4 @@
-# generated-sha: ff9582394b866762
+# generated-sha: a72f5862fa67a982
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -147,6 +147,7 @@ jobs:
           fi
       # ci.persistPaths (#2595): the most recent saved copy, from any run.
       - name: Restore persisted paths (ci.persistPaths)
+        id: persist_restore
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -168,10 +169,12 @@ jobs:
           # name (#2594). Unset is empty, and the reader that needs it says so.
           AILS_API_KEY: ${{ secrets.AILS_API_KEY }}
       - run: bun run typecheck
-      # Keyed on the files' own hash: a shard that changed nothing finds the key
-      # taken and skips, so the shard that wrote new readings saves the newest.
+      # Keyed on the files' own hash, and saved only by a shard whose files differ
+      # from the copy it restored. Caches are scoped per pull request, so on a
+      # pull request's first run an unchanged copy was saved too, and saved last
+      # it was the one the next run restored (#2984).
       - name: Save persisted paths (ci.persistPaths)
-        if: always()
+        if: ${{ always() && format('rungate-persist-{0}', hashFiles('.rungate/reporails-cache.json')) != steps.persist_restore.outputs.cache-matched-key }}
         uses: actions/cache/save@v4
         with:
           path: |

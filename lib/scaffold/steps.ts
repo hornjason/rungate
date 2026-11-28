@@ -3213,15 +3213,18 @@ function persistSteps(ci: unknown): { restore: string; save: string } {
     restore:
       `\n      # ci.persistPaths (#2595): the most recent saved copy, from any run.` +
       `\n      - name: Restore persisted paths (ci.persistPaths)` +
+      `\n        id: persist_restore` +
       `\n        uses: actions/cache/restore@v4` +
       `\n        with:\n          path: |${block}` +
       `\n          key: rungate-persist-\${{ github.run_id }}` +
       `\n          restore-keys: |\n            rungate-persist-`,
     save:
-      `\n      # Keyed on the files' own hash: a shard that changed nothing finds the key` +
-      `\n      # taken and skips, so the shard that wrote new readings saves the newest.` +
+      `\n      # Keyed on the files' own hash, and saved only by a shard whose files differ` +
+      `\n      # from the copy it restored. Caches are scoped per pull request, so on a` +
+      `\n      # pull request's first run an unchanged copy was saved too, and saved last` +
+      `\n      # it was the one the next run restored (#2984).` +
       `\n      - name: Save persisted paths (ci.persistPaths)` +
-      `\n        if: always()` +
+      `\n        if: \${{ always() && format('rungate-persist-{0}', hashFiles(${hash})) != steps.persist_restore.outputs.cache-matched-key }}` +
       `\n        uses: actions/cache/save@v4` +
       `\n        with:\n          path: |${block}` +
       `\n          key: rungate-persist-\${{ hashFiles(${hash}) }}`,
