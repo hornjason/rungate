@@ -27,6 +27,7 @@ import {
   checkShipActive as readShipMarker,
   liveShipSession,
   SHIP_MARKER_TTL_MS,
+  SHIP_CLOCK_SKEW_MS,
 } from '../../lib/agent-brief-validation';
 
 let tempDir: string;
@@ -167,6 +168,25 @@ describe('AgentBriefGuard — ship-active enforcement', () => {
       createShipMarker('.archive/65', 65, hoursAgo(1));
       createWorkflowState('rungate/.archive', 67, 'BUILD');
       expect(liveShipSession(workDir)).toBeNull();
+    });
+
+    // Review of #2977: a time that cannot be right is no evidence, and does not
+    // hide evidence that can.
+    it('a marker dated in the future is no session, and does not hide a fresh one', () => {
+      createShipMarker('70-future', 70, '2099-01-01T00:00:00Z');
+      expect(liveShipSession(workDir)).toBeNull();
+      createShipMarker('65-run', 65, hoursAgo(1));
+      expect(liveShipSession(workDir)?.issue).toBe(65);
+    });
+
+    it('a state file modified in the future is no session', () => {
+      createWorkflowState('66-run', 66, 'BUILD', -24);
+      expect(liveShipSession(workDir)).toBeNull();
+    });
+
+    it('a time just ahead of now, within the clock skew, is still read', () => {
+      createShipMarker('65-run', 65, new Date(Date.now() + SHIP_CLOCK_SKEW_MS / 2).toISOString());
+      expect(liveShipSession(workDir)?.issue).toBe(65);
     });
 
     it('a state file in a phase before BUILD is no session', () => {
@@ -444,6 +464,20 @@ describe('AgentBriefGuard — ship-active enforcement', () => {
       const byMarker = validateAgentBrief(quinn as never, workDir, tempDir);
       expect(byMarker.action).toBe('pass');
       expect(byState.outputs).toEqual(byMarker.outputs);
+    });
+
+    // Review of #2977: so a Quinn spawn with no mode is refused under a state
+    // file exactly as under a marker, which is the path #2918 asks for.
+    it('a Quinn spawn with no mode is refused alike under a live state file and a marker', () => {
+      const noMode = { ...quinn, tool_input: { ...quinn.tool_input, mode: undefined } };
+      createWorkflowState('66-run', 66, 'BUILD', 1);
+      const byState = validateAgentBrief(noMode as never, workDir, tempDir);
+      rmSync(join(workDir, '66-run'), { recursive: true, force: true });
+      createShipMarker('66-run', 66, hoursAgo(1));
+      const byMarker = validateAgentBrief(noMode as never, workDir, tempDir);
+      expect(byState.action).toBe('block');
+      expect(byState.blockReason).toContain('bypassPermissions');
+      expect(byState.blockReason).toBe(byMarker.blockReason);
     });
 
     it('a Quinn spawn with no live session takes the bypass', () => {

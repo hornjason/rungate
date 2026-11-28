@@ -102,6 +102,19 @@ const DEFAULT_MAX_TURNS = 30;
 /** How long a marker or a state file stands for a live ship session (#2918: one window for both). */
 export const SHIP_MARKER_TTL_MS = 4 * 60 * 60 * 1000;
 
+/**
+ * How far past now a marker's time or a state file's modification time may
+ * sit and still be read. A file's time can run a moment ahead of
+ * `Date.now()`; one further ahead (a bad clock, an extracted archive) cannot
+ * be right, and read as live it would stay live forever (review of #2977).
+ */
+export const SHIP_CLOCK_SKEW_MS = 60 * 1000;
+
+/** A time a session's evidence can carry: it parses, and it is not later than now allows. */
+function plausibleTime(ms: number, now: number): boolean {
+  return Number.isFinite(ms) && ms - now <= SHIP_CLOCK_SKEW_MS;
+}
+
 // --- Helper Functions ---
 
 function detectAgentDef(input: BriefValidationInput): AgentDef | null {
@@ -120,9 +133,13 @@ function detectAgentDef(input: BriefValidationInput): AgentDef | null {
   return null;
 }
 
-/** A marker names an issue and a time that parses; one whose time cannot be read is no evidence of a session (#2899 review). */
-function usableMarker(m: ShipMarker): boolean {
-  return Boolean(m.issue && m.ts) && Number.isFinite(new Date(m.ts).getTime());
+/**
+ * A marker names an issue and a time that parses and is not in the future;
+ * one whose time cannot be read, or cannot be right, is no evidence of a
+ * session (#2899 review; review of #2977).
+ */
+function usableMarker(m: ShipMarker, now: number): boolean {
+  return Boolean(m.issue && m.ts) && plausibleTime(new Date(m.ts).getTime(), now);
 }
 
 /**
@@ -152,8 +169,8 @@ function runDirectories(workDir: string): string[] {
   return out;
 }
 
-/** The newest usable `.ship-active` marker in any run directory, whatever its age. */
-export function checkShipActive(workDir: string): ShipMarker | null {
+/** The newest usable `.ship-active` marker in any run directory, however old. */
+export function checkShipActive(workDir: string, now: number = Date.now()): ShipMarker | null {
   let newest: ShipMarker | null = null;
   for (const dir of runDirectories(workDir)) {
     const markerPath = join(dir, '.ship-active');
@@ -162,7 +179,7 @@ export function checkShipActive(workDir: string): ShipMarker | null {
       const raw = readFileSync(markerPath, 'utf-8').trim();
       if (!raw.startsWith('{')) continue;
       const parsed = JSON.parse(raw) as ShipMarker;
-      if (usableMarker(parsed) && (!newest || new Date(parsed.ts).getTime() > new Date(newest.ts).getTime())) newest = parsed;
+      if (usableMarker(parsed, now) && (!newest || new Date(parsed.ts).getTime() > new Date(newest.ts).getTime())) newest = parsed;
     } catch {}
   }
   return newest;
@@ -174,7 +191,7 @@ export function checkShipActive(workDir: string): ShipMarker | null {
  * newest decides: returning the first one readdir lists let a days-old DONE
  * file hide a live BUILD run (#2899 review round 3).
  */
-function checkWorkflowState(workDir: string): ShipMarker | null {
+function checkWorkflowState(workDir: string, now: number = Date.now()): ShipMarker | null {
   const BUILD_PHASES = ['BUILD', 'VERIFY', 'SHIP', 'DONE'];
   let newest: { issue: number; mtimeMs: number } | null = null;
   for (const dir of runDirectories(workDir)) {
@@ -188,7 +205,7 @@ function checkWorkflowState(workDir: string): ShipMarker | null {
         // Its age is the file's, not "now": a run that finished or crashed
         // days ago is no session (#2899 review round 2).
         const mtimeMs = statSync(wfPath).mtimeMs;
-        if (!newest || mtimeMs > newest.mtimeMs) newest = { issue: wf.issue, mtimeMs };
+        if (plausibleTime(mtimeMs, now) && (!newest || mtimeMs > newest.mtimeMs)) newest = { issue: wf.issue, mtimeMs };
       }
     } catch {}
   }
@@ -207,7 +224,7 @@ function checkWorkflowState(workDir: string): ShipMarker | null {
  */
 export function liveShipSession(workDir: string, now: number = Date.now()): ShipMarker | null {
   let newest: ShipMarker | null = null;
-  for (const m of [checkShipActive(workDir), checkWorkflowState(workDir)]) {
+  for (const m of [checkShipActive(workDir, now), checkWorkflowState(workDir, now)]) {
     if (m === null || now - new Date(m.ts).getTime() > SHIP_MARKER_TTL_MS) continue;
     if (!newest || new Date(m.ts).getTime() > new Date(newest.ts).getTime()) newest = m;
   }
@@ -370,7 +387,7 @@ export function validateAgentBrief(
     // The bypass's reading, so the two cannot disagree (#2918).
     if (!shipIsActive) {
       outputs.push(
-        `ADVISORY: no ship session — no fresh .ship-active marker in ~/.rungate/. This Engineer spawn runs without what a ship run's SCOPE adds: the issue's scope, its acceptance criteria, DISCOVERY, and sizing. Put them in the brief yourself, or start a ship run if this work needs its gates.`
+        `ADVISORY: no ship session — no .ship-active marker and no live-phase workflow-state.json from the last four hours in the work directory. This Engineer spawn runs without what a ship run's SCOPE adds: the issue's scope, its acceptance criteria, DISCOVERY, and sizing. Put them in the brief yourself, or start a ship run if this work needs its gates.`
       );
       signalEvents.push({
         ts: new Date().toISOString(), type: 'agent_spawn_advisory',
