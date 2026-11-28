@@ -198,7 +198,7 @@ describe("Instruction Compliance — Layer 1 (Template Quality)", () => {
 // 33 files: @reporails/cli 0.6.9 runs `prompts/*.md` offline with no quality.
 describe("#2983: the summary names the files RepoRails did not read", () => {
   /** `read` gets a reading, with one finding unless it is in `clean`; the rest get none. */
-  const project = (read: string[], clean: string[] = []) => {
+  const project = (read: string[], clean: string[] = [], opts: { reporails?: "absent"; surface?: string[] } = {}) => {
     const root = mkdtempSync(join(tmpdir(), "compliance-unread-"));
     mkdirSync(join(root, "prompts"), { recursive: true });
     writeFileSync(join(root, "AGENTS.md"), "# Agents\n\nDo the thing.\n");
@@ -214,14 +214,17 @@ describe("#2983: the summary names the files RepoRails did not read", () => {
           } as unknown as RepoRailsOutput)
         : null;
     return runTemplateCompliance(root, {
-      surface: ["AGENTS.md", "CLAUDE.md", "prompts/marcus.md"],
+      surface: opts.surface ?? ["AGENTS.md", "CLAUDE.md", "prompts/marcus.md"],
       writeReport: false,
       reporailsCachePath: null,
       reporailsRunner: runner,
       reporailsVersion: "9.9.1",
       probes: {
         agnix: toolProbe({ outcome: "absent", tool: "agnix", exitCode: null, reason: "PLANTED-agnix-absent" }),
-        reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED-reporails-present" }),
+        reporails:
+          opts.reporails === "absent"
+            ? toolProbe({ outcome: "absent", tool: "reporails", exitCode: null, reason: "PLANTED-reporails-absent" })
+            : toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED-reporails-present" }),
       },
     });
   };
@@ -252,6 +255,18 @@ describe("#2983: the summary names the files RepoRails did not read", () => {
     const lines = complianceSummaryLines(await project([]));
     expect(lines.length, "the old summary returned early here and printed nothing").toBeGreaterThan(0);
     expect(lines.find(l => l.includes("RepoRails read"))).toContain("RepoRails read 0 of 3 files");
+  });
+
+  // Review of #2986: the two remaining ways the summary could say nothing.
+  test("with RepoRails not available, the summary says no file has a RepoRails score", async () => {
+    const lines = complianceSummaryLines(await project([], [], { reporails: "absent" }));
+    expect(lines).toContain("   RepoRails is not available, so none of the 3 files has a RepoRails score");
+    expect(lines.some(l => l.includes("RepoRails read")), "an unavailable tool read nothing, so it gets no read count").toBe(false);
+  });
+
+  test("a surface that resolves to no files says so, rather than printing nothing", async () => {
+    const lines = complianceSummaryLines(await project([], [], { surface: ["no-such-file.md"] }));
+    expect(lines).toEqual(["📋 Template Compliance: the surface resolved to no files, so nothing was checked"]);
   });
 });
 

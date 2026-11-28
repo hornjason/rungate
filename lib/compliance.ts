@@ -438,7 +438,9 @@ export function scoredByOf(read: Record<ComplianceTool, boolean>): ComplianceToo
  */
 export function complianceSummaryLines(report: ComplianceReport): string[] {
   const all = report.files;
-  if (all.length === 0) return [];
+  // Review of #2986: a surface that resolved to nothing is a fact to print,
+  // not a reason to print nothing.
+  if (all.length === 0) return ["📋 Template Compliance: the surface resolved to no files, so nothing was checked"];
   const withFindings = all.filter(f => f.findings.length > 0);
   const lines = [
     `📋 Template Compliance (${withFindings.length} of ${all.length} files with findings, ${report.totalFindings} findings, ${report.highCount} HIGH)`,
