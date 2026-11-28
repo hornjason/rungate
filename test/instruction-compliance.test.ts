@@ -12,6 +12,7 @@ import {
   type RepoRailsOutput,
 } from "../lib/compliance";
 import { toolProbe, type ToolProbe } from "../lib/tool-probe";
+import { reporailsCacheKey, saveReporailsCache } from "../lib/reporails-cache";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -198,7 +199,11 @@ describe("Instruction Compliance — Layer 1 (Template Quality)", () => {
 // 33 files: @reporails/cli 0.6.9 runs `prompts/*.md` offline with no quality.
 describe("#2983: the summary names the files RepoRails did not read", () => {
   /** `read` gets a reading, with one finding unless it is in `clean`; the rest get none. */
-  const project = (read: string[], clean: string[] = [], opts: { reporails?: "absent"; surface?: string[] } = {}) => {
+  const project = (
+    read: string[],
+    clean: string[] = [],
+    opts: { reporails?: "absent" | "errored"; surface?: string[]; cachePath?: string; asked?: string[] } = {},
+  ) => {
     const root = mkdtempSync(join(tmpdir(), "compliance-unread-"));
     mkdirSync(join(root, "prompts"), { recursive: true });
     writeFileSync(join(root, "AGENTS.md"), "# Agents\n\nDo the thing.\n");
@@ -207,7 +212,7 @@ describe("#2983: the summary names the files RepoRails did not read", () => {
     // A reading for the files in `read`, and none for the rest: the shape a
     // refused or offline reply takes once `repoRailsReading` has judged it.
     const runner = async (path: string): Promise<RepoRailsOutput | null> =>
-      read.some(r => path.endsWith(r))
+      (opts.asked?.push(path), read.some(r => path.endsWith(r)))
         ? ({
             quality: 7,
             files: { [path]: { findings: clean.some(c => path.endsWith(c)) ? [] : [{ line: 1, severity: "warning", rule: "R", message: "m" }] } },
@@ -216,7 +221,7 @@ describe("#2983: the summary names the files RepoRails did not read", () => {
     return runTemplateCompliance(root, {
       surface: opts.surface ?? ["AGENTS.md", "CLAUDE.md", "prompts/marcus.md"],
       writeReport: false,
-      reporailsCachePath: null,
+      reporailsCachePath: opts.cachePath ?? null,
       reporailsRunner: runner,
       reporailsVersion: "9.9.1",
       probes: {
@@ -224,7 +229,9 @@ describe("#2983: the summary names the files RepoRails did not read", () => {
         reporails:
           opts.reporails === "absent"
             ? toolProbe({ outcome: "absent", tool: "reporails", exitCode: null, reason: "PLANTED-reporails-absent" })
-            : toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED-reporails-present" }),
+            : opts.reporails === "errored"
+              ? toolProbe({ outcome: "errored", tool: "reporails", exitCode: 1, reason: "PLANTED-reporails-errored" })
+              : toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED-reporails-present" }),
       },
     });
   };
@@ -258,10 +265,34 @@ describe("#2983: the summary names the files RepoRails did not read", () => {
   });
 
   // Review of #2986: the two remaining ways the summary could say nothing.
-  test("with RepoRails not available, the summary says no file has a RepoRails score", async () => {
+  test("with RepoRails not run, the summary says why and that no file has a RepoRails score", async () => {
     const lines = complianceSummaryLines(await project([], [], { reporails: "absent" }));
-    expect(lines).toContain("   RepoRails is not available, so none of the 3 files has a RepoRails score");
+    expect(lines).toContain("   RepoRails did not run (absent: PLANTED-reporails-absent), so none of the 3 files has a RepoRails score");
     expect(lines.some(l => l.includes("RepoRails read")), "an unavailable tool read nothing, so it gets no read count").toBe(false);
+  });
+
+  // Review round 2 of #2986: an errored probe is installed-and-failing, not
+  // missing, and SC-183 keeps the two apart. The line names the outcome.
+  test("an errored RepoRails probe is named as errored, not as missing", async () => {
+    const lines = complianceSummaryLines(await project([], [], { reporails: "errored" }));
+    expect(lines).toContain("   RepoRails did not run (errored: PLANTED-reporails-errored), so none of the 3 files has a RepoRails score");
+  });
+
+  // Review round 2 of #2986: the cache accepts an entry with `quality: null`
+  // (lib/reporails-cache.ts), and a hit on one was recorded as a reading. A
+  // fresh check never produces one, because `repoRailsReading` needs a number,
+  // so a null-quality entry is a miss: the file is asked again.
+  test("a cached entry with no quality is a miss, so the file is checked again and not counted as read", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "compliance-nullq-"));
+    const cachePath = join(dir, "c.json");
+    const key = reporailsCacheKey("# Agents\n\nDo the thing.\n", "9.9.1");
+    saveReporailsCache(cachePath, { [key]: { quality: null, findings: [], at: new Date().toISOString() } }, Date.now());
+    const asked: string[] = [];
+    const lines = complianceSummaryLines(await project([], [], { cachePath, asked }));
+    expect(asked.some(p => p.endsWith("AGENTS.md")), "the null-quality entry was taken as a hit").toBe(true);
+    const readLine = lines.find(l => l.includes("RepoRails read"))!;
+    expect(readLine).toContain("RepoRails read 0 of 3 files");
+    expect(readLine).toContain("AGENTS.md");
   });
 
   test("a surface that resolves to no files says so, rather than printing nothing", async () => {

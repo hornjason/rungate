@@ -458,7 +458,10 @@ export function complianceSummaryLines(report: ComplianceReport): string[] {
         (unread.length === 0 ? "" : `; no reading, so no score and not clean: ${unread.join(", ")}`),
     );
   } else {
-    lines.push(`   RepoRails is not available, so none of the ${all.length} files has a RepoRails score`);
+    // The probe's outcome, not "not available": an errored probe is installed
+    // and failing, a different fix from a missing one (SC-183; review of #2986).
+    const p = report.toolProbes.reporails;
+    lines.push(`   RepoRails did not run (${p.outcome}: ${p.reason}), so none of the ${all.length} files has a RepoRails score`);
   }
   for (const f of [...withFindings].sort((a, b) => (a.reporailsQuality ?? 0) - (b.reporailsQuality ?? 0))) {
     const q = f.reporailsQuality !== null ? `${f.reporailsQuality.toFixed(1)}/10` : "n/a";
@@ -551,7 +554,10 @@ export async function runTemplateCompliance(
     files.forEach((filePath, i) => {
       const key = keys[i];
       const hit = cache && key ? freshReading(cache, key, now) : null;
-      if (hit) {
+      // A cached entry with no quality is a miss (review of #2986): the cache
+      // file accepts one, a fresh check never yields one, and taking it as a
+      // hit recorded a reading for a file nothing scored.
+      if (hit && hit.quality !== null) {
         hits++;
         rrByFile.set(relative(root, filePath), { quality: hit.quality, findings: hit.findings as RepoRailsFinding[] });
       } else {
