@@ -46,27 +46,36 @@ export type PathToken =
   | { kind: "listed"; path: string }
   | { kind: "unread-file" | "alias" | "absolute" | "none" };
 
+/** A run of path characters: letters and digits in any script, since a file name is not only ASCII. */
+const PATH_RUN = /[\p{L}\p{M}\p{N}_.@~/+-]+/gu;
+
+/** A wildcard with a path character on both sides: the token is a glob, a pattern rather than a file. */
+const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
+
 /**
- * One token of criterion prose, read as a path, by the rules tabled in
+ * One token of criterion prose, read as paths, by the rules tabled in
  * `test/sc-drift.test.ts` (#2897). Both readers below call it, so they cannot
  * disagree about what a path is.
  *
- * - The path is the token's first run of path characters that reads as one.
- *   Quotes, backticks, emphasis, brackets and punctuation are not path
- *   characters, so they are never part of it; nor is a prefix
- *   (`key:lib/x.ts`). A glob is no file: the run before its first wildcard
- *   (`lib/` in `lib/*.ts`) is a path this reader does not read. What follows the run
- *   (`lib/x.ts:10-20`, `lib/x.ts#L42`, `lib/x.ts's`) does not stop it naming
- *   the file. The extension ends where the run ends, so `lib/parser.tsx` is
- *   not `lib/parser.ts`.
+ * - Each run of path characters that reads as a path is one, in order (#2908:
+ *   `` `lib/a.ts`/`lib/b.ts` `` names both files, and `SUCCESS.md—lib/x.ts`
+ *   names `lib/x.ts`). Quotes, backticks, emphasis, brackets and punctuation
+ *   are not path characters, so they are never part of one; nor is a prefix
+ *   (`key:lib/x.ts`). What follows a run (`lib/x.ts:10-20`, `lib/x.ts#L42`,
+ *   `lib/x.ts's`) does not stop it naming the file. The extension ends where
+ *   the run ends, so `lib/parser.tsx` is not `lib/parser.ts`.
+ * - A glob is no file: a token holding one (`lib/*.ts`, or a wildcard between
+ *   two directories) is one path this reader does not read, and no run of it
+ *   is read.
  */
-export function classifyPathToken(raw: string): PathToken {
-  // Letters and digits in any script: a file name is not only ASCII.
-  for (const run of raw.matchAll(/[\p{L}\p{M}\p{N}_.@~/+-]+/gu)) {
+export function classifyPathRuns(raw: string): PathToken[] {
+  if (GLOB.test(raw)) return [{ kind: "unread-file" }];
+  const out: PathToken[] = [];
+  for (const run of raw.matchAll(PATH_RUN)) {
     const token = pathRun(run[0].replace(/\.+$/, ""));
-    if (token.kind !== "none") return token;
+    if (token.kind !== "none") out.push(token);
   }
-  return { kind: "none" };
+  return out;
 }
 
 /**
@@ -107,8 +116,7 @@ function pathRun(text: string): PathToken {
 export function extractFilePaths(statement: string): string[] {
   const paths: string[] = [];
   for (const raw of statement.split(/[\s,;()[\]=]+/)) {
-    const token = classifyPathToken(raw);
-    if (token.kind === "listed") paths.push(token.path);
+    for (const token of classifyPathRuns(raw)) if (token.kind === "listed") paths.push(token.path);
   }
   return paths;
 }
@@ -172,8 +180,13 @@ export function containsClauses(statement: string): Array<{ path: string | null;
     // keywords apply to every path, as before. Any other file is this
     // reader's to skip, and its keywords are checked nowhere rather than lent
     // to other files (#2287, #2907 review).
-    const last = /\S+$/.exec(head.trimEnd())?.[0] ?? "";
-    const token = classifyPathToken(last);
+    //
+    // #2908: a token holding no letter or digit (`—`, `,`) names nothing, so
+    // the clause passes to the token before it; and of the runs in the token,
+    // the one nearest the clause binds it.
+    const tokens = head.trimEnd().split(/\s+/);
+    while (tokens.length > 0 && !/[\p{L}\p{N}]/u.test(tokens[tokens.length - 1]!)) tokens.pop();
+    const token = classifyPathRuns(tokens[tokens.length - 1] ?? "").at(-1) ?? { kind: "none" as const };
     const keywords = m[1].split(",").map(k => k.trim()).filter(Boolean);
     if (token.kind === "listed") out.push({ path: token.path, keywords });
     else if (token.kind === "none") out.push({ path: null, keywords });
