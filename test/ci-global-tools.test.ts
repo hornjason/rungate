@@ -166,16 +166,26 @@ describe("AC-1: one declaration, and it is a pin", () => {
     // A battery over an empty list is perfect agreement. Refuse it.
     expect(versions.length, "nothing to count — the declaration is missing").toBe(COMPLIANCE_TOOLS.length);
 
-    for (const version of versions) {
+    for (const pkg of COMPLIANCE_TOOLS) {
+      const version = declared[pkg];
       const r = spawnSync("git", ["grep", "-nF", "--", version], { cwd: REPO_ROOT, encoding: "utf-8" });
-      const hits = (r.stdout ?? "")
-        .split("\n")
-        .filter(l => l.trim() !== "")
-        .map(l => l.slice(0, l.indexOf(":")));
+      const lines = (r.stdout ?? "").split("\n").filter(l => l.trim() !== "");
+      // `file:line:text`. A session record narrates history in prose, and a
+      // note that a bump is waiting quotes its version ("the reporails <v>
+      // bump") without declaring it. So inside one, only a declaration counts:
+      // the package beside its version, `"pkg": "v"` or `pkg@v` (#2861, review
+      // round 1). Everywhere else every mention counts, as before.
+      const declares = new RegExp(`${pkg.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}["']?\\s*[:@=]\\s*["']?${version.replace(/\./g, "\\.")}(?![\\w.])`);
+      const hits = lines
+        .map(l => {
+          const file = l.slice(0, l.indexOf(":"));
+          const text = l.slice(l.indexOf(":", l.indexOf(":") + 1) + 1);
+          return { file, text };
+        })
+        .filter(h => !SESSION_RECORD_FILES.includes(h.file) || declares.test(h.text))
+        .map(h => h.file);
 
-      // The DA-owned session records narrate history in prose, and a note that
-      // a bump is waiting quotes its version without declaring it (#2861).
-      const declaringPositions = hits.filter(f => !f.startsWith(".github/workflows/") && !SESSION_RECORD_FILES.includes(f));
+      const declaringPositions = [...new Set(hits.filter(f => !f.startsWith(".github/workflows/")))];
       expect(declaringPositions, `${version} is declared in more than one place`).toEqual([
         ".claude/rungate/config.json",
       ]);
