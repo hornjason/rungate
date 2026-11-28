@@ -545,6 +545,24 @@ describe("SC-2813: every router's routes, every page, and what could not be attr
     expect(rows(md, /^## Pages/)).toEqual(["| /p | web/nav.tsx | 0 |", "| /q | web/nav.tsx | 3 |"]);
   });
 
+  test("#2912, review of #2971: a page's line is matched by its place in the file, not by the order the tree is walked", () => {
+    const md = codeMap({
+      "web/spread.tsx": [
+        'const adminRoutes = [{ path: "list", element: <A /> }];',
+        'const userRoutes = [{ path: "list", element: <U /> }];',
+        'import { createBrowserRouter } from "react-router-dom";',
+        'export const router = createBrowserRouter([{ path: "/users", children: userRoutes }, { path: "/admin", children: adminRoutes }]);',
+      ].join("\n"),
+    });
+    // The walk reaches the users list first, though the admin list is written first.
+    expect(rows(md, /^## Pages/)).toEqual([
+      "| /admin | web/spread.tsx | 4 |",
+      "| /admin/list | web/spread.tsx | 1 |",
+      "| /users | web/spread.tsx | 4 |",
+      "| /users/list | web/spread.tsx | 2 |",
+    ]);
+  });
+
   test("CONTROL: a project with no routers and no pages renders neither section", () => {
     const md = codeMap({ "src/util.ts": "export const add = (a: number, b: number) => a + b;\n" });
     expect(md).not.toContain("## API Routes");

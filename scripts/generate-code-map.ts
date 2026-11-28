@@ -307,7 +307,8 @@ const prop = (obj: Node, key: string): Node | undefined =>
 
 /** What a page-tree walk collects: each page, and each part of a tree it could not see. */
 interface PageWalk {
-  pages: Array<{ path: string; raw: string | null }>;
+  /** Each page, with where its path literal starts in the compiled code, or -1 for a computed path. */
+  pages: Array<{ path: string; raw: string | null; at: number }>;
   unread: string[];
   resolve: (name: string) => Binding | undefined;
   file: string;
@@ -359,7 +360,7 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
   let here = parent;
   if (pathNode !== undefined) {
     here = joinPath(parent, raw ?? COMPUTED_SEGMENT);
-    w.pages.push({ path: here, raw });
+    w.pages.push({ path: here, raw, at: typeof pathNode?.start === "number" ? pathNode.start : -1 });
   }
   pagesUnder(prop(props, "children"), here, w);
   // The classic runtime passes children as arguments: createElement(Route, props, ...children).
@@ -367,16 +368,24 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
 }
 
 /**
- * The line the `k`-th of `count` routes or pages sharing `pattern` starts on
- * in `text`, or 0 when it cannot be located for certain. When the source holds
- * more occurrences than the compiled code, some are in comments (#2911
- * review). When it holds more than `count`, some are not routes or pages at
- * all, such as a lookup `cache.get("/x")` or a nav entry with the same path
- * (#2912). Either way the `k`-th may be one of them, so no line is guessed.
+ * The line a route or page starts on in `text`, or 0 when it cannot be located
+ * for certain. `at` is where its call or path sits in the compiled code, and
+ * `count` is how many routes or pages share `pattern` in the file.
+ *
+ * The compiled occurrence that holds `at` is matched to the source occurrence
+ * in the same place, so the order a tree is walked in does not decide it
+ * (review of #2971: two `{ path: "list" }` entries spread in reverse order
+ * swapped lines). When the source holds more occurrences than the compiled
+ * code, some are in comments (#2911 review). When it holds more than `count`,
+ * some are not routes or pages at all, such as a lookup `cache.get("/x")` or a
+ * nav entry with the same path (#2912). Either way no line is guessed.
  */
-function lineOf(text: string, compiled: string, pattern: RegExp, k: number, count: number): number {
+function lineOf(text: string, compiled: string, pattern: RegExp, at: number, count: number): number {
   const inText = [...text.matchAll(pattern)];
-  if (inText.length !== count || inText.length !== [...compiled.matchAll(pattern)].length || k >= inText.length) return 0;
+  const inCompiled = [...compiled.matchAll(pattern)];
+  if (inText.length !== count || inText.length !== inCompiled.length) return 0;
+  const k = inCompiled.findIndex(m => m.index! <= at && at < m.index! + m[0].length);
+  if (k < 0) return 0;
   return text.slice(0, inText[k].index).split("\n").length;
 }
 const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -411,16 +420,10 @@ function scanRoutesAndPages(root: string): RouteScan {
     scan.files++;
     const top: Scope = new Map();
     declareIn(ast.body, top);
-    const seen = new Map<string, number>();
-    const nth = (key: string) => {
-      const k = seen.get(key) ?? 0;
-      seen.set(key, k + 1);
-      return k;
-    };
-    const pages: Array<{ path: string; raw: string | null }> = [];
+    const pages: PageWalk["pages"] = [];
     // Each route's line is found once the file is read, when the number of
     // routes sharing its call text is known (#2912).
-    const located: Array<{ route: RouteScan["routes"][number]; pattern: RegExp; key: string; k: number }> = [];
+    const located: Array<{ route: RouteScan["routes"][number]; pattern: RegExp; key: string; at: number }> = [];
     visitScoped(ast, [top], (n, resolve) => {
       if (n.type !== "CallExpression") return;
       const c = n.callee;
@@ -452,10 +455,10 @@ function scanRoutesAndPages(root: string): RouteScan {
       const key = `r ${method} ${path}`;
       const route = { method: method.toUpperCase(), path, file, line: 0, router };
       scan.routes.push(route);
-      located.push({ route, pattern, key, k: nth(key) });
+      located.push({ route, pattern, key, at: c.property.start });
     });
     const sharing = (key: string) => located.filter(l => l.key === key).length;
-    for (const l of located) l.route.line = lineOf(text, js, l.pattern, l.k, sharing(l.key));
+    for (const l of located) l.route.line = lineOf(text, js, l.pattern, l.at, sharing(l.key));
     const segOf = (raw: string) => raw.replace(/^\//, "");
     for (const page of pages) {
       if (page.raw === null) {
@@ -465,7 +468,7 @@ function scanRoutesAndPages(root: string): RouteScan {
       }
       const seg = segOf(page.raw);
       const count = pages.filter(p => p.raw !== null && segOf(p.raw) === seg).length;
-      const line = lineOf(text, js, new RegExp(`path\\s*[=:]\\s*\\{?\\s*["'\`]/?${esc(seg)}["'\`]`, "g"), nth(`p ${seg}`), count);
+      const line = lineOf(text, js, new RegExp(`path\\s*[=:]\\s*\\{?\\s*["'\`]/?${esc(seg)}["'\`]`, "g"), page.at, count);
       scan.pages.push({ path: page.path, file, line });
     }
   }
