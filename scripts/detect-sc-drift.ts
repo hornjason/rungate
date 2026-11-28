@@ -38,8 +38,20 @@ export interface StaleDetail {
 /** The directories a criterion's file path must pass through to be read: the one list (#2897). */
 const LISTED_DIRS: ReadonlySet<string> = new Set(["lib", "scripts", "test", "gates", "workflows", "hooks"]);
 
+/** The extensions a path is read with: the one list (#2897). */
+const READ_EXTENSION_SOURCE = String.raw`\.(?:ts|js|md|json)`;
+
 /** The extensions a read path ends in, with nothing after them: `lib/parser.tsx` is not `lib/parser.ts` (#2897). */
-const READ_EXTENSIONS = /\.(?:ts|js|md|json)$/;
+const READ_EXTENSIONS = new RegExp(`${READ_EXTENSION_SOURCE}$`);
+
+/**
+ * Emphasis around a path that ends in a read extension: `**lib/a.ts**`,
+ * `*lib/a.ts*`, `__lib/a.md__`, `_lib/a.ts_` (review round 2 of #2968). Its
+ * markers are not a wildcard and not part of the file name. A glob has no
+ * matching marker after a whole file name, so `src/` + `**` + `/x.ts` is not
+ * emphasis.
+ */
+const EMPHASIS = new RegExp(String.raw`(\*\*|\*|__|_)([\p{L}\p{M}\p{N}_.@~/+-]+?${READ_EXTENSION_SOURCE})\1`, "gu");
 
 /** What one token of criterion prose is, read as a path (#2897). */
 export type PathToken =
@@ -71,12 +83,13 @@ const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
  *   wildcard that has a path character on both sides (`lib/*.ts`, or a
  *   wildcard between two directories), is one path this reader does not
  *   read. Only that span: a listed path glued to it in the same token, as in
- *   `lib/a.ts—src/` + `*` + `/x.ts`, is still read (review of #2968). A
- *   wildcard with no path character on one side is emphasis (`**lib/x.ts**`).
+ *   `lib/a.ts—src/` + `*` + `/x.ts`, is still read (review of #2968).
+ *   Emphasis around a path is removed first, so `**lib/a.ts**` glued to
+ *   `/lib/b.ts` names both files, and `_lib/a.ts_` names one (round 2).
  */
 export function classifyPathRuns(raw: string): PathToken[] {
   const out: PathToken[] = [];
-  for (const span of raw.matchAll(PATH_OR_GLOB_SPAN)) {
+  for (const span of raw.replace(EMPHASIS, " $2 ").matchAll(PATH_OR_GLOB_SPAN)) {
     if (GLOB.test(span[0])) {
       out.push({ kind: "unread-file" });
       continue;

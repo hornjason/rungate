@@ -432,6 +432,14 @@ const PATH_TOKEN_RULES: Array<{ token: string; reads: string[]; subject: Subject
   { token: "`lib/gone.ts`/`scripts/*.ts`", reads: ["lib/gone.ts"], subject: "dropped", main: { reads: ["lib/gone.ts", "scripts/*.ts"], subject: "scripts/*.ts" }, rule: "likewise when the glob comes after a slash" },
   { token: "src/*/x.ts—lib/a.ts", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: "lib/a.ts" }, rule: "a glob before a listed path does not hide it" },
   { token: "hooks/pre-commit.sh —", reads: [], subject: "dropped", main: { reads: [], subject: null }, rule: "a separator passes the clause to an unread file before it, whose clause is checked nowhere (#2897)" },
+  // Review round 2 of #2968: emphasis around a path is not a glob and not part of the name.
+  { token: "**lib/a.ts**/lib/b.ts", reads: ["lib/a.ts", "lib/b.ts"], subject: "lib/b.ts", main: { reads: ["lib/a.ts**/lib/b.ts"], subject: "lib/a.ts**/lib/b.ts" }, rule: "emphasis flush against a slash is not a wildcard" },
+  { token: "**lib/a.ts**/**lib/b.ts**", reads: ["lib/a.ts", "lib/b.ts"], subject: "lib/b.ts", main: { reads: ["lib/a.ts**/**lib/b.ts"], subject: null }, rule: "likewise with both paths emphasised" },
+  { token: "_lib/gone.ts_", reads: ["lib/gone.ts"], subject: "lib/gone.ts", main: { reads: [], subject: null }, rule: "underscore emphasis is not part of the file name" },
+  { token: "__lib/x.md__", reads: ["lib/x.md"], subject: "lib/x.md", main: { reads: [], subject: null }, rule: "likewise double underscores" },
+  { token: "lib/my_file.ts", reads: ["lib/my_file.ts"], subject: "lib/my_file.ts", main: { reads: ["lib/my_file.ts"], subject: "lib/my_file.ts" }, rule: "an underscore inside a name is part of it" },
+  { token: "src/**/x.ts", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "a double-star glob is still a glob, not emphasis" },
+  { token: "src/*a*/lib/x.ts", reads: [], subject: "dropped", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "stars around a segment that is no file name are a glob, not emphasis" },
 ];
 
 describe("#2897: one table of token rules, run through both readers", () => {
@@ -446,6 +454,6 @@ describe("#2897: one table of token rules, run through both readers", () => {
 
   test("the table names main's reading for every row, and says which rows changed", () => {
     const changed = PATH_TOKEN_RULES.filter(r => JSON.stringify(r.main) !== JSON.stringify({ reads: r.reads, subject: r.subject })).map(r => r.token);
-    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —"]);
+    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/*a*/lib/x.ts"]);
   });
 });
