@@ -71,6 +71,7 @@ import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
+import { SESSION_RECORD_FILES } from "../lib/closing-reference-audit";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { createCiWorkflows, globalToolInstallStep } from "../lib/scaffold/steps";
 import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
@@ -172,7 +173,9 @@ describe("AC-1: one declaration, and it is a pin", () => {
         .filter(l => l.trim() !== "")
         .map(l => l.slice(0, l.indexOf(":")));
 
-      const declaringPositions = hits.filter(f => !f.startsWith(".github/workflows/"));
+      // The DA-owned session records narrate history in prose, and a note that
+      // a bump is waiting quotes its version without declaring it (#2861).
+      const declaringPositions = hits.filter(f => !f.startsWith(".github/workflows/") && !SESSION_RECORD_FILES.includes(f));
       expect(declaringPositions, `${version} is declared in more than one place`).toEqual([
         ".claude/rungate/config.json",
       ]);

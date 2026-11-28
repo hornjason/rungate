@@ -157,7 +157,7 @@ jobs:
         run: |
           set -uo pipefail
           status=0
-          npm install -g 'agnix@0.59.0' '@reporails/cli@0.6.8' || status=$?
+          npm install -g 'agnix@0.59.0' '@reporails/cli@0.6.9' || status=$?
           if [ "$status" -ne 0 ]; then
             echo "::warning title=Global tools UNMEASURED::npm install -g exited $status, so the tools pinned by ci.globalTools are absent from this runner and the compliance checks that shell out to them will report it."
           fi
