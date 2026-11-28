@@ -130,6 +130,7 @@ export function featureFiles(root: string, features: readonly { name: string; en
   const lookup = (rel: string) => look(root, rootReal, rel, list);
   const parsed = new Map<string, Written[] | { unparsed: string }>();
   const resolver: Resolver = {
+    root,
     aliases: readAliases(root),
     imports: readPackageImports(root),
     lookup,
@@ -138,7 +139,12 @@ export function featureFiles(root: string, features: readonly { name: string; en
       try {
         if (!lstatSync(at).isSymbolicLink()) return null;
         const inside = relative(rootReal, realpathSync(at));
-        return inside === ".." || inside.startsWith(`..${sep}`) || inside.startsWith(sep) ? null : inside.split(sep).join("/");
+        if (inside === ".." || inside.startsWith(`..${sep}`) || inside.startsWith(sep)) return null;
+        // Review of #2975: a link into a node_modules directory is an installed
+        // package (pnpm's .pnpm store, Bun's isolated linker), not the
+        // repository's own code.
+        if (inside.split(sep).includes("node_modules")) return null;
+        return inside.split(sep).join("/");
       } catch {
         return null;
       }
@@ -245,6 +251,8 @@ type Resolution = { kind: "file"; path: string } | { kind: "outside-tree" } | { 
 
 /** What the walk needs to resolve a specifier that is not relative: the tsconfig's aliases, package.json's `imports`, and the tree. */
 interface Resolver {
+  /** The repository, to ask whether a path outside it is a file. */
+  root: string;
   aliases: Aliases;
   imports: PackageImports;
   lookup: (rel: string) => Lookup;
@@ -260,7 +268,7 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
   if (specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../")) {
     const base = posix.normalize(posix.join(posix.dirname(from), specifier));
     if (base === ".." || base.startsWith("../")) return { kind: "unmeasured", why: "leaves the repository" };
-    const p = probe(base, r.lookup);
+    const p = probe(base, r);
     return p.kind === "none" ? { kind: "unmeasured", why: `resolves to no file in the tree${spelledAs(p.spelled)}` } : p;
   }
   if (specifier.startsWith("/")) return { kind: "unmeasured", why: "is an absolute path, which names no file in the repository" };
@@ -275,16 +283,17 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
   if (match) {
     let spelled: string | null = null;
     for (const target of match.targets) {
+      // Review of #2975: a target outside the repository is probed too, so one
+      // that exists there is named rather than passed over for a later one.
       const base = posix.normalize(posix.join(r.aliases.baseUrl ?? r.aliases.pathsFrom, target.replace("*", match.star)));
-      if (base === ".." || base.startsWith("../")) continue;
-      const p = probe(base, r.lookup);
+      const p = probe(base, r);
       if (p.kind !== "none") return p;
       spelled ??= p.spelled;
     }
     return { kind: "unmeasured", why: `matches the tsconfig path '${match.pattern}' and resolves to no file in the tree${spelledAs(spelled)}` };
   }
   if (r.aliases.baseUrl !== null) {
-    const p = probe(posix.normalize(posix.join(r.aliases.baseUrl, specifier)), r.lookup);
+    const p = probe(posix.normalize(posix.join(r.aliases.baseUrl, specifier)), r);
     if (p.kind !== "none") return p;
     // Review of #2975: a name the tree holds under another spelling is a
     // broken import on a case-sensitive file system, never a package.
@@ -310,7 +319,7 @@ function resolveImport(specifier: string, r: Resolver): Resolution {
   if (!target.startsWith("./")) return { kind: "outside-tree" };
   const base = posix.normalize(target.replace("*", match.star));
   if (base === ".." || base.startsWith("../")) return { kind: "unmeasured", why: "leaves the repository" };
-  const p = probe(base, r.lookup);
+  const p = probe(base, r);
   return p.kind === "none"
     ? { kind: "unmeasured", why: `matches package.json's imports '${match.pattern}' and resolves to no file in the tree${spelledAs(p.spelled)}` }
     : p;
@@ -321,16 +330,26 @@ function resolveImport(specifier: string, r: Resolver): Resolution {
  * `none` when nothing is there, with the first spelling the tree holds
  * differently. A link out of the tree or an unreadable path is its own reason.
  */
-function probe(base: string, lookup: (rel: string) => Lookup): Resolution | { kind: "none"; spelled: string | null } {
+function probe(base: string, r: Resolver): Resolution | { kind: "none"; spelled: string | null } {
   const candidates = [base, ...EXTENSIONS.map(e => base + e)];
   for (const [written, sources] of WRITTEN_FOR) {
     if (base.endsWith(written)) for (const s of sources) candidates.push(base.slice(0, -written.length) + s);
   }
   candidates.push(...EXTENSIONS.map(e => posix.join(base, `index${e}`)));
+  // A base outside the repository is asked only whether a file is there: the
+  // resolver would load it, so it is named, never read or passed over.
+  if (base === ".." || base.startsWith("../")) {
+    for (const c of candidates) {
+      try {
+        if (statSync(join(r.root, c)).isFile()) return { kind: "unmeasured", why: `resolves to '${c}', outside the repository` };
+      } catch {}
+    }
+    return { kind: "none", spelled: null };
+  }
   let spelled: string | null = null;
   for (const c of candidates) {
-    if (c === "." || c.startsWith("../")) continue;
-    const at = lookup(c);
+    if (c === ".") continue;
+    const at = r.lookup(c);
     if (at.kind === "file") return { kind: "file", path: c };
     if (at.kind === "outside") return { kind: "unmeasured", why: `resolves to '${c}', which leads outside the repository through a link` };
     if (at.kind === "unread") return { kind: "unmeasured", why: `resolves to '${c}', which could not be read (${at.why})` };
@@ -419,15 +438,26 @@ function readAliases(root: string): Aliases {
     const parents = config.extends === undefined ? [] : Array.isArray(config.extends) ? [...config.extends].reverse() : [config.extends];
     for (const parent of parents) {
       if (typeof parent !== "string") return `${rel}'s extends is not a path`;
-      const parentRel = parent.startsWith(".")
-        ? posix.normalize(posix.join(dir, parent.endsWith(".json") ? parent : `${parent}.json`))
-        : posix.join("node_modules", parent.endsWith(".json") ? parent : `${parent}.json`);
-      let parentText: string;
-      try {
-        parentText = readFileSync(join(root, parentRel), "utf8");
-      } catch (e) {
-        return `${rel} extends '${parent}', which could not be read (${(e as NodeJS.ErrnoException).code ?? String(e)})`;
+      // A relative parent is a file; a package parent is `<name>.json` under
+      // node_modules, or the package's own tsconfig.json when it names the
+      // package itself, as `@tsconfig/node20` does (review of #2975).
+      const json = (p: string) => (p.endsWith(".json") ? [p] : [`${p}.json`, `${p}/tsconfig.json`]);
+      const tried = parent.startsWith(".")
+        ? json(posix.join(dir, parent)).map(p => posix.normalize(p))
+        : json(posix.join("node_modules", parent));
+      let parentRel = "";
+      let parentText: string | null = null;
+      let why = "";
+      for (const candidate of tried) {
+        try {
+          parentText = readFileSync(join(root, candidate), "utf8");
+          parentRel = candidate;
+          break;
+        } catch (e) {
+          why ||= (e as NodeJS.ErrnoException).code ?? String(e);
+        }
       }
+      if (parentText === null) return `${rel} extends '${parent}', which could not be read at ${tried.join(" or ")} (${why})`;
       const problem = read(parentRel, parentText);
       if (problem) return problem;
     }

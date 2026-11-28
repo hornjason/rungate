@@ -82,6 +82,19 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
     expect(r.unmeasured).toEqual([]);
   });
 
+  // Review of #2975: a package parent named without `.json` is the package's own tsconfig.json.
+  test("an `extends` naming a package resolves to its tsconfig.json", () => {
+    const root = tree({
+      "node_modules/@tsconfig/node20/tsconfig.json": `{ "compilerOptions": { "strict": true } }\n`,
+      "tsconfig.json": `{ "extends": "@tsconfig/node20", "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }\n`,
+      "src/cases.ts": `import { a } from "@/a";\nimport React from "react";\n`,
+      "src/a.ts": `export const a = 1;\n`,
+    });
+    const r = one(root, ["src/cases.ts"]);
+    expect(paths(r)).toEqual(["src/a.ts", "src/cases.ts"]);
+    expect(r.unmeasured).toEqual([]);
+  });
+
   test("re-exports, a literal dynamic import, a literal template, and `require`", () => {
     const root = tree({
       "src/cases.ts": [
@@ -178,6 +191,12 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
     });
     mkdirSync(join(root, "node_modules", "@acme"), { recursive: true });
     symlinkSync(join(root, "packages", "shared"), join(root, "node_modules", "@acme", "shared"));
+    // Review of #2975: pnpm links an installed package into its own store
+    // inside the repository; a link into node_modules is still a package.
+    mkdirSync(join(root, "node_modules", ".pnpm", "lodash@4.17.21", "node_modules", "lodash"), { recursive: true });
+    writeFileSync(join(root, "node_modules", ".pnpm", "lodash@4.17.21", "node_modules", "lodash", "index.js"), "module.exports = {};\n");
+    symlinkSync(join(root, "node_modules", ".pnpm", "lodash@4.17.21", "node_modules", "lodash"), join(root, "node_modules", "lodash"));
+    writeFileSync(join(root, "src", "cases.ts"), `import { s } from "@acme/shared";\nimport React from "react";\nimport _ from "lodash";\n`);
     const r = one(root, ["src/cases.ts"]);
     expect(paths(r)).toEqual(["src/cases.ts"]);
     expect(why(r)).toEqual([
@@ -256,6 +275,26 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       });
       const r = one(root, ["src/cases.ts"]);
       expect(why(r)).toEqual(["src/cases.ts @/gone: matches the tsconfig path '@/*' and resolves to no file in the tree"]);
+    });
+
+    // Review of #2975: TypeScript uses the first `paths` target that exists, so
+    // one outside the repository that exists is named, and a later one is not followed.
+    test("a tsconfig path whose first target exists outside the repository is named, and one that does not is passed over", () => {
+      const parent = mkdtempSync(join(tmpdir(), "feature-files-outside-"));
+      scratch.push(parent);
+      const root = join(parent, "repo");
+      const plant = (rel: string, text: string) => {
+        mkdirSync(dirname(join(parent, rel)), { recursive: true });
+        writeFileSync(join(parent, rel), text);
+      };
+      plant("repo/tsconfig.json", `{ "compilerOptions": { "paths": { "@lib/*": ["../shared/*", "./src/lib/*"] } } }\n`);
+      plant("repo/src/cases.ts", `import { x } from "@lib/x";\nimport { y } from "@lib/y";\n`);
+      plant("repo/src/lib/x.ts", `export const x = 1;\n`);
+      plant("repo/src/lib/y.ts", `export const y = 1;\n`);
+      plant("shared/x.ts", `export const x = 2;\n`);
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts", "src/lib/y.ts"]);
+      expect(why(r)).toEqual(["src/cases.ts @lib/x: resolves to '../shared/x.ts', outside the repository"]);
     });
 
     test("a relative specifier that leaves the repository", () => {
