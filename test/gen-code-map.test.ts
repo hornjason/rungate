@@ -521,7 +521,9 @@ describe("SC-2813: every router's routes, every page, and what could not be attr
       ].join("\n"),
     });
     expect(rows(md, /^## Pages/).map(r => r.split(" | ").slice(0, 2).join(" | "))).toEqual(["| / | web/loop.tsx"]);
-    expect(md).toContain("web/loop.tsx: routes under / (a tree that contains itself)");
+    // Review of #2971: its pages are listed once, so it is not filed with the parts that could not be seen.
+    expect(md).toContain("UNMEASURED: 1 page tree(s) contain themselves, so each is listed once and what it repeats under itself is not: web/loop.tsx: routes under /");
+    expect(md).not.toContain("could not be seen, so their pages are not listed");
   });
 
   test("#2912: a line is given only when no other occurrence of the call or the path could be it", () => {

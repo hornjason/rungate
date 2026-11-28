@@ -124,6 +124,8 @@ interface RouteScan {
   unparsed: string[];
   /** Page-router calls whose routes this reader could not see, such as an imported array. */
   pageRoutersUnread: string[];
+  /** Named page trees that contain themselves: each is listed once, and what it repeats under itself is not (#2912). */
+  pageTreesSelfContaining: string[];
 }
 
 /** Every source file under `root` a route or page could be declared in: no tests, no build output, no declarations. */
@@ -314,6 +316,8 @@ interface PageWalk {
   file: string;
   /** The named trees being walked right now, so one that contains itself is walked once (#2912). */
   walking: Set<Node>;
+  /** Where a tree that contains itself is recorded: its pages ARE listed, once (review of #2971). */
+  selfContaining: string[];
 }
 
 /**
@@ -333,7 +337,7 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
     } else if (w.walking.has(init)) {
       // #2912: `const routes = [{ children: routes }]` walked itself without
       // bound, and the generator threw. Its pages are listed once.
-      w.unread.push(`${w.file}: ${n.name} under ${parent} (a tree that contains itself)`);
+      w.selfContaining.push(`${w.file}: ${n.name} under ${parent}`);
     } else {
       w.walking.add(init);
       pagesUnder(init, parent, w);
@@ -398,7 +402,7 @@ const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
  * that does not parse is named in `unparsed`, so a count never hides it.
  */
 function scanRoutesAndPages(root: string): RouteScan {
-  const scan: RouteScan = { routes: [], pages: [], unattributed: 0, computed: 0, files: 0, unparsed: [], pageRoutersUnread: [] };
+  const scan: RouteScan = { routes: [], pages: [], unattributed: 0, computed: 0, files: 0, unparsed: [], pageRoutersUnread: [], pageTreesSelfContaining: [] };
   for (const file of sourceFiles(root)) {
     let text: string;
     let js: string;
@@ -427,7 +431,7 @@ function scanRoutesAndPages(root: string): RouteScan {
     visitScoped(ast, [top], (n, resolve) => {
       if (n.type !== "CallExpression") return;
       const c = n.callee;
-      const walkFrom = (tree: Node | undefined) => pagesUnder(tree, "/", { pages, unread: scan.pageRoutersUnread, resolve, file, walking: new Set() });
+      const walkFrom = (tree: Node | undefined) => pagesUnder(tree, "/", { pages, unread: scan.pageRoutersUnread, resolve, file, walking: new Set(), selfContaining: scan.pageTreesSelfContaining });
       // By name or through a namespace: `createBrowserRouter(…)` or `RR.createBrowserRouter(…)` (#2912).
       if (PAGE_ROUTERS.has(bareName(c))) {
         if (n.arguments[0]) walkFrom(n.arguments[0]);
@@ -668,7 +672,7 @@ ${directoryTable(dirs)}`);
 
 // Routes: every route on every router a file creates, and how many
 // route-shaped calls could not be attributed to one (SC-2813).
-if (routes.length > 0 || routeScan.unparsed.length > 0 || routeScan.pageRoutersUnread.length > 0) {
+if (routes.length > 0 || routeScan.unparsed.length > 0 || routeScan.pageRoutersUnread.length > 0 || routeScan.pageTreesSelfContaining.length > 0) {
   const byMethod: Record<string, Route[]> = {};
   for (const r of routes) {
     (byMethod[r.method] ||= []).push(r);
@@ -676,6 +680,7 @@ if (routes.length > 0 || routeScan.unparsed.length > 0 || routeScan.pageRoutersU
   let routeTable = "## API Routes\n\n";
   routeTable += `${routerRoutes} route(s) on the routers ${routeScan.files} parsed file(s) create. ${routeScan.unattributed} route-shaped call(s) could not be attributed to a router a file creates; they are listed with — as their router. ${routeScan.computed} route or page path(s) are not written literally and are listed as ${COMPUTED} or ${COMPUTED_SEGMENT}. A line of 0 means the line could not be located for certain.\n\n`;
   if (routeScan.pageRoutersUnread.length) routeTable += `UNMEASURED: ${routeScan.pageRoutersUnread.length} part(s) of a page tree could not be seen, so their pages are not listed: ${routeScan.pageRoutersUnread.map(cell).join(", ")}\n\n`;
+  if (routeScan.pageTreesSelfContaining.length) routeTable += `UNMEASURED: ${routeScan.pageTreesSelfContaining.length} page tree(s) contain themselves, so each is listed once and what it repeats under itself is not: ${routeScan.pageTreesSelfContaining.map(cell).join(", ")}\n\n`;
   if (routeScan.unparsed.length) routeTable += `UNMEASURED: ${routeScan.unparsed.length} file(s) could not be parsed, so their routes and pages are not counted: ${routeScan.unparsed.map(cell).join(", ")}\n\n`;
   for (const [method, methodRoutes] of Object.entries(byMethod).sort()) {
     routeTable += `### ${method} (${methodRoutes.length})\n\n`;
