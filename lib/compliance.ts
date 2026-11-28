@@ -426,6 +426,46 @@ export function scoredByOf(read: Record<ComplianceTool, boolean>): ComplianceToo
 
 // ── Layer 1: Template Compliance ───────────────────────────
 
+/**
+ * The compliance summary CI prints, as lines (#2983).
+ *
+ * It used to list only files with findings and count only those, so a file
+ * RepoRails gave no reading — refused, timed out, or answered offline with no
+ * quality — had no RepoRails findings and vanished from both, with nothing
+ * said. On PR #2982 that hid 24 of 33 files. So the header counts files with
+ * findings out of ALL the files, and one line says how many RepoRails read
+ * and names every file it did not: unread is not clean.
+ */
+export function complianceSummaryLines(report: ComplianceReport): string[] {
+  const all = report.files;
+  if (all.length === 0) return [];
+  const withFindings = all.filter(f => f.findings.length > 0);
+  const lines = [
+    `📋 Template Compliance (${withFindings.length} of ${all.length} files with findings, ${report.totalFindings} findings, ${report.highCount} HIGH)`,
+  ];
+  if (report.overallQuality !== null) lines.push(`   Overall RepoRails quality: ${report.overallQuality.toFixed(1)}/10`);
+  lines.push(`   Tools: agnix=${report.toolsAvailable.agnix}, reporails=${report.toolsAvailable.reporails}`);
+  // #2595: how many RepoRails readings came from the cache, so a CI log shows
+  // the call count falling rather than asserting that it did.
+  const c = report.reporailsCache;
+  if (c) lines.push(`   RepoRails cache: ${c.hits} from cache, ${c.checked} checked (${c.path ?? "off"}; ${c.version ?? "no CLI version"})`);
+  if (report.toolsAvailable.reporails) {
+    const unread = all.filter(f => !f.scoredBy.includes("reporails")).map(f => f.file);
+    lines.push(
+      `   RepoRails read ${all.length - unread.length} of ${all.length} files` +
+        (unread.length === 0 ? "" : `; no reading, so no score and not clean: ${unread.join(", ")}`),
+    );
+  } else {
+    lines.push(`   RepoRails is not available, so none of the ${all.length} files has a RepoRails score`);
+  }
+  for (const f of [...withFindings].sort((a, b) => (a.reporailsQuality ?? 0) - (b.reporailsQuality ?? 0))) {
+    const q = f.reporailsQuality !== null ? `${f.reporailsQuality.toFixed(1)}/10` : "n/a";
+    const high = f.findings.filter(fi => fi.severity === "HIGH").length;
+    lines.push(`   ${q.padStart(6)} ${f.file} (agnix:${f.agnixFindings} rr:${f.reporailsFindings} high:${high})`);
+  }
+  return lines;
+}
+
 export interface TemplateComplianceOpts {
   surface?: string[];
   writeReport?: boolean;

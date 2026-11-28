@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll } from "bun:test";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -7,7 +7,9 @@ import {
   collectComplianceSurface,
   COMPLIANCE_TOOLS,
   repoRailsReading,
+  complianceSummaryLines,
   type ComplianceReport,
+  type RepoRailsOutput,
 } from "../lib/compliance";
 import { toolProbe, type ToolProbe } from "../lib/tool-probe";
 
@@ -185,22 +187,71 @@ describe("Instruction Compliance — Layer 1 (Template Quality)", () => {
   });
 
   test("summary: print compliance scores per file", () => {
-    const scored = report.files.filter(f => f.findings.length > 0);
-    if (scored.length === 0) return;
-    console.log(`\n📋 Template Compliance (${scored.length} files, ${report.totalFindings} findings, ${report.highCount} HIGH)`);
-    if (report.overallQuality !== null) {
-      console.log(`   Overall RepoRails quality: ${report.overallQuality.toFixed(1)}/10`);
-    }
-    console.log(`   Tools: agnix=${report.toolsAvailable.agnix}, reporails=${report.toolsAvailable.reporails}`);
-    // #2595: how many RepoRails readings came from the cache, so a CI log
-    // shows the call count falling rather than asserting that it did.
-    const c = report.reporailsCache;
-    if (c) console.log(`   RepoRails cache: ${c.hits} from cache, ${c.checked} checked (${c.path ?? "off"}; ${c.version ?? "no CLI version"})`);
-    for (const f of scored.sort((a, b) => (a.reporailsQuality ?? 0) - (b.reporailsQuality ?? 0))) {
-      const q = f.reporailsQuality !== null ? `${f.reporailsQuality.toFixed(1)}/10` : "n/a";
-      const high = f.findings.filter(fi => fi.severity === "HIGH").length;
-      console.log(`   ${q.padStart(6)} ${f.file} (agnix:${f.agnixFindings} rr:${f.reporailsFindings} high:${high})`);
-    }
+    const lines = complianceSummaryLines(report);
+    if (lines.length > 0) console.log(`\n${lines.join("\n")}`);
+  });
+});
+
+// #2983: the summary listed only files with findings and counted only those.
+// A file RepoRails gave no reading has no RepoRails findings, so it vanished
+// from the list and the count with nothing said. On PR #2982 that hid 24 of
+// 33 files: @reporails/cli 0.6.9 runs `prompts/*.md` offline with no quality.
+describe("#2983: the summary names the files RepoRails did not read", () => {
+  /** `read` gets a reading, with one finding unless it is in `clean`; the rest get none. */
+  const project = (read: string[], clean: string[] = []) => {
+    const root = mkdtempSync(join(tmpdir(), "compliance-unread-"));
+    mkdirSync(join(root, "prompts"), { recursive: true });
+    writeFileSync(join(root, "AGENTS.md"), "# Agents\n\nDo the thing.\n");
+    writeFileSync(join(root, "CLAUDE.md"), "# Claude\n\nRead AGENTS.md.\n");
+    writeFileSync(join(root, "prompts", "marcus.md"), "# Marcus\n\nBuild it.\n");
+    // A reading for the files in `read`, and none for the rest: the shape a
+    // refused or offline reply takes once `repoRailsReading` has judged it.
+    const runner = async (path: string): Promise<RepoRailsOutput | null> =>
+      read.some(r => path.endsWith(r))
+        ? ({
+            quality: 7,
+            files: { [path]: { findings: clean.some(c => path.endsWith(c)) ? [] : [{ line: 1, severity: "warning", rule: "R", message: "m" }] } },
+          } as unknown as RepoRailsOutput)
+        : null;
+    return runTemplateCompliance(root, {
+      surface: ["AGENTS.md", "CLAUDE.md", "prompts/marcus.md"],
+      writeReport: false,
+      reporailsCachePath: null,
+      reporailsRunner: runner,
+      reporailsVersion: "9.9.1",
+      probes: {
+        agnix: toolProbe({ outcome: "absent", tool: "agnix", exitCode: null, reason: "PLANTED-agnix-absent" }),
+        reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED-reporails-present" }),
+      },
+    });
+  };
+
+  test("each file with no RepoRails reading is named, and the read count says how many of all", async () => {
+    const lines = complianceSummaryLines(await project(["AGENTS.md"]));
+    const readLine = lines.find(l => l.includes("RepoRails read"));
+    expect(readLine, lines.join("\n")).toBeDefined();
+    expect(readLine).toContain("RepoRails read 1 of 3 files");
+    expect(readLine).toContain("CLAUDE.md");
+    expect(readLine).toContain("prompts/marcus.md");
+    expect(readLine, "a file that was read is not named as unread").not.toContain("AGENTS.md");
+    // The header says how many of ALL the files had findings, so an unread
+    // file is not silently subtracted from the population.
+    expect(lines[0]).toContain("1 of 3 files with findings");
+  });
+
+  // CLAUDE.md is read and CLEAN: zero findings, and a reading. Deciding
+  // "unread" from `findings.length === 0` is the cheapest wrong fix (#755
+  // names it), and only a read-and-clean file can refuse it.
+  test("when every file was read, the line says so and names nothing, even a file read clean", async () => {
+    const lines = complianceSummaryLines(await project(["AGENTS.md", "CLAUDE.md", "prompts/marcus.md"], ["CLAUDE.md"]));
+    const readLine = lines.find(l => l.includes("RepoRails read"));
+    expect(readLine).toBe("   RepoRails read 3 of 3 files");
+  });
+
+  test("a run where no file has findings still prints the unread files, not nothing", async () => {
+    const lines = complianceSummaryLines(await project([]));
+    expect(lines.length, "the old summary returned early here and printed nothing").toBeGreaterThan(0);
+    expect(lines.find(l => l.includes("RepoRails read"))).toContain("RepoRails read 0 of 3 files");
   });
 });
 
