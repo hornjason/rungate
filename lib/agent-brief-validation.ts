@@ -16,6 +16,7 @@ import {
   readFileSync,
   statSync,
 } from 'fs';
+import { isRunDirectory } from './active-workflow';
 import { join } from 'path';
 import { shipSkillPath } from './ship-skill-folder';
 
@@ -98,7 +99,8 @@ const NAMED_AGENTS: AgentDef[] = [
 
 const SIZE_MAX_TURNS: Record<string, number> = { XS: 20, S: 30, M: 50, L: 75 };
 const DEFAULT_MAX_TURNS = 30;
-const SHIP_MARKER_TTL_MS = 4 * 60 * 60 * 1000;
+/** How long a marker or a state file stands for a live ship session (#2918: one window for both). */
+export const SHIP_MARKER_TTL_MS = 4 * 60 * 60 * 1000;
 
 // --- Helper Functions ---
 
@@ -123,73 +125,93 @@ function usableMarker(m: ShipMarker): boolean {
   return Boolean(m.issue && m.ts) && Number.isFinite(new Date(m.ts).getTime());
 }
 
-export function checkShipActive(workDir: string): ShipMarker | null {
-  if (!existsSync(workDir)) return null;
-  const markers: ShipMarker[] = [];
-
+/**
+ * Every run directory in the work dir, at the two layouts a run is written
+ * at: `<work dir>/<slug>` and `<work dir>/<group>/<issue>`, as
+ * `hooks/lib/findWorkflow.ts` reads them. The work dir's hidden bookkeeping
+ * (`.archive`) is not a run at either level (`isRunDirectory`, #1648).
+ */
+function runDirectories(workDir: string): string[] {
+  const out: string[] = [];
+  let entries;
   try {
-    const entries = readdirSync(workDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const markerPath = join(workDir, entry.name, '.ship-active');
-      if (existsSync(markerPath)) {
-        try {
-          const raw = readFileSync(markerPath, 'utf-8').trim();
-          if (!raw.startsWith('{')) continue;
-          const parsed = JSON.parse(raw) as ShipMarker;
-          if (usableMarker(parsed)) markers.push(parsed);
-        } catch {}
+    entries = readdirSync(workDir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !isRunDirectory(entry.name)) continue;
+    const dir = join(workDir, entry.name);
+    out.push(dir);
+    try {
+      for (const sub of readdirSync(dir, { withFileTypes: true })) {
+        if (sub.isDirectory() && isRunDirectory(sub.name)) out.push(join(dir, sub.name));
       }
-      // Nested scan for 2-level slugs
-      try {
-        const subs = readdirSync(join(workDir, entry.name), { withFileTypes: true });
-        for (const sub of subs) {
-          if (!sub.isDirectory()) continue;
-          const nested = join(workDir, entry.name, sub.name, '.ship-active');
-          if (!existsSync(nested)) continue;
-          try {
-            const raw = readFileSync(nested, 'utf-8').trim();
-            if (!raw.startsWith('{')) continue;
-            const parsed = JSON.parse(raw) as ShipMarker;
-            if (usableMarker(parsed)) markers.push(parsed);
-          } catch {}
-        }
-      } catch {}
-    }
-  } catch { return null; }
-
-  if (markers.length === 0) return null;
-  markers.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime());
-  return markers[0];
+    } catch {}
+  }
+  return out;
 }
 
+/** The newest usable `.ship-active` marker in any run directory, whatever its age. */
+export function checkShipActive(workDir: string): ShipMarker | null {
+  let newest: ShipMarker | null = null;
+  for (const dir of runDirectories(workDir)) {
+    const markerPath = join(dir, '.ship-active');
+    if (!existsSync(markerPath)) continue;
+    try {
+      const raw = readFileSync(markerPath, 'utf-8').trim();
+      if (!raw.startsWith('{')) continue;
+      const parsed = JSON.parse(raw) as ShipMarker;
+      if (usableMarker(parsed) && (!newest || new Date(parsed.ts).getTime() > new Date(newest.ts).getTime())) newest = parsed;
+    } catch {}
+  }
+  return newest;
+}
+
+/**
+ * The newest `workflow-state.json` in a live phase, dated by the file's own
+ * modification time, whatever its age. Every live-phase file is read and the
+ * newest decides: returning the first one readdir lists let a days-old DONE
+ * file hide a live BUILD run (#2899 review round 3).
+ */
 function checkWorkflowState(workDir: string): ShipMarker | null {
-  if (!existsSync(workDir)) return null;
   const BUILD_PHASES = ['BUILD', 'VERIFY', 'SHIP', 'DONE'];
-  // Every live-phase file is read and the newest decides: returning the first
-  // one readdir lists let a days-old DONE file hide a live BUILD run (#2899
-  // review round 3).
   let newest: { issue: number; mtimeMs: number } | null = null;
-  try {
-    const entries = readdirSync(workDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const wfPath = join(workDir, entry.name, 'workflow-state.json');
-      if (!existsSync(wfPath)) continue;
-      try {
-        const raw = readFileSync(wfPath, 'utf-8').trim();
-        if (!raw.startsWith('{')) continue;
-        const wf = JSON.parse(raw);
-        if (wf.issue && wf.phase && BUILD_PHASES.includes(wf.phase)) {
-          // Its age is the file's, not "now": a run that finished or crashed
-          // days ago is no session (#2899 review round 2).
-          const mtimeMs = statSync(wfPath).mtimeMs;
-          if (!newest || mtimeMs > newest.mtimeMs) newest = { issue: wf.issue, mtimeMs };
-        }
-      } catch {}
-    }
-  } catch {}
+  for (const dir of runDirectories(workDir)) {
+    const wfPath = join(dir, 'workflow-state.json');
+    if (!existsSync(wfPath)) continue;
+    try {
+      const raw = readFileSync(wfPath, 'utf-8').trim();
+      if (!raw.startsWith('{')) continue;
+      const wf = JSON.parse(raw);
+      if (wf.issue && wf.phase && BUILD_PHASES.includes(wf.phase)) {
+        // Its age is the file's, not "now": a run that finished or crashed
+        // days ago is no session (#2899 review round 2).
+        const mtimeMs = statSync(wfPath).mtimeMs;
+        if (!newest || mtimeMs > newest.mtimeMs) newest = { issue: wf.issue, mtimeMs };
+      }
+    } catch {}
+  }
   return newest ? { issue: newest.issue, ts: new Date(newest.mtimeMs).toISOString() } : null;
+}
+
+/**
+ * Whether a ship session is live, and which: the newest of the marker and the
+ * state-file evidence that is at most `SHIP_MARKER_TTL_MS` old, or null.
+ *
+ * The one decider (#2918). The early bypass read only markers while the
+ * Engineer's check read both, so a Quinn or Rook spawn whose only evidence
+ * was a live `workflow-state.json` took the bypass that an Engineer in the
+ * same state did not get the advisory for. Each source is judged by its own
+ * age, so a stale marker cannot hide a live state file, nor the reverse.
+ */
+export function liveShipSession(workDir: string, now: number = Date.now()): ShipMarker | null {
+  let newest: ShipMarker | null = null;
+  for (const m of [checkShipActive(workDir), checkWorkflowState(workDir)]) {
+    if (m === null || now - new Date(m.ts).getTime() > SHIP_MARKER_TTL_MS) continue;
+    if (!newest || new Date(m.ts).getTime() > new Date(newest.ts).getTime()) newest = m;
+  }
+  return newest;
 }
 
 function findSizingFromCheckpoint(workDir: string): string | null {
@@ -296,9 +318,7 @@ export function validateAgentBrief(
   }
 
   const agent = detectAgentDef(input);
-  const earlyShipMarker = checkShipActive(workDir);
-  const shipIsActive = earlyShipMarker &&
-    (Date.now() - new Date(earlyShipMarker.ts).getTime()) <= SHIP_MARKER_TTL_MS;
+  const shipIsActive = liveShipSession(workDir) !== null;
 
   // Bypass 3: No active ship (except Engineer)
   if (!shipIsActive && agent?.label !== 'Marcus') return { action: 'exit', outputs, signalEvents };
@@ -347,11 +367,8 @@ export function validateAgentBrief(
   // only a user can start a ship run, so a block stopped every agent working
   // an issue outside one, and a project in direct-ship mode never starts one.
   if (isEngineer) {
-    // Either source is enough, each judged by its own age: a stale marker must
-    // not hide a live ship run in workflow-state.json, and a state file left
-    // by a finished run must not stand for one (#2899 review).
-    const fresh = (m: ShipMarker | null) => m !== null && Date.now() - new Date(m.ts).getTime() <= SHIP_MARKER_TTL_MS;
-    if (!fresh(checkShipActive(workDir)) && !fresh(checkWorkflowState(workDir))) {
+    // The bypass's reading, so the two cannot disagree (#2918).
+    if (!shipIsActive) {
       outputs.push(
         `ADVISORY: no ship session — no fresh .ship-active marker in ~/.rungate/. This Engineer spawn runs without what a ship run's SCOPE adds: the issue's scope, its acceptance criteria, DISCOVERY, and sizing. Put them in the brief yourself, or start a ship run if this work needs its gates.`
       );
