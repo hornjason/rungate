@@ -703,8 +703,55 @@ describe("#2978: an automated merge's closes start the successor filing in the s
     expect(steps.indexOf(dispatch)).toBe(steps.indexOf(close) + 1);
     // `!cancelled()`: a close step that went red after closing one still starts it.
     expect(dispatch.if).toBe("${{ !cancelled() && steps.close.outputs.any == 'true' }}");
-    expect(runOf(dispatch).trim()).toBe(`gh workflow run ${CRITERION_LABEL_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --ref "$REF"`);
+    expect(runOf(dispatch)).toContain(`gh workflow run ${CRITERION_LABEL_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --ref "$REF"`);
     expect(dispatch.env).toEqual({ GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", REF: "${{ github.event.repository.default_branch }}" });
+  });
+
+  /** The dispatch step's script under bash -e, with a stub `gh` that logs its arguments and exits `code`. */
+  const runDispatch = (code: number) => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-adr-accepted-dispatch-"));
+    try {
+      const log = join(dir, "gh.log");
+      writeFileSync(join(dir, "gh"), `#!/usr/bin/env bash\necho "$*" >> ${JSON.stringify(log)}\nexit ${code}\n`, { mode: 0o755 });
+      const r = spawnSync("bash", ["-e", "-c", runOf(dispatch)], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: "o/r", REF: "main" },
+      });
+      return { status: r.status, stdout: r.stdout, calls: readFileSync(log, "utf-8") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // Review of #2979: the closes have already landed when this step runs, and
+  // the daily sweep still files what they left owed. So a dispatch that cannot
+  // start — the consumer deleted or disabled the workflow — is a warning that
+  // says so, not a red run for closes that worked.
+  test("a dispatch that cannot start warns, naming the workflow and the daily sweep, and does not fail the run", () => {
+    const ok = runDispatch(0);
+    expect(ok.status).toBe(0);
+    expect(ok.calls.trim()).toBe(`workflow run ${CRITERION_LABEL_WORKFLOW_FILE} --repo o/r --ref main`);
+    expect(ok.stdout, "a dispatch that started says nothing").not.toContain("::warning");
+    const refused = runDispatch(1);
+    expect(refused.status, "the closes landed; a missing dispatch must not turn the run red").toBe(0);
+    expect(refused.stdout).toContain("::warning");
+    expect(refused.stdout).toContain(CRITERION_LABEL_WORKFLOW_FILE);
+    expect(refused.stdout).toContain("daily sweep");
+  });
+
+  // Review of #2979: a dispatched run is the scheduled run, early. It runs
+  // the sweep AND the labelling pass over every open issue, because that step
+  // is gated only on the event not being a close, and a dispatch has no
+  // action. Pinned here so a change to either is a change to this sentence.
+  test("a dispatched run is the daily run: the labelling pass runs on a dispatch as well as the sweep", () => {
+    const label = both.label.jobs[CRITERION_LABEL_JOB].steps.find((s: any) => String(s.run ?? "").includes(" criterion-label "));
+    expect(label, "no labelling step").toBeDefined();
+    expect(label.if).toBe("github.event.action != 'closed'");
+    // A dispatch carries no issue, so ISSUE is empty and no --issue is added: every open issue.
+    expect(label.env.ISSUE).toBe("${{ github.event.issue.number }}");
+    expect(String(label.run)).toContain('if [ -n "${ISSUE}" ]; then');
+    expect(String(dispatch.name)).toContain("daily pass");
   });
 
   test("the workflow it dispatches is the one the scaffold writes, it accepts a dispatch, and a dispatched run sweeps", () => {
