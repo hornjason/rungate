@@ -20,17 +20,24 @@
  * - A specifier matching the root `tsconfig.json`'s `paths` (through its
  *   `extends`), resolved from `baseUrl`, or from the config that declares
  *   `paths` when there is no `baseUrl`; then one resolved from `baseUrl`.
+ * - A `#` specifier through the root package.json's `imports`, when its
+ *   target is a path (`"#lib/*": "./src/lib/*.ts"`).
  * - A package or builtin specifier names nothing in the tree and is not
  *   followed.
+ * - A file that is not JavaScript or TypeScript is listed. Data, images,
+ *   fonts and media import nothing; any other file (a stylesheet, a `.svelte`
+ *   or `.vue` component) is UNMEASURED for its imports.
  *
  * ## What is UNMEASURED
  *
  * Anything that could not be followed is listed with the file that imports
  * it, never dropped: a computed `import()` or `require()`, a specifier that
  * resolves to no file, one that leaves the repository or reaches a file
- * through a link out of it, a file that cannot be read or parsed, and every
- * bare specifier when the tsconfig cannot be read, since any of them could be
- * an alias. A reading with fewer files and nothing listed here would look
+ * through a link out of it, a file that cannot be read or parsed, every bare
+ * specifier when the tsconfig cannot be read (since any of them could be an
+ * alias), a `#` specifier package.json does not map to a path, and a package
+ * linked into node_modules from inside the repository (a workspace package,
+ * which is the repository's own code). A reading with fewer files and nothing listed here would look
  * complete (SUCCESS.md claim 4).
  *
  * A file the tree spells differently (`./Foo` for `foo.ts`) resolves to no
@@ -41,7 +48,7 @@
  * Only the root `tsconfig.json` is read. A nested package with its own
  * tsconfig resolves its aliases through the root's.
  */
-import { readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { builtinModules } from "module";
 import { join, posix, relative, sep } from "path";
 import { parse } from "acorn";
@@ -70,8 +77,10 @@ export interface FeatureFiles {
   unmeasured: UnmeasuredImport[];
 }
 
-/** Files read for their imports. Anything else a feature imports (JSON, CSS) is listed and not read. */
+/** Files read for their imports. */
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+/** Files that import nothing: data, images, fonts, media. Any other file a feature reaches is listed, and UNMEASURED for its imports. */
+const LEAF = /\.(json|json5|ya?ml|csv|txt|md|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|wasm|mp3|mp4|webm|wav|ogg)$/i;
 const EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"];
 /** A specifier written with the extension the compiled file will have, for a source file that has another. */
 const WRITTEN_FOR: Array<[string, string[]]> = [
@@ -120,7 +129,21 @@ export function featureFiles(root: string, features: readonly { name: string; en
   const rootReal = realpathSync(root);
   const lookup = (rel: string) => look(root, rootReal, rel, list);
   const parsed = new Map<string, Written[] | { unparsed: string }>();
-  const aliases = readAliases(root);
+  const resolver: Resolver = {
+    aliases: readAliases(root),
+    imports: readPackageImports(root),
+    lookup,
+    linkedPackage: name => {
+      const at = join(root, "node_modules", name);
+      try {
+        if (!lstatSync(at).isSymbolicLink()) return null;
+        const inside = relative(rootReal, realpathSync(at));
+        return inside === ".." || inside.startsWith(`..${sep}`) || inside.startsWith(sep) ? null : inside.split(sep).join("/");
+      } catch {
+        return null;
+      }
+    },
+  };
 
   return features.map(feature => {
     const reached = new Map<string, FeatureFile>();
@@ -141,7 +164,12 @@ export function featureFiles(root: string, features: readonly { name: string; en
 
     for (let i = 0; i < queue.length; i++) {
       const from = queue[i];
-      if (!SOURCE.test(from)) continue;
+      if (!SOURCE.test(from)) {
+        // Review of #2975: a file that can import (a stylesheet, a .svelte or
+        // .vue component) is listed, and that its imports were not read is said.
+        if (!LEAF.test(from)) unmeasured.push({ from, specifier: null, why: "is not JavaScript or TypeScript, so its imports were not read" });
+        continue;
+      }
       let written = parsed.get(from);
       if (written === undefined) {
         written = readImports(root, from);
@@ -156,7 +184,7 @@ export function featureFiles(root: string, features: readonly { name: string; en
           unmeasured.push({ from, specifier: null, why: `${w.computed === "import()" ? "an import()" : "a require()"} whose specifier is computed` });
           continue;
         }
-        const r = resolve(from, w.specifier, aliases, lookup);
+        const r = resolve(from, w.specifier, resolver);
         if (r.kind === "outside-tree") continue;
         if (r.kind === "unmeasured") {
           unmeasured.push({ from, specifier: w.specifier, why: r.why });
@@ -215,42 +243,85 @@ function lookupWhy(at: Lookup): string {
 
 type Resolution = { kind: "file"; path: string } | { kind: "outside-tree" } | { kind: "unmeasured"; why: string };
 
+/** What the walk needs to resolve a specifier that is not relative: the tsconfig's aliases, package.json's `imports`, and the tree. */
+interface Resolver {
+  aliases: Aliases;
+  imports: PackageImports;
+  lookup: (rel: string) => Lookup;
+  /** Where `node_modules/<name>` really is, repository-relative, when it is a link into the repository; null otherwise. */
+  linkedPackage: (name: string) => string | null;
+}
+
+/** " (the tree spells it '…')", or nothing. */
+const spelledAs = (spelled: string | null) => (spelled === null ? "" : ` (the tree spells it '${spelled}')`);
+
 /** Where `specifier`, written in `from`, leads. */
-function resolve(from: string, specifier: string, aliases: Aliases, lookup: (rel: string) => Lookup): Resolution {
+function resolve(from: string, specifier: string, r: Resolver): Resolution {
   if (specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../")) {
     const base = posix.normalize(posix.join(posix.dirname(from), specifier));
     if (base === ".." || base.startsWith("../")) return { kind: "unmeasured", why: "leaves the repository" };
-    return firstFile(base, lookup, "resolves to no file in the tree");
+    const p = probe(base, r.lookup);
+    return p.kind === "none" ? { kind: "unmeasured", why: `resolves to no file in the tree${spelledAs(p.spelled)}` } : p;
   }
   if (specifier.startsWith("/")) return { kind: "unmeasured", why: "is an absolute path, which names no file in the repository" };
   if (specifier.startsWith("node:") || specifier.startsWith("bun:") || BUILTINS.has(specifier)) return { kind: "outside-tree" };
-  if (aliases.kind === "unread") {
-    return { kind: "unmeasured", why: `tsconfig.json could not be read, so whether this is a path alias is unknown (${aliases.why})` };
+  // Review of #2975: a `#` specifier is the package's own subpath import,
+  // which can name a file in the tree.
+  if (specifier.startsWith("#")) return resolveImport(specifier, r);
+  if (r.aliases.kind === "unread") {
+    return { kind: "unmeasured", why: `tsconfig.json could not be read, so whether this is a path alias is unknown (${r.aliases.why})` };
   }
-  const match = matchPaths(specifier, aliases.paths);
+  const match = matchPaths(specifier, r.aliases.paths);
   if (match) {
+    let spelled: string | null = null;
     for (const target of match.targets) {
-      const base = posix.normalize(posix.join(aliases.baseUrl ?? aliases.pathsFrom, target.replace("*", match.star)));
+      const base = posix.normalize(posix.join(r.aliases.baseUrl ?? r.aliases.pathsFrom, target.replace("*", match.star)));
       if (base === ".." || base.startsWith("../")) continue;
-      const r = firstFile(base, lookup, "");
-      if (r.kind === "file" || (r.kind === "unmeasured" && r.why !== "")) return r;
+      const p = probe(base, r.lookup);
+      if (p.kind !== "none") return p;
+      spelled ??= p.spelled;
     }
-    return { kind: "unmeasured", why: `matches the tsconfig path '${match.pattern}' and resolves to no file in the tree` };
+    return { kind: "unmeasured", why: `matches the tsconfig path '${match.pattern}' and resolves to no file in the tree${spelledAs(spelled)}` };
   }
-  if (aliases.baseUrl !== null) {
-    const r = firstFile(posix.normalize(posix.join(aliases.baseUrl, specifier)), lookup, "");
-    if (r.kind === "file" || (r.kind === "unmeasured" && r.why !== "")) return r;
+  if (r.aliases.baseUrl !== null) {
+    const p = probe(posix.normalize(posix.join(r.aliases.baseUrl, specifier)), r.lookup);
+    if (p.kind !== "none") return p;
+    // Review of #2975: a name the tree holds under another spelling is a
+    // broken import on a case-sensitive file system, never a package.
+    if (p.spelled !== null) return { kind: "unmeasured", why: `resolves from baseUrl to no file in the tree${spelledAs(p.spelled)}` };
+  }
+  // Review of #2975: a workspace package linked into node_modules from inside
+  // the repository is the repository's own code, which this does not follow.
+  const name = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
+  const linked = r.linkedPackage(name);
+  if (linked !== null) {
+    return { kind: "unmeasured", why: `names a package linked into node_modules from '${linked}' inside the repository, which this reader does not follow` };
   }
   return { kind: "outside-tree" };
 }
 
+/** A `#` subpath import, through the root package.json's `imports`. */
+function resolveImport(specifier: string, r: Resolver): Resolution {
+  if (r.imports.kind === "unread") return { kind: "unmeasured", why: `package.json could not be read, so this subpath import is unresolved (${r.imports.why})` };
+  const match = matchPaths(specifier, Object.entries(r.imports.map).map(([pattern, target]) => ({ pattern, targets: [target as never] })));
+  if (!match) return { kind: "unmeasured", why: "matches no entry in package.json's imports" };
+  const target: unknown = match.targets[0];
+  if (typeof target !== "string") return { kind: "unmeasured", why: `matches package.json's imports '${match.pattern}', whose conditions this reader does not resolve` };
+  if (!target.startsWith("./")) return { kind: "outside-tree" };
+  const base = posix.normalize(target.replace("*", match.star));
+  if (base === ".." || base.startsWith("../")) return { kind: "unmeasured", why: "leaves the repository" };
+  const p = probe(base, r.lookup);
+  return p.kind === "none"
+    ? { kind: "unmeasured", why: `matches package.json's imports '${match.pattern}' and resolves to no file in the tree${spelledAs(p.spelled)}` }
+    : p;
+}
+
 /**
- * The first file `base` names, trying the extensions a specifier leaves off.
- * `none` is the reason when nothing is there; a spelling the tree holds
- * differently is named in it, and a link out of the tree or an unreadable
- * path is its own reason.
+ * The first file `base` names, trying the extensions a specifier leaves off;
+ * `none` when nothing is there, with the first spelling the tree holds
+ * differently. A link out of the tree or an unreadable path is its own reason.
  */
-function firstFile(base: string, lookup: (rel: string) => Lookup, none: string): Resolution {
+function probe(base: string, lookup: (rel: string) => Lookup): Resolution | { kind: "none"; spelled: string | null } {
   const candidates = [base, ...EXTENSIONS.map(e => base + e)];
   for (const [written, sources] of WRITTEN_FOR) {
     if (base.endsWith(written)) for (const s of sources) candidates.push(base.slice(0, -written.length) + s);
@@ -265,8 +336,7 @@ function firstFile(base: string, lookup: (rel: string) => Lookup, none: string):
     if (at.kind === "unread") return { kind: "unmeasured", why: `resolves to '${c}', which could not be read (${at.why})` };
     if (at.kind === "spelled" && spelled === null) spelled = at.as;
   }
-  if (none === "") return { kind: "unmeasured", why: "" };
-  return { kind: "unmeasured", why: spelled === null ? none : `${none} (the tree spells it '${spelled}')` };
+  return { kind: "none", spelled };
 }
 
 /** The `paths` entry TypeScript would use: an exact key, else the wildcard key with the longest prefix. */
@@ -287,6 +357,27 @@ function matchPaths(specifier: string, paths: Array<{ pattern: string; targets: 
     }
   }
   return best;
+}
+
+/** The root package.json's `imports` map, for `#` specifiers. No file or no map is an empty map; a file that cannot be read is `unread`. */
+type PackageImports = { kind: "read"; map: Record<string, unknown> } | { kind: "unread"; why: string };
+
+function readPackageImports(root: string): PackageImports {
+  let text: string;
+  try {
+    text = readFileSync(join(root, "package.json"), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "read", map: {} };
+    return { kind: "unread", why: (e as NodeJS.ErrnoException).code ?? String(e) };
+  }
+  try {
+    const pkg = JSON.parse(text) as { imports?: unknown };
+    if (pkg.imports === undefined) return { kind: "read", map: {} };
+    if (typeof pkg.imports !== "object" || pkg.imports === null || Array.isArray(pkg.imports)) return { kind: "unread", why: "its imports is not an object" };
+    return { kind: "read", map: pkg.imports as Record<string, unknown> };
+  } catch (e) {
+    return { kind: "unread", why: `not JSON (${(e as Error).message})` };
+  }
 }
 
 /** Bun's JSONC reader: comments and trailing commas, as tsconfig allows. */

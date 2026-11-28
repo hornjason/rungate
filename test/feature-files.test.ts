@@ -132,15 +132,57 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
     expect(paths(r)).toEqual(["src/b.ts", "src/cases.ts"]);
   });
 
-  test("a file that is not source is listed and not read for imports", () => {
+  test("a file that is not source is listed; data is a leaf, and a file that can import says its imports were not read", () => {
     const root = tree({
-      "src/cases.ts": `import data from "./data.json";\nimport "./styles.css";\n`,
+      "src/cases.ts": `import data from "./data.json";\nimport "./styles.css";\nimport Card from "./Card.svelte";\n`,
       "src/data.json": `{ "import": "./nothing" }\n`,
       "src/styles.css": `@import "./nothing.css";\n`,
+      "src/Card.svelte": `<script>import { store } from "./store";</script>\n`,
     });
     const r = one(root, ["src/cases.ts"]);
-    expect(paths(r)).toEqual(["src/cases.ts", "src/data.json", "src/styles.css"]);
-    expect(r.unmeasured).toEqual([]);
+    expect(paths(r)).toEqual(["src/Card.svelte", "src/cases.ts", "src/data.json", "src/styles.css"]);
+    // Review of #2975: a .svelte or .css file can import, so that its imports were not read is said.
+    expect(why(r)).toEqual([
+      "src/styles.css -: is not JavaScript or TypeScript, so its imports were not read",
+      "src/Card.svelte -: is not JavaScript or TypeScript, so its imports were not read",
+    ]);
+  });
+
+  // Review of #2975: Bun keeps a value import nothing references, as a
+  // side-effect import loads at run time; this row goes red if that stops.
+  test("a value import nothing references is still followed", () => {
+    const root = tree({ "src/cases.ts": `import { register } from "./register";\nexport const x = 1;\n`, "src/register.ts": `export const register = 1;\n` });
+    expect(paths(one(root, ["src/cases.ts"]))).toEqual(["src/cases.ts", "src/register.ts"]);
+  });
+
+  test("a `#` subpath import resolves through package.json's imports, or says why it does not", () => {
+    const root = tree({
+      "package.json": JSON.stringify({ imports: { "#lib/*": "./src/lib/*.ts", "#cfg": "./src/config.ts", "#cond": { node: "./src/x.js" }, "#pkg": "lodash" } }),
+      "src/cases.ts": `import { fmt } from "#lib/fmt";\nimport cfg from "#cfg";\nimport c from "#cond";\nimport m from "#missing";\nimport p from "#pkg";\n`,
+      "src/lib/fmt.ts": `export const fmt = 1;\n`,
+      "src/config.ts": `export default 1;\n`,
+    });
+    const r = one(root, ["src/cases.ts"]);
+    expect(paths(r)).toEqual(["src/cases.ts", "src/config.ts", "src/lib/fmt.ts"]);
+    expect(why(r)).toEqual([
+      "src/cases.ts #cond: matches package.json's imports '#cond', whose conditions this reader does not resolve",
+      "src/cases.ts #missing: matches no entry in package.json's imports",
+    ]);
+  });
+
+  test("a workspace package linked into node_modules from inside the repository is named, and an installed one is not", () => {
+    const root = tree({
+      "src/cases.ts": `import { s } from "@acme/shared";\nimport React from "react";\n`,
+      "packages/shared/index.ts": `export const s = 1;\n`,
+      "node_modules/react/index.js": `module.exports = {};\n`,
+    });
+    mkdirSync(join(root, "node_modules", "@acme"), { recursive: true });
+    symlinkSync(join(root, "packages", "shared"), join(root, "node_modules", "@acme", "shared"));
+    const r = one(root, ["src/cases.ts"]);
+    expect(paths(r)).toEqual(["src/cases.ts"]);
+    expect(why(r)).toEqual([
+      "src/cases.ts @acme/shared: names a package linked into node_modules from 'packages/shared' inside the repository, which this reader does not follow",
+    ]);
   });
 
   test("a file reached only through `import type` is not a run-time import and is not followed", () => {
@@ -229,6 +271,22 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       const r = one(root, ["src/cases.ts"]);
       expect(paths(r)).toEqual(["src/cases.ts"]);
       expect(why(r)).toEqual(["src/cases.ts ./o: resolves to 'src/o.ts', which leads outside the repository through a link"]);
+    });
+
+    // Review of #2975: an alias spelled differently is named too, never taken for a package.
+    test("a specifier spelled differently under baseUrl or a tsconfig path names the spelling", () => {
+      const root = tree({
+        "tsconfig.json": `{ "compilerOptions": { "baseUrl": "src", "paths": { "@/*": ["./*"] } } }\n`,
+        "src/cases.ts": `import { u } from "Utils/a";\nimport { g } from "@/Gone";\n`,
+        "src/utils/a.ts": `export const u = 1;\n`,
+        "src/gone.ts": `export const g = 1;\n`,
+      });
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts Utils/a: resolves from baseUrl to no file in the tree (the tree spells it 'src/utils/a.ts')",
+        "src/cases.ts @/Gone: matches the tsconfig path '@/*' and resolves to no file in the tree (the tree spells it 'src/gone.ts')",
+      ]);
     });
 
     test("a specifier the tree spells differently gives the same answer on every file system", () => {
