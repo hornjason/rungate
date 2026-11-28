@@ -427,6 +427,11 @@ const PATH_TOKEN_RULES: Array<{ token: string; reads: string[]; subject: Subject
   { token: "lib/x.ts—SUCCESS.md", reads: ["lib/x.ts"], subject: "dropped", main: { reads: ["lib/x.ts—SUCCESS.md"], subject: "lib/x.ts—SUCCESS.md" }, rule: "the run nearest a clause is an unread file, so the clause is checked nowhere" },
   { token: "lib/a.ts —", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: null }, rule: "a token with no letter or digit passes the clause to the token before it" },
   { token: "lib/a.ts — ,", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: null }, rule: "likewise across more than one such token" },
+  // Review of #2968: a glob hides only its own span, never a path glued to it.
+  { token: "lib/a.ts—src/*/x.ts", reads: ["lib/a.ts"], subject: "dropped", main: { reads: ["lib/a.ts—src/*/x.ts"], subject: "lib/a.ts—src/*/x.ts" }, rule: "a listed path glued to a glob is read, and the glob is not" },
+  { token: "`lib/gone.ts`/`scripts/*.ts`", reads: ["lib/gone.ts"], subject: "dropped", main: { reads: ["lib/gone.ts", "scripts/*.ts"], subject: "scripts/*.ts" }, rule: "likewise when the glob comes after a slash" },
+  { token: "src/*/x.ts—lib/a.ts", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: "lib/a.ts" }, rule: "a glob before a listed path does not hide it" },
+  { token: "hooks/pre-commit.sh —", reads: [], subject: "dropped", main: { reads: [], subject: null }, rule: "a separator passes the clause to an unread file before it, whose clause is checked nowhere (#2897)" },
 ];
 
 describe("#2897: one table of token rules, run through both readers", () => {
@@ -441,6 +446,6 @@ describe("#2897: one table of token rules, run through both readers", () => {
 
   test("the table names main's reading for every row, and says which rows changed", () => {
     const changed = PATH_TOKEN_RULES.filter(r => JSON.stringify(r.main) !== JSON.stringify({ reads: r.reads, subject: r.subject })).map(r => r.token);
-    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,"]);
+    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —"]);
   });
 });

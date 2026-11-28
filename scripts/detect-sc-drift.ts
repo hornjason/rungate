@@ -49,7 +49,10 @@ export type PathToken =
 /** A run of path characters: letters and digits in any script, since a file name is not only ASCII. */
 const PATH_RUN = /[\p{L}\p{M}\p{N}_.@~/+-]+/gu;
 
-/** A wildcard with a path character on both sides: the token is a glob, a pattern rather than a file. */
+/** A span of path characters and wildcards: one path, or one glob (review of #2968). */
+const PATH_OR_GLOB_SPAN = /[\p{L}\p{M}\p{N}_.@~/+*-]+/gu;
+
+/** A wildcard with a path character on both sides: its span is a glob, a pattern rather than a file. */
 const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
 
 /**
@@ -64,16 +67,24 @@ const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
  *   (`key:lib/x.ts`). What follows a run (`lib/x.ts:10-20`, `lib/x.ts#L42`,
  *   `lib/x.ts's`) does not stop it naming the file. The extension ends where
  *   the run ends, so `lib/parser.tsx` is not `lib/parser.ts`.
- * - A glob is no file: a token holding one (`lib/*.ts`, or a wildcard between
- *   two directories) is one path this reader does not read, and no run of it
- *   is read.
+ * - A glob is no file: its span, the path characters and wildcards around a
+ *   wildcard that has a path character on both sides (`lib/*.ts`, or a
+ *   wildcard between two directories), is one path this reader does not
+ *   read. Only that span: a listed path glued to it in the same token, as in
+ *   `lib/a.ts—src/` + `*` + `/x.ts`, is still read (review of #2968). A
+ *   wildcard with no path character on one side is emphasis (`**lib/x.ts**`).
  */
 export function classifyPathRuns(raw: string): PathToken[] {
-  if (GLOB.test(raw)) return [{ kind: "unread-file" }];
   const out: PathToken[] = [];
-  for (const run of raw.matchAll(PATH_RUN)) {
-    const token = pathRun(run[0].replace(/\.+$/, ""));
-    if (token.kind !== "none") out.push(token);
+  for (const span of raw.matchAll(PATH_OR_GLOB_SPAN)) {
+    if (GLOB.test(span[0])) {
+      out.push({ kind: "unread-file" });
+      continue;
+    }
+    for (const run of span[0].matchAll(PATH_RUN)) {
+      const token = pathRun(run[0].replace(/\.+$/, ""));
+      if (token.kind !== "none") out.push(token);
+    }
   }
   return out;
 }
