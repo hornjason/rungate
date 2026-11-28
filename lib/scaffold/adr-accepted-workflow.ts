@@ -29,6 +29,7 @@
  * step reads as satisfied, and a missing family is not "nothing to place".
  */
 import { boardProjectRun } from "./board-project-step";
+import { CRITERION_LABEL_WORKFLOW_FILE } from "./criterion-label-workflow";
 
 /** The file this module generates, under `.github/workflows/`. */
 export const ADR_ACCEPTED_WORKFLOW_FILE = "adr-accepted.yml";
@@ -215,8 +216,9 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
     workflows: [${JSON.stringify(mergeName)}]
     types: [completed]`;
   const mergePermission = mergeName === null ? "" : `
-  # The range read lists this workflow's own successful runs (ADR-022).
-  actions: read
+  # The range read lists this workflow's own successful runs (ADR-022), and
+  # after a close the job dispatches ${CRITERION_LABEL_WORKFLOW_FILE} (#2978).
+  actions: write
   # The merged pull requests, and the issues each declares closed (SC-2788).
   pull-requests: read`;
   // #2842: on a merge-triggered run, whether anything merged is decided
@@ -271,16 +273,38 @@ ${buildMergedGateScript().split("\n").map(l => `          ${l}`).join("\n")}`;
   // acceptance gate: it depends on no planning step, and a bot merge of a
   // change that is not an ADR declares issues too. A push run is a person's
   // merge, and GitHub closes its issues itself.
+  //
+  // #2978: those closes use the same token, so they start no workflow, and
+  // ${CRITERION_LABEL_WORKFLOW_FILE}'s `issues: closed` run never files the successor a
+  // close left owed; only its daily sweep did, up to a day later. The close
+  // step says whether it closed anything, and the next step dispatches that
+  // workflow, which sweeps: `workflow_dispatch` is one of the two events a
+  // GITHUB_TOKEN call does start a run for. `!cancelled()`, so a close step
+  // that went red after closing one still starts it.
   const closeStep =
     mergeName === null
       ? ""
       : `
 
       - name: Close the issues a merge made by automation declared
+        id: close
         if: \${{ !cancelled() && github.event_name == 'workflow_run'${gate} }}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-        run: ${cli} close-merged-references --since-last-run ${ADR_ACCEPTED_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --write`;
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/close-merged-references.out"
+          code=0
+          ${cli} close-merged-references --since-last-run ${ADR_ACCEPTED_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --write | tee "$out" || code=$?
+          if grep -q '^closed #' "$out"; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
+          exit "$code"
+
+      - name: File the successors those closes left owed, now rather than on the daily sweep
+        if: \${{ !cancelled() && steps.close.outputs.any == 'true' }}
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          REF: \${{ github.event.repository.default_branch }}
+        run: gh workflow run ${CRITERION_LABEL_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --ref "$REF"`;
   const indent = (script: string) => script.split("\n").map(l => (l === "" ? "" : `          ${l}`)).join("\n");
   // JSON is a YAML double-quoted scalar, so a quote or backslash in a value
   // stays inside it.

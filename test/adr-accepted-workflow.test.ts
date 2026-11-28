@@ -36,6 +36,7 @@ import {
   buildMergedGateScript,
   mergeWorkflowWarning,
 } from "../lib/scaffold/adr-accepted-workflow";
+import { CRITERION_LABEL_JOB, CRITERION_LABEL_WORKFLOW_FILE, CRITERION_SWEEP_STEP_ID } from "../lib/scaffold/criterion-label-workflow";
 import { createCiWorkflows } from "../lib/scaffold/steps";
 import { workflowCensus } from "../lib/scaffold/workflow-census";
 
@@ -608,7 +609,8 @@ describe("SC-2788: a merge-triggered run closes the issues the merged pull reque
   });
 
   test("SC-2788: reading the merged pull requests needs pull-requests: read, and nothing else is widened", () => {
-    expect(doc.permissions).toEqual({ contents: "read", issues: "write", actions: "read", "pull-requests": "read" });
+    // actions: write, not read, since #2978: the job dispatches criterion-label.yml after a close.
+    expect(doc.permissions).toEqual({ contents: "read", issues: "write", actions: "write", "pull-requests": "read" });
   });
 
   test("SC-2788: with no merge workflow named, or one refused by name, there is no such step and no wider permission", () => {
@@ -618,6 +620,109 @@ describe("SC-2788: a merge-triggered run closes the issues the merged pull reque
       expect(s.some(x => runOf(x).includes("close-merged-references")), JSON.stringify(board)).toBe(false);
       expect(d.permissions, JSON.stringify(board)).toEqual({ contents: "read", issues: "write" });
     }
+  });
+});
+
+/**
+ * #2978: a close made with the job's own token starts no workflow, so
+ * criterion-label.yml's `issues: closed` run never fired for these closes, and
+ * a criterion they left owed waited for the next daily sweep. The close step
+ * now says whether it closed anything, and when it did, the job dispatches
+ * criterion-label.yml: `workflow_dispatch` is one of the two events a
+ * GITHUB_TOKEN call does start a run for, and a dispatched run sweeps.
+ */
+describe("#2978: an automated merge's closes start the successor filing in the same run", () => {
+  const BOARD = { engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine", mergeWorkflow: "approve-on-green" };
+  /** adr-accepted.yml and criterion-label.yml from one scaffold run. */
+  const both = (() => {
+    const root = mkdtempSync(join(tmpdir(), "rg-adr-accepted-2978-"));
+    try {
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(
+        join(root, ".claude", "rungate", "config.json"),
+        JSON.stringify({ project: "fixture", repo: "fixture/fixture", ci: { bunVersion: "1.3.14" }, test: { command: "bun test" }, board: BOARD }),
+      );
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "0.0.0" }));
+      createCiWorkflows(root, [], { force: true });
+      const read = (f: string) => Bun.YAML.parse(readFileSync(join(root, ".github", "workflows", f), "utf-8")) as any;
+      return { adr: read(ADR_ACCEPTED_WORKFLOW_FILE), label: read(CRITERION_LABEL_WORKFLOW_FILE) };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  })();
+  const steps: any[] = both.adr.jobs[ADR_ACCEPTED_JOB].steps;
+  const runOf = (s: any) => String(s?.run ?? "");
+  const close = steps.find(s => runOf(s).includes("close-merged-references"));
+  const dispatch = steps.find(s => runOf(s).includes("gh workflow run"));
+
+  /** The close step's script under bash -e, with a stub `bunx` that prints `lines` and exits `code`. */
+  const runClose = (lines: string[], code: number) => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-adr-accepted-close-"));
+    try {
+      const body = lines.map(l => `echo ${JSON.stringify(l)}`).join("\n");
+      writeFileSync(join(dir, "bunx"), `#!/usr/bin/env bash\n${body}\nexit ${code}\n`, { mode: 0o755 });
+      const out = join(dir, "output");
+      writeFileSync(out, "");
+      const r = spawnSync("bash", ["-e", "-c", runOf(close)], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_OUTPUT: out, GITHUB_REPOSITORY: "o/r", RUNNER_TEMP: dir },
+      });
+      return { status: r.status, stdout: r.stdout, output: readFileSync(out, "utf-8") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("the close step says it closed something only when an issue was closed, and keeps the command's exit", () => {
+    const closed = runClose(["closed #12 (declared by #34)"], 0);
+    expect(closed.status).toBe(0);
+    expect(closed.output).toBe("any=true\n");
+    expect(closed.stdout, "the command's own lines are still printed").toContain("closed #12 (declared by #34)");
+    const left = runClose(["leave #12 (declared by #34): already closed"], 0);
+    expect(left.status).toBe(0);
+    expect(left.output, "a run that closed nothing starts nothing").toBe("");
+    // A later close failed after one succeeded: the step is red, and the one
+    // it closed still starts its successor.
+    const partial = runClose(["closed #12 (declared by #34)", "close-merged-references: 1 close(s) failed"], 1);
+    expect(partial.status).toBe(1);
+    expect(partial.output).toBe("any=true\n");
+  });
+
+  test("the line the step looks for is the line the command prints when it closes an issue, and only then", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "close-merged-references.ts"), "utf-8");
+    const printed = [...src.matchAll(/console\.log\(`([^`]*)`\)/g)].map(m => m[1]);
+    // The step greps `^closed #`: exactly one printed line starts so, and it is the write.
+    expect(printed.filter(l => l.startsWith("closed #"))).toEqual(["closed #${v.issue} (declared by #${v.pr})"]);
+    expect(runOf(close)).toContain("grep -q '^closed #'");
+  });
+
+  test("right after the close, and only when it closed one, the job dispatches criterion-label.yml on the default branch", () => {
+    expect(close.id).toBe("close");
+    expect(dispatch, "no step dispatches the successor filing").toBeDefined();
+    expect(steps.indexOf(dispatch)).toBe(steps.indexOf(close) + 1);
+    // `!cancelled()`: a close step that went red after closing one still starts it.
+    expect(dispatch.if).toBe("${{ !cancelled() && steps.close.outputs.any == 'true' }}");
+    expect(runOf(dispatch).trim()).toBe(`gh workflow run ${CRITERION_LABEL_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --ref "$REF"`);
+    expect(dispatch.env).toEqual({ GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", REF: "${{ github.event.repository.default_branch }}" });
+  });
+
+  test("the workflow it dispatches is the one the scaffold writes, it accepts a dispatch, and a dispatched run sweeps", () => {
+    expect(both.label.on).toHaveProperty("workflow_dispatch");
+    const sweep = both.label.jobs[CRITERION_LABEL_JOB].steps.find((s: any) => s.id === CRITERION_SWEEP_STEP_ID);
+    expect(String(sweep.if)).toContain("github.event_name == 'workflow_dispatch'");
+    expect(String(sweep.run)).toContain("criterion-successor --sweep");
+  });
+
+  test("dispatching needs actions: write, and nothing else is widened", () => {
+    expect(both.adr.permissions).toEqual({ contents: "read", issues: "write", actions: "write", "pull-requests": "read" });
+  });
+
+  test("with no merge workflow named there is no close, no dispatch, and no actions permission", () => {
+    const d = Bun.YAML.parse(generated({ engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine" })) as any;
+    const s: any[] = d.jobs[ADR_ACCEPTED_JOB].steps;
+    expect(s.some(x => runOf(x).includes("gh workflow run"))).toBe(false);
+    expect(d.permissions).toEqual({ contents: "read", issues: "write" });
   });
 });
 
