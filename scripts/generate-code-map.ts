@@ -191,10 +191,12 @@ function routerLabel(base: Node): string {
  * One binding a scope holds: whether it is a router the file creates, and its
  * initial value. `chain` is the scopes in force where it was declared, so a
  * name inside its value resolves there and not at whatever call reads it
- * (#2972). `reassigned` is set when the code assigns to it again: its
- * declared value is then not known to be the one a reader sees (#2972).
+ * (#2972). `reassigned` is set when the code assigns to it again, by `=`,
+ * by destructuring or by a for-in or for-of loop: its declared value is then
+ * not known to be the one a reader sees (#2972). `assigned` holds what each
+ * assignment gave it, so the routes written there are not lost either.
  */
-type Binding = { router: boolean; init?: Node; chain?: Scope[]; reassigned?: boolean };
+type Binding = { router: boolean; init?: Node; chain?: Scope[]; reassigned?: boolean; assigned?: Node[] };
 type Scope = Map<string, Binding>;
 type Resolve = (name: string) => Binding | undefined;
 
@@ -295,6 +297,33 @@ const bareName = (n: Node | undefined): string =>
 /** Whether a compiled call creates a `<Route>` element, however its props are written. */
 const isRouteElement = (n: Node): boolean => n.type === "CallExpression" && isJsxCall(n) && bareName(n.arguments[0]) === "Route";
 
+/** React Router's calls that turn `<Route>` elements into the same tree as objects: read through. */
+const FROM_ELEMENTS = new Set(["createRoutesFromElements", "createRoutesFromChildren"]);
+
+/** Every `<Route>` element written inside `n`, at any depth, callbacks included. */
+function routesWithin(n: unknown, out: Node[] = []): Node[] {
+  if (Array.isArray(n)) {
+    for (const c of n) routesWithin(c, out);
+    return out;
+  }
+  if (!isNode(n)) return out;
+  if (isRouteElement(n)) out.push(n);
+  for (const k of Object.keys(n)) if (k !== "type" && typeof n[k] === "object") routesWithin(n[k], out);
+  return out;
+}
+
+/**
+ * Where a walk declines to descend (review of #3022). Every `<Route>` written
+ * inside `parts` is marked reached, so none is walked again from the root as
+ * if it had no parent, and `entry` is recorded as unread: always, or only
+ * when a route was written there, for an element that is usually a component.
+ */
+function decline(parts: unknown[], entry: string, w: PageWalk, always: boolean): void {
+  const inside = routesWithin(parts);
+  for (const r of inside) w.reached.add(r);
+  if (always || inside.length > 0) w.unread.push(entry);
+}
+
 /**
  * A `<Route>` element's props object: written in place, `null` for none, or
  * named by a variable this file declares and never reassigns (#2972). Null
@@ -356,8 +385,9 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
     if (!init) {
       w.unread.push(`${w.file}: ${n.name} under ${parent}`);
     } else if (b.reassigned) {
-      // #2972: only the declaration was read, so a reassigned tree listed its first value.
-      w.unread.push(`${w.file}: ${n.name} under ${parent} is reassigned, so which value it holds there is not known`);
+      // #2972: only the declaration was read, so a reassigned tree listed its
+      // first value. No value is listed, and no route written in one is either.
+      decline([init, ...(b.assigned ?? [])], `${w.file}: ${n.name} under ${parent} is reassigned, so which value it holds there is not known`, w, true);
     } else if (w.walking.has(init)) {
       // #2912: `const routes = [{ children: routes }]` walked itself without
       // bound, and the generator threw. Its pages are listed once.
@@ -374,6 +404,7 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
     for (const el of n.elements) pagesUnder(el?.type === "SpreadElement" ? el.argument : el, parent, w);
     return;
   }
+  if (n.type === "CallExpression" && FROM_ELEMENTS.has(bareName(n.callee))) return pagesUnder(n.arguments[0], parent, w);
   if (isRouteElement(n)) w.reached.add(n);
   const props = n.type === "ObjectExpression" ? n : isRouteElement(n) ? routeProps(n, w.resolve) : null;
   if (!props && isRouteElement(n)) {
@@ -389,7 +420,7 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
     // holds no pages; anything else that yields routes is a tree this reader
     // cannot see.
     if (n.type === "CallExpression" && isJsxCall(n)) for (const child of jsxChildren(n)) pagesUnder(child, parent, w);
-    else if (n.type !== "Literal") w.unread.push(`${w.file}: an expression under ${parent}`);
+    else if (n.type !== "Literal") decline([n], `${w.file}: ${routesWithin(n).length > 0 ? "a route tree that cannot be read," : "an expression"} under ${parent}`, w, true);
     return;
   }
   const pathNode = prop(props, "path");
@@ -413,10 +444,17 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
  * `<Routes>` are not followed here, as they are not for any page.
  */
 function routesInElement(n: Node | undefined | null, parent: string, w: PageWalk): void {
-  if (!n) return;
+  if (!n || n.type === "Literal") return;
   if (n.type === "Identifier") {
     const b = w.resolve(n.name);
-    if (b?.init?.type === "CallExpression" && isJsxCall(b.init) && !b.reassigned && !w.walking.has(b.init)) {
+    // A name this file does not give a value, such as an import, holds no route written here.
+    if (!b?.init) return;
+    if (b.reassigned) {
+      decline([b.init, ...(b.assigned ?? [])], `${w.file}: ${n.name} under ${parent} is reassigned, so which value it holds there is not known`, w, false);
+    } else if (w.walking.has(b.init)) {
+      w.selfContaining.push(`${w.file}: ${n.name} under ${parent}`);
+    } else {
+      // Review of #3022: any value is followed, a list of <Route> elements included.
       w.walking.add(b.init);
       routesInElement(b.init, parent, { ...w, resolve: b.chain ? resolverOf(b.chain) : w.resolve });
       w.walking.delete(b.init);
@@ -424,12 +462,16 @@ function routesInElement(n: Node | undefined | null, parent: string, w: PageWalk
     return;
   }
   if (n.type === "ArrayExpression") {
-    for (const el of n.elements) routesInElement(el, parent, w);
+    for (const el of n.elements) routesInElement(el?.type === "SpreadElement" ? el.argument : el, parent, w);
     return;
   }
-  if (n.type !== "CallExpression" || !isJsxCall(n)) return;
-  if (isRouteElement(n)) return pagesUnder(n, parent, w);
-  for (const child of jsxChildren(n)) routesInElement(child, parent, w);
+  if (n.type === "CallExpression" && isJsxCall(n)) {
+    if (isRouteElement(n)) return pagesUnder(n, parent, w);
+    for (const child of jsxChildren(n)) routesInElement(child, parent, w);
+    return;
+  }
+  // A conditional, a .map(...), a member: not read. Recorded when a route is written inside it.
+  decline([n], `${w.file}: a route tree that cannot be read, under ${parent}`, w, false);
 }
 
 /**
@@ -495,9 +537,16 @@ function scanRoutesAndPages(root: string): RouteScan {
     // routes sharing its call text is known (#2912).
     const located: Array<{ route: RouteScan["routes"][number]; pattern: RegExp; key: string; at: number }> = [];
     visitScoped(ast, [top], (n, resolve) => {
-      if (n.type === "AssignmentExpression" && n.left.type === "Identifier") {
-        const b = resolve(n.left.name);
-        if (b) b.reassigned = true;
+      // `x = …`, `({ x } = …)`, `[x] = …`, and `for (x of …)`, `for (x in …)` (review of #3022).
+      const target = n.type === "AssignmentExpression" ? n.left : (n.type === "ForOfStatement" || n.type === "ForInStatement") && n.left.type !== "VariableDeclaration" ? n.left : null;
+      if (target) {
+        for (const name of patternNames(target)) {
+          const b = resolve(name);
+          if (b) {
+            b.reassigned = true;
+            (b.assigned ??= []).push(n.right);
+          }
+        }
         return;
       }
       if (n.type !== "CallExpression") return;
@@ -532,16 +581,34 @@ function scanRoutesAndPages(root: string): RouteScan {
     // listing anything, and every route it reaches other than its own start
     // is under some other route or router.
     const children = new Set<Node>();
-    for (const wk of walks) {
+    const startOf = (wk: (typeof walks)[number]) => new Set<Node>(wk.route ? [wk.route] : []);
+    const reach = walks.map(wk => {
       const reached = new Set<Node>();
-      pagesUnder(wk.tree, "/", { pages: [], unread: [], resolve: wk.resolve, file, walking: new Set(), selfContaining: [], reached });
+      pagesUnder(wk.tree, "/", { pages: [], unread: [], resolve: wk.resolve, file, walking: startOf(wk), selfContaining: [], reached });
       for (const r of reached) if (r !== wk.route) children.add(r);
-    }
-    for (const wk of walks) {
+      return reached;
+    });
+    // A root is a router, or a route no walk reaches. Routes that reach each
+    // other and nothing else reaches have no root, and were listed nowhere
+    // (review of #3022): the first of them is walked from the root, and what
+    // repeats under it is recorded as a tree that contains itself.
+    const roots = new Set<number>();
+    const covered = new Set<Node>();
+    walks.forEach((wk, i) => {
+      if (wk.route !== null && children.has(wk.route)) return;
+      roots.add(i);
+      for (const r of reach[i]) covered.add(r);
+    });
+    walks.forEach((wk, i) => {
+      if (wk.route === null || covered.has(wk.route)) return;
+      roots.add(i);
+      for (const r of reach[i]) covered.add(r);
+    });
+    walks.forEach((wk, i) => {
       if (wk.none) scan.pageRoutersUnread.push(wk.none);
-      else if (wk.route === null || !children.has(wk.route))
-        pagesUnder(wk.tree, "/", { pages, unread: scan.pageRoutersUnread, resolve: wk.resolve, file, walking: new Set(), selfContaining: scan.pageTreesSelfContaining, reached: new Set() });
-    }
+      else if (roots.has(i))
+        pagesUnder(wk.tree, "/", { pages, unread: scan.pageRoutersUnread, resolve: wk.resolve, file, walking: startOf(wk), selfContaining: scan.pageTreesSelfContaining, reached: new Set() });
+    });
     const sharing = (key: string) => located.filter(l => l.key === key).length;
     for (const l of located) l.route.line = lineOf(text, js, l.pattern, l.at, sharing(l.key));
     const segOf = (raw: string) => raw.replace(/^\//, "");

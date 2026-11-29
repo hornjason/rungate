@@ -652,6 +652,123 @@ describe("SC-2813: every router's routes, every page, and what could not be attr
     expect(unseen(md)).toContain("web/re.tsx: routes under / is reassigned, so which value it holds there is not known");
   });
 
+  /**
+   * Review of #3022: wherever the walk declined to descend, a <Route> written
+   * inside what it declined was walked again from the root, as a phantom, and
+   * the decline was not always recorded. Now every route inside a declined
+   * part is reached, so none is walked from the root, and the decline is
+   * recorded whenever a route was written there.
+   */
+  test("#2972, review of #3022: an element's routes held in a variable as a list are listed under the route", () => {
+    const md = codeMap({
+      "web/list.tsx": [
+        'import { Route, Routes } from "react-router-dom";',
+        'const routes = [<Route path="b" element={<B />} />, <Route path="c" element={<C />} />];',
+        'export const a = <Route path="/a" element={<Routes>{routes}</Routes>} />;',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /a | web/list.tsx", "| /a/b | web/list.tsx", "| /a/c | web/list.tsx"]);
+  });
+
+  test("#2972, review of #3022: routes inside an element or children the reader cannot read are recorded, never listed from the root", () => {
+    const md = codeMap({
+      "web/cond.tsx": [
+        'import { Route, Routes } from "react-router-dom";',
+        "declare const flag: boolean;",
+        'export const a = <Route path="/a" element={flag ? <Routes><Route path="b" element={<X />} /></Routes> : null} />;',
+      ].join("\n"),
+      "web/map.tsx": [
+        'import { Route, Routes } from "react-router-dom";',
+        "declare const items: string[];",
+        'export const m = <Route path="/m" element={<Routes>{items.map(i => <Route path={i} element={<X />} />)}</Routes>} />;',
+      ].join("\n"),
+      "web/kids.tsx": [
+        'import { Route } from "react-router-dom";',
+        "declare const on: boolean;",
+        'export const k = <Route path="/k">{on && <Route path="j" element={<X />} />}</Route>;',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /a | web/cond.tsx", "| /k | web/kids.tsx", "| /m | web/map.tsx"]);
+    const line = unseen(md);
+    expect(line).toContain("web/cond.tsx: a route tree that cannot be read, under /a");
+    expect(line).toContain("web/map.tsx: a route tree that cannot be read, under /m");
+    expect(line).toContain("web/kids.tsx: a route tree that cannot be read, under /k");
+  });
+
+  test("#2972, review of #3022: an element held in a variable that is reassigned is recorded, and its routes are listed nowhere", () => {
+    const md = codeMap({
+      "web/el-re.tsx": [
+        'import { Route, Routes } from "react-router-dom";',
+        'let el = <Routes><Route path="b" element={<B />} /></Routes>;',
+        "el = <Other />;",
+        'export const a = <Route path="/a" element={el} />;',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /a | web/el-re.tsx"]);
+    expect(unseen(md)).toContain("web/el-re.tsx: el under /a is reassigned, so which value it holds there is not known");
+  });
+
+  test("#2972, review of #3022: a tree reassigned by destructuring or by a for-of loop is recorded too", () => {
+    const md = codeMap({
+      "web/destructure.tsx": [
+        'import { createBrowserRouter } from "react-router-dom";',
+        "declare function next(): { routes: unknown[] };",
+        'let routes = [{ path: "/first", element: <F /> }];',
+        "({ routes } = next());",
+        "export const router = createBrowserRouter(routes);",
+      ].join("\n"),
+      "web/forof.tsx": [
+        'import { createBrowserRouter } from "react-router-dom";',
+        "declare const lists: unknown[][];",
+        'let tree = [{ path: "/one", element: <O /> }];',
+        "for (tree of lists) {}",
+        "export const router = createBrowserRouter(tree);",
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual([]);
+    expect(unseen(md)).toContain("web/destructure.tsx: routes under / is reassigned, so which value it holds there is not known");
+    expect(unseen(md)).toContain("web/forof.tsx: tree under / is reassigned, so which value it holds there is not known");
+  });
+
+  test("#2972, review of #3022: <Route> elements inside a reassigned tree are listed nowhere, from either value", () => {
+    const md = codeMap({
+      "web/re-jsx.tsx": [
+        'import { createBrowserRouter, Route } from "react-router-dom";',
+        'let routes = [<Route path="/first" element={<F />} />];',
+        'routes = [<Route path="/second" element={<S />} />];',
+        "export const router = createBrowserRouter(routes);",
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual([]);
+    expect(unseen(md)).toContain("web/re-jsx.tsx: routes under / is reassigned, so which value it holds there is not known");
+  });
+
+  test("#2972, review of #3022: two <Route> elements that contain each other are listed once and recorded, never dropped", () => {
+    const md = codeMap({
+      "web/cycle.tsx": [
+        'import { Route, Routes } from "react-router-dom";',
+        'const a = <Route path="/a" element={<Routes>{b}</Routes>} />;',
+        'const b = <Route path="b" element={<Routes>{a}</Routes>} />;',
+        "export const app = a;",
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /a | web/cycle.tsx", "| /a/b | web/cycle.tsx"]);
+    expect(md).toContain("UNMEASURED: 1 page tree(s) contain themselves, so each is listed once and what it repeats under itself is not: web/cycle.tsx: a under /a/b");
+  });
+
+  test("#2972, review of #3022: createRoutesFromElements inside a data router is read through, so its routes are its pages and nothing is unread", () => {
+    const md = codeMap({
+      "web/from-elements.tsx": [
+        'import { createBrowserRouter, createRoutesFromElements, Route } from "react-router-dom";',
+        "export const router = createBrowserRouter(",
+        '  createRoutesFromElements(<Route path="/" element={<R />}><Route path="a" element={<A />} /></Route>),',
+        ");",
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| / | web/from-elements.tsx", "| /a | web/from-elements.tsx"]);
+    expect(unseen(md)).toBe("");
+  });
+
   test("CONTROL: a project with no routers and no pages renders neither section", () => {
     const md = codeMap({ "src/util.ts": "export const add = (a: number, b: number) => a + b;\n" });
     expect(md).not.toContain("## API Routes");
