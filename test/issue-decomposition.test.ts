@@ -2026,11 +2026,30 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
    * and through a `const` bound to it, within that const's block. `typeof` is
    * a comparison of the result's type, not of the status, so it is not one.
    * `calls` counts the call sites read, so a scan that saw none is visible.
+   *
+   * #3015: a member call through a namespace import (`idc.adrStatus(t)`) is a
+   * call, read from the start of its member chain, and a `switch` over the
+   * result, or over a const bound to it, with a literal `case` at the top of
+   * its body is a comparison.
    */
   function adrStatusLiteralComparisons(source: string): { calls: number; comparisons: string[] } {
     const out: string[] = [];
     let calls = 0;
-    for (const m of source.matchAll(/(?<![\w$.])adrStatus\s*\(/g)) {
+    /** The first `case` with a string literal at the top of the switch body whose `{` is at `brace`, or null. */
+    const literalCase = (brace: number): string | null => {
+      for (let i = brace + 1, depth = 0; i < source.length; i++) {
+        if (source[i] === "{") depth++;
+        else if (source[i] === "}" && --depth < 0) return null;
+        else if (depth === 0) {
+          const c = /(?<![\w$])case\s*(["'`])[^"'`]*\1/y;
+          c.lastIndex = i;
+          const hit = c.exec(source);
+          if (hit) return hit[0];
+        }
+      }
+      return null;
+    };
+    for (const m of source.matchAll(/(?<![\w$.])(?:[A-Za-z_$][\w$]*\s*\??\.\s*)*adrStatus\s*\(/g)) {
       const start = m.index!;
       const before = source.slice(0, start);
       if (/\bfunction\s+$/.test(before)) continue;
@@ -2044,6 +2063,11 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
       const line = source.slice(source.lastIndexOf("\n", start) + 1, lineEnd === -1 ? undefined : lineEnd).trim();
       const after = source.slice(end + 1);
       if (!/\btypeof\s*$/.test(before) && (/^\s*[!=]==?\s*["'`]/.test(after) || /["'`]\s*[!=]==?\s*$/.test(before))) out.push(line);
+      const switchOpen = /^\s*\)\s*\{/.exec(after);
+      if (switchOpen && /\bswitch\s*\(\s*$/.test(before)) {
+        const hit = literalCase(end + switchOpen[0].length);
+        if (hit) out.push(`${line} … ${hit}`);
+      }
       const bound = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*$/.exec(before);
       if (!bound) continue;
       let stop = end + 1;
@@ -2054,6 +2078,10 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
       const name = bound[1]!.replaceAll("$", "\\$");
       const compared = new RegExp(`(?<!typeof\\s+)(?<![\\w$.])${name}\\s*[!=]==?\\s*["'\`]|["'\`]\\s*[!=]==?\\s*${name}(?![\\w$])`, "g");
       for (const c of source.slice(end + 1, stop).matchAll(compared)) out.push(`${line} … ${c[0]}`);
+      for (const c of source.slice(end + 1, stop).matchAll(new RegExp(`\\bswitch\\s*\\(\\s*${name}\\s*\\)\\s*\\{`, "g"))) {
+        const hit = literalCase(end + 1 + c.index! + c[0].length - 1);
+        if (hit) out.push(`${line} … switch (${bound[1]}) ${hit}`);
+      }
     }
     return { calls, comparisons: out };
   }
@@ -2104,6 +2132,32 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
     ];
     for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.length, src).toBe(1);
     for (const src of clean) expect(adrStatusLiteralComparisons(src).comparisons, src).toEqual([]);
+  });
+
+  // #3015, from the round-1 review of #3010: a `switch` with a literal `case`
+  // and a member call through a namespace import are the same comparison.
+  test("the census sees a switch with a literal case and a member call; a typeof switch and a nested switch's case are not one", () => {
+    const flagged = [
+      `switch (adrStatus(t)) {\n  case "accepted":\n    return true;\n  default:\n    return false;\n}`,
+      `const s = adrStatus(text);\nswitch (s) {\n  case 'proposed': return 1;\n}`,
+      `if (idc.adrStatus(text) === "proposed") go();`,
+      `return "accepted" !== idc.adrStatus(t);`,
+      `const s = idc.adrStatus(text);\nif (s === "accepted") go();`,
+      `switch (idc.adrStatus(t)) { case \`accepted\`: return 1; }`,
+    ];
+    const clean = [
+      `switch (typeof adrStatus(t)) {\n  case "string": return a();\n}`,
+      `switch (adrStatus(t)) {\n  default:\n    switch (k) { case "x": return 1; }\n}`,
+      `return typeof idc.adrStatus(t) === "string";`,
+      `return idc.adrStatusRefusal(text) !== "x";`,
+      `const s = idc.adrStatus(text);\nreturn typeof s === "string" ? a(s) : b(s);`,
+    ];
+    for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.length, src).toBe(1);
+    for (const src of clean) {
+      const read = adrStatusLiteralComparisons(src);
+      expect(read.calls, `the census read no call in: ${src}`).toBe(src.includes("Refusal") ? 0 : 1);
+      expect(read.comparisons, src).toEqual([]);
+    }
   });
 
   test("no reader under lib/ or scripts/ compares adrStatus's result with one literal", () => {

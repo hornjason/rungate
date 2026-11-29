@@ -234,6 +234,17 @@ describe("SC-2606: readDeclaredPlans reads accepted ADRs' Decomposition tables, 
     expect(dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]), { unreadPlans: [] }).reading).toBe("MEASURED");
   });
 
+  // #3015, from the round-1 review of #3010: `unreadPlans` is required, like
+  // `declared`. An omitted one read as none, so a tree holding an ADR whose
+  // plan cannot be read came back MEASURED. Each directive below is a type
+  // error `bun run typecheck` counts if the call ever compiles again.
+  test("#3015: a caller that omits unreadPlans does not compile, and is never read as a clean plan", () => {
+    // @ts-expect-error -- unreadPlans is required: an omitted one is not "none"
+    expect(() => dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]))).toThrow();
+    // @ts-expect-error -- unreadPlans is required beside the other options too
+    expect(() => dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]), { includeClosed: true })).toThrow();
+  });
+
   test("a tree with no docs/adr declares nothing, and that is not a failure", () => {
     const root = mkdtempSync(join(tmpdir(), "plan-deps-no-adrs-"));
     try {
@@ -340,9 +351,9 @@ describe("#2992: an ADR whose status no reader can read is UNMEASURED by name, n
 
 describe("lib/spec-deps: dependencyPlan sets what was declared against what the tracker carries", () => {
   test("declared and absent is MISSING; declared and present is PRESENT, so a re-run adds nothing", () => {
-    const first = dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]));
+    const first = dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]), { unreadPlans: [] });
     expect(keys(first.missing)).toEqual(["20<-10"]);
-    const second = dependencyPlan([iss(10, 0), iss(20, 1, { blockedBy: [10] })], edges([20, 10]));
+    const second = dependencyPlan([iss(10, 0), iss(20, 1, { blockedBy: [10] })], edges([20, 10]), { unreadPlans: [] });
     expect(second.missing).toEqual([]);
     expect(keys(second.present)).toEqual(["20<-10"]);
     expect(second.extra).toEqual([]);
@@ -351,13 +362,13 @@ describe("lib/spec-deps: dependencyPlan sets what was declared against what the 
   test("a link nobody declared is EXTRA and never appears in missing — hand-written, or old phase order", () => {
     // #1481 blocked by #1591 is live, real, and WITHIN a phase. A tool that
     // reconciled by deletion would destroy it.
-    const plan = dependencyPlan([iss(10, 0), iss(20, 2), iss(21, 2, { blockedBy: [20] })], edges([20, 10]));
+    const plan = dependencyPlan([iss(10, 0), iss(20, 2), iss(21, 2, { blockedBy: [20] })], edges([20, 10]), { unreadPlans: [] });
     expect(keys(plan.extra)).toEqual(["21<-20"]);
     expect(keys(plan.missing)).toEqual(["20<-10"]);
   });
 
   test("an issue with no Phase milestone still gets its declared link, and is reported", () => {
-    const plan = dependencyPlan([iss(10, 0), iss(20, 1), iss(99, null)], edges([99, 10]));
+    const plan = dependencyPlan([iss(10, 0), iss(20, 1), iss(99, null)], edges([99, 10]), { unreadPlans: [] });
     expect(plan.unphased).toEqual([99]);
     expect(keys(plan.missing)).toEqual(["99<-10"]);
   });
@@ -365,12 +376,12 @@ describe("lib/spec-deps: dependencyPlan sets what was declared against what the 
   test("a declared edge whose waiting issue is not considered is not this run's to write", () => {
     // `plan-deps` narrows to one family: the issues that WAIT. The blocker may
     // sit anywhere — here #50 is not in the population at all.
-    const plan = dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 50], [60, 10]));
+    const plan = dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 50], [60, 10]), { unreadPlans: [] });
     expect(keys(plan.missing)).toEqual(["20<-50"]);
   });
 
   test("the same declared edge twice is one write", () => {
-    expect(keys(dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10], [20, 10])).missing)).toEqual(["20<-10"]);
+    expect(keys(dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10], [20, 10]), { unreadPlans: [] }).missing)).toEqual(["20<-10"]);
   });
 });
 
@@ -393,7 +404,7 @@ describe("#2024 / SC-2617: a family's run writes its own issues' declared links,
   test("Convergence waits on Pipeline: the Convergence run writes it; Pipeline's own link is not its to write", () => {
     const declared = edges([11, 10], [21, 20], [11, 20]);
     const convergence = [fam(10, "Convergence", 0), fam(11, "Convergence", 1)];
-    const plan = dependencyPlan(convergence, declared);
+    const plan = dependencyPlan(convergence, declared, { unreadPlans: [] });
     expect(keys(plan.missing)).toEqual(["11<-10", "11<-20"]);
     expect(keys(plan.missing)).not.toContain("21<-20");
   });
@@ -408,6 +419,7 @@ describe("#2024 / SC-2617: a family's run writes its own issues' declared links,
         { number: 40, title: "issue 40", state: "OPEN", milestone: "Docs (Phase 4)", blockedBy: [] },
       ],
       [],
+      { unreadPlans: [] },
     );
     expect(plan.reading).toBe("UNMEASURED");
     expect(plan.unmeasuredReasons.join(" ")).toContain("NONE carries a Phase milestone");
@@ -465,7 +477,7 @@ describe("lib/spec-deps: every reading that could not be taken is UNMEASURED", (
   ];
   for (const [name, issues, opts, reason] of cases) {
     test(`${name} is UNMEASURED, and says which`, () => {
-      const plan = dependencyPlan(issues, edges([20, 10]), opts);
+      const plan = dependencyPlan(issues, edges([20, 10]), { ...opts, unreadPlans: [] });
       expect(plan.reading).toBe("UNMEASURED");
       expect(plan.unmeasuredReasons.join(" ")).toContain(reason);
     });
@@ -475,7 +487,7 @@ describe("lib/spec-deps: every reading that could not be taken is UNMEASURED", (
   // phase states no PHASE order. The plan is no longer phase order, so one
   // phase is an ordinary sound read and its links are what was declared.
   test("SC-2606: one phase over a sound read is MEASURED, and its declared link is still written", () => {
-    const plan = dependencyPlan([iss(10, 0), iss(11, 0)], edges([11, 10]));
+    const plan = dependencyPlan([iss(10, 0), iss(11, 0)], edges([11, 10]), { unreadPlans: [] });
     expect(plan.reading).toBe("MEASURED");
     expect(plan.unmeasuredReasons).toEqual([]);
     expect(keys(plan.missing)).toEqual(["11<-10"]);
@@ -485,14 +497,14 @@ describe("lib/spec-deps: every reading that could not be taken is UNMEASURED", (
   test("THE NEGATIVE CONTROL: a considered, phased, fully read set reads MEASURED", () => {
     // Without this, every case above passes against a function that refuses
     // unconditionally — green rows witnessing nothing.
-    const plan = dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]));
+    const plan = dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]), { unreadPlans: [] });
     expect(plan.reading).toBe("MEASURED");
     expect(keys(plan.missing)).toEqual(["20<-10"]);
   });
 
   test("the unphased case is NOT the same as the no-issues case — the reasons differ", () => {
-    const empty = dependencyPlan([], []).unmeasuredReasons.join(" ");
-    const unphased = dependencyPlan([iss(10, null)], []).unmeasuredReasons.join(" ");
+    const empty = dependencyPlan([], [], { unreadPlans: [] }).unmeasuredReasons.join(" ");
+    const unphased = dependencyPlan([iss(10, null)], [], { unreadPlans: [] }).unmeasuredReasons.join(" ");
     expect(unphased).not.toBe(empty);
     expect(unphased).toContain("plan-spec has not run");
   });
@@ -503,12 +515,13 @@ describe("lib/spec-deps: every reading that could not be taken is UNMEASURED", (
     const plan = dependencyPlan(
       [iss(10, 0), { ...iss(20, 1), blockedBy: [10], blockedByTruncated: true }],
       edges([20, 10]),
+      { unreadPlans: [] },
     );
     expect(plan.reading).toBe("UNMEASURED");
     expect(plan.unmeasuredReasons.join(" ")).toContain("truncated");
     expect(plan.unmeasuredReasons.join(" ")).toContain("#20");
     // The pair: the identical input with the flag off is MEASURED.
-    expect(dependencyPlan([iss(10, 0), iss(20, 1, { blockedBy: [10] })], edges([20, 10])).reading).toBe("MEASURED");
+    expect(dependencyPlan([iss(10, 0), iss(20, 1, { blockedBy: [10] })], edges([20, 10]), { unreadPlans: [] }).reading).toBe("MEASURED");
   });
 });
 
@@ -517,6 +530,7 @@ describe("lib/spec-deps: the grouping is what reaches GitHub", () => {
     const plan = dependencyPlan(
       [iss(10, 0), iss(11, 0), iss(20, 1), iss(21, 1)],
       edges([21, 11], [20, 11], [20, 10], [21, 10]),
+      { unreadPlans: [] },
     );
     expect(groupByBlocked(plan.missing)).toEqual([
       { blocked: 20, blockers: [10, 11] },
@@ -528,6 +542,7 @@ describe("lib/spec-deps: the grouping is what reaches GitHub", () => {
     const plan = dependencyPlan(
       [iss(1, 0), iss(2, 0), iss(7, 1), iss(8, 1), iss(9, 1)],
       edges([7, 1], [7, 2], [8, 1], [8, 2], [9, 1], [9, 2]),
+      { unreadPlans: [] },
     );
     const groups = groupByBlocked(plan.missing);
     expect(groups).toHaveLength(3);
@@ -1311,7 +1326,7 @@ describe("SC-2606: the live Convergence shape — phase order alone is zero link
   });
 
   test("nothing declared: no link missing, and the frontier is still reported", () => {
-    const plan = dependencyPlan(issues, []);
+    const plan = dependencyPlan(issues, [], { unreadPlans: [] });
     expect(plan.reading).toBe("MEASURED");
     expect(plan.missing).toEqual([]);
     expect(plan.phases).toEqual([0, 1, 2, 3, 4, 5, 6]);
@@ -1320,7 +1335,7 @@ describe("SC-2606: the live Convergence shape — phase order alone is zero link
 
   test("hand-written links are EXTRA and nothing removes them", () => {
     const withHand = issues.map(i => (i.number === 12 ? { ...i, blockedBy: [11] } : i));
-    const plan = dependencyPlan(withHand, []);
+    const plan = dependencyPlan(withHand, [], { unreadPlans: [] });
     expect(keys(plan.extra)).toEqual(["12<-11"]);
     expect(plan.missing).toEqual([]);
   });
