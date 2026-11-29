@@ -814,10 +814,12 @@ export function advisoryNotice(reading: AiReviewFindingsReading): string | null 
     `${rendered.join("; ")}. ` +
     unobserved +
     `The threads step posts each one as a review thread, and the next round ` +
-    `refuses while a finding thread has no reply from a person (CRC-B8, #2832). A ` +
-    `finding on code this pull request does not touch, or naming no file that can ` +
-    `be placed, goes on the first file it changes, saying where it is (#2855). ` +
-    `Answer each on its thread (fix it, or reply saying why it stands). When the ` +
+    `refuses while a finding thread has no reply from a person (CRC-B8, #2832). ` +
+    `When the changed-file list was read, a finding on code this pull request does ` +
+    `not touch, or naming no file that can be placed, goes on the first file it ` +
+    `changes, saying where it is (#2855); a finding that predates this change still ` +
+    `needs a reply saying so. Answer each on its thread (fix it, or reply saying why ` +
+    `it stands). When the ` +
     `threads step reports it could not post (a read-only token, a pending review, ` +
     `no usable reading, or a finding it names as not posted), this annotation is ` +
     `the only place that finding survives the job, and nothing holds it to an ` +
@@ -2211,6 +2213,9 @@ function withScope(
  * DOES with it is CRC-B7 (CODE-REVIEW-CONVERGENCE-SPEC): a finding naming no
  * file this pull request touched is tagged `Pre-existing` and does not block,
  * so a bug that was already on `main` does not read as the change's fault.
+ * It still needs an answer: since #2855 it is a thread on the first changed
+ * file, and the next round refuses until a person replies, if only to say
+ * it predates this change (CRC-B8 asks that of every finding).
  * `ai-review` reads the MERGE REF, so without this every defect on `main` is
  * reported against whichever pull request is standing closest — nine of them
  * at once on 2026-10-23.
@@ -2558,7 +2563,8 @@ function readPayload(
               finding[AI_REVIEW_FINDING_FIELDS.file],
             )}, which this pull request does not touch. It is reported and does not block — ` +
               `ai-review reads the merge ref, so a defect already on the base branch is ` +
-              `adjudicated against whichever pull request is standing closest to it`,
+              `adjudicated against whichever pull request is standing closest to it. It still ` +
+              `needs a reply on its thread, even one saying it predates this change`,
           );
           return;
         }
