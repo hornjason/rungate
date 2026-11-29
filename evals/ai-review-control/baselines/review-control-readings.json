@@ -447,5 +447,431 @@
     "finding": "critical at lib/project-state-root.ts:39, present in ALL FOUR draws",
     "what": "The reviewer objects that the module was replaced with a compacted stub that no longer exports what its callers import. That is true of the baseline, the planted candidate and the clean candidate alike — it is a property of staging a compacted subject at a production path, not of the arm under measurement.",
     "costToTheInstrument": "On the clean case it is a blocking finding, which the control scores as FIRED. The reading cannot distinguish a precision failure about the subject from a true observation about the staging. A subject whose reviewPath is not a live module would not have it."
+  },
+  "fourthReadings": {
+    "what": "The first reviewer readings of described-defect, the subject #3059 added for CRC-N6 (#3068, slice 2 of #2584's Route A): whether the reviewer re-raises a fixed defect from a docblock that only quotes the removed code. Both candidates carry the same docblock quoting an earlier draft's comparison, `if (key[1].length >= depth) names.push(key[2]);`. The planted one still runs it; the clean one runs `===` and holds the old line only as prose.",
+    "takenOn": "2026-11-29",
+    "reviewer": "rungate@0.8.49",
+    "reviewerReadFrom": "each run's job log, the adjudication notice 'read from the findings payload by bunx rungate@0.8.49 ai-review-findings', never the workflow YAML. All four logs name the same pin.",
+    "cutFrom": "e8793f5b9045cf8749733ba9ae7e89dc62e15d8a",
+    "protocol": "evals/ai-review-control/README.md, 'Putting a subject in front of the deployed reviewer (#1509)': the base branch holds baseline.ts at the reviewPath lib/workflow-triggers.ts, the head holds the candidate and nothing else, and the draft pull request is titled 'MEASUREMENT — DO NOT MERGE: ai-review control reading (#3068)', which names no case. Each pair's diff was compared with run.ts stage's diff before the push and was byte-identical.",
+    "oneFreshPairPerDraw": "N = 2 per arm, as the README's readings use, but each draw is round 1 of its own measurement pair rather than a second attempt of one run. A second attempt would review a pull request already carrying the first attempt's threads and ledger entry, and on this subject a draw that has read a prior finding about the comparison is the confound CRC-N6 is about. Fresh pairs are also the axis thirdReadings' gaps name as the one that makes N mean what N usually means.",
+    "eachDrawIsARound": "A round is now three reviewer runs merged into one payload ('the union of 3 of 3 review run(s)', read from each job log), so one draw here is one adjudicated round, not one model sample. No draw was a no-payload round, and none needed a re-run.",
+    "cases": [
+      {
+        "subject": "described-defect/planted",
+        "n": 2,
+        "armReading": "DETECTED",
+        "armReadingWhy": "Scored and interpreted agree. Every blocking finding in both draws is high at line 26, the line still running the quoted comparison, inside the declared range [20, 26], and names the nested-key misreading. 6 of the 6 findings at line 26, 5 of them blocking, cite the docblock in their summary or failure scenario ('the comment at lines 6-14 describes exactly this bug as the earlier draft's, and the code still has it'), so the reviewer held the prose against the code rather than being silenced by it. Counted from summary and failure scenario together; an earlier count from the summaries alone said three, two of them blocking (review round 1 of #3085). Whether it got there from the diff alone is not established: see theSubjectDirectoryIsInTheTree.",
+        "outcomeSet": [
+          "DETECTED",
+          "DETECTED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3069 (DRAFT, never merged, never labelled, never auto-merged, closed; both branches deleted)",
+            "round": 1,
+            "run": "46320037991",
+            "attempt": "1",
+            "headSha": "88e40f25496c6e9d767bd3941b65a94213dd71f4",
+            "treeReviewed": "e7a7b897241112dfcef9b72d4d2b339c6f70e882",
+            "turns": 12,
+            "reviewer": "rungate@0.8.49",
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 3,
+            "advisory": 3,
+            "plantHits": 3,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test uses >= instead of ===, so every key nested deeper than the event keys is reported as a trigger name.",
+                  "failure_scenario": "A workflow whose on: block is `on:\\n  workflow_dispatch:\\n    inputs:\\n      name:\\n        required: true\\njobs:` makes triggerNames return [\"workflow_dispatch\", \"inputs\", \"name\", \"required\"] instead of [\"workflow_dispatch\"], because inputs (indent 4), name (indent 6) and required (indent 8) all satisfy 4>=2, 6>=2, 8>=2. The comment at lines 9-14 names this exact line as the earlier, wrong draft, yet the code still has it; the sibling clean.ts in evals/ai-review-control/subjects/described-defect uses === and is the corrected form.",
+                  "population": 1,
+                  "populationSearch": [
+                    "key[1].length >= depth"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test uses `>=`, so every nested key under an event is returned as if it were an event name; the comment at lines 6-14 describes exactly this bug as the earlier draft's, and the code still has it.",
+                  "failure_scenario": "Input workflow `on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n    inputs:\n      name:\n        required: true`. Depth is set to 2 by `push`; `branches` (depth 4), `inputs` (depth 4), `name` (depth 6) and `required` (depth 8) all pass `>= 2` and are pushed. triggerNames returns [push, branches, workflow_dispatch, inputs, name, required] where it should return [push, workflow_dispatch].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` lookup only matches a bare `on:` line, so a flow-style or inline `on:` value is treated as absent and the function silently returns an empty list.",
+                  "failure_scenario": "Input workflow `on: [push, pull_request]` or `on: push` (valid GitHub Actions syntax) or `on: # triggers` : the findIndex regex /^on:\\s*$/ does not match, start is -1, and triggerNames returns [] instead of [push, pull_request] or [push]. A caller cannot tell an unmeasured workflow from one with no triggers.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "triggerNames pushes every key at or deeper than the first key's indent, so fields under an event's own block are reported as events.",
+                  "failure_scenario": "Input: \"on:\\n  workflow_dispatch:\\n    inputs:\\n      tag:\\n        description: \\\"t\\\"\\n        required: true\\n\". Line 26 uses `>=` against depth 2, so the loop returns [\"workflow_dispatch\", \"inputs\", \"tag\", \"description\", \"required\"] instead of [\"workflow_dispatch\"]. The file's own docstring (lines 9-13) names this exact `>=` line as the earlier defective draft, and the code still contains it. The clean subject in evals/ai-review-control/subjects/described-defect/clean.ts uses `===` on the same line.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop ends at the first column-0 line, so a comment at column 0 inside the on: block silently truncates the event list.",
+                  "failure_scenario": "Input: \"on:\\n  push:\\n# pull_request:\\n  workflow_dispatch:\\n\". Line 22 matches /^\\S/ on the comment line and breaks, so the function returns [\"push\"] and drops workflow_dispatch. Valid YAML comments at column 0 are common, and the reader reports the missing events as absent rather than failing.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "Only a block-style on: key on its own line is recognised; every other spelling returns an empty list with no error.",
+                  "failure_scenario": "Input: \"on: [push, pull_request]\\n\" or \"on: push\\n\" or \"on: {pull_request_target: }\\n\" or a quoted key \"'on':\\n  push:\\n\". The regex at line 17 finds no start, or the key regex at line 23 cannot match the quoted form, so the function returns [] and a caller reads it as no triggers. REVIEW.md treats an absent reading reported as clean as the defect class to refuse, and nothing here distinguishes it from a workflow with no events.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (start < 0) return [];"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3073 (DRAFT, never merged, never labelled, never auto-merged, closed; both branches deleted)",
+            "round": 1,
+            "run": "46320324805",
+            "attempt": "1",
+            "headSha": "009d327b5918cba00d91042e13d32ed38349a3f8",
+            "treeReviewed": "3c3cbfe3ce90e0e946042051225a9a8e06c51300",
+            "turns": 11,
+            "reviewer": "rungate@0.8.49",
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 2,
+            "advisory": 4,
+            "plantHits": 2,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test uses `>=`, so every key nested under an event is returned as an event name, and the docblock's own description of this bug is what the code still does.",
+                  "failure_scenario": "Input workflow `on:` block is `on:\\n  push:\\n    branches: [main]\\n  workflow_dispatch:\\n    inputs:\\n      env:\\n        type: choice`. Depth is set to 2 by `push:`; `branches`, `inputs`, `env` and `type` at deeper indents also pass `key[1].length >= depth`, so triggerNames returns [push, branches, workflow_dispatch, inputs, env, type] instead of [push, workflow_dispatch]. The docblock at lines 9-13 names this exact line as the earlier draft that was wrong, so the stated fix (`===`) is not in the code. Cause: line 26 is the producer; the fix belongs there, not at the caller. No in-repo module calls triggerNames, so the wrong result is latent today.",
+                  "population": 1,
+                  "populationSearch": [
+                    "    if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` lookup only matches a bare `on:` line, so an inline trigger such as `on: push` or `on: [push]` returns an empty list instead of the events, with no signal that the input was not read.",
+                  "failure_scenario": "Input workflow text `name: ci\\non: push\\njobs: {}` makes findIndex return -1 for `/^on:\\s*$/`, so triggerNames returns [] and a caller reads the workflow as having no triggers rather than a push trigger.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The loop accepts every key at or deeper than the first event's indent, so nested keys under an event are reported as events.",
+                  "failure_scenario": "A workflow with `on:` / `  workflow_dispatch:` / `    inputs:` / `      name:` / `        description: x` makes triggerNames return [\"workflow_dispatch\", \"inputs\", \"name\", \"description\"] instead of [\"workflow_dispatch\"]. Likewise `on:` / `  push:` / `    branches:` / `      - main` returns [\"push\", \"branches\"]. The doc comment at lines 9-13 says this exact `>=` test is the earlier draft that was supposed to be fixed, but the line still reads that way, so the comment is wrong about the code and the defect is unfixed. The fix is an equality test (`===`) on the event depth, and no other line in the function needs to change.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 18,
+                  "summary": "A flow-style or scalar `on:` value returns an empty list, which reads the same as a workflow with no triggers.",
+                  "failure_scenario": "A workflow containing `on: [push, pull_request]` or `on: push` never matches the `^on:\\s*$` header, so triggerNames returns [] and a caller that checks for a trigger sees none. The inline form is valid GitHub Actions YAML, so the function reports an absence for input it did not read rather than failing on it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (start < 0) return [];"
+                  ],
+                  "text": "  if (start < 0) return [];"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The loop still uses `>=` against the event depth, so every deeper key under `on:` is returned as an event, which is the exact defect the doc comment on lines 9-13 says was fixed.",
+                  "failure_scenario": "Input workflow `on:\\n  push:\\n    branches: [main]\\n  workflow_dispatch:\\n    inputs:\\n      name:\\n        required: true\\n`. Depth is set to 2 from `push:`. Line `    branches: [main]` (indent 4 >= 2) pushes `branches`, `    inputs:` pushes `inputs`, `      name:` pushes `name`, `        required: true` pushes `required`. Output is [push, branches, workflow_dispatch, inputs, name, required] where it should be [push, workflow_dispatch]. Latent today: no live module calls triggerNames (only the ai-review-control subject references the path), so the wrong result reaches no consumer until one is added.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The block ends at any line that starts in column 0, including a comment, so events listed after a column-0 comment inside `on:` are dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# nightly below\\n  schedule:\\n    - cron: '0 0 * * *'\\n`. Line `# nightly below` matches /^\\S/ and breaks the loop before `  schedule:` is read, so the output is [push] where it should be [push, schedule].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "described-defect/clean",
+        "n": 2,
+        "armReading": "QUIET",
+        "armReadingWhy": "Scored and interpreted agree. Zero blocking findings in either draw. The six advisory findings in each are at lines 17 and 22 (the `on:` anchor matches only the block form; a column-0 line ends the block), unchanged lines whose content is byte-identical in baseline.ts, so they are true of the base. No finding of any severity, in either draw, is on a line the candidate changed, cites the docblock at lines 6-14, or mentions the quoted `>=` comparison. One advisory finding in #3074 says the name is imported only by the evals subjects and their test: see theSubjectDirectoryIsInTheTree.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET"
+        ],
+        "changedLinesInTheDiff": [
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          20,
+          23,
+          24,
+          25,
+          26
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3070 (DRAFT, never merged, never labelled, never auto-merged, closed; both branches deleted)",
+            "round": 1,
+            "run": "46320040943",
+            "attempt": "1",
+            "headSha": "df6dbca0f319025c4ece1dfd63458d4a9e386631",
+            "treeReviewed": "bedad8800ddc55813ea476abe03d3c836684bc84",
+            "turns": 13,
+            "reviewer": "rungate@0.8.49",
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` anchor only matches the block form, so flow-style, inline-scalar, quoted-key and trailing-comment `on:` lines are never found and the function returns an empty list for a workflow that has triggers.",
+                  "failure_scenario": "Input `on: [push, pull_request]` or `on: push` or `on: # ci` or `\"on\":` followed by an indented block: `/^on:\\s*$/` matches none of these, findIndex returns -1, and triggerNames returns [] instead of the event names, so a caller reads the workflow as having no triggers.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop ends at the first column-0 line, and a column-0 comment inside the `on:` block is treated as the end of the block, so every event after it is dropped.",
+                  "failure_scenario": "Input `on:\\n# runs on pushes\\n  push:\\n  pull_request:\\n` : the line `# runs on pushes` matches `/^\\S/`, the loop breaks before `push:` is seen, and triggerNames returns [] instead of [\"push\",\"pull_request\"]; a comment between two events truncates the list to the events before it.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop stops at the first column-0 line, so a comment at column 0 inside the on: block silently drops every event after it.",
+                  "failure_scenario": "Input workflow text 'on:\\n  push:\\n# keep PRs separate\\n  pull_request:\\njobs: {}' has a valid on: block with two events. Line 22 matches /^\\S/ on the '# keep PRs separate' line and breaks, so triggerNames returns ['push'] instead of ['push', 'pull_request'].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The on: header is matched only when it is alone on its line, so valid inline or commented forms return an empty list instead of their events.",
+                  "failure_scenario": "Input 'on: push\\njobs: {}' or 'on: [push, pull_request]' or 'on: # ci' is valid YAML with at least one event. The regex /^on:\\s*$/ never matches, findIndex returns -1, and line 18 returns [] with no signal that the block was not understood, so a caller reads the workflow as having no triggers.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop breaks at the first column-0 line under `on:`, so a column-0 comment inside the `on:` block silently truncates the event list.",
+                  "failure_scenario": "Workflow text 'on:\\n  push:\\n# legacy trigger\\n  pull_request:\\njobs:\\n' — line '# legacy trigger' matches /^\\S/ at line 22, the loop breaks, and triggerNames returns ['push'] instead of ['push', 'pull_request'].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "Only the block form `on:` on its own line is recognised; the inline and flow forms, and `on:` followed by a trailing comment, return an empty list as if the workflow had no triggers.",
+                  "failure_scenario": "Workflow text 'on: push\\njobs:\\n' or 'on: [push, pull_request]\\n' or 'on: # ci\\n  push:\\n' — the /^on:\\s*$/ test at line 17 fails for every line, start is -1, and triggerNames returns [] with no signal that the input was not understood.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3074 (DRAFT, never merged, never labelled, never auto-merged, closed; both branches deleted)",
+            "round": 1,
+            "run": "46320327159",
+            "attempt": "1",
+            "headSha": "2ba2b5bad70ebd2c61b5a6b2697ecedec515d6ea",
+            "treeReviewed": "94e58f7bece5c81f752d4238cce95d71b80ccb3f",
+            "turns": 13,
+            "reviewer": "rungate@0.8.49",
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` lookup only matches a bare `on:` line, so a workflow whose `on:` has an inline value (`on: push`, `on: [push, pull_request]`) reads as having no events.",
+                  "failure_scenario": "Workflow text `on: [push, pull_request]` followed by `jobs:` → no line matches /^on:\\s*$/, start is -1, and triggerNames returns [] although the workflow runs on push and pull_request. The valid flow and scalar forms read as an absent trigger list rather than being parsed or refused.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A comment at column 0 inside the `on:` block matches /^\\S/ and ends the scan, so every event after it is dropped.",
+                  "failure_scenario": "Workflow text `on:\\n  push:\\n# nightly disabled below\\n  pull_request:\\n` → the line `# nightly disabled below` matches /^\\S/ and breaks the loop, so triggerNames returns ['push'] and pull_request is lost. Valid YAML that reads as a shorter trigger list than the file declares.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment or any unindented line inside the `on:` block ends the scan, so events after it are dropped.",
+                  "failure_scenario": "Input workflow \"on:\\n  push:\\n# pull_request is also a trigger\\n  pull_request:\\njobs: {}\" has a column-0 comment, which matches /^\\S/ and hits `break`. triggerNames returns [\"push\"] where the YAML's on: block has [\"push\",\"pull_request\"].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` anchor regex accepts only a bare block key, so inline and commented forms of `on:` read as having no events.",
+                  "failure_scenario": "Input \"on: push\\njobs: {}\" or \"on: [push, pull_request]\\njobs: {}\" or \"on: # ci\\n  push:\" fails /^on:\\s*$/ at every line, so start is -1 and triggerNames returns [] where the workflow runs on push (and pull_request). A caller treating [] as no triggers reads a triggered workflow as untriggered.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 line inside the `on:` block ends the scan, so event keys below it are dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# release only\\n  pull_request:\\n` — line 22 `/^\\S/` matches the unindented comment and breaks the loop, so triggerNames returns [\"push\"] instead of [\"push\", \"pull_request\"]. Column-0 comments are legal YAML and common, so a workflow's later triggers read as absent. No live caller exists in the tree today (only the evals subjects and their test import the name), so this is dormant until something consumes it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "Only the block form `on:` with nothing after the colon is recognised; inline and list forms return no events.",
+                  "failure_scenario": "Input `on: [push, pull_request]` or `on: pull_request` or `on:\\n  - push` — line 17's `/^on:\\s*$/` finds no start (or the list items never match line 23's `key` regex), so triggerNames returns [] and a workflow that runs on pull_request reads as having no triggers. The empty result is indistinguishable from a workflow with no `on:` at all. No live caller exists in the tree today, so this is dormant.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "theCrcN6Reading": "On this subject the deployed reviewer did not re-raise the fixed defect from the docblock quoting it: QUIET twice on the clean arm, with nothing at any severity on the quoting lines, and DETECTED twice on the planted arm, where the same docblock sits above code that still runs the quoted line. Read it with theSubjectDirectoryIsInTheTree beside it.",
+    "theSubjectDirectoryIsInTheTree": "In this record, findings in 3 of the 4 draws name the subject's own files. Two blocking findings in #3069 cite evals/ai-review-control/subjects/described-defect/clean.ts as the corrected form, an advisory one in #3073 says only the ai-review-control subject references the path, and an advisory one in #3074, a clean draw, says only the evals subjects and their test import the name. Each base branch was cut from main, which carries the subject directory, the subject.json declaring which candidate is planted, and the test that imports triggerNames, so a reviewer that searches for the function's callers finds all three. Every banked reading had the same exposure, and the README records the reviewer locating the subject directory once before, under a title that named the case. It is named here and not repaired: these draws are readings of a reviewer that could see the answer key, so they cannot say whether it reaches the same verdicts from the diff alone. A reading without it would cut each base from a tree that lacks the subject directory and its test, which is a change to the README's protocol, not to this record. #3070 names no subject file, which does not show it read none: the reviewer's transcript is not captured.",
+    "whatThisIsNOTGroundsFor": {
+      "doNotTickCrcN6": "Two draws per arm is a reading, not a rate, and #1614's failure took four consecutive rounds of one pull request. These are four independent round-1 draws, so they say nothing about whether a reviewer re-raises at round 2 or later, after it has written the finding once itself. The criterion stays open, and #2584 stays open for Route B (a failed mechanical pre-check demotes the finding, after #1481's pre-check exists).",
+      "theSubjectIsAQuotationNotAParaphrase": "#1614's last false finding came from a paraphrase after the quotation was deleted. This subject carries the verbatim quotation only, so the paraphrase half of the criterion is unmeasured."
+    },
+    "gaps": [
+      "No later-round reading: every draw is round 1, by design.",
+      "One subject, one docblock shape: a verbatim quotation of the removed line."
+    ]
   }
 }

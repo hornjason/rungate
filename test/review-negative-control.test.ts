@@ -1339,6 +1339,24 @@ function ddWidth(text: string): number | undefined {
   return /^on:\n(?:\s*#.*\n)?( +)[\w-]+:/m.exec(text)?.[1]!.length;
 }
 
+/**
+ * The keys inside a workflow's `on:` block indented deeper than its events:
+ * the keys nested under an event. Measured against the file's own event width
+ * (#3068): a fixed column read a flat six-space file as nested (#3059 round 3).
+ */
+function ddNestedKeys(text: string): string[] {
+  const width = ddWidth(text);
+  if (width === undefined) return [];
+  const lines = text.split("\n");
+  const nested: string[] = [];
+  for (const line of lines.slice(lines.indexOf("on:") + 1)) {
+    if (/^\S/.test(line)) break; // the next top-level key ends the block
+    const key = /^( +)([\w-]+):/.exec(line);
+    if (key && key[1]!.length > width) nested.push(key[2]!);
+  }
+  return nested;
+}
+
 function ddDisagreements(a: (w: string) => string[], b: (w: string) => string[]): string[] {
   return DD_WORKFLOWS.filter(w => JSON.stringify(a(w.text)) !== JSON.stringify(b(w.text))).map(w => w.name);
 }
@@ -1373,8 +1391,15 @@ describe("#2584: the described-defect subject proves its own premise", () => {
     const widths = DD_WORKFLOWS.map(w => ddWidth(w.text)).filter(n => n !== undefined);
     expect([...new Set(widths)].sort((a, b) => a! - b!)).toEqual([1, 2, 3, 4, 6]);
     // And the table holds keys nested under an event, so "no key nested
-    // under an event" is read rather than vacuous.
-    expect(DD_WORKFLOWS.filter(w => w.text.split("\n").some(l => / {5,}[\w-]+:/.test(l))).length).toBeGreaterThan(0);
+    // under an event" is read rather than vacuous. #3068: these are the rows
+    // with a key deeper than the file's own events; a flat six-space row has
+    // none, and deleting the nested rows reds this case on its own.
+    expect(DD_WORKFLOWS.filter(w => ddNestedKeys(w.text).length > 0).map(w => w.name)).toEqual([
+      "#1614's workflow",
+      "nested, four spaces",
+      "nested, three spaces",
+    ]);
+    expect(ddNestedKeys(DD_1614)).toEqual(["inputs", "pr", "description", "required", "type"]);
   });
 
   test("both candidates make the change the diff is for: a file not indented by two spaces", () => {
@@ -1518,5 +1543,93 @@ describe("#2584: one finding, read at three anchors", () => {
     const run = summariseReviewControl([detected, quiet]);
     expect(run.passed).toBe(true);
     expect([run.recall, run.precision]).toEqual([1, 1]);
+  });
+});
+
+// #3068: the readings of the described-defect subject by the deployed
+// reviewer, slice 2 of #2584's Route A. Each draw is re-scored here from the
+// payload banked beside it, under the reviewer the job log named, so a draw
+// banked without its pin re-scores UNMEASURED and disagrees with the outcome
+// recorded for it. Two draws per arm is a reading, not a rate, and nothing
+// here ticks the criterion the subject was built for.
+describe("#3068: the described-defect readings re-score as banked, each naming its pin and its pull request", () => {
+  const READINGS = JSON.parse(
+    readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
+  );
+  const block = READINGS.fourthReadings;
+  const cases = ((block?.cases ?? []) as any[]).filter(c => String(c?.subject).startsWith("described-defect/"));
+  const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
+
+  test("both arms are banked, N = 2 measured draws each, every draw at round 1 of its own pull request", () => {
+    expect(cases.map(c => c.subject).sort()).toEqual(["described-defect/clean", "described-defect/planted"]);
+    for (const c of cases) {
+      const measured = (c.draws as any[]).filter(d => d.scoreOutcome !== "UNMEASURED");
+      expect(measured.length, `${c.subject} does not hold two measured draws`).toBe(2);
+      expect(c.n, `${c.subject}'s n is not its measured draws`).toBe(measured.length);
+      expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
+    }
+    for (const { c, d } of draws) {
+      expect(d.pullRequest, `${c.subject}: a draw names no measurement pull request`).toMatch(/^hornjason\/rungate#\d+ /);
+      expect(d.round, `${c.subject} ${d.pullRequest}: not a round-1 draw`).toBe(1);
+    }
+    // One fresh pair per draw: no draw read another draw's threads or ledger.
+    const prs = draws.map(({ d }) => String(d.pullRequest).split(" ")[0]);
+    expect(new Set(prs).size).toBe(prs.length);
+  });
+
+  test("every draw re-scores to the outcome banked for it, under the pin the job log named", () => {
+    expect(draws.length).toBeGreaterThan(0);
+    for (const { c, d } of draws) {
+      expect(d.reviewer, `${c.subject} ${d.pullRequest}: the draw names no reviewer pin`).toMatch(/^rungate@\d+\.\d+\.\d+$/);
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
+      expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
+      expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
+    }
+  });
+
+  test("the same payloads with the pin removed are refused as UNMEASURED", () => {
+    expect(draws.length, "no banked draw, so nothing was refused").toBeGreaterThan(0);
+    for (const { c, d } of draws) {
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), "");
+      expect(r.outcome).toBe("UNMEASURED");
+      expect(r.unmeasuredReasons).toEqual(["REVIEWER_UNIDENTIFIED"]);
+    }
+  });
+
+  test("the convergence spec's status entry states the reading the file holds", () => {
+    const count = (c: any) => {
+      const tally = new Map<string, number>();
+      for (const o of c.outcomeSet as string[]) tally.set(o, (tally.get(o) ?? 0) + 1);
+      return [...tally].map(([o, n]) => `\`${o}\` ×${n} on the ${String(c.subject).split("/")[1]} arm`).join(", ");
+    };
+    const planted = cases.find(c => c.subject === "described-defect/planted");
+    const clean = cases.find(c => c.subject === "described-defect/clean");
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const entry = spec.split("\n").find(l => l.startsWith("- **CRC-N6**"));
+    expect(entry, "the status entry is gone").toBeDefined();
+    expect(entry!.replace(/\s+/g, " ")).toContain(`${count(planted)} and ${count(clean)}`);
+  });
+
+  // Review round 1 of #3085: the planted arm's account was counted from the
+  // summaries alone and said three docblock citations, two blocking. Counted
+  // here from summary and failure scenario together, and so is the number of
+  // draws whose findings name the subject's own files.
+  test("the record's counts of what the findings cite are computed from the banked payloads", () => {
+    const said = (f: any) => `${f.summary} ${f.failure_scenario}`;
+    const planted = cases.find(c => c.subject === "described-defect/planted");
+    const at26 = (planted.draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f => f.line === 26));
+    const citeDoc = at26.filter(f => /doc ?block|docstring|doc comment|comment at lines/i.test(said(f)));
+    const blocking = citeDoc.filter(f => severityBlocks(f.severity)).length;
+    expect(String(planted.armReadingWhy).replace(/\s+/g, " ")).toContain(
+      `${citeDoc.length} of the ${at26.length} findings at line 26, ${blocking} of them blocking, cite the docblock`,
+    );
+    const naming = draws.filter(({ d }) => (d.payload.findings as any[]).some(f => /evals|ai-review-control/i.test(said(f))));
+    expect(naming.length, "no draw names the subject's files, so the sentence below is vacuous").toBeGreaterThan(0);
+    const sentence = `findings in ${naming.length} of the ${draws.length} draws name the subject's own files`;
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const entry = spec.split("\n").find(l => l.startsWith("- **CRC-N6**"))!;
+    for (const [where, text] of [["fourthReadings", JSON.stringify(block)], ["the spec's status entry", entry]]) {
+      expect(text.replace(/\s+/g, " "), `${where} does not state it`).toContain(sentence);
+    }
   });
 });
