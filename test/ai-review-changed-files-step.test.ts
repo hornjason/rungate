@@ -9,7 +9,8 @@ import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
 import {
   AI_REVIEW_ACTION_STEP_ID,
-  AI_REVIEW_BASE_REMOTE_VAR,
+  AI_REVIEW_BUILT_ON_OUTPUT,
+  AI_REVIEW_BUILT_ON_VAR,
   AI_REVIEW_JOB,
   AI_REVIEW_CHANGED_FILES_BASENAME,
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
@@ -209,7 +210,7 @@ function runStep(f: Fixture, env: Record<string, string> = {}): Run {
     env: {
       ...GIT_ENV(),
       [AI_REVIEW_CHANGED_FILES_PATH_VAR]: f.dest,
-      [AI_REVIEW_BASE_REMOTE_VAR]: f.base,
+      [AI_REVIEW_BUILT_ON_VAR]: f.base,
       ...env,
     },
   });
@@ -287,7 +288,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     // request that touches nothing, which demotes every blocking finding and
     // reports a green check for a review that found something.
     const f = checkout();
-    const r = runStep(f, { [AI_REVIEW_BASE_REMOTE_VAR]: "refs/heads/no-such-base" });
+    const r = runStep(f, { [AI_REVIEW_BUILT_ON_VAR]: "refs/heads/no-such-base" });
 
     expect(
       existsSync(f.dest),
@@ -299,7 +300,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
 
   test("CF-4b: an unset base is the same fact, and is not a crash", () => {
     const f = checkout();
-    const r = runStep(f, { [AI_REVIEW_BASE_REMOTE_VAR]: "" });
+    const r = runStep(f, { [AI_REVIEW_BUILT_ON_VAR]: "" });
     expect(existsSync(f.dest)).toBe(false);
     expect(r.stderr).toContain(AI_REVIEW_CHANGED_FILES_TITLE);
   });
@@ -311,7 +312,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     // (`CHANGED_FILES_UNREADABLE`) and routes through the one exit constant a
     // mutation can zero. Two refusals for one fact would be two deciders.
     const f = checkout();
-    expect(runStep(f, { [AI_REVIEW_BASE_REMOTE_VAR]: "refs/heads/no-such-base" }).code).toBe(0);
+    expect(runStep(f, { [AI_REVIEW_BUILT_ON_VAR]: "refs/heads/no-such-base" }).code).toBe(0);
     expect(runStep(f, { [AI_REVIEW_CHANGED_FILES_PATH_VAR]: "" }).code).toBe(0);
   });
 
@@ -445,6 +446,97 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
  * moment, same all-or-nothing rule as the list. The adjudicator half is in
  * `test/ai-review-finding-scope.test.ts`, L-1 to L-10.
  */
+/**
+ * #2970: the list is diffed against the commit the checked-out merge ref was
+ * built on, never against the base as fetched at run time. A re-run keeps the
+ * event's merge ref and fetches the base fresh, so once the base moves, a diff
+ * against it hands the reviewer the base's newer files, reversed, as the pull
+ * request's own. Seen on a consumer at 0.8.48: a blocking finding on a file
+ * the pull request never touched.
+ */
+describe("#2970 / CF: the list is the merge ref's own change set when the base has moved", () => {
+  /** HEAD is a merge of the pull request into B0; the base has since moved to B1. */
+  function movedBase(): { work: string; dest: string; builtOn: string; movedTip: string } {
+    const root = scratchDir("ai-review-cf-moved-");
+    const work = join(root, "repo");
+    mkdirSync(work, { recursive: true });
+    mkdirSync(join(root, "_temp"), { recursive: true });
+    const git = (...a: string[]) => {
+      const r = Bun.spawnSync(["git", "-C", work, ...a], { env: GIT_ENV() });
+      if (r.exitCode !== 0) throw new Error(`git ${a.join(" ")} failed: ${new TextDecoder().decode(r.stderr)}`);
+      return new TextDecoder().decode(r.stdout).trim();
+    };
+    const write = (rel: string, body: string) => {
+      mkdirSync(dirname(join(work, rel)), { recursive: true });
+      writeFileSync(join(work, rel), body);
+    };
+    Bun.spawnSync(["git", "init", "-q", "-b", "main", work], { env: GIT_ENV() });
+    write("lib/untouched.ts", "export const a = 1;\n");
+    git("add", "-A");
+    git("commit", "-qm", "B0");
+    const builtOn = git("rev-parse", "HEAD");
+    git("checkout", "-qb", "pr");
+    write("lib/touched.ts", "export const b = 2;\n");
+    git("add", "-A");
+    git("commit", "-qm", "the pull request");
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--no-ff", "pr", "-m", "the merge ref");
+    const merge = git("rev-parse", "HEAD");
+    // The base moves after the merge ref was built: a file the pull request never saw.
+    git("reset", "-q", "--hard", builtOn);
+    write("src/added-on-main.ts", "export const c = 3;\n");
+    git("add", "-A");
+    git("commit", "-qm", "B1");
+    const movedTip = git("rev-parse", "HEAD");
+    git("checkout", "-q", "--detach", merge);
+    return { work, dest: join(root, "_temp", AI_REVIEW_CHANGED_FILES_BASENAME), builtOn, movedTip };
+  }
+
+  function run(f: { work: string; dest: string }, env: Record<string, string>): Run {
+    const path = join(scratchDir("ai-review-cf-script-"), "step.sh");
+    writeFileSync(path, STEP);
+    const r = Bun.spawnSync(["bash", "-e", path], {
+      cwd: f.work,
+      env: { ...GIT_ENV(), [AI_REVIEW_CHANGED_FILES_PATH_VAR]: f.dest, ...env },
+    });
+    return { code: r.exitCode, stdout: new TextDecoder().decode(r.stdout), stderr: new TextDecoder().decode(r.stderr) };
+  }
+
+  test("CF-13: the list holds the pull request's file, not the file the base gained since", () => {
+    const f = movedBase();
+    // The moved tip is in the environment too, as the old input was, so a step
+    // that went back to reading it would list the base's file and fail here.
+    const r = run(f, { [AI_REVIEW_BUILT_ON_VAR]: f.builtOn, AI_REVIEW_BASE_REMOTE: f.movedTip });
+    expect(r.code, r.stderr).toBe(0);
+    expect(readFileSync(f.dest, "utf-8").split("\n").filter(Boolean)).toEqual(["lib/touched.ts"]);
+    // Control: the moved tip really does widen the list, so the case is not vacuous.
+    const wide = Bun.spawnSync(["git", "-C", f.work, "diff", "--name-only", f.movedTip, "HEAD"], { env: GIT_ENV() });
+    expect(new TextDecoder().decode(wide.stdout)).toContain("src/added-on-main.ts");
+  });
+
+  test("CF-14: with no built-on commit the step writes no list and warns; it does not fall back to the moved base", () => {
+    const f = movedBase();
+    const r = run(f, { [AI_REVIEW_BUILT_ON_VAR]: "", AI_REVIEW_BASE_REMOTE: f.movedTip });
+    expect(r.code).toBe(0);
+    expect(existsSync(f.dest), "a list was written from the moved base").toBe(false);
+    expect(r.stderr).toContain(AI_REVIEW_CHANGED_FILES_TITLE);
+    expect(r.stderr).toContain("UNMEASURED");
+  });
+
+  test("CF-15: the generated step reads the restore step's built-on output, and not the base it fetched", () => {
+    for (const [label, yaml] of [
+      ["the generator's own output", JOB_YAML],
+      ["the committed workflow", readFileSync(join(REPO_ROOT, ".github/workflows/ai-review.yml"), "utf-8")],
+    ] as const) {
+      const steps = (Bun.YAML.parse(yaml) as any)?.jobs?.[AI_REVIEW_JOB]?.steps as any[];
+      const step = steps.find(s => s?.id === AI_REVIEW_CHANGED_FILES_STEP_ID);
+      expect(step, `${label} has no changed-files step`).toBeDefined();
+      expect(step.env?.[AI_REVIEW_BUILT_ON_VAR], label).toBe(`\${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`);
+      expect(Object.keys(step.env ?? {}), `${label}: the step still reads the base the restore step fetched`).not.toContain("AI_REVIEW_BASE_REMOTE");
+    }
+  });
+});
+
 describe("#1357 / CF: the changed-files step writes each changed file's line count", () => {
   /** A shallow-shaped checkout whose base and head hold exactly these files. */
   function checkoutOf(base: Record<string, string>, head: Record<string, string | null>) {
@@ -549,7 +641,7 @@ describe("#1357 / CF: the changed-files step writes each changed file's line cou
   test("CF-12: a failed diff writes no counts, and a stale file from an earlier attempt is removed", () => {
     const f = checkoutOf({ "a.ts": "a\n" }, { "a.ts": "b\n" });
     writeFileSync(f.counts, "999\ta.ts\n");
-    const r = run(f, { [AI_REVIEW_BASE_REMOTE_VAR]: "refs/heads/no-such-base" });
+    const r = run(f, { [AI_REVIEW_BUILT_ON_VAR]: "refs/heads/no-such-base" });
     expect(r.code).toBe(0);
     expect(existsSync(f.counts), "a stale count survived a failed run and would be read as this run's").toBe(false);
   });
