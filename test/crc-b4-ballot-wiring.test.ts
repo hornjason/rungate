@@ -94,7 +94,11 @@ describe("#1591: reading whether the workflow sets the ballot directory", () => 
   });
 
   test("the committed workflow sets it nowhere today, which is the reading the spec must state", () => {
-    expect(WORKFLOW).toContain(AI_REVIEW_BALLOT_DIR_ENV);
+    // #3036: the one line naming the variable was a comment inside a generated
+    // script, and the workflow no longer carries those. So the control that
+    // the reading below is a reading is the same reader, over the same file,
+    // finding a variable the workflow does set.
+    expect(ballotWired(WORKFLOW, "AI_REVIEW_MODE")).toBe(true);
     expect(ballotWired(WORKFLOW, AI_REVIEW_BALLOT_DIR_ENV)).toBe(false);
   });
 });

@@ -5150,7 +5150,7 @@ export function buildAuthDetectStep(vertex: VertexCiDecision, indent = "      ")
     `  env:`,
     ...env.map(e => `    ${e}`),
     `  run: |`,
-    ...buildAuthDetectScript(vertex).trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildAuthDetectScript(vertex)),
   ];
 
   return lines.map(l => (l ? `${indent}${l}` : "")).join("\n") + "\n";
@@ -10731,6 +10731,258 @@ exit ${AI_REVIEW_REQUIRED_EXIT}
 `;
 }
 
+/**
+ * `script` without its comment lines (#3036).
+ *
+ * GitHub refuses a workflow file over 512,000 bytes before it runs, and a
+ * refused workflow reports no failed check, only a "workflow file issue" run:
+ * the required `ai-review` check never appears and every pull request waits.
+ * The generated file reached 507,340 bytes, and 44% of it was comment lines in
+ * the scripts below. The comments stay here, in the source, where they explain
+ * it; the workflow carries the code. `test/ai-review-workflow-size.test.ts`
+ * holds the generated file to a budget.
+ *
+ * A dropped line is one whose first non-blank character (space or tab, the
+ * blanks bash knows) is `#`, at a place bash would read it as a comment. So a
+ * line is kept, whatever it starts with, when it is:
+ *
+ * - a `#!` line, anywhere;
+ * - inside a heredoc body, quoted delimiter or not, `<<-` or not;
+ * - inside a quoted string that spans lines (`'…'`, `"…"`, `$'…'`, backticks);
+ * - inside a `${…}` or `$((…))` that spans lines. A `${{ }}` expression opens
+ *   with `${`, so it is a `${…}` here and closes at its first `}`;
+ * - inside a `$(…)`, `<(…)` or `>(…)` that spans lines. Bash reads a comment there as a comment,
+ *   but it keeps the substitution's text as written, so `declare -f` prints
+ *   the comment back and the test that asks bash could not tell a comment
+ *   from a command there. Kept, because unproven. The one exception: a `case`
+ *   arm's `)` inside one ends it, for this lexer as for bash 3.2, which cannot
+ *   parse that script at all, so a comment line after the arm is dropped.
+ *   Bash 5.2 parses it, and its `declare -f` drops that comment itself;
+ * - the line a trailing backslash continues onto, because dropping it would
+ *   join the line above to the line below.
+ *
+ * Wrong in one direction only: a script the lexer cannot close (an unclosed
+ * quote, a heredoc with no terminator, a trailing backslash on the last line)
+ * comes back whole. Keeping a comment costs bytes; dropping a line bash would
+ * have run changes what the job does.
+ */
+export function stripScriptComments(script: string): string {
+  const lexer = shellLineLexer();
+  const kept: string[] = [];
+  for (const line of script.split("\n")) {
+    if (lexer.atCommandStart() && /^[ \t]*#/.test(line) && !/^[ \t]*#!/.test(line)) continue;
+    kept.push(line);
+    lexer.read(line);
+  }
+  return lexer.closed() ? kept.join("\n") : script;
+}
+
+/**
+ * The little of bash's lexer `stripScriptComments` needs: where a line starts.
+ * It reads one line at a time and tracks what is open at the line's end.
+ *
+ * `paren` and `cmd` are code, like the top level: a `#` at a word start there
+ * is a comment and a `<<` is a heredoc. Everything else on the stack is a
+ * string or an expansion, where neither is. A line may be dropped only when
+ * nothing but `paren` is open; `stripScriptComments` says why not in `cmd`.
+ */
+function shellLineLexer() {
+  type Context = "sq" | "dq" | "ansi" | "bt" | "cmd" | "paren" | "param" | "arith" | "arithcmd";
+  const stack: Context[] = [];
+  const pending: { delimiter: string; tabs: boolean }[] = [];
+  let heredoc: { delimiter: string; tabs: boolean } | null = null;
+  let continued = false;
+  /** The line before ended `word\`, so this line's column 0 is inside that word. */
+  let joinsWord = false;
+  let broken = false;
+
+  const top = (): Context | undefined => stack[stack.length - 1];
+  const inCode = (): boolean => {
+    const t = top();
+    return t === undefined || t === "cmd" || t === "paren";
+  };
+  const wordStart = (text: string, at: number): boolean => at === 0 || " \t;&|()<>".includes(text[at - 1]!);
+
+  /** The delimiter of the heredoc whose `<<` ends at `at`, and where its word ends. */
+  const heredocWord = (text: string, at: number): { delimiter: string; tabs: boolean; end: number } => {
+    let i = at;
+    const tabs = text[i] === "-";
+    if (tabs) i++;
+    while (text[i] === " " || text[i] === "\t") i++;
+    let delimiter = "";
+    while (i < text.length && !" \t;&|()<>".includes(text[i]!)) {
+      const c = text[i]!;
+      if (c === "'" || c === '"') {
+        const close = text.indexOf(c, i + 1);
+        if (close < 0) return { delimiter: "", tabs, end: text.length };
+        delimiter += text.slice(i + 1, close);
+        i = close + 1;
+      } else if (c === "\\") {
+        delimiter += text[i + 1] ?? "";
+        i += 2;
+      } else {
+        delimiter += c;
+        i++;
+      }
+    }
+    return { delimiter, tabs, end: i };
+  };
+
+  return {
+    /**
+     * True when the next line begins a command: no string, heredoc or
+     * continuation open, and nothing open but subshells. A subshell inside a
+     * `$(…)` is still inside the `$(…)`.
+     */
+    atCommandStart: (): boolean =>
+      !broken && heredoc === null && !continued && stack.every(c => c === "paren"),
+
+    read(text: string): void {
+      if (broken) return;
+      if (heredoc !== null) {
+        const probe = heredoc.tabs ? text.replace(/^\t+/, "") : text;
+        if (probe === heredoc.delimiter) heredoc = pending.shift() ?? null;
+        return;
+      }
+      const joined = joinsWord;
+      continued = false;
+      joinsWord = false;
+      /**
+       * Where a word goes on past a character `wordStart` reads as a break:
+       * right after a `$(…)`, `<(…)`, `>(…)` or `$((…))` closes, or after a
+       * backslash-escaped character. `$(x)#y`, `<(x)#y`, `$((1))#y` and
+       * `a\ #y` are each one word to bash.
+       * A subshell's `)` and an arithmetic command's `))` do end a word.
+       */
+      let glued = -1;
+      let i = 0;
+      while (i < text.length) {
+        const c = text[i]!;
+        const t = top();
+        if (t === "sq") {
+          if (c === "'") stack.pop();
+          i++;
+          continue;
+        }
+        if (c === "\\") {
+          if (i + 1 >= text.length) {
+            continued = true;
+            joinsWord = i === 0 ? joined : i === glued || !" \t;&|()<>".includes(text[i - 1]!);
+          } else glued = i + 2;
+          i += 2;
+          continue;
+        }
+        if (t === "ansi") {
+          if (c === "'") stack.pop();
+          i++;
+          continue;
+        }
+        if (c === "$") {
+          if (text.startsWith("$((", i)) {
+            stack.push("arith");
+            i += 3;
+          } else if (text.startsWith("$(", i)) {
+            stack.push("cmd");
+            i += 2;
+          } else if (text.startsWith("${", i)) {
+            stack.push("param");
+            i += 2;
+          } else if (text[i + 1] === "'" && t !== "dq") {
+            stack.push("ansi");
+            i += 2;
+          } else i++;
+          continue;
+        }
+        if (c === "`") {
+          if (t === "bt") stack.pop();
+          else stack.push("bt");
+          i++;
+          continue;
+        }
+        if (t === "dq") {
+          if (c === '"') stack.pop();
+          i++;
+          continue;
+        }
+        if (c === "'") {
+          stack.push("sq");
+          i++;
+          continue;
+        }
+        if (c === '"') {
+          stack.push("dq");
+          i++;
+          continue;
+        }
+        if (t === "param") {
+          if (c === "}") stack.pop();
+          i++;
+          continue;
+        }
+        if (t === "bt") {
+          i++;
+          continue;
+        }
+        if ((t === "arith" || t === "arithcmd") && text.startsWith("))", i)) {
+          if (t === "arith") glued = i + 2;
+          stack.pop();
+          i += 2;
+          continue;
+        }
+        if (c === "(") {
+          if (t !== "arith" && t !== "arithcmd" && text.startsWith("((", i) && wordStart(text, i)) {
+            stack.push("arithcmd");
+            i += 2;
+          } else if (i > 0 && (text[i - 1] === "<" || text[i - 1] === ">")) {
+            stack.push("cmd");
+            i++;
+          } else {
+            stack.push("paren");
+            i++;
+          }
+          continue;
+        }
+        if (c === ")") {
+          if (t === "cmd") glued = i + 1;
+          if (t === "paren" || t === "cmd") stack.pop();
+          i++;
+          continue;
+        }
+        if (t === "arith" || t === "arithcmd") {
+          i++;
+          continue;
+        }
+        if (c === "#" && (i === 0 ? !joined : wordStart(text, i) && i !== glued)) break;
+        if (text.startsWith("<<<", i)) {
+          i += 3;
+          continue;
+        }
+        if (text.startsWith("<<", i)) {
+          const word = heredocWord(text, i + 2);
+          if (word.delimiter === "") {
+            broken = true;
+            return;
+          }
+          pending.push({ delimiter: word.delimiter, tabs: word.tabs });
+          i = word.end;
+          continue;
+        }
+        i++;
+      }
+      if (!continued && inCode() && pending.length > 0) heredoc = pending.shift()!;
+    },
+
+    /** True when the script ended with nothing open. */
+    closed: (): boolean =>
+      !broken && heredoc === null && pending.length === 0 && stack.length === 0 && !continued,
+  };
+}
+
+/** The lines of a `run: |` body, without comment lines, padded to sit under the step's keys. */
+function runBody(script: string): string[] {
+  return stripScriptComments(script).trimEnd().split("\n").map(l => (l ? `    ${l}` : ""));
+}
+
 /** Indent a block of YAML lines, leaving blank lines blank. */
 function indented(lines: string[], indent: string): string {
   return lines.map(l => (l ? `${indent}${l}` : "")).join("\n") + "\n";
@@ -12121,7 +12373,7 @@ export function buildReviewRunStep(
     `- name: ${AI_REVIEW_PREPARE_STEP_NAME}`,
     `  id: ${AI_REVIEW_PREPARE_STEP_ID}`,
     `  run: |`,
-    ...buildPrepareScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildPrepareScript()),
   ];
 
   // #1013. BEFORE the baseline, for #836's reason rather than for
@@ -12191,7 +12443,7 @@ export function buildReviewRunStep(
           `- name: ${AI_REVIEW_CREDS_RELOCATE_STEP_NAME}`,
           `  id: ${AI_REVIEW_CREDS_RELOCATE_STEP_ID}`,
           `  run: |`,
-          ...buildCredsRelocateScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+          ...runBody(buildCredsRelocateScript()),
         ];
 
   // Vertex needs a project, a location and a model. None is a secret and none
@@ -12254,7 +12506,7 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_PR_TITLE_VAR}: \${{ github.event.pull_request.title }}`,
     `    ${AI_REVIEW_PR_BODY_VAR}: \${{ github.event.pull_request.body }}`,
     `  run: |`,
-    ...buildRoundsScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildRoundsScript()),
   ];
 
   // #1381. BETWEEN the counter and the reviewer, because it writes a file the
@@ -12303,7 +12555,7 @@ export function buildReviewRunStep(
     // name one file without either depending on the other's outputs.
     `    ${AI_REVIEW_CHANGED_FILES_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_CHANGED_FILES_BASENAME}`,
     `  run: |`,
-    ...buildCarryScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildCarryScript()),
   ];
 
   // CRC-B11 (#2648): the same reviewer three times. The runs are IDENTICAL
@@ -12325,7 +12577,7 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_FINDINGS_PATH_VAR}: ${AI_REVIEW_PROMPT_PATH_EXPRESSIONS[AI_REVIEW_FINDINGS_PATH_VAR]}`,
     `    ${AI_REVIEW_INPUTS_SHA_VAR}: \${{ steps.${AI_REVIEW_SEAL_INPUTS_STEP_ID}.outputs.inputs_sha }}`,
     `  run: |`,
-    ...buildKeepExecutionScript(k).trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildKeepExecutionScript(k)),
   ];
 
   // #2674: seal what every run reads, after the last step that writes it and
@@ -12336,7 +12588,7 @@ export function buildReviewRunStep(
     `  env:`,
     `    ${AI_REVIEW_FINDINGS_PATH_VAR}: ${AI_REVIEW_PROMPT_PATH_EXPRESSIONS[AI_REVIEW_FINDINGS_PATH_VAR]}`,
     `  run: |`,
-    ...buildSealInputsScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildSealInputsScript()),
   ];
 
   const merge = [
@@ -12350,7 +12602,7 @@ export function buildReviewRunStep(
       `    ${aiReviewRunDigestVar(i + 1, "EXECUTION")}: \${{ steps.${AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i]}.outputs.execution_sha }}`,
     ]),
     `  run: |`,
-    ...buildMergeDraftsScript(version).trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildMergeDraftsScript(version)),
   ];
 
   const review = [
@@ -12433,7 +12685,7 @@ export function buildReviewRunStep(
     // environment, so nothing of it reaches the agent.
     `    GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}`,
     `  run: |`,
-    ...buildRestoreScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildRestoreScript()),
   ];
 
   // #1356. AFTER the restore and BEFORE the reviewer, and both halves are
@@ -12461,7 +12713,7 @@ export function buildReviewRunStep(
     // have moved since the merge ref was built.
     `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
     `  run: |`,
-    ...buildChangedFilesScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildChangedFilesScript()),
   ];
 
   // AFTER the auth step and BEFORE the reviewer. That order is the whole
@@ -12472,7 +12724,7 @@ export function buildReviewRunStep(
     `- name: ${AI_REVIEW_BASELINE_STEP_NAME}`,
     `  id: ${AI_REVIEW_BASELINE_STEP_ID}`,
     `  run: |`,
-    ...buildBaselineScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildBaselineScript()),
   ];
 
   // #2950: the run each drift step checks, for its outcome and execution
@@ -12498,7 +12750,7 @@ export function buildReviewRunStep(
     // job did.
     `    ${AI_REVIEW_BASE_REMOTE_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BASE_REMOTE_OUTPUT} }}`,
     `  run: |`,
-    ...buildDriftScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildDriftScript()),
   ];
 
   // #2674: the same step after each run but the last, so an edit one run made
@@ -12578,7 +12830,7 @@ export function buildReviewRunStep(
     // `AI_REVIEW_OVERRIDE_LABEL` for why this is a label and not a variable.
     `    ${AI_REVIEW_OVERRIDE_VAR}: \${{ contains(github.event.pull_request.labels.*.name, '${AI_REVIEW_OVERRIDE_LABEL}') }}`,
     `  run: |`,
-    ...buildReviewRunScript(version, depth).trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildReviewRunScript(version, depth)),
   ];
 
   // #1307. BEFORE the report step, and the position is the whole design.
@@ -12615,7 +12867,7 @@ export function buildReviewRunStep(
     // would be read as the reviewer's write.
     `    ${AI_REVIEW_TRANSCRIPT_VAR}: \${{ vars.${AI_REVIEW_TRANSCRIPT_VAR} }}`,
     `  run: |`,
-    ...buildExecutionStageScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildExecutionStageScript()),
   ];
 
   // No `if:`, for the reason above. The directory is absent unless the step
@@ -12683,7 +12935,7 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_LEDGER_API_VAR}: \${{ github.api_url }}`,
     `    ${AI_REVIEW_LEDGER_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,
     `  run: |`,
-    ...buildPersistScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildPersistScript()),
   ];
 
   // #1612. BESIDE the persist step and in the same slot, for the same
@@ -12729,7 +12981,7 @@ export function buildReviewRunStep(
     // output, so the two form one answer rather than two that agree.
     `    ${AI_REVIEW_THREADS_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_THREADS_BASENAME}`,
     `  run: |`,
-    ...buildThreadsScript(version).trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildThreadsScript(version)),
   ];
 
   // #1242. The consequence of a waiver, and LAST for that reason — see
@@ -12755,7 +13007,7 @@ export function buildReviewRunStep(
     // `AI_REVIEW_DISARM_CLI_OUTPUT`.
     `    ${AI_REVIEW_DISARM_CLI_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_DISARM_CLI_OUTPUT} }}`,
     `  run: |`,
-    ...buildDisarmScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildDisarmScript()),
   ];
 
   return (

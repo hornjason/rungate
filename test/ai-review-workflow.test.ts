@@ -93,6 +93,7 @@ import {
   buildReviewRunScript,
   buildReviewRunStep,
   reviewDepthConfig,
+  stripScriptComments,
   vertexCiConfig,
 } from "../lib/scaffold/ai-review-step";
 import { loadRungateConfig } from "../lib/config-loader";
@@ -230,7 +231,8 @@ describe("AC-1: the scaffold writes ai-review.yml carrying the builder's step ve
     const steps = doc.jobs[AI_REVIEW_JOB].steps as any[];
     const auth = steps.find(s => s.id === AI_REVIEW_AUTH_STEP_ID);
     expect(auth, `no step with id ${AI_REVIEW_AUTH_STEP_ID}`).toBeDefined();
-    expect(auth.run.trimEnd()).toBe(buildAuthDetectScript(NO_VERTEX).trimEnd());
+    // #3036: as the emitter writes it, without its comment lines.
+    expect(auth.run.trimEnd()).toBe(stripScriptComments(buildAuthDetectScript(NO_VERTEX)).trimEnd());
   });
 
   test("AC-1: every credential reaches the step through env:, never interpolated", () => {
@@ -1378,7 +1380,10 @@ describe("#803 / #2649: a non-zero exit with no payload names its likely cause, 
     // they all drive `buildReviewRunScript(…)` directly.
     // At this repository's own depth: the messages name it (#2728), and the
     // committed file was generated from this config, not from a default.
-    const indented = buildReviewRunScript(harnessVersion(), reviewDepthConfig(loadRungateConfig(REPO_ROOT).ci))
+    // #3036: as the emitter writes it, without its comment lines.
+    const indented = stripScriptComments(
+      buildReviewRunScript(harnessVersion(), reviewDepthConfig(loadRungateConfig(REPO_ROOT).ci)),
+    )
       .trimEnd()
       .split("\n")
       .map(l => (l ? `          ${l}` : ""))
