@@ -53,10 +53,18 @@
 
 import { afterAll, describe, test, expect } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { CD_GUARD_DEFAULT_MODE, CD_GUARD_MODE_VAR, cdGuardMode } from "../lib/top-level-cd";
+import {
+  CD_GUARD_DEFAULT_MODE,
+  CD_GUARD_MODE_VAR,
+  CD_REWRITE_ALLOW_MODE,
+  cdGuardMode,
+  cdRewriteOutput,
+  topLevelCdRefusal,
+  topLevelCdRewrite,
+} from "../lib/top-level-cd";
 import { isHarnessProject } from "../lib/harness-project";
 import { liveUserSettingsMentions, settingsMentions } from "./helpers/user-settings";
 
@@ -123,7 +131,9 @@ function assertNoUserRegistration(count: number | null): void {
 
 const GUARD = "TopLevelCdGuard";
 
-const OFFENDING = "cd /tmp && ls";
+// A bare `cd`: refused on the block rung. `cd <dir> && <cmd>` is no longer
+// the refused example — #3039 rewrites that shape into a subshell instead.
+const OFFENDING = "cd /tmp";
 const ALLOWED = "git -C /tmp status";
 
 describe("#992 — the mode is a reading, not a rewrite", () => {
@@ -377,4 +387,151 @@ describe("#992 — one decider, and registered where the repo can see it", () =>
     expect(() => run(harnessed("dir"), ALLOWED, { PATH: "/nonexistent-path-2787" })).toThrow();
   });
 
+});
+
+/**
+ * #3039 — `cd <dir> && <cmd>` is RUN in a subshell rather than refused.
+ *
+ * The guarantee is #992's, unchanged: the session's working directory never
+ * moves. What changes is the round trip. The rewrite is `(<command>\n)` —
+ * the newline before the paren keeps a trailing `#` comment or a heredoc
+ * terminator from swallowing it.
+ *
+ * "allow" is returned ONLY under `bypassPermissions`, where the call would be
+ * approved anyway. In every other mode the hook returns `updatedInput` with no
+ * permissionDecision, so the rewritten command goes through the normal
+ * permission flow (Claude Code evaluates rules against the input a hook
+ * returns). An "allow" outside bypass mode would skip the prompt for any
+ * `cd X && <anything>` — that is the property the mutation below guards.
+ */
+describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refused", () => {
+  /** Drive the real hook with a full payload and return its parsed output. */
+  function runPayload(payload: Record<string, unknown>, env: Record<string, string> = {}) {
+    const r = spawnSync("bun", [HOOK], {
+      input: JSON.stringify(payload),
+      cwd: harnessed("dir"),
+      encoding: "utf-8",
+      timeout: 30000,
+      env: { ...process.env, ...env },
+    });
+    if (r.error) throw new Error(`the hook did not run: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`the hook exited ${r.status ?? r.signal}: ${r.stderr}`);
+    const stdout = (r.stdout ?? "").trim();
+    return { out: stdout ? JSON.parse(stdout) : undefined, stderr: r.stderr ?? "" };
+  }
+
+  test("the rewrite is the whole command in a subshell", () => {
+    expect(topLevelCdRewrite("cd /tmp && ls")).toBe("(cd /tmp && ls\n)");
+    expect(topLevelCdRewrite('cd "/my dir" && git status | head -3')).toBe('(cd "/my dir" && git status | head -3\n)');
+    expect(topLevelCdRewrite("cd /a && make && cd /b && make")).toBe("(cd /a && make && cd /b && make\n)");
+  });
+
+  test("the rewritten command runs, and the outer shell does not move", () => {
+    // Executed, not described: bash runs the rewrite and then prints its own
+    // cwd. The inner pwd is the target; the outer pwd is where it started.
+    const start = tmp();
+    const target = tmp();
+    for (const command of [
+      `cd ${target} && pwd`,
+      `cd ${target} && pwd # a trailing comment`,
+      `cd ${target} && cat <<'EOF'\nbody\nEOF`,
+    ]) {
+      const rewritten = topLevelCdRewrite(command);
+      expect(rewritten, command).not.toBeNull();
+      const r = spawnSync("bash", ["-c", `${rewritten}\npwd -P`], { cwd: start, encoding: "utf-8" });
+      expect(r.status, `${command}: ${r.stderr}`).toBe(0);
+      const lines = r.stdout.trim().split("\n");
+      expect(lines[lines.length - 1], command).toBe(realpathSync(start));
+    }
+  });
+
+  test("a bare cd, and anything the rewrite cannot read, is NOT rewritten", () => {
+    for (const command of [
+      "cd /tmp", // bare — the session would move and nothing follows
+      "cd /tmp &&", // nothing to run
+      "cd /tmp; ls", // not `&&`
+      "cd /tmp || ls",
+      "ls && cd /tmp", // cd is not the head
+      "pushd /tmp && ls",
+      "cd /a /b && ls", // not one directory
+      "cd /tmp && echo 'unclosed", // unbalanced quote
+      "cd /tmp && (ls", // unbalanced paren
+      "cd /tmp && ls \\", // trailing line continuation would eat the paren
+      "cd /tmp # x && ls", // the && is inside a comment
+    ]) {
+      expect(topLevelCdRewrite(command), command).toBeNull();
+    }
+    expect(topLevelCdRewrite(undefined)).toBeNull();
+    expect(topLevelCdRewrite({ command: "cd /tmp && ls" })).toBeNull();
+  });
+
+  test("bypass mode: the hook returns the rewrite with an explicit allow", () => {
+    const toolInput = { command: "cd /tmp && ls", description: "list tmp", timeout: 5000 };
+    const { out } = runPayload({ tool_name: "Bash", tool_input: toolInput, permission_mode: "bypassPermissions" });
+    expect(out.decision, "a rewritable command was refused").toBeUndefined();
+    expect(out.hookSpecificOutput.hookEventName).toBe("PreToolUse");
+    expect(out.hookSpecificOutput.permissionDecision).toBe("allow");
+    // updatedInput REPLACES the input, so every field Claude sent must survive.
+    expect(out.hookSpecificOutput.updatedInput).toEqual({ ...toolInput, command: "(cd /tmp && ls\n)" });
+    expect(CD_REWRITE_ALLOW_MODE).toBe("bypassPermissions");
+  });
+
+  test("every other mode: the rewrite carries NO permission decision", () => {
+    for (const permission_mode of ["default", "acceptEdits", "plan", "auto", "dontAsk", undefined]) {
+      const { out } = runPayload({ tool_name: "Bash", tool_input: { command: "cd /tmp && ls" }, permission_mode });
+      expect(out.decision, `${permission_mode}: refused`).toBeUndefined();
+      expect(out.hookSpecificOutput.updatedInput.command, `${permission_mode}`).toBe("(cd /tmp && ls\n)");
+      expect("permissionDecision" in out.hookSpecificOutput, `${permission_mode}: an allow leaked`).toBe(false);
+    }
+  });
+
+  test("cdRewriteOutput is the one place the decision is made", () => {
+    const bypass = cdRewriteOutput({ command: "x" }, "(x\n)", "bypassPermissions").hookSpecificOutput;
+    const normal = cdRewriteOutput({ command: "x" }, "(x\n)", "default").hookSpecificOutput;
+    expect(bypass.permissionDecision).toBe("allow");
+    expect(normal).not.toHaveProperty("permissionDecision");
+    // Claude is told the cwd did not move, or its next relative command
+    // runs from the wrong place.
+    expect(String(normal.additionalContext)).toContain("did not move");
+  });
+
+  test("a bare cd is still refused by the real hook", () => {
+    const { out } = runPayload({ tool_name: "Bash", tool_input: { command: "cd /tmp" }, permission_mode: "bypassPermissions" });
+    expect(out.decision).toBe("block");
+    expect(out.hookSpecificOutput).toBeUndefined();
+  });
+
+  test("a herestring is not a heredoc: the line after it is still scanned (#3048 review)", () => {
+    // `<<<` read as a heredoc opener invented a delimiter and dropped every
+    // later line, so a top-level `cd` on the next line was ALLOWED. Same
+    // class as #1184 in the sibling write guard. Pre-existing on main.
+    for (const command of ['ls <<< "x"\ncd /tmp && make', "cat <<< x\ncd /tmp", "grep y <<<'t'\ncd /tmp"]) {
+      expect(topLevelCdRefusal(command), command).not.toBeNull();
+    }
+    // The control: a real heredoc body is still data, not a command.
+    expect(topLevelCdRefusal("cat <<EOF\ncd /tmp\nEOF")).toBeNull();
+    // And the rewrite cannot be closed early by a paren the herestring hid:
+    // `)` on its own line would end the subshell and run `cd /tmp` on top.
+    expect(topLevelCdRewrite("cd /x && cat <<< y\n)\ncd /tmp")).toBeNull();
+    const { out } = runPayload({ tool_name: "Bash", tool_input: { command: "cat <<< x\ncd /tmp" }, permission_mode: "bypassPermissions" });
+    expect(out.decision).toBe("block");
+  });
+
+  test("an unrecognised RUNGATE_CD_GUARD is still named when the command is rewritten (#3048 review)", () => {
+    const { out } = runPayload(
+      { tool_name: "Bash", tool_input: { command: "cd /tmp && ls" }, permission_mode: "default" },
+      { [CD_GUARD_MODE_VAR]: "blcok" },
+    );
+    expect(out.hookSpecificOutput.updatedInput.command).toBe("(cd /tmp && ls\n)");
+    expect(String(out.hookSpecificOutput.additionalContext)).toContain('"blcok"');
+  });
+
+  test("the warn rung is unchanged: the command runs as sent, with a warning", () => {
+    const { out, stderr } = runPayload(
+      { tool_name: "Bash", tool_input: { command: "cd /tmp && ls" }, permission_mode: "bypassPermissions" },
+      { [CD_GUARD_MODE_VAR]: "warn" },
+    );
+    expect(out).toBeUndefined();
+    expect(stderr).toContain("top-level-cd");
+  });
 });

@@ -1,13 +1,19 @@
 /**
  * top-level-cd.ts — the decision behind TopLevelCdGuard (#992)
  *
- * One question: does this Bash command move the SESSION's working directory?
+ * Two questions, one decider each, over ONE parse (`splitTopLevel`):
  *
- * `topLevelCdRefusal` is the only exported binding and the only decider, so
- * there is one thing to mutate and one thing for a later caller to reuse —
- * the grader, a conformity check, a transcript audit. A second copy of this
- * parse anywhere would survive any mutation of this one and both would read
- * as covered (`.claude/rules/checks-must-be-able-to-fail.md`, fourth shape).
+ * - does this Bash command move the SESSION's working directory?
+ *   `topLevelCdRefusal` — the only binding that answers it;
+ * - if it does, can it run in a subshell instead (#3039)?
+ *   `topLevelCdRewrite`, asked only after a refusal, and `cdRewriteOutput`,
+ *   the one place the rewrite's permission decision is made.
+ *
+ * One binding per question means one thing to mutate and one thing for a
+ * later caller to reuse — the grader, a conformity check, a transcript
+ * audit. A second copy of either anywhere would survive any mutation of
+ * this one and both would read as covered
+ * (`.claude/rules/checks-must-be-able-to-fail.md`, fourth shape).
  *
  * ## Why the question is "top level" and not "anywhere"
  *
@@ -57,7 +63,7 @@
  * - A heredoc body sourced into the current shell (`source /dev/stdin <<EOF`).
  *   Heredoc bodies are stripped before the scan because they are data in
  *   every other case, and `cat <<EOF` carrying the word `cd` was a real false
- *   positive in the sibling guard (`lib/bash-file-read.ts`).
+ *   positive in the sibling guard (BashToolGuard, retired by #2939).
  * - A function defined and called in one command: `goto() { cd "$1"; }; goto /x`.
  * - A zsh function or alias from the user's rc — the token is not `cd` and
  *   nothing in the command says what it expands to.
@@ -120,8 +126,8 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * sees the raw command string, so `cat <<EOF > f … cd /x … EOF` would
  * otherwise read as a top-level `cd` on its own line.
  *
- * Unlike `lib/bash-file-read.ts` this drops the body even when the feeding
- * command is a shell interpreter, because `bash <<EOF` runs the body in a
+ * Unlike the retired BashToolGuard parse this drops the body even when the
+ * feeding command is a shell interpreter, because `bash <<EOF` runs the body in a
  * CHILD and cannot move the session. The one form that can — `source
  * /dev/stdin <<EOF` — is a declared gap above.
  */
@@ -138,7 +144,10 @@ function stripHeredocBodies(command: string): string {
       continue; // drop body and terminator
     }
 
-    const m = line.match(/<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/);
+    // `(?<!<)` and `(?!<)` exclude a `<<<` HERESTRING: read as a heredoc it
+    // invents a delimiter and drops every later line, a top-level `cd`
+    // included (#3048 review; the same fix as #1184 in the sibling guard).
+    const m = line.match(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/);
     if (m) {
       allowIndent = m[1] === '-';
       delim = m[3];
@@ -164,15 +173,33 @@ function stripHeredocBodies(command: string): string {
  * split happens there and the enclosing segment keeps its own first token:
  * `(cd /x && make)` is one segment beginning `(cd`, which is not `cd`.
  *
- * This is deliberately NOT `splitSegments` from `lib/bash-file-read.ts`.
- * That one answers a question where depth is irrelevant — a `cat` reading a
- * file reads it in a subshell too — so it tracks quotes and nothing else.
+ * This was deliberately NOT `splitSegments` from the retired BashToolGuard
+ * parse (#2939). That one answered a question where depth is irrelevant — a
+ * `cat` reading a file reads it in a subshell too — so it tracked quotes and
+ * nothing else.
  */
 function topLevelSegments(command: string): string[] {
+  return splitTopLevel(command).segments;
+}
+
+/**
+ * The same split, plus what #3039's rewrite needs to know: which separator
+ * ended each segment, and whether every quote, paren and backtick closed. A
+ * rewrite of text whose structure was not fully read is not attempted.
+ */
+interface TopLevelSplit {
+  segments: string[];
+  separators: string[];
+  balanced: boolean;
+}
+
+function splitTopLevel(command: string): TopLevelSplit {
   const segments: string[] = [];
+  const separators: string[] = [];
   let current = '';
   let quote: "'" | '"' | null = null;
   let depth = 0;
+  let underflow = false;
   let backtick = false;
 
   for (let i = 0; i < command.length; i++) {
@@ -203,11 +230,16 @@ function topLevelSegments(command: string): string[] {
     }
 
     if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ')') {
+      if (depth === 0) underflow = true;
+      depth = Math.max(0, depth - 1);
+    }
 
     if (depth === 0 && !backtick && (ch === '|' || ch === '&' || ch === ';' || ch === '\n')) {
-      if ((ch === '|' || ch === '&') && command[i + 1] === ch) i++; // consume || and &&
+      let separator = ch;
+      if ((ch === '|' || ch === '&') && command[i + 1] === ch) { i++; separator += ch; } // consume || and &&
       segments.push(current);
+      separators.push(separator);
       current = '';
       continue;
     }
@@ -216,7 +248,7 @@ function topLevelSegments(command: string): string[] {
   }
 
   segments.push(current);
-  return segments;
+  return { segments, separators, balanced: quote === null && !backtick && depth === 0 && !underflow };
 }
 
 /**
@@ -319,6 +351,69 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
     return { segment: trimmed, message: refusalMessage(trimmed) };
   }
   return null;
+}
+
+/**
+ * #3039: the one shape that is RUN in a subshell instead of refused.
+ *
+ * `cd <dir> && <rest>` — a plain `cd` with exactly one directory as the first
+ * top-level segment, ended by `&&`, with something after it. The whole
+ * command becomes `(<command>\n)`: everything in it runs in a child, so no
+ * `cd` anywhere in it can move the session. The newline before the paren is
+ * deliberate — a trailing `#` comment or a heredoc terminator on the last
+ * line would otherwise swallow it.
+ *
+ * Returns null for everything else, and the caller refuses exactly as #992
+ * did: a bare `cd` (its only purpose is to move the session), `;` or `||`
+ * after the cd, a cd that is not the head, `pushd`/`popd`, unbalanced quotes,
+ * parens or backticks, and a trailing line continuation. The direction this
+ * may be wrong in is the module's: toward refusal.
+ */
+export function topLevelCdRewrite(command: unknown): string | null {
+  if (typeof command !== 'string' || /\\\s*$/.test(command)) return null;
+  const { segments, separators, balanced } = splitTopLevel(stripHeredocBodies(command));
+  if (!balanced || separators[0] !== '&&' || !REWRITABLE_HEAD.test(segments[0])) return null;
+  if (segments.slice(1).join('').trim() === '') return null;
+  return `(${command}\n)`;
+}
+
+/** `cd` and one directory: a bare word, or one quoted string. */
+const REWRITABLE_HEAD = /^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|()<>`'"#]+)\s*$/;
+
+/**
+ * The only permission mode in which the rewrite carries an explicit "allow".
+ *
+ * "allow" skips the permission prompt (deny and ask rules still apply). Under
+ * `bypassPermissions` the call would be approved anyway, so it widens
+ * nothing. In every other mode an "allow" would approve ANY `cd X && <cmd>`
+ * without a prompt, so the hook returns `updatedInput` alone and the rewritten
+ * command goes through the normal flow — Claude Code evaluates permission
+ * rules against the input the hook returns.
+ *
+ * Known limit, from the hooks docs: in `auto` mode a changed input with no
+ * decision can be denied ("a hook changed this call's input after auto mode
+ * reviewed it"), and if Claude repeats the call the `updatedInput` is dropped
+ * and the original runs. There the guard degrades to what auto mode allows.
+ */
+export const CD_REWRITE_ALLOW_MODE = 'bypassPermissions';
+
+/** The PreToolUse output for a rewrite. THE one place the decision is made. */
+export function cdRewriteOutput(
+  toolInput: Record<string, unknown> | undefined,
+  rewritten: string,
+  permissionMode: unknown,
+  note = '',
+): { hookSpecificOutput: Record<string, unknown> } {
+  const hookSpecificOutput: Record<string, unknown> = {
+    hookEventName: 'PreToolUse',
+    // updatedInput REPLACES the input, so every field Claude sent is kept.
+    updatedInput: { ...toolInput, command: rewritten },
+    additionalContext:
+      '#3039: a top-level `cd` was run in a subshell, `(cd <dir> && …)`, so the session\'s ' +
+      'working directory did not move. The next command still runs from the original directory.' + note,
+  };
+  if (permissionMode === CD_REWRITE_ALLOW_MODE) hookSpecificOutput.permissionDecision = 'allow';
+  return { hookSpecificOutput };
 }
 
 /**
