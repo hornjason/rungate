@@ -58,6 +58,7 @@ import {
   vertexCiConfig,
   type VertexCiDecision,
   AI_REVIEW_RUNS,
+  AI_REVIEW_ACTION_INVOCATIONS,
 } from "../lib/scaffold/ai-review-step";
 import { stubBunxAbsent } from "./helpers/stub-bunx";
 
@@ -182,7 +183,8 @@ describe("AC-3: the generated workflow carries the declared budget", () => {
       .map(s => String(s?.with?.claude_args ?? ""))
       .filter(a => a.includes("--max-turns"));
     // One per run (#2667), and every one is the constant's.
-    expect(args.length, "the steps handing the action a turn budget are not one per run").toBe(AI_REVIEW_RUNS);
+    // One per action invocation: each run, and each verifier (#1481), which shares the budget.
+    expect(args.length, "the steps handing the action a turn budget are not one per action invocation").toBe(AI_REVIEW_ACTION_INVOCATIONS);
     for (const a of args) expect(a).toContain(`--max-turns ${AI_REVIEW_MAX_TURNS}`);
   });
 });
@@ -237,9 +239,9 @@ describe("AC-5: the committed reviewer workflow runs on the declared budget (#19
 
     expect(
       budgets.length,
-      `the committed ${AI_REVIEW_WORKFLOW_FILE} does not carry one --max-turns per run outside a comment — ` +
+      `the committed ${AI_REVIEW_WORKFLOW_FILE} does not carry one --max-turns per action invocation (each run and each verifier, #1481) outside a comment — ` +
         "with none this case would pass vacuously, and a reviewer with no turn budget is a job with no bound",
-    ).toBe(AI_REVIEW_RUNS);
+    ).toBe(AI_REVIEW_ACTION_INVOCATIONS);
 
     // Every run's budget, not only the first (#2667).
     expect(
@@ -405,13 +407,14 @@ describe("CRC-B9: review depth is configurable per repo as Quick, Standard or De
     expect(() => vertexCiConfig(ci)).toThrow(/\bci\b.*object/);
   });
 
-  test("the three depths produce three different reviewer invocations, one per run", () => {
+  test("the three depths produce three different reviewer invocations, one per action invocation", () => {
+    // Each run and each verifier (#1481) runs on the configured depth's budget.
     const quick = turnsIn(generate({ ...FIXTURE_CI, reviewDepth: "quick" }));
     const standard = turnsIn(generate({ ...FIXTURE_CI, reviewDepth: "standard" }));
     const deep = turnsIn(generate({ ...FIXTURE_CI, reviewDepth: "deep" }));
-    expect(quick).toEqual(Array(AI_REVIEW_RUNS).fill((AI_REVIEW_MAX_TURNS * 3) / 4));
-    expect(standard).toEqual(Array(AI_REVIEW_RUNS).fill(AI_REVIEW_MAX_TURNS));
-    expect(deep).toEqual(Array(AI_REVIEW_RUNS).fill(AI_REVIEW_MAX_TURNS * 2));
+    expect(quick).toEqual(Array(AI_REVIEW_ACTION_INVOCATIONS).fill((AI_REVIEW_MAX_TURNS * 3) / 4));
+    expect(standard).toEqual(Array(AI_REVIEW_ACTION_INVOCATIONS).fill(AI_REVIEW_MAX_TURNS));
+    expect(deep).toEqual(Array(AI_REVIEW_ACTION_INVOCATIONS).fill(AI_REVIEW_MAX_TURNS * 2));
   });
 
   test("an absent key reviews at Standard and the workflow records why; a declared Standard is the same workflow without the note", () => {
