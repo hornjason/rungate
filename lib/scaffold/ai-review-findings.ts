@@ -81,7 +81,11 @@
  * finding is not DROPPED — and does not redden a pull request over a defect
  * that was already on main, so the refusal is gone and the demotion is what
  * ships. The two were written against the same input on different branches;
- * this is the resolution, not an accident of the merge.
+ * this is the resolution, not an accident of the merge. Since #2855 the
+ * demoted finding is still a thread to answer: it is placed on the first
+ * changed file, and the next round refuses until a person replies. The
+ * demotion stops it blocking as a defect of this diff; one reply saying it
+ * predates the pull request clears it.
  *
  * The second input is NOT SUPPLIED by any generated job yet, and the absent
  * state is named rather than silently skipped — `scope.status` is
@@ -809,13 +813,15 @@ export function advisoryNotice(reading: AiReviewFindingsReading): string | null 
     `in ${order} order. ` +
     `${rendered.join("; ")}. ` +
     unobserved +
-    `Each one is posted as a review thread, and the next round refuses while a ` +
-    `finding thread has no reply from a person (CRC-B8, #2832). A finding on code ` +
-    `this pull request does not touch, or naming no file that can be placed, goes on ` +
-    `the first file it changes, saying where it is (#2855). Only when the changed ` +
-    `files could not be read is such a finding left off the diff, and the threads ` +
-    `step names it. Answer each on its thread (fix it, or reply saying why it ` +
-    `stands). Filing an issue is the exception, not the default.`
+    `The threads step posts each one as a review thread, and the next round ` +
+    `refuses while a finding thread has no reply from a person (CRC-B8, #2832). A ` +
+    `finding on code this pull request does not touch, or naming no file that can ` +
+    `be placed, goes on the first file it changes, saying where it is (#2855). ` +
+    `Answer each on its thread (fix it, or reply saying why it stands). When the ` +
+    `threads step reports it could not post (a read-only token, a pending review, ` +
+    `no usable reading, or a finding it names as not posted), this annotation is ` +
+    `the only place that finding survives the job, and nothing holds it to an ` +
+    `answer (#3078). Filing an issue is the exception, not the default.`
   );
 }
 
@@ -1523,14 +1529,19 @@ export interface AiReviewThreadRequest {
  * reads threads, and branch protection resolves threads — so it survived only
  * in an annotation. A file-level thread on a path the diff does hold is one
  * GitHub accepts, and the body names where the finding really is. A finding
- * naming no file the poster can read goes the same way. Each still carries
- * its own key, computed from the finding and not from the anchor, so the
+ * naming no file the poster can read goes the same way. Each carries the key
+ * the caller forms from the finding, never from the anchor, so the
  * suppression gate and the answered reading see it as the finding it is.
+ * `carryKey` needs a file or a summary, so a finding with neither carries no
+ * key, and only branch protection's resolution holds it — exactly as it
+ * would hold such a finding in the diff.
  *
- * Only when no changed file can be read is there nowhere to place it, and
- * then it is returned in `unplaced`, with why, for the poster to name. A
- * scope nobody took decides nothing, as above, so that is the only way a
- * finding is left out.
+ * A scope nobody took decides nothing, as above: with no changed-file list,
+ * no finding can be told to be off the diff, so one naming a file is sent to
+ * that file as it always was. Only a finding naming no readable file is then
+ * left with nowhere to go, and it is returned in `unplaced`, with why, for
+ * the poster to name. A scope that was attempted and could not be read makes
+ * the whole reading UNMEASURED, and the poster posts nothing from it.
  *
  * The two ways a finding is found to be off the diff are NOT the fourth shape
  * in `.claude/rules/checks-must-be-able-to-fail.md`, because each has an
@@ -2502,8 +2513,10 @@ function readPayload(
       //
       // It DEMOTES, it does not drop (CRC-B8). The finding stays in
       // `reported`, so `advisoryReported` carries it into the notice and a
-      // maintainer still sees it; it simply stops reddening a required check
-      // over a defect the diff did not introduce and cannot fix.
+      // maintainer still sees it; it stops blocking as a defect the diff did
+      // not introduce and cannot fix. It still needs an answer: since #2855
+      // it is a thread on the first changed file, and the next round refuses
+      // until a person replies, if only to say it predates this change.
       if (touched !== null) {
         const declared = finding[AI_REVIEW_FINDING_FIELDS.file];
         // A non-string `file` is a CONTRACT violation, not a demotion input.
