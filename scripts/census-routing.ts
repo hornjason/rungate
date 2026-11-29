@@ -239,6 +239,16 @@ const WRITE_CALL = new RegExp(
  */
 export const ANTI_SCANNED_DIRS = ["gates", "lib", "scripts"] as const;
 
+/**
+ * A `process.env.<CAPS>` write, and a `delete` of one: the two lines that put
+ * a test file into `test/late-env-spawn.test.ts`'s population (#3019). A
+ * second spelling of `ENV_WRITE` and `ENV_DELETE` in `lib/late-env-spawn.ts`,
+ * which keeps them private; `test/census-routing.test.ts` holds the two
+ * sources byte-identical. No `g` flag, so `.test` keeps no state between lines.
+ */
+export const LATE_ENV_WRITE = /\bprocess\.env\.([A-Z][A-Z0-9_]*)\s*=(?![=>])/;
+export const LATE_ENV_DELETE = /\bdelete\s+process\.env\.([A-Z][A-Z0-9_]*)/;
+
 export const CENSUS_TRIGGERS: CensusTrigger[] = [
   {
     id: "new-file",
@@ -433,6 +443,21 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     tests: ["test/spec-write-chokepoint.test.ts"],
     fires: c =>
       [...SWEPT_DIRS, ...SWEPT_JS_DIRS].some(d => inDir(c.path, d)) && c.added.some(l => WRITE_CALL.test(l)),
+  },
+  {
+    // #3019. `test/late-env-spawn.test.ts` (#1096) asks every spawn without
+    // `env:` in a test file that writes `process.env` for a stated reason, so
+    // a diff that adds or changes such a write can redden it in a file the
+    // diff never touches. PR #3009 passed the census line (137 files) locally
+    // and failed two of its cases on CI. A removed write fires too: a changed
+    // line is a removal and an addition. The patterns are the scan's own.
+    id: "late-env-write",
+    event: "touched a process.env write in a test file",
+    tests: ["test/late-env-spawn.test.ts"],
+    fires: c =>
+      inDir(c.path, "test") &&
+      c.path.endsWith(".test.ts") &&
+      [...c.added, ...c.removed].some(l => LATE_ENV_WRITE.test(l) || LATE_ENV_DELETE.test(l)),
   },
   {
     // #2477. `test/anti.test.ts` refuses a consumer's name in any non-test

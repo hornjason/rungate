@@ -75,6 +75,8 @@ import { join } from "path";
 import {
   ANTI_SCANNED_DIRS,
   CENSUS_TRIGGERS,
+  LATE_ENV_DELETE,
+  LATE_ENV_WRITE,
   allCensusTests,
   censusDirsRead,
   censusTestsFor,
@@ -2286,5 +2288,51 @@ describe("#2477: a change to a .ts file the anti suite walks routes test/anti.te
     expect(calls.length, "no findTsFiles call read, so the comparison is over nothing").toBeGreaterThan(2);
     const walked = new Set(calls.flatMap(m => [...m[1].matchAll(/"([^"]+)"/g)].map(d => d[1])));
     expect([...walked].sort()).toEqual([...ANTI_SCANNED_DIRS].sort());
+  });
+});
+
+describe("#3019: a process.env write in a test file routes the late-env spawn scan", () => {
+  const LATE_ENV = "test/late-env-spawn.test.ts";
+
+  // #3009: a diff added a process.env write to a test file, the census line
+  // (137 files) passed locally, and CI's test-shard (4) failed two cases in
+  // the late-env scan, which asks every spawn without `env:` in such a file
+  // for a reason.
+  test("an added, changed, removed or deleted process.env write in a test file routes it", () => {
+    for (const c of [
+      change({ path: "test/foo.test.ts", added: ['process.env.GITHUB_TOKEN = "x";'] }),
+      change({ path: "test/foo.test.ts", removed: ['process.env.GITHUB_TOKEN = "x";'], added: ['process.env.GITHUB_TOKEN = "y";'] }),
+      change({ path: "test/foo.test.ts", removed: ['  process.env.RG_FLAG = "1";'] }),
+      change({ path: "test/unit/bar.test.ts", isNew: true, added: ["delete process.env.HOME;"] }),
+    ]) {
+      expect(censusTestsFor([c]).tests, `${JSON.stringify(c)} did not route the late-env scan`).toContain(LATE_ENV);
+    }
+  });
+
+  test("control: the same diff without the write, a read, a spread, or a write outside the files the scan walks, does not", () => {
+    for (const c of [
+      change({ path: "test/foo.test.ts", added: ['const token = "x";'] }),
+      change({ path: "test/foo.test.ts", added: ['if (process.env.GITHUB_TOKEN === "x") skip();'] }),
+      change({ path: "test/foo.test.ts", added: ['const env = { ...process.env, GITHUB_TOKEN: "x" };'] }),
+      change({ path: "lib/x.ts", added: ['process.env.GITHUB_TOKEN = "x";'] }),
+      // A `.test.ts` outside test/: the scan walks only test/.
+      change({ path: "gates/x.test.ts", added: ['process.env.GITHUB_TOKEN = "x";'] }),
+      // A non-`.test.ts` file under test/: the scan reads only `.test.ts`.
+      change({ path: "test/helpers.ts", added: ['process.env.GITHUB_TOKEN = "x";'] }),
+    ]) {
+      expect(censusTestsFor([c]).tests, `${JSON.stringify(c)} routed the late-env scan`).not.toContain(LATE_ENV);
+    }
+  });
+
+  // The row's patterns are a second spelling of the scan's own, so they are
+  // held to it: the same two regex sources as `lib/late-env-spawn.ts`, and
+  // the scan walks the population the row reads, `.test.ts` under test/.
+  test("the row reads a write the way the scan does, over the files the scan walks", () => {
+    const src = readFileSync(join(REPO, "lib/late-env-spawn.ts"), "utf8");
+    const literal = (name: string) => new RegExp(`const ${name} = \\/(.+)\\/g;`).exec(src)?.[1];
+    expect(literal("ENV_WRITE"), "ENV_WRITE not found in lib/late-env-spawn.ts").toBe(LATE_ENV_WRITE.source);
+    expect(literal("ENV_DELETE"), "ENV_DELETE not found in lib/late-env-spawn.ts").toBe(LATE_ENV_DELETE.source);
+    expect(src, "the scan no longer walks test/").toContain('walk(join(root, "test"))');
+    expect(src, "the scan no longer reads .test.ts files").toContain('p.endsWith(".test.ts")');
   });
 });

@@ -117,8 +117,8 @@ bun scripts/census-routing.ts          # the `bun test …` line for YOUR diff
 bun scripts/census-routing.ts --all    # every row, and what it routes to
 ```
 
-It reads the diff, not the file list: an edit to a spec and a tick inside
-one are different events (#990).
+It reads the diff, not the file list: a spec edit and a tick are different
+events (#990).
 
 | what you did | what to run |
 |---|---|
@@ -129,6 +129,7 @@ one are different events (#990).
 | added a test file | `test/sc-id-namespace.test.ts` `test/sc-fixture-namespace.test.ts` `test/scratch-paths-unique.test.ts` `test/scratch-cleanup.test.ts` `test/consumer-no-rebuild-delegation.test.ts` `test/ai-review-runner-shell-parity.test.ts` `test/unit/ambiguous-anchor.test.ts` `test/source-census.test.ts` `test/verify-title-check.test.ts` `test/census-routing.test.ts` |
 | added a criterion id in test/, lib/, scripts/, gates/ | `test/sc-id-namespace.test.ts` `test/sc-fixture-namespace.test.ts` |
 | added a file write where the write-site sweep looks | `test/spec-write-chokepoint.test.ts` |
+| touched a process.env write in a test file | `test/late-env-spawn.test.ts` |
 | changed a non-test .ts file in gates/, lib/ or scripts/ | `test/anti.test.ts` |
 | touched specs/ | `test/agents-md-spec-listing.test.ts` `test/spec-requirements.test.ts` |
 | added a specs/ file | `test/audit-specs.test.ts` `test/scanner.test.ts` |
@@ -139,11 +140,9 @@ one are different events (#990).
 | touched config/ | `test/check-registry.test.ts` `test/matcher-registry-parity.test.ts` |
 | wrote the DA-owned session state (project-state.json, PROJECT-STATE.md, SUCCESS.md) | `test/closing-keywords.test.ts` `test/project-state-currency.test.ts` `test/project-state-shape.test.ts` `test/update-project-state.test.ts` `test/success-doc.test.ts` `test/distribution-standing.test.ts` `test/rule-lifecycle-spec.test.ts` `test/check-state-claims.test.ts` |
 
-The table is rendered from `CENSUS_TRIGGERS` in `scripts/census-routing.ts`,
-and that script's test compares the two in both directions.
-
-It prints a command and enforces nothing (#1004; the reference file, *the
-selector*).
+Rendered from `CENSUS_TRIGGERS` (`scripts/census-routing.ts`), whose test
+compares the two both ways. It enforces nothing (#1004; the reference file,
+*the selector*).
 
 ## If you are writing one of these
 
