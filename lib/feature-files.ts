@@ -19,7 +19,9 @@
  *   file, and a directory's `index`.
  * - A specifier matching the root `tsconfig.json`'s `paths` (through its
  *   `extends`), resolved from `baseUrl`, or from the config that declares
- *   `paths` when there is no `baseUrl`; then one resolved from `baseUrl`.
+ *   `paths` when there is no `baseUrl`; when no target exists, an installed
+ *   package of that name, as TypeScript and Bun fall back to node_modules.
+ *   Then one resolved from `baseUrl`.
  * - A `#` specifier through the root package.json's `imports`, when its
  *   target is a path (`"#lib/*": "./src/lib/*.ts"`); a target that is not a
  *   path is read as a bare specifier.
@@ -45,10 +47,13 @@
  * followed (#2981). A reading with fewer files and nothing listed here would
  * look complete (SUCCESS.md claim 4).
  *
- * Whether tsconfig.json, package.json, `node_modules/<name>` and a path
- * outside the repository are there is decided by the one presence decider,
- * {@link Presence.decide}, so a dangling link or an unreadable directory is
- * never read as nothing there (#2981).
+ * Whether tsconfig.json (and each `extends` parent), package.json,
+ * `node_modules/<name>` and a path outside the repository are there is
+ * decided by the one presence decider, {@link Presence.decide}, so a dangling
+ * link or an unreadable directory is never read as nothing there (#2981). A
+ * path in the tree is not: `look` decides it from the tree's own listing
+ * (below), and a name the listing holds that cannot be followed is `unread`
+ * with its error, never absent (review round 2 of #3011).
  *
  * A file the tree spells differently (`./Foo` for `foo.ts`) resolves to no
  * file, through the same segment-by-segment listing the manifest validator
@@ -287,6 +292,14 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
       const p = probe(base, r);
       if (p.kind !== "none") return p;
       spelled ??= p.spelled;
+    }
+    // Review round 2 of #3011: TypeScript and Bun fall back to node_modules
+    // when no target exists, so an installed package a pattern matches is
+    // outside the tree. A target the tree spells differently is a broken
+    // import on a case-sensitive file system, so it does not fall back.
+    if (spelled === null) {
+      const pkg = resolvePackage(specifier, r);
+      if (pkg.kind === "outside-tree") return pkg;
     }
     return { kind: "unmeasured", why: `matches the tsconfig path '${match.pattern}' and resolves to no file in the tree${spelledAs(spelled)}` };
   }

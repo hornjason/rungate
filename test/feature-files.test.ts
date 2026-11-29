@@ -494,6 +494,38 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
 
     // #2981: a tsconfig path target outside the repository that is there and
     // cannot be followed is named, never passed over for a later target.
+    // Review round 2 of #3011: the in-tree lookup decides presence from the
+    // tree's own listing, and a name the listing holds that cannot be followed
+    // is named with its error, never read as no file.
+    test("a relative import of a link in the tree that cannot be followed is named with its error", () => {
+      const root = tree({ "src/cases.ts": `import { g } from "./gone";\n` });
+      symlinkSync(join(root, "src", "nowhere.ts"), join(root, "src", "gone.ts"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual(["src/cases.ts ./gone: resolves to 'src/gone.ts', which could not be read (ENOENT)"]);
+    });
+
+    // Review round 2 of #3011: TypeScript and Bun fall back to node_modules
+    // when no `paths` target exists, so an installed package a catch-all
+    // pattern matches is outside the tree. A target the tree spells
+    // differently still decides nothing, and an uninstalled name is named.
+    test("a bare specifier a catch-all `paths` pattern matches falls back to node_modules when no target exists", () => {
+      const root = tree({
+        "tsconfig.json": `{ "compilerOptions": { "paths": { "*": ["types/*"] } } }\n`,
+        "src/cases.ts": `import React from "react";\nimport { z } from "zod";\nimport pad from "left-pad";\nimport { t } from "local";\n`,
+        "types/Zod.ts": `export const z = 1;\n`,
+        "types/local.ts": `export const t = 1;\n`,
+        "node_modules/react/index.js": `module.exports = {};\n`,
+        "node_modules/zod/index.js": `module.exports = {};\n`,
+      });
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts", "types/local.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts zod: matches the tsconfig path '*' and resolves to no file in the tree (the tree spells it 'types/Zod.ts')",
+        "src/cases.ts left-pad: matches the tsconfig path '*' and resolves to no file in the tree",
+      ]);
+    });
+
     test("a tsconfig path whose first target outside the repository cannot be followed is named", () => {
       const parent = mkdtempSync(join(tmpdir(), "feature-files-outside-"));
       scratch.push(parent);
