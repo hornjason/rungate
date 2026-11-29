@@ -93,9 +93,19 @@ const READ_EXTENSIONS = new RegExp(`${READ_EXTENSION_SOURCE}$`);
  * markers are not a wildcard and not part of the file name. A glob has no
  * matching marker after a whole file name, so `src/` + `**` + `/x.ts` is not
  * emphasis. A glob inside emphasis (`_lib/` + `*.ts_`) is unwrapped the same way, so
- * its markers never reach the pattern (review round 1 of #3037).
+ * its markers never reach the pattern (review round 1 of #3037). The marked
+ * text never starts with a wildcard, so a star of `**` or `***` is a marker,
+ * never the first character of a pattern (review round 2 of #3037).
  */
-const EMPHASIS = new RegExp(String.raw`(\*\*|\*|__|_)([\p{L}\p{M}\p{N}_.@~/+*-]+?${READ_EXTENSION_SOURCE})\1`, "gu");
+const EMPHASIS = new RegExp(String.raw`(\*\*|\*|__|_)([\p{L}\p{M}\p{N}_.@~/+-][\p{L}\p{M}\p{N}_.@~/+*-]*?${READ_EXTENSION_SOURCE})\1`, "gu");
+
+/**
+ * A star after a read extension, with any sentence end between: it closes
+ * emphasis opened in an earlier word (`*see lib/a.ts*`), so it is never part
+ * of a path or a pattern; `lib/` + `*.ts*` is the glob `lib/` + `*.ts` (review
+ * round 2 of #3037).
+ */
+const CLOSING_STAR = new RegExp(`(?<=${READ_EXTENSION_SOURCE})\\.*\\*+$`);
 
 /** What one token of criterion prose is, read as a path (#2897). */
 export type PathToken =
@@ -132,18 +142,16 @@ const PATH_OR_GLOB_SPAN = /[\p{L}\p{M}\p{N}_.@~/+*-]+/gu;
  * - a trailing wildcard directory (`lib/*`, `lib/**`), never a closing marker
  *   after a word (`reader**`);
  * - one trailing wildcard ending a file name in a path (`lib/x.` + `*`,
- *   `lib/sc-` + `*`), except after a read extension, where it closes emphasis
- *   opened in an earlier word (`lib/a.ts` + `*`), as main read it (review
- *   round 1 of #3037).
+ *   `lib/sc-` + `*`) (review round 1 of #3037). A star after a read extension
+ *   never gets here: it closes emphasis, and `CLOSING_STAR` removes it first.
  * A glob is matched against the tree (#3032), so reading the leading shape as
  * one no longer drops the existence check review round 1 of #3021 found.
  */
 const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]|^\*+[^*]*\/[^*]*$|\/\*+$/u;
 const GLOB_NAME_END = /^[^*][^*]*\/[^*]*[^*/]\*$/u;
-const AFTER_READ_EXTENSION = new RegExp(`${READ_EXTENSION_SOURCE}\\.*\\*+$`);
 
 function isGlob(span: string): boolean {
-  return GLOB.test(span) || (GLOB_NAME_END.test(span) && !AFTER_READ_EXTENSION.test(span));
+  return GLOB.test(span) || GLOB_NAME_END.test(span);
 }
 
 /**
@@ -169,12 +177,13 @@ function isGlob(span: string): boolean {
  */
 export function classifyPathRuns(raw: string): PathToken[] {
   const out: PathToken[] = [];
-  for (const span of raw.replace(EMPHASIS, " $2 ").matchAll(PATH_OR_GLOB_SPAN)) {
-    if (isGlob(span[0])) {
-      out.push(globToken(span[0].replace(/\.+$/, "")));  // a sentence end is not part of the pattern
+  for (const match of raw.replace(EMPHASIS, " $2 ").matchAll(PATH_OR_GLOB_SPAN)) {
+    const span = match[0].replace(CLOSING_STAR, "");
+    if (isGlob(span)) {
+      out.push(globToken(span.replace(/\.+$/, "")));  // a sentence end is not part of the pattern
       continue;
     }
-    for (const run of span[0].matchAll(PATH_RUN)) {
+    for (const run of span.matchAll(PATH_RUN)) {
       const token = pathRun(run[0].replace(/\.+$/, ""));
       if (token.kind !== "none") out.push(token);
     }

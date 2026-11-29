@@ -482,6 +482,14 @@ const PATH_TOKEN_RULES: Array<{ token: string; reads: string[]; globs?: string[]
   { token: "lib/a.ts*", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: "lib/a.ts" }, rule: "a star after a read extension closes emphasis opened in an earlier word, so the token is the path, as on main" },
   { token: "lib/a.ts.*", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: "lib/a.ts" }, rule: "likewise after a sentence end inside the emphasis" },
   { token: "Fix/Bar**", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "a double star after a name closes emphasis: a glob's trailing double star follows a slash" },
+  // Review round 2 of #3037: a star after a read extension closes emphasis in a glob too, and
+  // emphasis text never starts with a wildcard. `main` here is 05bc60cb6.
+  { token: "lib/*.ts*", reads: [], globs: ["lib/*.ts"], subject: { glob: "lib/*.ts" }, main: { reads: [], subject: "dropped" }, rule: "a closing star after a glob's read extension is not part of the pattern, which would widen it to lib/a.tsx" },
+  { token: "lib/*.ts**", reads: [], globs: ["lib/*.ts"], subject: { glob: "lib/*.ts" }, main: { reads: [], subject: "dropped" }, rule: "likewise a closing double star" },
+  { token: "lib/*.ts.*", reads: [], globs: ["lib/*.ts"], subject: { glob: "lib/*.ts" }, main: { reads: [], subject: "dropped" }, rule: "likewise after a sentence end inside the emphasis" },
+  { token: "**/lib/x.ts*", reads: ["lib/x.ts"], subject: "lib/x.ts", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "emphasis text never starts with a wildcard, so a star of ** is not taken into a pattern */lib/x.ts: emphasis around /lib/x.ts, as on main" },
+  { token: "***lib/a.ts***", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: "lib/a.ts" }, rule: "bold italic around a path is emphasis, as on main" },
+  { token: "*/lib/x.ts*", reads: ["lib/x.ts"], subject: "lib/x.ts", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "a star opening the token and one closing it are emphasis around a root-relative path, as on main" },
 ];
 
 describe("#2897: one table of token rules, run through both readers", () => {
@@ -498,7 +506,7 @@ describe("#2897: one table of token rules, run through both readers", () => {
 
   test("the table names main's reading for every row, and says which rows changed", () => {
     const changed = PATH_TOKEN_RULES.filter(r => JSON.stringify(r.main) !== JSON.stringify({ reads: r.reads, subject: r.subject })).map(r => r.token);
-    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/**/x.ts", "src/*a*/lib/x.ts", "**/lib/x.ts", "*/lib/x.ts", "*lib/gone.ts", "lib/*", "lib/**", "lib/*.ts.", "_lib/*.ts_", "__lib/*.md__", "*lib/*.ts*", "**lib/*.ts**", "lib/x.*", "lib/sc-*"]);
+    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/**/x.ts", "src/*a*/lib/x.ts", "**/lib/x.ts", "*/lib/x.ts", "*lib/gone.ts", "lib/*", "lib/**", "lib/*.ts.", "_lib/*.ts_", "__lib/*.md__", "*lib/*.ts*", "**lib/*.ts**", "lib/x.*", "lib/sc-*", "lib/*.ts*", "lib/*.ts**", "lib/*.ts.*"]);
   });
 });
 
@@ -777,6 +785,16 @@ describe("#3032: a glob clause is matched against the tree: no match drifts, a m
     const r = driftOf({ "lib/a.ts": "foo\n", "lib/a.tsx": "nothing\n" }, ["- [ ] SC-9596: _lib/*.ts_ contains [foo]", "- [ ] SC-9597: *lib/*.ts* contains [foo]"]);
     expect(r.drifted).toEqual([]);
     expect(r.stale).toEqual([]);
+  });
+
+  // Review round 2 of #3037: the reviewer's fixture, verbatim in shape.
+  test("lib/*.ts* checks lib/a.ts and never names lib/a.tsx: the closing star is emphasis, not pattern", () => {
+    const r = driftOf({ "lib/a.ts": "foo\n", "lib/a.tsx": "nothing\n" }, ["- [ ] SC-9599: lib/*.ts* contains [foo]"]);
+    expect(r.drifted).toEqual([]);
+    expect(r.stale, "lib/a.tsx is not a file lib/*.ts names").toEqual([]);
+    // Widened to lib/*.ts*, the pattern matched lib/a.tsx, which this reader does not read, so it
+    // surfaced as UNMEASURED naming lib/a.tsx, a file the criterion never names.
+    expect(r.unmeasured).toEqual([]);
   });
 
   test("CONTROL: a plain path beside a glob is existence-checked and keyword-checked as before", () => {
