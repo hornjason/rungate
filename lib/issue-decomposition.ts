@@ -736,6 +736,12 @@ export interface UnmeasuredAdrStatus {
    * on the first line at all (review of #2959, rounds 1 and 2).
    */
   readonly unmeasured: string | null;
+  /**
+   * #2964: the first line opens a frontmatter and no `---` line closes it, so
+   * where the frontmatter ends, and whether a `status:` line is in it or in
+   * the body, cannot be told.
+   */
+  readonly unclosed?: true;
 }
 
 /**
@@ -755,9 +761,12 @@ export function adrStatus(text: string): AdrStatusName | UnmeasuredAdrStatus {
   // fence) are each a declaration no reader can read, never "no status".
   const NO_KEY: UnmeasuredAdrStatus = { unmeasured: null };
   if (lines[0]?.trim() !== "---") return NO_KEY;
-  for (let i = 1; i < lines.length; i++) {
+  // #2964: the fence is found first. Without it the loop read on into the
+  // body, so `status: accepted` under a mistyped `----` filed the plan.
+  const close = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  if (close === -1) return { unmeasured: null, unclosed: true };
+  for (let i = 1; i < close; i++) {
     const line = lines[i]!;
-    if (line.trim() === "---") return NO_KEY;
     // Quotes and case are YAML spelling, not a different status: `"accepted"`
     // and `Accepted` were read as not-accepted and the plan was silently
     // never placed (security review of #2009).
@@ -908,15 +917,30 @@ export function hasDecompositionTable(text: string): boolean {
 }
 
 /**
+ * Is this file in `docs/adr/` an ADR at all (#2964)? Yes when its first line
+ * opens a frontmatter, as every ADR here does, or when it carries a
+ * Decomposition table, so a plan written without a frontmatter is still
+ * read. Anything else, such as a plain index note, is not an ADR: no reader
+ * refuses it for its status, and it has no plan to place.
+ */
+export function isAdrDocument(text: string): boolean {
+  return text.split("\n")[0]?.trim() === "---" || hasDecompositionTable(text);
+}
+
+/**
  * Why no reader can say what this ADR's status is, naming the value, or `null`
- * when it declares a known status or none (#2955). The one sentence the merge
- * audit and placement both print.
+ * when it declares a known status or is not an ADR at all ({@link isAdrDocument},
+ * #2964). The one sentence the merge audit and placement both print, so both
+ * readers tell an ADR from a note by the same rule.
  */
 export function adrStatusRefusal(text: string): string | null {
+  if (!isAdrDocument(text)) return null;
   const s = adrStatus(text);
   if (typeof s === "string") return null;
   const declares =
-    s.unmeasured === null
+    s.unclosed
+      ? "opens a frontmatter on its first line that no `---` line closes, so it never closes and its `status:` cannot be told from the body"
+      : s.unmeasured === null
       ? "declares no `status:` key in a frontmatter opening on its first line (a key spelled any other way, such as `Status:`, or a status only the body states, is not read)"
       : `declares status ${JSON.stringify(s.unmeasured)}, which is none of ${ADR_STATUSES.join(", ")}`;
   return `${declares}, so whether its plan is proposed, accepted or neither was never read. UNMEASURED, not "not accepted"`;

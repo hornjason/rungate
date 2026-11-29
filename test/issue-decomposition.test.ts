@@ -27,6 +27,7 @@ import {
   adrPlacement,
   adrStatus,
   adrStatusRefusal,
+  isAdrDocument,
   closedIssueCounts,
   decomposedBody,
   hasDecompositionTable,
@@ -1891,7 +1892,7 @@ describe("#2955: every reader finds the same Decomposition table and reads the s
     }
     // An unclosed frontmatter with no key is the same. Round 2: so is a text
     // whose first line opens no frontmatter, body-only or with a blank line first.
-    expect(adrStatus("---\ndoc-type: adr\n\n# ADR\n")).toEqual({ unmeasured: null });
+    expect(adrStatus("---\ndoc-type: adr\n\n# ADR\n")).toEqual({ unmeasured: null, unclosed: true });
     for (const text of [`# ADR\n\nstatus: accepted\n\n${table("")}\n`, `\n---\nstatus: proposed\n---\n\n${table("")}\n`]) {
       expect(adrStatus(text), JSON.stringify(text.slice(0, 20))).toEqual({ unmeasured: null });
       expect(proposedWithPlan(text)).toBe(false);
@@ -1921,5 +1922,49 @@ describe("#2955: every reader finds the same Decomposition table and reads the s
       return s === null || typeof s === "object";
     });
     expect(unread).toEqual([]);
+  });
+});
+
+/**
+ * #2964: two ways a file in `docs/adr/` was still misread after #2955.
+ * A frontmatter that never closes was read into the body, so a body line could
+ * file a plan. And every markdown file there was an ADR, so a plain index note
+ * with no frontmatter was refused for having no `status:` key. One rule,
+ * `isAdrDocument`, tells an ADR from a note, and `adrStatusRefusal` (which
+ * both readers call) asks it first.
+ */
+describe("#2964: an unclosed frontmatter is UNMEASURED, and a note in docs/adr is not an ADR", () => {
+  const TABLE = [...HEAD, "| SC-9964 | A row a body line must not place | lib/x.ts | — | — |"].join("\n");
+  const unclosed = `---\n# ADR\n\nstatus: accepted\n\n${TABLE}\n`;
+  const note = "# Decisions\n\nAn index of this folder.\n\n- ADR-001: the first decision\n";
+
+  test("a frontmatter with no closing fence reads UNMEASURED, not the status a body line states", () => {
+    expect(adrStatus(unclosed)).toEqual({ unmeasured: null, unclosed: true });
+    // `----` is not a closing fence either.
+    expect(adrStatus("---\ndoc-type: adr\n----\nstatus: accepted\n")).toEqual({ unmeasured: null, unclosed: true });
+    expect(adrStatusRefusal(unclosed) ?? "").toContain("never closes");
+    const p = adrPlacement(null, unclosed);
+    expect(p.kind).toBe("unmeasured");
+    expect(p.rows).toEqual([]);
+    // Control: the same text with the fence closed reads its status.
+    expect(adrStatus(unclosed.replace("---\n# ADR", "---\nstatus: accepted\n---\n# ADR"))).toBe("accepted");
+  });
+
+  test("a file with no frontmatter on its first line and no Decomposition table is a note: neither refused nor placed", () => {
+    expect(isAdrDocument(note)).toBe(false);
+    expect(adrStatusRefusal(note)).toBeNull();
+    expect(adrPlacement(null, note)).toEqual({ kind: "none", rows: [] });
+    expect(adrPlacement(note, note + "\n- ADR-002: the second\n")).toEqual({ kind: "none", rows: [] });
+    expect(proposedWithPlan(note)).toBe(false);
+  });
+
+  test("a frontmatter on the first line, or a Decomposition table, makes it an ADR, whose unreadable status is still refused", () => {
+    const frontmatterOnly = "---\ndoc-type: adr\n---\n\n# ADR\n\nNo plan.\n";
+    const tableOnly = `# ADR\n\nStatus: accepted\n\n${TABLE}\n`;
+    for (const [label, text] of [["frontmatter, no table", frontmatterOnly], ["table, no frontmatter", tableOnly], ["unclosed", unclosed]] as const) {
+      expect(isAdrDocument(text), label).toBe(true);
+      expect(adrStatusRefusal(text), label).not.toBeNull();
+      expect(adrPlacement(null, text).kind, label).toBe("unmeasured");
+    }
   });
 });
