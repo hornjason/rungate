@@ -289,6 +289,20 @@ describe("#2941: board setup adds every open issue the board lacks", () => {
     expect(done.changed.filter(c => c.startsWith("add the"))).toEqual(preview.steps.filter(s => s.startsWith("add the")));
   });
 
+  // Review of #2991: GitHub need not return issues in number order, and the
+  // fixture above already is, so it could not see a preview and a write that
+  // order them differently. Both name them by number.
+  test("#2941: issues GitHub returns out of order are named in number order, by the preview and the write alike", async () => {
+    const shuffled = [3, 1, 2].map(number => ({ number, id: `I_${number}` }));
+    const { api } = memoryBoard([], {}, shuffled);
+    const preview = await run(api, false);
+    if (preview.kind !== "PLANNED") throw new Error(JSON.stringify(preview));
+    expect(preview.steps).toContain("add the 3 open issues the board lacks: #1, #2, #3");
+    const done = await run(api);
+    if (done.kind !== "DONE") throw new Error(JSON.stringify(done));
+    expect(done.changed).toContain("add the 3 open issues the board lacks: #1, #2, #3");
+  });
+
   test("#2941: an issue GitHub refuses to add is named, the others are added, and the run is UNMEASURED", async () => {
     const { api, onBoard } = memoryBoard([], { failOn: "add-item #2" }, ISSUES);
     const r = await run(api);

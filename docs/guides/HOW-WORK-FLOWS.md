@@ -175,10 +175,14 @@ the repository, or adopts the one `board.id` names. It gives the project the
 six lanes (Backlog, Ready, In progress, In review, Done, Cancelled), a Criteria
 text field and a board view. It turns off GitHub's "Item closed" and "Pull
 request linked to issue" automations, because `board-flow` owns those
-moves. Then it writes `board.id` and `board.fields` into the config.
+moves. It puts every open issue the board lacks on it, so a board made after
+its issues is not empty (#2941). Then it writes `board.id` and `board.fields`
+into the config.
 
-Run it without `--write` first to see what it would do. A second run changes
-nothing. Anything it cannot create or read is UNMEASURED, and then no config is
+Run it without `--write` first to see what it would do, issue numbers
+included. A second run changes nothing unless an issue opened, or left the
+board, since the first; then it adds that issue, which makes a re-run the
+remedy for an issue missing from the board. Anything it cannot create or read is UNMEASURED, and then no config is
 written. The token needs the `project` scope.
 
 ---

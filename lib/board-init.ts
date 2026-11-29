@@ -30,8 +30,9 @@
  * ## What it changes on a board it did not make
  *
  * Nothing it did not add. An adopted board keeps every field and option, with
- * their ids, and gains only the missing lanes, the Criteria field and a board
- * view. GitHub's default Status options are replaced only on rungate's own
+ * their ids, and gains only the missing lanes, the Criteria field, a board
+ * view, and every open issue of the repository it does not hold yet (#2941).
+ * It never removes an item. GitHub's default Status options are replaced only on rungate's own
  * unfinished board: one this run created, or one found by rungate's title whose
  * Status still holds exactly GitHub's three defaults, left by a run that
  * stopped first (review of #2513). A board found by title whose lanes somebody
@@ -265,8 +266,10 @@ export async function boardInit(opts: {
         fresh = hasGitHubDefaultLanes(reading);
       } else {
         if (!write) {
-          // A board not made yet holds nothing, so every open issue is one it lacks.
-          const open = await api.openIssues(repo);
+          // A board not made yet holds nothing, so every open issue is one it
+          // lacks; sorted as missingIssues sorts, so the preview and the write
+          // name them in the same order (review of #2991).
+          const open = (await api.openIssues(repo)).sort((a, b) => a.number - b.number);
           return {
             kind: "PLANNED",
             steps: [
