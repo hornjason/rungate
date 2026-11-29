@@ -8543,6 +8543,13 @@ export const AI_REVIEW_QUEUE_EVENT = "merge_group";
 export const AI_REVIEW_PUSH_EVENT = "push";
 
 /**
+ * #2970, review round 2: the event whose checkout is GitHub's merge commit,
+ * two parents, the first the base it was built on. On it a HEAD with any other
+ * number of parents has no built-on commit to read.
+ */
+export const AI_REVIEW_PULL_REQUEST_EVENT = "pull_request";
+
+/**
  * The one spelling of "this run is a push, so there is no pull request".
  *
  * A function and not four hand-written `if` lines, for the reason this module
@@ -8682,6 +8689,11 @@ export function buildRestoreScript(): string {
     `merge ref was built on is unknown. The changed-file list will not be taken, ` +
     `and the scope reading is UNMEASURED; it is never taken against the base fetched ` +
     `at run time, which may have moved since (#2970).`;
+  const builtOnNotMerge =
+    `so the commit this pull request was built on cannot be told. The changed-file ` +
+    `list will not be taken, and the scope reading is UNMEASURED; it is never taken ` +
+    `against the base fetched at run time, or against the pull request's own ` +
+    `previous commit (#2970).`;
   const builtOnUnfetched =
     `the commit this pull request's merge ref was built on, so the changed-file ` +
     `list will not be taken and the scope reading is UNMEASURED. It is never taken ` +
@@ -8755,18 +8767,31 @@ fi
 # it, which is the case once the base has moved. A commit that cannot be read
 # or fetched is published as nothing, never replaced by the base fetched
 # above: the changed-files step then writes no list and says UNMEASURED.
+#
+# On a pull_request the checkout must be GitHub's merge commit, two parents.
+# A single-parent HEAD there would make its first parent the pull request's
+# own previous commit, and the list would shrink to the last commit's files
+# (review of #3000, round 2). Counted in this shell, no pipeline: the
+# parents are the header's \`parent\` lines.
 built_on=""
+n_parents=0
 if header=$(${AI_REVIEW_GIT_KEYS_ONLY} cat-file -p HEAD 2>/dev/null); then
-  if ! built_on=$(sed -n '/^$/q; /^parent /{s/^parent //p;q;}' <<< "\${header}"); then
-    built_on=""
+  if parents=$(sed -n '/^$/q; s/^parent //p' <<< "\${header}"); then
+    for p in \${parents}; do
+      n_parents=$((n_parents + 1))
+      [ -n "\${built_on}" ] || built_on="\${p}"
+    done
   fi
 fi
-if [ -z "\${built_on}" ]; then
+if [ -n "\${built_on}" ] && [ "\${${AI_REVIEW_EVENT_VAR}:-}" = "${AI_REVIEW_PULL_REQUEST_EVENT}" ] && [ "\${n_parents}" -ne 2 ]; then
+  echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::the checked-out commit has $(escape_annotation "\${n_parents}") parent(s), not the two of the merge commit a pull_request checks out, ${builtOnNotMerge}" >&2
+  built_on=""
+elif [ -z "\${built_on}" ]; then
   echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::${builtOnUnread}" >&2
 elif ! ${AI_REVIEW_GIT_KEYS_ONLY} cat-file -e "\${built_on}^{commit}" 2>/dev/null; then
   if ! out=$(${AI_REVIEW_GIT_KEYS_ONLY} --config-env=http.extraheader=${AI_REVIEW_GIT_AUTH_VAR} fetch --no-tags --depth=1 \\
     origin "\${built_on}" 2>&1); then
-    echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::could not fetch \${built_on}, ${builtOnUnfetched}: $(escape_annotation "\${out}")" >&2
+    echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::could not fetch $(escape_annotation "\${built_on}"), ${builtOnUnfetched}: $(escape_annotation "\${out}")" >&2
     built_on=""
   fi
 fi
@@ -8820,7 +8845,7 @@ fi
 # #2970. Published only when read, so an empty value downstream means one thing.
 if [ -n "\${built_on}" ]; then
   if ! out=$( { echo "${AI_REVIEW_BUILT_ON_OUTPUT}=\${built_on}" >> "\${GITHUB_OUTPUT}"; } 2>&1 ); then
-    echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::could not publish \${built_on}, ${builtOnUnfetched}: $(escape_annotation "\${out}")" >&2
+    echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::could not publish $(escape_annotation "\${built_on}"), ${builtOnUnfetched}: $(escape_annotation "\${out}")" >&2
   fi
 fi
 `;

@@ -1,4 +1,4 @@
-# generated-sha: e8bf48cea02c95f8
+# generated-sha: ce6be35a7a707379
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -587,18 +587,31 @@ jobs:
           # it, which is the case once the base has moved. A commit that cannot be read
           # or fetched is published as nothing, never replaced by the base fetched
           # above: the changed-files step then writes no list and says UNMEASURED.
+          #
+          # On a pull_request the checkout must be GitHub's merge commit, two parents.
+          # A single-parent HEAD there would make its first parent the pull request's
+          # own previous commit, and the list would shrink to the last commit's files
+          # (review of #3000, round 2). Counted in this shell, no pipeline: the
+          # parents are the header's `parent` lines.
           built_on=""
+          n_parents=0
           if header=$(git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null cat-file -p HEAD 2>/dev/null); then
-            if ! built_on=$(sed -n '/^$/q; /^parent /{s/^parent //p;q;}' <<< "${header}"); then
-              built_on=""
+            if parents=$(sed -n '/^$/q; s/^parent //p' <<< "${header}"); then
+              for p in ${parents}; do
+                n_parents=$((n_parents + 1))
+                [ -n "${built_on}" ] || built_on="${p}"
+              done
             fi
           fi
-          if [ -z "${built_on}" ]; then
+          if [ -n "${built_on}" ] && [ "${AI_REVIEW_EVENT:-}" = "pull_request" ] && [ "${n_parents}" -ne 2 ]; then
+            echo "::warning title=AI review changed-file list::the checked-out commit has $(escape_annotation "${n_parents}") parent(s), not the two of the merge commit a pull_request checks out, so the commit this pull request was built on cannot be told. The changed-file list will not be taken, and the scope reading is UNMEASURED; it is never taken against the base fetched at run time, or against the pull request's own previous commit (#2970)." >&2
+            built_on=""
+          elif [ -z "${built_on}" ]; then
             echo "::warning title=AI review changed-file list::no parent could be read from the checked-out commit, so the commit this pull request's merge ref was built on is unknown. The changed-file list will not be taken, and the scope reading is UNMEASURED; it is never taken against the base fetched at run time, which may have moved since (#2970)." >&2
           elif ! git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null cat-file -e "${built_on}^{commit}" 2>/dev/null; then
             if ! out=$(git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null --config-env=http.extraheader=AI_REVIEW_GIT_AUTH fetch --no-tags --depth=1 \
               origin "${built_on}" 2>&1); then
-              echo "::warning title=AI review changed-file list::could not fetch ${built_on}, the commit this pull request's merge ref was built on, so the changed-file list will not be taken and the scope reading is UNMEASURED. It is never taken against the base fetched at run time, which may have moved since (#2970): $(escape_annotation "${out}")" >&2
+              echo "::warning title=AI review changed-file list::could not fetch $(escape_annotation "${built_on}"), the commit this pull request's merge ref was built on, so the changed-file list will not be taken and the scope reading is UNMEASURED. It is never taken against the base fetched at run time, which may have moved since (#2970): $(escape_annotation "${out}")" >&2
               built_on=""
             fi
           fi
@@ -652,7 +665,7 @@ jobs:
           # #2970. Published only when read, so an empty value downstream means one thing.
           if [ -n "${built_on}" ]; then
             if ! out=$( { echo "built_on=${built_on}" >> "${GITHUB_OUTPUT}"; } 2>&1 ); then
-              echo "::warning title=AI review changed-file list::could not publish ${built_on}, the commit this pull request's merge ref was built on, so the changed-file list will not be taken and the scope reading is UNMEASURED. It is never taken against the base fetched at run time, which may have moved since (#2970): $(escape_annotation "${out}")" >&2
+              echo "::warning title=AI review changed-file list::could not publish $(escape_annotation "${built_on}"), the commit this pull request's merge ref was built on, so the changed-file list will not be taken and the scope reading is UNMEASURED. It is never taken against the base fetched at run time, which may have moved since (#2970): $(escape_annotation "${out}")" >&2
             fi
           fi
       - name: Install bun for the findings adjudicator

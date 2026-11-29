@@ -120,6 +120,8 @@ import {
   AI_REVIEW_BASELINE_STEP_ID,
   AI_REVIEW_BASE_REF_VAR,
   AI_REVIEW_BUILT_ON_OUTPUT,
+  AI_REVIEW_EVENT_VAR,
+  AI_REVIEW_PULL_REQUEST_EVENT,
   AI_REVIEW_CHANGED_FILES_TITLE,
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_DRIFT_RUN_EXECUTION_VAR,
@@ -870,10 +872,10 @@ describe("#2970: the restore step publishes the commit the merge ref was built o
     return { work, origin, builtOn };
   }
 
-  function restore(work: string): Run & { output: string } {
+  function restore(work: string, env: Record<string, string> = {}): Run & { output: string } {
     const out = join(scratchDir("ai-review-built-on-out-"), "github-output");
     writeFileSync(out, "");
-    const run = sh(buildRestoreScript(), work, { [AI_REVIEW_BASE_REF_VAR]: "main", GITHUB_OUTPUT: out });
+    const run = sh(buildRestoreScript(), work, { [AI_REVIEW_BASE_REF_VAR]: "main", GITHUB_OUTPUT: out, ...env });
     return { ...run, output: readFileSync(out, "utf-8") };
   }
 
@@ -902,6 +904,26 @@ describe("#2970: the restore step publishes the commit the merge ref was built o
     expect(r.output).not.toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=`);
     expect(r.stderr).toContain(AI_REVIEW_CHANGED_FILES_TITLE);
     expect(r.stderr).toContain("UNMEASURED");
+  });
+
+  // Review of #3000, round 2: on a pull_request the checkout is GitHub's merge
+  // commit. A single-parent HEAD there has no built-on commit to read: its
+  // first parent is the pull request's own previous commit, and the list would
+  // shrink to the last commit's files.
+  test("on a pull_request, a HEAD that is not a two-parent merge publishes nothing and warns", () => {
+    const { work } = checkout();
+    const r = restore(work, { [AI_REVIEW_EVENT_VAR]: AI_REVIEW_PULL_REQUEST_EVENT });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).not.toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=`);
+    expect(r.stderr).toContain("1 parent(s)");
+    expect(r.stderr).toContain("UNMEASURED");
+  });
+
+  test("on a pull_request, the two-parent merge ref publishes its first parent", () => {
+    const f = shallowMergeRef();
+    const r = restore(f.work, { [AI_REVIEW_EVENT_VAR]: AI_REVIEW_PULL_REQUEST_EVENT });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=${f.builtOn}\n`);
   });
 
   test("a checkout that already holds the parent publishes it without a fetch", () => {
