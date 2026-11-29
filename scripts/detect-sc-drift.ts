@@ -8,12 +8,16 @@
  * - UNMEASURED: a `contains [...]` clause is bound to a file this reader does
  *   not read, so its keywords were checked nowhere (#2969)
  *
+ * A glob is matched against the tree (#3032): no match is DRIFT naming the
+ * glob, each match this reader reads is checked for the clause's keywords, and
+ * the matches it does not read are reported UNMEASURED, named.
+ *
  * Usage:
  *   bun scripts/detect-sc-drift.ts           # Run against project root
  *   import { detectDrift } from "./detect-sc-drift"  # Programmatic use
  */
 
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync } from "fs";
 import { collectSpecFiles } from "../lib/spec-files";
 import { SC_ID_SOURCE } from "../lib/sc-ids";
 import { join } from "path";
@@ -29,20 +33,29 @@ export interface DriftResult {
 export interface UnmeasuredDetail {
   scId: string;
   statement: string;
-  path: string;        // The file the clause is bound to, as written
+  path: string;        // The file the clause is bound to, as written; for a glob, the glob (#3032)
+  matched?: string[];  // For a glob: every file it matches that this reader does not read (#3032)
   keywords: string[];  // What it should contain, checked nowhere
   why: string;         // Why this reader does not read it
 }
 
-/** One UNMEASURED line of the report, the form the CLI prints (#2969). */
+/** How many unread matches an UNMEASURED line names before it counts the rest; the detail keeps all (#3032). */
+const NAMED_MATCHES = 5;
+
+/** One UNMEASURED line of the report, the form the CLI prints (#2969, #3032). */
 export function unmeasuredLine(specFile: string, d: UnmeasuredDetail): string {
-  return `  ${d.scId} in ${specFile}: contains [${d.keywords.join(", ")}] was checked nowhere — ${d.path} is not read: ${d.why}`;
+  const head = `  ${d.scId} in ${specFile}: contains [${d.keywords.join(", ")}]`;
+  if (!d.matched) return `${head} was checked nowhere — ${d.path} is not read: ${d.why}`;
+  const named = d.matched.slice(0, NAMED_MATCHES).join(", ");
+  const rest = d.matched.length > NAMED_MATCHES ? ` and ${d.matched.length - NAMED_MATCHES} more` : "";
+  return `${head} was not checked in ${named}${rest}, matched by ${d.path}: ${d.why}`;
 }
 
 export interface DriftDetail {
   scId: string;
   statement: string;
-  path: string;  // The file path that doesn't exist
+  path: string;   // The file path that doesn't exist; for a glob, the glob no file matches (#3032)
+  glob?: true;    // The path is a glob that matched nothing (#3032)
 }
 
 export interface StaleDetail {
@@ -50,6 +63,18 @@ export interface StaleDetail {
   statement: string;
   path: string;     // The file that exists
   keyword: string;  // The keyword that's missing
+  glob?: string;    // The glob that matched this file, when a glob named it (#3032)
+}
+
+/** One DRIFTED line of the report, the form the CLI prints. */
+export function driftLine(specFile: string, d: DriftDetail): string {
+  return `  ${d.scId} in ${specFile}: references ${d.path} but ${d.glob ? "no file matches it" : "file does not exist"}`;
+}
+
+/** One STALE line of the report, the form the CLI prints. */
+export function staleLine(specFile: string, d: StaleDetail): string {
+  const path = d.glob ? `${d.path} (matched by ${d.glob})` : d.path;
+  return `  ${d.scId} in ${specFile}: expects ${path} to contain [${d.keyword}] but it doesn't`;
 }
 
 /** The directories a criterion's file path must pass through to be read: the one list (#2897). */
@@ -74,6 +99,7 @@ const EMPHASIS = new RegExp(String.raw`(\*\*|\*|__|_)([\p{L}\p{M}\p{N}_.@~/+-]+?
 /** What one token of criterion prose is, read as a path (#2897). */
 export type PathToken =
   | { kind: "listed"; path: string }
+  | { kind: "glob"; text: string; pattern: string }
   | { kind: "unread-file" | "alias" | "absolute"; text: string; why: string }
   | { kind: "none" };
 
@@ -81,7 +107,7 @@ const LISTED_DIR_NAMES = [...LISTED_DIRS].map(d => `${d}/`).join(", ");
 
 /** Why a file is not read, one reason per rule, as the UNMEASURED report prints it (#2969). */
 const WHY_UNREAD = {
-  glob: "a glob, a pattern rather than one file",
+  globMatches: `files this reader does not read (it reads ${READ_EXTENSION_NAMES.map(e => `.${e}`).join(", ")} under ${LISTED_DIR_NAMES})`,
   alias: "an alias this reader cannot resolve",
   outside: "a path through .. leaves the project",
   absolute: "an absolute path outside the project",
@@ -97,14 +123,17 @@ const PATH_RUN = /[\p{L}\p{M}\p{N}_.@~/+-]+/gu;
 const PATH_OR_GLOB_SPAN = /[\p{L}\p{M}\p{N}_.@~/+*-]+/gu;
 
 /**
- * A wildcard with a path character on both sides: its span is a glob, a
- * pattern rather than a file. A leading wildcard directory (`**` + `/lib/x.ts`)
- * is deliberately NOT a glob here: read as unmeasured it is never
- * existence-checked, and a missing file stopped gating sync-sc-status (review
- * round 1 of #3021). It reads as the file after it, as main reads it, until
- * #3032 matches a glob against the tree.
+ * A span that is a glob, a pattern rather than a file, in one of three shapes:
+ * - a wildcard with a path character on both sides (`lib/*.ts`, `src/` + `*` + `/x.ts`);
+ * - a leading wildcard before a path with a directory and no other wildcard
+ *   (`**` + `/lib/x.ts`, `*` + `/lib/x.ts`, `*lib/gone.ts`), so `**Fix/Bar**`, a
+ *   marker at each end, is emphasis and not a glob;
+ * - a trailing wildcard directory (`lib/*`, `lib/**`), never a closing marker
+ *   after a word (`reader**`).
+ * A glob is matched against the tree (#3032), so reading the leading shape as
+ * one no longer drops the existence check review round 1 of #3021 found.
  */
-const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
+const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]|^\*+[^*]*\/[^*]*$|\/\*+$/u;
 
 /**
  * One token of criterion prose, read as paths, by the rules tabled in
@@ -119,11 +148,10 @@ const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
  *   `lib/x.ts's`) does not stop it naming the file. The extension ends where
  *   the run ends, so `lib/parser.tsx` is not `lib/parser.ts`.
  * - A glob is no file: its span, the path characters and wildcards around a
- *   wildcard that has a path character on both sides (`lib/*.ts`, or a
- *   wildcard between two directories), is one path this reader does not read.
- *   A leading wildcard directory (`**` + `/lib/x.ts`) is NOT a glob here: it
- *   reads as the file after it, as main reads it, until #3032 matches globs
- *   against the tree (review rounds 1 and 2 of #3021). Only that span: a listed path glued to it in the same token, as in
+ *   wildcard in one of `GLOB`'s shapes (`lib/*.ts`, a wildcard between two
+ *   directories, a leading wildcard directory, `lib/*`), is one pattern,
+ *   which `detectDrift` matches against the tree (#3032). Only that span: a
+ *   listed path glued to it in the same token, as in
  *   `lib/a.ts—src/` + `*` + `/x.ts`, is still read (review of #2968).
  *   Emphasis around a path is removed first, so `**lib/a.ts**` glued to
  *   `/lib/b.ts` names both files, and `_lib/a.ts_` names one (round 2).
@@ -132,7 +160,7 @@ export function classifyPathRuns(raw: string): PathToken[] {
   const out: PathToken[] = [];
   for (const span of raw.replace(EMPHASIS, " $2 ").matchAll(PATH_OR_GLOB_SPAN)) {
     if (GLOB.test(span[0])) {
-      out.push({ kind: "unread-file", text: span[0], why: WHY_UNREAD.glob });
+      out.push(globToken(span[0].replace(/\.+$/, "")));  // a sentence end is not part of the pattern
       continue;
     }
     for (const run of span[0].matchAll(PATH_RUN)) {
@@ -163,14 +191,8 @@ export function classifyPathRuns(raw: string): PathToken[] {
  */
 function pathRun(text: string): PathToken {
   const unread = (kind: "unread-file" | "alias" | "absolute", why: string): PathToken => ({ kind, text, why });
-  if (/^[@~]/.test(text)) return unread("alias", WHY_UNREAD.alias);
-  let path = text.replace(/^\.\//, "");
-  if (path.split("/").includes("..")) return unread("absolute", WHY_UNREAD.outside);
-  if (path.startsWith("/")) {
-    const tail = path.slice(1);
-    if (!LISTED_DIRS.has(tail.split("/")[0])) return unread("absolute", WHY_UNREAD.absolute);
-    path = tail;
-  }
+  const path = underRoot(text);
+  if (typeof path !== "string") return unread(path.kind, path.why);
   if (!path.includes("/")) return READ_EXTENSIONS.test(path) ? unread("unread-file", WHY_UNREAD.root) : { kind: "none" };
   const listedDir = path.split("/").slice(0, -1).some(d => LISTED_DIRS.has(d));
   if (READ_EXTENSIONS.test(path) && listedDir) return { kind: "listed", path };
@@ -178,16 +200,50 @@ function pathRun(text: string): PathToken {
 }
 
 /**
- * The file paths a criterion names, for existence checking: every token the
- * classifier reads as a listed path. Tokens split on whitespace and on the
- * punctuation that can sit between two paths (#2897).
+ * A path or glob as written, read under the project root, or why it is not in
+ * this tree: an alias (`@/`, `~/`), a path through `..`, or an absolute path
+ * outside the project. A root-relative `/lib/x.ts` is `lib/x.ts`, because its
+ * first segment is a listed directory, and `/package.json` is the root file
+ * `package.json` (review round 1 of #3021); a URL reads as an absolute path
+ * from its `//`.
  */
+function underRoot(text: string): string | { kind: "alias" | "absolute"; why: string } {
+  if (/^[@~]/.test(text)) return { kind: "alias", why: WHY_UNREAD.alias };
+  const path = text.replace(/^\.\//, "");
+  if (path.split("/").includes("..")) return { kind: "absolute", why: WHY_UNREAD.outside };
+  if (!path.startsWith("/")) return path;
+  const tail = path.slice(1);
+  if (LISTED_DIRS.has(tail.split("/")[0]) || (!tail.includes("/") && READ_EXTENSIONS.test(tail))) return tail;
+  return { kind: "absolute", why: WHY_UNREAD.absolute };
+}
+
+/** A glob span as a token: the pattern it matches under the project root, or why it is not in this tree (#3032). */
+function globToken(text: string): PathToken {
+  const pattern = underRoot(text);
+  return typeof pattern === "string" ? { kind: "glob", text, pattern } : { kind: pattern.kind, text, why: pattern.why };
+}
+
+/** Every token a criterion's prose holds, split on whitespace and on the punctuation that can sit between two paths (#2897). */
+function statementTokens(statement: string): PathToken[] {
+  return statement.split(/[\s,;()[\]=]+/).flatMap(raw => classifyPathRuns(raw));
+}
+
+/** The file paths a criterion names, for existence checking: every token the classifier reads as a listed path. */
 export function extractFilePaths(statement: string): string[] {
-  const paths: string[] = [];
-  for (const raw of statement.split(/[\s,;()[\]=]+/)) {
-    for (const token of classifyPathRuns(raw)) if (token.kind === "listed") paths.push(token.path);
-  }
-  return paths;
+  return statementTokens(statement).flatMap(t => (t.kind === "listed" ? [t.path] : []));
+}
+
+/**
+ * The globs a criterion's prose names that are matched against the tree with
+ * no clause bound to them (#3032): a glob that, its wildcards removed, reads
+ * as a listed path, the rule a path is existence-checked by. So
+ * `**` + `/lib/x.ts`, which main read as `lib/x.ts`, still drifts when nothing
+ * matches it, and `prompts/` + `*.md`, like `prompts/a.md`, is not read.
+ */
+export function extractGlobs(statement: string): string[] {
+  return statementTokens(statement).flatMap(t =>
+    t.kind === "glob" && pathRun(t.pattern.replace(/\*+/g, "")).kind === "listed" ? [t.pattern] : [],
+  );
 }
 
 /**
@@ -258,10 +314,20 @@ export function containsClauses(statement: string): Array<{ path: string | null;
  */
 export function unreadClauses(statement: string): Array<{ file: string; why: string; keywords: string[] }> {
   return clausesOf(statement).flatMap(c =>
-    c.binding.kind === "listed" || c.binding.kind === "none"
+    c.binding.kind === "listed" || c.binding.kind === "none" || c.binding.kind === "glob"
       ? []
       : [{ file: c.binding.text, why: c.binding.why, keywords: c.keywords }],
   );
+}
+
+/**
+ * Every positive `contains [...]` clause bound to a glob, with the pattern
+ * (#3032). `detectDrift` matches it against the tree: no match drifts, and
+ * each match is checked or reported UNMEASURED. Its keywords are lent to no
+ * other file (#2897).
+ */
+export function globClauses(statement: string): Array<{ pattern: string; keywords: string[] }> {
+  return clausesOf(statement).flatMap(c => (c.binding.kind === "glob" ? [{ pattern: c.binding.pattern, keywords: c.keywords }] : []));
 }
 
 /** Every positive clause with the token it binds to: the one walker both readers above filter. */
@@ -296,6 +362,28 @@ export function keywordsFor(statement: string, path: string): string[] {
   return [...new Set(clauses.filter(c => c.path === path || c.path === null).flatMap(c => c.keywords))];
 }
 
+/** Directories a glob never matches into: installed packages and git's own store (#3032). */
+const UNWALKED_DIRS: ReadonlySet<string> = new Set(["node_modules", ".git"]);
+
+/**
+ * Every file under `root`, relative and `/`-separated, that a glob is matched
+ * against (#3032). A vendored copy under `node_modules` and a nested checkout
+ * (a directory holding `.git`, such as a worktree) are other trees, so a file
+ * there never satisfies a criterion about this one. Links are not followed.
+ */
+function treeFiles(root: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isFile()) out.push(path);
+      else if (entry.isDirectory() && !UNWALKED_DIRS.has(entry.name) && !existsSync(join(dir, entry.name, ".git"))) walk(join(dir, entry.name), path);
+    }
+  };
+  walk(root, "");
+  return out.sort();
+}
+
 /**
  * Detect drift and staleness in SCs across all spec files.
  *
@@ -308,6 +396,7 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
   const stale = new Map<string, StaleDetail[]>();
   const unmeasured = new Map<string, UnmeasuredDetail[]>();
   let checked = 0;
+  let tree: string[] | null = null;  // Walked once, at the first glob (#3032)
 
   if (!existsSync(specsDir)) {
     return { drifted, stale, unmeasured, checked };
@@ -383,6 +472,47 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
           }
         }
       }
+
+      // #3032: a glob is matched against the tree, once per criterion however
+      // often it is named, with the keywords of every clause bound to it. No
+      // match drifts, naming the glob. A match this reader reads is checked;
+      // one it does not read is reported UNMEASURED, named. A clause that
+      // names no file lends a glob nothing, as it lends an unread file nothing.
+      const globs = new Map<string, Set<string>>();
+      for (const pattern of extractGlobs(statement)) if (!globs.has(pattern)) globs.set(pattern, new Set());
+      for (const c of globClauses(statement)) {
+        const keywords = globs.get(c.pattern) ?? new Set<string>();
+        for (const k of c.keywords) keywords.add(k);
+        globs.set(c.pattern, keywords);
+      }
+      for (const [pattern, keywordSet] of globs) {
+        const glob = new Bun.Glob(pattern);
+        const matched = (tree ??= treeFiles(projectRoot)).filter(file => glob.match(file));
+        if (matched.length === 0) {
+          if (!drifted.has(specFile)) drifted.set(specFile, []);
+          drifted.get(specFile)!.push({ scId, statement, path: pattern, glob: true });
+          continue;
+        }
+        const keywords = [...keywordSet];
+        if (keywords.length === 0) continue;
+        const unreadMatches: string[] = [];
+        for (const file of matched) {
+          if (pathRun(file).kind !== "listed") {
+            unreadMatches.push(file);
+            continue;
+          }
+          const content = readFileSync(join(projectRoot, file), "utf-8");
+          const missing = keywords.filter(k => !content.includes(k));
+          if (missing.length) {
+            if (!stale.has(specFile)) stale.set(specFile, []);
+            stale.get(specFile)!.push({ scId, statement, path: file, keyword: missing.join(", "), glob: pattern });
+          }
+        }
+        if (unreadMatches.length) {
+          if (!unmeasured.has(specFile)) unmeasured.set(specFile, []);
+          unmeasured.get(specFile)!.push({ scId, statement, path: pattern, matched: unreadMatches, keywords, why: WHY_UNREAD.globMatches });
+        }
+      }
     }
   }
 
@@ -408,7 +538,7 @@ if (isDirectExecution) {
     console.log("DRIFTED (file doesn't exist):");
     for (const [specFile, details] of result.drifted) {
       for (const detail of details) {
-        console.log(`  ${detail.scId} in ${specFile}: references ${detail.path} but file does not exist`);
+        console.log(driftLine(specFile, detail));
         totalDrifted++;
       }
     }
@@ -419,7 +549,7 @@ if (isDirectExecution) {
     console.log("STALE (keyword missing):");
     for (const [specFile, details] of result.stale) {
       for (const detail of details) {
-        console.log(`  ${detail.scId} in ${specFile}: expects ${detail.path} to contain [${detail.keyword}] but it doesn't`);
+        console.log(staleLine(specFile, detail));
         totalStale++;
       }
     }
