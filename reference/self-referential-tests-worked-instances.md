@@ -442,3 +442,25 @@ DERIVED, not hardcoded; both choices and the count behind #813 are above, in
 Every Tier 1 check in the rule now carries one, and `test/check-remedy.test.ts`
 holds the population: delete a remedy and that test goes red naming the
 check that lost it. Adding a Tier 1 check means adding its row there too.
+
+## Tier 3 — agreements that trip on housekeeping
+
+Moved here verbatim from `.claude/rules/self-referential-tests.md` by #3041,
+when the instruction surface stood 5 bytes above its reserve line.
+
+- `SUCCESS.md`'s standing line must equal `package.json` `version` **and** the
+  live npm version. A bump without a publish is red.
+- `.bun-version` must equal the version CI declares.
+- `AGENTS.md`'s Commands row, `.github/workflows/ci.yml` and
+  `.claude/rungate/config.json`'s `test.command` must all name the same string.
+- The `#666` measurement table must be **byte-identical** in
+  `reference/check-failure-worked-instances.md` and
+  `specs/HARNESS-STANDARD.md`. A reformat of either is red. It moved out of
+  `.claude/rules/` in #1009; both bindings read `RECORD_FILES`, so the path
+  lives in one place per test and not in this sentence.
+- The auto-loaded instruction surface — `CLAUDE.md`, `AGENTS.md` and every
+  un-scoped `.claude/rules/*.md` — must stay under `SURFACE_BUDGET_BYTES` in
+  `scripts/check-instruction-surface.ts`, and the budget must stay within 35%
+  of what it measures. Adding a rule can redden it.
+- Every reference in `AGENTS.md` must resolve on disk.
+- Every `.claude/rules/*.md` needs a `description` over 20 characters.
