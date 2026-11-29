@@ -181,16 +181,18 @@ export function generatedMarker(text: string, kind: "doc" | "source"): { generat
   // at a word's end, so "handwritten", "hand_gen.ts" and "hand.ts" are not it.
   const BY_HAND = /(?<![\p{L}])generated\s+by\s+hand(?:-\p{L}+)?(?![\p{L}\p{N}_\/-]|\.[\p{L}\p{N}_])/giu;
   // The line with each such phrase set aside, or null when a person signed
-  // none of it (#2980). A hyphenated form whose NEXT word is a script, as in
-  // "hand-rolled scripts/gen.ts", names its generator instead (`named`): a
+  // none of it (#2980). "hand-rolled" followed by a script, as in
+  // "hand-rolled scripts/gen.ts", names its generator instead (`named`); a
   // script later on the line is not what the phrase governs (review of #3018,
-  // round 2).
+  // round 2). Only "rolled": "hand-copying scripts/sheet.ts" is still a person
+  // copying, and reading it as a generator would skip a hand-typed document
+  // (review of #3018, round 3).
   const signedRest = (line: string): { rest: string; named: boolean } | null => {
     let signed = false;
     let named = false;
     const rest = line.replace(BY_HAND, (m: string, at: number) => {
       const next = line.slice(at + m.length).match(/^\s+(\S+)/)?.[1];
-      if (m.includes("-") && next !== undefined && SCRIPT.test(next)) named = true;
+      if (/-rolled$/i.test(m) && next !== undefined && SCRIPT.test(next)) named = true;
       else signed = true;
       return " ";
     });
