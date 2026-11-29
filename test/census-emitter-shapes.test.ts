@@ -97,6 +97,58 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
     expect(routed).toEqual(["test/default.test.ts", "test/imported.test.ts", "test/local.test.ts", "test/namespace.test.ts", "test/star.test.ts"]);
   });
 
+  // Review round 1 of PR #3017: the export forms and references the first
+  // walk let fall through, each the only route to its emitter.
+  test("a default export in any form is read, and a suite importing it under any local name is routed", () => {
+    const defaultImport = (local: string) => `import ${local} from "../lib/scaffold/lane";\nexpect(${local}()).toContain("runs-on");\n`;
+    const forms: Record<string, string> = {
+      anonymous: `export default function (): string {\n  return "${LANE_YAML}";\n}\n`,
+      arrow: `export default (): string => "${LANE_YAML}";\n`,
+      object: `export default { render: (): string => "${LANE_YAML}" };\n`,
+      // Named where it is declared, imported as something else, so the name is no route.
+      named: `export default function laneDefault(): string {\n  return "${LANE_YAML}";\n}\n`,
+    };
+    for (const [form, text] of Object.entries(forms)) {
+      expect(routedIn({ "lib/scaffold/lane.ts": text, "test/lane.test.ts": defaultImport("body") }), form).toEqual(["test/lane.test.ts"]);
+    }
+    // The control: a default export that writes no workflow text routes nothing.
+    expect(routedIn({ "lib/scaffold/lane.ts": `export default (): string => "a note";\n`, "test/lane.test.ts": defaultImport("body") })).toEqual([]);
+  });
+
+  test("a namespace reached as a whole, re-exported with `export * as`, or destructured, still leads to its emitter", () => {
+    const routed = routedIn({
+      "lib/scaffold/lane.ts": `export function laneBody(): string {\n  return "${LANE_YAML}";\n}\nexport const laneTitle = (): string => "a title";\n`,
+      "lib/scaffold/bag.ts": `import * as lane from "./lane";\nexport const viaBag = (): string => {\n  const bag = lane;\n  return bag.laneBody();\n};\n`,
+      "lib/scaffold/destructured.ts": `import * as lane from "./lane";\nexport const viaDestructured = (): string => {\n  const { laneBody } = lane;\n  return laneBody();\n};\n`,
+      "lib/scaffold/ns.ts": `export * as laneNs from "./lane";\n`,
+      "lib/scaffold/via-ns.ts": `import { laneNs } from "./ns";\nexport const viaReexportedNs = (): string => laneNs.laneBody();\n`,
+      // A property of the namespace that writes no workflow text is not an emitter.
+      "lib/scaffold/title.ts": `import * as lane from "./lane";\nexport const viaTitle = (): string => lane.laneTitle();\n`,
+      "test/bag.test.ts": caller("viaBag", "bag"),
+      "test/destructured.test.ts": caller("viaDestructured", "destructured"),
+      "test/via-ns.test.ts": caller("viaReexportedNs", "via-ns"),
+      "test/title.test.ts": caller("viaTitle", "title"),
+    });
+    expect(routed).toEqual(["test/bag.test.ts", "test/destructured.test.ts", "test/via-ns.test.ts"]);
+  });
+
+  test("an import from outside lib/scaffold is followed; an export there is not itself in the decision", () => {
+    const routed = routedIn({
+      "lib/lane-yaml.ts": `export function renderLane(): string {\n  return "${LANE_YAML}";\n}\n`,
+      "lib/scaffold/lane.ts": `import { renderLane } from "../lane-yaml";\nexport function buildLane(): string {\n  return renderLane();\n}\n`,
+      "test/build.test.ts": caller("buildLane"),
+      // Its own change routes through its own suites; this row is for lib/scaffold.
+      "test/render.test.ts": `import { renderLane } from "../lib/lane-yaml";\nexpect(renderLane()).toContain("runs-on");\n`,
+    });
+    expect(routed).toEqual(["test/build.test.ts"]);
+  });
+
+  test("a bare `- run:` step is workflow text", () => {
+    expect(
+      routedIn({ "lib/scaffold/lane.ts": `export const runStep = (): string => "      - run: bun test";\n`, "test/lane.test.ts": caller("runStep") }),
+    ).toEqual(["test/lane.test.ts"]);
+  });
+
   test("a step's shell is workflow text too: `boardProjectRun` is read as an emitter on this tree", () => {
     const emitters = workflowEmitters(REPO);
     expect(emitters.length, "the decision read no emitter on this tree").toBeGreaterThan(15);

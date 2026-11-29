@@ -1116,13 +1116,13 @@ const WORKFLOWS_DIR = /\.github[\/"'`,\s]+[ \t]*["'`]?workflows/;
 
 /**
  * Workflow text (#2995): what only a GitHub Actions workflow file, or the
- * shell of one of its steps, carries. A job's `runs-on:`, a step's `- name:`
- * or `uses:`, an expression `${{ … }}`, and the variables only the runner sets
+ * shell of one of its steps, carries. A job's `runs-on:`, a step's `- name:`,
+ * `- run:` or `uses:`, an expression `${{ … }}`, and the variables only the runner sets
  * for a step's shell. Read in a declaration's string and template literals,
  * never its comments or code, so a docblock that explains a job, or an object
  * key named `uses`, is not workflow text.
  */
-const WORKFLOW_TEXT = /runs-on:|(?:^|\s)uses:\s|- name:|\$\{\{|\$\{?(?:RUNNER_TEMP|GITHUB_OUTPUT|GITHUB_ENV|GITHUB_STEP_SUMMARY)\b/m;
+const WORKFLOW_TEXT = /runs-on:|(?:^|\s)uses:\s|- (?:name|run):|\$\{\{|\$\{?(?:RUNNER_TEMP|GITHUB_OUTPUT|GITHUB_ENV|GITHUB_STEP_SUMMARY)\b/m;
 
 /** Every `.ts` file under `dir`, relative to it with `/` separators. */
 function tsFilesUnder(dir: string, rel = ""): string[] {
@@ -1134,21 +1134,51 @@ function tsFilesUnder(dir: string, rel = ""): string[] {
 }
 
 /**
- * The workflow emitters `<root>/lib/scaffold/` exports, by the name a suite
- * calls them by (#2995). THE decision: the census walk routes a suite that
- * names one, and `test/census-emitter-shapes.test.ts` reads the same list.
+ * The module a relative specifier in `from` names, as a path under `root`, or
+ * null when it is not relative, leaves `root`, sits in `node_modules`, or is
+ * not on disk. `from` is root-relative with `/` separators.
+ */
+function resolveRelative(root: string, from: string, spec: string): string | null {
+  if (!spec.startsWith(".")) return null;
+  const out: string[] = [];
+  for (const p of [...from.split("/").slice(0, -1), ...spec.split("/")]) {
+    if (p === "." || p === "") continue;
+    if (p === "..") {
+      if (out.pop() === undefined) return null;
+    } else out.push(p);
+  }
+  if (out.includes("node_modules")) return null;
+  const base = out.join("/").replace(/\.(?:ts|js)$/, "");
+  return [`${base}.ts`, `${base}/index.ts`].find(f => existsSync(join(root, f))) ?? null;
+}
+
+/** What {@link scaffoldEmitters} decides: the names an emitter is exported under, and the files whose default export is one. */
+export interface ScaffoldEmitters {
+  readonly names: string[];
+  /** Root-relative `lib/scaffold/…` files, for a suite that imports the default under a name of its own. */
+  readonly defaults: string[];
+}
+
+/**
+ * THE decision (#2995): which `<root>/lib/scaffold/` exports emit a workflow.
+ * The census walk routes a suite that names one, or imports a default that is
+ * one, and `test/census-emitter-shapes.test.ts` reads the same decision.
  *
  * A declaration emits a workflow when its string or template literals carry
- * {@link WORKFLOW_TEXT}, or when it refers to a declaration that does, in its
- * own file or through a relative import inside `lib/scaffold/`, to any depth.
- * So `createCiWorkflows`, which writes YAML of its own, and a wrapper that only
- * calls a builder are both emitters, and neither needs a name that says so.
+ * {@link WORKFLOW_TEXT}, or when it refers to a declaration that does: in its
+ * own file, or through a relative import or re-export anywhere under the root,
+ * to any depth (review round 1 of PR #3017: a scaffold builder whose YAML comes
+ * from `lib/` is one too). Only `lib/scaffold/` exports are in the decision;
+ * a file outside it is read only for what a scaffold export reaches through it.
+ * A namespace import read as a whole (`const bag = lane`, `const { x } = lane`)
+ * reaches every export of its module.
  *
  * Every export form is read, through TypeScript's own parser: `function`,
  * `class`, `enum`, `const`, `let` and `var` (destructured names too), an
- * `export { a as b }` list, a re-export `export { a } from "./x"`, and
- * `export * from "./x"`. A default export is read under the name it was
- * declared with, and a default import inside `lib/scaffold/` is followed.
+ * `export { a as b }` list, a re-export `export { a } from "./x"`,
+ * `export * from "./x"`, `export * as ns from "./x"`, and a default export in
+ * any form: named, anonymous, an arrow, an object, or `export default x`. A
+ * named default is also read under the name it was declared with.
  *
  * What it does not see: a function that transforms workflow text it is
  * handed and writes none of its own. `mergeManagedWorkflow`,
@@ -1167,33 +1197,31 @@ function tsFilesUnder(dir: string, rel = ""): string[] {
  * `test/brief-context-parser.test.ts`, was the false positive #2966 measured:
  * `buildReadSteps` builds a brief, not a workflow.
  */
-export function workflowEmitters(root: string): string[] {
+export function scaffoldEmitters(root: string): ScaffoldEmitters {
   const dir = join(root, "lib", "scaffold");
-  if (!existsSync(dir)) return [];
-  const files = tsFilesUnder(dir);
-  const known = new Set(files);
-  /** `./x`, `./x.ts` or `../scaffold/x` from `from`, as a file in `files`, or null when it is outside. */
-  const resolveModule = (from: string, spec: string): string | null => {
-    if (!spec.startsWith(".")) return null;
-    const parts = [...from.split("/").slice(0, -1), ...spec.split("/")];
-    const out: string[] = [];
-    for (const p of parts) {
-      if (p === "." || p === "") continue;
-      if (p === "..") {
-        if (out.pop() === undefined) return null;
-      } else out.push(p);
-    }
-    const base = out.join("/").replace(/\.(?:ts|js)$/, "");
-    return [`${base}.ts`, `${base}/index.ts`].find(f => known.has(f)) ?? null;
-  };
+  if (!existsSync(dir)) return { names: [], defaults: [] };
+  const scaffold = tsFilesUnder(dir).map(f => `lib/scaffold/${f}`);
 
-  type Key = string; // `${file}#${name}`
+  type Key = string; // `${file}#${name}`; `${file}#*` is any export of the file
   const decls = new Map<Key, { literals: string; refs: Key[] }>();
   const exported = new Map<string, Map<string, Key>>(); // file -> exported name -> key it names
   const stars = new Map<string, string[]>(); // file -> files it `export *`s
 
-  for (const file of files) {
-    const sf = ts.createSourceFile(file, readFileSync(join(dir, file), "utf-8"), ts.ScriptTarget.Latest, true);
+  // Every file a scaffold file reaches through a relative import, read once.
+  const queue = [...scaffold];
+  const queued = new Set(queue);
+  const reach = (from: string, spec: string): string | null => {
+    const target = resolveRelative(root, from, spec);
+    if (target !== null && !queued.has(target)) {
+      queued.add(target);
+      queue.push(target);
+    }
+    return target;
+  };
+
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    const sf = ts.createSourceFile(file, readFileSync(join(root, file), "utf-8"), ts.ScriptTarget.Latest, true);
     const imports = new Map<string, Key>();
     const namespaces = new Map<string, string>();
     const named = new Map<string, Key>();
@@ -1202,47 +1230,57 @@ export function workflowEmitters(root: string): string[] {
     const pending: { names: string[]; node: ts.Node }[] = [];
     const bindingNames = (n: ts.BindingName): string[] =>
       ts.isIdentifier(n) ? [n.text] : n.elements.flatMap(e => (ts.isBindingElement(e) ? bindingNames(e.name) : []));
-    const isExported = (n: ts.Node) => ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword);
-    const isDefault = (n: ts.Node) => ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.DefaultKeyword);
+    const has = (n: ts.Node, kind: ts.SyntaxKind) => ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === kind);
 
     for (const st of sf.statements) {
       if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
-        const target = resolveModule(file, st.moduleSpecifier.text);
+        const target = reach(file, st.moduleSpecifier.text);
         const clause = st.importClause;
         if (target === null || clause === undefined) continue;
         if (clause.name) imports.set(clause.name.text, `${target}#default`);
         const nb = clause.namedBindings;
         if (nb && ts.isNamespaceImport(nb)) namespaces.set(nb.name.text, target);
         else if (nb) for (const e of nb.elements) imports.set(e.name.text, `${target}#${(e.propertyName ?? e.name).text}`);
-      } else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && st.name) {
-        pending.push({ names: [st.name.text], node: st });
-        if (isExported(st)) {
-          named.set(st.name.text, `${file}#${st.name.text}`);
-          if (isDefault(st)) named.set("default", `${file}#${st.name.text}`);
-        }
+      } else if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) {
+        const exportedHere = has(st, ts.SyntaxKind.ExportKeyword);
+        const isDefault = exportedHere && has(st, ts.SyntaxKind.DefaultKeyword);
+        // An anonymous `export default function () {}` is declared as the default itself.
+        const name = st.name?.text ?? (isDefault ? "default" : null);
+        if (name === null) continue;
+        pending.push({ names: [name], node: st });
+        if (exportedHere) named.set(name, `${file}#${name}`);
+        if (isDefault) named.set("default", `${file}#${name}`);
       } else if (ts.isVariableStatement(st)) {
         for (const d of st.declarationList.declarations) {
           const names = bindingNames(d.name);
           pending.push({ names, node: d });
-          if (isExported(st)) for (const n of names) named.set(n, `${file}#${n}`);
+          if (has(st, ts.SyntaxKind.ExportKeyword)) for (const n of names) named.set(n, `${file}#${n}`);
         }
       } else if (ts.isExportDeclaration(st)) {
-        const target = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? resolveModule(file, st.moduleSpecifier.text) : undefined;
+        const target = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? reach(file, st.moduleSpecifier.text) : undefined;
         if (target === null) continue;
         if (st.exportClause === undefined) {
           if (target !== undefined) stars.get(file)!.push(target);
-        } else if (ts.isNamedExports(st.exportClause)) {
+        } else if (ts.isNamespaceExport(st.exportClause)) {
+          if (target !== undefined) named.set(st.exportClause.name.text, `${target}#*`);
+        } else {
           for (const e of st.exportClause.elements) {
             const local = (e.propertyName ?? e.name).text;
             named.set(e.name.text, target !== undefined ? `${target}#${local}` : (imports.get(local) ?? `${file}#${local}`));
           }
         }
-      } else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression)) {
-        // `export default x`: also read under the name it was declared with,
-        // which is the name a suite most likely imports it by.
-        const key = imports.get(st.expression.text) ?? `${file}#${st.expression.text}`;
-        named.set("default", key);
-        named.set(st.expression.text, key);
+      } else if (ts.isExportAssignment(st)) {
+        if (ts.isIdentifier(st.expression)) {
+          // `export default x`: also read under the name it was declared with,
+          // which is the name a suite most likely imports it by.
+          const key = imports.get(st.expression.text) ?? `${file}#${st.expression.text}`;
+          named.set("default", key);
+          named.set(st.expression.text, key);
+        } else {
+          // `export default <expression>`: an arrow, an object, a call.
+          pending.push({ names: ["default"], node: st.expression });
+          named.set("default", `${file}#default`);
+        }
       }
     }
 
@@ -1254,14 +1292,19 @@ export function workflowEmitters(root: string): string[] {
         if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
           literals.push(n.text);
         } else if (ts.isPropertyAccessExpression(n)) {
-          // The name after the dot is a property, not a binding, unless the
-          // object is a namespace import.
-          if (ts.isIdentifier(n.expression) && namespaces.has(n.expression.text)) refs.push(`${namespaces.get(n.expression.text)}#${n.name.text}`);
+          // The name after the dot is a property, not a binding. A namespace
+          // import's property is that export of its module, and no other.
+          if (ts.isIdentifier(n.expression) && namespaces.has(n.expression.text)) {
+            refs.push(`${namespaces.get(n.expression.text)}#${n.name.text}`);
+            return;
+          }
           visit(n.expression);
           return;
         } else if (ts.isIdentifier(n)) {
           if (local.has(n.text)) refs.push(`${file}#${n.text}`);
           else if (imports.has(n.text)) refs.push(imports.get(n.text)!);
+          // A namespace read as a whole reaches every export of its module.
+          else if (namespaces.has(n.text)) refs.push(`${namespaces.get(n.text)}#*`);
         }
         ts.forEachChild(n, visit);
       };
@@ -1270,9 +1313,16 @@ export function workflowEmitters(root: string): string[] {
     }
   }
 
-  // A key names a declaration, or an export of another file that leads to one.
+  const exportedNames = (file: string, seen = new Set<string>()): string[] => {
+    if (seen.has(file)) return [];
+    seen.add(file);
+    return [...(exported.get(file)?.keys() ?? []), ...(stars.get(file) ?? []).flatMap(t => exportedNames(t, seen))];
+  };
+
+  // A key names a declaration, any export of a module (`#*`), or an export of
+  // another file that leads to one of those.
   const resolve = (key: Key, seen = new Set<Key>()): Key | null => {
-    if (decls.has(key)) return key;
+    if (decls.has(key) || key.endsWith("#*")) return key;
     if (seen.has(key)) return null;
     seen.add(key);
     const at = key.lastIndexOf("#");
@@ -1287,40 +1337,53 @@ export function workflowEmitters(root: string): string[] {
   };
 
   const emits = new Set([...decls].filter(([, d]) => WORKFLOW_TEXT.test(d.literals)).map(([k]) => k));
+  const emitting = (key: Key | null): boolean => {
+    if (key === null) return false;
+    if (!key.endsWith("#*")) return emits.has(key);
+    const file = key.slice(0, -2);
+    return exportedNames(file).some(n => n !== "*" && emits.has(resolve(`${file}#${n}`) ?? ""));
+  };
   for (let grew = true; grew; ) {
     grew = false;
     for (const [k, d] of decls) {
-      if (emits.has(k) || !d.refs.some(r => emits.has(resolve(r) ?? ""))) continue;
+      if (emits.has(k) || !d.refs.some(r => emitting(resolve(r)))) continue;
       emits.add(k);
       grew = true;
     }
   }
 
-  const exportedNames = (file: string, seen = new Set<string>()): string[] => {
-    if (seen.has(file)) return [];
-    seen.add(file);
-    return [...(exported.get(file)?.keys() ?? []), ...(stars.get(file) ?? []).flatMap(t => exportedNames(t, seen))];
-  };
-  const out = new Set<string>();
-  for (const file of files) {
+  const names = new Set<string>();
+  const defaults: string[] = [];
+  for (const file of scaffold) {
     for (const name of exportedNames(file)) {
-      if (name === "default") continue;
-      const k = resolve(`${file}#${name}`);
-      if (k !== null && emits.has(k)) out.add(name);
+      if (!emitting(resolve(`${file}#${name}`))) continue;
+      if (name === "default") defaults.push(file);
+      else names.add(name);
     }
   }
-  return [...out].sort();
+  return { names: [...names].sort(), defaults: [...new Set(defaults)].sort() };
+}
+
+/** The names `<root>/lib/scaffold/` exports a workflow emitter under: {@link scaffoldEmitters}'s `names`. */
+export function workflowEmitters(root: string): string[] {
+  return scaffoldEmitters(root).names;
 }
 
 /**
  * The walk's predicate over one suite's source, comments removed: it names the
- * workflows directory, or any identifier in it is one of `emitters`. Read as
- * a set of identifiers, not one regex of every name, which was eight times
- * slower over the whole of `test/`.
+ * workflows directory, any identifier in it is one of the emitters' names, or
+ * it imports the default of a module whose default is an emitter, under any
+ * local name. Read as a set of identifiers, not one regex of every name, which
+ * was eight times slower over the whole of `test/`.
  */
-function namesGeneratedWorkflows(emitters: readonly string[]): (source: string) => boolean {
-  const names = new Set(emitters);
-  return source => WORKFLOWS_DIR.test(source) || (source.match(/[A-Za-z_$][\w$]*/g) ?? []).some(id => names.has(id));
+function namesGeneratedWorkflows(root: string, emitters: ScaffoldEmitters): (suite: string, source: string) => boolean {
+  const names = new Set(emitters.names);
+  const defaults = new Set(emitters.defaults);
+  const DEFAULT_IMPORT = /\bimport\s+[A-Za-z_$][\w$]*\s*(?:,\s*(?:\{[^}]*\}|\*\s*as\s+[A-Za-z_$][\w$]*)\s*)?from\s*["']([^"']+)["']/g;
+  return (suite, source) =>
+    WORKFLOWS_DIR.test(source) ||
+    (source.match(/[A-Za-z_$][\w$]*/g) ?? []).some(id => names.has(id)) ||
+    (defaults.size > 0 && [...source.matchAll(DEFAULT_IMPORT)].some(m => defaults.has(resolveRelative(root, suite, m[1]!) ?? "")));
 }
 
 /**
@@ -1353,7 +1416,7 @@ function namesGeneratedWorkflows(emitters: readonly string[]): (source: string) 
 export function generatedWorkflowCensusSuites(root: string): string[] {
   const dir = join(root, "test");
   if (!existsSync(dir)) return [];
-  const names = namesGeneratedWorkflows(workflowEmitters(root));
+  const names = namesGeneratedWorkflows(root, scaffoldEmitters(root));
   const out: string[] = [];
   const walk = (abs: string, rel: string): void => {
     for (const e of readdirSync(abs, { withFileTypes: true })) {
@@ -1367,7 +1430,7 @@ export function generatedWorkflowCensusSuites(root: string): string[] {
       // Comments removed, literals kept. The directory is only ever named
       // inside a string, so the literal-blanked view `censusDirsRead` uses
       // would remove the very thing being looked for.
-      if (names(stripJsComments(readFileSync(childAbs, "utf-8")))) {
+      if (names(`test/${childRel}`, stripJsComments(readFileSync(childAbs, "utf-8")))) {
         out.push(`test/${childRel}`);
       }
     }
