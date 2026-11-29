@@ -1963,6 +1963,22 @@ describe("#2964: an unclosed frontmatter is UNMEASURED, and a note in docs/adr i
     expect(adrStatus("---\nstatus: accepted\n---\n# ADR\n\n---\n\nstatus: proposed\n")).toBe("accepted");
   });
 
+  // Round 2: a sequence item at column 0 under its key, and a quoted key
+  // holding a colon, are YAML; read as breaks, a well-formed accepted ADR was
+  // refused as never closing and its plan was never placed.
+  test("round 2: a column-0 list item and a quoted key with a colon are YAML, so the frontmatter closes", () => {
+    for (const fm of ["tags:\n- adr\n- board", "tags:\n-\n- adr", '"a:b": c', "'x:y': z"]) {
+      const text = `---\ndoc-type: adr\nstatus: accepted\n${fm}\n---\n\n# ADR\n\n${TABLE}\n`;
+      expect(adrStatus(text), fm).toBe("accepted");
+      expect(adrStatusRefusal(text), fm).toBeNull();
+      expect(adrPlacement(null, text).kind, fm).toBe("accepted");
+    }
+    // Control: `----` and `--- x` still break it.
+    for (const bad of ["----", "--- x"]) {
+      expect(adrStatus(`---\ndoc-type: adr\n${bad}\nstatus: accepted\n`), bad).toMatchObject({ unclosed: true, brokenAt: bad });
+    }
+  });
+
   test("round 1: a frontmatter after a blank first line is an ADR, so its unreadable status is still refused", () => {
     const text = "\n---\ndoc-type: adr\nstatus: accpeted\n---\n\n# ADR\n\nNo plan.\n";
     expect(isAdrDocument(text)).toBe(true);

@@ -752,11 +752,13 @@ export interface UnmeasuredAdrStatus {
 
 /**
  * A line that can sit inside a YAML frontmatter: blank, indented (a
- * continuation or a nested item), a top-level `key:`, or a comment. Anything
+ * continuation or a nested item), a sequence item at column 0 (`- a` under
+ * its key, which YAML allows at the key's own indentation), a top-level
+ * `key:`, quoted or not, or a comment (review of #2999, round 2). Anything
  * else (`----`, a table row, a sentence) means the frontmatter's close was
  * missed, so a later `---` in the body is not taken as it (review of #2999).
  */
-const FRONTMATTER_LINE = /^\s*$|^\s|^[A-Za-z0-9_"'][^:]*:(\s|$)|^#/;
+const FRONTMATTER_LINE = /^\s*$|^\s|^-(\s|$)|^"[^"]*"\s*:(\s|$)|^'[^']*'\s*:(\s|$)|^[A-Za-z0-9_][^:]*:(\s|$)|^#/;
 
 /**
  * The `status:` an ADR's FRONTMATTER declares: one of {@link ADR_STATUSES},
