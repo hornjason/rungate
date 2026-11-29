@@ -1,13 +1,19 @@
 /**
  * top-level-cd.ts — the decision behind TopLevelCdGuard (#992)
  *
- * One question: does this Bash command move the SESSION's working directory?
+ * Two questions, one decider each, over ONE parse (`splitTopLevel`):
  *
- * `topLevelCdRefusal` is the only exported binding and the only decider, so
- * there is one thing to mutate and one thing for a later caller to reuse —
- * the grader, a conformity check, a transcript audit. A second copy of this
- * parse anywhere would survive any mutation of this one and both would read
- * as covered (`.claude/rules/checks-must-be-able-to-fail.md`, fourth shape).
+ * - does this Bash command move the SESSION's working directory?
+ *   `topLevelCdRefusal` — the only binding that answers it;
+ * - if it does, can it run in a subshell instead (#3039)?
+ *   `topLevelCdRewrite`, asked only after a refusal, and `cdRewriteOutput`,
+ *   the one place the rewrite's permission decision is made.
+ *
+ * One binding per question means one thing to mutate and one thing for a
+ * later caller to reuse — the grader, a conformity check, a transcript
+ * audit. A second copy of either anywhere would survive any mutation of
+ * this one and both would read as covered
+ * (`.claude/rules/checks-must-be-able-to-fail.md`, fourth shape).
  *
  * ## Why the question is "top level" and not "anywhere"
  *
@@ -138,7 +144,10 @@ function stripHeredocBodies(command: string): string {
       continue; // drop body and terminator
     }
 
-    const m = line.match(/<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/);
+    // `(?<!<)` and `(?!<)` exclude a `<<<` HERESTRING: read as a heredoc it
+    // invents a delimiter and drops every later line, a top-level `cd`
+    // included (#3048 review; the same fix as #1184 in the sibling guard).
+    const m = line.match(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/);
     if (m) {
       allowIndent = m[1] === '-';
       delim = m[3];
@@ -393,6 +402,7 @@ export function cdRewriteOutput(
   toolInput: Record<string, unknown> | undefined,
   rewritten: string,
   permissionMode: unknown,
+  note = '',
 ): { hookSpecificOutput: Record<string, unknown> } {
   const hookSpecificOutput: Record<string, unknown> = {
     hookEventName: 'PreToolUse',
@@ -400,7 +410,7 @@ export function cdRewriteOutput(
     updatedInput: { ...toolInput, command: rewritten },
     additionalContext:
       '#3039: a top-level `cd` was run in a subshell, `(cd <dir> && …)`, so the session\'s ' +
-      'working directory did not move. The next command still runs from the original directory.',
+      'working directory did not move. The next command still runs from the original directory.' + note,
   };
   if (permissionMode === CD_REWRITE_ALLOW_MODE) hookSpecificOutput.permissionDecision = 'allow';
   return { hookSpecificOutput };

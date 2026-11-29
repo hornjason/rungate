@@ -132,7 +132,7 @@ async function main() {
     const rewritten = topLevelCdRewrite(payload.tool_input?.command);
     const output = rewritten === null
       ? { decision: CD_GUARD_DECISION, reason: refusal.message + note }
-      : cdRewriteOutput(payload.tool_input, rewritten, payload.permission_mode);
+      : cdRewriteOutput(payload.tool_input, rewritten, payload.permission_mode, note);
     console.log(JSON.stringify(output));
     process.exit(0);
   }

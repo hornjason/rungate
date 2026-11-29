@@ -62,6 +62,7 @@ import {
   CD_REWRITE_ALLOW_MODE,
   cdGuardMode,
   cdRewriteOutput,
+  topLevelCdRefusal,
   topLevelCdRewrite,
 } from "../lib/top-level-cd";
 import { isHarnessProject } from "../lib/harness-project";
@@ -498,6 +499,31 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     const { out } = runPayload({ tool_name: "Bash", tool_input: { command: "cd /tmp" }, permission_mode: "bypassPermissions" });
     expect(out.decision).toBe("block");
     expect(out.hookSpecificOutput).toBeUndefined();
+  });
+
+  test("a herestring is not a heredoc: the line after it is still scanned (#3048 review)", () => {
+    // `<<<` read as a heredoc opener invented a delimiter and dropped every
+    // later line, so a top-level `cd` on the next line was ALLOWED. Same
+    // class as #1184 in the sibling write guard. Pre-existing on main.
+    for (const command of ['ls <<< "x"\ncd /tmp && make', "cat <<< x\ncd /tmp", "grep y <<<'t'\ncd /tmp"]) {
+      expect(topLevelCdRefusal(command), command).not.toBeNull();
+    }
+    // The control: a real heredoc body is still data, not a command.
+    expect(topLevelCdRefusal("cat <<EOF\ncd /tmp\nEOF")).toBeNull();
+    // And the rewrite cannot be closed early by a paren the herestring hid:
+    // `)` on its own line would end the subshell and run `cd /tmp` on top.
+    expect(topLevelCdRewrite("cd /x && cat <<< y\n)\ncd /tmp")).toBeNull();
+    const { out } = runPayload({ tool_name: "Bash", tool_input: { command: "cat <<< x\ncd /tmp" }, permission_mode: "bypassPermissions" });
+    expect(out.decision).toBe("block");
+  });
+
+  test("an unrecognised RUNGATE_CD_GUARD is still named when the command is rewritten (#3048 review)", () => {
+    const { out } = runPayload(
+      { tool_name: "Bash", tool_input: { command: "cd /tmp && ls" }, permission_mode: "default" },
+      { [CD_GUARD_MODE_VAR]: "blcok" },
+    );
+    expect(out.hookSpecificOutput.updatedInput.command).toBe("(cd /tmp && ls\n)");
+    expect(String(out.hookSpecificOutput.additionalContext)).toContain('"blcok"');
   });
 
   test("the warn rung is unchanged: the command runs as sent, with a warning", () => {
