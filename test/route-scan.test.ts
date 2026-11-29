@@ -9,6 +9,11 @@
  * The scan is called directly over planted trees: an Express router, a data
  * router and a JSX `<Route>` tree. The values it returns are the ones
  * CODE-MAP.md prints; `test/gen-code-map.test.ts` holds the rendering.
+ *
+ * #3047: a `<Route>` whose props variable holds a `<Route>` built from that
+ * same variable overflowed the stack, and no CODE-MAP.md was written. The
+ * scan is called in this process, so an overflow is a thrown RangeError that
+ * fails its case; the generator is spawned, so its exit code is read.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -197,5 +202,130 @@ describe("#2974: scanRoutesAndPages, called from lib", () => {
     for (const fromTree of ["/health", "/admin/users", "/loose", "/settings", "/cases", "/loop", "src/broken.ts", "imported under", "server/app.js", "dashboard/src/"]) {
       expect(md, `the generator printed ${fromTree} from the tree, not from scanRoutesAndPages`).not.toContain(fromTree);
     }
+  });
+});
+
+/**
+ * #3047: the review of #3038 found it with this fixture, a classic-runtime
+ * file whose props variable names itself through `children`. Main threw
+ * `RangeError: Maximum call stack size exceeded` and wrote no CODE-MAP.md.
+ */
+const CYCLE = {
+  "src/routes.js": [
+    'import React from "react";',
+    'import { createBrowserRouter, Route } from "react-router-dom";',
+    'const routeProps = { path: "/a", children: React.createElement(Route, routeProps) };',
+    "export const router = createBrowserRouter([React.createElement(Route, routeProps)]);",
+  ].join("\n"),
+};
+
+describe("#3047: a props variable that contains itself is read once, and the walk goes on", () => {
+  test("the review's fixture: /a is listed once, and the repeat is named as unread with its variable and line", () => {
+    const scan = scanRoutesAndPages(plant(CYCLE));
+    expect(scan.pages).toEqual([{ path: "/a", file: "src/routes.js", line: 3 }]);
+    expect(scan.pageRoutersUnread).toEqual(["src/routes.js: routeProps on line 3 under /a is a props variable that contains itself, so it is not read again"]);
+    expect(scan.pageTreesSelfContaining).toEqual([]);
+  });
+
+  test("the walk goes on after the repeat: a sibling under it and a sibling beside it are both listed", () => {
+    const scan = scanRoutesAndPages(
+      plant({
+        "src/routes.js": [
+          'import React from "react";',
+          'import { createBrowserRouter, Route } from "react-router-dom";',
+          "const kids = {",
+          '  path: "/k",',
+          "  children: [",
+          "    React.createElement(Route, kids),",
+          '    { path: "after" },',
+          "  ],",
+          "};",
+          'export const router = createBrowserRouter([React.createElement(Route, kids), { path: "/beside" }]);',
+        ].join("\n"),
+      }),
+    );
+    expect(scan.pages).toEqual([
+      { path: "/k", file: "src/routes.js", line: 4 },
+      { path: "/k/after", file: "src/routes.js", line: 7 },
+      { path: "/beside", file: "src/routes.js", line: 10 },
+    ]);
+    // Line 6 is the <Route> that names `kids` again, not line 3, where `kids` is declared.
+    expect(scan.pageRoutersUnread).toEqual(["src/routes.js: kids on line 6 under /k is a props variable that contains itself, so it is not read again"]);
+  });
+
+  test("the same cycle through `element` is named, not followed", () => {
+    const scan = scanRoutesAndPages(
+      plant({
+        "src/routes.js": [
+          'import React from "react";',
+          'import { createBrowserRouter, Route } from "react-router-dom";',
+          'const viaElement = { path: "/e", element: React.createElement(Route, viaElement) };',
+          "export const router = createBrowserRouter([React.createElement(Route, viaElement)]);",
+        ].join("\n"),
+      }),
+    );
+    expect(scan.pages).toEqual([{ path: "/e", file: "src/routes.js", line: 3 }]);
+    expect(scan.pageRoutersUnread).toEqual(["src/routes.js: viaElement on line 3 under /e is a props variable that contains itself, so it is not read again"]);
+  });
+
+  test("two sibling routes sharing one props variable are not a cycle: both are listed and nothing is unread", () => {
+    const scan = scanRoutesAndPages(
+      plant({
+        "src/routes.js": [
+          'import React from "react";',
+          'import { createBrowserRouter, Route } from "react-router-dom";',
+          'const shared = { path: "s" };',
+          'export const router = createBrowserRouter([{ path: "/x", children: [React.createElement(Route, shared)] }, { path: "/y", children: [React.createElement(Route, shared)] }]);',
+        ].join("\n"),
+      }),
+    );
+    expect(scan.pages.map(p => p.path)).toEqual(["/x", "/x/s", "/y", "/y/s"]);
+    expect(scan.pageRoutersUnread).toEqual([]);
+    expect(scan.pageTreesSelfContaining).toEqual([]);
+  });
+
+  test("a props variable named again as a route object in its own value is listed once, as a tree that contains itself", () => {
+    // Main did not overflow here: it walked `p` once more as a route object
+    // and listed /pi twice, both at line 0. One set now holds every value
+    // being walked, so the name is caught at its first repeat (#2912's rule).
+    const scan = scanRoutesAndPages(
+      plant({
+        "src/routes.js": [
+          'import React from "react";',
+          'import { createBrowserRouter, Route } from "react-router-dom";',
+          'const p = { path: "/pi", children: [p] };',
+          "export const router = createBrowserRouter([React.createElement(Route, p)]);",
+        ].join("\n"),
+      }),
+    );
+    expect(scan.pages).toEqual([{ path: "/pi", file: "src/routes.js", line: 3 }]);
+    expect(scan.pageTreesSelfContaining).toEqual(["src/routes.js: p under /pi"]);
+    expect(scan.pageRoutersUnread).toEqual([]);
+  });
+
+  test("a name the source also writes in a comment gets line 0, not a guessed line", () => {
+    const scan = scanRoutesAndPages(
+      plant({
+        "src/routes.js": [
+          'import React from "react";',
+          'import { createBrowserRouter, Route } from "react-router-dom";',
+          "// routeProps names itself below",
+          'const routeProps = { path: "/a", children: React.createElement(Route, routeProps) };',
+          "export const router = createBrowserRouter([React.createElement(Route, routeProps)]);",
+        ].join("\n"),
+      }),
+    );
+    expect(scan.pages).toEqual([{ path: "/a", file: "src/routes.js", line: 4 }]);
+    expect(scan.pageRoutersUnread).toEqual(["src/routes.js: routeProps on line 0 under /a is a props variable that contains itself, so it is not read again"]);
+  });
+
+  test("the generator writes CODE-MAP.md for the review's fixture, listing /a and naming the cycle as UNMEASURED", () => {
+    const root = plant(CYCLE);
+    const gen = Bun.spawnSync(["bun", GENERATOR, root], { cwd: REPO_ROOT });
+    expect(gen.stderr.toString()).not.toContain("Maximum call stack size exceeded");
+    expect(gen.exitCode, gen.stderr.toString()).toBe(0);
+    const md = readFileSync(join(root, "CODE-MAP.md"), "utf-8");
+    expect(md).toContain("| /a | src/routes.js | 3 |");
+    expect(md).toContain("UNMEASURED: 1 part(s) of a page tree could not be seen, so their pages are not listed: src/routes.js: routeProps on line 3 under /a is a props variable that contains itself, so it is not read again");
   });
 });

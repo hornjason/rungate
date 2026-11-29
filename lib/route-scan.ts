@@ -288,10 +288,15 @@ interface PageWalk {
    * and children are decided by this one walk (#2972).
    */
   reached: Set<Node>;
-  /** The named trees being walked right now, so one that contains itself is walked once (#2912). */
+  /**
+   * The named trees, and the props objects named by a variable, being walked
+   * right now, so one that contains itself is walked once (#2912, #3047).
+   */
   walking: Set<Node>;
   /** Where a tree that contains itself is recorded: its pages ARE listed, once (review of #2971). */
   selfContaining: string[];
+  /** The source line of the name `name` written at `at` in the compiled code, or 0 when it cannot be located for certain. */
+  lineOfName: (name: string, at: number) => number;
 }
 
 /**
@@ -359,6 +364,15 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
     } else if (n.type !== "Literal") decline([n], `${w.file}: ${routesWithin(n).length > 0 ? "a route tree that cannot be read," : "an expression"} under ${parent}`, w, true);
     return;
   }
+  // #3047: `const p = { children: createElement(Route, p) }` followed `p`
+  // without bound, and the generator threw. A props variable already being
+  // walked is recorded as unread where it repeats, and the walk goes on.
+  const named = n.type === "CallExpression" && n.arguments[1]?.type === "Identifier" ? n.arguments[1] : null;
+  if (named && w.walking.has(props)) {
+    w.unread.push(`${w.file}: ${named.name} on line ${w.lineOfName(named.name, named.start)} under ${parent} is a props variable that contains itself, so it is not read again`);
+    return;
+  }
+  if (named) w.walking.add(props);
   const pathNode = prop(props, "path");
   const raw = literal(pathNode);
   let here = parent;
@@ -370,6 +384,7 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
   // The classic runtime passes children as arguments: createElement(Route, props, ...children).
   if (n.type === "CallExpression") for (const child of childArguments(n)) pagesUnder(child, here, w);
   routesInElement(prop(props, "element"), here, w);
+  if (named) w.walking.delete(props);
 }
 
 /**
@@ -521,9 +536,16 @@ export function scanRoutesAndPages(root: string): RouteScan {
     // is under some other route or router.
     const children = new Set<Node>();
     const startOf = (wk: (typeof walks)[number]) => new Set<Node>(wk.route ? [wk.route] : []);
+    // A name is located as its own word: the compiled code keeps every
+    // occurrence in source order, and a comment or a stripped type that holds
+    // it makes the counts differ, so no line is guessed (#3047).
+    const lineOfName = (name: string, at: number) => {
+      const word = new RegExp(`(?<![\\w$])${esc(name)}(?![\\w$])`, "g");
+      return lineOf(text, js, word, at, [...js.matchAll(word)].length);
+    };
     const reach = walks.map(wk => {
       const reached = new Set<Node>();
-      pagesUnder(wk.tree, "/", { pages: [], unread: [], resolve: wk.resolve, file, walking: startOf(wk), selfContaining: [], reached });
+      pagesUnder(wk.tree, "/", { pages: [], unread: [], resolve: wk.resolve, file, walking: startOf(wk), selfContaining: [], reached, lineOfName });
       for (const r of reached) if (r !== wk.route) children.add(r);
       return reached;
     });
@@ -546,7 +568,7 @@ export function scanRoutesAndPages(root: string): RouteScan {
     walks.forEach((wk, i) => {
       if (wk.none) scan.pageRoutersUnread.push(wk.none);
       else if (roots.has(i))
-        pagesUnder(wk.tree, "/", { pages, unread: scan.pageRoutersUnread, resolve: wk.resolve, file, walking: startOf(wk), selfContaining: scan.pageTreesSelfContaining, reached: new Set() });
+        pagesUnder(wk.tree, "/", { pages, unread: scan.pageRoutersUnread, resolve: wk.resolve, file, walking: startOf(wk), selfContaining: scan.pageTreesSelfContaining, reached: new Set(), lineOfName });
     });
     const sharing = (key: string) => located.filter(l => l.key === key).length;
     for (const l of located) l.route.line = lineOf(text, js, l.pattern, l.at, sharing(l.key));
