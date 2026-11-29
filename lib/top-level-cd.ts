@@ -57,7 +57,7 @@
  * - A heredoc body sourced into the current shell (`source /dev/stdin <<EOF`).
  *   Heredoc bodies are stripped before the scan because they are data in
  *   every other case, and `cat <<EOF` carrying the word `cd` was a real false
- *   positive in the sibling guard (`lib/bash-file-read.ts`).
+ *   positive in the sibling guard (BashToolGuard, retired by #2939).
  * - A function defined and called in one command: `goto() { cd "$1"; }; goto /x`.
  * - A zsh function or alias from the user's rc — the token is not `cd` and
  *   nothing in the command says what it expands to.
@@ -120,8 +120,8 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * sees the raw command string, so `cat <<EOF > f … cd /x … EOF` would
  * otherwise read as a top-level `cd` on its own line.
  *
- * Unlike `lib/bash-file-read.ts` this drops the body even when the feeding
- * command is a shell interpreter, because `bash <<EOF` runs the body in a
+ * Unlike the retired BashToolGuard parse this drops the body even when the
+ * feeding command is a shell interpreter, because `bash <<EOF` runs the body in a
  * CHILD and cannot move the session. The one form that can — `source
  * /dev/stdin <<EOF` — is a declared gap above.
  */
@@ -164,9 +164,10 @@ function stripHeredocBodies(command: string): string {
  * split happens there and the enclosing segment keeps its own first token:
  * `(cd /x && make)` is one segment beginning `(cd`, which is not `cd`.
  *
- * This is deliberately NOT `splitSegments` from `lib/bash-file-read.ts`.
- * That one answers a question where depth is irrelevant — a `cat` reading a
- * file reads it in a subshell too — so it tracks quotes and nothing else.
+ * This was deliberately NOT `splitSegments` from the retired BashToolGuard
+ * parse (#2939). That one answered a question where depth is irrelevant — a
+ * `cat` reading a file reads it in a subshell too — so it tracked quotes and
+ * nothing else.
  */
 function topLevelSegments(command: string): string[] {
   return splitTopLevel(command).segments;
