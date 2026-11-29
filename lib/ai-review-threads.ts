@@ -25,7 +25,7 @@
  */
 import type { ThreadReading } from "./ai-review-rounds";
 import { nextCursor } from "./graphql-cursor";
-import { escapeAnnotation, reviewThreadRequests, threadKeyFrom } from "./scaffold/ai-review-findings";
+import { escapeAnnotation, reviewThreadPlan, threadKeyFrom } from "./scaffold/ai-review-findings";
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "./scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "./scaffold/ai-review-step";
 
@@ -475,7 +475,11 @@ export async function postReviewThreads(
     return { outcome: "UNMEASURED", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
   }
 
-  const requests = reviewThreadRequests(reading, keyFor);
+  // #2855: a finding off the diff is placed on the first changed file, so
+  // only one no changed file could hold is left out — and it is named here,
+  // because a finding that reaches no thread is held to no answer (CRC-B8).
+  const { requests, unplaced } = reviewThreadPlan(reading, keyFor);
+  for (const line of unplaced) detail.push(`not posted: ${line}`);
   if (requests.length === 0) {
     detail.push("the reading located no finding that could be anchored to a path in this diff");
     return { outcome: "NOTHING_TO_POST", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
