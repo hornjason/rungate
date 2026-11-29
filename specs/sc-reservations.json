@@ -88,6 +88,12 @@
       "from": 2819,
       "to": 2819,
       "note": "ADR-029 criterion (#2882)"
+    },
+    {
+      "owner": "docs/adr-031-dependency-updates",
+      "from": 2823,
+      "to": 2828,
+      "note": "ADR-031 criteria (#3042); above ADR-030's SC-2822, the highest id written in specs/ on 2026-11-29"
     }
   ]
 }
