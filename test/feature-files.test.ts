@@ -568,6 +568,26 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       ]);
     });
 
+    // Review round 2 of #3024: TypeScript tries `paths`, then `baseUrl`, then
+    // node_modules, so a file baseUrl resolves is never shadowed by an
+    // installed package of the same name, which would drop it with nothing
+    // listed.
+    test("a `paths` miss tries baseUrl before node_modules, so an installed package never hides a file in the tree", () => {
+      const root = tree({
+        "tsconfig.json": `{ "compilerOptions": { "baseUrl": "src", "paths": { "*": ["types/*"], "lib": ["./shim/lib.ts"] } } }\n`,
+        "src/cases.ts": `import "utils";\nimport { l } from "lib";\nimport React from "react";\nimport pad from "left-pad";\n`,
+        "src/utils.ts": `export const u = 1;\n`,
+        "src/lib.ts": `export const l = 1;\n`,
+        "node_modules/utils/index.js": `module.exports = {};\n`,
+        "node_modules/lib/index.js": `module.exports = {};\n`,
+        "node_modules/react/index.js": `module.exports = {};\n`,
+      });
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts", "src/lib.ts", "src/utils.ts"]);
+      expect(r.files.find(f => f.path === "src/utils.ts")!.reachedBy).toEqual({ from: "src/cases.ts", specifier: "utils" });
+      expect(why(r)).toEqual(["src/cases.ts left-pad: matches the tsconfig path '*' and resolves to no file in the tree"]);
+    });
+
     test("a tsconfig path whose first target outside the repository cannot be followed is named", () => {
       const parent = mkdtempSync(join(tmpdir(), "feature-files-outside-"));
       scratch.push(parent);

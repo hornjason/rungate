@@ -19,9 +19,10 @@
  *   file, and a directory's `index`.
  * - A specifier matching the root `tsconfig.json`'s `paths` (through its
  *   `extends`), resolved from `baseUrl`, or from the config that declares
- *   `paths` when there is no `baseUrl`; when no target exists, an installed
- *   package of that name, as TypeScript and Bun fall back to node_modules.
- *   Then one resolved from `baseUrl`.
+ *   `paths` when there is no `baseUrl`. Then, when no `paths` pattern
+ *   matched or none of its targets exists, one resolved from `baseUrl`, and
+ *   then an installed package: the order TypeScript tries them in (review
+ *   round 2 of #3024).
  * - A `#` specifier through the root package.json's `imports`, when its
  *   target is a path (`"#lib/*": "./src/lib/*.ts"`); a target that is not a
  *   path is read as a bare specifier.
@@ -289,6 +290,7 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
     return { kind: "unmeasured", why: `tsconfig.json could not be read, so whether this is a path alias is unknown (${r.aliases.why})` };
   }
   const match = matchPaths(specifier, r.aliases.paths);
+  let aliasMiss: string | null = null;
   if (match) {
     let spelled: string | null = null;
     for (const target of match.targets) {
@@ -299,20 +301,16 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
       if (p.kind !== "none") return p;
       spelled ??= p.spelled;
     }
-    // Review round 2 of #3011: TypeScript and Bun fall back to node_modules
-    // when no target exists, so an installed package a pattern matches is
-    // outside the tree. A target the tree spells differently is a broken
-    // import on a case-sensitive file system, so it does not fall back.
-    // #3023: whatever is at node_modules/<name> gives the reading the
-    // non-alias path gives (a link that cannot be followed, a workspace link,
-    // something that is not a directory); only nothing there keeps the alias
-    // line below.
-    if (spelled === null) {
-      const pkg = resolvePackage(specifier, r);
-      if (pkg.kind !== "unmeasured" || pkg.notThere !== true) return pkg;
-    }
-    return { kind: "unmeasured", why: `matches the tsconfig path '${match.pattern}' and resolves to no file in the tree${spelledAs(spelled)}` };
+    const missed = `matches the tsconfig path '${match.pattern}' and resolves to no file in the tree${spelledAs(spelled)}`;
+    // A target the tree spells differently is a broken import on a
+    // case-sensitive file system, so nothing is tried after it.
+    if (spelled !== null) return { kind: "unmeasured", why: missed };
+    aliasMiss = missed;
   }
+  // Review round 2 of #3011, and round 2 of #3024: a `paths` pattern that
+  // matched with no target goes on as TypeScript does, to `baseUrl` and then
+  // node_modules, so a file baseUrl resolves is never hidden by an installed
+  // package of the same name.
   if (r.aliases.baseUrl !== null) {
     const p = probe(posix.normalize(posix.join(r.aliases.baseUrl, specifier)), r);
     if (p.kind !== "none") return p;
@@ -320,7 +318,12 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
     // broken import on a case-sensitive file system, never a package.
     if (p.spelled !== null) return { kind: "unmeasured", why: `resolves from baseUrl to no file in the tree${spelledAs(p.spelled)}` };
   }
-  return resolvePackage(specifier, r);
+  const pkg = resolvePackage(specifier, r);
+  // #3023: whatever is at node_modules/<name> gives the reading the non-alias
+  // path gives (a link that cannot be followed, a workspace link, something
+  // that is not a directory); only nothing there keeps the alias line.
+  if (aliasMiss !== null && pkg.kind === "unmeasured" && pkg.notThere === true) return { kind: "unmeasured", why: aliasMiss };
+  return pkg;
 }
 
 const isBuiltin = (specifier: string) => specifier.startsWith("node:") || specifier.startsWith("bun:") || BUILTINS.has(specifier);
