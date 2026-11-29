@@ -12,11 +12,12 @@
  * green.
  */
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
-import { censusTestsFor, generatedWorkflowCensusSuites, workflowEmitters } from "../scripts/census-routing";
+import { censusTestsFor, generatedWorkflowCensusSuites, scaffoldEmitters, workflowEmitters } from "../scripts/census-routing";
 
 const REPO = join(import.meta.dir, "..");
 const SELF = "test/census-emitter-shapes.test.ts";
@@ -147,6 +148,37 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
     expect(
       routedIn({ "lib/scaffold/lane.ts": `export const runStep = (): string => "      - run: bun test";\n`, "test/lane.test.ts": caller("runStep") }),
     ).toEqual(["test/lane.test.ts"]);
+  });
+
+  test("an export form the walk cannot read is named as UNMEASURED, never dropped; this tree has none", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-emitter-2995-unread-"));
+    try {
+      mkdirSync(join(dir, "lib", "scaffold"), { recursive: true });
+      mkdirSync(join(dir, "test"));
+      writeFileSync(
+        join(dir, "lib", "scaffold", "odd.ts"),
+        [
+          `export namespace Lane {\n  export const job = "${LANE_YAML}";\n}`,
+          `export { renderLane } from "lane-package";`,
+          `export type LaneName = string;`,
+          `export const plain = (): string => "a note";`,
+        ].join("\n"),
+      );
+      const unread = scaffoldEmitters(dir).unread;
+      expect(unread.length, unread.join("\n")).toBe(2);
+      expect(unread.find(u => u.startsWith("lib/scaffold/odd.ts:1 ")) ?? "").toContain("ModuleDeclaration");
+      expect(unread.find(u => u.startsWith("lib/scaffold/odd.ts:4 ")) ?? "").toContain('"lane-package"');
+      // The command says so, beside the command it prints, for a change under lib/scaffold.
+      const git = (...args: string[]) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-C", dir, ...args], { encoding: "utf-8" });
+      git("init", "-q");
+      git("commit", "-q", "--allow-empty", "-m", "base");
+      const r = spawnSync("bun", [join(REPO, "scripts", "census-routing.ts"), "--root", dir, "--base", "HEAD"], { encoding: "utf-8" });
+      expect(r.stderr).toContain("census-routing: UNMEASURED — lib/scaffold/odd.ts:1 ");
+      expect(r.stderr).toContain("census-routing: UNMEASURED — lib/scaffold/odd.ts:4 ");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(scaffoldEmitters(REPO).unread, "an export form in lib/scaffold the emitter walk does not read").toEqual([]);
   });
 
   test("a step's shell is workflow text too: `boardProjectRun` is read as an emitter on this tree", () => {

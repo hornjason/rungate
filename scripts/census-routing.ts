@@ -1157,6 +1157,13 @@ export interface ScaffoldEmitters {
   readonly names: string[];
   /** Root-relative `lib/scaffold/…` files, for a suite that imports the default under a name of its own. */
   readonly defaults: string[];
+  /**
+   * Each `lib/scaffold/` export the walk could not read, as `<file>:<line> …`:
+   * a form it has no reading for (`export namespace`, `export import x =`), or
+   * a re-export from a module that is not a file under the root. UNMEASURED,
+   * never dropped (review round 1 of PR #3017); the command prints each one.
+   */
+  readonly unread: string[];
 }
 
 /**
@@ -1178,7 +1185,10 @@ export interface ScaffoldEmitters {
  * `export { a as b }` list, a re-export `export { a } from "./x"`,
  * `export * from "./x"`, `export * as ns from "./x"`, and a default export in
  * any form: named, anonymous, an arrow, an object, or `export default x`. A
- * named default is also read under the name it was declared with.
+ * named default is also read under the name it was declared with. A type
+ * writes nothing at run time and is not read. Any other exported form, and a
+ * re-export from a module that is not a file under the root, is returned in
+ * `unread` and printed by the command as UNMEASURED, never dropped.
  *
  * What it does not see: a function that transforms workflow text it is
  * handed and writes none of its own. `mergeManagedWorkflow`,
@@ -1199,13 +1209,14 @@ export interface ScaffoldEmitters {
  */
 export function scaffoldEmitters(root: string): ScaffoldEmitters {
   const dir = join(root, "lib", "scaffold");
-  if (!existsSync(dir)) return { names: [], defaults: [] };
+  if (!existsSync(dir)) return { names: [], defaults: [], unread: [] };
   const scaffold = tsFilesUnder(dir).map(f => `lib/scaffold/${f}`);
 
   type Key = string; // `${file}#${name}`; `${file}#*` is any export of the file
   const decls = new Map<Key, { literals: string; refs: Key[] }>();
   const exported = new Map<string, Map<string, Key>>(); // file -> exported name -> key it names
   const stars = new Map<string, string[]>(); // file -> files it `export *`s
+  const unread: string[] = [];
 
   // Every file a scaffold file reaches through a relative import, read once.
   const queue = [...scaffold];
@@ -1231,6 +1242,8 @@ export function scaffoldEmitters(root: string): ScaffoldEmitters {
     const bindingNames = (n: ts.BindingName): string[] =>
       ts.isIdentifier(n) ? [n.text] : n.elements.flatMap(e => (ts.isBindingElement(e) ? bindingNames(e.name) : []));
     const has = (n: ts.Node, kind: ts.SyntaxKind) => ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === kind);
+    const where = (n: ts.Node) => `${file}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`;
+    const inScaffold = file.startsWith("lib/scaffold/");
 
     for (const st of sf.statements) {
       if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
@@ -1257,8 +1270,14 @@ export function scaffoldEmitters(root: string): ScaffoldEmitters {
           if (has(st, ts.SyntaxKind.ExportKeyword)) for (const n of names) named.set(n, `${file}#${n}`);
         }
       } else if (ts.isExportDeclaration(st)) {
-        const target = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? reach(file, st.moduleSpecifier.text) : undefined;
-        if (target === null) continue;
+        const spec = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : undefined;
+        const target = spec === undefined ? undefined : reach(file, spec);
+        if (target === null) {
+          if (inScaffold && !st.isTypeOnly) {
+            unread.push(`${where(st)} re-exports from ${JSON.stringify(spec)}, which is not a file under the root, so what it exports was not read`);
+          }
+          continue;
+        }
         if (st.exportClause === undefined) {
           if (target !== undefined) stars.get(file)!.push(target);
         } else if (ts.isNamespaceExport(st.exportClause)) {
@@ -1281,6 +1300,10 @@ export function scaffoldEmitters(root: string): ScaffoldEmitters {
           pending.push({ names: ["default"], node: st.expression });
           named.set("default", `${file}#default`);
         }
+      } else if (inScaffold && has(st, ts.SyntaxKind.ExportKeyword) && !ts.isInterfaceDeclaration(st) && !ts.isTypeAliasDeclaration(st)) {
+        // A type writes nothing at run time. Anything else exported here is a
+        // form this walk has no reading for, and is said, not dropped.
+        unread.push(`${where(st)} exports a ${ts.SyntaxKind[st.kind]}, a form the emitter walk does not read`);
       }
     }
 
@@ -1361,7 +1384,7 @@ export function scaffoldEmitters(root: string): ScaffoldEmitters {
       else names.add(name);
     }
   }
-  return { names: [...names].sort(), defaults: [...new Set(defaults)].sort() };
+  return { names: [...names].sort(), defaults: [...new Set(defaults)].sort(), unread };
 }
 
 /** The names `<root>/lib/scaffold/` exports a workflow emitter under: {@link scaffoldEmitters}'s `names`. */
@@ -1631,14 +1654,22 @@ if (import.meta.main) {
   }
 
   let routing: CensusRouting;
+  let changes: Change[];
   try {
-    routing = censusTestsFor(changesFor(root, flag("base")), root);
+    changes = changesFor(root, flag("base"));
+    routing = censusTestsFor(changes, root);
   } catch (e) {
     // Loud and non-zero. A router that cannot read the diff and prints an
     // empty line reads exactly like "nothing to run", which is the fail-open
     // shape `.claude/rules/checks-must-be-able-to-fail.md` is about.
     console.error(`census-routing: could not read the diff — ${(e as Error).message.split("\n")[0]}`);
     process.exit(2);
+  }
+
+  // #2995: a lib/scaffold export the emitter walk could not read is said,
+  // whatever the walk then routed, so a short population is never silent.
+  if (changes.some(c => c.path.startsWith("lib/scaffold/"))) {
+    for (const u of scaffoldEmitters(root).unread) console.error(`census-routing: UNMEASURED — ${u}`);
   }
 
   if (routing.tests.length === 0) {
