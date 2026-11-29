@@ -10867,7 +10867,7 @@ function shellLineLexer() {
         if (c === "\\") {
           if (i + 1 >= text.length) {
             continued = true;
-            joinsWord = i === 0 ? joined : !" \t;&|()<>".includes(text[i - 1]!);
+            joinsWord = i === 0 ? joined : i === glued || !" \t;&|()<>".includes(text[i - 1]!);
           } else glued = i + 2;
           i += 2;
           continue;
