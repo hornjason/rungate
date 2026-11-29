@@ -485,6 +485,86 @@ describe("SC-2813: every router's routes, every page, and what could not be attr
     expect(md).toContain("UNMEASURED: 1 part(s) of a page tree could not be seen, so their pages are not listed: web/routes.tsx: imported under /");
   });
 
+  test("#2912: a wrapper element inside a route keeps the routes under it at their parent's path", () => {
+    const md = codeMap({
+      "web/App.tsx": [
+        'import { Route } from "react-router-dom";',
+        'export const a = <Route path="/a"><><Route path="b" element={<B />} /></></Route>;',
+        'export const c = <Route path="/c"><Layout><Route path="d" element={<D />} /></Layout></Route>;',
+      ].join("\n"),
+    });
+    expect(rows(md, /^## Pages/).map(r => r.split(" | ").slice(0, 2).join(" | "))).toEqual([
+      "| /a | web/App.tsx",
+      "| /a/b | web/App.tsx",
+      "| /c | web/App.tsx",
+      "| /c/d | web/App.tsx",
+    ]);
+  });
+
+  test("#2912: <Route> and a data router are read through a namespace import", () => {
+    const md = codeMap({
+      "web/ns.tsx": [
+        'import * as RR from "react-router-dom";',
+        'export const n = <RR.Routes><RR.Route path="/ns" element={<N />} /></RR.Routes>;',
+        'export const d = RR.createBrowserRouter([{ path: "/data", element: <D /> }]);',
+      ].join("\n"),
+    });
+    expect(rows(md, /^## Pages/).map(r => r.split(" | ").slice(0, 2).join(" | "))).toEqual(["| /data | web/ns.tsx", "| /ns | web/ns.tsx"]);
+  });
+
+  test("#2912: a page tree that names itself is walked once and recorded, never recursed without bound", () => {
+    const md = codeMap({
+      "web/loop.tsx": [
+        'import { createBrowserRouter } from "react-router-dom";',
+        'const routes = [{ path: "/", element: <H />, children: routes }];',
+        "export const router = createBrowserRouter(routes);",
+      ].join("\n"),
+    });
+    expect(rows(md, /^## Pages/).map(r => r.split(" | ").slice(0, 2).join(" | "))).toEqual(["| / | web/loop.tsx"]);
+    // Review of #2971: its pages are listed once, so it is not filed with the parts that could not be seen.
+    expect(md).toContain("UNMEASURED: 1 page tree(s) contain themselves, so each is listed once and what it repeats under itself is not: web/loop.tsx: routes under /");
+    expect(md).not.toContain("could not be seen, so their pages are not listed");
+  });
+
+  test("#2912: a line is given only when no other occurrence of the call or the path could be it", () => {
+    const md = codeMap({
+      "src/cache.ts": [
+        'import { Hono } from "hono";',
+        "const cache = new Map<string, number>();",
+        "const app = new Hono();",
+        'export const hit = cache.get("/x");',
+        'app.get("/x", c => c.text(""));',
+        'app.get("/y", c => c.text(""));',
+      ].join("\n"),
+      "web/nav.tsx": [
+        'import { createBrowserRouter } from "react-router-dom";',
+        'export const nav = [{ path: "/p", label: "P" }];',
+        'export const router = createBrowserRouter([{ path: "/p", element: <P /> }, { path: "/q", element: <Q /> }]);',
+      ].join("\n"),
+    });
+    // The lookup and the nav entry match the same text, so neither route nor page can be told apart: line 0.
+    expect(rows(md, /^### GET /)).toEqual(["| /x | app | src/cache.ts | 0 |", "| /y | app | src/cache.ts | 6 |"]);
+    expect(rows(md, /^## Pages/)).toEqual(["| /p | web/nav.tsx | 0 |", "| /q | web/nav.tsx | 3 |"]);
+  });
+
+  test("#2912, review of #2971: a page's line is matched by its place in the file, not by the order the tree is walked", () => {
+    const md = codeMap({
+      "web/spread.tsx": [
+        'const adminRoutes = [{ path: "list", element: <A /> }];',
+        'const userRoutes = [{ path: "list", element: <U /> }];',
+        'import { createBrowserRouter } from "react-router-dom";',
+        'export const router = createBrowserRouter([{ path: "/users", children: userRoutes }, { path: "/admin", children: adminRoutes }]);',
+      ].join("\n"),
+    });
+    // The walk reaches the users list first, though the admin list is written first.
+    expect(rows(md, /^## Pages/)).toEqual([
+      "| /admin | web/spread.tsx | 4 |",
+      "| /admin/list | web/spread.tsx | 1 |",
+      "| /users | web/spread.tsx | 4 |",
+      "| /users/list | web/spread.tsx | 2 |",
+    ]);
+  });
+
   test("CONTROL: a project with no routers and no pages renders neither section", () => {
     const md = codeMap({ "src/util.ts": "export const add = (a: number, b: number) => a + b;\n" });
     expect(md).not.toContain("## API Routes");

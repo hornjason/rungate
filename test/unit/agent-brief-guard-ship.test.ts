@@ -6,6 +6,10 @@
  *   3. Engineer ALLOWED with the advisory when the marker is > 4 hours old (#2881)
  *   4. Quinn/Rook NOT affected by ship-active check (they pass without marker)
  *   5. The permission-mode refusal still blocks an Engineer with no ship session
+ *   6. #2918: one reader decides whether a session is live, for every agent,
+ *      across markers and state files at both layouts. Every row calls the
+ *      real export; the file once held its own copy of the reader, which no
+ *      change to the guard could turn red.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
@@ -14,14 +18,17 @@ import {
   mkdirSync,
   writeFileSync,
   rmSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
   utimesSync,
 } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { validateAgentBrief, checkShipActive as readShipMarker } from '../../lib/agent-brief-validation';
+import {
+  validateAgentBrief,
+  checkShipActive as readShipMarker,
+  liveShipSession,
+  SHIP_MARKER_TTL_MS,
+  SHIP_CLOCK_SKEW_MS,
+} from '../../lib/agent-brief-validation';
 
 let tempDir: string;
 let workDir: string;
@@ -49,56 +56,24 @@ afterEach(() => {
   }
 });
 
-// ─── Reimplementation of checkShipActive matching the expected hook behavior ───
-
-interface ShipMarker {
-  issue: number;
-  ts: string;
-}
-
-function checkShipActive(testWorkDir: string): ShipMarker | null {
-  if (!existsSync(testWorkDir)) return null;
-
-  const markers: ShipMarker[] = [];
-
-  try {
-    const entries = readdirSync(testWorkDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const markerPath = join(testWorkDir, entry.name, '.ship-active');
-      if (!existsSync(markerPath)) continue;
-
-      try {
-        const raw = readFileSync(markerPath, 'utf-8');
-        const parsed = JSON.parse(raw) as ShipMarker;
-        if (parsed.issue && parsed.ts) {
-          markers.push(parsed);
-        }
-      } catch {
-        // Skip malformed markers
-      }
-    }
-  } catch {
-    return null;
-  }
-
-  if (markers.length === 0) return null;
-
-  // Return most recent by ts
-  markers.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime());
-  return markers[0];
-}
-
-function isMarkerStale(marker: ShipMarker, maxAgeMs = 4 * 60 * 60 * 1000): boolean {
-  const age = Date.now() - new Date(marker.ts).getTime();
-  return age > maxAgeMs;
-}
+const HOUR = 60 * 60 * 1000;
+const hoursAgo = (h: number) => new Date(Date.now() - h * HOUR).toISOString();
 
 // Helper: create a .ship-active marker
 function createShipMarker(dirName: string, issue: number, ts: string) {
   const dir = join(workDir, dirName);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, '.ship-active'), JSON.stringify({ issue, ts }));
+}
+
+// Helper: create a workflow-state.json, modified `ageHours` ago
+function createWorkflowState(dirName: string, issue: number, phase: string, ageHours = 0) {
+  const dir = join(workDir, dirName);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'workflow-state.json');
+  writeFileSync(file, JSON.stringify({ issue, phase }));
+  const at = new Date(Date.now() - ageHours * HOUR);
+  utimesSync(file, at, at);
 }
 
 // Helper: create a CHECKPOINT.md with sizing (needed for existing checks)
@@ -110,65 +85,113 @@ function createCheckpointWithSizing(dirName: string, size: string) {
 
 describe('AgentBriefGuard — ship-active enforcement', () => {
 
-  describe('checkShipActive function', () => {
+  describe('the marker reader (checkShipActive)', () => {
     it('returns null when no .ship-active markers exist', () => {
       mkdirSync(join(workDir, '65-some-work'), { recursive: true });
-      const result = checkShipActive(workDir);
-      expect(result).toBeNull();
+      expect(readShipMarker(workDir)).toBeNull();
     });
 
     it('returns marker when valid .ship-active exists', () => {
       const now = new Date().toISOString();
       createShipMarker('65-engineer-guard', 65, now);
-      const result = checkShipActive(workDir);
-      expect(result).not.toBeNull();
-      expect(result!.issue).toBe(65);
-      expect(result!.ts).toBe(now);
+      expect(readShipMarker(workDir)).toEqual({ issue: 65, ts: now });
     });
 
     it('returns most recent marker when multiple exist', () => {
-      const older = '2026-06-29T10:00:00Z';
-      const newer = '2026-06-29T14:00:00Z';
-      createShipMarker('60-old-work', 60, older);
-      createShipMarker('65-new-work', 65, newer);
-      const result = checkShipActive(workDir);
-      expect(result).not.toBeNull();
-      expect(result!.issue).toBe(65);
-      expect(result!.ts).toBe(newer);
+      createShipMarker('60-old-work', 60, '2026-06-29T10:00:00Z');
+      createShipMarker('65-new-work', 65, '2026-06-29T14:00:00Z');
+      expect(readShipMarker(workDir)).toEqual({ issue: 65, ts: '2026-06-29T14:00:00Z' });
     });
 
     it('returns null when WORK_DIR does not exist', () => {
       rmSync(workDir, { recursive: true, force: true });
-      const result = checkShipActive(workDir);
-      expect(result).toBeNull();
+      expect(readShipMarker(workDir)).toBeNull();
     });
 
     it('skips malformed marker files', () => {
       const dir = join(workDir, '65-bad-marker');
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, '.ship-active'), 'not json');
-      const result = checkShipActive(workDir);
-      expect(result).toBeNull();
+      expect(readShipMarker(workDir)).toBeNull();
     });
   });
 
-  describe('isMarkerStale', () => {
-    it('marker < 4 hours old is NOT stale', () => {
-      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-      const marker: ShipMarker = { issue: 65, ts: twoHoursAgo };
-      expect(isMarkerStale(marker)).toBe(false);
+  // #2918: one age rule and one window, for markers and state files alike.
+  describe('liveShipSession: the one reader of whether a ship session is live', () => {
+    it('the window is four hours', () => {
+      expect(SHIP_MARKER_TTL_MS).toBe(4 * HOUR);
     });
 
-    it('marker > 4 hours old IS stale', () => {
-      const fiveHoursAgo = new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString();
-      const marker: ShipMarker = { issue: 65, ts: fiveHoursAgo };
-      expect(isMarkerStale(marker)).toBe(true);
+    it('a marker two hours old is live', () => {
+      createShipMarker('65-run', 65, hoursAgo(2));
+      expect(liveShipSession(workDir)?.issue).toBe(65);
     });
 
-    it('marker slightly over 4 hours is stale', () => {
-      const slightlyOver = new Date(Date.now() - 4 * 60 * 60 * 1000 - 1000).toISOString();
-      const overMarker: ShipMarker = { issue: 65, ts: slightlyOver };
-      expect(isMarkerStale(overMarker)).toBe(true);
+    it('a marker five hours old is not', () => {
+      createShipMarker('65-run', 65, hoursAgo(5));
+      expect(liveShipSession(workDir)).toBeNull();
+    });
+
+    it('a marker just over four hours old is not', () => {
+      createShipMarker('65-run', 65, new Date(Date.now() - 4 * HOUR - 1000).toISOString());
+      expect(liveShipSession(workDir)).toBeNull();
+    });
+
+    it('a state file modified two hours ago is live, and five hours ago is not', () => {
+      createWorkflowState('66-run', 66, 'BUILD', 2);
+      expect(liveShipSession(workDir)?.issue).toBe(66);
+      createWorkflowState('66-run', 66, 'BUILD', 5);
+      expect(liveShipSession(workDir)).toBeNull();
+    });
+
+    it('a state file at the two-level layout is read', () => {
+      createWorkflowState('rungate/66', 66, 'BUILD');
+      expect(liveShipSession(workDir)?.issue).toBe(66);
+    });
+
+    it('a marker at the two-level layout is read', () => {
+      createShipMarker('rungate/65', 65, hoursAgo(1));
+      expect(liveShipSession(workDir)?.issue).toBe(65);
+    });
+
+    it('the newest live evidence decides, whichever source holds it', () => {
+      createShipMarker('60-run', 60, hoursAgo(3));
+      createWorkflowState('66-run', 66, 'BUILD', 1);
+      expect(liveShipSession(workDir)?.issue).toBe(66);
+      createWorkflowState('66-run', 66, 'BUILD', 3.5);
+      createShipMarker('60-run', 60, hoursAgo(0.5));
+      expect(liveShipSession(workDir)?.issue).toBe(60);
+    });
+
+    it("the work dir's hidden bookkeeping is not a run, at either level", () => {
+      createWorkflowState('.archive/66', 66, 'BUILD');
+      createShipMarker('.archive/65', 65, hoursAgo(1));
+      createWorkflowState('rungate/.archive', 67, 'BUILD');
+      expect(liveShipSession(workDir)).toBeNull();
+    });
+
+    // Review of #2977: a time that cannot be right is no evidence, and does not
+    // hide evidence that can.
+    it('a marker dated in the future is no session, and does not hide a fresh one', () => {
+      createShipMarker('70-future', 70, '2099-01-01T00:00:00Z');
+      expect(liveShipSession(workDir)).toBeNull();
+      createShipMarker('65-run', 65, hoursAgo(1));
+      expect(liveShipSession(workDir)?.issue).toBe(65);
+    });
+
+    it('a state file modified in the future is no session', () => {
+      createWorkflowState('66-run', 66, 'BUILD', -24);
+      expect(liveShipSession(workDir)).toBeNull();
+    });
+
+    it('a time just ahead of now, within the clock skew, is still read', () => {
+      createShipMarker('65-run', 65, new Date(Date.now() + SHIP_CLOCK_SKEW_MS / 2).toISOString());
+      expect(liveShipSession(workDir)?.issue).toBe(65);
+    });
+
+    it('a state file in a phase before BUILD is no session', () => {
+      createWorkflowState('66-run', 66, 'SCOPE');
+      expect(liveShipSession(workDir)).toBeNull();
     });
   });
 
@@ -413,6 +436,53 @@ describe('AgentBriefGuard — ship-active enforcement', () => {
       createShipMarker('run-x', 65, '2026-06-29T14:00:00Z');
       createShipMarker('run-y', 60, '2026-06-29T10:00:00Z');
       expect(readShipMarker(workDir)).toEqual({ issue: 65, ts: '2026-06-29T14:00:00Z' });
+    });
+
+    // #2918: the bypass and check 3 read the same evidence.
+    it('a nested live workflow-state.json and no marker: the Engineer gets no advisory', () => {
+      createWorkflowState('rungate/66', 66, 'BUILD');
+      const r = validateAgentBrief(brief('bypassPermissions') as never, workDir, tempDir);
+      expect(r.action).toBe('pass');
+      expect(r.outputs.some(o => o.startsWith('ADVISORY: no ship session'))).toBe(false);
+    });
+
+    const quinn = {
+      tool_name: 'Agent',
+      tool_input: {
+        prompt: ['## Context', '## Environment', '## Test scenarios'].join('\n\nContent here.\n\n'),
+        subagent_type: 'QATester',
+        mode: 'bypassPermissions',
+      },
+    };
+
+    it('a Quinn spawn with only a live workflow-state.json is checked, as with a marker', () => {
+      createWorkflowState('66-run', 66, 'BUILD');
+      const byState = validateAgentBrief(quinn as never, workDir, tempDir);
+      expect(byState.action).toBe('pass');
+      rmSync(join(workDir, '66-run'), { recursive: true, force: true });
+      createShipMarker('66-run', 66, new Date().toISOString());
+      const byMarker = validateAgentBrief(quinn as never, workDir, tempDir);
+      expect(byMarker.action).toBe('pass');
+      expect(byState.outputs).toEqual(byMarker.outputs);
+    });
+
+    // Review of #2977: so a Quinn spawn with no mode is refused under a state
+    // file exactly as under a marker, which is the path #2918 asks for.
+    it('a Quinn spawn with no mode is refused alike under a live state file and a marker', () => {
+      const noMode = { ...quinn, tool_input: { ...quinn.tool_input, mode: undefined } };
+      createWorkflowState('66-run', 66, 'BUILD', 1);
+      const byState = validateAgentBrief(noMode as never, workDir, tempDir);
+      rmSync(join(workDir, '66-run'), { recursive: true, force: true });
+      createShipMarker('66-run', 66, hoursAgo(1));
+      const byMarker = validateAgentBrief(noMode as never, workDir, tempDir);
+      expect(byState.action).toBe('block');
+      expect(byState.blockReason).toContain('bypassPermissions');
+      expect(byState.blockReason).toBe(byMarker.blockReason);
+    });
+
+    it('a Quinn spawn with no live session takes the bypass', () => {
+      createWorkflowState('66-run', 66, 'BUILD', 5);
+      expect(validateAgentBrief(quinn as never, workDir, tempDir).action).toBe('exit');
     });
 
     it('the permission-mode refusal is unchanged with no ship session', () => {

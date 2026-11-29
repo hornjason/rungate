@@ -346,6 +346,9 @@ describe("#2883: a path is read whole, from its start, never from a segment nest
     // A punctuated listed path keeps its clause too, and so does a path with no read extension (round 2).
     expect(keywordsFor("lib/a.ts, contains [foo] and lib/b.ts exists", "lib/b.ts")).toEqual([]);
     expect(keywordsFor("scripts/build contains [x] and lib/a.ts contains [y]", "lib/a.ts")).toEqual(["y"]);
+    // #2908: a separator alone before the clause passes it to the path before, not to every path.
+    expect(keywordsFor("lib/a.ts — contains [foo] and lib/b.ts exists", "lib/b.ts")).toEqual([]);
+    expect(keywordsFor("lib/a.ts — contains [foo] and lib/b.ts exists", "lib/a.ts")).toEqual(["foo"]);
     // CONTROL: a clause that names no file is still checked in every path, as before.
     expect(keywordsFor("lib/a.ts is wired so that it contains [wired]", "lib/a.ts")).toEqual(["wired"]);
   });
@@ -354,7 +357,7 @@ describe("#2883: a path is read whole, from its start, never from a segment nest
     const source = readFileSync(join(ROOT, "scripts", "detect-sc-drift.ts"), "utf-8");
     expect(source.split(`"workflows"`).length - 1).toBe(1);
     // The definition and one call from each reader.
-    expect(source.split("classifyPathToken(").length - 1).toBe(3);
+    expect(source.split("classifyPathRuns(").length - 1).toBe(3);
   });
 });
 
@@ -417,6 +420,26 @@ const PATH_TOKEN_RULES: Array<{ token: string; reads: string[]; subject: Subject
   { token: "Node.js", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "a bare name with a read extension is a root file, as #2884 read it: SUCCESS.md and Node.js look alike" },
   { token: "notes.yml", reads: [], subject: null, main: { reads: [], subject: null }, rule: "a bare name with any other extension is a word" },
   { token: "lib/café.ts", reads: ["lib/café.ts"], subject: "lib/café.ts", main: { reads: ["lib/café.ts"], subject: "lib/café.ts" }, rule: "a file name in any script is read whole" },
+  // #2908: every run in a token is read, and a clause binds to the one nearest it.
+  { token: "`lib/a.ts`/`lib/b.ts`", reads: ["lib/a.ts", "lib/b.ts"], subject: "lib/b.ts", main: { reads: ["lib/a.ts", "lib/b.ts"], subject: "lib/b.ts" }, rule: "two paths glued into one token are both read, and a clause binds to the one nearest it" },
+  { token: "`lib/a.ts`—`lib/b.ts`", reads: ["lib/a.ts", "lib/b.ts"], subject: "lib/b.ts", main: { reads: ["lib/a.ts", "lib/b.ts"], subject: "lib/b.ts" }, rule: "likewise when a dash joins them" },
+  { token: "SUCCESS.md—lib/x.ts", reads: ["lib/x.ts"], subject: "lib/x.ts", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "an unread file before a listed path in one token does not hide it" },
+  { token: "lib/x.ts—SUCCESS.md", reads: ["lib/x.ts"], subject: "dropped", main: { reads: ["lib/x.ts—SUCCESS.md"], subject: "lib/x.ts—SUCCESS.md" }, rule: "the run nearest a clause is an unread file, so the clause is checked nowhere" },
+  { token: "lib/a.ts —", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: null }, rule: "a token with no letter or digit passes the clause to the token before it" },
+  { token: "lib/a.ts — ,", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: null }, rule: "likewise across more than one such token" },
+  // Review of #2968: a glob hides only its own span, never a path glued to it.
+  { token: "lib/a.ts—src/*/x.ts", reads: ["lib/a.ts"], subject: "dropped", main: { reads: ["lib/a.ts—src/*/x.ts"], subject: "lib/a.ts—src/*/x.ts" }, rule: "a listed path glued to a glob is read, and the glob is not" },
+  { token: "`lib/gone.ts`/`scripts/*.ts`", reads: ["lib/gone.ts"], subject: "dropped", main: { reads: ["lib/gone.ts", "scripts/*.ts"], subject: "scripts/*.ts" }, rule: "likewise when the glob comes after a slash" },
+  { token: "src/*/x.ts—lib/a.ts", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: "lib/a.ts" }, rule: "a glob before a listed path does not hide it" },
+  { token: "hooks/pre-commit.sh —", reads: [], subject: "dropped", main: { reads: [], subject: null }, rule: "a separator passes the clause to an unread file before it, whose clause is checked nowhere (#2897)" },
+  // Review round 2 of #2968: emphasis around a path is not a glob and not part of the name.
+  { token: "**lib/a.ts**/lib/b.ts", reads: ["lib/a.ts", "lib/b.ts"], subject: "lib/b.ts", main: { reads: ["lib/a.ts**/lib/b.ts"], subject: "lib/a.ts**/lib/b.ts" }, rule: "emphasis flush against a slash is not a wildcard" },
+  { token: "**lib/a.ts**/**lib/b.ts**", reads: ["lib/a.ts", "lib/b.ts"], subject: "lib/b.ts", main: { reads: ["lib/a.ts**/**lib/b.ts"], subject: null }, rule: "likewise with both paths emphasised" },
+  { token: "_lib/gone.ts_", reads: ["lib/gone.ts"], subject: "lib/gone.ts", main: { reads: [], subject: null }, rule: "underscore emphasis is not part of the file name" },
+  { token: "__lib/x.md__", reads: ["lib/x.md"], subject: "lib/x.md", main: { reads: [], subject: null }, rule: "likewise double underscores" },
+  { token: "lib/my_file.ts", reads: ["lib/my_file.ts"], subject: "lib/my_file.ts", main: { reads: ["lib/my_file.ts"], subject: "lib/my_file.ts" }, rule: "an underscore inside a name is part of it" },
+  { token: "src/**/x.ts", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "a double-star glob is still a glob, not emphasis" },
+  { token: "src/*a*/lib/x.ts", reads: [], subject: "dropped", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "stars around a segment that is no file name are a glob, not emphasis" },
 ];
 
 describe("#2897: one table of token rules, run through both readers", () => {
@@ -431,6 +454,6 @@ describe("#2897: one table of token rules, run through both readers", () => {
 
   test("the table names main's reading for every row, and says which rows changed", () => {
     const changed = PATH_TOKEN_RULES.filter(r => JSON.stringify(r.main) !== JSON.stringify({ reads: r.reads, subject: r.subject })).map(r => r.token);
-    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build"]);
+    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/*a*/lib/x.ts"]);
   });
 });
