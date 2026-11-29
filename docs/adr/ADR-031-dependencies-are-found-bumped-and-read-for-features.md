@@ -26,7 +26,7 @@ Jason, 2026-11-29: "we should have a process to find and update everything as ne
 | AI model ids | gemini-2.5-pro (12 sites), gemini-2.5-flash (6), gemini-3.5-flash (11), called through Vertex (`src/lib/vertex-url.ts`). The reviewer's Claude model comes from rungate | the review model default | nothing. No package datasource tracks a model id |
 | Security alerts | Dependabot alerts were off until Jason turned them on on 2026-11-29: 82 open, every one against `package-lock.json` (DDB #2522). #2520 regenerated that file and cleared them; at 22:33Z, 2 were open, both against `package-lock.json` (`GET /dependabot/alerts?state=open`) | — | Dependabot alerts, read from `package-lock.json`, not from `bun.lock` |
 
-**Four facts constrain the design.**
+**Five facts constrain the design.**
 
 1. **A rungate bump is the pin plus a re-scaffold.** DDB #2489 took 0.8.49 as the pin (`package.json`, `bun.lock`) plus `bunx rungate scaffold . --fix`, which rewrote 17 more files, 12 of them workflows. A pin-only bump leaves every generated file at the old version.
 2. **Every action DDB pins is one rungate declares, and it reaches DDB through the scaffold.** A generated workflow carries a whole-body `generated-sha` stamp, and `lib/scaffold/workflow-drift.ts` reads a hand-edited generated file as DRIFTED. A bot that bumped a `uses:` line in a generated workflow would hand the consumer a red it can only fix by reverting. That is why `action-pins.yml` was kept out of the scaffold: "a consumer's pin comes from the rungate version they installed, not from a question they ask GitHub, and a scheduled job in every scaffolded project would hand each of them a red workflow they cannot fix" (its header comment). `test/action-pin-freshness-schedule.test.ts` keeps it out of the generator's output.
@@ -95,7 +95,7 @@ Once every row below ships, and Jason has taken the steps under "Steps only Jaso
 
 ## Steps only Jason can take
 
-1. **Accept or amend decisions 1, 5, 6 and 7** and the criteria wording, then tell the author, who sets `status: accepted` on this branch. Then merge it.
+1. **Accept or amend decisions 1, 5, 6, 7 and 8** and the criteria wording, then tell the author, who sets `status: accepted` on this branch. Then merge it.
 2. **Install the Mend Renovate GitHub App** (Community plan, free) on hornjason/rungate and hornjason/asaCommandCenter. Installing a GitHub App takes the account owner. Do it once the config row has shipped, and for DDB once DDB has taken the rungate release that carries the first five rows. Before that, bump pull requests would fail their review, and in rungate `closing-references` would refuse them.
 3. **Store `RUNGATE_UPGRADE_TOKEN` on hornjason/asaCommandCenter**: a fine-grained token for that one repository with Contents and Workflows write access, as a repository secret. Without it, rungate bumps arrive pin-only and a session completes them, as in DDB #2489.
 4. **Approve the AI spend**: review runs on bump pull requests, about $0.13 a pull request on the default model (`docs/guides/AI-REVIEW.md`; DDB's runs bill to its Vertex project), and one adoption read per repository per week, whose cost is UNMEASURED until it runs.
