@@ -243,6 +243,18 @@
   ],
   "sessions": [
     {
+      "date": "2026-11-29 session 111 (parallel lanes: waves 1 and 2)",
+      "items": [
+        "MERGED: every pull request in prs_merged, each checked with verify-merge-ref --after-merge and its worktree removed. Wave 1: #3006, #3007, #3010. Wave 2: #3009, #3011, #3012, #3013, #3016, #3017, #3018, #3020, #3021, #3022, #3024, #3026. No release.",
+        "PARALLEL LANES (#3005): load never tripped (the 5-minute peak was 10.2 against 12 cores, and the CI queue stayed at 0 s). The threshold that tripped was review threads left unanswered past a CI cycle: four of six agents stalled mid-task after about two hours without reporting. Wave 3 holds at six lanes with one fresh agent per issue, staggered starts, and the coordinator owning round 3 and later. Measurements and both retros are on #3005.",
+        "CAUGHT BEFORE MERGE: in #3018 a round-2 rule read 'hand-copying scripts/x.ts' as a generator, so the hand-typed scan would skip a hand-typed document; in #3021 a leading-wildcard glob was never existence-checked, so a missing file stopped gating sync-sc-status. Each was found only by a fixture comparing the PR with main, and fixed in its PR.",
+        "CORRECTED: the coordinator read rounds.sh's per-commit thread counts as round numbers and declined #3010's round-1 findings as 'round 3'. Corrections are on #3005, #3007 and #3010; the findings became #3015, merged as #3020. rounds.sh now prints rounds=N first.",
+        "FILED AND OPEN: #3014, #3019, #3025, #3027, #3028, #3029, #3030, #3032, each from a review round or a lane. #3030 (the AI review's population gate reads thread replies when the job starts, so replies posted after a push are not seen) was reported by the dashboard session as well.",
+        "WAITING ON JASON (the list on #3005): #1481 and #3008, #2923, #2924's issues:read, #2584, #1528, #2586, #1167, #2890, and whether generators write one machine key. Every open Convergence phase issue except #2924 waits on one of these; #2924 is PR #3031, armed.",
+        "THE RELEASE: unchanged from session 110. It waits on ADR-029 step 1."
+      ]
+    },
+    {
       "date": "2026-11-29 session 110 (every release item merged; the release waits on ADR-029 step 1)",
       "items": [
         "MERGED: 19 PRs since session 109, each checked with verify-merge-ref --after-merge and its worktree removed: the 15 session 109 listed as waiting (#2959, #2960, #2961, #2962, #2963, #2967, #2968, #2971, #2975, #2976, #2977, #2979, #2982, #2985, #2986). Session 109 wrote that as '15 armed PRs, #2959 to #2986 ... plus #2982', which counts one too many: GitHub holds exactly 15 pull requests numbered #2959 to #2986, #2982 among them, so it was 14 armed plus #2982, and all 15 are merged; #2991, fixing #2941, opened just after that entry was written; then #2999, #3000 and #3001. The last to merge was #3001, on 2026-11-29 at 15:49Z. No release.",
@@ -1421,40 +1433,56 @@
     }
   ],
   "session": {
-    "number": 110,
+    "number": 111,
     "date": "2026-11-29",
-    "suite": "19 PRs merged (#2959 to #3001); no release. Every item the next release waited on is merged; it waits only on ADR-029 step 1, which is Jason's.",
-    "summary": "19 PRs merged: the 15 session 109 listed as waiting, #2991 (fixing #2941: board setup adds every open issue; opened just after that entry was written), and three opened since: #3000 (fixing #2970: the AI review diffs against the commit the merge ref was built on), #2999 (fixing #2964: a note in docs/adr is not an ADR) and #3001 (fixing #2996: the overall RepoRails score says what it covers). Review rounds past the third were declined under rule 5 and filed as #2992 to #2998 and #3002. The next release waits on ADR-029 step 1 alone.",
+    "suite": "No release. The parallel-lanes experiment (#3005) ran waves 1 and 2 and started wave 3; the next release still waits on ADR-029 step 1, which is Jason's.",
+    "summary": "Parallel lanes (#3005): wave 1 ran three agent lanes beside the coordinator, wave 2 ran six with the coordinator integrating only, and wave 3 started with six fresh agents. Width was never the limit; review convergence and Jason's decisions were. Two silent-direction regressions introduced by review-driven widening were caught by running each PR against main on a fixture, and fixed before merge.",
     "issues_created": [
-      2992,
-      2993,
-      2994,
-      2995,
-      2996,
-      2997,
-      2998,
-      3002
+      3005,
+      3014,
+      3015,
+      3019,
+      3023,
+      3025,
+      3027,
+      3028,
+      3029,
+      3030,
+      3032
     ],
     "issues_closed": [
-      2861,
-      2908,
-      2912,
-      2914,
-      2918,
-      2940,
-      2941,
-      2946,
-      2949,
-      2950,
-      2955,
-      2964,
-      2966,
-      2970,
-      2973,
-      2978,
-      2983,
-      2984,
-      2996
+      2965,
+      2969,
+      2972,
+      2980,
+      2981,
+      2987,
+      2992,
+      2993,
+      2995,
+      2997,
+      2998,
+      3002,
+      3004,
+      3015,
+      3023
+    ],
+    "prs_merged": [
+      3006,
+      3007,
+      3009,
+      3010,
+      3011,
+      3012,
+      3013,
+      3016,
+      3017,
+      3018,
+      3020,
+      3021,
+      3022,
+      3024,
+      3026
     ]
   },
   "stages": [
