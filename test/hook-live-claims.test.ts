@@ -196,6 +196,9 @@ describe("#1986: the live tree", () => {
     const at = hook.indexOf("liveClaimReport(");
     expect(at, "the hook does not call liveClaimReport").toBeGreaterThan(-1);
     // Before the git-backed reading, so that reading throwing cannot skip it.
-    expect(at).toBeLessThan(hook.indexOf("readRegistrationCurrency({"));
+    // The call, not the import: the import line spells the name with no paren.
+    const reading = hook.indexOf("readRegistrationCurrency(");
+    expect(reading, "the hook no longer calls readRegistrationCurrency").toBeGreaterThan(-1);
+    expect(at).toBeLessThan(reading);
   });
 });
