@@ -19,11 +19,16 @@
  *   file, and a directory's `index`.
  * - A specifier matching the root `tsconfig.json`'s `paths` (through its
  *   `extends`), resolved from `baseUrl`, or from the config that declares
- *   `paths` when there is no `baseUrl`; then one resolved from `baseUrl`.
+ *   `paths` when there is no `baseUrl`; when no target exists, an installed
+ *   package of that name, as TypeScript and Bun fall back to node_modules.
+ *   Then one resolved from `baseUrl`.
  * - A `#` specifier through the root package.json's `imports`, when its
- *   target is a path (`"#lib/*": "./src/lib/*.ts"`).
- * - A package or builtin specifier names nothing in the tree and is not
- *   followed.
+ *   target is a path (`"#lib/*": "./src/lib/*.ts"`); a target that is not a
+ *   path is read as a bare specifier.
+ * - A builtin, a `node:` or `bun:` specifier, and a package installed in the
+ *   root node_modules name nothing in the tree and are not followed. A package
+ *   is installed when `node_modules/<name>` is a directory there, or a link
+ *   into a node_modules directory or out of the repository (#2981).
  * - A file that is not JavaScript or TypeScript is listed. Data, images,
  *   fonts and media import nothing; any other file (a stylesheet, a `.svelte`
  *   or `.vue` component) is UNMEASURED for its imports.
@@ -35,25 +40,37 @@
  * resolves to no file, one that leaves the repository or reaches a file
  * through a link out of it, a file that cannot be read or parsed, every bare
  * specifier when the tsconfig cannot be read (since any of them could be an
- * alias), a `#` specifier package.json does not map to a path, and a package
- * linked into node_modules from inside the repository (a workspace package,
- * which is the repository's own code). A reading with fewer files and nothing listed here would look
- * complete (SUCCESS.md claim 4).
+ * alias), a `#` specifier package.json does not map, a package linked into
+ * node_modules from inside the repository (a workspace package, which is the
+ * repository's own code), and any other bare specifier: one that names no
+ * builtin and no installed package, or whose `node_modules/<name>` cannot be
+ * followed (#2981). A reading with fewer files and nothing listed here would
+ * look complete (SUCCESS.md claim 4).
+ *
+ * Whether tsconfig.json (and each `extends` parent), package.json,
+ * `node_modules/<name>` and a path outside the repository are there is
+ * decided by the one presence decider, {@link Presence.decide}, so a dangling
+ * link or an unreadable directory is never read as nothing there (#2981). A
+ * path in the tree is not: `look` decides it from the tree's own listing
+ * (below), and a name the listing holds that cannot be followed is `unread`
+ * with its error, never absent (review round 2 of #3011).
  *
  * A file the tree spells differently (`./Foo` for `foo.ts`) resolves to no
  * file, through the same segment-by-segment listing the manifest validator
  * uses, so a case-insensitive file system gives the answer a case-sensitive
  * one does.
  *
- * Only the root `tsconfig.json` is read. A nested package with its own
- * tsconfig resolves its aliases through the root's.
+ * Only the root `tsconfig.json` and the root node_modules are read. A nested
+ * package with its own tsconfig resolves its aliases through the root's, and
+ * a package installed only in a nested node_modules is UNMEASURED.
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { builtinModules } from "module";
 import { join, posix, relative, sep } from "path";
 import { parse } from "acorn";
 
 import { spellingIn } from "./feature-manifest";
+import { codeOf, Presence } from "./path-probe";
 import { walkNodes, type AstNode } from "./ts-ast";
 
 /** A file in a feature, and the import that first reached it. */
@@ -134,21 +151,7 @@ export function featureFiles(root: string, features: readonly { name: string; en
     aliases: readAliases(root),
     imports: readPackageImports(root),
     lookup,
-    linkedPackage: name => {
-      const at = join(root, "node_modules", name);
-      try {
-        if (!lstatSync(at).isSymbolicLink()) return null;
-        const inside = relative(rootReal, realpathSync(at));
-        if (inside === ".." || inside.startsWith(`..${sep}`) || inside.startsWith(sep)) return null;
-        // Review of #2975: a link into a node_modules directory is an installed
-        // package (pnpm's .pnpm store, Bun's isolated linker), not the
-        // repository's own code.
-        if (inside.split(sep).includes("node_modules")) return null;
-        return inside.split(sep).join("/");
-      } catch {
-        return null;
-      }
-    },
+    installed: name => installedPackage(root, rootReal, name),
   };
 
   return features.map(feature => {
@@ -256,8 +259,8 @@ interface Resolver {
   aliases: Aliases;
   imports: PackageImports;
   lookup: (rel: string) => Lookup;
-  /** Where `node_modules/<name>` really is, repository-relative, when it is a link into the repository; null otherwise. */
-  linkedPackage: (name: string) => string | null;
+  /** Outside the tree when `node_modules/<name>` is an installed package; UNMEASURED, with why, otherwise. */
+  installed: (name: string) => Resolution;
 }
 
 /** " (the tree spells it '…')", or nothing. */
@@ -272,7 +275,7 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
     return p.kind === "none" ? { kind: "unmeasured", why: `resolves to no file in the tree${spelledAs(p.spelled)}` } : p;
   }
   if (specifier.startsWith("/")) return { kind: "unmeasured", why: "is an absolute path, which names no file in the repository" };
-  if (specifier.startsWith("node:") || specifier.startsWith("bun:") || BUILTINS.has(specifier)) return { kind: "outside-tree" };
+  if (isBuiltin(specifier)) return { kind: "outside-tree" };
   // Review of #2975: a `#` specifier is the package's own subpath import,
   // which can name a file in the tree.
   if (specifier.startsWith("#")) return resolveImport(specifier, r);
@@ -290,6 +293,14 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
       if (p.kind !== "none") return p;
       spelled ??= p.spelled;
     }
+    // Review round 2 of #3011: TypeScript and Bun fall back to node_modules
+    // when no target exists, so an installed package a pattern matches is
+    // outside the tree. A target the tree spells differently is a broken
+    // import on a case-sensitive file system, so it does not fall back.
+    if (spelled === null) {
+      const pkg = resolvePackage(specifier, r);
+      if (pkg.kind === "outside-tree") return pkg;
+    }
     return { kind: "unmeasured", why: `matches the tsconfig path '${match.pattern}' and resolves to no file in the tree${spelledAs(spelled)}` };
   }
   if (r.aliases.baseUrl !== null) {
@@ -299,14 +310,58 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
     // broken import on a case-sensitive file system, never a package.
     if (p.spelled !== null) return { kind: "unmeasured", why: `resolves from baseUrl to no file in the tree${spelledAs(p.spelled)}` };
   }
-  // Review of #2975: a workspace package linked into node_modules from inside
-  // the repository is the repository's own code, which this does not follow.
-  const name = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
-  const linked = r.linkedPackage(name);
-  if (linked !== null) {
-    return { kind: "unmeasured", why: `names a package linked into node_modules from '${linked}' inside the repository, which this reader does not follow` };
+  return resolvePackage(specifier, r);
+}
+
+const isBuiltin = (specifier: string) => specifier.startsWith("node:") || specifier.startsWith("bun:") || BUILTINS.has(specifier);
+
+/**
+ * A bare specifier no alias claimed (#2981): outside the tree only when it is
+ * a builtin or a package installed in node_modules, and UNMEASURED otherwise,
+ * so a specifier of a shape no rule knows is named rather than dropped.
+ */
+function resolvePackage(specifier: string, r: Resolver): Resolution {
+  if (isBuiltin(specifier)) return { kind: "outside-tree" };
+  const scoped = specifier.startsWith("@");
+  const name = specifier.split("/").slice(0, scoped ? 2 : 1);
+  if (name.length < (scoped ? 2 : 1) || name.some(part => part === "" || part === "@" || part.startsWith("."))) {
+    return { kind: "unmeasured", why: "is neither a path in the tree nor a package name" };
   }
-  return { kind: "outside-tree" };
+  return r.installed(name.join("/"));
+}
+
+/**
+ * What `node_modules/<name>` at the root is (#2981), decided by the one
+ * presence decider. Outside the tree when its real path is in a node_modules
+ * directory (a directory there, or a link into pnpm's store or Bun's isolated
+ * linker, review of #2975) or out of the repository (a package whose code
+ * lives elsewhere names nothing in it). A link to elsewhere in the
+ * repository is a workspace package, the repository's own code, which this
+ * does not follow. Nothing there, something that is not a directory, and a
+ * link that cannot be followed are UNMEASURED with why: none of them has been
+ * shown to be an installed package.
+ */
+function installedPackage(root: string, rootReal: string, name: string): Resolution {
+  const rel = `node_modules/${name}`;
+  const at = join(root, "node_modules", name);
+  const unfollowed = (why: string): Resolution => ({ kind: "unmeasured", why: `names '${rel}', which could not be followed, so whether it is an installed package is unknown (${why})` });
+  let why = "";
+  return Presence.decide(at, "dir", (_, w) => (why = w)).on<Resolution>({
+    absent: () => ({ kind: "unmeasured", why: why === "" ? `names no builtin, and '${rel}' is not there` : `names '${rel}', which is not a package directory (${why})` }),
+    unread: () => unfollowed(why),
+    present: () => {
+      let real: string;
+      try {
+        real = realpathSync(at);
+      } catch (e) {
+        return unfollowed(codeOf(e));
+      }
+      const inside = relative(rootReal, real);
+      if (inside === ".." || inside.startsWith(`..${sep}`) || inside.startsWith(sep)) return { kind: "outside-tree" };
+      if (inside.split(sep).includes("node_modules")) return { kind: "outside-tree" };
+      return { kind: "unmeasured", why: `names a package linked into node_modules from '${inside.split(sep).join("/")}' inside the repository, which this reader does not follow` };
+    },
+  });
 }
 
 /** A `#` subpath import, through the root package.json's `imports`. */
@@ -316,8 +371,14 @@ function resolveImport(specifier: string, r: Resolver): Resolution {
   if (!match) return { kind: "unmeasured", why: "matches no entry in package.json's imports" };
   const target: unknown = match.targets[0];
   if (typeof target !== "string") return { kind: "unmeasured", why: `matches package.json's imports '${match.pattern}', whose conditions this reader does not resolve` };
-  if (!target.startsWith("./")) return { kind: "outside-tree" };
-  const base = posix.normalize(target.replace("*", match.star));
+  const mapped = target.replace("*", match.star);
+  // #2981: a target that is not a path is a bare specifier, held to the
+  // builtins and node_modules like one written in the file.
+  if (!target.startsWith("./")) {
+    const p = resolvePackage(mapped, r);
+    return p.kind === "unmeasured" ? { kind: "unmeasured", why: `matches package.json's imports '${match.pattern}', whose target '${mapped}' ${p.why}` } : p;
+  }
+  const base = posix.normalize(mapped);
   if (base === ".." || base.startsWith("../")) return { kind: "unmeasured", why: "leaves the repository" };
   const p = probe(base, r);
   return p.kind === "none"
@@ -338,11 +399,16 @@ function probe(base: string, r: Resolver): Resolution | { kind: "none"; spelled:
   candidates.push(...EXTENSIONS.map(e => posix.join(base, `index${e}`)));
   // A base outside the repository is asked only whether a file is there: the
   // resolver would load it, so it is named, never read or passed over.
+  // #2981: one that is there and cannot be followed is named too.
   if (base === ".." || base.startsWith("../")) {
     for (const c of candidates) {
-      try {
-        if (statSync(join(r.root, c)).isFile()) return { kind: "unmeasured", why: `resolves to '${c}', outside the repository` };
-      } catch {}
+      let why = "";
+      const found = Presence.decide(join(r.root, c), "either", (_, w) => (why = w)).on<Resolution | null>({
+        present: kind => (kind === "file" ? { kind: "unmeasured", why: `resolves to '${c}', outside the repository` } : null),
+        absent: () => null,
+        unread: () => ({ kind: "unmeasured", why: `resolves to '${c}', outside the repository, which could not be read (${why})` }),
+      });
+      if (found !== null) return found;
     }
     return { kind: "none", spelled: null };
   }
@@ -378,17 +444,39 @@ function matchPaths(specifier: string, paths: Array<{ pattern: string; targets: 
   return best;
 }
 
-/** The root package.json's `imports` map, for `#` specifiers. No file or no map is an empty map; a file that cannot be read is `unread`. */
+/** The root package.json's `imports` map, for `#` specifiers. No file or no map is an empty map; a file that is there and cannot be read is `unread`. */
 type PackageImports = { kind: "read"; map: Record<string, unknown> } | { kind: "unread"; why: string };
 
+/** A file at the root: its text, nothing there, or why what is there could not be read (#2981). */
+type RootFile = { kind: "text"; text: string } | { kind: "absent" } | { kind: "unread"; why: string };
+
+/**
+ * A file at the root, its presence decided by the one presence decider, so a
+ * dangling link or an unreadable directory is never read as no file (#2981).
+ */
+function readRootFile(root: string, name: string): RootFile {
+  const at = join(root, name);
+  let why = "";
+  return Presence.decide(at, "file", (_, w) => (why = w)).on<RootFile>({
+    present: () => {
+      try {
+        return { kind: "text", text: readFileSync(at, "utf8") };
+      } catch (e) {
+        return { kind: "unread", why: codeOf(e) };
+      }
+    },
+    // The decider names something of another kind (a directory) and calls it
+    // absent; it cannot be read as the file, so it is unread here.
+    absent: () => (why === "" ? { kind: "absent" } : { kind: "unread", why }),
+    unread: () => ({ kind: "unread", why }),
+  });
+}
+
 function readPackageImports(root: string): PackageImports {
-  let text: string;
-  try {
-    text = readFileSync(join(root, "package.json"), "utf8");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "read", map: {} };
-    return { kind: "unread", why: (e as NodeJS.ErrnoException).code ?? String(e) };
-  }
+  const file = readRootFile(root, "package.json");
+  if (file.kind === "absent") return { kind: "read", map: {} };
+  if (file.kind === "unread") return file;
+  const text = file.text;
   try {
     const pkg = JSON.parse(text) as { imports?: unknown };
     if (pkg.imports === undefined) return { kind: "read", map: {} };
@@ -404,17 +492,15 @@ const jsonc = (Bun as unknown as { JSONC: { parse(text: string): unknown } }).JS
 
 /**
  * The root tsconfig's `paths` and `baseUrl`, through its `extends`. No
- * tsconfig means no aliases; one that cannot be read is `unread`, because a
- * bare specifier could then be an alias nobody can resolve.
+ * tsconfig means no aliases; one that is there and cannot be read (a dangling
+ * link included, #2981) is `unread`, because a bare specifier could then be
+ * an alias nobody can resolve.
  */
 function readAliases(root: string): Aliases {
-  let text: string;
-  try {
-    text = readFileSync(join(root, "tsconfig.json"), "utf8");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "read", paths: [], pathsFrom: ".", baseUrl: null };
-    return { kind: "unread", why: (e as NodeJS.ErrnoException).code ?? String(e) };
-  }
+  const file = readRootFile(root, "tsconfig.json");
+  if (file.kind === "absent") return { kind: "read", paths: [], pathsFrom: ".", baseUrl: null };
+  if (file.kind === "unread") return file;
+  const text = file.text;
   const found: { paths?: { value: Record<string, string[]>; from: string }; baseUrl?: string } = {};
   const seen = new Set<string>();
   const read = (rel: string, body: string): string | null => {
@@ -445,19 +531,20 @@ function readAliases(root: string): Aliases {
       const tried = parent.startsWith(".")
         ? json(posix.join(dir, parent)).map(p => posix.normalize(p))
         : json(posix.join("node_modules", parent));
+      // Review round 1 of #3011: only a candidate with nothing there is passed
+      // over. One that is there and cannot be read stops the search, so a
+      // later candidate's aliases are never taken for the parent's.
       let parentRel = "";
       let parentText: string | null = null;
-      let why = "";
       for (const candidate of tried) {
-        try {
-          parentText = readFileSync(join(root, candidate), "utf8");
-          parentRel = candidate;
-          break;
-        } catch (e) {
-          why ||= (e as NodeJS.ErrnoException).code ?? String(e);
-        }
+        const file = readRootFile(root, candidate);
+        if (file.kind === "absent") continue;
+        if (file.kind === "unread") return `${rel} extends '${parent}', which could not be read at ${candidate} (${file.why})`;
+        parentText = file.text;
+        parentRel = candidate;
+        break;
       }
-      if (parentText === null) return `${rel} extends '${parent}', which could not be read at ${tried.join(" or ")} (${why})`;
+      if (parentText === null) return `${rel} extends '${parent}', which is not at ${tried.join(" or ")}`;
       const problem = read(parentRel, parentText);
       if (problem) return problem;
     }
