@@ -123,6 +123,7 @@ import {
   AI_REVIEW_WORKFLOW_FILE,
   buildReviewRunScript,
   reviewDepthConfig,
+  stripScriptComments,
   type ReviewDepthDecision,
 } from "../lib/scaffold/ai-review-step";
 import { loadRungateConfig } from "../lib/config-loader";
@@ -774,8 +775,12 @@ describe("AC-5 (#675): the VERDICT STEP's refusal is routed through the exit con
     const mod = (await import(path)) as {
       buildReviewRunScript: (v: string, d: ReviewDepthDecision) => string;
       reviewDepthConfig: (ci: unknown) => ReviewDepthDecision;
+      stripScriptComments: (script: string) => string;
     };
-    mutantScript = mod.buildReviewRunScript(shippedVersion(), mod.reviewDepthConfig(loadRungateConfig(ROOT).ci));
+    // #3036: what ships is the script without its comment lines.
+    mutantScript = mod.stripScriptComments(
+      mod.buildReviewRunScript(shippedVersion(), mod.reviewDepthConfig(loadRungateConfig(ROOT).ci)),
+    );
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -786,8 +791,9 @@ describe("AC-5 (#675): the VERDICT STEP's refusal is routed through the exit con
     const committed = committedRunScript();
     // At this repository's own depth: the messages name it (#2728), and the
     // committed step was generated from this config, not from a default.
+    // #3036: the emitter writes the script without its comment lines.
     expect(
-      buildReviewRunScript(shippedVersion(), reviewDepthConfig(loadRungateConfig(ROOT).ci)),
+      stripScriptComments(buildReviewRunScript(shippedVersion(), reviewDepthConfig(loadRungateConfig(ROOT).ci))),
       "the committed verdict step is not what the generator emits at the version it names, " +
         "so the mutant below is a mutation of something else",
     ).toBe(committed);

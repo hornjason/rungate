@@ -139,6 +139,7 @@ import {
   buildDriftScript,
   buildRestoreScript,
   buildReviewRunStep,
+  stripScriptComments,
   type VertexCiDecision,
 } from "../lib/scaffold/ai-review-step";
 import { actionRef } from "../lib/workflow-actions";
@@ -273,7 +274,10 @@ describe("AC-1: the restore is a harness-owned step, strictly before the baselin
     expect(step, "the committed workflow has no restore step").toBeDefined();
     expect(step.name).toBe(AI_REVIEW_RESTORE_STEP_NAME);
     expect(step.uses, "the restore is delegated to an action this repo does not own").toBeUndefined();
-    expect(String(step.run)).toContain("git checkout");
+    // #3036: a statement, not prose. The workflow no longer carries the
+    // script's comments, and "git checkout" appeared only in them; the
+    // checkout itself is `git -c … checkout <ref> -- <path>`.
+    expect(String(step.run)).toMatch(/^\s*if ! out=\$\(git (-c \S+ )+checkout "/m);
     // No `if:` anywhere in this job, by the job's own standing rule: a step
     // skipped by `if:` reports `skipped`, and a skipped required check can
     // be treated as satisfied.
@@ -723,7 +727,8 @@ describe("AC-6: the cheapest wrong fix is applied and observed being refused", (
 
 describe("AC-7: the committed workflow came out of the generator", () => {
   test("the committed restore step is byte-identical to what the generator emits", () => {
-    const lines = buildRestoreScript().trimEnd().split("\n");
+    // #3036: as the emitter writes it, without its comment lines.
+    const lines = stripScriptComments(buildRestoreScript()).trimEnd().split("\n");
     const indented = lines.map(l => (l ? `          ${l}` : "")).join("\n");
     expect(
       COMMITTED,

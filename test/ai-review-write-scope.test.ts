@@ -311,7 +311,10 @@ describe("AC-4: the drift step is not removed on the strength of a permission", 
       s => s && s.id === AI_REVIEW_DRIFT_STEP_ID,
     );
     expect(step, `no drift step in the generated job:\n${generated()}`).toBeDefined();
-    expect(String(step.run)).toContain("git diff");
+    // #3036: a statement, not prose. "git diff" appeared only in the
+    // script's comments, which the workflow no longer carries; the drift
+    // step reads the tree with `git … status --porcelain`.
+    expect(String(step.run)).toMatch(/^\s*if ! raw=\$\(.*\bgit (-c \S+ )+status --porcelain /m);
   });
 });
 
