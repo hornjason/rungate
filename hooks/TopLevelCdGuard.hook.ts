@@ -7,9 +7,13 @@
  *
  * The decision lives in lib/top-level-cd.ts and not here — hooks are thin
  * triggers (HOOK-ARCHITECTURE-SPEC), the same shape as VerifyPhaseLock over
- * lib/issue-create-override.ts and BashToolGuard over lib/bash-file-read.ts.
+ * lib/issue-create-override.ts.
  *
- * Refuses a Bash command whose TOP LEVEL begins with or chains to `cd`.
+ * Refuses a Bash command whose TOP LEVEL begins with or chains to `cd` —
+ * except `cd <dir> && <cmd>`, which #3039 RUNS as `(cd <dir> && <cmd>)`: same
+ * guarantee, no wasted round trip. "allow" only under bypassPermissions; in
+ * any other mode the rewrite goes through the normal permission flow. Why,
+ * and the auto-mode limit: `CD_REWRITE_ALLOW_MODE` in lib/top-level-cd.ts.
  *
  * Why a hook and not a sentence. A top-level `cd` moves the SESSION's primary
  * working directory, and the agent runtime resolves `isolation: 'worktree'`
@@ -62,10 +66,8 @@
  *   saying *this cannot be verified here* beats one reporting a registration
  *   nobody loads as satisfied.
  *
- * **Live registration in `~/.claude/settings.json` is a human action, is
- * outside every agent's permitted scope, and is STILL PENDING.** Merging this
- * does not switch the guard on. Until a human does that, this hook refuses
- * nothing.
+ * **Live registration in `~/.claude/settings.json` is a human action**, outside
+ * every agent's scope; measured live on 2026-11-11 (#1986).
  *
  * ## The rung, and what #1040 left behind
  *
@@ -77,7 +79,7 @@
  * makes this reversible without touching code.
  *
  * It is SCOPED to harnessed projects via `lib/harness-project.ts`, the same
- * decider `BashToolGuard` uses — #1040's scoping, unchanged. A top-level
+ * decider BunTestPathGuard uses — #1040's scoping, unchanged. A top-level
  * `cd` costs something only in a session with concurrent agents holding
  * worktrees.
  *
@@ -93,11 +95,11 @@
  * The parse, and what it cannot see, is `lib/top-level-cd.ts`. Read its
  * WHAT THIS DOES NOT COVER block before trusting this to stop anything.
  *
- * Issue: #992
+ * Issue: #992, #3039
  */
 
 import { parseHookInput } from './lib/parseStdin';
-import { CD_GUARD_DECISION, cdGuardMode, topLevelCdRefusal } from '../lib/top-level-cd';
+import { CD_GUARD_DECISION, cdGuardMode, cdRewriteOutput, topLevelCdRefusal, topLevelCdRewrite } from '../lib/top-level-cd';
 import { isHarnessProject } from '../lib/harness-project';
 
 async function main() {
@@ -127,7 +129,11 @@ async function main() {
   // fact — collapsing them would break the rung if the protocol ever renamed
   // its verdict — so they stay two names.
   if (mode === 'block') {
-    console.log(JSON.stringify({ decision: CD_GUARD_DECISION, reason: refusal.message + note }));
+    const rewritten = topLevelCdRewrite(payload.tool_input?.command);
+    const output = rewritten === null
+      ? { decision: CD_GUARD_DECISION, reason: refusal.message + note }
+      : cdRewriteOutput(payload.tool_input, rewritten, payload.permission_mode);
+    console.log(JSON.stringify(output));
     process.exit(0);
   }
 

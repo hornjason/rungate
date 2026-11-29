@@ -271,7 +271,9 @@ describe("#992 AC-14: the hook, driven as a real subprocess", () => {
     // then WARN, then promote on evidence. So the refusal is opt-in and this
     // arm opts in. The ladder itself is `test/cd-guard-mode.test.ts`; the
     // default is checked there (AC-3) rather than restated here.
-    const r = run({ tool_name: "Bash", tool_input: { command: "cd /x && make" } }, { RUNGATE_CD_GUARD: "block" });
+    // A bare `cd`: `cd /x && make` is now RUN as a subshell (#3039), so the
+    // refusal is asserted on the shape that is still refused.
+    const r = run({ tool_name: "Bash", tool_input: { command: "cd /x" } }, { RUNGATE_CD_GUARD: "block" });
     expect(r.status).toBe(0);
     const out = JSON.parse(r.stdout.trim());
     expect(out.decision).toBe("block");
@@ -876,7 +878,8 @@ describe("#992 AC-18: the refusal routes through one constant, and the mutation 
       ).toEqual([]);
       writeFileSync(join(dir, "TopLevelCdGuard.hook.ts"), hookMutant);
 
-      const payload = JSON.stringify({ tool_name: "Bash", tool_input: { command: "cd /x && make" } });
+      // Bare `cd`: the shape #3039 still refuses (a `cd X && cmd` is rewritten).
+      const payload = JSON.stringify({ tool_name: "Bash", tool_input: { command: "cd /x" } });
       const call = (path: string) =>
         spawnSync("bun", [path], {
           input: payload,
