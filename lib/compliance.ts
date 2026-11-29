@@ -117,7 +117,7 @@ export interface ComplianceReport {
 
 // ── Tool Runners ───────────────────────────────────────────
 
-interface AgnixDiagnostic {
+export interface AgnixDiagnostic {
   level: string;
   rule: string;
   file: string;
@@ -128,20 +128,13 @@ interface AgnixDiagnostic {
   category?: string;
 }
 
-interface AgnixOutput {
-  diagnostics: AgnixDiagnostic[];
-}
-
 function runAgnixBatch(paths: string[]): AgnixDiagnostic[] | null {
   try {
     const result = Bun.spawnSync(["agnix", ...paths, "--format", "json"], {
       timeout: 15_000,
       env: { ...process.env, NODE_NO_WARNINGS: "1" },
     });
-    const stdout = result.stdout.toString().trim();
-    if (!stdout) return null;
-    const parsed: AgnixOutput = JSON.parse(stdout);
-    return parsed.diagnostics || [];
+    return agnixReading(result.stdout.toString().trim());
   } catch {
     return null;
   }
@@ -192,6 +185,47 @@ function isRepoRailsOutput(x: unknown): x is RepoRailsOutput {
   if (!isObject(x) || typeof x.quality !== "number" || !Number.isFinite(x.quality) || !isObject(x.files)) return false;
   return Object.values(x.files).every(
     entry => isObject(entry) && Array.isArray(entry.findings) && entry.findings.every(isRepoRailsFinding),
+  );
+}
+
+/**
+ * One agnix reply as a reading, or null when it is not one (#2987): the agnix
+ * twin of `repoRailsReading` (#2401).
+ *
+ * `runAgnixBatch` used to return `parsed.diagnostics || []`, so a reply that
+ * parsed with no diagnostics, `{}` or `{"error":"x"}` at exit 0, became an
+ * empty list. `runTemplateCompliance` took that as a batch that answered, and
+ * `scoredBy` reported every file in it as read by agnix and clean, though
+ * agnix had looked at none of them. A reply is a reading only when
+ * `diagnostics` is an array and every entry has the declared type of each
+ * field `runTemplateCompliance` reads. `column`, `version`, `files_checked`
+ * and `summary` are read nowhere, so they decide nothing. An empty array is a
+ * reading: agnix read the batch and found nothing.
+ */
+export function agnixReading(stdout: string): AgnixDiagnostic[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!isObject(parsed) || !Array.isArray(parsed.diagnostics)) return null;
+  return parsed.diagnostics.every(isAgnixDiagnostic) ? parsed.diagnostics : null;
+}
+
+/** Every field `runTemplateCompliance` reads off a diagnostic: the map key, the line, and the finding's text. */
+function isAgnixDiagnostic(x: unknown): x is AgnixDiagnostic {
+  return (
+    isObject(x) &&
+    typeof x.level === "string" &&
+    typeof x.rule === "string" &&
+    typeof x.file === "string" &&
+    typeof x.line === "number" &&
+    Number.isFinite(x.line) &&
+    typeof x.message === "string" &&
+    optionalString(x.suggestion) &&
+    optionalString(x.rule_severity) &&
+    optionalString(x.category)
   );
 }
 
@@ -533,8 +567,9 @@ export function layer2Verdict(
  * read a file by different routes and neither is a finding count:
  *
  * - agnix is run ONCE over the whole surface, and `runAgnixBatch` returns
- *   `null` when it produced nothing parseable. A batch that parsed read every
- *   file in it, including the clean ones it says nothing about.
+ *   `null` when its reply is not a reading (`agnixReading`, #2987). A batch
+ *   whose reply is a reading read every file in it, including the clean ones
+ *   it says nothing about.
  * - RepoRails is run per file and returns a quality score for each, so its
  *   receipt is per file: an entry exists or it does not.
  */
