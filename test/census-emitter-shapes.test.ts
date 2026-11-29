@@ -192,6 +192,41 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
     }
   });
 
+  // Review round 1 of PR #3052: a namespace's member named in a type or by
+  // index was read as the whole namespace, and a top-level statement other
+  // than a declaration was not read at all.
+  test("#3029: a namespace member in a type or read by index is that member, not the namespace", () => {
+    const routed = routedIn({
+      "lib/scaffold/lane-body.ts": `export function laneBody(): string {\n  return "${LANE_YAML}";\n}\nexport const laneTitle = (): string => "a title";\nexport interface Opts {\n  name: string;\n}\n`,
+      "lib/scaffold/typed.ts": `import * as lane from "./lane-body";\nexport function describeLane(o: lane.Opts): string {\n  return "x" + o.name;\n}\n`,
+      "lib/scaffold/indexed.ts": `import * as lane from "./lane-body";\nexport const viaIndex = (): string => lane["laneBody"]();\nexport const viaIndexTitle = (): string => lane["laneTitle"]();\n`,
+      "test/typed.test.ts": caller("describeLane", "typed"),
+      "test/indexed.test.ts": caller("viaIndex", "indexed"),
+      "test/indexed-title.test.ts": caller("viaIndexTitle", "indexed"),
+    });
+    expect(routed).toEqual(["test/indexed.test.ts"]);
+  });
+
+  test("#3029: a top-level statement that stores an emitter in a declaration makes that declaration one", () => {
+    const routed = routedIn({
+      "lib/scaffold/lane-body.ts": `export function laneBody(): string {\n  return "${LANE_YAML}";\n}\n`,
+      "lib/scaffold/registry.ts":
+        `import { laneBody } from "./lane-body";\n` +
+        `export const registry: Record<string, () => string> = {};\n` +
+        `registry.lane = laneBody;\n`,
+      // The control, in a file of its own so its import path names no emitter:
+      // a statement that stores no workflow text.
+      "lib/scaffold/notes.ts":
+        `import { laneBody } from "./lane-body";\n` +
+        `export const notes: Record<string, () => string> = {};\n` +
+        `notes.first = (): string => "a note";\n` +
+        `if (laneBody.length > 99) console.log("long");\n`,
+      "test/registry.test.ts": `import { registry } from "../lib/scaffold/registry";\nexpect(registry.lane()).toContain("runs-on");\n`,
+      "test/notes.test.ts": `import { notes } from "../lib/scaffold/notes";\nexpect(notes.first()).toBe("a note");\n`,
+    });
+    expect(routed).toEqual(["test/registry.test.ts"]);
+  });
+
   test("an import from outside lib/scaffold is followed; an export there is not itself in the decision", () => {
     const routed = routedIn({
       "lib/lane-yaml.ts": `export function renderLane(): string {\n  return "${LANE_YAML}";\n}\n`,
@@ -247,6 +282,19 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
         ].join("\n"),
       );
       writeFileSync(join(dir, "lib", "scaffold", "broken.ts"), `export const fine = 1;\nexport const broken = (: string => "x";\n`);
+      // Review round 1 of PR #3052: an import is checked whether or not a
+      // declaration uses it, and a bare path that is no package is not one.
+      writeFileSync(
+        join(dir, "lib", "scaffold", "imports.ts"),
+        [
+          `import "./gone";`,
+          `import { unused } from "./gone-too";`,
+          `import { laneBody } from "lib/scaffold/lane";`,
+          `import { quiet } from "./lane";`,
+          `import type { Shape } from "./gone-types";`,
+          `export const viaBare = (): string => laneBody();`,
+        ].join("\n"),
+      );
       const unread = scaffoldEmitters(dir).unread;
       const at = (line: string) => unread.find(u => u.startsWith(`${line} `)) ?? "";
       expect(at("lib/scaffold/odd.ts:2"), unread.join("\n")).toContain('"lane-package"');
@@ -256,7 +304,11 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
       expect(at("lib/scaffold/odd.ts:9"), unread.join("\n")).toContain("`noMember`");
       expect(at("lib/scaffold/odd.ts:10"), unread.join("\n")).toContain('"./gone"');
       expect(at("lib/scaffold/broken.ts:2"), unread.join("\n")).toContain("does not parse");
-      expect(unread.length, unread.join("\n")).toBe(7);
+      expect(at("lib/scaffold/imports.ts:1"), unread.join("\n")).toContain('"./gone"');
+      expect(at("lib/scaffold/imports.ts:2"), unread.join("\n")).toContain('"./gone-too"');
+      expect(at("lib/scaffold/imports.ts:3"), unread.join("\n")).toContain('"lib/scaffold/lane"');
+      expect(at("lib/scaffold/imports.ts:4"), unread.join("\n")).toContain("`quiet`");
+      expect(unread.length, unread.join("\n")).toBe(11);
       // The command says so, beside the command it prints, for a change under lib/scaffold.
       const git = (...args: string[]) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-C", dir, ...args], { encoding: "utf-8" });
       git("init", "-q");
