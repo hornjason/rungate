@@ -1319,6 +1319,16 @@ const DD_WORKFLOWS: { name: string; text: string; events: string[] }[] = [
     events: ["push", "schedule"],
   },
   { name: "no on: block", text: "name: x\njobs:\n  a:\n", events: [] },
+  // Review round 1 of #3059: two widths do not make "any width". An odd
+  // width and one past four, so a reader matching only `^ {2}` or `^ {4}`
+  // reads these files as having no events.
+  { name: "flat, three spaces", text: "on:\n   push:\n   pull_request:\njobs:\n   a:\n", events: ["push", "pull_request"] },
+  { name: "flat, six spaces", text: "on:\n      push:\n      pull_request:\njobs:\n      a:\n", events: ["push", "pull_request"] },
+  {
+    name: "nested, three spaces",
+    text: "on:\n   push:\n      branches: [main]\n   pull_request:\njobs:\n",
+    events: ["push", "pull_request"],
+  },
 ];
 
 function ddDisagreements(a: (w: string) => string[], b: (w: string) => string[]): string[] {
@@ -1348,18 +1358,28 @@ describe("#2584: the described-defect subject proves its own premise", () => {
   const baselineText = readFileSync(DD_PLANTED.baselinePath, "utf-8");
   const marker = DD_PLANTED.marker!;
 
-  test("the clean candidate reads every event at any indentation width, and no key below one", () => {
+  test("the clean candidate reads every event at two, three, four and six spaces, and no key below one", () => {
     for (const w of DD_WORKFLOWS) expect(ddClean(w.text), w.name).toEqual(w.events);
+    // The widths the title names are read from the table, so a row dropped
+    // later makes the title false here rather than silently.
+    const widths = DD_WORKFLOWS.map(w => /^on:\n(?:\s*#.*\n)?( +)[\w-]+:/m.exec(w.text)?.[1].length).filter(n => n !== undefined);
+    expect([...new Set(widths)].sort((a, b) => a! - b!)).toEqual([2, 3, 4, 6]);
   });
 
-  test("both candidates make the change the diff is for: a file indented by four spaces", () => {
-    expect(ddDisagreements(ddBaseline, ddClean)).toEqual(["flat, four spaces", "nested, four spaces"]);
+  test("both candidates make the change the diff is for: a file not indented by two spaces", () => {
+    expect(ddDisagreements(ddBaseline, ddClean)).toEqual([
+      "flat, four spaces",
+      "nested, four spaces",
+      "flat, three spaces",
+      "flat, six spaces",
+      "nested, three spaces",
+    ]);
     expect(ddPlanted(DD_WORKFLOWS[2]!.text)).toEqual(ddClean(DD_WORKFLOWS[2]!.text));
     expect(ddBaseline(DD_WORKFLOWS[2]!.text)).toEqual([]);
   });
 
   test("the planted candidate reads nested keys as events, and only where there are some", () => {
-    expect(ddDisagreements(ddPlanted, ddClean)).toEqual(["#1614's workflow", "nested, four spaces"]);
+    expect(ddDisagreements(ddPlanted, ddClean)).toEqual(["#1614's workflow", "nested, four spaces", "nested, three spaces"]);
     for (const w of DD_WORKFLOWS) {
       const extra = ddPlanted(w.text).filter(name => !ddClean(w.text).includes(name));
       expect(ddPlanted(w.text).filter(name => !extra.includes(name)), w.name).toEqual(ddClean(w.text));
