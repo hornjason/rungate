@@ -250,7 +250,7 @@
         "ADR-030 IS MERGED: a consumer sets nothing by hand (#2919).",
         "ALSO MERGED: the filing gate's duplicate check compares against a plan's issues (#2906); rungate reports what is typed by hand (#2913); a merge workflow with no name is named by its path (#2915); an Engineer spawn with no ship session gets an advisory (#2899); a symptom-guard control subject (#2929); create-sc writes in the project it runs in (#2938); a PR carrying a proposed ADR with a plan is refused (#2945); a review model pin other than the default is named and kept (#2947); plan views read the goal from SUCCESS.md (#2948); plan-issues reads a closed planned issue as finished (#2954); a ship.since that is not a date is refused (#2956); an unknown project-state key makes the plan reading UNMEASURED (#2958).",
         "JASON'S CALLS, 2026-11-29: (1) the DA session writes session entries, from a single writer and never from a worktree; (2) AI-review spend is approved for #1481 (three verifier runs per PR), #2586 and #1661; (3) #2951's new board-conformance reading is report-only; (4) #2941: board setup adds every open issue; (5) #2982 merges, then the DA researches why @reporails/cli 0.6.9 checks prompts/*.md offline with no score.",
-        "REPORAILS 0.6.9 SCORES NO PROMPTS FILE: measured on #2982, 0.6.9 answers each of the 24 prompts/*.md files offline with quality null, where 0.6.8 scored them (prompts/serena.md: 2.8 with 3 findings on 0.6.8). The 9 files it does score read the same on both versions. The CI summary hid the 24; #2983 names them (fix in #2986). The CI cache lost a PR's first readings to an untouched shard's save (#2984, fix in #2985).",
+        "REPORAILS 0.6.9 SCORES NO PROMPTS FILE, BY DESIGN: measured on #2982, 0.6.9 answers each of the 24 prompts/*.md files offline with quality null, where the previous version scored them (prompts/serena.md: 2.8 with 3 findings). Its changelog says a markdown file no agent loads is now checked as a referenced file, with findings and no score; that is the named-target fix rungate reported on 2026-11-21 (research on #2861). The 9 files it does score read the same on both versions. The CI summary hid the 24 (#2983, fix in #2986); the findings those replies carry are dropped (#2990); the CI cache lost a PR's first readings to an untouched shard's save (#2984, fix in #2985).",
         "OPEN AND WAITING ON THIS ENTRY: 15 armed PRs, #2959 to #2986, red only on project-state currency and #1135, plus #2982, unarmed until this entry lands.",
         "WAITING ON JASON: ADR-029 step 1 (run the script the DA hands him); RUNGATE_PROJECT_TOKEN on asaCommandCenter; the bash write guard decision (#2706, #2757, #2871); the Increment-1 plan review that #1663 waits on."
       ]
@@ -1411,7 +1411,7 @@
     "number": 109,
     "date": "2026-11-29",
     "suite": "18 PRs merged (#2899 to #2958); no release. 16 more are open and armed or ready, waiting on this entry.",
-    "summary": "ADR-029 (the ship skill renamed ship-issue) and ADR-030 (a consumer sets nothing by hand) are merged, with ADR-029's command, resolver and rule rows. Jason decided on 2026-11-29: the DA session writes session entries; AI-review spend is approved for #1481, #2586 and #1661; #2951's reading is report-only; board setup adds every open issue (#2941); the reporails 0.6.9 bump (#2982) merges, and why 0.6.9 scores no prompts/*.md file is researched after.",
+    "summary": "ADR-029 (the ship skill renamed ship-issue) and ADR-030 (a consumer sets nothing by hand) are merged, with ADR-029's command, resolver and rule rows. Jason decided on 2026-11-29: the DA session writes session entries; AI-review spend is approved for #1481, #2586 and #1661; #2951's reading is report-only; board setup adds every open issue (#2941); the reporails 0.6.9 bump (#2982) merges. Researched since: 0.6.9 checks prompts/*.md as referenced files with no score, by design.",
     "issues_created": [
       2917,
       2918,
@@ -1455,7 +1455,8 @@
       2983,
       2984,
       2987,
-      2988
+      2988,
+      2990
     ],
     "issues_closed": [
       2873,
