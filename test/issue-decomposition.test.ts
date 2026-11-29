@@ -1939,15 +1939,35 @@ describe("#2964: an unclosed frontmatter is UNMEASURED, and a note in docs/adr i
   const note = "# Decisions\n\nAn index of this folder.\n\n- ADR-001: the first decision\n";
 
   test("a frontmatter with no closing fence reads UNMEASURED, not the status a body line states", () => {
-    expect(adrStatus(unclosed)).toEqual({ unmeasured: null, unclosed: true });
+    expect(adrStatus(unclosed)).toMatchObject({ unmeasured: null, unclosed: true });
     // `----` is not a closing fence either.
-    expect(adrStatus("---\ndoc-type: adr\n----\nstatus: accepted\n")).toEqual({ unmeasured: null, unclosed: true });
+    expect(adrStatus("---\ndoc-type: adr\n----\nstatus: accepted\n")).toMatchObject({ unmeasured: null, unclosed: true, brokenAt: "----" });
     expect(adrStatusRefusal(unclosed) ?? "").toContain("never closes");
     const p = adrPlacement(null, unclosed);
     expect(p.kind).toBe("unmeasured");
     expect(p.rows).toEqual([]);
     // Control: the same text with the fence closed reads its status.
     expect(adrStatus(unclosed.replace("---\n# ADR", "---\nstatus: accepted\n---\n# ADR"))).toBe("accepted");
+  });
+
+  // Review round 1: a later `---` in the body, a horizontal rule as ADR-001
+  // and ADR-002 carry, was taken as the close of a frontmatter whose own
+  // close was mistyped, so the body's status filed the plan.
+  test("round 1: a body `---` rule does not close a frontmatter broken by a line that is not YAML", () => {
+    const broken = `---\ndoc-type: adr\n----\n# ADR\n\nstatus: accepted\n\n---\n\n${TABLE}\n`;
+    expect(adrStatus(broken)).toEqual({ unmeasured: null, unclosed: true, brokenAt: "----" });
+    expect(adrStatusRefusal(broken) ?? "").toContain("never closes");
+    expect(adrStatusRefusal(broken) ?? "").toContain("`----`");
+    expect(adrPlacement(null, broken)).toMatchObject({ kind: "unmeasured", rows: [] });
+    // Control: a closed frontmatter with a body rule and a body status reads its own.
+    expect(adrStatus("---\nstatus: accepted\n---\n# ADR\n\n---\n\nstatus: proposed\n")).toBe("accepted");
+  });
+
+  test("round 1: a frontmatter after a blank first line is an ADR, so its unreadable status is still refused", () => {
+    const text = "\n---\ndoc-type: adr\nstatus: accpeted\n---\n\n# ADR\n\nNo plan.\n";
+    expect(isAdrDocument(text)).toBe(true);
+    expect(adrStatusRefusal(text)).not.toBeNull();
+    expect(adrPlacement(null, text).kind).toBe("unmeasured");
   });
 
   test("a file with no frontmatter on its first line and no Decomposition table is a note: neither refused nor placed", () => {

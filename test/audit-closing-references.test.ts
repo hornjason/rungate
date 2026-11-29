@@ -1036,11 +1036,17 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   });
 
   test("#2964: a changed ADR whose frontmatter never closes is UNMEASURED, though its body says accepted", () => {
-    const root = checkout({ "ADR-901-a-fixture.md": adr("accepted").replace("doc-type: adr\nstatus: accepted\n---\n", "doc-type: adr\n\nstatus: accepted\n") });
-    const r = run(SCRIPT, payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
-    expect(r.code, r.err).toBe(REFUSE_EXIT);
-    expect(r.err).toContain("UNMEASURED");
-    expect(r.err).toContain("never closes");
-    expect(r.err).toContain(ADR);
+    for (const [label, text] of [
+      ["no closing fence", adr("accepted").replace("doc-type: adr\nstatus: accepted\n---\n", "doc-type: adr\n\nstatus: accepted\n")],
+      // Round 1: the close mistyped as `----`, and a body `---` rule further down.
+      ["mistyped close, body rule", adr("accepted").replace("doc-type: adr\nstatus: accepted\n---\n", "doc-type: adr\n----\nstatus: accepted\n\n---\n")],
+    ] as const) {
+      const root = checkout({ "ADR-901-a-fixture.md": text });
+      const r = run(SCRIPT, payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
+      expect(r.code, `${label}: ${r.err}`).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("UNMEASURED");
+      expect(r.err).toContain("never closes");
+      expect(r.err).toContain(ADR);
+    }
   });
 });
