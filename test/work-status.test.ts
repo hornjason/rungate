@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import ts from "typescript";
-import { laneHealth, type LaneHealth, type LaneReading } from "../lib/board-lane-health";
+import { boardStatusReading, laneHealth, type LaneHealth, type LaneReading } from "../lib/board-lane-health";
 import { structuralCut } from "../lib/source-slice";
 import {
   NO_MILESTONE,
@@ -23,7 +23,6 @@ import {
   ladderReport,
   milestoneRollup,
   netGrowthLine,
-  emptyBoardReadyRefusal,
   readyRefusal,
   resolveFocus,
 } from "../lib/work-status";
@@ -778,8 +777,14 @@ describe("the script asks the dependencies endpoint, not a search qualifier", ()
   // same `(no status)` an item with no Status field gets. Telling a reading
   // from an absence is this script's entire subject.
   test("a truncated field page is UNMEASURED, not the same as no status", () => {
-    expect(src).toContain("(UNMEASURED — fields truncated)");
-    expect(src).toContain("(no status)");
+    // #2965: decided in `boardStatusReading`, which the script hands every card.
+    expect(src).toContain("boardStatusReading(cards)");
+    const board = boardStatusReading([
+      { number: 1, fieldValues: { pageInfo: { hasNextPage: true }, nodes: [] } },
+      { number: 2, fieldValues: { pageInfo: { hasNextPage: false }, nodes: [] } },
+    ]);
+    expect(board.statuses.get(1)).toBe("(UNMEASURED — fields truncated)");
+    expect(board.statuses.get(2)).toBe("(no status)");
   });
 });
 
@@ -1029,6 +1034,7 @@ describe("#1842: a short Ready lane refuses", () => {
       cancelledClosed: 0,
       throughput: { delivered: 84, days: 14 },
       complete: true,
+      offBoard: 0,
     });
     const ready = readings.find(r => r.lane === "Ready");
     expect(ready?.count).toBe(0);
@@ -1211,7 +1217,7 @@ describe("#1842 G5: the report says what its reading could not see", () => {
 
   test("boardStatus returns the per-lane count, so it is not re-derived downstream", () => {
     expect(code).toContain("unseenByLane: Map<string, number>");
-    expect(code).toContain("return { statuses: out, abandonedOnBoard, unseenByLane };");
+    expect(code).toContain("return { board: boardStatusReading(cards), abandonedOnBoard, unseenByLane };");
   });
 });
 
@@ -1915,33 +1921,56 @@ describe("SC-2764: the filing cap line names the counts and the cap they set", (
 describe("#2940: the report decides whether the board was read in full in one place", () => {
   test("both lane readings call boardReadInFull, and no read is judged by its size", () => {
     const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
-    expect(script.split("complete: boardReadInFull(status)").length - 1).toBe(2);
+    // #2965: handed the board reading, which carries its truncated cards, never the statuses.
+    expect(script.split("complete: boardReadInFull(board)").length - 1).toBe(2);
     expect(script).not.toContain("status.size > 0");
     expect(script).toContain("emptyBoardLine(status)");
   });
 });
 
 /**
- * #2940, review of #2961: an empty board read in full made Ready "0 of 0 OK",
- * because Ready's denominator is the board's own pickable work. With 248 open
- * issues off the board, the gate passed a dry lane where it used to refuse.
+ * #2940, review of #2961, and #2965: Ready's denominator is the board's own
+ * pickable work, so a board offering none reads "0 of 0 OK" while open issues
+ * sit off it. #2940 refused that only for a board holding no cards; a board
+ * whose every card is assigned or blocked is the same dry lane. Review round 1
+ * of #3013: the refusal sat beside the gate while the lane table still printed
+ * "0 of 0 OK", so the Ready row decides it and `readyRefusal` reads the row.
  */
-describe("#2940: an empty board with open issues off it does not pass the Ready gate", () => {
-  test("no cards and open issues off the board: UNMEASURED, naming the count and #2941", () => {
-    const r = emptyBoardReadyRefusal(new Map(), 248);
+describe("#2965: a board offering no pickable work while open issues are off it does not pass the Ready gate", () => {
+  const board = (pickable: number, offBoard: number | null, counts = new Map([["In progress", 3]])) =>
+    laneHealth({ counts, pickable, openAssigned: 3, cancelledClosed: 0, throughput: { delivered: 84, days: 14 }, complete: true, offBoard });
+
+  test("#2965: 3 In progress cards, Ready empty, 248 open issues off it: the gate refuses UNMEASURED, naming the count", () => {
+    const r = readyRefusal(board(0, 248), 0, 0);
     expect(r?.verdict).toBe("UNMEASURED");
-    expect(r?.why).toContain("248");
-    expect(r?.why).toContain("#2941");
-    expect(r?.why).toContain("holds no issue cards");
+    expect(r?.why).toContain("248 open issue(s) are off it");
+    expect(r?.why).toContain("board-init --write");
   });
 
-  test("controls: an empty board with nothing off it, and a board holding cards, are left to readyRefusal", () => {
-    expect(emptyBoardReadyRefusal(new Map(), 0)).toBeNull();
-    expect(emptyBoardReadyRefusal(new Map([[1, "Ready"]]), 248)).toBeNull();
+  test("#2965: an empty board with open issues off it still refuses, as #2940 made it", () => {
+    expect(readyRefusal(board(0, 248, new Map()), 0, 0)?.verdict).toBe("UNMEASURED");
   });
 
-  test("the report asks this before readyRefusal, so the gate exits UNMEASURED on that board", () => {
+  test("#2965: controls: the same board with nothing off it passes 0 of 0, and a board offering pickable work is judged on its lane", () => {
+    expect(readyRefusal(board(0, 0), 0, 0)).toBeNull();
+    expect(readyRefusal(board(2, 248), 0, 0)?.verdict).toBe("REFUSE");
+  });
+
+  test("#2965: the report gates on readyRefusal alone, and the census and the membership line read one off-board count", () => {
     const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
-    expect(script).toMatch(/const refusal = emptyBoardReadyRefusal\(status, offBoardCount\) \?\? readyRefusal\(/);
+    expect(script).toContain("const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);");
+    expect(script, "the census's off-board count").toMatch(/^\s*offBoard: offBoardCount,\s*$/m);
+    expect(script, "the membership line's").toContain("laneHealthLines(laneReadings, offBoardCount)");
+    expect(script).not.toMatch(/emptyBoardReadyRefusal|offBoardReadyRefusal/);
+  });
+
+  // Review round 1 of #3013: the UNMEASURED message said the board read is
+  // what to fix, which is false when the reason is the board's membership.
+  test("#2965: the UNMEASURED message sends the reader to the reason it printed, not always to the board read", () => {
+    const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+    const block = structuralCut(script, 'if (refusal?.verdict === "UNMEASURED") {', { balanced: "{" });
+    expect(block).toContain("${refusal.why}");
+    expect(block).not.toContain("the board read");
+    expect(block).toContain("reason above names");
   });
 });

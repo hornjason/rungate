@@ -260,21 +260,70 @@ export interface LaneCensus {
    * every row rather than reporting the numbers it happens to hold.
    */
   readonly complete: boolean;
+  /**
+   * Open issues that are not on this board, or `null` when membership was
+   * not read (#2965).
+   *
+   * Read by the Ready row alone. Ready's denominator is the board's own
+   * pickable work, so a board offering none reads `0 of 0` whatever sits off
+   * it, and that row was printed `OK` above a gate refusing the same board
+   * (review round 1 of #3013). `laneHealthLines` still takes its own
+   * `offBoard` for the membership line; the report hands both the one
+   * variable, and `test/work-status.test.ts` asserts it.
+   */
+  readonly offBoard: number | null;
+}
+
+/** One issue card's field page, as `boardStatus()` in `scripts/work-status.ts` reads it. */
+export interface CardFieldPage {
+  readonly pageInfo?: { readonly hasNextPage?: boolean } | null;
+  readonly nodes: ReadonlyArray<{ readonly name?: string; readonly field?: { readonly name?: string } | null } | null>;
 }
 
 /**
- * Whether the board was read in full (#2940).
+ * The board's issue cards: each one's Status, and the cards whose field page
+ * was cut before a Status value was read (#2965).
+ */
+export interface BoardStatusReading {
+  readonly statuses: ReadonlyMap<number, string>;
+  /** Issue numbers whose field page had more pages and no Status value on the one read. */
+  readonly truncated: ReadonlySet<number>;
+}
+
+/**
+ * Each card's Status, read from its field page, and the cards whose page was
+ * cut before one was found. A card with no Status shows `(no status)`, and a
+ * cut one `(UNMEASURED — fields truncated)`, as the lane it is counted in.
+ * Those are display names only: whether the board was read in full is
+ * `truncated`, decided here where the cut is seen, so a Status option spelled
+ * like a marker is a status and nothing else (#2965).
+ */
+export function boardStatusReading(cards: Iterable<{ readonly number: number; readonly fieldValues: CardFieldPage }>): BoardStatusReading {
+  const statuses = new Map<number, string>();
+  const truncated = new Set<number>();
+  for (const { number, fieldValues } of cards) {
+    const s = fieldValues.nodes.find(f => f?.field?.name === "Status")?.name;
+    const cut = s === undefined && fieldValues.pageInfo?.hasNextPage === true;
+    if (cut) truncated.add(number);
+    statuses.set(number, s ?? (cut ? "(UNMEASURED — fields truncated)" : "(no status)"));
+  }
+  return { statuses, truncated };
+}
+
+/**
+ * Whether the board was read in full (#2940, #2965).
  *
  * `boardStatus()` in `scripts/work-status.ts` throws on a page it could not
- * read, so the one partial reading it can return is an item whose field page
- * truncated, which it marks `(UNMEASURED …)`. A board holding no issue cards
- * was read in full, and its lanes are measured zeros. This was
- * `!truncated && status.size > 0` in the script, which reported DDB's new,
- * empty board as one that "could not be paged in full".
+ * read, so the one partial reading it can return is a card whose field page
+ * truncated. A board holding no issue cards was read in full, and its lanes
+ * are measured zeros. This was `!truncated && status.size > 0` in the script,
+ * which reported DDB's new, empty board as one that "could not be paged in
+ * full". Then it was any status beginning `(UNMEASURED`, which a Status option
+ * of that spelling forged (#2965). It reads the truncated cards and is handed
+ * no status, so no name can decide it.
  */
-export function boardReadInFull(statuses: ReadonlyMap<number, string>): boolean {
-  for (const s of statuses.values()) if (s.startsWith("(UNMEASURED")) return false;
-  return true;
+export function boardReadInFull(board: Pick<BoardStatusReading, "truncated">): boolean {
+  return board.truncated.size === 0;
 }
 
 /** The line that says a board holds no issue cards, or `null` when it holds some. */
@@ -393,6 +442,26 @@ export function laneHealth(c: LaneCensus): LaneReading[] {
         against: null,
         health: "NO_TARGET" as const,
         why: "no second source says what should be here, so the count is reported and nothing is judged",
+      };
+    }
+    // #2965 (#2940, review of #2961): Ready's denominator is the board's own
+    // pickable work. A board offering none, while open issues sit off it,
+    // reads "0 of 0" whatever there is to start, so the row is UNMEASURED and
+    // `readyRefusal` refuses on it. "0 of 0" is a reading only when nothing is
+    // off the board.
+    if (lane === "Ready" && c.pickable === 0 && c.offBoard !== 0) {
+      return {
+        lane,
+        count,
+        against: null,
+        health: "UNMEASURED" as const,
+        why:
+          c.offBoard === null
+            ? `the board offers no pickable work and whether any open issue is off it was not read, so "0 of 0" ` +
+              `says nothing about the work there is to start`
+            : `the board offers no pickable work (no open issue on it is unblocked and unclaimed) while ${c.offBoard} ` +
+              `open issue(s) are off it, so "0 of 0" says nothing about the work there is to start. ` +
+              `board-init --write puts open issues on the board (#2941)`,
       };
     }
     // The denominator exists but could not be read. A failed search is not
@@ -576,6 +645,11 @@ export function handPlacedInReviewLine(r: HandPlacedReading): string {
  *
  * Required, so there is no form of this call that can omit the reading;
  * `null` has to be passed deliberately and still means UNMEASURED.
+ *
+ * Since #2965 the census carries `offBoard` too, and the Ready row READS it.
+ * The membership line keeps this parameter, and the report passes both the
+ * same variable, which `test/work-status.test.ts` asserts, so the two cannot
+ * drift apart as the unread field once did.
  */
 export function laneHealthLines(
   readings: readonly LaneReading[],

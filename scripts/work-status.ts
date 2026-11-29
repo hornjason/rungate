@@ -25,7 +25,6 @@ import {
   ladderLines,
   ladderReport,
   netGrowthLine,
-  emptyBoardReadyRefusal,
   readyRefusal,
   resolveFocus,
 } from "../lib/work-status";
@@ -40,12 +39,14 @@ import { gitCommittedFiles, readCommittedConfig } from "../lib/config-loader";
 import { readSuccessDoc } from "../lib/success-doc";
 import {
   boardReadInFull,
+  boardStatusReading,
   emptyBoardLine,
   handPlacedInReview,
   handPlacedInReviewLine,
   laneHealth,
   laneHealthLines,
   workVerdict,
+  type BoardStatusReading,
 } from "../lib/board-lane-health";
 import {
   declaredClosingIn,
@@ -344,7 +345,13 @@ async function gql(query: string, variables: Record<string, unknown> = {}): Prom
  * apart again (SC-2730).
  */
 async function boardStatus(): Promise<{
-  statuses: Map<number, string>;
+  /**
+   * Each issue card's Status, and the cards whose field page was cut before a
+   * Status was read: `boardStatusReading`'s, so whether the board was read in
+   * full is carried from the page that was cut, never read off a status name
+   * (#2965).
+   */
+  board: BoardStatusReading;
   abandonedOnBoard: number;
   /**
    * Per lane, the cards this reading DROPPED — #1842.
@@ -368,7 +375,7 @@ async function boardStatus(): Promise<{
       nodes{... on ProjectV2ItemFieldSingleSelectValue{
       name field{... on ProjectV2FieldCommon{name}}}}}
       content{__typename ... on Issue{number stateReason}}}}}}}`;
-  const out = new Map<number, string>();
+  const cards: Array<{ number: number; fieldValues: any }> = [];
   const unseenByLane = new Map<string, number>();
   let abandonedOnBoard = 0;
   let c: string | null = null;
@@ -388,23 +395,22 @@ async function boardStatus(): Promise<{
       if (n.content.stateReason === "NOT_PLANNED" || n.content.stateReason === "DUPLICATE") {
         abandonedOnBoard++;
       }
-      const s = n.fieldValues.nodes.find((f: any) => f?.field?.name === "Status")?.name;
-      const unreadable = n.fieldValues.pageInfo?.hasNextPage === true && s === undefined;
-      out.set(n.content.number, s ?? (unreadable ? "(UNMEASURED — fields truncated)" : "(no status)"));
+      cards.push({ number: n.content.number, fieldValues: n.fieldValues });
     }
     // A board read only in part makes every lane count a floor. It
-    // throws rather than returning what arrived, because the caller
-    // derives `complete` from a marker and a short map would set none.
+    // throws rather than returning what arrived: `complete` is read from the
+    // cards' truncated field pages, and a short list would hold none.
     const step = nextCursor(d.node.items.pageInfo);
     if (step.kind === "unreadable") throw new Error(`the board stopped paging — ${step.why}`);
     c = step.kind === "more" ? step.cursor : null;
   } while (c);
-  return { statuses: out, abandonedOnBoard, unseenByLane };
+  return { board: boardStatusReading(cards), abandonedOnBoard, unseenByLane };
 }
 
 const bar = (s: string) => console.log(`\n${s}\n${"─".repeat(s.length)}`);
 
-const { statuses: status, abandonedOnBoard, unseenByLane } = await boardStatus();
+const { board, abandonedOnBoard, unseenByLane } = await boardStatus();
+const status = board.statuses;
 
 // ── the plan ────────────────────────────────────────────────────────────────
 //
@@ -911,9 +917,9 @@ if (focus.kind === "all") {
 // is reported against it, and every lane without one says so rather than
 // borrowing a clean bill of health from the lanes that have one.
 //
-// `complete` is derived from the marker `boardStatus()` already plants when
-// an item's field page truncates — a partial read and an empty lane produce
-// the same count, and that ambiguity is this report's whole subject.
+// `complete` is read from the cards whose field page `boardStatus()` saw cut
+// (#2965) — a partial read and an empty lane produce the same count, and that
+// ambiguity is this report's whole subject.
 // **Issues only, and the header says so.** `boardStatus()` keeps items whose
 // content is an Issue and drops every pull request on the board, so this
 // printed `Done 28` while the board's own UI showed 47. Both are correct and
@@ -998,7 +1004,11 @@ const laneReadings = laneHealth({
   ).length,
   cancelledClosed,
   throughput,
-  complete: boardReadInFull(status),
+  complete: boardReadInFull(board),
+  // #2965: the Ready row reads it, so a board offering no pickable work while
+  // issues sit off it prints UNMEASURED, and the gate below refuses on that
+  // row. The membership line is handed the same variable.
+  offBoard: offBoardCount,
 });
 for (const line of laneHealthLines(laneReadings, offBoardCount)) console.log(line);
 // #1921, SC-2759. In review has no denominator, but an issue card there that
@@ -1011,7 +1021,7 @@ const handPlaced = handPlacedInReview({
     .map((i: any) => i.number as number),
   declaredClosing,
   closingTruncated,
-  complete: boardReadInFull(status),
+  complete: boardReadInFull(board),
 });
 console.log(handPlacedInReviewLine(handPlaced));
 
@@ -1055,8 +1065,10 @@ export const EXIT_READY_UNMEASURED = 4;
 // `laneCounts` drops by design (the header says "issues only"). Without it the
 // gate judged a population one card smaller than the writer's and the two
 // disagreed again — inside the change that exists to stop them.
-// #2940, review of #2961: an empty board with work off it is asked first.
-const refusal = emptyBoardReadyRefusal(status, offBoardCount) ?? readyRefusal(laneReadings, readyNow.length, readyUnseen);
+// #2940, #2965: a board offering no pickable work while work is off it is
+// decided in the Ready row itself, so this gate and the lane table above read
+// one reading (review round 1 of #3013).
+const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 if (refusal?.verdict === "REFUSE") {
   console.log(
     `\n  REFUSING: Ready is ${refusal.count} of ${refusal.against} — ${refusal.why}\n` +
@@ -1069,8 +1081,8 @@ if (refusal?.verdict === "UNMEASURED") {
   console.log(
     `\n  UNMEASURED: the Ready lane's state could not be established — ${refusal.why}\n` +
       "  This is NOT a passing reading. Nothing here says the lane is full, and\n" +
-      "  nothing here says it is empty. Re-run, and if it persists the board read\n" +
-      "  is what to fix — not this gate.",
+      "  nothing here says it is empty. Re-run, and if it persists, fix what the\n" +
+      "  reason above names — not this gate.",
   );
   process.exit(EXIT_READY_UNMEASURED);
 }
