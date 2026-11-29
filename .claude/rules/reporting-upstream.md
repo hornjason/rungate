@@ -2,7 +2,7 @@
 description: How to report a problem you found in rungate itself, from this repository
 paths:
   - "package.json"
-generated-sha: 962adafb769e5662
+generated-sha: 48940726d3927db6
 ---
 
 ## You found something in rungate, not in this project
@@ -68,12 +68,14 @@ path with its directory (`lib/<area>/<file>.ts`), or a camelCase or
 snake_case function name in backticks. A command alone, such as
 `bunx rungate scaffold .`, names neither.
 
-Then the three sections every issue there needs. No criterion id — you
-cannot know one from here and you are not expected to:
+Then the three sections every issue there needs. You cannot know a rungate
+criterion id from here, so keep the criterion line as written; rungate's
+maintainers replace it if one applies:
 
 ```markdown
 Claim <N>: <the claim in this project's SUCCESS.md it stops from holding>
 Cannot be a comment: out-of-pr-diff
+It serves no criterion the reporter can name; maintainers replace this line if one applies.
 
 ## What must become true
 <the symptom, naming the rungate path or function, with the numbers you measured>

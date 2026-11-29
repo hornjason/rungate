@@ -788,6 +788,18 @@ Check the claim against the repo before you build on it.
   // excludes a rule naming machinery the profile did not install, and this
   // one names a tracker that exists either way — a minimal consumer is if
   // anything the likeliest to hit something and have nowhere to put it.
+  //
+  // #3062: the example body carries a `serves no criterion` line. Without one
+  // every report read short on criteria-named (E2), which stage-ladder re-reads
+  // inside every rungate PR; two reports on 2026-11-29 reddened them all.
+  // The board reads any body holding the phrase as a deliberate decline
+  // (SC-2616), whatever follows it, and a consumer cannot judge rungate's
+  // criteria. Nothing enforces the qualifier: it tells a human reader why the
+  // reporter named none. A maintainer REPLACES the line if a criterion applies
+  // (no code does); a criterion added beside it leaves `issuePlacement`
+  // reading the decline. Reading a consumer report as pending triage instead
+  // would change `criterionAnswer` or E2, which #3062 does not own (review of
+  // #3064).
   rules.push({
     filename: "reporting-upstream.md",
     content: `---
@@ -859,12 +871,14 @@ path with its directory (\`lib/<area>/<file>.ts\`), or a camelCase or
 snake_case function name in backticks. A command alone, such as
 \`bunx rungate scaffold .\`, names neither.
 
-Then the three sections every issue there needs. No criterion id — you
-cannot know one from here and you are not expected to:
+Then the three sections every issue there needs. You cannot know a rungate
+criterion id from here, so keep the criterion line as written; rungate's
+maintainers replace it if one applies:
 
 \`\`\`markdown
 Claim <N>: <the claim in this project's SUCCESS.md it stops from holding>
 Cannot be a comment: out-of-pr-diff
+It serves no criterion the reporter can name; maintainers replace this line if one applies.
 
 ## What must become true
 <the symptom, naming the rungate path or function, with the numbers you measured>

@@ -16,6 +16,7 @@ import {
   measuredCorpus,
   namedClaim,
 } from "../lib/issue-filing-gate";
+import { NAMES_NONE, criterionAnswer } from "../lib/board-mirror";
 import { join } from "path";
 
 describe("generateAgentsMd with mock ProjectScan", () => {
@@ -421,6 +422,58 @@ describe("#2318: the rule's command passes the filing gate as written", () => {
     expect(body, "the rule does not say the claim comes from this project's SUCCESS.md (#2317)").toContain(
       "this project's `SUCCESS.md`",
     );
+  });
+
+  /**
+   * #3062: a report filed with no criterion line reads short on
+   * board-conformance's criteria-named reading (E2), and
+   * `test/stage-ladder.test.ts` re-reads that live inside every rungate PR, so
+   * two consumer reports on 2026-11-29 (#3042, #3057) each reddened every open
+   * PR. The example now carries a line a consumer can always write truthfully,
+   * and `criterionAnswer`, the decider E2 counts with, reads it as answered.
+   */
+  test("#3062: the example body answers the criterion question the way the board reads it", () => {
+    const body = filledBody();
+    expect(
+      criterionAnswer({ title: "the symptom", body }, []).servesNone,
+      `the example body carries no "${NAMES_NONE}" line, so every report filed from it reads short on E2`,
+    ).toBe(true);
+    // CONTROL: the same body without that line is unanswered, so the case above reads the line, not the rest.
+    const bare = body.split("\n").filter(l => !l.includes(NAMES_NONE)).join("\n");
+    expect(criterionAnswer({ title: "the symptom", body: bare }, []).answered).toBe(false);
+    expect(rule(), "the rule still tells a consumer to leave the criterion out").not.toContain("No criterion id");
+  });
+
+  /**
+   * Review of #3064: the board reads any body holding the phrase as a
+   * deliberate decline, whatever follows it, and a consumer cannot judge
+   * rungate's criteria. Nothing on the board enforces the qualifier: it tells a
+   * human reader why the reporter named none. The line carries no placeholder
+   * (it is copied as written), and the prose says why and who replaces it. No
+   * code rewrites a body, so the prose names maintainers, not triage.
+   *
+   * Round 2: the line and the prose must both say REPLACE. A criterion added
+   * beside the line leaves the decline standing, and `issuePlacement` leaves
+   * such an issue unplaced.
+   */
+  test("#3062: the criterion line says why the reporter names none, and tells maintainers to replace it", () => {
+    const block = fenced(rule(), "markdown");
+    const lines = block.split("\n").filter(l => l.includes(NAMES_NONE));
+    expect(lines.length, `the example carries ${lines.length} "${NAMES_NONE}" lines`).toBe(1);
+    expect(lines[0], "the criterion line has a placeholder, so it cannot be kept as written").not.toMatch(/<[^>]+>/);
+    expect(
+      lines[0],
+      "a bare decline from a consumer is a judgement it cannot make; the line must say it is only what the reporter can name",
+    ).toContain(`${NAMES_NONE} the reporter can name`);
+    expect(lines[0], "the line must tell a maintainer to replace it, not add beside it").toContain("replace this line");
+    // Why "replace": the line kept beside a named criterion still reads as a decline.
+    const added = criterionAnswer({ title: "t", body: `${lines[0]}\nSC-9012` }, ["SC-9012"]);
+    expect([added.names, added.servesNone]).toEqual([["SC-9012"], true]);
+    const prose = rule().replace(block, "").replace(/\s+/g, " ");
+    expect(prose, "the prose no longer says why the reporter cannot name a criterion").toContain(
+      "cannot know a rungate criterion id",
+    );
+    expect(prose, "the prose no longer says who replaces the line").toContain("maintainers replace it");
   });
 
   test("#2318 AC-1: a consumer's AGENTS.md, which always loads, names the rule; rungate's own does not", () => {
