@@ -723,7 +723,10 @@ export function syncReportLines(results: FolderSync[]): string[] {
   const out: string[] = [];
   for (const r of results) {
     if (r.state === "updated") {
-      out.push(`Folder sync: ${r.dir} updated ${short(r.from!)}..${short(r.to!)} (${r.commits} commits)`);
+      // "hooks not run": every call carries `core.hooksPath=/dev/null` (the
+      // isolation), so a repo's post-merge steps — an install, a build — are
+      // deliberately skipped. Said here so nobody assumes they ran.
+      out.push(`Folder sync: ${r.dir} updated ${short(r.from!)}..${short(r.to!)} (${r.commits} commits); hooks not run`);
       for (const c of r.hookCommits) out.push(`  hooks/ changed by ${c}`);
     } else if (r.state === "current") {
       out.push(`Folder sync: ${r.dir} current with ${ORIGIN_MAIN} (${short(r.to ?? r.from ?? "")})`);

@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -547,6 +548,9 @@ describe("#1216: the mechanism has a production caller", () => {
  * that moved two commits — one touching `hooks/` — past a clone.
  */
 describe("#3067: SessionStart fast-forwards a clean main folder", () => {
+  // Each case builds an origin and two clones with real git — ~15 processes —
+  // and measured past bun's 5 s default on a loaded machine (SY-7, 6.0 s).
+  setDefaultTimeout(30_000);
   const noFlags: FileFlags = () => new Map();
   const deps = (flags: FileFlags = noFlags) => ({ git: realGit, fetch: realGit, flags });
   const HOOK_FILE = join("hooks", "X.hook.ts");
@@ -684,6 +688,46 @@ describe("#3067: SessionStart fast-forwards a clean main folder", () => {
     ]);
   });
 
+  /** An executable that writes `marker` when git runs it. */
+  function markerScript(dir: string, name: string, marker: string): string {
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, name);
+    writeFileSync(path, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+    return path;
+  }
+
+  test("SY-11: a repo's own post-merge hook does not run — not even via its own core.hooksPath", () => {
+    const { work, oldHead } = moved("posthook");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const marker = join(FIX, "sync-posthook-ran");
+    const hooks = join(FIX, "sync-posthook-dir");
+    markerScript(hooks, "post-merge", marker);
+    markerScript(join(work, ".git", "hooks"), "post-merge", marker);
+    git(work, ["config", "core.hooksPath", hooks]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(existsSync(marker), "the repo's post-merge hook ran during the sync").toBe(false);
+    expect(syncReportLines([r])[0]).toContain("hooks not run");
+    // The control: the same merge, unisolated, DOES run it — so the fixture is live.
+    git(work, ["checkout", "-q", "--detach", oldHead]);
+    git(work, ["merge", "--ff-only", "-q", "origin/main"]);
+    expect(existsSync(marker), "the fixture's hook never fires, so the case above proves nothing").toBe(true);
+  });
+
+  test("SY-12: a repo-configured core.fsmonitor command does not run during the status read", () => {
+    const { work } = moved("fsmonitor");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const marker = join(FIX, "sync-fsmonitor-ran");
+    git(work, ["config", "core.fsmonitor", markerScript(join(FIX, "sync-fsmonitor-dir"), "monitor", marker)]);
+    writeFileSync(join(work, "a.txt"), "hand edit\n"); // held at the status read, after it has run
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("held");
+    expect(existsSync(marker), "the repo's fsmonitor command ran during the sync").toBe(false);
+    // The control: an unisolated status runs it.
+    execFileSync("git", ["-C", work, "status", "--porcelain"], { encoding: "utf-8" });
+    expect(existsSync(marker), "the fixture's fsmonitor never fires, so the case above proves nothing").toBe(true);
+  });
+
   test("SY-10: the only writes are fetch and merge, each isolated and carrying the write overrides", () => {
     const { work } = moved("recorded");
     git(work, ["checkout", "-q", "--detach", "HEAD"]);
@@ -699,6 +743,13 @@ describe("#3067: SessionStart fast-forwards a clean main folder", () => {
       args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c" && args[i - 1] !== "-C")!;
     const writes = seen.filter(s => !QUERIES.includes(sub(s.args)));
     expect(writes.map(s => sub(s.args)).sort()).toEqual(["fetch", "merge"]);
+    // EVERY call, queries included, carries the isolation: `status` honours a
+    // repo-configured fsmonitor exactly as `merge` honours its hooksPath.
+    expect(seen.length).toBeGreaterThan(writes.length);
+    for (const s of seen) {
+      const argv = s.args.join(" ");
+      for (const [k, v] of GIT_ISOLATION_CONFIG) expect(argv, `${sub(s.args)} lacks ${k}`).toContain(`-c ${k}=${v}`);
+    }
     for (const w of writes) {
       const argv = w.args.join(" ");
       for (const [k, v] of SYNC_WRITE_CONFIG) expect(argv, `${sub(w.args)} lacks ${k}`).toContain(`-c ${k}=${v}`);
