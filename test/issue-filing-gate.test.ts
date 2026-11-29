@@ -126,7 +126,7 @@ import {
 } from "../lib/issue-shape";
 import { loadRungateConfig, readCommittedConfig } from "../lib/config-loader";
 import { DROPPED_CATEGORIES } from "../lib/finding-jury";
-import { duplicateCollisions, type ArbiterRefusal } from "../lib/finding-arbiter";
+import { duplicateCollisions, symptomKeys, type ArbiterRefusal } from "../lib/finding-arbiter";
 import type { FilingAdjudication } from "../lib/issue-filing-gate";
 import { toplevel } from "../lib/launch-base";
 import { readWorktreeRemote, type RemoteReading } from "../lib/worktree-repo";
@@ -6867,7 +6867,7 @@ describe("FG-216..FG-224: a filing is readable by the things that read it", () =
 });
 
 /**
- * FG-296..FG-306 — #3053: a filing names the criterion it serves, or says it
+ * FG-296..FG-308 — #3053: a filing names the criterion it serves, or says it
  * serves none, and the gate asks that with the board's own predicate.
  *
  * One issue filed naming neither turns board-conformance's `criteria-named`
@@ -6882,7 +6882,7 @@ describe("FG-216..FG-224: a filing is readable by the things that read it", () =
  * differently (an id-shaped token no spec states), and FG-304 holds the
  * source to the call.
  */
-describe("FG-296..FG-306: a filing names the criterion it serves (#3053)", () => {
+describe("FG-296..FG-308: a filing names the criterion it serves (#3053)", () => {
   const TITLE = "zqxjCriterionProbe drops a sweep it started";
   const PREAMBLE =
     "`zqxjCriterionProbe` in lib/zqxj-criterion.ts drops 17 of 41 commands, over 6204 runs. " +
@@ -6911,6 +6911,9 @@ describe("FG-296..FG-306: a filing names the criterion it serves (#3053)", () =>
     // Both accepted forms, spelled as the agent would type them.
     expect(v.reason).toContain("`It serves SC-<id>: …`");
     expect(v.reason).toContain(`\`It ${NAMES_NONE}: …\``);
+    // Review of #3061: a consumer-filed issue is not counted short inside its
+    // intake grace (`consumerGrace`), so the refusal claims no timing.
+    expect(v.reason).not.toContain("from the moment");
   });
 
   test("FG-297 CONTROL: the SAME body naming a criterion it serves is ALLOWED, in either namespace", async () => {
@@ -6994,6 +6997,14 @@ describe("FG-296..FG-306: a filing names the criterion it serves (#3053)", () =>
     const v = await verdict(body(null));
 
     expect(criteriaNamedBy({ title: "", body: v.reason }, answerableIds(sweep))).toEqual([]);
+
+    // Review of #3061, pinned rather than changed: the pasted refusal reads as
+    // "serves none" to the board's predicate, so the gate allows it. Refusing
+    // text the board counts answered would make the gate the stricter of two
+    // deciders, and #3053 requires the refusal to quote both forms.
+    const pasted = await verdict(body(v.reason));
+    expect(pasted.outcome).toBe("ALLOW");
+    expect(pasted.reason).toContain(`it says "${NAMES_NONE}"`);
   });
 
   test("FG-304: the gate holds no second opinion about what names a criterion", () => {
@@ -7055,6 +7066,53 @@ describe("FG-296..FG-306: a filing names the criterion it serves (#3053)", () =>
     expect(criteriaForTarget(IDS, slug(null), "acme/widgets").reading, "an unreadable origin").toBe(
       "UNMEASURED",
     );
+  });
+
+  /**
+   * Review of #3061: the two UNMEASURED arms that ALLOW before this stage —
+   * no symptom key, and an unreadable tracker — skipped it. The criterion
+   * question needs no tracker and no key, so neither excuses it (the cap's
+   * argument in `filingGate`), and the refusal is a one-line edit to the
+   * COMMAND, the `--repo` arm's argument for refusing. The body-file arm is
+   * the third and stays UNMEASURED (#3053; FG-301).
+   */
+  test("FG-307: a filing with no symptom key is still asked the criterion question", async () => {
+    const plain = (line: string | null) =>
+      `gh issue create --title "The build is too slow on CI" --body ${shellQuoted(
+        ["The build takes too long and nobody knows why. Claim 4.", `${EXEMPTION_PREFIX} out-of-pr-diff`,
+          ...(line === null ? [] : [line]), FORM_SECTIONS].join("\n\n"),
+      )}`;
+    const run = (c: string) =>
+      adjudicateFiling(filingAttempts(c)[0], async () => measuredCorpus([]), readBodyFile,
+        async () => UNRESOLVED_COMMENT_TARGET, claimsIn(null), IDS);
+
+    expect(symptomKeys(filingFinding(filingAttempts(plain(null))[0], readBodyFile).finding), "the premise").toEqual([]);
+    const v = await run(plain(null));
+    expect(v.outcome).toBe("REFUSE");
+    expect(v.refusal).toBe("MALFORMED");
+    expect(v.reason, "and the unread dedupe is still said").toContain("nothing to deduplicate it on");
+
+    // CONTROL: answered, it is the UNMEASURED it was before #3053.
+    const answered = await run(plain(`It ${NAMES_NONE}: cleanup.`));
+    expect(answered.outcome).toBe("UNMEASURED");
+    expect(answered.refusal).toBe("UNMEASURED");
+  });
+
+  test("FG-308: an unreadable tracker does not excuse a filing that names no criterion", async () => {
+    const why = "zqxj: the open-issue set could not be read";
+    const run = (b: string) =>
+      adjudicateFiling(filingAttempts(cmd(b))[0], async () => unmeasuredCorpus(why), readBodyFile,
+        async () => UNRESOLVED_COMMENT_TARGET, claimsIn(null), IDS);
+
+    const v = await run(body(null));
+    expect(v.outcome).toBe("REFUSE");
+    expect(v.refusal).toBe("MALFORMED");
+    expect(v.reason, "the tracker's own reason is still said").toContain(why);
+
+    // CONTROL: answered, the unreadable tracker stays UNMEASURED with its own reason.
+    const answered = await run(body(`It ${NAMES_NONE}: cleanup.`));
+    expect(answered.outcome).toBe("UNMEASURED");
+    expect(answered.reason).toBe(why);
   });
 });
 

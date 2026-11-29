@@ -1771,8 +1771,8 @@ export function criteriaForTarget(
 export function noCriterionReason(): string {
   return (
     `the filing names no criterion and does not say it serves none, so board-conformance's ` +
-    `criteria-named reading counts it short from the moment it is filed — and that reading runs ` +
-    `inside every open pull request's stage-ladder shard. Name the criterion it serves as ` +
+    `criteria-named reading counts it short, and that reading runs inside every open pull ` +
+    `request's stage-ladder shard. Name the criterion it serves as ` +
     `\`It serves SC-<id>: …\`, using an id a spec under specs/ states, or, if it serves none, ` +
     `write \`It ${NAMES_NONE}: …\` — those words exactly, in lower case`
   );
@@ -2717,13 +2717,36 @@ export async function adjudicateFiling(
         `stdin, or over ${MAX_BODY_FILE_BYTES} bytes), so there was nothing to deduplicate on`,
     };
   }
+
+  // #3053: does it name the criterion it serves, or say it serves none?
+  // `criterionAnswer` is the board's own decider — `criteria-named` and the
+  // `needs-criterion` label both read it — so the gate cannot pass a filing
+  // the board then counts short. Asked here, once, because two arms below
+  // ALLOW as UNMEASURED and the question needs neither a symptom key nor the
+  // tracker: neither may excuse it, which is the cap's argument in
+  // `filingGate`. Refusing there is not a gag — it is a one-line edit to the
+  // command, the `--repo` arm's argument. The body-file arm above stays
+  // UNMEASURED: no body was read to ask about (#3053; review of #3061).
+  const answer = criterionAnswer(
+    { title: attempt.title, body },
+    criteria?.reading === "MEASURED" ? criteria.ids : [],
+  );
+  const unnamed = criteria?.reading === "MEASURED" && !answer.answered;
+  /** An UNMEASURED reading, unless the criterion question already refuses. */
+  const unmeasured = (reason: string): FilingAdjudication =>
+    unnamed
+      ? {
+          ...base,
+          outcome: "REFUSE",
+          refusal: "MALFORMED",
+          reason: `${noCriterionReason()}. Separately, this adjudication was UNMEASURED: ${reason}`,
+        }
+      : { ...base, outcome: "UNMEASURED", refusal: "UNMEASURED", reason };
+
   if (symptomKeys(finding).length === 0) {
-    return {
-      ...base,
-      outcome: "UNMEASURED",
-      refusal: "UNMEASURED",
-      reason: "the filing names no symbol, no file and no reading, so there is nothing to deduplicate it on",
-    };
+    return unmeasured(
+      "the filing names no symbol, no file and no reading, so there is nothing to deduplicate it on",
+    );
   }
 
   // ── which tracker is this going to? ──
@@ -2763,7 +2786,7 @@ export async function adjudicateFiling(
     // written at this distance from the failure can be false for the input
     // it is emitted on, which this file already paid for once in the
     // `--body-file` arm above.
-    return { ...base, outcome: "UNMEASURED", refusal: "UNMEASURED", reason: existing.why };
+    return unmeasured(existing.why);
   }
   const collisions = duplicateCollisions(finding, existing.findings);
   if (collisions.length > 0) {
@@ -2906,18 +2929,10 @@ export async function adjudicateFiling(
   // every row of every decomposed plan. `test/issue-shape.test.ts`'s IS-31
   // is the standing proof that it no longer does.
   const malformed = missingSections(body, "everyday-work");
-  // #3053: and does it name the criterion it serves, or say it serves none?
-  // `criterionAnswer` is the board's own decider — `criteria-named` and the
-  // `needs-criterion` label both read it — so the gate cannot pass a filing
-  // the board then counts short. One refusal names both shortfalls, so the
-  // agent repairs the body once. An unreadable population refuses nothing it
-  // could not read: the declaration still reads, and anything else is
-  // UNMEASURED below, never ALLOW.
-  const answer = criterionAnswer(
-    { title: attempt.title, body },
-    criteria?.reading === "MEASURED" ? criteria.ids : [],
-  );
-  const unnamed = criteria?.reading === "MEASURED" && !answer.answered;
+  // #3053: one refusal names both shortfalls, so the agent repairs the body
+  // once. An unreadable population refuses nothing it could not read: the
+  // declaration still reads, and anything else is UNMEASURED below, never
+  // ALLOW.
   if (malformed.length > 0 || unnamed) {
     return {
       ...base,
