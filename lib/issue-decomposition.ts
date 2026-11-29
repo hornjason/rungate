@@ -817,6 +817,23 @@ export function adrStatus(text: string): AdrStatusName | UnmeasuredAdrStatus {
 }
 
 /**
+ * Read an ADR's status with the unknown case as an arm of its own (#2992).
+ * Every reader under `lib/` and `scripts/` goes through here, so none can ask
+ * "is it accepted?" with one comparison and have an unreadable status answer
+ * "no" by falling through: `unmeasured` is required, and the caller decides
+ * what an unreadable status means at its own call site. A census in
+ * `test/issue-decomposition.test.ts` fails on a comparison of
+ * {@link adrStatus}'s result with a string literal anywhere there.
+ */
+export function matchAdrStatus<T>(
+  text: string,
+  arms: { readonly status: (name: AdrStatusName) => T; readonly unmeasured: (status: UnmeasuredAdrStatus) => T },
+): T {
+  const s = adrStatus(text);
+  return typeof s === "string" ? arms.status(s) : arms.unmeasured(s);
+}
+
+/**
  * Did this change ACCEPT the ADR? True only when it is `accepted` now and was
  * not before — `before` is `null` for a file the earlier commit did not have.
  * An edit to an ADR that was already accepted is not an acceptance (SC-2738);
@@ -824,7 +841,18 @@ export function adrStatus(text: string): AdrStatusName | UnmeasuredAdrStatus {
  * question (#2366).
  */
 export function newlyAccepted(before: string | null, after: string): boolean {
-  return adrStatus(after) === "accepted" && (before === null || adrStatus(before) !== "accepted");
+  // #2992: an unreadable status AFTER is no acceptance, and `adrPlacement`
+  // refuses it by name before asking this. One BEFORE was not accepted (#2955),
+  // so a change that corrects it to `accepted` is an acceptance.
+  return isAccepted(after, { unmeasured: false }) && (before === null || !isAccepted(before, { unmeasured: false }));
+}
+
+/**
+ * Is this ADR `accepted`? What an unreadable status counts as is the caller's
+ * argument, written at each call site, never a fall-through (#2992).
+ */
+function isAccepted(text: string, ifStatusIs: { readonly unmeasured: boolean }): boolean {
+  return matchAdrStatus(text, { status: s => s === "accepted", unmeasured: () => ifStatusIs.unmeasured });
 }
 
 /**
@@ -883,7 +911,10 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   // another ADR accepts in the same push.
   if (why !== null) return before === after ? { kind: "none", rows: [] } : { kind: "unmeasured", rows: [], why };
   if (newlyAccepted(before, after)) return { kind: "accepted", rows: parseDecompositionPlan(after).rows };
-  if (before === null || adrStatus(before) !== "accepted" || adrStatus(after) !== "accepted") return { kind: "none", rows: [] };
+  // #2992: `after` has no unreadable status here (refused above) unless it is
+  // no ADR at all, which places nothing. An unreadable `before` with an
+  // accepted `after` was an acceptance, returned above.
+  if (before === null || !isAccepted(before, { unmeasured: false }) || !isAccepted(after, { unmeasured: false })) return { kind: "none", rows: [] };
   // Counted, not collected: a second copy of a row the table already had
   // once is a line added, so a pasted duplicate reaches decompose and is
   // refused there rather than read as no change (#2582 review).
@@ -965,8 +996,15 @@ export function isAdrDocument(text: string): boolean {
  */
 export function adrStatusRefusal(text: string): string | null {
   if (!isAdrDocument(text)) return null;
-  const s = adrStatus(text);
-  if (typeof s === "string") return null;
+  return matchAdrStatus<string | null>(text, { status: () => null, unmeasured: unmeasuredAdrStatusSentence });
+}
+
+/**
+ * The sentence {@link adrStatusRefusal} prints for a status no reader can
+ * read, naming the value. `lib/spec-deps.ts` prints the same one for an ADR
+ * whose plan it cannot read for that reason (#2992).
+ */
+export function unmeasuredAdrStatusSentence(s: UnmeasuredAdrStatus): string {
   const declares =
     s.unclosed
       ? s.brokenAt !== undefined
@@ -989,5 +1027,8 @@ export function proposedWithPlan(text: string): boolean {
   // The parser's own header, not the looser `hasDecompositionTable`: a table
   // `--decompose` would not read is not a plan it could fail to place
   // (review of #2945).
-  return adrStatus(text) === "proposed" && text.split("\n").some(l => HEADER.test(l));
+  // #2992: an unreadable status is not refused HERE; `adrStatusRefusal`
+  // refuses it by name, and the merge audit asks both.
+  const proposed = matchAdrStatus(text, { status: s => s === "proposed", unmeasured: () => false });
+  return proposed && text.split("\n").some(l => HEADER.test(l));
 }
