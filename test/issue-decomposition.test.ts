@@ -20,6 +20,7 @@ import {
   ADR_STATUSES,
   MAX_FILES,
   MIN_OUTCOME,
+  type AdrStatusName,
   type DecompositionRow,
   type LiveTracker,
   PLAN_BOT_LOGIN,
@@ -28,6 +29,8 @@ import {
   adrStatus,
   adrStatusRefusal,
   isAdrDocument,
+  matchAdrStatus,
+  type UnmeasuredAdrStatus,
   closedIssueCounts,
   decomposedBody,
   hasDecompositionTable,
@@ -2002,5 +2005,112 @@ describe("#2964: an unclosed frontmatter is UNMEASURED, and a note in docs/adr i
       expect(adrStatusRefusal(text), label).not.toBeNull();
       expect(adrPlacement(null, text).kind, label).toBe("unmeasured");
     }
+  });
+});
+
+/**
+ * #2992: `adrStatus` returns a known status or an UNMEASURED one, and a reader
+ * could still compare its result with one literal: it typechecked, and an
+ * unreadable status then read as "not accepted". `lib/spec-deps.ts` did that,
+ * so an ADR whose status no reader can read was skipped with no word. Every
+ * reader now goes through `matchAdrStatus`, whose `unmeasured` arm is
+ * required, and the census below fails while any such comparison exists under
+ * `lib/` or `scripts/`.
+ */
+describe("#2992: every reader of an ADR's status handles the unknown case on its own branch", () => {
+  const doc = (status: string) => `---\nstatus: ${status}\n---\n\n# ADR\n`;
+
+  /**
+   * Each place in `source` where `adrStatus(`'s result is compared with a
+   * string literal: either operand order, strict or loose, across line breaks,
+   * and through a `const` bound to it, within that const's block. `typeof` is
+   * a comparison of the result's type, not of the status, so it is not one.
+   * `calls` counts the call sites read, so a scan that saw none is visible.
+   */
+  function adrStatusLiteralComparisons(source: string): { calls: number; comparisons: string[] } {
+    const out: string[] = [];
+    let calls = 0;
+    for (const m of source.matchAll(/(?<![\w$.])adrStatus\s*\(/g)) {
+      const start = m.index!;
+      const before = source.slice(0, start);
+      if (/\bfunction\s+$/.test(before)) continue;
+      calls++;
+      let end = start + m[0].length - 1;
+      for (let depth = 0; end < source.length; end++) {
+        if (source[end] === "(") depth++;
+        else if (source[end] === ")" && --depth === 0) break;
+      }
+      const lineEnd = source.indexOf("\n", end);
+      const line = source.slice(source.lastIndexOf("\n", start) + 1, lineEnd === -1 ? undefined : lineEnd).trim();
+      const after = source.slice(end + 1);
+      if (!/\btypeof\s*$/.test(before) && (/^\s*[!=]==?\s*["'`]/.test(after) || /["'`]\s*[!=]==?\s*$/.test(before))) out.push(line);
+      const bound = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*$/.exec(before);
+      if (!bound) continue;
+      let stop = end + 1;
+      for (let depth = 0; stop < source.length; stop++) {
+        if (source[stop] === "{") depth++;
+        else if (source[stop] === "}" && --depth < 0) break;
+      }
+      const name = bound[1]!.replaceAll("$", "\\$");
+      const compared = new RegExp(`(?<!typeof\\s+)(?<![\\w$.])${name}\\s*[!=]==?\\s*["'\`]|["'\`]\\s*[!=]==?\\s*${name}(?![\\w$])`, "g");
+      for (const c of source.slice(end + 1, stop).matchAll(compared)) out.push(`${line} … ${c[0]}`);
+    }
+    return { calls, comparisons: out };
+  }
+
+  /** Every `.ts` file under `lib/` and `scripts/`, relative to the repository root. */
+  function sources(): string[] {
+    const root = join(import.meta.dir, "..");
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory()) walk(rel);
+        else if (rel.endsWith(".ts")) out.push(rel);
+      }
+    };
+    walk("lib");
+    walk("scripts");
+    return out;
+  }
+
+  test("matchAdrStatus hands each known status to `status`, by name, and an unreadable one to `unmeasured`", () => {
+    const arms = {
+      status: (s: AdrStatusName) => `status ${s}`,
+      unmeasured: (u: UnmeasuredAdrStatus) => `unmeasured ${JSON.stringify(u)}`,
+    };
+    for (const s of ADR_STATUSES) expect(matchAdrStatus(doc(s), arms), s).toBe(`status ${s}`);
+    expect(matchAdrStatus(doc("acepted"), arms)).toBe('unmeasured {"unmeasured":"acepted"}');
+    expect(matchAdrStatus("# no frontmatter\n\nstatus: accepted\n", arms)).toBe('unmeasured {"unmeasured":null}');
+    expect(matchAdrStatus("---\nstatus: accepted\n", arms)).toBe('unmeasured {"unmeasured":null,"unclosed":true}');
+  });
+
+  test("the census sees a comparison in either order, across lines and through a const; typeof and another block are not one", () => {
+    const flagged = [
+      `if (adrStatus(text) !== "accepted" || !hasDecompositionTable(text)) continue;`,
+      `return adrStatus(t) === 'proposed';`,
+      'return adrStatus(t) == `accepted`;',
+      `return "accepted" === adrStatus(t);`,
+      `return adrStatus(\n  text,\n) != "accepted";`,
+      `const s = adrStatus(text);\nif (s === "accepted") go();`,
+      `const s: AdrStatusName | UnmeasuredAdrStatus = adrStatus(text);\nreturn "proposed" !== s;`,
+    ];
+    const clean = [
+      `const s = adrStatus(text);\nreturn typeof s === "string" ? a(s) : b(s);`,
+      `return typeof adrStatus(t) === "string";`,
+      `export function adrStatus(text: string): X {\n  return lines[0] === "---" ? a : b;\n}`,
+      `return adrStatusRefusal(text) !== "x";`,
+      `function f() {\n  const s = adrStatus(t);\n  return g(s);\n}\nconst h = (s: string) => s === "accepted";`,
+    ];
+    for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.length, src).toBe(1);
+    for (const src of clean) expect(adrStatusLiteralComparisons(src).comparisons, src).toEqual([]);
+  });
+
+  test("no reader under lib/ or scripts/ compares adrStatus's result with one literal", () => {
+    const root = join(import.meta.dir, "..");
+    const read = sources().map(f => ({ f, ...adrStatusLiteralComparisons(readFileSync(join(root, f), "utf-8")) }));
+    expect(read.length, "no source listed, so this case measured nothing").toBeGreaterThan(100);
+    expect(read.filter(r => r.calls > 0).map(r => r.f), "the census found no caller, so it measured nothing").toContain("lib/issue-decomposition.ts");
+    expect(read.flatMap(r => r.comparisons.map(c => `${r.f}: ${c}`))).toEqual([]);
   });
 });

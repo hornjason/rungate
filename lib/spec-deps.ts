@@ -47,12 +47,13 @@ import { existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import { phaseOf } from "./board-mirror";
 import {
-  adrStatus,
   cells,
   hasDecompositionTable,
+  matchAdrStatus,
   parseDecompositionPlan,
   plain,
   rowCells,
+  unmeasuredAdrStatusSentence,
   type DecompositionRow,
 } from "./issue-decomposition";
 
@@ -138,12 +139,17 @@ export interface DependencyPlan {
  * | 3 | considered, no phase | nobody carries a `Phase N` milestone: `plan-spec` never ran, or the naming drifted from `phaseOf` |
  * | 5 | a truncated blocker list | an unread edge past the page boundary reads as missing and gets re-added |
  * | 6 | an accepted plan that does not parse names an open issue | a link it declares cannot be checked, so "nothing missing" would be a guess |
+ * | 7 | an ADR carries a Decomposition table and a status no reader can read | whether it is accepted, so whether it declares any link, was never read (#2992) |
  *
- * Rows 1-3 are reads that could not be taken. Rows 5 and 6 are orthogonal —
+ * Rows 1-3 are reads that could not be taken. Rows 5 to 7 are orthogonal —
  * the phases can be fine while the live edge list is short, or a declaration
  * unread — so they are checked alongside. Row 6 takes the paths
  * {@link unreadPlansThatMatter} returns, never every unparseable plan: one
- * that names no open issue provably declares nothing owed. The one-phase row (#2239) is gone with phase order (ADR-021):
+ * that names no open issue provably declares nothing owed. Row 7 takes every
+ * such ADR {@link unreadPlansThatMatter} is handed, whichever issues it names:
+ * a status is a one-line fix, and the merge audit already refuses a pull
+ * request that changes an ADR whose status it cannot read, so one on main is
+ * a defect to name, not an old shape to live with. The one-phase row (#2239) is gone with phase order (ADR-021):
  * one phase is a sound read, and the plan is what planning declared.
  */
 export function degenerateReasons(r: {
@@ -152,7 +158,7 @@ export function degenerateReasons(r: {
   readonly phases: readonly number[];
   readonly includeClosed: boolean;
   readonly truncated: readonly number[];
-  readonly unreadPlans: readonly string[];
+  readonly unreadPlans: readonly UnreadPlanRef[];
 }): string[] {
   const out: string[] = [];
   if (r.read === 0) {
@@ -180,11 +186,19 @@ export function degenerateReasons(r: {
         `reads as missing and would be re-added`,
     );
   }
-  if (r.unreadPlans.length > 0) {
+  const tables = r.unreadPlans.filter(u => u.statusUnmeasured === undefined).map(u => u.path);
+  if (tables.length > 0) {
     out.push(
-      `${r.unreadPlans.length} accepted plan(s) do not parse and name an open issue (${r.unreadPlans.join(", ")}) — ` +
+      `${tables.length} accepted plan(s) do not parse and name an open issue (${tables.join(", ")}) — ` +
         `a link they declare cannot be checked. Bring the Decomposition table to the shape ` +
         `plan-issues reads, and re-run`,
+    );
+  }
+  for (const u of r.unreadPlans) {
+    if (u.statusUnmeasured === undefined) continue;
+    out.push(
+      `${u.path} carries a Decomposition table and ${u.statusUnmeasured} — a link its plan declares ` +
+        `cannot be checked. Correct its status, and re-run`,
     );
   }
   return out;
@@ -240,11 +254,24 @@ export function declaredDependencies(
   return [...out.values()];
 }
 
-/** An accepted ADR whose Decomposition table does not parse, kept whole for {@link unreadPlansThatMatter}. */
+/**
+ * An ADR with a Decomposition table whose plan cannot be read, kept whole for
+ * {@link unreadPlansThatMatter}: accepted, with a table that does not parse,
+ * or carrying a status no reader can read.
+ */
 export interface UnreadablePlan {
   readonly path: string;
   readonly text: string;
+  /**
+   * #2992: present when its STATUS is why: no reader can say whether it is
+   * accepted, and this is the sentence `adrStatusRefusal` prints, naming the
+   * value. Absent, it was read as accepted and its table does not parse.
+   */
+  readonly statusUnmeasured?: string;
 }
+
+/** An unread plan as {@link degenerateReasons} names it: its path, and why when its status is the reason. */
+export type UnreadPlanRef = Pick<UnreadablePlan, "path" | "statusUnmeasured">;
 
 /**
  * Every accepted ADR's Decomposition under `<root>/docs/adr`, read once.
@@ -252,7 +279,9 @@ export interface UnreadablePlan {
  * An accepted plan whose table no longer parses (older ADRs used a shape the
  * parser refuses) declares nothing it can read: it is returned in
  * `unreadable`, so the caller says so, never dropped silently — and
- * {@link unreadPlansThatMatter} decides whether it can still owe a link.
+ * {@link unreadPlansThatMatter} decides whether it can still owe a link. So is
+ * a plan under a status no reader can read (#2992), with the reason: it may be
+ * accepted, and was skipped as "not accepted" with no word.
  */
 export function readDeclaredPlans(root: string): { plans: DeclaredPlan[]; unreadable: UnreadablePlan[] } {
   const dir = join(root, "docs", "adr");
@@ -262,7 +291,17 @@ export function readDeclaredPlans(root: string): { plans: DeclaredPlan[]; unread
   for (const name of readdirSync(dir).filter(n => /^ADR-\d+.*\.md$/.test(n)).sort()) {
     const path = `docs/adr/${name}`;
     const text = readFileSync(join(dir, name), "utf-8");
-    if (adrStatus(text) !== "accepted" || !hasDecompositionTable(text)) continue;
+    // No table declares no link, whatever the status says.
+    if (!hasDecompositionTable(text)) continue;
+    const read = matchAdrStatus<"plan" | "no-plan" | { readonly why: string }>(text, {
+      status: s => (s === "accepted" ? "plan" : "no-plan"),
+      unmeasured: u => ({ why: unmeasuredAdrStatusSentence(u) }),
+    });
+    if (read === "no-plan") continue;
+    if (read !== "plan") {
+      unreadable.push({ path, text, statusUnmeasured: read.why });
+      continue;
+    }
     const plan = parseDecompositionPlan(text);
     if (plan.reading === "MEASURED") plans.push({ path, rows: plan.rows });
     else unreadable.push({ path, text });
@@ -271,8 +310,9 @@ export function readDeclaredPlans(root: string): { plans: DeclaredPlan[]; unread
 }
 
 /**
- * The unparseable plans that could still declare a link the tracker owes —
- * row 6 of {@link degenerateReasons}' table.
+ * The unread plans that could still declare a link the tracker owes — rows 6
+ * and 7 of {@link degenerateReasons}' table. A plan under a status no reader
+ * can read is always one (row 7, #2992); the rest of this is about row 6.
  *
  * Every declared edge needs its row's OWN issue open: {@link declaredDependencies}
  * skips a row whose issue has closed, in both of its cells. A row names its
@@ -292,7 +332,7 @@ export function readDeclaredPlans(root: string): { plans: DeclaredPlan[]; unread
 export function unreadPlansThatMatter(
   unreadable: readonly UnreadablePlan[],
   issues: readonly Pick<DepIssue, "title" | "state">[],
-): string[] {
+): UnreadablePlan[] {
   const titles = issues.filter(i => i.state === "OPEN" && i.title.trim() !== "").map(i => i.title.trim());
   const owes = (line: string): boolean => {
     const read = line.replaceAll("\\|", "|").replaceAll("`", "");
@@ -302,7 +342,7 @@ export function unreadPlansThatMatter(
     const declaresNothing = c.length >= 5 && named.every(t => plain(c[1]!) === t) && c.slice(4).every(x => cells(x).length === 0);
     return !declaresNothing;
   };
-  return unreadable.filter(u => u.text.split("\n").some(owes)).map(u => u.path);
+  return unreadable.filter(u => u.statusUnmeasured !== undefined || u.text.split("\n").some(owes));
 }
 
 /**
@@ -323,7 +363,7 @@ export function unreadPlansThatMatter(
 export function dependencyPlan(
   issues: readonly DepIssue[],
   declared: readonly DepEdge[],
-  opts: { readonly includeClosed?: boolean; readonly unreadPlans?: readonly string[] } = {},
+  opts: { readonly includeClosed?: boolean; readonly unreadPlans?: readonly UnreadPlanRef[] } = {},
 ): DependencyPlan {
   const considered = issues.filter(i => opts.includeClosed || i.state === "OPEN");
   const unphased: number[] = [];

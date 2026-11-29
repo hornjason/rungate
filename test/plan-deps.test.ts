@@ -217,17 +217,17 @@ describe("SC-2606: readDeclaredPlans reads accepted ADRs' Decomposition tables, 
           u("ADR-9-not-the-outcome.md", "| — | something else entirely | Alpha opens the door | — | — |"),
         ],
         issues,
-      ),
+      ).map(p => p.path),
     ).toEqual(["ADR-1-open-blocked.md", "ADR-6-named-as-blocker.md", "ADR-7-too-short.md", "ADR-8-blocks.md", "ADR-9-not-the-outcome.md"]);
   });
 
   test("SC-2606: the title is matched as plan-issues filed it — backticks dropped, an escaped pipe read as a pipe", () => {
     const issues = [iss(10, 0, { title: "fix cells() for a|b inputs" })];
-    expect(unreadPlansThatMatter([{ path: "p.md", text: "| — | fix `cells()` for a\\|b inputs | x | — | #3 |" }], issues)).toEqual(["p.md"]);
+    expect(unreadPlansThatMatter([{ path: "p.md", text: "| — | fix `cells()` for a\\|b inputs | x | — | #3 |" }], issues).map(p => p.path)).toEqual(["p.md"]);
   });
 
   test("SC-2606: an unparseable plan naming an open issue makes the reading UNMEASURED, naming it", () => {
-    const plan = dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]), { unreadPlans: ["docs/adr/ADR-007-old.md"] });
+    const plan = dependencyPlan([iss(10, 0), iss(20, 1)], edges([20, 10]), { unreadPlans: [{ path: "docs/adr/ADR-007-old.md" }] });
     expect(plan.reading).toBe("UNMEASURED");
     expect(plan.unmeasuredReasons.join(" ")).toContain("docs/adr/ADR-007-old.md");
     // The pair: none named, the same input is MEASURED.
@@ -241,6 +241,100 @@ describe("SC-2606: readDeclaredPlans reads accepted ADRs' Decomposition tables, 
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * #2992: `readDeclaredPlans` compared an ADR's status with `"accepted"` alone,
+ * so a status no reader can read meant "not accepted" and the ADR was skipped
+ * with no word: whatever links its plan declares were never planned, and the
+ * reading said the tracker carried every declared dependency. It is now
+ * UNMEASURED by name, whichever issues its rows name, since whether it is
+ * accepted at all was never read.
+ */
+describe("#2992: an ADR whose status no reader can read is UNMEASURED by name, never skipped", () => {
+  const TABLE =
+    "| Criterion | Outcome | Files | Milestone | Blocked by |\n|---|---|---|---|---|\n" + "| CRC-C2 | the work that waits on issue ten | lib/b.ts | Phase 1 | #10 |";
+  // The row names its own issue by its outcome, which is the title it was filed under.
+  const waits = () => iss(20, 1, { title: "the work that waits on issue ten" });
+  const adr = (status: string, body = TABLE) =>
+    `---\ndoc-type: adr\nstatus: ${status}\n---\n\n# A decision\n\n## Decomposition\n\n${body}\n`;
+  function tree(files: Record<string, string>): string {
+    const root = mkdtempSync(join(tmpdir(), "plan-deps-2992-"));
+    mkdirSync(join(root, "docs", "adr"), { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(root, "docs", "adr", name), text);
+    return root;
+  }
+  const reading = (root: string, issues: DepIssue[]) => {
+    const got = readDeclaredPlans(root);
+    return dependencyPlan(issues, declaredDependencies(got.plans, issues), { unreadPlans: unreadPlansThatMatter(got.unreadable, issues) });
+  };
+
+  test("`status: acepted` with a plan table is an UNMEASURED line naming the file and the value", () => {
+    const root = tree({
+      "ADR-005-typo.md": adr("acepted"),
+      // No table: it declares no link whatever its status says, so nothing is owed.
+      "ADR-006-typo-no-table.md": adr("acepted", "No plan here."),
+      "ADR-007-proposed.md": adr("proposed"),
+    });
+    try {
+      const got = readDeclaredPlans(root);
+      expect(got.plans).toEqual([]);
+      expect(got.unreadable.map(u => u.path)).toEqual(["docs/adr/ADR-005-typo.md"]);
+      expect(got.unreadable[0]!.statusUnmeasured ?? "").toContain('"acepted"');
+      const plan = reading(root, [iss(10, 0), waits()]);
+      expect(plan.reading).toBe("UNMEASURED");
+      const line = plan.unmeasuredReasons.find(r => r.includes("docs/adr/ADR-005-typo.md")) ?? "";
+      expect(line).toContain("UNMEASURED");
+      expect(line).toContain('"acepted"');
+      expect(line, "named as a table that does not parse").not.toContain("do not parse");
+      // Even when its rows name no open issue: whether it is accepted was never read.
+      expect(reading(root, [iss(30, 0), iss(40, 1)]).reading).toBe("UNMEASURED");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the pair: the same tree with the status corrected is MEASURED, and its declared link is missing", () => {
+    const root = tree({ "ADR-005-typo.md": adr("accepted"), "ADR-007-proposed.md": adr("proposed") });
+    try {
+      expect(readDeclaredPlans(root).unreadable).toEqual([]);
+      const plan = reading(root, [iss(10, 0), waits()]);
+      expect(plan.reading).toBe("MEASURED");
+      expect(keys(plan.missing)).toEqual(["20<-10"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("plan-deps --write over that tree writes nothing and refuses, naming the file", async () => {
+    const root = tree({ "ADR-005-typo.md": adr("acepted") });
+    const calls: string[] = [];
+    const gh: PlanDepsGitHub = {
+      createClient: (() => ({}) as never) as PlanDepsGitHub["createClient"],
+      readIssues: async () => [iss(10, 0), waits()],
+      readPlans: readDeclaredPlans,
+      addBlockers: async (_repo, blocked, blockers) => void calls.push(`#${blocked} +${[...blockers].join(",")}`),
+    };
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (x: string) => void out.push(String(x));
+    console.error = (x: string) => void out.push(String(x));
+    let code;
+    try {
+      code = await planDepsMain(["--repo", "o/r", "--write", "--milestone-prefix", "Convergence", "--project-root", root], gh);
+    } finally {
+      console.log = log;
+      console.error = err;
+      rmSync(root, { recursive: true, force: true });
+    }
+    const text = out.join("\n");
+    expect(text).toContain("UNMEASURED");
+    expect(text).toContain("docs/adr/ADR-005-typo.md");
+    expect(text).not.toContain("already carries every declared dependency");
+    expect(calls).toEqual([]);
+    expect(code).toBe(REFUSAL_EXIT);
   });
 });
 
