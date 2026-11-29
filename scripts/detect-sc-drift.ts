@@ -97,12 +97,14 @@ const PATH_RUN = /[\p{L}\p{M}\p{N}_.@~/+-]+/gu;
 const PATH_OR_GLOB_SPAN = /[\p{L}\p{M}\p{N}_.@~/+*-]+/gu;
 
 /**
- * A wildcard with a path character on both sides, or a wildcard directory
- * (`**` + `/lib/x.ts`, #2969): its span is a glob, a pattern rather than a file.
- * A leading wildcard has nothing before it, so the first rule alone read
- * `**` + `/lib/x.ts` as the file `lib/x.ts`.
+ * A wildcard with a path character on both sides: its span is a glob, a
+ * pattern rather than a file. A leading wildcard directory (`**` + `/lib/x.ts`)
+ * is deliberately NOT a glob here: read as unmeasured it is never
+ * existence-checked, and a missing file stopped gating sync-sc-status (review
+ * round 1 of #3021). It reads as the file after it, as main reads it, until
+ * #3032 matches a glob against the tree.
  */
-const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]|\*+\//u;
+const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
 
 /**
  * One token of criterion prose, read as paths, by the rules tabled in

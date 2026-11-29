@@ -450,8 +450,11 @@ const PATH_TOKEN_RULES: Array<{ token: string; reads: string[]; subject: Subject
   { token: "src/**/x.ts", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "a double-star glob is still a glob, not emphasis" },
   { token: "src/*a*/lib/x.ts", reads: [], subject: "dropped", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "stars around a segment that is no file name are a glob, not emphasis" },
   // #2969 (scope from review round 4 of #2968): `main` here is f2c960614.
-  { token: "**/lib/x.ts", reads: [], subject: "dropped", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "a leading wildcard directory is a glob, not the file after it" },
-  { token: "*/lib/x.ts", reads: [], subject: "dropped", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "likewise a single-star leading directory" },
+  // Review round 1 of #3021: a leading-wildcard glob read as unmeasured is never existence-checked,
+  // so a missing file stopped gating sync-sc-status. It reads as main read it until #3032 matches
+  // globs against the tree.
+  { token: "**/lib/x.ts", reads: ["lib/x.ts"], subject: "lib/x.ts", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "a leading wildcard directory is a glob, not the file after it" },
+  { token: "*/lib/x.ts", reads: ["lib/x.ts"], subject: "lib/x.ts", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "likewise a single-star leading directory" },
 ];
 
 describe("#2897: one table of token rules, run through both readers", () => {
@@ -466,7 +469,7 @@ describe("#2897: one table of token rules, run through both readers", () => {
 
   test("the table names main's reading for every row, and says which rows changed", () => {
     const changed = PATH_TOKEN_RULES.filter(r => JSON.stringify(r.main) !== JSON.stringify({ reads: r.reads, subject: r.subject })).map(r => r.token);
-    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/*a*/lib/x.ts", "**/lib/x.ts", "*/lib/x.ts"]);
+    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/*a*/lib/x.ts"]);
   });
 });
 
@@ -530,10 +533,13 @@ describe("#2969: a contains clause bound to a file drift detection does not read
     expect(r.unmeasured).toEqual([]);
   });
 
-  test("a leading-wildcard glob is not read as the file after it, and its clause is reported", () => {
+  // Review round 1 of #3021 (high): reading a leading-wildcard glob as unmeasured stopped a missing
+  // file from gating sync-sc-status: drift exited 0 and the box could be ticked. Until #3032 matches
+  // a glob against the tree, the clause is existence-checked as main checks it, so a missing file drifts.
+  test("a leading-wildcard clause over a missing file still drifts, so sync-sc-status refuses the tick", () => {
     const r = driftOf(["- [ ] SC-9564: **/lib/gone.ts contains [foo]"]);
-    expect(r.drifted, "main read the glob as lib/gone.ts and reported it missing").toEqual([]);
-    expect(r.unmeasured.map(d => [d.path, d.why])).toEqual([["**/lib/gone.ts", GLOB]]);
+    expect(r.drifted.length, "a missing file under a leading wildcard went ungated").toBeGreaterThan(0);
+    expect(r.unmeasured.map(d => d.path)).not.toContain("**/lib/gone.ts");
   });
 
   test("each kind of file this reader does not read says why", () => {
