@@ -84,7 +84,11 @@ export interface CensusTrigger {
   event: string;
   /** Repo-relative test paths. Empty on a row that derives its targets. */
   tests: string[];
-  fires(c: Change): boolean;
+  /**
+   * Whether this change trips the row. `tree` is for a row whose event is a
+   * property of the changed FILE rather than of its diff lines (#3019).
+   */
+  fires(c: Change, tree: CensusTree): boolean;
   /**
    * Targets resolved against the TREE rather than written down (#1442).
    *
@@ -240,7 +244,7 @@ const WRITE_CALL = new RegExp(
 export const ANTI_SCANNED_DIRS = ["gates", "lib", "scripts"] as const;
 
 /**
- * A `process.env.<CAPS>` write, and a `delete` of one: the two lines that put
+ * A `process.env.<CAPS>` write, and a `delete` of one: the two spellings that put
  * a test file into `test/late-env-spawn.test.ts`'s population (#3019). A
  * second spelling of `ENV_WRITE` and `ENV_DELETE` in `lib/late-env-spawn.ts`,
  * which keeps them private; `test/census-routing.test.ts` holds the two
@@ -248,6 +252,17 @@ export const ANTI_SCANNED_DIRS = ["gates", "lib", "scripts"] as const;
  */
 export const LATE_ENV_WRITE = /\bprocess\.env\.([A-Z][A-Z0-9_]*)\s*=(?![=>])/;
 export const LATE_ENV_DELETE = /\bdelete\s+process\.env\.([A-Z][A-Z0-9_]*)/;
+
+/**
+ * Whether a test file's source puts it in the late-env scan's population,
+ * read the way the scan reads it: over the whole comment- and
+ * literal-blanked text, so a write in a comment or a string is not one, and
+ * a write split across lines still is (the `\s*` spans the newline).
+ */
+export function writesProcessEnv(testFileText: string): boolean {
+  const blanked = stripJsComments(testFileText, { blankLiterals: true });
+  return LATE_ENV_WRITE.test(blanked) || LATE_ENV_DELETE.test(blanked);
+}
 
 export const CENSUS_TRIGGERS: CensusTrigger[] = [
   {
@@ -446,18 +461,25 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
   },
   {
     // #3019. `test/late-env-spawn.test.ts` (#1096) asks every spawn without
-    // `env:` in a test file that writes `process.env` for a stated reason, so
-    // a diff that adds or changes such a write can redden it in a file the
-    // diff never touches. PR #3009 passed the census line (137 files) locally
-    // and failed two of its cases on CI. A removed write fires too: a changed
-    // line is a removal and an addition. The patterns are the scan's own.
+    // `env:` in a test file that writes `process.env` for a stated reason.
+    // PR #3009 added such a write, passed the census line (137 files)
+    // locally and failed two of its cases on CI.
+    //
+    // The scan's population is a property of the FILE, not of a line: a
+    // bare spawn added beside an unchanged write, an `env:` dropped from a
+    // spawn, or a write un-commented by deleting only `/*` and `*/` each
+    // redden it with no write on any diff line (round 1, PR #3033). So the
+    // row reads the changed file as it is now, the way the scan reads it. A
+    // removed write fires too: the file may have left the population, and
+    // the scan asserts that population is non-empty.
     id: "late-env-write",
-    event: "touched a process.env write in a test file",
+    event: "touched a test file that writes process.env",
     tests: ["test/late-env-spawn.test.ts"],
-    fires: c =>
+    fires: (c, tree) =>
       inDir(c.path, "test") &&
       c.path.endsWith(".test.ts") &&
-      [...c.added, ...c.removed].some(l => LATE_ENV_WRITE.test(l) || LATE_ENV_DELETE.test(l)),
+      (c.removed.some(l => LATE_ENV_WRITE.test(l) || LATE_ENV_DELETE.test(l)) ||
+        (existsSync(join(tree.root, c.path)) && writesProcessEnv(readFileSync(join(tree.root, c.path), "utf8")))),
   },
   {
     // #2477. `test/anti.test.ts` refuses a consumer's name in any non-test
@@ -1586,7 +1608,7 @@ export function censusTestsFor(
   const tree = censusTree(root);
   const fired: CensusRouting["fired"] = [];
   for (const trigger of CENSUS_TRIGGERS) {
-    const matched = changes.filter(c => trigger.fires(c));
+    const matched = changes.filter(c => trigger.fires(c, tree));
     // A derived row drops the changes whose derivation resolved to nothing,
     // so a row with no surviving change is ABSENT rather than present and
     // empty. The two read identically in the output and are different facts:
