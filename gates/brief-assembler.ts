@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync, existsSync } from "fs";
-import { join, basename, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join, basename } from "path";
 import { plantCanaries, getDefaultCanaries } from "../lib/canary.js";
 import { tryLoadRungateConfig } from "../lib/config-loader";
-import { shipSkillPath } from "../lib/ship-skill-folder";
+import { GATED_BRIEF_AGENT, loadBriefPolicySet } from "../lib/agent-brief-validation";
+import { getPaiDir } from "../hooks/lib/paths";
 import { briefPolicyMap, compileBriefPolicy } from "../lib/brief-policy-pattern";
 import {
   classifyContextDoc, classifyContextDocs, contextDocLines, contextDocNotes, hasBriefUnsafeChars,
@@ -23,35 +23,6 @@ export interface AssembleResult {
   acCount: number;
   contextFileCount: number;
   validated: boolean;
-}
-
-/**
- * The brief policies as the package ships them.
- *
- * #1174: this was `$HOME/.claude/skills/ship/brief-policies.json` and nothing
- * else — a path that exists on exactly one machine — while the
- * `config/brief-policies.json` the tarball actually carries was never read.
- * "A control that can only run on one laptop is the same fail-open as #140",
- * which is what `lib/issue-closure-audit.ts` says about its own
- * `~/.rungate/{slug}/run/`.
- *
- * Resolved from this module's own location, so it follows the package to
- * wherever it is installed. `lib/package-closure.ts` reads this expression
- * statically and fails the suite if `config/` ever leaves `files[]`.
- */
-const PACKAGED_BRIEF_POLICIES = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "config",
-  "brief-policies.json",
-);
-
-/**
- * A local edit layered over the shipped policies, in the ship skill's folder
- * (`ship-issue` before `ship`, #2932). Absent is the normal case.
- */
-function briefPoliciesOverride(): string {
-  return shipSkillPath(join(process.env.HOME || "", ".claude"), "brief-policies.json");
 }
 
 export async function assembleBrief(opts: AssembleBriefInput): Promise<AssembleResult> {
@@ -365,7 +336,11 @@ function buildReportSection(): string {
 }
 
 /**
- * Shipped policies, with the `$HOME` copy layered over them when it exists.
+ * Shipped policies, with the copy under the PAI directory (`PAI_DIR`, else
+ * `~/.claude`: the `BASE_DIR` the brief guard is handed, review of #3007)
+ * layered over them per agent type:
+ * `loadBriefPolicySet`, the one loader the brief guard reads too (#2993), so
+ * an absent, empty or malformed file reads one way in both.
  *
  * Deliberately unguarded. The previous reader wrapped the parse in `catch {}`
  * and fell through to a hardcoded second copy of the patterns, so a trailing
@@ -375,32 +350,11 @@ function buildReportSection(): string {
  * is explicit that a corrupt config is never a missing config.
  */
 export function loadBriefPolicies(): any {
-  if (!existsSync(PACKAGED_BRIEF_POLICIES)) {
-    throw new Error(
-      `brief policies not found at ${PACKAGED_BRIEF_POLICIES}. The package ships ` +
-        `config/brief-policies.json; an installation without it cannot validate a brief, ` +
-        `and UNMEASURED refuses rather than passing.`,
-    );
+  const set = loadBriefPolicySet(getPaiDir());
+  if ("unreadable" in set) {
+    throw new Error(`${set.unreadable}. An unreadable policy file cannot validate a brief, and UNMEASURED refuses rather than passing.`);
   }
-  const shipped = JSON.parse(readFileSync(PACKAGED_BRIEF_POLICIES, "utf-8"));
-  const overridePath = briefPoliciesOverride();
-  if (!existsSync(overridePath)) return shipped;
-
-  // Per agent type, so an override naming only `marcus` does not delete the
-  // shipped `quinn` and `rook` entries.
-  const override = JSON.parse(readFileSync(overridePath, "utf-8"));
-  // Review of #2960: an override whose `policies` is not an object was spread
-  // in silently (a string spreads its characters, null spreads nothing), so a
-  // corrupt override read as an absent one. It refuses, as the guard does.
-  const map = briefPolicyMap(override);
-  if (!map.ok) {
-    throw new Error(`brief policies override ${overridePath} ${map.why}. An unreadable override cannot validate a brief, so this refuses.`);
-  }
-  return {
-    ...shipped,
-    ...override,
-    policies: { ...shipped.policies, ...map.policies },
-  };
+  return set;
 }
 
 function validateBrief(brief: string): boolean {
@@ -421,9 +375,9 @@ export function validateBriefAgainst(brief: string, policies: any): boolean {
   if (!map.ok) {
     throw new Error(`brief policies ${map.why}. An unreadable policy file cannot validate a brief, so this refuses.`);
   }
-  const compiled = compileBriefPolicy((map.policies.marcus as { requiredPatterns?: unknown } | null | undefined)?.requiredPatterns);
+  const compiled = compileBriefPolicy((map.policies[GATED_BRIEF_AGENT] as { requiredPatterns?: unknown } | null | undefined)?.requiredPatterns);
   if (!compiled.ok) {
-    throw new Error(`brief policies for "marcus": ${compiled.why}. An unreadable policy cannot validate a brief, so this refuses.`);
+    throw new Error(`brief policies for "${GATED_BRIEF_AGENT}": ${compiled.why}. An unreadable policy cannot validate a brief, so this refuses.`);
   }
   return compiled.patterns.every(p => p.re.test(brief));
 }
