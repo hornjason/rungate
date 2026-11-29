@@ -25,6 +25,7 @@ import { boardInit, type BoardApi, type ProjectReading } from "../lib/board-init
 import { readBoardProjectId } from "../lib/config-readers";
 import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
 import { createGitHubClient, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
+import { nextCursor } from "../lib/graphql-cursor";
 import { resolveRepo } from "./status-view";
 
 /** A reading not taken, or a run asked for wrongly. Nothing was written to config. */
@@ -171,7 +172,11 @@ interface Paged<T> {
   nodes?: unknown;
 }
 
-/** Every page of a connection, refused unless what was read is its whole `totalCount`. */
+/**
+ * Every page of a connection, refused unless what was read is its whole
+ * `totalCount`. Whether another page exists is `nextCursor`'s to say
+ * (SC-2721), so a page that cannot say is refused, never read as the last.
+ */
 async function pagedWhole<T>(what: string, page: (cursor: string | null) => Promise<Paged<T> | undefined>): Promise<T[]> {
   const all: T[] = [];
   let cursor: string | null = null;
@@ -181,9 +186,10 @@ async function pagedWhole<T>(what: string, page: (cursor: string | null) => Prom
     if (!conn || !Array.isArray(conn.nodes) || typeof conn.totalCount !== "number") throw new Error(`the ${what} could not be read`);
     total = conn.totalCount;
     all.push(...(conn.nodes as T[]));
-    if (conn.pageInfo?.hasNextPage !== true) break;
-    if (typeof conn.pageInfo.endCursor !== "string") throw new Error(`the ${what} gave a next page with no cursor`);
-    cursor = conn.pageInfo.endCursor;
+    const next = nextCursor(conn.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") throw new Error(`the ${what} could not be read whole: ${next.why}`);
+    cursor = next.cursor;
   }
   if (all.length !== total) throw new Error(`there are ${total} ${what} and ${all.length} were read`);
   return all;
