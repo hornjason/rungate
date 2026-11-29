@@ -44,6 +44,7 @@
 import { execFileSync } from "child_process";
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
+import ts from "typescript";
 
 import { LINE_CITATION } from "../lib/line-citation";
 import { SC_SOURCE_DIRS, scMentionPattern, TRACKED_ID_PREFIX_SOURCE } from "../lib/sc-ids";
@@ -135,14 +136,12 @@ export interface CensusTrigger {
  * silent. Twenty-one would not have been acceptable; three is small enough
  * to read.
  *
- * #2966 adds a fourth, and it can never be derived: `census-emitter-shapes`
- * checks that every emitter `lib/scaffold/` exports is one the walk reads. It
- * names no emitter itself (it plants callers in a scratch tree), and a
- * `lib/scaffold/` change is exactly when it can go red. That suite asserts
- * it is routed for one.
+ * #2966 added a fourth, `census-emitter-shapes`, because it named no emitter.
+ * #2995 took it out again: it now names the emitters it expects on this tree,
+ * so the walk sees it, and its last case asserts a `lib/scaffold/` change
+ * still routes it.
  */
 export const WORKFLOW_SUITES_THE_WALK_CANNOT_SEE = [
-  "test/census-emitter-shapes.test.ts",
   "test/failure-intake-promotion.test.ts",
   "test/no-fixed-window-slices.test.ts",
   "test/test-command-agreement.test.ts",
@@ -1104,29 +1103,349 @@ export function testPopulationCensusSuites(root: string): string[] {
  * and that is the acknowledged false positive: it costs one test file in a
  * local run, against a miss that costs a CI round.
  *
- * #2966: an emitter is read by its SHAPE, `build…Workflow`, `build…Step` or
- * `build…Job`, singular or plural (`buildShardMarkerSteps`, review of PR
- * #2967). That is how 14 of the 19 emitters `lib/scaffold/` exports are
- * named. The other five are read by name: `createCiWorkflows`,
- * `globalToolInstallStep`, `mergeManagedWorkflow`, `mergeManagedWorkflowRecording`
- * and `stampWorkflow`. The list this replaces named one emitter, so a suite
- * that builds the review job with `buildReviewRunStep` and names nothing else
- * was never routed, and PR #2963 broke two of its cases unseen.
- *
- * Measured on this tree: 124 suites before, 127 after, none lost. The third
- * added, `test/brief-context-parser.test.ts`, is a false positive: it calls
- * `buildReadSteps`, which builds a brief, not a workflow. A builder of one
- * script (`buildDriftScript`) is not an emitter of a workflow and stays out:
- * its suites are the targeted paths of a change to it. A shape on any name
- * containing `Workflow` was measured and rejected: 151 suites, because the
- * word also names the ship workflow and its state file.
- *
- * `test/census-emitter-shapes.test.ts` asserts that every `lib/scaffold/`
- * export whose name contains `Workflow`, `Step` or `Job`, in function or const
- * form, is read here, or is excused there by name with its reason.
+ * #2966 read an emitter call by the SHAPE of its name, `build…Workflow`,
+ * `build…Step` or `build…Job`, plus five names by hand, and the list before it
+ * named one emitter: a suite that builds the review job with
+ * `buildReviewRunStep` and names nothing else was never routed, and PR #2963
+ * broke two of its cases unseen. Each review round on PR #2967 then found one
+ * more emitter the names missed. #2995 reads an emitter by what it writes,
+ * once, in {@link workflowEmitters}, and a suite is in the population when it
+ * names one of those exports.
  */
-const NAMES_GENERATED_WORKFLOWS =
-  /\.github[\/"'`,\s]+[ \t]*["'`]?workflows|\bcreateCiWorkflows\b|\bbuild\w*(?:Workflow|Step|Job)s?\b|\bglobalToolInstallStep\b|\bmergeManagedWorkflow(?:Recording)?\b|\bstampWorkflow\b/;
+const WORKFLOWS_DIR = /\.github[\/"'`,\s]+[ \t]*["'`]?workflows/;
+
+/**
+ * Workflow text (#2995): what only a GitHub Actions workflow file, or the
+ * shell of one of its steps, carries. A job's `runs-on:`, a step's `- name:`,
+ * `- run:` or `uses:`, an expression `${{ … }}`, and a `$GITHUB_…` or
+ * `$RUNNER_…` variable, the names the runner sets for a step's shell (review
+ * round 2 of PR #3017: `$GITHUB_REPOSITORY` was not read). Read in a declaration's string and template literals,
+ * never its comments or code, so a docblock that explains a job, or an object
+ * key named `uses`, is not workflow text.
+ */
+const WORKFLOW_TEXT = /runs-on:|(?:^|\s)uses:\s|- (?:name|run):|\$\{\{|\$\{?(?:GITHUB|RUNNER)_[A-Z][A-Z0-9_]*\b/m;
+
+/** Every `.ts` file under `dir`, relative to it with `/` separators. */
+function tsFilesUnder(dir: string, rel = ""): string[] {
+  return readdirSync(join(dir, rel), { withFileTypes: true }).flatMap(e => {
+    const child = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) return tsFilesUnder(dir, child);
+    return e.name.endsWith(".ts") ? [child] : [];
+  });
+}
+
+/**
+ * The module a relative specifier in `from` names, as a path under `root`, or
+ * null when it is not relative, leaves `root`, sits in `node_modules`, or is
+ * not on disk. `from` is root-relative with `/` separators.
+ */
+function resolveRelative(root: string, from: string, spec: string): string | null {
+  if (!spec.startsWith(".")) return null;
+  const out: string[] = [];
+  for (const p of [...from.split("/").slice(0, -1), ...spec.split("/")]) {
+    if (p === "." || p === "") continue;
+    if (p === "..") {
+      if (out.pop() === undefined) return null;
+    } else out.push(p);
+  }
+  if (out.includes("node_modules")) return null;
+  const base = out.join("/").replace(/\.(?:ts|js)$/, "");
+  return [`${base}.ts`, `${base}/index.ts`].find(f => existsSync(join(root, f))) ?? null;
+}
+
+/** What {@link scaffoldEmitters} decides: the names an emitter is exported under, and the files whose default export is one. */
+export interface ScaffoldEmitters {
+  readonly names: string[];
+  /** Root-relative `lib/scaffold/…` files, for a suite that imports the default under a name of its own. */
+  readonly defaults: string[];
+  /**
+   * Each `lib/scaffold/` export the walk could not read, as `<file>:<line> …`:
+   * a form it has no reading for (`export namespace`, `export import x =`), or
+   * a re-export from a module that is not a file under the root. UNMEASURED,
+   * never dropped (review round 1 of PR #3017); the command prints each one.
+   */
+  readonly unread: string[];
+}
+
+/**
+ * THE decision (#2995): which `<root>/lib/scaffold/` exports emit a workflow.
+ * The census walk routes a suite that names one, or imports a default that is
+ * one, and `test/census-emitter-shapes.test.ts` reads the same decision.
+ *
+ * A declaration emits a workflow when its string or template literals carry
+ * {@link WORKFLOW_TEXT}, or when it refers to a declaration that does: in its
+ * own file, or through a relative import or re-export anywhere under the root,
+ * to any depth (review round 1 of PR #3017: a scaffold builder whose YAML comes
+ * from `lib/` is one too). Only `lib/scaffold/` exports are in the decision;
+ * a file outside it is read only for what a scaffold export reaches through it.
+ * A namespace import read as a whole (`const bag = lane`, `const { x } = lane`)
+ * reaches every export of its module.
+ *
+ * Every export form is read, through TypeScript's own parser: `function`,
+ * `class`, `enum`, `const`, `let` and `var` (destructured names too), an
+ * `export { a as b }` list, a re-export `export { a } from "./x"`,
+ * `export * from "./x"`, `export * as ns from "./x"`, and a default export in
+ * any form: named, anonymous, an arrow, an object, or `export default x`. A
+ * named default is also read under the name it was declared with. A type
+ * writes nothing at run time and is not read. Any other exported form, and a
+ * re-export from a module that is not a file under the root, is returned in
+ * `unread` and printed by the command as UNMEASURED, never dropped.
+ *
+ * What it does not see: a function that transforms workflow text it is
+ * handed and writes none of its own. `mergeManagedWorkflow`,
+ * `mergeManagedWorkflowRecording` and `stampWorkflow` were read by name until
+ * #2995 and are not emitters by what they write; measured on this tree, no
+ * suite leaves the population with them, since each that calls them also
+ * names an emitter or the workflows directory.
+ *
+ * Measured on this tree: 46 emitters, where the names read 19, and 146 suites
+ * in the population against 128. Of the 19 suites added, 10 call the builder
+ * of a step's shell (`buildDriftScript`, `buildRestoreScript`, …; #2966 left
+ * those out by name, and `boardProjectRun`, which review round 3 of PR #2967
+ * declined, is one), 8 run the whole scaffold through `runScaffoldWriteSteps`,
+ * which writes the workflows, and 1 calls `buildReviewPrompt`, whose prompt
+ * carries the review job's `${{ … }}` paths. The one lost,
+ * `test/brief-context-parser.test.ts`, was the false positive #2966 measured:
+ * `buildReadSteps` builds a brief, not a workflow. Reading every `$GITHUB_…`
+ * and `$RUNNER_…` variable (review round 2 of PR #3017) added 6 emitters, each
+ * a step's shell or a check it runs (`buildCarryScript`, `buildPersistScript`,
+ * `buildWaitScript`, `buildClosingReferencesScript`, `SPECS_CHANGED_CHECK`,
+ * `AI_REVIEW_ANCHOR_READER`), and 2 suites, which call the first two: 52
+ * emitters and 148 suites.
+ */
+export function scaffoldEmitters(root: string): ScaffoldEmitters {
+  const dir = join(root, "lib", "scaffold");
+  if (!existsSync(dir)) return { names: [], defaults: [], unread: [] };
+  const scaffold = tsFilesUnder(dir).map(f => `lib/scaffold/${f}`);
+
+  type Key = string; // `${file}#${name}`; `${file}#*` is any export of the file
+  const decls = new Map<Key, { literals: string; refs: Key[] }>();
+  const exported = new Map<string, Map<string, Key>>(); // file -> exported name -> key it names
+  const stars = new Map<string, string[]>(); // file -> files it `export *`s
+  const unread: string[] = [];
+
+  // Every file a scaffold file reaches through a relative import, read once.
+  const queue = [...scaffold];
+  const queued = new Set(queue);
+  const reach = (from: string, spec: string): string | null => {
+    const target = resolveRelative(root, from, spec);
+    if (target !== null && !queued.has(target)) {
+      queued.add(target);
+      queue.push(target);
+    }
+    return target;
+  };
+
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    const sf = ts.createSourceFile(file, readFileSync(join(root, file), "utf-8"), ts.ScriptTarget.Latest, true);
+    const imports = new Map<string, Key>();
+    const namespaces = new Map<string, string>();
+    const named = new Map<string, Key>();
+    exported.set(file, named);
+    stars.set(file, []);
+    const pending: { names: string[]; node: ts.Node }[] = [];
+    const bindingNames = (n: ts.BindingName): string[] =>
+      ts.isIdentifier(n) ? [n.text] : n.elements.flatMap(e => (ts.isBindingElement(e) ? bindingNames(e.name) : []));
+    const has = (n: ts.Node, kind: ts.SyntaxKind) => ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === kind);
+    const where = (n: ts.Node) => `${file}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`;
+    const inScaffold = file.startsWith("lib/scaffold/");
+
+    for (const st of sf.statements) {
+      if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
+        const target = reach(file, st.moduleSpecifier.text);
+        const clause = st.importClause;
+        if (target === null || clause === undefined) continue;
+        if (clause.name) imports.set(clause.name.text, `${target}#default`);
+        const nb = clause.namedBindings;
+        if (nb && ts.isNamespaceImport(nb)) namespaces.set(nb.name.text, target);
+        else if (nb) for (const e of nb.elements) imports.set(e.name.text, `${target}#${(e.propertyName ?? e.name).text}`);
+      } else if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) {
+        const exportedHere = has(st, ts.SyntaxKind.ExportKeyword);
+        const isDefault = exportedHere && has(st, ts.SyntaxKind.DefaultKeyword);
+        // An anonymous `export default function () {}` is declared as the default itself.
+        const name = st.name?.text ?? (isDefault ? "default" : null);
+        if (name === null) continue;
+        pending.push({ names: [name], node: st });
+        if (exportedHere) named.set(name, `${file}#${name}`);
+        if (isDefault) named.set("default", `${file}#${name}`);
+      } else if (ts.isVariableStatement(st)) {
+        for (const d of st.declarationList.declarations) {
+          const names = bindingNames(d.name);
+          pending.push({ names, node: d });
+          if (has(st, ts.SyntaxKind.ExportKeyword)) for (const n of names) named.set(n, `${file}#${n}`);
+        }
+      } else if (ts.isExportDeclaration(st)) {
+        const spec = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : undefined;
+        const target = spec === undefined ? undefined : reach(file, spec);
+        if (target === null) {
+          if (inScaffold && !st.isTypeOnly) {
+            unread.push(`${where(st)} re-exports from ${JSON.stringify(spec)}, which is not a file under the root, so what it exports was not read`);
+          }
+          continue;
+        }
+        if (st.exportClause === undefined) {
+          if (target !== undefined) stars.get(file)!.push(target);
+        } else if (ts.isNamespaceExport(st.exportClause)) {
+          if (target !== undefined) named.set(st.exportClause.name.text, `${target}#*`);
+        } else {
+          for (const e of st.exportClause.elements) {
+            const local = (e.propertyName ?? e.name).text;
+            // A namespace import listed for export is every export of its module (review round 2 of PR #3017).
+            const here = imports.get(local) ?? (namespaces.has(local) ? `${namespaces.get(local)}#*` : `${file}#${local}`);
+            named.set(e.name.text, target !== undefined ? `${target}#${local}` : here);
+          }
+        }
+      } else if (ts.isExportAssignment(st)) {
+        if (ts.isIdentifier(st.expression)) {
+          // `export default x`: also read under the name it was declared with,
+          // which is the name a suite most likely imports it by.
+          const key = imports.get(st.expression.text) ?? `${file}#${st.expression.text}`;
+          named.set("default", key);
+          named.set(st.expression.text, key);
+        } else {
+          // `export default <expression>`: an arrow, an object, a call.
+          pending.push({ names: ["default"], node: st.expression });
+          named.set("default", `${file}#default`);
+        }
+      } else if (inScaffold && has(st, ts.SyntaxKind.ExportKeyword) && !ts.isInterfaceDeclaration(st) && !ts.isTypeAliasDeclaration(st)) {
+        // A type writes nothing at run time. Anything else exported here is a
+        // form this walk has no reading for, and is said, not dropped.
+        unread.push(`${where(st)} exports a ${ts.SyntaxKind[st.kind]}, a form the emitter walk does not read`);
+      }
+    }
+
+    const local = new Set(pending.flatMap(p => p.names));
+    for (const { names, node } of pending) {
+      const literals: string[] = [];
+      const refs: Key[] = [];
+      const visit = (n: ts.Node): void => {
+        if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
+          literals.push(n.text);
+        } else if (ts.isPropertyAccessExpression(n)) {
+          // The name after the dot is a property, not a binding. A namespace
+          // import's property is that export of its module, and no other.
+          if (ts.isIdentifier(n.expression) && namespaces.has(n.expression.text)) {
+            refs.push(`${namespaces.get(n.expression.text)}#${n.name.text}`);
+            return;
+          }
+          visit(n.expression);
+          return;
+        } else if (ts.isIdentifier(n)) {
+          if (local.has(n.text)) refs.push(`${file}#${n.text}`);
+          else if (imports.has(n.text)) refs.push(imports.get(n.text)!);
+          // A namespace read as a whole reaches every export of its module.
+          else if (namespaces.has(n.text)) refs.push(`${namespaces.get(n.text)}#*`);
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(node);
+      for (const name of names) decls.set(`${file}#${name}`, { literals: literals.join("\n"), refs });
+    }
+  }
+
+  const exportedNames = (file: string, seen = new Set<string>()): string[] => {
+    if (seen.has(file)) return [];
+    seen.add(file);
+    return [...(exported.get(file)?.keys() ?? []), ...(stars.get(file) ?? []).flatMap(t => exportedNames(t, seen))];
+  };
+
+  // A key names a declaration, any export of a module (`#*`), or an export of
+  // another file that leads to one of those.
+  const resolve = (key: Key, seen = new Set<Key>()): Key | null => {
+    if (decls.has(key) || key.endsWith("#*")) return key;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    const at = key.lastIndexOf("#");
+    const [file, name] = [key.slice(0, at), key.slice(at + 1)];
+    const via = exported.get(file)?.get(name);
+    if (via !== undefined) return resolve(via, seen);
+    for (const t of stars.get(file) ?? []) {
+      const r = resolve(`${t}#${name}`, seen);
+      if (r !== null) return r;
+    }
+    return null;
+  };
+
+  const emits = new Set([...decls].filter(([, d]) => WORKFLOW_TEXT.test(d.literals)).map(([k]) => k));
+  const emitting = (key: Key | null): boolean => {
+    if (key === null) return false;
+    if (!key.endsWith("#*")) return emits.has(key);
+    const file = key.slice(0, -2);
+    return exportedNames(file).some(n => n !== "*" && emits.has(resolve(`${file}#${n}`) ?? ""));
+  };
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [k, d] of decls) {
+      if (emits.has(k) || !d.refs.some(r => emitting(resolve(r)))) continue;
+      emits.add(k);
+      grew = true;
+    }
+  }
+
+  const names = new Set<string>();
+  const defaults: string[] = [];
+  for (const file of scaffold) {
+    for (const name of exportedNames(file)) {
+      if (!emitting(resolve(`${file}#${name}`))) continue;
+      if (name === "default") defaults.push(file);
+      else names.add(name);
+    }
+  }
+  return { names: [...names].sort(), defaults: [...new Set(defaults)].sort(), unread };
+}
+
+/** The names `<root>/lib/scaffold/` exports a workflow emitter under: {@link scaffoldEmitters}'s `names`. */
+export function workflowEmitters(root: string): string[] {
+  return scaffoldEmitters(root).names;
+}
+
+/**
+ * Whether a suite takes the default export of one of `defaults`, read with the
+ * parser that read the emitters, never a pattern over its text (review round 2
+ * of PR #3017: a regex read `import x from` and missed the rest). That is a
+ * default binding (`import x from`), the default by name
+ * (`import { default as x }`), a namespace whose `.default` the suite reads,
+ * or a dynamic `import()` of the module.
+ */
+function importsADefault(root: string, defaults: ReadonlySet<string>, suite: string, source: string): boolean {
+  const fromDefaults = (spec: ts.Node | undefined) =>
+    spec !== undefined && ts.isStringLiteralLike(spec) && defaults.has(resolveRelative(root, suite, spec.text) ?? "");
+  let found = false;
+  const visit = (n: ts.Node): void => {
+    if (found) return;
+    if (ts.isImportDeclaration(n) && fromDefaults(n.moduleSpecifier)) {
+      const c = n.importClause;
+      const nb = c?.namedBindings;
+      if (c?.name) found = true;
+      else if (nb && ts.isNamedImports(nb)) found = nb.elements.some(e => (e.propertyName ?? e.name).text === "default");
+      else if (nb && ts.isNamespaceImport(nb)) found = new RegExp(`(?<![\\w$])${nb.name.text}\\s*(?:\\.\\s*default\\b|\\[\\s*["']default["']\\s*\\])`).test(source);
+    } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && fromDefaults(n.arguments[0])) {
+      found = true;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(ts.createSourceFile(suite, source, ts.ScriptTarget.Latest, true));
+  return found;
+}
+
+/**
+ * The walk's predicate over one suite's source, comments removed: it names the
+ * workflows directory, any identifier in it is one of the emitters' names, or
+ * it takes the default export of a module whose default is an emitter
+ * ({@link importsADefault}). Read as a set of identifiers, not one regex of
+ * every name, which was eight times slower over the whole of `test/`. A suite
+ * is parsed only when some default export is an emitter and its text names a
+ * scaffold path, so on a tree with none, as this one is, nothing is parsed.
+ */
+function namesGeneratedWorkflows(root: string, emitters: ScaffoldEmitters): (suite: string, source: string) => boolean {
+  const names = new Set(emitters.names);
+  const defaults = new Set(emitters.defaults);
+  return (suite, source) =>
+    WORKFLOWS_DIR.test(source) ||
+    (source.match(/[A-Za-z_$][\w$]*/g) ?? []).some(id => names.has(id)) ||
+    (defaults.size > 0 && source.includes("scaffold") && importsADefault(root, defaults, suite, source));
+}
 
 /**
  * #1927 — the suites with an opinion about a generated workflow, read from
@@ -1158,6 +1477,7 @@ const NAMES_GENERATED_WORKFLOWS =
 export function generatedWorkflowCensusSuites(root: string): string[] {
   const dir = join(root, "test");
   if (!existsSync(dir)) return [];
+  const names = namesGeneratedWorkflows(root, scaffoldEmitters(root));
   const out: string[] = [];
   const walk = (abs: string, rel: string): void => {
     for (const e of readdirSync(abs, { withFileTypes: true })) {
@@ -1171,7 +1491,7 @@ export function generatedWorkflowCensusSuites(root: string): string[] {
       // Comments removed, literals kept. The directory is only ever named
       // inside a string, so the literal-blanked view `censusDirsRead` uses
       // would remove the very thing being looked for.
-      if (NAMES_GENERATED_WORKFLOWS.test(stripJsComments(readFileSync(childAbs, "utf-8")))) {
+      if (names(`test/${childRel}`, stripJsComments(readFileSync(childAbs, "utf-8")))) {
         out.push(`test/${childRel}`);
       }
     }
@@ -1372,14 +1692,22 @@ if (import.meta.main) {
   }
 
   let routing: CensusRouting;
+  let changes: Change[];
   try {
-    routing = censusTestsFor(changesFor(root, flag("base")), root);
+    changes = changesFor(root, flag("base"));
+    routing = censusTestsFor(changes, root);
   } catch (e) {
     // Loud and non-zero. A router that cannot read the diff and prints an
     // empty line reads exactly like "nothing to run", which is the fail-open
     // shape `.claude/rules/checks-must-be-able-to-fail.md` is about.
     console.error(`census-routing: could not read the diff — ${(e as Error).message.split("\n")[0]}`);
     process.exit(2);
+  }
+
+  // #2995: a lib/scaffold export the emitter walk could not read is said,
+  // whatever the walk then routed, so a short population is never silent.
+  if (changes.some(c => c.path.startsWith("lib/scaffold/"))) {
+    for (const u of scaffoldEmitters(root).unread) console.error(`census-routing: UNMEASURED — ${u}`);
   }
 
   if (routing.tests.length === 0) {
