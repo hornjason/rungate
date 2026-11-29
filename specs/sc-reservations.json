@@ -92,8 +92,8 @@
     {
       "owner": "docs/adr-031-dependency-updates",
       "from": 2823,
-      "to": 2829,
-      "note": "ADR-031 criteria (#3042); above ADR-030's SC-2822, the highest id written in specs/ on 2026-11-29; widened to 2829 in review round 1"
+      "to": 2830,
+      "note": "ADR-031 criteria (#3042); above ADR-030's SC-2822, the highest id written in specs/ on 2026-11-29; widened to 2829 in review round 1 and to 2830 for the security reading"
     }
   ]
 }
