@@ -153,6 +153,45 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
     expect(routed).toEqual(["test/bag.test.ts", "test/destructured.test.ts", "test/via-bundle.test.ts", "test/via-ns.test.ts"]);
   });
 
+  // #3029: forms the hand-written resolver had no reading for. The checker
+  // resolves each, so each routes the suite that calls only it.
+  test("#3029: a namespace, an `import x =` alias, an `export import`, a dynamic import and a shorthand property each lead to their emitter", () => {
+    const body = `export function laneBody(): string {\n  return "${LANE_YAML}";\n}\nexport const laneTitle = (): string => "a title";\n`;
+    const routed = routedIn({
+      "lib/scaffold/lane-body.ts": body,
+      "lib/scaffold/space.ts": `export namespace Lane {\n  export const job = (): string => "${LANE_YAML}";\n}\n`,
+      "lib/scaffold/alias.ts": `import * as lane from "./lane-body";\nimport body = lane.laneBody;\nexport const viaAlias = (): string => body();\n`,
+      "lib/scaffold/member.ts": `import { Lane } from "./space";\nexport import laneJob = Lane.job;\n`,
+      "lib/scaffold/dynamic.ts": `export const viaDynamic = async (): Promise<string> => (await import("./lane-body")).laneBody();\n`,
+      "lib/scaffold/parts.ts": `import { laneBody } from "./lane-body";\nexport const laneParts = () => ({ laneBody });\n`,
+      // The controls: an alias to a member that writes no workflow text, and a
+      // dynamic import of a module none of whose exports writes any.
+      "lib/scaffold/quiet.ts": `export const note = (): string => "a note";\n`,
+      "lib/scaffold/alias-title.ts": `import * as lane from "./lane-body";\nimport title = lane.laneTitle;\nexport const viaTitleAlias = (): string => title();\n`,
+      "lib/scaffold/dynamic-quiet.ts": `export const viaQuiet = async (): Promise<string> => (await import("./quiet")).note();\n`,
+      "test/space.test.ts": `import { Lane } from "../lib/scaffold/space";\nexpect(Lane.job()).toContain("runs-on");\n`,
+      "test/alias.test.ts": caller("viaAlias", "alias"),
+      "test/member.test.ts": caller("laneJob", "member"),
+      "test/dynamic.test.ts": caller("viaDynamic", "dynamic"),
+      // Names only `laneParts`: `laneBody` is an emitter's name too, and would route it by its text.
+      "test/parts.test.ts": caller("laneParts", "parts", "Object.keys(laneParts())"),
+      "test/alias-title.test.ts": caller("viaTitleAlias", "alias-title"),
+      "test/dynamic-quiet.test.ts": caller("viaQuiet", "dynamic-quiet"),
+    });
+    expect(routed).toEqual(["test/alias.test.ts", "test/dynamic.test.ts", "test/member.test.ts", "test/parts.test.ts", "test/space.test.ts"]);
+  });
+
+  test("#3029: a suite that takes the default through a namespace it destructures or rebinds is routed", () => {
+    const lane = `export default (): string => "${LANE_YAML}";\nexport const laneTitle = (): string => "a title";\n`;
+    const suites: Record<string, string> = {
+      destructured: `import * as lane from "../lib/scaffold/lane";\nconst { default: body } = lane;\nexpect(body()).toContain("runs-on");\n`,
+      rebound: `import * as lane from "../lib/scaffold/lane";\nconst mod = lane;\nexpect(mod.default()).toContain("runs-on");\n`,
+    };
+    for (const [form, suite] of Object.entries(suites)) {
+      expect(routedIn({ "lib/scaffold/lane.ts": lane, "test/lane.test.ts": suite }), form).toEqual(["test/lane.test.ts"]);
+    }
+  });
+
   test("an import from outside lib/scaffold is followed; an export there is not itself in the decision", () => {
     const routed = routedIn({
       "lib/lane-yaml.ts": `export function renderLane(): string {\n  return "${LANE_YAML}";\n}\n`,
@@ -181,35 +220,64 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
     ).toEqual([]);
   });
 
-  test("an export form the walk cannot read is named as UNMEASURED, never dropped; this tree has none", () => {
+  // #3029: what the checker still cannot resolve is said by file and line.
+  // Each planted line below is one such node; a type, a plain export and a
+  // package import that no export passes on are not.
+  test("a node the decision cannot read is named as UNMEASURED by file and line, never dropped; this tree has none", () => {
     const dir = mkdtempSync(join(tmpdir(), "rg-emitter-2995-unread-"));
     try {
       mkdirSync(join(dir, "lib", "scaffold"), { recursive: true });
       mkdirSync(join(dir, "test"));
+      writeFileSync(join(dir, "lib", "scaffold", "lane.ts"), `export const laneBody = (): string => "${LANE_YAML}";\n`);
       writeFileSync(
         join(dir, "lib", "scaffold", "odd.ts"),
         [
-          `export namespace Lane {\n  export const job = "${LANE_YAML}";\n}`,
+          `import { join } from "path";`,
           `export { renderLane } from "lane-package";`,
+          `export * from "lane-package";`,
+          `import { renderMissing } from "./missing";`,
+          `import { nothing } from "./lane";`,
+          `import * as lane from "./lane";`,
+          `export const viaMissing = (): string => renderMissing() + join("a", "b");`,
+          `export const viaNothing = (): string => nothing();`,
+          `export const viaNoMember = (): string => lane.noMember();`,
+          `export const viaGone = async (): Promise<string> => (await import("./gone")).x();`,
           `export type LaneName = string;`,
           `export const plain = (): string => "a note";`,
         ].join("\n"),
       );
+      writeFileSync(join(dir, "lib", "scaffold", "broken.ts"), `export const fine = 1;\nexport const broken = (: string => "x";\n`);
       const unread = scaffoldEmitters(dir).unread;
-      expect(unread.length, unread.join("\n")).toBe(2);
-      expect(unread.find(u => u.startsWith("lib/scaffold/odd.ts:1 ")) ?? "").toContain("ModuleDeclaration");
-      expect(unread.find(u => u.startsWith("lib/scaffold/odd.ts:4 ")) ?? "").toContain('"lane-package"');
+      const at = (line: string) => unread.find(u => u.startsWith(`${line} `)) ?? "";
+      expect(at("lib/scaffold/odd.ts:2"), unread.join("\n")).toContain('"lane-package"');
+      expect(at("lib/scaffold/odd.ts:3"), unread.join("\n")).toContain('"lane-package"');
+      expect(at("lib/scaffold/odd.ts:4"), unread.join("\n")).toContain('"./missing"');
+      expect(at("lib/scaffold/odd.ts:5"), unread.join("\n")).toContain("`nothing`");
+      expect(at("lib/scaffold/odd.ts:9"), unread.join("\n")).toContain("`noMember`");
+      expect(at("lib/scaffold/odd.ts:10"), unread.join("\n")).toContain('"./gone"');
+      expect(at("lib/scaffold/broken.ts:2"), unread.join("\n")).toContain("does not parse");
+      expect(unread.length, unread.join("\n")).toBe(7);
       // The command says so, beside the command it prints, for a change under lib/scaffold.
       const git = (...args: string[]) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-C", dir, ...args], { encoding: "utf-8" });
       git("init", "-q");
       git("commit", "-q", "--allow-empty", "-m", "base");
       const r = spawnSync("bun", [join(REPO, "scripts", "census-routing.ts"), "--root", dir, "--base", "HEAD"], { encoding: "utf-8" });
-      expect(r.stderr).toContain("census-routing: UNMEASURED — lib/scaffold/odd.ts:1 ");
-      expect(r.stderr).toContain("census-routing: UNMEASURED — lib/scaffold/odd.ts:4 ");
+      for (const line of ["odd.ts:2", "odd.ts:3", "odd.ts:4", "odd.ts:5", "odd.ts:9", "odd.ts:10", "broken.ts:2"]) {
+        expect(r.stderr, line).toContain(`census-routing: UNMEASURED — lib/scaffold/${line} `);
+      }
+      // A file outside lib/scaffold that the decision reaches is read too, so
+      // a change confined to it says what it left unread.
+      writeFileSync(join(dir, "lib", "lane-yaml.ts"), `export const renderLane = (): string => "${LANE_YAML}";\n`);
+      writeFileSync(join(dir, "lib", "scaffold", "build.ts"), `import { renderLane } from "../lane-yaml";\nexport const buildLane = (): string => renderLane();\n`);
+      git("add", "-A");
+      git("commit", "-q", "-m", "tree");
+      writeFileSync(join(dir, "lib", "lane-yaml.ts"), `import { gone } from "./gone";\nexport const renderLane = (): string => gone();\n`);
+      const reached = spawnSync("bun", [join(REPO, "scripts", "census-routing.ts"), "--root", dir, "--base", "HEAD"], { encoding: "utf-8" });
+      expect(reached.stderr).toContain("census-routing: UNMEASURED — lib/lane-yaml.ts:1 ");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    expect(scaffoldEmitters(REPO).unread, "an export form in lib/scaffold the emitter walk does not read").toEqual([]);
+    expect(scaffoldEmitters(REPO).unread, "a node in lib/scaffold, or a file it reaches, the decision does not read").toEqual([]);
   });
 
   test("a step's shell is workflow text too: `boardProjectRun` is read as an emitter on this tree", () => {
