@@ -120,8 +120,10 @@ const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
  *   the run ends, so `lib/parser.tsx` is not `lib/parser.ts`.
  * - A glob is no file: its span, the path characters and wildcards around a
  *   wildcard that has a path character on both sides (`lib/*.ts`, or a
- *   wildcard between two directories) or that is a directory of its own
- *   (a leading `**` + `/`, #2969), is one path this reader does not read. Only that span: a listed path glued to it in the same token, as in
+ *   wildcard between two directories), is one path this reader does not read.
+ *   A leading wildcard directory (`**` + `/lib/x.ts`) is NOT a glob here: it
+ *   reads as the file after it, as main reads it, until #3032 matches globs
+ *   against the tree (review rounds 1 and 2 of #3021). Only that span: a listed path glued to it in the same token, as in
  *   `lib/a.ts—src/` + `*` + `/x.ts`, is still read (review of #2968).
  *   Emphasis around a path is removed first, so `**lib/a.ts**` glued to
  *   `/lib/b.ts` names both files, and `_lib/a.ts_` names one (round 2).
