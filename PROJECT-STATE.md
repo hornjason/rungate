@@ -2,11 +2,12 @@
 
 **Current phase: Engine — a spec becomes a readable board, with nothing hand-run (ADR-009) — IN PROGRESS**
 
-**Session 110 (2026-11-29)** — 19 PRs merged: the 15 session 109 listed as waiting, #2991 (fixing #2941: board setup adds every open issue; opened just after that entry was written), and three opened since: #3000 (fixing #2970: the AI review diffs against the commit the merge ref was built on), #2999 (fixing #2964: a note in docs/adr is not an ADR) and #3001 (fixing #2996: the overall RepoRails score says what it covers). Review rounds past the third were declined under rule 5 and filed as #2992 to #2998 and #3002. The next release waits on ADR-029 step 1 alone.
+**Session 111 (2026-11-29)** — Parallel lanes (#3005): wave 1 ran three agent lanes beside the coordinator, wave 2 ran six with the coordinator integrating only, and wave 3 started with six fresh agents. Width was never the limit; review convergence and Jason's decisions were. Two silent-direction regressions introduced by review-driven widening were caught by running each PR against main on a fixture, and fixed before merge.
 
-Suite: 19 PRs merged (#2959 to #3001); no release. Every item the next release waited on is merged; it waits only on ADR-029 step 1, which is Jason's.
-Issues opened: #2992, #2993, #2994, #2995, #2996, #2997, #2998, #3002
-Issues closed: #2861, #2908, #2912, #2914, #2918, #2940, #2941, #2946, #2949, #2950, #2955, #2964, #2966, #2970, #2973, #2978, #2983, #2984, #2996
+Suite: No release. The parallel-lanes experiment (#3005) ran waves 1 and 2 and started wave 3; the next release still waits on ADR-029 step 1, which is Jason's.
+Issues opened (11): #3005, #3014, #3015, #3019, #3023, #3025, #3027, #3028, #3029, #3030, #3032
+Issues closed (15): #2965, #2969, #2972, #2980, #2981, #2987, #2992, #2993, #2995, #2997, #2998, #3002, #3004, #3015, #3023
+PRs merged (15): #3006, #3007, #3009, #3010, #3011, #3012, #3013, #3016, #3017, #3018, #3020, #3021, #3022, #3024, #3026
 
 Read this before anything else. The suite is green under a CLEAN ENVIRONMENT, which is a stronger claim than the one this file made yesterday — run `bun scripts/test-clean-env.ts`, not `bun test`, before believing any gate. Plain `bun test` passes on this machine for reasons that have nothing to do with the code.
 
@@ -100,6 +101,15 @@ Suite: 25/25 SCs done.
 
 ---
 
+**Session 2026-11-29 session 111 (parallel lanes: waves 1 and 2):**
+- MERGED: every pull request in prs_merged, each checked with verify-merge-ref --after-merge and its worktree removed. Wave 1: #3006, #3007, #3010. Wave 2: #3009, #3011, #3012, #3013, #3016, #3017, #3018, #3020, #3021, #3022, #3024, #3026. No release.
+- PARALLEL LANES (#3005): load never tripped (the 5-minute peak was 10.2 against 12 cores, and the CI queue stayed at 0 s). The threshold that tripped was review threads left unanswered past a CI cycle: four of six agents stalled mid-task after about two hours without reporting. Wave 3 holds at six lanes with one fresh agent per issue, staggered starts, and the coordinator owning round 3 and later. Measurements and both retros are on #3005.
+- CAUGHT BEFORE MERGE: in #3018 a round-2 rule read 'hand-copying scripts/x.ts' as a generator, so the hand-typed scan would skip a hand-typed document; in #3021 a leading-wildcard glob was never existence-checked, so a missing file stopped gating sync-sc-status. Each was found only by a fixture comparing the PR with main, and fixed in its PR.
+- CORRECTED: the coordinator read rounds.sh's per-commit thread counts as round numbers and declined #3010's round-1 findings as 'round 3'. Corrections are on #3005, #3007 and #3010; the findings became #3015, merged as #3020. rounds.sh now prints rounds=N first.
+- FILED AND OPEN: #3014, #3019, #3025, #3027, #3028, #3029, #3030, #3032, each from a review round or a lane. #3030 (the AI review's population gate reads thread replies when the job starts, so replies posted after a push are not seen) was reported by the dashboard session as well.
+- WAITING ON JASON (the list on #3005): #1481 and #3008, #2923, #2924's issues:read, #2584, #1528, #2586, #1167, #2890, and whether generators write one machine key. Every open Convergence phase issue except #2924 waits on one of these; #2924 is PR #3031, armed.
+- THE RELEASE: unchanged from session 110. It waits on ADR-029 step 1.
+
 **Session 2026-11-29 session 110 (every release item merged; the release waits on ADR-029 step 1):**
 - MERGED: 19 PRs since session 109, each checked with verify-merge-ref --after-merge and its worktree removed: the 15 session 109 listed as waiting (#2959, #2960, #2961, #2962, #2963, #2967, #2968, #2971, #2975, #2976, #2977, #2979, #2982, #2985, #2986). Session 109 wrote that as '15 armed PRs, #2959 to #2986 ... plus #2982', which counts one too many: GitHub holds exactly 15 pull requests numbered #2959 to #2986, #2982 among them, so it was 14 armed plus #2982, and all 15 are merged; #2991, fixing #2941, opened just after that entry was written; then #2999, #3000 and #3001. The last to merge was #3001, on 2026-11-29 at 15:49Z. No release.
 - THE RELEASE IS READY BUT FOR ONE STEP: every item it waited on is merged: the 15 PRs listed in session 109, #2941 via PR #2991 (board-init --write adds every open issue the board lacks), #2970 via PR #3000 (the AI review diffs against the commit the merge ref was built on, so a re-run after the base moves no longer reviews main's newer files as the pull request's), #2964 via PR #2999 (a note in docs/adr is neither refused nor placed, and a frontmatter that never closes is UNMEASURED) and #2861 via PR #2982 (the reporails bump). It waits only on ADR-029 step 1: Jason runs bash ~/.rungate/adr029-step1.sh. Checked 2026-11-29: ~/.claude/skills/ship-issue is not there yet.
@@ -119,14 +129,4 @@ Suite: 25/25 SCs done.
 - REPORAILS 0.6.9 SCORES NO PROMPTS FILE, BY DESIGN: measured on #2982, 0.6.9 answers each of the 24 prompts/*.md files offline with quality null, where the previous version scored them (prompts/serena.md: 2.8 with 3 findings). Its changelog says a markdown file no agent loads is now checked as a referenced file, with findings and no score; that is the named-target fix rungate reported on 2026-11-21 (research on #2861). The 9 files it does score read the same on both versions. The CI summary hid the 24 (#2983, fix in #2986); the findings those replies carry are dropped (#2990); the CI cache lost a PR's first readings to an untouched shard's save (#2984, fix in #2985).
 - OPEN AND WAITING ON THIS ENTRY: 15 armed PRs, #2959 to #2986, red only on project-state currency and #1135, plus #2982, unarmed until this entry lands.
 - WAITING ON JASON: ADR-029 step 1 (run the script the DA hands him); RUNGATE_PROJECT_TOKEN on asaCommandCenter; the bash write guard decision (#2706, #2757, #2871); the Increment-1 plan review that #1663 waits on.
-
-**Session 2026-11-27 session 108 (ADR-028's manifest and code-map rows land; six PRs parked at round 3 are decided; ADR-029 waits on Jason):**
-- MERGED: 18 PRs since session 107, numbered #2857 to #2911. The last to merge was #2907, on 2026-11-27, a second after #2911. No release.
-- ADR-028 IS ACCEPTED AND ITS FIRST ROWS ARE IN: Jason merged ADR-028 (#2857) and #2880 placed its plan. The feature-manifest schema and validator (#2910, SC-2812) and a code map that reads every router and every page (#2911, SC-2813) are merged. The typed-by-hand scan (#2913, SC-2818) is approved to merge. The rows left are the proof chain (#2890), the stale-manifest check (#2893) and the feature-map command.
-- ADR-027'S PLAN IS DONE: the write guard is an accident guard cut under 2,000 lines (#2866, closing #2859), and it reads cp -t, a wrapper flag that takes a word, and unlisted wrappers (#2870).
-- ONE PRESENCE DECIDER: one decider answers "is it there?" for both surfaces (#2887), and its answer is opaque, so a hand-read is a compile error (#2909). An unreadable config is named, never read as absent (#2885), and a missing file is told apart from one that cannot be read (#2876).
-- DRIFT DETECTION READS PATHS BY RULE: a path is read only from its start (#2884), and one token classifier is tested against a table of 46 token rules (#2907). Its leftovers are in #2908.
-- REVIEW AND CI: findings that share a file and line post as one thread (#2874); a failed durations upload no longer fails the test job (#2904); SC-2811 and SC-2812 to SC-2818 lost their (behavioral) tag on Jason's ruling, and SC-2811 is ticked from its tests (#2902).
-- PARKED AND DECIDED: six PRs stopped at review round 3 under rule 5. On 2026-11-27 Jason chose to merge #2907, #2911 and #2913 as they are (leftovers in #2908, #2912 and #2914), and the named small fix, then merge, for #2906, #2899 and #2915.
-- WAITING ON JASON: merge ADR-029 (#2900, the harness ship skill renamed ship-issue); what "checked by a test" means for the typed-by-hand scan (#2914); where the scaffold records its profile (#2860).
 
