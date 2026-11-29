@@ -375,11 +375,12 @@ describe("#2401: a RepoRails reply is a reading only when it has the reading's s
 /**
  * #2996: the overall RepoRails score is the mean over the files RepoRails
  * scored. Under the reporails release PR #2982 installs, that is 24 of this
- * surface's 33, so a
- * bare "Overall RepoRails quality" line read as the surface's score while the
- * line under it said most files were not read. The score now says how many
- * of how many it covers. And the Layer 2 check, which compared two such
- * means, refuses to compare runs that scored different file sets.
+ * surface's 33, so a bare "Overall RepoRails quality" line read as the
+ * surface's score while the line under it said most files were not read. The
+ * score now says how many of how many it covers. And the Layer 2 check, which
+ * compared two such means, now takes both over the files both runs scored:
+ * a drop there fails, a partial comparison says what it left out, and no file
+ * in common is UNMEASURED (review of #3001, round 1).
  */
 describe("#2996: the overall score says what it covers, and Layer 2 compares like with like", () => {
   const MEASURED = complianceReading({
