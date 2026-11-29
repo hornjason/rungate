@@ -1117,12 +1117,13 @@ const WORKFLOWS_DIR = /\.github[\/"'`,\s]+[ \t]*["'`]?workflows/;
 /**
  * Workflow text (#2995): what only a GitHub Actions workflow file, or the
  * shell of one of its steps, carries. A job's `runs-on:`, a step's `- name:`,
- * `- run:` or `uses:`, an expression `${{ … }}`, and the variables only the runner sets
- * for a step's shell. Read in a declaration's string and template literals,
+ * `- run:` or `uses:`, an expression `${{ … }}`, and a `$GITHUB_…` or
+ * `$RUNNER_…` variable, the names the runner sets for a step's shell (review
+ * round 2 of PR #3017: `$GITHUB_REPOSITORY` was not read). Read in a declaration's string and template literals,
  * never its comments or code, so a docblock that explains a job, or an object
  * key named `uses`, is not workflow text.
  */
-const WORKFLOW_TEXT = /runs-on:|(?:^|\s)uses:\s|- (?:name|run):|\$\{\{|\$\{?(?:RUNNER_TEMP|GITHUB_OUTPUT|GITHUB_ENV|GITHUB_STEP_SUMMARY)\b/m;
+const WORKFLOW_TEXT = /runs-on:|(?:^|\s)uses:\s|- (?:name|run):|\$\{\{|\$\{?(?:GITHUB|RUNNER)_[A-Z][A-Z0-9_]*\b/m;
 
 /** Every `.ts` file under `dir`, relative to it with `/` separators. */
 function tsFilesUnder(dir: string, rel = ""): string[] {
@@ -1205,7 +1206,12 @@ export interface ScaffoldEmitters {
  * which writes the workflows, and 1 calls `buildReviewPrompt`, whose prompt
  * carries the review job's `${{ … }}` paths. The one lost,
  * `test/brief-context-parser.test.ts`, was the false positive #2966 measured:
- * `buildReadSteps` builds a brief, not a workflow.
+ * `buildReadSteps` builds a brief, not a workflow. Reading every `$GITHUB_…`
+ * and `$RUNNER_…` variable (review round 2 of PR #3017) added 6 emitters, each
+ * a step's shell or a check it runs (`buildCarryScript`, `buildPersistScript`,
+ * `buildWaitScript`, `buildClosingReferencesScript`, `SPECS_CHANGED_CHECK`,
+ * `AI_REVIEW_ANCHOR_READER`), and 2 suites, which call the first two: 52
+ * emitters and 148 suites.
  */
 export function scaffoldEmitters(root: string): ScaffoldEmitters {
   const dir = join(root, "lib", "scaffold");
@@ -1285,7 +1291,9 @@ export function scaffoldEmitters(root: string): ScaffoldEmitters {
         } else {
           for (const e of st.exportClause.elements) {
             const local = (e.propertyName ?? e.name).text;
-            named.set(e.name.text, target !== undefined ? `${target}#${local}` : (imports.get(local) ?? `${file}#${local}`));
+            // A namespace import listed for export is every export of its module (review round 2 of PR #3017).
+            const here = imports.get(local) ?? (namespaces.has(local) ? `${namespaces.get(local)}#*` : `${file}#${local}`);
+            named.set(e.name.text, target !== undefined ? `${target}#${local}` : here);
           }
         }
       } else if (ts.isExportAssignment(st)) {
@@ -1393,20 +1401,50 @@ export function workflowEmitters(root: string): string[] {
 }
 
 /**
+ * Whether a suite takes the default export of one of `defaults`, read with the
+ * parser that read the emitters, never a pattern over its text (review round 2
+ * of PR #3017: a regex read `import x from` and missed the rest). That is a
+ * default binding (`import x from`), the default by name
+ * (`import { default as x }`), a namespace whose `.default` the suite reads,
+ * or a dynamic `import()` of the module.
+ */
+function importsADefault(root: string, defaults: ReadonlySet<string>, suite: string, source: string): boolean {
+  const fromDefaults = (spec: ts.Node | undefined) =>
+    spec !== undefined && ts.isStringLiteralLike(spec) && defaults.has(resolveRelative(root, suite, spec.text) ?? "");
+  let found = false;
+  const visit = (n: ts.Node): void => {
+    if (found) return;
+    if (ts.isImportDeclaration(n) && fromDefaults(n.moduleSpecifier)) {
+      const c = n.importClause;
+      const nb = c?.namedBindings;
+      if (c?.name) found = true;
+      else if (nb && ts.isNamedImports(nb)) found = nb.elements.some(e => (e.propertyName ?? e.name).text === "default");
+      else if (nb && ts.isNamespaceImport(nb)) found = new RegExp(`(?<![\\w$])${nb.name.text}\\s*(?:\\.\\s*default\\b|\\[\\s*["']default["']\\s*\\])`).test(source);
+    } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && fromDefaults(n.arguments[0])) {
+      found = true;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(ts.createSourceFile(suite, source, ts.ScriptTarget.Latest, true));
+  return found;
+}
+
+/**
  * The walk's predicate over one suite's source, comments removed: it names the
  * workflows directory, any identifier in it is one of the emitters' names, or
- * it imports the default of a module whose default is an emitter, under any
- * local name. Read as a set of identifiers, not one regex of every name, which
- * was eight times slower over the whole of `test/`.
+ * it takes the default export of a module whose default is an emitter
+ * ({@link importsADefault}). Read as a set of identifiers, not one regex of
+ * every name, which was eight times slower over the whole of `test/`. A suite
+ * is parsed only when some default export is an emitter and its text names a
+ * scaffold path, so on a tree with none, as this one is, nothing is parsed.
  */
 function namesGeneratedWorkflows(root: string, emitters: ScaffoldEmitters): (suite: string, source: string) => boolean {
   const names = new Set(emitters.names);
   const defaults = new Set(emitters.defaults);
-  const DEFAULT_IMPORT = /\bimport\s+[A-Za-z_$][\w$]*\s*(?:,\s*(?:\{[^}]*\}|\*\s*as\s+[A-Za-z_$][\w$]*)\s*)?from\s*["']([^"']+)["']/g;
   return (suite, source) =>
     WORKFLOWS_DIR.test(source) ||
     (source.match(/[A-Za-z_$][\w$]*/g) ?? []).some(id => names.has(id)) ||
-    (defaults.size > 0 && [...source.matchAll(DEFAULT_IMPORT)].some(m => defaults.has(resolveRelative(root, suite, m[1]!) ?? "")));
+    (defaults.size > 0 && source.includes("scaffold") && importsADefault(root, defaults, suite, source));
 }
 
 /**

@@ -114,6 +114,22 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
     }
     // The control: a default export that writes no workflow text routes nothing.
     expect(routedIn({ "lib/scaffold/lane.ts": `export default (): string => "a note";\n`, "test/lane.test.ts": defaultImport("body") })).toEqual([]);
+    // Review round 2 of PR #3017: the default reached through a named, namespace or dynamic import.
+    const suites: Record<string, string> = {
+      braced: `import { default as body } from "../lib/scaffold/lane";\nexpect(body()).toContain("runs-on");\n`,
+      namespace: `import * as lane from "../lib/scaffold/lane";\nexpect(lane.default()).toContain("runs-on");\n`,
+      dynamic: `const lane = await import("../lib/scaffold/lane");\nexpect(lane.default()).toContain("runs-on");\n`,
+    };
+    for (const [form, suite] of Object.entries(suites)) {
+      expect(routedIn({ "lib/scaffold/lane.ts": forms.arrow!, "test/lane.test.ts": suite }), form).toEqual(["test/lane.test.ts"]);
+    }
+    // The control: a namespace whose suite reads only another export, not the default, is not routed for it.
+    expect(
+      routedIn({
+        "lib/scaffold/lane.ts": `${forms.arrow!}export const laneTitle = (): string => "a title";\n`,
+        "test/lane.test.ts": `import * as lane from "../lib/scaffold/lane";\nexpect(lane.laneTitle()).toBe("a title");\n`,
+      }),
+    ).toEqual([]);
   });
 
   test("a namespace reached as a whole, re-exported with `export * as`, or destructured, still leads to its emitter", () => {
@@ -123,14 +139,18 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
       "lib/scaffold/destructured.ts": `import * as lane from "./lane";\nexport const viaDestructured = (): string => {\n  const { laneBody } = lane;\n  return laneBody();\n};\n`,
       "lib/scaffold/ns.ts": `export * as laneNs from "./lane";\n`,
       "lib/scaffold/via-ns.ts": `import { laneNs } from "./ns";\nexport const viaReexportedNs = (): string => laneNs.laneBody();\n`,
+      // Review round 2 of PR #3017: a namespace import re-exported by an export list.
+      "lib/scaffold/bundle.ts": `import * as lane from "./lane";\nexport { lane };\n`,
+      "lib/scaffold/via-bundle.ts": `import { lane } from "./bundle";\nexport const viaBundle = (): string => lane.laneBody();\n`,
       // A property of the namespace that writes no workflow text is not an emitter.
       "lib/scaffold/title.ts": `import * as lane from "./lane";\nexport const viaTitle = (): string => lane.laneTitle();\n`,
       "test/bag.test.ts": caller("viaBag", "bag"),
       "test/destructured.test.ts": caller("viaDestructured", "destructured"),
       "test/via-ns.test.ts": caller("viaReexportedNs", "via-ns"),
+      "test/via-bundle.test.ts": caller("viaBundle", "via-bundle"),
       "test/title.test.ts": caller("viaTitle", "title"),
     });
-    expect(routed).toEqual(["test/bag.test.ts", "test/destructured.test.ts", "test/via-ns.test.ts"]);
+    expect(routed).toEqual(["test/bag.test.ts", "test/destructured.test.ts", "test/via-bundle.test.ts", "test/via-ns.test.ts"]);
   });
 
   test("an import from outside lib/scaffold is followed; an export there is not itself in the decision", () => {
@@ -144,10 +164,21 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
     expect(routed).toEqual(["test/build.test.ts"]);
   });
 
-  test("a bare `- run:` step is workflow text", () => {
+  test("a bare `- run:` step is workflow text, and so is any variable the runner sets for a step's shell", () => {
     expect(
       routedIn({ "lib/scaffold/lane.ts": `export const runStep = (): string => "      - run: bun test";\n`, "test/lane.test.ts": caller("runStep") }),
     ).toEqual(["test/lane.test.ts"]);
+    // Review round 2 of PR #3017: `$GITHUB_REPOSITORY`, as lib/scaffold/adr-accepted-workflow.ts uses it.
+    for (const v of ["$GITHUB_REPOSITORY", "${GITHUB_SHA}", "$RUNNER_OS"]) {
+      expect(
+        routedIn({ "lib/scaffold/lane.ts": `export const repoStep = (): string => 'gh issue list -R "${v}"';\n`, "test/lane.test.ts": caller("repoStep") }),
+        v,
+      ).toEqual(["test/lane.test.ts"]);
+    }
+    // The control: a name that is not the runner's is not workflow text.
+    expect(
+      routedIn({ "lib/scaffold/lane.ts": `export const note = (): string => "set $GITHUBX before you run it";\n`, "test/lane.test.ts": caller("note") }),
+    ).toEqual([]);
   });
 
   test("an export form the walk cannot read is named as UNMEASURED, never dropped; this tree has none", () => {
