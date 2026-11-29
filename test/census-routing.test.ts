@@ -83,6 +83,7 @@ import {
   censusTree,
   generatedWorkflowCensusSuites,
   WORKFLOW_SUITES_THE_WALK_CANNOT_SEE,
+  onDisk,
   ownSpecTestPath,
   parseUnifiedDiff,
   testPopulationCensusSuites,
@@ -611,6 +612,34 @@ describe("#1368: a generated workflow routes to the suites that read it", () => 
     const { tests } = censusTestsFor([change({ path: "lib/ai-review-rounds.ts" })]);
     for (const t of GENERATED_WORKFLOW_CENSUS) {
       expect(tests, `${t} is routed by an edit touching no generated workflow`).not.toContain(t);
+    }
+  });
+
+  // #3029, review round 1 of PR #3052: the emitter decision reads every file
+  // lib/scaffold reaches, so a change to one outside it that holds the text an
+  // emitter writes is a change to the scaffold source that emits a workflow.
+  test("#3029: a change to a file outside lib/scaffold that an emitter writes through routes the row; one to a file it only imports does not", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-census-3029-"));
+    try {
+      const files: Record<string, string> = {
+        "lib/lane-yaml.ts": 'export const renderLane = (): string => "jobs:\\n  lane:\\n    runs-on: ubuntu-latest\\n";\n',
+        "lib/lane-note.ts": 'export const laneNote = (): string => "a note";\n',
+        "lib/scaffold/lane.ts":
+          'import { renderLane } from "../lane-yaml";\nimport { laneNote } from "../lane-note";\n' +
+          "export const buildLane = (): string => renderLane() + laneNote();\n",
+        "test/build.test.ts": 'import { buildLane } from "../lib/scaffold/lane";\nexpect(buildLane()).toContain("runs-on");\n',
+      };
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(join(dir, path, ".."), { recursive: true });
+        writeFileSync(join(dir, path), text);
+      }
+      const routed = (path: string) => censusTestsFor([change({ path })], dir, onDisk(dir));
+      const source = routed("lib/lane-yaml.ts");
+      expect(source.fired.map(f => f.trigger.id), "a change to the file an emitter writes through fired no generated-workflow row").toContain("generated-workflow");
+      expect(source.tests).toContain("test/build.test.ts");
+      expect(routed("lib/lane-note.ts").fired.map(f => f.trigger.id), "a file the scaffold imports but writes no workflow text through").not.toContain("generated-workflow");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

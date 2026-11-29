@@ -43,7 +43,8 @@
  */
 import { execFileSync } from "child_process";
 import { existsSync, readdirSync, readFileSync } from "fs";
-import { join } from "path";
+import { builtinModules } from "module";
+import { join, resolve, sep } from "path";
 import ts from "typescript";
 
 import { LINE_CITATION } from "../lib/line-citation";
@@ -674,7 +675,12 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
       [...new Set([...tree.generatedWorkflowSuites(), ...WORKFLOW_SUITES_THE_WALK_CANNOT_SEE])]
         .filter(exists)
         .sort(),
-    fires: c => inDir(c.path, ".github/workflows") || inDir(c.path, "lib/scaffold"),
+    // #3029: a file outside lib/scaffold that an emitter writes its workflow
+    // text through is scaffold source too (review round 1 of PR #3052).
+    fires: (c, tree) =>
+      inDir(c.path, ".github/workflows") ||
+      inDir(c.path, "lib/scaffold") ||
+      (/\.tsx?$/.test(c.path) && !inDir(c.path, "test") && tree.emitters().sources.has(c.path)),
   },
   {
     // #1547, the second direction: not a census test nobody routes TO, but a
@@ -1182,22 +1188,110 @@ function tsFilesUnder(dir: string, rel = ""): string[] {
 }
 
 /**
- * The module a relative specifier in `from` names, as a path under `root`, or
- * null when it is not relative, leaves `root`, sits in `node_modules`, or is
- * not on disk. `from` is root-relative with `/` separators.
+ * The options of the program the decision reads (#3029). No default library
+ * and no ambient types: resolving a name to its declaration needs neither, and
+ * loading them would more than double what is parsed. Resolution is the
+ * bundler's, and every file is a module, as the repo's tsconfig says, so `./x`,
+ * `./x.ts`, `./x.js` and a directory's `index.ts` resolve as Bun resolves them.
  */
-function resolveRelative(root: string, from: string, spec: string): string | null {
-  if (!spec.startsWith(".")) return null;
-  const out: string[] = [];
-  for (const p of [...from.split("/").slice(0, -1), ...spec.split("/")]) {
-    if (p === "." || p === "") continue;
-    if (p === "..") {
-      if (out.pop() === undefined) return null;
-    } else out.push(p);
+const DECISION_OPTIONS: ts.CompilerOptions = {
+  noLib: true,
+  types: [],
+  noEmit: true,
+  allowImportingTsExtensions: true,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  moduleDetection: ts.ModuleDetectionKind.Force,
+  target: ts.ScriptTarget.Latest,
+};
+
+/** `root` as the compiler spells a path: absolute, with `/` separators. */
+const compilerPath = (root: string) => resolve(root).split(sep).join("/");
+
+/**
+ * A program over `rootNames` that holds only files under `root`, none in a
+ * `node_modules`. A package is outside the decision, so an import of one
+ * resolves to nothing, and parsing its declarations would be most of the cost.
+ * Paths skip `realpath`, so a root under a symlinked temp directory still
+ * holds its own files.
+ */
+function programUnder(root: string, rootNames: string[]): ts.Program {
+  const inside = (p: string) => p.startsWith(`${root}/`) && !p.slice(root.length).split("/").includes("node_modules");
+  const host = ts.createCompilerHost(DECISION_OPTIONS, true);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (f, ...rest) => (inside(f) ? read(f, ...rest) : undefined);
+  host.fileExists = f => inside(f) && ts.sys.fileExists(f);
+  host.directoryExists = d => inside(`${d}/`) && ts.sys.directoryExists(d);
+  host.realpath = p => p;
+  return ts.createProgram({ rootNames, options: DECISION_OPTIONS, host });
+}
+
+/** The symbol an alias stands for, after every hop; any other symbol, itself. */
+const aliased = (checker: ts.TypeChecker, sym: ts.Symbol) => (sym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(sym) : sym);
+
+/** The module a symbol is, when it is one: a namespace import, `export * as`, or `import x = require`. */
+const moduleOf = (checker: ts.TypeChecker, sym: ts.Symbol | undefined) =>
+  sym === undefined ? undefined : aliased(checker, sym).declarations?.find(ts.isSourceFile);
+
+/**
+ * The declaration the decision reads that holds `n`: a declarator of a
+ * top-level variable statement, or any other top-level statement.
+ */
+function topLevelOf(n: ts.Node): ts.Node {
+  let cur = n;
+  while (!ts.isSourceFile(cur.parent)) {
+    if (ts.isVariableDeclaration(cur) && ts.isVariableStatement(cur.parent.parent) && ts.isSourceFile(cur.parent.parent.parent)) return cur;
+    cur = cur.parent;
   }
-  if (out.includes("node_modules")) return null;
-  const base = out.join("/").replace(/\.(?:ts|js)$/, "");
-  return [`${base}.ts`, `${base}/index.ts`].find(f => existsSync(join(root, f))) ?? null;
+  return cur;
+}
+
+/**
+ * Every reference in `node` as the checker resolves it, and every string and
+ * template literal's text (#3029). A name after a dot is a property, not a
+ * binding: it is read only where the object is a module namespace, and then it
+ * is that export and no other, in an expression, a type (`lane.Opts`) or an
+ * index (`lane["x"]`; review round 1 of PR #3052). A dynamic `import()`
+ * reaches its module; one whose specifier is not a literal reaches none. A
+ * namespace binding's own name reads nothing; what is then read from it
+ * decides. `onRef` returning true ends the walk.
+ */
+function eachReference(
+  checker: ts.TypeChecker,
+  node: ts.Node,
+  onRef: (sym: ts.Symbol | undefined, at: ts.Node) => boolean | void,
+  onLiteral: (text: string) => void = () => {},
+): void {
+  let done = false;
+  const isNamespace = (object: ts.Node) => ts.isIdentifier(object) && moduleOf(checker, checker.getSymbolAtLocation(object)) !== undefined;
+  const ref = (sym: ts.Symbol | undefined, at: ts.Node) => {
+    done = onRef(sym, at) === true;
+  };
+  const visit = (n: ts.Node): void => {
+    if (done) return;
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
+      onLiteral(n.text);
+    } else if (ts.isPropertyAccessExpression(n) || ts.isQualifiedName(n)) {
+      const [object, name] = ts.isQualifiedName(n) ? [n.left, n.right] : [n.expression, n.name];
+      if (isNamespace(object)) ref(checker.getSymbolAtLocation(name), name);
+      else visit(object);
+      return;
+    } else if (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) && isNamespace(n.expression)) {
+      ref(checker.getSymbolAtLocation(n.argumentExpression), n.argumentExpression);
+      return;
+    } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments[0] !== undefined) {
+      // A specifier named at run time names no module the checker can find.
+      const spec = n.arguments[0];
+      ref(ts.isStringLiteralLike(spec) ? checker.getSymbolAtLocation(spec) : undefined, spec);
+    } else if (ts.isIdentifier(n)) {
+      const shorthand = ts.isShorthandPropertyAssignment(n.parent) && n.parent.name === n;
+      const sym = shorthand ? checker.getShorthandAssignmentValueSymbol(n.parent) : checker.getSymbolAtLocation(n);
+      const binds = (ts.isNamespaceImport(n.parent) || ts.isImportEqualsDeclaration(n.parent)) && n.parent.name === n;
+      if (!(binds && moduleOf(checker, sym))) ref(sym, n);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
 }
 
 /** What {@link scaffoldEmitters} decides: the names an emitter is exported under, and the files whose default export is one. */
@@ -1206,37 +1300,60 @@ export interface ScaffoldEmitters {
   /** Root-relative `lib/scaffold/…` files, for a suite that imports the default under a name of its own. */
   readonly defaults: string[];
   /**
-   * Each `lib/scaffold/` export the walk could not read, as `<file>:<line> …`:
-   * a form it has no reading for (`export namespace`, `export import x =`), or
-   * a re-export from a module that is not a file under the root. UNMEASURED,
-   * never dropped (review round 1 of PR #3017); the command prints each one.
+   * Each node the decision could not read, as `<file>:<line> …` (#3029): an
+   * import, re-export or namespace member the checker resolves to no
+   * declaration under the root (a package re-exported from lib/scaffold, a
+   * missing file, a name its module does not export, an `import()` it cannot
+   * follow), and a file that does not parse. An import of a package that no
+   * export passes on is outside the decision, not unread. UNMEASURED, never
+   * dropped; the command prints each one.
    */
   readonly unread: string[];
 }
 
+/** {@link scaffoldEmitters}'s reading, and the files outside lib/scaffold an emitter writes through. */
+export interface EmitterReading extends ScaffoldEmitters {
+  /**
+   * Root-relative files outside `lib/scaffold/` holding a declaration an
+   * emitting export writes its workflow text through (#3029, review round 1
+   * of PR #3052). A change to one is a change to the scaffold source that
+   * emits a workflow, and fires the `generated-workflow` row.
+   */
+  readonly sources: ReadonlySet<string>;
+}
+
+/** The decision, with what a suite's references are matched against. */
+interface Decision extends EmitterReading {
+  /**
+   * Each emitting declaration as `<file>:<pos>`, and each module with an
+   * emitting export as `<file>`, root-relative. Filled only when some default
+   * export is an emitter, the one case {@link suitesReaching} reads it for.
+   */
+  readonly emitting: ReadonlySet<string>;
+}
+
 /**
  * THE decision (#2995): which `<root>/lib/scaffold/` exports emit a workflow.
- * The census walk routes a suite that names one, or imports a default that is
+ * The census walk routes a suite that names one, or reaches a default that is
  * one, and `test/census-emitter-shapes.test.ts` reads the same decision.
  *
  * A declaration emits a workflow when its string or template literals carry
- * {@link WORKFLOW_TEXT}, or when it refers to a declaration that does: in its
- * own file, or through a relative import or re-export anywhere under the root,
- * to any depth (review round 1 of PR #3017: a scaffold builder whose YAML comes
- * from `lib/` is one too). Only `lib/scaffold/` exports are in the decision;
- * a file outside it is read only for what a scaffold export reaches through it.
- * A namespace import read as a whole (`const bag = lane`, `const { x } = lane`)
- * reaches every export of its module.
+ * {@link WORKFLOW_TEXT}, or when it refers to a declaration that does, in any
+ * file under the root that lib/scaffold reaches, to any depth (review round 1
+ * of PR #3017: a scaffold builder whose YAML comes from `lib/` is one too).
+ * Only `lib/scaffold/` exports are in the decision. A module read as a whole
+ * (`const bag = lane`, `const { x } = lane`, `import("./lane")`) reaches every
+ * export of it. A type writes nothing at run time and is not read.
  *
- * Every export form is read, through TypeScript's own parser: `function`,
- * `class`, `enum`, `const`, `let` and `var` (destructured names too), an
- * `export { a as b }` list, a re-export `export { a } from "./x"`,
- * `export * from "./x"`, `export * as ns from "./x"`, and a default export in
- * any form: named, anonymous, an arrow, an object, or `export default x`. A
- * named default is also read under the name it was declared with. A type
- * writes nothing at run time and is not read. Any other exported form, and a
- * re-export from a module that is not a file under the root, is returned in
- * `unread` and printed by the command as UNMEASURED, never dropped.
+ * #3029: every reference, import and export is the TypeScript checker's answer
+ * (`ts.createProgram` over lib/scaffold/, then `getSymbolAtLocation`,
+ * `getAliasedSymbol` and `getExportsOfModule`), not a resolver of our own.
+ * #2995's walk modelled each import and export form by hand, and each review
+ * round of PR #3017 found one more it did not: a default in another form, an
+ * aliased namespace, `import { default as x }`, a re-exported namespace. A form
+ * it had no reading for fell to a bare `continue`. The checker reads every
+ * form, so a namespace, `import x = a.b` and `export import` now route; what it
+ * still cannot resolve is in `unread`, by file and line.
  *
  * What it does not see: a function that transforms workflow text it is
  * handed and writes none of its own. `mergeManagedWorkflow`,
@@ -1258,188 +1375,264 @@ export interface ScaffoldEmitters {
  * a step's shell or a check it runs (`buildCarryScript`, `buildPersistScript`,
  * `buildWaitScript`, `buildClosingReferencesScript`, `SPECS_CHANGED_CHECK`,
  * `AI_REVIEW_ANCHOR_READER`), and 2 suites, which call the first two: 52
- * emitters and 148 suites.
+ * emitters and 148 suites. The checker (#3029) reads the same 52 names and
+ * routes the same 148 suites, with nothing unread.
  */
-export function scaffoldEmitters(root: string): ScaffoldEmitters {
-  const dir = join(root, "lib", "scaffold");
-  if (!existsSync(dir)) return { names: [], defaults: [], unread: [] };
-  const scaffold = tsFilesUnder(dir).map(f => `lib/scaffold/${f}`);
+function decide(rootIn: string): Decision {
+  const root = compilerPath(rootIn);
+  const dir = `${root}/lib/scaffold`;
+  if (!existsSync(dir)) return { names: [], defaults: [], unread: [], emitting: new Set(), sources: new Set() };
+  const scaffold = tsFilesUnder(dir).map(f => `${dir}/${f}`);
+  const program = programUnder(root, scaffold);
+  const checker = program.getTypeChecker();
+  const rel = (f: string) => f.slice(root.length + 1);
+  const files = program.getSourceFiles().filter(sf => !sf.isDeclarationFile);
 
-  type Key = string; // `${file}#${name}`; `${file}#*` is any export of the file
-  const decls = new Map<Key, { literals: string; refs: Key[] }>();
-  const exported = new Map<string, Map<string, Key>>(); // file -> exported name -> key it names
-  const stars = new Map<string, string[]>(); // file -> files it `export *`s
-  const unread: string[] = [];
-
-  // Every file a scaffold file reaches through a relative import, read once.
-  const queue = [...scaffold];
-  const queued = new Set(queue);
-  const reach = (from: string, spec: string): string | null => {
-    const target = resolveRelative(root, from, spec);
-    if (target !== null && !queued.has(target)) {
-      queued.add(target);
-      queue.push(target);
-    }
-    return target;
+  // One entry per line: a line holding two unreadable nodes is named once.
+  const unread = new Map<string, string>();
+  const say = (n: ts.Node, what: string) => {
+    const sf = n.getSourceFile();
+    const at = `${rel(sf.fileName)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`;
+    if (!unread.has(at)) unread.set(at, `${at} ${what}, so what it reaches was not read`);
   };
-
-  while (queue.length > 0) {
-    const file = queue.shift()!;
-    const sf = ts.createSourceFile(file, readFileSync(join(root, file), "utf-8"), ts.ScriptTarget.Latest, true);
-    const imports = new Map<string, Key>();
-    const namespaces = new Map<string, string>();
-    const named = new Map<string, Key>();
-    exported.set(file, named);
-    stars.set(file, []);
-    const pending: { names: string[]; node: ts.Node }[] = [];
-    const bindingNames = (n: ts.BindingName): string[] =>
-      ts.isIdentifier(n) ? [n.text] : n.elements.flatMap(e => (ts.isBindingElement(e) ? bindingNames(e.name) : []));
-    const has = (n: ts.Node, kind: ts.SyntaxKind) => ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === kind);
-    const where = (n: ts.Node) => `${file}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`;
-    const inScaffold = file.startsWith("lib/scaffold/");
-
-    for (const st of sf.statements) {
-      if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
-        const target = reach(file, st.moduleSpecifier.text);
-        const clause = st.importClause;
-        if (target === null || clause === undefined) continue;
-        if (clause.name) imports.set(clause.name.text, `${target}#default`);
-        const nb = clause.namedBindings;
-        if (nb && ts.isNamespaceImport(nb)) namespaces.set(nb.name.text, target);
-        else if (nb) for (const e of nb.elements) imports.set(e.name.text, `${target}#${(e.propertyName ?? e.name).text}`);
-      } else if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) {
-        const exportedHere = has(st, ts.SyntaxKind.ExportKeyword);
-        const isDefault = exportedHere && has(st, ts.SyntaxKind.DefaultKeyword);
-        // An anonymous `export default function () {}` is declared as the default itself.
-        const name = st.name?.text ?? (isDefault ? "default" : null);
-        if (name === null) continue;
-        pending.push({ names: [name], node: st });
-        if (exportedHere) named.set(name, `${file}#${name}`);
-        if (isDefault) named.set("default", `${file}#${name}`);
-      } else if (ts.isVariableStatement(st)) {
-        for (const d of st.declarationList.declarations) {
-          const names = bindingNames(d.name);
-          pending.push({ names, node: d });
-          if (has(st, ts.SyntaxKind.ExportKeyword)) for (const n of names) named.set(n, `${file}#${n}`);
-        }
-      } else if (ts.isExportDeclaration(st)) {
-        const spec = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : undefined;
-        const target = spec === undefined ? undefined : reach(file, spec);
-        if (target === null) {
-          if (inScaffold && !st.isTypeOnly) {
-            unread.push(`${where(st)} re-exports from ${JSON.stringify(spec)}, which is not a file under the root, so what it exports was not read`);
-          }
-          continue;
-        }
-        if (st.exportClause === undefined) {
-          if (target !== undefined) stars.get(file)!.push(target);
-        } else if (ts.isNamespaceExport(st.exportClause)) {
-          if (target !== undefined) named.set(st.exportClause.name.text, `${target}#*`);
-        } else {
-          for (const e of st.exportClause.elements) {
-            const local = (e.propertyName ?? e.name).text;
-            // A namespace import listed for export is every export of its module (review round 2 of PR #3017).
-            const here = imports.get(local) ?? (namespaces.has(local) ? `${namespaces.get(local)}#*` : `${file}#${local}`);
-            named.set(e.name.text, target !== undefined ? `${target}#${local}` : here);
-          }
-        }
-      } else if (ts.isExportAssignment(st)) {
-        if (ts.isIdentifier(st.expression)) {
-          // `export default x`: also read under the name it was declared with,
-          // which is the name a suite most likely imports it by.
-          const key = imports.get(st.expression.text) ?? `${file}#${st.expression.text}`;
-          named.set("default", key);
-          named.set(st.expression.text, key);
-        } else {
-          // `export default <expression>`: an arrow, an object, a call.
-          pending.push({ names: ["default"], node: st.expression });
-          named.set("default", `${file}#default`);
-        }
-      } else if (inScaffold && has(st, ts.SyntaxKind.ExportKeyword) && !ts.isInterfaceDeclaration(st) && !ts.isTypeAliasDeclaration(st)) {
-        // A type writes nothing at run time. Anything else exported here is a
-        // form this walk has no reading for, and is said, not dropped.
-        unread.push(`${where(st)} exports a ${ts.SyntaxKind[st.kind]}, a form the emitter walk does not read`);
-      }
-    }
-
-    const local = new Set(pending.flatMap(p => p.names));
-    for (const { names, node } of pending) {
-      const literals: string[] = [];
-      const refs: Key[] = [];
-      const visit = (n: ts.Node): void => {
-        if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
-          literals.push(n.text);
-        } else if (ts.isPropertyAccessExpression(n)) {
-          // The name after the dot is a property, not a binding. A namespace
-          // import's property is that export of its module, and no other.
-          if (ts.isIdentifier(n.expression) && namespaces.has(n.expression.text)) {
-            refs.push(`${namespaces.get(n.expression.text)}#${n.name.text}`);
-            return;
-          }
-          visit(n.expression);
-          return;
-        } else if (ts.isIdentifier(n)) {
-          if (local.has(n.text)) refs.push(`${file}#${n.text}`);
-          else if (imports.has(n.text)) refs.push(imports.get(n.text)!);
-          // A namespace read as a whole reaches every export of its module.
-          else if (namespaces.has(n.text)) refs.push(`${namespaces.get(n.text)}#*`);
-        }
-        ts.forEachChild(n, visit);
-      };
-      visit(node);
-      for (const name of names) decls.set(`${file}#${name}`, { literals: literals.join("\n"), refs });
+  for (const sf of files) {
+    const d = program.getSyntacticDiagnostics(sf)[0];
+    if (d !== undefined) {
+      const at = `${rel(sf.fileName)}:${sf.getLineAndCharacterOfPosition(d.start ?? 0).line + 1}`;
+      unread.set(at, `${at} does not parse (${ts.flattenDiagnosticMessageText(d.messageText, " ")}), so the decision read only what the parser recovered`);
     }
   }
 
-  const exportedNames = (file: string, seen = new Set<string>()): string[] => {
-    if (seen.has(file)) return [];
-    seen.add(file);
-    return [...(exported.get(file)?.keys() ?? []), ...(stars.get(file) ?? []).flatMap(t => exportedNames(t, seen))];
-  };
-
-  // A key names a declaration, any export of a module (`#*`), or an export of
-  // another file that leads to one of those.
-  const resolve = (key: Key, seen = new Set<Key>()): Key | null => {
-    if (decls.has(key) || key.endsWith("#*")) return key;
-    if (seen.has(key)) return null;
-    seen.add(key);
-    const at = key.lastIndexOf("#");
-    const [file, name] = [key.slice(0, at), key.slice(at + 1)];
-    const via = exported.get(file)?.get(name);
-    if (via !== undefined) return resolve(via, seen);
-    for (const t of stars.get(file) ?? []) {
-      const r = resolve(`${t}#${name}`, seen);
-      if (r !== null) return r;
+  // A package is outside the decision, so an import of one that resolves to
+  // nothing is not unread. Which specifiers name a package is the runtime's
+  // list of built-in modules and the compiler's own resolver, never the
+  // spelling: `lib/scaffold/lane` is a bare path to a file, not a package
+  // (review round 1 of PR #3052).
+  const packages = new Map<string, boolean>();
+  const isPackage = (spec: string, from: string): boolean => {
+    if (spec.startsWith(".") || spec.startsWith("/")) return false;
+    if (/^(?:node|bun):/.test(spec) || spec === "bun" || builtinModules.includes(spec)) return true;
+    let known = packages.get(spec);
+    if (known === undefined) {
+      known = ts.resolveModuleName(spec, from, DECISION_OPTIONS, ts.sys).resolvedModule?.isExternalLibraryImport === true;
+      packages.set(spec, known);
     }
-    return null;
+    return known;
   };
 
-  const emits = new Set([...decls].filter(([, d]) => WORKFLOW_TEXT.test(d.literals)).map(([k]) => k));
-  const emitting = (key: Key | null): boolean => {
-    if (key === null) return false;
-    if (!key.endsWith("#*")) return emits.has(key);
-    const file = key.slice(0, -2);
-    return exportedNames(file).some(n => n !== "*" && emits.has(resolve(`${file}#${n}`) ?? ""));
+  // Every import and re-export in every file the decision reads, whether or
+  // not a declaration uses it (review round 1 of PR #3052): a module the
+  // checker cannot find, then a name its module does not export. A type-only
+  // one writes nothing at run time.
+  const inScaffold = (sf: ts.SourceFile) => sf.fileName.startsWith(`${dir}/`);
+  for (const sf of files) {
+    for (const st of sf.statements) {
+      const typeOnly = ts.isImportDeclaration(st) ? st.importClause?.isTypeOnly === true : (ts.isExportDeclaration(st) || ts.isImportEqualsDeclaration(st)) && st.isTypeOnly;
+      const spec =
+        ts.isImportDeclaration(st) || ts.isExportDeclaration(st) ? st.moduleSpecifier
+        : ts.isImportEqualsDeclaration(st) && ts.isExternalModuleReference(st.moduleReference) ? st.moduleReference.expression
+        : undefined;
+      const missing = spec !== undefined && ts.isStringLiteralLike(spec) && checker.getSymbolAtLocation(spec) === undefined;
+      if (!typeOnly && missing && ts.isExportDeclaration(st) && inScaffold(sf)) {
+        say(st, `re-exports from ${JSON.stringify(spec.text)}, which is not a file under the root`);
+      } else if (!typeOnly && missing && !isPackage(spec.text, sf.fileName)) {
+        say(st, `${ts.isExportDeclaration(st) ? "re-exports from" : "imports"} ${JSON.stringify(spec.text)}, which the checker resolves to no file under the root`);
+      } else if (!typeOnly && !missing) {
+        const clause = ts.isImportDeclaration(st) ? st.importClause : undefined;
+        const listed = clause?.namedBindings !== undefined && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements
+          : ts.isExportDeclaration(st) && st.exportClause !== undefined && ts.isNamedExports(st.exportClause) ? st.exportClause.elements
+          : [];
+        const bindings: [ts.Node, ts.Identifier, string][] = [
+          ...(clause?.name === undefined ? [] : [[clause, clause.name, "default"] as [ts.Node, ts.Identifier, string]]),
+          ...listed.filter(e => !e.isTypeOnly).map((e): [ts.Node, ts.Identifier, string] => [e, e.name as ts.Identifier, (e.propertyName ?? e.name).text]),
+          ...(ts.isImportEqualsDeclaration(st) ? [[st, st.name, st.moduleReference.getText(sf)] as [ts.Node, ts.Identifier, string]] : []),
+        ];
+        for (const [node, name, exported] of bindings) {
+          const sym = checker.getSymbolAtLocation(name);
+          if (sym !== undefined && (aliased(checker, sym).declarations ?? []).length === 0) {
+            const from = spec !== undefined && ts.isStringLiteralLike(spec) ? ` from ${JSON.stringify(spec.text)}` : "";
+            say(node, `${ts.isExportDeclaration(st) ? "re-exports" : "imports"} \`${exported}\`${from}, which the checker resolves to no declaration`);
+          }
+        }
+      }
+    }
+  }
+
+  // The declarations a reference can resolve to: each declarator of a
+  // variable statement, each function, class, enum, namespace and default
+  // export. An import or export is an alias the checker resolves where it is
+  // used, and a type writes nothing. Any other top-level statement (an
+  // assignment, a call, an `if` block) is read too, and what it refers to is
+  // what it may store: a declaration it names takes in what the statement
+  // reaches (review round 1 of PR #3052: `registry.lane = laneBody`).
+  type Decl = { readonly node: ts.Node; readonly refs: Set<Target>; text: boolean };
+  type Target = Decl | ts.SourceFile;
+  const isModule = (t: Target): t is ts.SourceFile => !("refs" in t);
+  const decls = new Map<ts.Node, Decl>();
+  const statements: Decl[] = [];
+  for (const sf of files) {
+    for (const st of sf.statements) {
+      const value = ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isExportAssignment(st);
+      const alias = ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isImportEqualsDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st);
+      for (const node of ts.isVariableStatement(st) ? st.declarationList.declarations : value || !alias ? [st] : []) {
+        const decl = { node, refs: new Set<Target>(), text: false };
+        decls.set(node, decl);
+        if (!value && !alias && !ts.isVariableStatement(st)) statements.push(decl);
+      }
+    }
+  }
+
+  // What a symbol names: the declarations it has that the decision reads, or
+  // the module it is. Null when the checker resolves it to no declaration.
+  const targetsOf = (sym: ts.Symbol): Target[] | null => {
+    const ds = aliased(checker, sym).declarations ?? [];
+    if (ds.length === 0) return null;
+    return ds.flatMap((d): Target[] => {
+      if (ts.isSourceFile(d)) return d.isDeclarationFile ? [] : [d];
+      const decl = decls.get(topLevelOf(d));
+      return decl === undefined ? [] : [decl];
+    });
+  };
+
+  for (const decl of decls.values()) {
+    const literals: string[] = [];
+    const body = ts.isExportAssignment(decl.node) ? decl.node.expression : decl.node;
+    eachReference(
+      checker,
+      body,
+      (sym, at) => {
+        if (sym === undefined) {
+          const member =
+            (ts.isPropertyAccessExpression(at.parent) && at.parent.name === at) ? at.parent.expression
+            : ts.isQualifiedName(at.parent) && at.parent.right === at ? at.parent.left
+            : ts.isElementAccessExpression(at.parent) && at.parent.argumentExpression === at ? at.parent.expression
+            : undefined;
+          const file = at.getSourceFile().fileName;
+          if (ts.isCallExpression(at.parent) && at.parent.expression.kind === ts.SyntaxKind.ImportKeyword) {
+            if (!ts.isStringLiteralLike(at)) say(at, `imports a module named at run time (\`${at.getText()}\`), which the checker cannot follow`);
+            else if (!isPackage(at.text, file)) say(at, `imports ${at.getText()}, which the checker resolves to no file under the root`);
+          } else if (ts.isIdentifier(at) && at.text === "require" && ts.isCallExpression(at.parent) && at.parent.expression === at) {
+            // The checker binds no module to `require` in a TypeScript file
+            // (review round 2 of PR #3052). A literal one reaches the module
+            // the compiler's resolver names, when the program holds it.
+            const spec = at.parent.arguments[0];
+            if (spec === undefined || !ts.isStringLiteralLike(spec)) {
+              say(at.parent, `requires a module named at run time (\`${spec?.getText() ?? ""}\`), which the checker cannot follow`);
+            } else if (!isPackage(spec.text, file)) {
+              const target = ts.resolveModuleName(spec.text, file, DECISION_OPTIONS, { fileExists: f => ts.sys.fileExists(f), readFile: f => ts.sys.readFile(f) }).resolvedModule;
+              const module = target === undefined ? undefined : program.getSourceFile(target.resolvedFileName);
+              if (module !== undefined && !module.isDeclarationFile) decl.refs.add(module);
+              else say(at.parent, `requires ${JSON.stringify(spec.text)}, which is no file the decision reads`);
+            }
+          } else if (member !== undefined) {
+            say(at, `reads \`${ts.isStringLiteralLike(at) ? at.text : at.getText()}\` from the namespace \`${member.getText()}\`, whose module does not export it`);
+          }
+          // Any other name with no symbol is a global, and no module binding.
+          return;
+        }
+        // An alias that resolves to nothing was said where it was imported.
+        for (const t of targetsOf(sym) ?? []) if (t !== decl) decl.refs.add(t);
+      },
+      text => literals.push(text),
+    );
+    decl.text = WORKFLOW_TEXT.test(literals.join("\n"));
+  }
+  for (const st of statements) for (const t of st.refs) if (!isModule(t)) t.refs.add(st);
+
+  // Each module's run-time exports, every form, as the checker lists them.
+  const exportsOf = new Map<ts.SourceFile, { name: string; sym: ts.Symbol; targets: Target[] | null }[]>();
+  const exportsOfModule = (sf: ts.SourceFile) => {
+    let out = exportsOf.get(sf);
+    if (out === undefined) {
+      const ms = checker.getSymbolAtLocation(sf);
+      out = (ms === undefined ? [] : checker.getExportsOfModule(ms))
+        .filter(e => {
+          const r = aliased(checker, e);
+          return (r.declarations ?? []).length === 0 || (r.flags & ts.SymbolFlags.Value) !== 0;
+        })
+        .map(e => ({ name: e.name, sym: e, targets: targetsOf(e) }));
+      exportsOf.set(sf, out);
+    }
+    return out;
+  };
+
+  const emits = new Set([...decls.values()].filter(d => d.text));
+  const emitting = (t: Target, seen = new Set<ts.SourceFile>()): boolean => {
+    if (!isModule(t)) return emits.has(t);
+    if (seen.has(t)) return false;
+    seen.add(t);
+    return exportsOfModule(t).some(e => (e.targets ?? []).some(x => emitting(x, seen)));
   };
   for (let grew = true; grew; ) {
     grew = false;
-    for (const [k, d] of decls) {
-      if (emits.has(k) || !d.refs.some(r => emitting(resolve(r)))) continue;
-      emits.add(k);
+    for (const d of decls.values()) {
+      if (emits.has(d) || ![...d.refs].some(r => emitting(r))) continue;
+      emits.add(d);
       grew = true;
     }
   }
 
   const names = new Set<string>();
-  const defaults: string[] = [];
-  for (const file of scaffold) {
-    for (const name of exportedNames(file)) {
-      if (!emitting(resolve(`${file}#${name}`))) continue;
-      if (name === "default") defaults.push(file);
-      else names.add(name);
+  const defaults = new Set<string>();
+  const written: Target[] = [];
+  for (const sf of scaffold.flatMap(f => program.getSourceFile(f) ?? [])) {
+    // `export * from` a module the checker cannot find lists no name to read.
+    for (const st of sf.statements) {
+      if (ts.isExportDeclaration(st) && st.exportClause === undefined && !st.isTypeOnly && st.moduleSpecifier !== undefined && checker.getSymbolAtLocation(st.moduleSpecifier) === undefined) {
+        say(st, `re-exports everything from ${st.moduleSpecifier.getText(sf)}, which is not a file under the root`);
+      }
+    }
+    for (const e of exportsOfModule(sf)) {
+      if (e.targets === null || e.targets.length === 0) {
+        say(e.sym.declarations?.[0] ?? sf, `exports \`${e.name}\`, which the checker resolves to no declaration under the root`);
+      } else if (e.targets.some(t => emitting(t))) {
+        written.push(...e.targets);
+        if (e.name !== "default") names.add(e.name);
+        else {
+          defaults.add(rel(sf.fileName));
+          // A default is also read under the name it was declared with, the
+          // name a suite most likely imports it by.
+          const d = e.sym.declarations?.[0];
+          const local =
+            d === undefined ? undefined
+            : ts.isExportAssignment(d) ? (ts.isIdentifier(d.expression) ? d.expression : undefined)
+            : ts.isFunctionDeclaration(d) || ts.isClassDeclaration(d) ? d.name
+            : undefined;
+          if (local !== undefined) names.add(local.text);
+        }
+      }
     }
   }
-  return { names: [...names].sort(), defaults: [...new Set(defaults)].sort(), unread };
+
+  // The files outside lib/scaffold an emitter writes its workflow text
+  // through: every emitting declaration on a path from an emitting export.
+  const sources = new Set<string>();
+  const through = new Set<Target>();
+  const follow = (t: Target): void => {
+    if (through.has(t) || !emitting(t)) return;
+    through.add(t);
+    if (isModule(t)) return exportsOfModule(t).forEach(e => (e.targets ?? []).forEach(follow));
+    const file = t.node.getSourceFile().fileName;
+    if (!file.startsWith(`${dir}/`)) sources.add(rel(file));
+    t.refs.forEach(follow);
+  };
+  written.forEach(follow);
+
+  const key = (t: Target) => (isModule(t) ? rel(t.fileName) : `${rel(t.node.getSourceFile().fileName)}:${t.node.pos}`);
+  const reached = defaults.size === 0 ? [] : [...[...emits].map(key), ...files.filter(sf => emitting(sf)).map(key)];
+  return {
+    names: [...names].sort(),
+    defaults: [...defaults].sort(),
+    unread: [...unread.values()].sort((x, y) => x.localeCompare(y, "en", { numeric: true })),
+    emitting: new Set(reached),
+    sources,
+  };
+}
+
+/** {@link decide}'s names, defaults and unread nodes. */
+export function scaffoldEmitters(root: string): ScaffoldEmitters {
+  const { names, defaults, unread } = decide(root);
+  return { names, defaults, unread };
 }
 
 /** The names `<root>/lib/scaffold/` exports a workflow emitter under: {@link scaffoldEmitters}'s `names`. */
@@ -1448,50 +1641,29 @@ export function workflowEmitters(root: string): string[] {
 }
 
 /**
- * Whether a suite takes the default export of one of `defaults`, read with the
- * parser that read the emitters, never a pattern over its text (review round 2
- * of PR #3017: a regex read `import x from` and missed the rest). That is a
- * default binding (`import x from`), the default by name
- * (`import { default as x }`), a namespace whose `.default` the suite reads,
- * or a dynamic `import()` of the module.
+ * The suites among `suites` (root-relative) whose references reach an emitter,
+ * as the checker resolves them (#3029), replacing #2995's reading of a suite's
+ * imports: a default bound under any name (`import x from`,
+ * `import { default as x }`), read from a namespace (`lane.default`, or the
+ * namespace destructured or rebound as a whole), or reached through a dynamic
+ * `import()`. A namespace whose suite reads only another export is not routed
+ * for it.
  */
-function importsADefault(root: string, defaults: ReadonlySet<string>, suite: string, source: string): boolean {
-  const fromDefaults = (spec: ts.Node | undefined) =>
-    spec !== undefined && ts.isStringLiteralLike(spec) && defaults.has(resolveRelative(root, suite, spec.text) ?? "");
-  let found = false;
-  const visit = (n: ts.Node): void => {
-    if (found) return;
-    if (ts.isImportDeclaration(n) && fromDefaults(n.moduleSpecifier)) {
-      const c = n.importClause;
-      const nb = c?.namedBindings;
-      if (c?.name) found = true;
-      else if (nb && ts.isNamedImports(nb)) found = nb.elements.some(e => (e.propertyName ?? e.name).text === "default");
-      else if (nb && ts.isNamespaceImport(nb)) found = new RegExp(`(?<![\\w$])${nb.name.text}\\s*(?:\\.\\s*default\\b|\\[\\s*["']default["']\\s*\\])`).test(source);
-    } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && fromDefaults(n.arguments[0])) {
-      found = true;
+function suitesReaching(rootIn: string, suites: string[], emitting: ReadonlySet<string>): string[] {
+  if (suites.length === 0 || emitting.size === 0) return [];
+  const root = compilerPath(rootIn);
+  const program = programUnder(root, suites.map(s => `${root}/${s}`));
+  const checker = program.getTypeChecker();
+  const rel = (f: string) => f.slice(root.length + 1);
+  const keyOf = (d: ts.Declaration) => (ts.isSourceFile(d) ? rel(d.fileName) : `${rel(d.getSourceFile().fileName)}:${topLevelOf(d).pos}`);
+  return suites.filter(s => {
+    const sf = program.getSourceFile(`${root}/${s}`);
+    let found = false;
+    if (sf !== undefined) {
+      eachReference(checker, sf, sym => (found = sym !== undefined && (aliased(checker, sym).declarations ?? []).some(d => emitting.has(keyOf(d)))));
     }
-    ts.forEachChild(n, visit);
-  };
-  visit(ts.createSourceFile(suite, source, ts.ScriptTarget.Latest, true));
-  return found;
-}
-
-/**
- * The walk's predicate over one suite's source, comments removed: it names the
- * workflows directory, any identifier in it is one of the emitters' names, or
- * it takes the default export of a module whose default is an emitter
- * ({@link importsADefault}). Read as a set of identifiers, not one regex of
- * every name, which was eight times slower over the whole of `test/`. A suite
- * is parsed only when some default export is an emitter and its text names a
- * scaffold path, so on a tree with none, as this one is, nothing is parsed.
- */
-function namesGeneratedWorkflows(root: string, emitters: ScaffoldEmitters): (suite: string, source: string) => boolean {
-  const names = new Set(emitters.names);
-  const defaults = new Set(emitters.defaults);
-  return (suite, source) =>
-    WORKFLOWS_DIR.test(source) ||
-    (source.match(/[A-Za-z_$][\w$]*/g) ?? []).some(id => names.has(id)) ||
-    (defaults.size > 0 && source.includes("scaffold") && importsADefault(root, defaults, suite, source));
+    return found;
+  });
 }
 
 /**
@@ -1522,10 +1694,19 @@ function namesGeneratedWorkflows(root: string, emitters: ScaffoldEmitters): (sui
  * hand-written skip hides.
  */
 export function generatedWorkflowCensusSuites(root: string): string[] {
+  return suitesFor(root, decide(root));
+}
+
+/** {@link generatedWorkflowCensusSuites} over a decision already taken. */
+function suitesFor(root: string, decision: Decision): string[] {
   const dir = join(root, "test");
   if (!existsSync(dir)) return [];
-  const names = namesGeneratedWorkflows(root, scaffoldEmitters(root));
+  const names = new Set(decision.names);
   const out: string[] = [];
+  // A suite whose text names no emitter may still reach a default one under a
+  // name of its own; the checker reads those, and only when some default is
+  // an emitter and the suite names a scaffold path. On this tree none is.
+  const candidates: string[] = [];
   const walk = (abs: string, rel: string): void => {
     for (const e of readdirSync(abs, { withFileTypes: true })) {
       const childAbs = join(abs, e.name);
@@ -1537,13 +1718,15 @@ export function generatedWorkflowCensusSuites(root: string): string[] {
       if (!/\.test\.tsx?$/.test(e.name)) continue;
       // Comments removed, literals kept. The directory is only ever named
       // inside a string, so the literal-blanked view `censusDirsRead` uses
-      // would remove the very thing being looked for.
-      if (names(`test/${childRel}`, stripJsComments(readFileSync(childAbs, "utf-8")))) {
-        out.push(`test/${childRel}`);
-      }
+      // would remove the very thing being looked for. Identifiers are read as
+      // a set, not one regex of every name, which was eight times slower.
+      const source = stripJsComments(readFileSync(childAbs, "utf-8"));
+      if (WORKFLOWS_DIR.test(source) || (source.match(/[A-Za-z_$][\w$]*/g) ?? []).some(id => names.has(id))) out.push(`test/${childRel}`);
+      else if (decision.defaults.length > 0 && source.includes("scaffold")) candidates.push(`test/${childRel}`);
     }
   };
   walk(dir, "");
+  out.push(...suitesReaching(root, candidates, decision.emitting));
   return out.sort();
 }
 
@@ -1570,14 +1753,19 @@ export interface CensusTree {
   root: string;
   /** `generatedWorkflowCensusSuites(root)`, walked at most once per call. */
   generatedWorkflowSuites(): string[];
+  /** The emitter decision over `root` (#3029), taken at most once per call and shared with the walk. */
+  emitters(): EmitterReading;
 }
 
 /** A `CensusTree` whose walk is memoised for this object's lifetime only. */
 export function censusTree(root: string): CensusTree {
+  let decision: Decision | undefined;
   let walked: string[] | undefined;
+  const decided = () => (decision ??= decide(root));
   return {
     root,
-    generatedWorkflowSuites: () => (walked ??= generatedWorkflowCensusSuites(root)),
+    generatedWorkflowSuites: () => (walked ??= suitesFor(root, decided())),
+    emitters: decided,
   };
 }
 
@@ -1602,10 +1790,11 @@ export function censusTestsFor(
   // are two parameters that will not; found by the AI review on PR #1930.
   root: string = SELF_ROOT,
   exists: (path: string) => boolean = onDisk(root),
-): CensusRouting {
   // One tree per call, so a derived row's walk is paid for once however many
-  // changes fire it, and cannot outlive the call that asked for it.
-  const tree = censusTree(root);
+  // changes fire it, and cannot outlive the call that asked for it. The
+  // command passes its own, to print the decision's unread nodes from it.
+  tree: CensusTree = censusTree(root),
+): CensusRouting {
   const fired: CensusRouting["fired"] = [];
   for (const trigger of CENSUS_TRIGGERS) {
     const matched = changes.filter(c => trigger.fires(c, tree));
@@ -1740,9 +1929,10 @@ if (import.meta.main) {
 
   let routing: CensusRouting;
   let changes: Change[];
+  const tree = censusTree(root);
   try {
     changes = changesFor(root, flag("base"));
-    routing = censusTestsFor(changes, root);
+    routing = censusTestsFor(changes, root, onDisk(root), tree);
   } catch (e) {
     // Loud and non-zero. A router that cannot read the diff and prints an
     // empty line reads exactly like "nothing to run", which is the fail-open
@@ -1751,10 +1941,12 @@ if (import.meta.main) {
     process.exit(2);
   }
 
-  // #2995: a lib/scaffold export the emitter walk could not read is said,
-  // whatever the walk then routed, so a short population is never silent.
-  if (changes.some(c => c.path.startsWith("lib/scaffold/"))) {
-    for (const u of scaffoldEmitters(root).unread) console.error(`census-routing: UNMEASURED — ${u}`);
+  // #2995: a node the emitter decision could not read is said, whatever the
+  // walk then routed, so a short population is never silent. The decision
+  // reads every file lib/scaffold reaches (#3029), so any TypeScript change
+  // outside test/ can leave one.
+  if (changes.some(c => /\.tsx?$/.test(c.path) && !c.path.startsWith("test/"))) {
+    for (const u of tree.emitters().unread) console.error(`census-routing: UNMEASURED — ${u}`);
   }
 
   if (routing.tests.length === 0) {
