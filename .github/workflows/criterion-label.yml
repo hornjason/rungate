@@ -1,4 +1,4 @@
-# generated-sha: 13275eb620e6ba33
+# generated-sha: a5da59e9de8a1551
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -62,7 +62,7 @@ jobs:
             args+=(--issue "$ISSUE")
             if [ "$ACTION" = "opened" ]; then args+=(--comment); fi
           fi
-          bunx rungate@0.8.49 criterion-label "${args[@]}"
+          bunx rungate@0.8.50 criterion-label "${args[@]}"
 
       # #2532: a criterion this close left unticked and named by no open issue
       # gets one successor, in its phase milestone. A second run files none.
@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/criterion-successor.out"
           code=0
-          bunx rungate@0.8.49 criterion-successor --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write | tee "$out" || code=$?
+          bunx rungate@0.8.50 criterion-successor --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write | tee "$out" || code=$?
           if grep -q '^filed #' "$out"; then echo "filed=true" >> "$GITHUB_OUTPUT"; fi
           exit "$code"
 
@@ -91,7 +91,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/criterion-successor.out"
           code=0
-          bunx rungate@0.8.49 criterion-successor --sweep --repo "$GITHUB_REPOSITORY" --write | tee "$out" || code=$?
+          bunx rungate@0.8.50 criterion-successor --sweep --repo "$GITHUB_REPOSITORY" --write | tee "$out" || code=$?
           if grep -q '^filed #' "$out"; then echo "filed=true" >> "$GITHUB_OUTPUT"; fi
           exit "$code"
 
@@ -102,7 +102,7 @@ jobs:
         if: ${{ !cancelled() && (steps.successor.outputs.filed == 'true' || steps.sweep.outputs.filed == 'true') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bunx rungate@0.8.49 board-mirror --queue-label --repo "$GITHUB_REPOSITORY" --write
+        run: bunx rungate@0.8.50 board-mirror --queue-label --repo "$GITHUB_REPOSITORY" --write
 
       - name: Criteria column on the board
         if: ${{ !cancelled() && (steps.successor.outputs.filed == 'true' || steps.sweep.outputs.filed == 'true') }}
@@ -114,7 +114,7 @@ jobs:
           if [ -z "$project" ]; then
             err="$RUNNER_TEMP/board-id.stderr"
             code=0
-            project=$(bunx rungate@0.8.49 board-id 2>"$err") || code=$?
+            project=$(bunx rungate@0.8.50 board-id 2>"$err") || code=$?
             cat "$err" >&2
             if [ "$code" -ne 0 ] && grep -q '^UNMEASURED: no board' "$err"; then
               echo "::warning title=Criteria column::UNMEASURED — no board is configured (board.id in the rungate config, or the RUNGATE_PROJECT_ID variable), so there is no board to write. Set board.id and this runs."
@@ -122,4 +122,4 @@ jobs:
             fi
             [ "$code" -eq 0 ] || exit "$code"
           fi
-          bunx rungate@0.8.49 board-mirror --project "$project" --write
+          bunx rungate@0.8.50 board-mirror --project "$project" --write
