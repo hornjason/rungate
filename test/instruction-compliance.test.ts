@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -7,6 +7,7 @@ import {
   collectComplianceSurface,
   COMPLIANCE_TOOLS,
   repoRailsReading,
+  agnixReading,
   complianceSummaryLines,
   complianceReading,
   layer2Verdict,
@@ -364,6 +365,135 @@ describe("#2401: a RepoRails reply is a reading only when it has the reading's s
   test("a well-formed reply is returned as it was read", () => {
     expect(repoRailsReading(wellFormed)).toEqual(JSON.parse(wellFormed));
   });
+});
+
+// #2987: the agnix twin of #2401. `runAgnixBatch` returned
+// `parsed.diagnostics || []`, so a reply that parsed with no diagnostics,
+// `{}` or `{"error":"x"}` at exit 0, became an empty list: a full read with
+// nothing found. Every file in the batch was then `scoredBy: ["agnix"]` and
+// clean, though agnix had looked at none of them.
+describe("#2987: an agnix reply is a reading only when it has the reading's shape", () => {
+  const diagnostic = { level: "warning", rule: "PLANTED-001", file: "/x/AGENTS.md", line: 1, message: "m" };
+  const reply = (diagnostics: unknown) => JSON.stringify({ diagnostics });
+
+  test("a parsed reply with no diagnostics is no reading", () => {
+    expect(agnixReading("{}")).toBeNull();
+    expect(agnixReading('{"error":"x"}')).toBeNull();
+  });
+
+  test("diagnostics that are not an array are no reading", () => {
+    expect(agnixReading(reply(null))).toBeNull();
+    expect(agnixReading(reply({}))).toBeNull();
+    expect(agnixReading(reply("none"))).toBeNull();
+  });
+
+  test("empty, unparseable or non-object output is no reading", () => {
+    expect(agnixReading("")).toBeNull();
+    expect(agnixReading("not json")).toBeNull();
+    expect(agnixReading("null")).toBeNull();
+    expect(agnixReading("[]")).toBeNull();
+  });
+
+  test("a diagnostic whose fields do not have their declared types is no reading", () => {
+    expect(agnixReading(reply([diagnostic]))).not.toBeNull();
+    expect(agnixReading(reply([null]))).toBeNull();
+    expect(agnixReading(reply(["x"]))).toBeNull();
+    expect(agnixReading(reply([{ ...diagnostic, level: 7 }]))).toBeNull();
+    expect(agnixReading(reply([{ ...diagnostic, rule: null }]))).toBeNull();
+    expect(agnixReading(reply([{ ...diagnostic, file: 3 }]))).toBeNull();
+    expect(agnixReading(reply([{ ...diagnostic, line: "n/a" }]))).toBeNull();
+    expect(agnixReading(reply([{ ...diagnostic, message: {} }]))).toBeNull();
+    expect(agnixReading(reply([{ ...diagnostic, suggestion: 3 }]))).toBeNull();
+    expect(agnixReading(reply([{ ...diagnostic, rule_severity: 3 }]))).toBeNull();
+    expect(agnixReading(reply([{ ...diagnostic, category: 3 }]))).toBeNull();
+    // One malformed entry spoils the reply, as one bad finding does for RepoRails.
+    expect(agnixReading(reply([diagnostic, { foo: "bar" }]))).toBeNull();
+  });
+
+  test("a well-formed reply is returned as read, fields nothing reads deciding nothing", () => {
+    // The shape agnix prints: `version`, `files_checked`, `summary` and each
+    // diagnostic's `column` are read nowhere, so they decide nothing.
+    const full = { ...diagnostic, column: 1, suggestion: "s", category: "agents-md", rule_severity: "MEDIUM" };
+    const wellFormed = JSON.stringify({ version: "x", files_checked: 1, diagnostics: [full], summary: {} });
+    expect(agnixReading(wellFormed)).toEqual([full]);
+  });
+
+  test("an empty diagnostics array is a reading: read, and clean", () => {
+    // Without this, "no reading" is satisfied by returning null always, which
+    // would report every agnix run as unread.
+    expect(agnixReading(reply([]))).toEqual([]);
+  });
+
+  // The cases above are about `agnixReading`; this one is about the batch.
+  // A fake `agnix` goes on a SUBPROCESS's PATH, never this process's, and
+  // prints whatever reply the run names, so the case observes `scoredBy`, the
+  // thing the defect corrupted, and a `runAgnixBatch` that bypassed the
+  // reading would be caught here even with every case above still green.
+  test("a batch whose reply is no reading leaves agnix out of every file's scoredBy", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-2987-agnix-reply-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "agnix"), `#!/bin/sh\ncat "$PLANTED_AGNIX_REPLY"\n`);
+      chmodSync(join(bin, "agnix"), 0o755);
+      const root = join(dir, "project");
+      mkdirSync(root);
+      writeFileSync(join(root, "AGENTS.md"), "# Agents\n");
+      writeFileSync(join(root, "CLAUDE.md"), "# Claude\n");
+      const replies: Record<string, string> = {
+        empty: "{}",
+        error: '{"error":"x"}',
+        clean: '{"diagnostics":[]}',
+        found: reply([{ ...diagnostic, file: join(root, "AGENTS.md") }]),
+      };
+      for (const [name, body] of Object.entries(replies)) writeFileSync(join(dir, `${name}.json`), body);
+      const lib = (m: string) => JSON.stringify(join(import.meta.dir, "..", "lib", m));
+      const script = join(dir, "run.ts");
+      writeFileSync(
+        script,
+        `import { runTemplateCompliance } from ${lib("compliance.ts")};\n` +
+          `import { toolProbe } from ${lib("tool-probe.ts")};\n` +
+          `const out: Record<string, unknown> = {};\n` +
+          `for (const name of ${JSON.stringify(Object.keys(replies))}) {\n` +
+          `  process.env.PLANTED_AGNIX_REPLY = ${JSON.stringify(dir)} + "/" + name + ".json";\n` +
+          `  const r = await runTemplateCompliance(${JSON.stringify(root)}, {\n` +
+          `    surface: ["AGENTS.md", "CLAUDE.md"], writeReport: false,\n` +
+          `    probes: {\n` +
+          `      agnix: toolProbe({ outcome: "available", tool: "agnix", exitCode: 0, reason: "PLANTED-agnix-present" }),\n` +
+          `      reporails: toolProbe({ outcome: "absent", tool: "reporails", exitCode: null, reason: "PLANTED-reporails-absent" }),\n` +
+          `    },\n` +
+          `  });\n` +
+          `  out[name] = r.files.map(f => ({ file: f.file, scoredBy: f.scoredBy, rules: f.findings.map(x => x.rule) }));\n` +
+          `}\n` +
+          `console.log(JSON.stringify(out));\n`,
+      );
+      const run = Bun.spawnSync([process.execPath, script], {
+        env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(run.exitCode, run.stderr.toString()).toBe(0);
+      const out = JSON.parse(run.stdout.toString().trim().split("\n").pop() ?? "null");
+      const unread = [
+        { file: "AGENTS.md", scoredBy: [], rules: [] },
+        { file: "CLAUDE.md", scoredBy: [], rules: [] },
+      ];
+      expect(out.empty, "a reply with no diagnostics was counted as an agnix read").toEqual(unread);
+      expect(out.error, "an error reply was counted as an agnix read").toEqual(unread);
+      expect(out.clean, "a well-formed empty reply read every file, clean").toEqual([
+        { file: "AGENTS.md", scoredBy: ["agnix"], rules: [] },
+        { file: "CLAUDE.md", scoredBy: ["agnix"], rules: [] },
+      ]);
+      // The planted rule only the fake prints, so a real agnix on this
+      // machine cannot pass the case.
+      expect(out.found).toEqual([
+        { file: "AGENTS.md", scoredBy: ["agnix"], rules: ["AGNIX-PLANTED-001"] },
+        { file: "CLAUDE.md", scoredBy: ["agnix"], rules: [] },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 // The third argument here used to be `{ timeout: 300_000 }`. `describe` takes
 // no options in bun:test — it was silently discarded, so the suite never had
