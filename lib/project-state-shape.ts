@@ -140,12 +140,19 @@ export function projectStateViolations(raw: unknown): string[] {
       // deciders for one question, each invisible to any behavioural test of
       // the other. One shape reaches the renderer; everything else is a
       // refusal naming the path.
-      for (const k of ["issues_created", "issues_closed"]) {
+      // #3004: `prs_merged`, the pull requests a session merged, is a list of
+      // the same shape, read by the same reader, so the renderer derives all
+      // three counts from lists it can trust.
+      for (const [k, one, many] of [
+        ["issues_created", "an issue number", "issue numbers"],
+        ["issues_closed", "an issue number", "issue numbers"],
+        ["prs_merged", "a pull request number", "pull request numbers"],
+      ] as const) {
         if (!(k in e) || e[k] === undefined) continue;
         const v = e[k];
         if (!isIssueListField(v)) {
           out.push(
-            `session.${k} is ${JSON.stringify(v)}, expected an array of issue numbers — ` +
+            `session.${k} is ${JSON.stringify(v)}, expected an array of ${many} — ` +
               `a comma-separated string renders as one garbled reference`,
           );
           continue;
@@ -154,7 +161,7 @@ export function projectStateViolations(raw: unknown): string[] {
         for (const x of issueList(v ?? []).violations) {
           out.push(
             x.first === null
-              ? `session.${k}[${x.index}] is ${JSON.stringify(x.item)}, expected an issue number`
+              ? `session.${k}[${x.index}] is ${JSON.stringify(x.item)}, expected ${one}`
               : `session.${k}[${x.index}] names #${issueNumber(x.item)} again, already named at [${x.first}]`,
           );
         }

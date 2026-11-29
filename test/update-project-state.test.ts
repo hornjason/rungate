@@ -412,8 +412,8 @@ describe("update-project-state", () => {
     const md = run();
     expect(md).toContain("Issues opened: #1675, #1680");
     // The premise: without the formatting there really would be a bare list.
-    expect(md, "the raw Array.toString form survived").not.toContain("Issues opened: 1675,1680");
-    expect(md, "an empty list rendered a label with nothing after it").not.toContain("Issues closed:");
+    expect(md, "the raw Array.toString form survived").not.toContain("1675,1680");
+    expect(md, "an empty list rendered a label with nothing after it").not.toContain("Issues closed");
   });
 
   // #2817: the renderer prints the number the shared reading gives, so a
@@ -444,8 +444,9 @@ describe("update-project-state", () => {
       sessions: []
     });
     const md = run();
-    expect(md).not.toContain("Issues opened:");
-    expect(md).not.toContain("Issues closed:");
+    expect(md).not.toContain("Issues opened");
+    expect(md).not.toContain("Issues closed");
+    expect(md).not.toContain("PRs merged");
     expect(md, "an absent field rendered as the string undefined").not.toContain("undefined");
   });
 
@@ -458,6 +459,195 @@ describe("update-project-state", () => {
       sessions: []
     });
     expect(run()).toContain("Issues closed: #1676");
+  });
+
+  /**
+   * #3004: a session's counts are derived from its own lists. The prose beside
+   * them was typed by hand ("19 PRs merged", "19 issues closed"), nothing
+   * compared it with the list it summarised, and session 109's "15 armed PRs"
+   * was one too many. The renderer now prints each count from its list, and a
+   * prose numeral that names a list and disagrees with it refuses the render.
+   */
+  const counted = (session: Record<string, unknown>, sessions: unknown[] = []) => ({
+    updated: "2026-01-01", priorities: [],
+    phases: [{ name: "Phase 0", scs: [{ id: "SC-9441", what: "A", done: true }] }],
+    session: { number: 7, date: projectStateDay(), summary: "s", suite: "t", ...session },
+    sessions,
+  });
+  const EIGHTEEN = Array.from({ length: 18 }, (_, i) => 2900 + i);
+
+  // #3004, option B: the counted shape starts with the first session that
+  // carries `prs_merged`. One written before renders exactly as it always has,
+  // so the record committed before #3004 is a render of itself unchanged
+  // (`--check`), and the DA writes the next session in the new shape.
+  test("#3004: a session with no prs_merged renders its lists as before, with no counts", () => {
+    writeTestJson(counted({ issues_created: [1675, 1680], issues_closed: [1676] }));
+    const md = run();
+    expect(md).toContain("Issues opened: #1675, #1680");
+    expect(md).toContain("Issues closed: #1676");
+    expect(md).not.toContain("Issues opened (");
+    expect(md).not.toContain("PRs merged");
+  });
+
+  test("#3004: each count is derived from its list and printed by the renderer, merged pull requests included", () => {
+    writeTestJson(counted({ issues_created: [1675, 1680], issues_closed: EIGHTEEN, prs_merged: [3001, "#3002", "3003"] }));
+    const md = run();
+    expect(md).toContain("Issues opened (2): #1675, #1680");
+    expect(md).toContain(`Issues closed (18): ${EIGHTEEN.map(n => `#${n}`).join(", ")}`);
+    expect(md).toContain("PRs merged (3): #3001, #3002, #3003");
+  });
+
+  test("#3004: a summary saying 19 issues closed beside an 18-entry issues_closed fails the render, naming both, and writes nothing", () => {
+    writeTestJson(counted({ issues_closed: [1] }));
+    const before = run();
+    writeTestJson(counted({ summary: "A long day: 19 issues closed and a release cut.", issues_closed: EIGHTEEN }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("session.summary");
+    expect(r.out).toContain('"19 issues closed"');
+    expect(r.out).toContain("session.issues_closed lists 18");
+    expect(r.out).toContain("nothing was written");
+    expect(readFileSync(STATE_MD, "utf-8"), "the markdown was rewritten by a refused render").toBe(before);
+  });
+
+  test.each([
+    ["suite", { suite: "20 PRs merged (#3001 to #3019); no release.", prs_merged: EIGHTEEN }, "session.suite", '"20 PRs merged"', "session.prs_merged lists 18"],
+    ["opened, verb first", { summary: "We opened 3 issues for follow-ups.", issues_created: [1, 2] }, "session.summary", '"opened 3 issues"', "session.issues_created lists 2"],
+    ["filed", { summary: "4 issues filed from review.", issues_created: [1, 2] }, "session.summary", '"4 issues filed"', "session.issues_created lists 2"],
+    ["pull requests, merged first", { summary: "Merged 2 pull requests.", prs_merged: [5] }, "session.summary", '"Merged 2 pull requests"', "session.prs_merged lists 1"],
+  ])("#3004: a disagreeing count is refused wherever it is written: %s", (_label, session, where, said, lists) => {
+    writeTestJson(counted(session as Record<string, unknown>));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain(where);
+    expect(r.out).toContain(said);
+    expect(r.out).toContain(lists);
+  });
+
+  // Review round 1 of PR #3026: the phrasings a total is written in, read
+  // as one grammar per list, and a count that names another session is that
+  // session's, not this one's.
+  test.each([
+    ["a word between number and noun", "Closed 19 GitHub issues this session.", '"Closed 19 GitHub issues"'],
+    ["passive", "19 issues were closed.", '"19 issues were closed"'],
+    ["an adjective first", "19 open issues closed.", '"19 open issues closed"'],
+    ["spelled out", "Nineteen issues closed; release cut.", '"Nineteen issues closed"'],
+    ["spelled out and passive", "Nineteen issues were closed today.", '"Nineteen issues were closed"'],
+    ["the verb as an adjective", "19 closed issues.", '"19 closed issues"'],
+  ])("#3004: a disagreeing total is read %s", (_label, summary, said) => {
+    writeTestJson(counted({ summary, issues_closed: EIGHTEEN }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain(said);
+    expect(r.out).toContain("session.issues_closed lists 18");
+  });
+
+  test("#3004: merged pull requests are read in the same grammar, perfect and adjectival", () => {
+    for (const [summary, said] of [
+      ["19 issues were closed and 2 PRs have been merged.", '"2 PRs have been merged"'],
+      ["19 merged PRs.", '"19 merged PRs"'],
+    ]) {
+      writeTestJson(counted({ summary, issues_closed: Array.from({ length: 19 }, (_, i) => 2900 + i), prs_merged: [5] }));
+      const r = exec();
+      expect(r.status, summary).toBe(1);
+      expect(r.out, summary).toContain(said);
+      expect(r.out, summary).toContain("session.prs_merged lists 1");
+    }
+  });
+
+  test("#3004: a count that names another session is that session's, and this session's beside it is still read", () => {
+    const NINETEEN = Array.from({ length: 19 }, (_, i) => 2900 + i);
+    writeTestJson(counted({ summary: "Session 6 closed 15 issues; this session closed 19 issues.", issues_closed: NINETEEN }));
+    expect(exec().status).toBe(0);
+    writeTestJson(counted({ summary: "The last session closed 15 issues.", issues_closed: NINETEEN }));
+    expect(exec().status).toBe(0);
+    // This session's own count in the same sentence is still held to its list.
+    writeTestJson(counted({ summary: "Session 6 closed 15 issues; this session closed 20 issues.", issues_closed: NINETEEN }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain('"closed 20 issues"');
+    expect(r.out).not.toContain('"closed 15 issues"');
+  });
+
+  // Review round 2 of PR #3026: a spelled number with a space between tens
+  // and unit, and the session a count belongs to read from the session its
+  // clause is about, not the first one it mentions.
+  test("#3004: \"Twenty one\" is twenty-one, read for agreement and for disagreement", () => {
+    writeTestJson(counted({ summary: "Twenty one issues were closed.", issues_closed: Array.from({ length: 21 }, (_, i) => 2900 + i) }));
+    expect(exec().status).toBe(0);
+    writeTestJson(counted({ summary: "Twenty one issues closed.", issues_closed: Array.from({ length: 20 }, (_, i) => 2900 + i) }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain('"Twenty one issues closed"');
+    expect(r.out).toContain("session.issues_closed lists 20");
+  });
+
+  test.each([
+    ["a parenthetical names an earlier session", "Session 7 (follow-up to session 6) closed 20 issues."],
+    ["a parenthetical names the previous session", "This session (it builds on the previous session) closed 20 issues."],
+    ["an earlier session is what this one builds on", "Building on session 6, this session closed 20 issues."],
+    ["an earlier session is a possessive", "Session 7 extended session 6's work and closed 20 issues."],
+    ["this session is a possessive after an earlier one", "Building on session 6, this session's agents closed 20 issues."],
+    ["another session is named only in an earlier sentence", "Session 6 closed 15 issues. 20 issues were closed."],
+  ])("#3004: this session's own total is still read when %s", (_label, summary) => {
+    writeTestJson(counted({ summary, issues_closed: Array.from({ length: 19 }, (_, i) => 2900 + i) }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("session.issues_closed lists 19");
+  });
+
+  test("#3004: a count the clause gives to another session is still that session's", () => {
+    for (const summary of ["In the last session, 15 issues were closed.", "Session 6 closed 15 issues.", "The previous session closed 15 issues."]) {
+      writeTestJson(counted({ summary, issues_closed: Array.from({ length: 19 }, (_, i) => 2900 + i) }));
+      expect(exec().status, summary).toBe(0);
+    }
+  });
+
+  test("#3004: in the counted shape a list that is present and empty prints its zero; an absent one prints nothing", () => {
+    writeTestJson(counted({ issues_closed: [], prs_merged: [] }));
+    const md = run();
+    expect(md).toContain("Issues closed (0): none");
+    expect(md).toContain("PRs merged (0): none");
+    expect(md, "an absent list was printed").not.toContain("Issues opened");
+  });
+
+  test("#3004: the archived entry for the same session is read too; an older session's prose is not", () => {
+    const same = { date: `${projectStateDay()} session 7`, items: ["Closed 5 issues today."] };
+    writeTestJson(counted({ issues_closed: [1, 2] }, [same]));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("sessions[0].items[0]");
+    expect(r.out).toContain('"Closed 5 issues"');
+    // An earlier session's entry is about that session's lists, which this record no longer holds.
+    writeTestJson(counted({ issues_closed: [1, 2] }, [{ date: "2026-01-01 session 6", items: ["Closed 5 issues today."] }]));
+    expect(exec().status).toBe(0);
+  });
+
+  test("#3004: prose that agrees, or names a count with no list to read, renders", () => {
+    writeTestJson(counted({ summary: "2 issues closed, 3 PRs merged.", issues_closed: [1, 2], prs_merged: [4, 5, 6] }));
+    expect(exec().status).toBe(0);
+    // An English number is read for its value, and a part of a count ("3 of the issues") is not a total.
+    writeTestJson(counted({ summary: "Twenty-one issues were closed.", issues_closed: Array.from({ length: 21 }, (_, i) => 2900 + i) }));
+    expect(exec().status).toBe(0);
+    writeTestJson(counted({ summary: "3 of the issues closed were old ones.", issues_closed: EIGHTEEN }));
+    expect(exec().status).toBe(0);
+    // No `prs_merged`: nothing to compare with, which is the live record's shape until the DA writes one.
+    writeTestJson(counted({ summary: "19 PRs merged: the 15 session 109 listed as waiting." }));
+    expect(exec().status).toBe(0);
+  });
+
+  test("#3004: a prs_merged that is not a list of distinct pull request numbers refuses the render, naming the entry", () => {
+    for (const [prs, named] of [
+      ["3001,3002", "session.prs_merged is"],
+      [[3001, "x"], "session.prs_merged[1]"],
+      [[3001, 3001], "session.prs_merged[1] names #3001 again"],
+    ] as const) {
+      writeTestJson(counted({ prs_merged: prs }));
+      const r = exec();
+      expect(r.status, JSON.stringify(prs)).toBe(1);
+      expect(r.out, JSON.stringify(prs)).toContain(named);
+      expect(r.out, JSON.stringify(prs)).toContain("does not have the shape the renderer reads");
+    }
   });
 
   /**

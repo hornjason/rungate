@@ -32,6 +32,7 @@ import { objectKeysAsWritten, parseDeclaredCloses, parseIssueStatesFile, recordF
 import {
   issueNumber,
   missingStateVerdict,
+  projectStateDay,
   projectStateViolations,
   readSession,
   selectRecentSessions,
@@ -211,6 +212,23 @@ describe("#project-state: the shape is checked before the renderer reads it", ()
     }
   });
 
+  // #3004: `prs_merged` is read by the same shape check and the same list
+  // reader, so the renderer meets one shape for all three lists.
+  test("#3004: a prs_merged that is not a list of distinct pull request numbers is caught, naming the entry", () => {
+    for (const [value, expected] of [
+      ["3001,3002", "session.prs_merged is \"3001,3002\", expected an array of pull request numbers"],
+      [[3001, "x"], "session.prs_merged[1] is \"x\", expected a pull request number"],
+      [[3001, 3001], "session.prs_merged[1] names #3001 again, already named at [0]"],
+    ] as [unknown, string][]) {
+      const doc = good() as any;
+      doc.session = { number: 1, date: "d", summary: "s", suite: "t", prs_merged: value };
+      expect(projectStateViolations(doc).join("\n"), JSON.stringify(value)).toContain(expected);
+    }
+    const doc = good() as any;
+    doc.session = { number: 1, date: "d", summary: "s", suite: "t", prs_merged: [3001, "#3002"] };
+    expect(projectStateViolations(doc), "the control: a list of pull request numbers").toEqual([]);
+  });
+
   /**
    * The negative control. Without it, "refuse an issue list" is satisfiable
    * by refusing every issue list, and the field becomes unusable.
@@ -288,6 +306,20 @@ describe("#project-state: the script refuses rather than crashing", () => {
     // Without this, refusing unconditionally would satisfy the case above
     // and the renderer would never produce anything again.
     const r = runScriptOn(good());
+    expect(r.status, r.out).toBe(0);
+    expect(r.wroteMd).toBe(true);
+  });
+
+  // #3004: the render refuses a prose total its list disagrees with, so this
+  // repo's own record must state none, or the DA's next write is refused. Read
+  // from a copy in a scratch root, with the session dated today so the
+  // writer's own dating rule (#2809) is not what this case observes.
+  test("#3004: this repo's own project-state.json states no session count its lists disagree with", () => {
+    const live = JSON.parse(readFileSync(join(REPO, "project-state.json"), "utf-8"));
+    expect(live.session, "the live record carries no current session, so this read nothing").toBeDefined();
+    live.session.date = projectStateDay();
+    const r = runScriptOn(live);
+    expect(r.out).not.toContain("states a session count");
     expect(r.status, r.out).toBe(0);
     expect(r.wroteMd).toBe(true);
   });
