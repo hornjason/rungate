@@ -404,8 +404,9 @@ export function complianceReading(
 }
 
 /**
- * The surface's quality score, or nothing when the reading says nothing was
- * measured.
+ * The mean RepoRails quality over the files RepoRails scored, or nothing when
+ * the reading says nothing was measured. It is the surface's score only when
+ * every file was scored; `overallQualityCoverage` says how many were (#2996).
  *
  * Averaging whatever came back is the shape this exists to refuse: with one
  * tool silent the mean is taken over the files the other tool happened to
@@ -442,8 +443,9 @@ export function overallQualityCoverage(fileScores: FileScore[]): { read: number;
  * The two scores are means, each over the files its run scored. Compared
  * across different file sets they measure different populations: a baseline
  * that scored 33 files at 7.0 against a run that scored 5 at 4.1 read as
- * "degraded from 7.0 to 4.1" though no instruction changed. So a comparison is
- * made only over the same scored files, and anything else is UNMEASURED.
+ * "degraded from 7.0 to 4.1" though no instruction changed. So the comparison
+ * is over the files both runs scored, and says so when that is not all of
+ * them; with no file in common it is UNMEASURED.
  */
 export function layer2Verdict(
   baseline: ComplianceReport,
@@ -462,21 +464,35 @@ export function layer2Verdict(
         (report.reading.reason ? ` — ${report.reading.reason}` : ""),
     };
   }
-  const was = baseline.files.filter(hasRepoRailsScore).map(f => f.file).sort();
-  const now = report.files.filter(hasRepoRailsScore).map(f => f.file).sort();
-  if (was.length !== now.length || was.some((f, i) => f !== now[i])) {
+  // Review of #3001: compared over the files BOTH runs scored. Refusing
+  // whenever the sets differed let one file RepoRails could not read on the
+  // generated run turn a real drop on every other file into a warning.
+  const was = new Map(baseline.files.filter(hasRepoRailsScore).map(f => [f.file, f.reporailsQuality]));
+  const now = new Map(report.files.filter(hasRepoRailsScore).map(f => [f.file, f.reporailsQuality]));
+  const shared = [...was.keys()].filter(f => now.has(f));
+  if (shared.length === 0) {
     return {
       level: "warn",
       line:
-        `WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — the baseline's ` +
-        `score is over ${was.length} file(s) and the generated run's over ${now.length} file(s), a ` +
-        `different set, so the two means are not comparable`,
+        `WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — no file was scored by ` +
+        `both runs (${was.size} by the baseline, ${now.size} by the generated run), so there is nothing to compare`,
     };
   }
-  if (report.overallQuality < baseline.overallQuality - 0.5) {
+  const mean = (m: Map<string, number>) => shared.reduce((sum, f) => sum + m.get(f)!, 0) / shared.length;
+  const before = mean(was);
+  const after = mean(now);
+  const whole = shared.length === was.size && shared.length === now.size;
+  const over = whole ? "" : ` over the ${shared.length} file(s) both runs scored`;
+  if (after < before - 0.5) {
+    return { level: "error", line: `FAIL: Scaffold degraded instruction quality from ${before.toFixed(1)} to ${after.toFixed(1)}${over}` };
+  }
+  if (!whole) {
     return {
-      level: "error",
-      line: `FAIL: Scaffold degraded instruction quality from ${baseline.overallQuality.toFixed(1)} to ${report.overallQuality.toFixed(1)}`,
+      level: "warn",
+      line:
+        `WARN COMPLIANCE-PARTIAL: the Layer 2 degradation check compared only the ${shared.length} file(s) both runs ` +
+        `scored; ${was.size - shared.length} scored only by the baseline and ${now.size - shared.length} only by the ` +
+        `generated run were not compared`,
     };
   }
   return null;

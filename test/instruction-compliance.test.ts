@@ -419,15 +419,38 @@ describe("#2996: the overall score says what it covers, and Layer 2 compares lik
     expect(lines.find(l => l.includes("Overall RepoRails quality"))).toBe("   Overall RepoRails quality: 7.0/10");
   });
 
-  test("Layer 2 refuses to compare runs that scored different file sets, and prints no degradation", () => {
+  // Review of #3001, round 1: refusing whenever the sets differed let one file
+  // RepoRails failed to read hide a real drop on all the others. Layer 2 now
+  // compares the files both runs scored, never two different populations.
+  test("Layer 2 compares only the files both runs scored: an unchanged shared file is no degradation", () => {
     const baseline = reportOf([score("a.md", 7), score("b.md", 7), score("c.md", 7)]);
-    const generated = reportOf([score("a.md", 4.1), score("b.md", null), score("c.md", null)]);
-    const v = layer2Verdict(baseline, generated);
+    const v = layer2Verdict(baseline, reportOf([score("a.md", 7), score("b.md", null), score("c.md", null)]));
+    expect(v?.level).toBe("warn");
+    expect(v?.line).toContain("only the 1 file(s) both runs scored");
+    expect(v?.line).toContain("2 scored only by the baseline");
+    expect(v?.line).not.toContain("FAIL");
+  });
+
+  test("one file the generated run could not score does not hide a real drop on the rest", () => {
+    const baseline = reportOf([score("a.md", 7), score("b.md", 7), score("c.md", 7)]);
+    expect(layer2Verdict(baseline, reportOf([score("a.md", 4), score("b.md", 4), score("c.md", null)]))).toEqual({
+      level: "error",
+      line: "FAIL: Scaffold degraded instruction quality from 7.0 to 4.0 over the 2 file(s) both runs scored",
+    });
+  });
+
+  test("sets of the same size with different files compare only the file they share", () => {
+    const baseline = reportOf([score("a.md", 7), score("b.md", 7)]);
+    const v = layer2Verdict(baseline, reportOf([score("a.md", 7), score("c.md", 4)]));
+    expect(v?.level, "c.md scored 4 and b.md was never scored here, so 7.0 to 5.5 is two populations").toBe("warn");
+    expect(v?.line).toContain("only the 1 file(s) both runs scored");
+  });
+
+  test("no file scored by both runs is UNMEASURED", () => {
+    const v = layer2Verdict(reportOf([score("a.md", 7)]), reportOf([score("b.md", 3)]));
     expect(v?.level).toBe("warn");
     expect(v?.line).toContain("COMPLIANCE-UNMEASURED");
-    expect(v?.line).toContain("3 file(s)");
-    expect(v?.line).toContain("1 file(s)");
-    expect(v?.line).not.toContain("FAIL");
+    expect(v?.line).toContain("no file was scored by both runs");
   });
 
   test("Layer 2 over the same scored files still fails a real drop, and passes a small one", () => {
