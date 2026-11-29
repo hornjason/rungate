@@ -382,12 +382,14 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
   if (n.type === "Identifier") {
     const b = w.resolve(n.name);
     const init = b?.init;
-    if (!init) {
-      w.unread.push(`${w.file}: ${n.name} under ${parent}`);
-    } else if (b.reassigned) {
+    if (b?.reassigned) {
       // #2972: only the declaration was read, so a reassigned tree listed its
-      // first value. No value is listed, and no route written in one is either.
+      // first value. No value is listed, and no route written in one is
+      // either. Asked first: `let routes;` assigned later has no declared
+      // value at all (review round 2 of #3022).
       decline([init, ...(b.assigned ?? [])], `${w.file}: ${n.name} under ${parent} is reassigned, so which value it holds there is not known`, w, true);
+    } else if (!init) {
+      w.unread.push(`${w.file}: ${n.name} under ${parent}`);
     } else if (w.walking.has(init)) {
       // #2912: `const routes = [{ children: routes }]` walked itself without
       // bound, and the generator threw. Its pages are listed once.
@@ -410,7 +412,9 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
   if (!props && isRouteElement(n)) {
     // #2972: a <Route> whose path cannot be read. Its children are under it,
     // so they are walked to mark them reached, and listed nowhere.
-    w.unread.push(`${w.file}: a <Route> whose props are not written in place, under ${parent}`);
+    // A props variable's own values may hold routes too, as a `children` prop (review round 2 of #3022).
+    const held = n.arguments[1]?.type === "Identifier" ? w.resolve(n.arguments[1].name) : undefined;
+    decline([n.arguments[1], held?.init, ...(held?.assigned ?? [])], `${w.file}: a <Route> whose props are not written in place, under ${parent}`, w, true);
     for (const child of childArguments(n)) pagesUnder(child, parent, { ...w, pages: [], unread: [], selfContaining: [] });
     return;
   }
@@ -447,11 +451,14 @@ function routesInElement(n: Node | undefined | null, parent: string, w: PageWalk
   if (!n || n.type === "Literal") return;
   if (n.type === "Identifier") {
     const b = w.resolve(n.name);
+    // Asked before the value: `let el;` assigned later has none (review round 2 of #3022).
+    if (b?.reassigned) {
+      decline([b.init, ...(b.assigned ?? [])], `${w.file}: ${n.name} under ${parent} is reassigned, so which value it holds there is not known`, w, false);
+      return;
+    }
     // A name this file does not give a value, such as an import, holds no route written here.
     if (!b?.init) return;
-    if (b.reassigned) {
-      decline([b.init, ...(b.assigned ?? [])], `${w.file}: ${n.name} under ${parent} is reassigned, so which value it holds there is not known`, w, false);
-    } else if (w.walking.has(b.init)) {
+    if (w.walking.has(b.init)) {
       w.selfContaining.push(`${w.file}: ${n.name} under ${parent}`);
     } else {
       // Review of #3022: any value is followed, a list of <Route> elements included.

@@ -769,6 +769,50 @@ describe("SC-2813: every router's routes, every page, and what could not be attr
     expect(unseen(md)).toBe("");
   });
 
+  // Review round 2 of #3022: a name declared with no value and assigned later
+  // skipped the reassigned check, so the routes written in what it was given
+  // were walked from the root.
+  test("#2972, review round 2 of #3022: a tree, an element or a child declared with no value and assigned later is recorded, never listed from the root", () => {
+    const md = codeMap({
+      "web/uninit-tree.tsx": [
+        'import { createBrowserRouter, Route } from "react-router-dom";',
+        "let routes;",
+        'routes = [<Route path="/first" element={<F />} />];',
+        "export const router = createBrowserRouter(routes);",
+      ].join("\n"),
+      "web/uninit-el.tsx": [
+        'import { Route } from "react-router-dom";',
+        "let el;",
+        'el = <Route path="b" element={<B />} />;',
+        'export const a = <Route path="/a" element={el} />;',
+      ].join("\n"),
+      "web/uninit-child.tsx": [
+        'import { Route } from "react-router-dom";',
+        "let c;",
+        'c = <Route path="b" element={<B />} />;',
+        'export const v = <Route path="/v">{c}</Route>;',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /a | web/uninit-el.tsx", "| /v | web/uninit-child.tsx"]);
+    const line = unseen(md);
+    expect(line).toContain("web/uninit-tree.tsx: routes under / is reassigned, so which value it holds there is not known");
+    expect(line).toContain("web/uninit-el.tsx: el under /a is reassigned, so which value it holds there is not known");
+    expect(line).toContain("web/uninit-child.tsx: c under /v is reassigned, so which value it holds there is not known");
+  });
+
+  test("#2972, review round 2 of #3022: a <Route> written in a reassigned props variable is listed nowhere", () => {
+    const md = codeMap({
+      "web/props-re.js": [
+        'const React = require("react");',
+        'let p = { path: "/c" };',
+        'p = { path: "/d", children: React.createElement(Route, { path: "k" }) };',
+        "module.exports = React.createElement(Route, p);",
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual([]);
+    expect(unseen(md)).toContain("web/props-re.js: a <Route> whose props are not written in place, under /");
+  });
+
   test("CONTROL: a project with no routers and no pages renders neither section", () => {
     const md = codeMap({ "src/util.ts": "export const add = (a: number, b: number) => a + b;\n" });
     expect(md).not.toContain("## API Routes");
