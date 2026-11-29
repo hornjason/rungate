@@ -2,9 +2,11 @@
 /**
  * Detect SC drift: SCs referencing nonexistent files or missing keywords.
  *
- * Reports two categories:
+ * Reports three categories:
  * - DRIFT: SC references a file that doesn't exist
  * - STALE: SC expects a keyword in an existing file, but keyword is missing
+ * - UNMEASURED: a `contains [...]` clause is bound to a file this reader does
+ *   not read, so its keywords were checked nowhere (#2969)
  *
  * Usage:
  *   bun scripts/detect-sc-drift.ts           # Run against project root
@@ -19,7 +21,22 @@ import { join } from "path";
 export interface DriftResult {
   drifted: Map<string, DriftDetail[]>;  // SCs referencing nonexistent files
   stale: Map<string, StaleDetail[]>;    // SCs with missing keywords
+  unmeasured: Map<string, UnmeasuredDetail[]>;
   checked: number;                       // Total SCs checked
+}
+
+/** A clause whose keywords were checked nowhere, because its file is not one this reader reads (#2969). */
+export interface UnmeasuredDetail {
+  scId: string;
+  statement: string;
+  path: string;        // The file the clause is bound to, as written
+  keywords: string[];  // What it should contain, checked nowhere
+  why: string;         // Why this reader does not read it
+}
+
+/** One UNMEASURED line of the report, the form the CLI prints (#2969). */
+export function unmeasuredLine(specFile: string, d: UnmeasuredDetail): string {
+  return `  ${d.scId} in ${specFile}: contains [${d.keywords.join(", ")}] was checked nowhere — ${d.path} is not read: ${d.why}`;
 }
 
 export interface DriftDetail {
@@ -39,7 +56,8 @@ export interface StaleDetail {
 const LISTED_DIRS: ReadonlySet<string> = new Set(["lib", "scripts", "test", "gates", "workflows", "hooks"]);
 
 /** The extensions a path is read with: the one list (#2897). */
-const READ_EXTENSION_SOURCE = String.raw`\.(?:ts|js|md|json)`;
+const READ_EXTENSION_NAMES = ["ts", "js", "md", "json"] as const;
+const READ_EXTENSION_SOURCE = `\\.(?:${READ_EXTENSION_NAMES.join("|")})`;
 
 /** The extensions a read path ends in, with nothing after them: `lib/parser.tsx` is not `lib/parser.ts` (#2897). */
 const READ_EXTENSIONS = new RegExp(`${READ_EXTENSION_SOURCE}$`);
@@ -56,7 +74,21 @@ const EMPHASIS = new RegExp(String.raw`(\*\*|\*|__|_)([\p{L}\p{M}\p{N}_.@~/+-]+?
 /** What one token of criterion prose is, read as a path (#2897). */
 export type PathToken =
   | { kind: "listed"; path: string }
-  | { kind: "unread-file" | "alias" | "absolute" | "none" };
+  | { kind: "unread-file" | "alias" | "absolute"; text: string; why: string }
+  | { kind: "none" };
+
+const LISTED_DIR_NAMES = [...LISTED_DIRS].map(d => `${d}/`).join(", ");
+
+/** Why a file is not read, one reason per rule, as the UNMEASURED report prints it (#2969). */
+const WHY_UNREAD = {
+  glob: "a glob, a pattern rather than one file",
+  alias: "an alias this reader cannot resolve",
+  outside: "a path through .. leaves the project",
+  absolute: "an absolute path outside the project",
+  root: `a root file, in no listed directory (${LISTED_DIR_NAMES})`,
+  unlisted: `in no listed directory (${LISTED_DIR_NAMES})`,
+  extension: `an extension drift detection does not read (${READ_EXTENSION_NAMES.map(e => `.${e}`).join(", ")})`,
+} as const;
 
 /** A run of path characters: letters and digits in any script, since a file name is not only ASCII. */
 const PATH_RUN = /[\p{L}\p{M}\p{N}_.@~/+-]+/gu;
@@ -64,8 +96,13 @@ const PATH_RUN = /[\p{L}\p{M}\p{N}_.@~/+-]+/gu;
 /** A span of path characters and wildcards: one path, or one glob (review of #2968). */
 const PATH_OR_GLOB_SPAN = /[\p{L}\p{M}\p{N}_.@~/+*-]+/gu;
 
-/** A wildcard with a path character on both sides: its span is a glob, a pattern rather than a file. */
-const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
+/**
+ * A wildcard with a path character on both sides, or a wildcard directory
+ * (`**` + `/lib/x.ts`, #2969): its span is a glob, a pattern rather than a file.
+ * A leading wildcard has nothing before it, so the first rule alone read
+ * `**` + `/lib/x.ts` as the file `lib/x.ts`.
+ */
+const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]|\*+\//u;
 
 /**
  * One token of criterion prose, read as paths, by the rules tabled in
@@ -81,8 +118,8 @@ const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]/u;
  *   the run ends, so `lib/parser.tsx` is not `lib/parser.ts`.
  * - A glob is no file: its span, the path characters and wildcards around a
  *   wildcard that has a path character on both sides (`lib/*.ts`, or a
- *   wildcard between two directories), is one path this reader does not
- *   read. Only that span: a listed path glued to it in the same token, as in
+ *   wildcard between two directories) or that is a directory of its own
+ *   (a leading `**` + `/`, #2969), is one path this reader does not read. Only that span: a listed path glued to it in the same token, as in
  *   `lib/a.ts—src/` + `*` + `/x.ts`, is still read (review of #2968).
  *   Emphasis around a path is removed first, so `**lib/a.ts**` glued to
  *   `/lib/b.ts` names both files, and `_lib/a.ts_` names one (round 2).
@@ -91,7 +128,7 @@ export function classifyPathRuns(raw: string): PathToken[] {
   const out: PathToken[] = [];
   for (const span of raw.replace(EMPHASIS, " $2 ").matchAll(PATH_OR_GLOB_SPAN)) {
     if (GLOB.test(span[0])) {
-      out.push({ kind: "unread-file" });
+      out.push({ kind: "unread-file", text: span[0], why: WHY_UNREAD.glob });
       continue;
     }
     for (const run of span[0].matchAll(PATH_RUN)) {
@@ -116,20 +153,24 @@ export function classifyPathRuns(raw: string): PathToken[] {
  * - A bare name with a read extension (`SUCCESS.md`) is a file at the root
  *   this reader does not read, as #2884 read it. Any other bare word is not a
  *   path.
+ *
+ * A path that is not read carries its text as written and why it is not read
+ * (#2969), so a clause bound to it can be reported rather than dropped.
  */
 function pathRun(text: string): PathToken {
-  if (/^[@~]/.test(text)) return { kind: "alias" };
+  const unread = (kind: "unread-file" | "alias" | "absolute", why: string): PathToken => ({ kind, text, why });
+  if (/^[@~]/.test(text)) return unread("alias", WHY_UNREAD.alias);
   let path = text.replace(/^\.\//, "");
-  if (path.split("/").includes("..")) return { kind: "absolute" };
+  if (path.split("/").includes("..")) return unread("absolute", WHY_UNREAD.outside);
   if (path.startsWith("/")) {
     const tail = path.slice(1);
-    if (!LISTED_DIRS.has(tail.split("/")[0])) return { kind: "absolute" };
+    if (!LISTED_DIRS.has(tail.split("/")[0])) return unread("absolute", WHY_UNREAD.absolute);
     path = tail;
   }
-  if (!path.includes("/")) return READ_EXTENSIONS.test(path) ? { kind: "unread-file" } : { kind: "none" };
-  const dirs = path.split("/").slice(0, -1);
-  if (READ_EXTENSIONS.test(path) && dirs.some(d => LISTED_DIRS.has(d))) return { kind: "listed", path };
-  return { kind: "unread-file" };
+  if (!path.includes("/")) return READ_EXTENSIONS.test(path) ? unread("unread-file", WHY_UNREAD.root) : { kind: "none" };
+  const listedDir = path.split("/").slice(0, -1).some(d => LISTED_DIRS.has(d));
+  if (READ_EXTENSIONS.test(path) && listedDir) return { kind: "listed", path };
+  return unread("unread-file", listedDir ? WHY_UNREAD.extension : WHY_UNREAD.unlisted);
 }
 
 /**
@@ -196,14 +237,39 @@ export function containsSubject(statement: string): string | null {
  * left ship.js checked for nothing.
  */
 export function containsClauses(statement: string): Array<{ path: string | null; keywords: string[] }> {
-  const out: Array<{ path: string | null; keywords: string[] }> = [];
+  return clausesOf(statement).flatMap((c): Array<{ path: string | null; keywords: string[] }> =>
+    c.binding.kind === "listed"
+      ? [{ path: c.binding.path, keywords: c.keywords }]
+      : c.binding.kind === "none"
+        ? [{ path: null, keywords: c.keywords }]
+        : [],
+  );
+}
+
+/**
+ * Every positive `contains [...]` clause bound to a file this reader does not
+ * read, with that file as written and why it is not read (#2969). Its
+ * keywords are checked nowhere rather than lent to other files (#2897), and
+ * `detectDrift` reports each one UNMEASURED so that is said, not silent.
+ */
+export function unreadClauses(statement: string): Array<{ file: string; why: string; keywords: string[] }> {
+  return clausesOf(statement).flatMap(c =>
+    c.binding.kind === "listed" || c.binding.kind === "none"
+      ? []
+      : [{ file: c.binding.text, why: c.binding.why, keywords: c.keywords }],
+  );
+}
+
+/** Every positive clause with the token it binds to: the one walker both readers above filter. */
+function clausesOf(statement: string): Array<{ binding: PathToken; keywords: string[] }> {
+  const out: Array<{ binding: PathToken; keywords: string[] }> = [];
   for (const m of statement.matchAll(/(?<!not )contains \[([^\]]+)\]/g)) {
     const head = statement.slice(0, m.index);
     // The token directly before the clause names its file (#2897's table).
     // A listed path binds it, punctuated or not; a word names no file, so the
     // keywords apply to every path, as before. Any other file is this
-    // reader's to skip, and its keywords are checked nowhere rather than lent
-    // to other files (#2287, #2907 review).
+    // reader's to skip: its keywords are checked nowhere rather than lent to
+    // other files (#2287, #2907 review), and it is reported UNMEASURED (#2969).
     //
     // #2908: a token holding no letter or digit (`—`, `,`) names nothing, so
     // the clause passes to the token before it; and of the runs in the token,
@@ -211,9 +277,7 @@ export function containsClauses(statement: string): Array<{ path: string | null;
     const tokens = head.trimEnd().split(/\s+/);
     while (tokens.length > 0 && !/[\p{L}\p{N}]/u.test(tokens[tokens.length - 1]!)) tokens.pop();
     const token = classifyPathRuns(tokens[tokens.length - 1] ?? "").at(-1) ?? { kind: "none" as const };
-    const keywords = m[1].split(",").map(k => k.trim()).filter(Boolean);
-    if (token.kind === "listed") out.push({ path: token.path, keywords });
-    else if (token.kind === "none") out.push({ path: null, keywords });
+    out.push({ binding: token, keywords: m[1].split(",").map(k => k.trim()).filter(Boolean) });
   }
   return out;
 }
@@ -238,10 +302,11 @@ export function keywordsFor(statement: string, path: string): string[] {
 export function detectDrift(specsDir: string, projectRoot: string): DriftResult {
   const drifted = new Map<string, DriftDetail[]>();
   const stale = new Map<string, StaleDetail[]>();
+  const unmeasured = new Map<string, UnmeasuredDetail[]>();
   let checked = 0;
 
   if (!existsSync(specsDir)) {
-    return { drifted, stale, checked };
+    return { drifted, stale, unmeasured, checked };
   }
 
   // Every spec, including the ones in subdirectories (#158, missed by #225).
@@ -278,6 +343,13 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
       const statement = match[2].trim();
       checked++;
 
+      // A clause bound to a file this reader does not read is checked
+      // nowhere; say so, naming the file and why (#2969).
+      for (const u of unreadClauses(statement)) {
+        if (!unmeasured.has(specFile)) unmeasured.set(specFile, []);
+        unmeasured.get(specFile)!.push({ scId, statement, path: u.file, keywords: u.keywords, why: u.why });
+      }
+
       // Check for file path references. Each path is checked for the keywords
       // of the clauses that name it (`keywordsFor`); a path only mentioned in
       // prose is checked for existence alone.
@@ -310,7 +382,7 @@ export function detectDrift(specsDir: string, projectRoot: string): DriftResult 
     }
   }
 
-  return { drifted, stale, checked };
+  return { drifted, stale, unmeasured, checked };
 }
 
 // --- Main (only runs when executed directly) ---
@@ -350,10 +422,29 @@ if (isDirectExecution) {
     console.log();
   }
 
+  // #2969: a clause checked nowhere is reported, and never folded into a
+  // clean verdict. It does not change the exit code: that still says drifted
+  // or stale, the two things this reader measured.
+  let totalUnmeasured = 0;
+  if (result.unmeasured.size > 0) {
+    console.log("UNMEASURED (a contains clause bound to a file this reader does not read):");
+    for (const [specFile, details] of result.unmeasured) {
+      for (const detail of details) {
+        console.log(unmeasuredLine(specFile, detail));
+        totalUnmeasured++;
+      }
+    }
+    console.log();
+  }
+
   if (totalDrifted === 0 && totalStale === 0) {
-    console.log("✓ No drift or staleness detected\n");
+    console.log(
+      totalUnmeasured === 0
+        ? "✓ No drift or staleness detected\n"
+        : `No drift or staleness detected, but ${totalUnmeasured} contains clause(s) were not measured\n`,
+    );
   } else {
-    console.log(`Summary: ${totalDrifted} drifted, ${totalStale} stale\n`);
+    console.log(`Summary: ${totalDrifted} drifted, ${totalStale} stale, ${totalUnmeasured} unmeasured\n`);
     process.exit(1);  // Non-zero exit for CI integration
   }
 }
