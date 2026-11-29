@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -18,6 +20,12 @@ import {
   directoryCurrency,
   registrationCurrency,
   spawnGitRunner,
+  type FileFlags,
+  SYNC_WRITE_CONFIG,
+  statFlagsReader,
+  syncFolderToOriginMain,
+  syncReportLines,
+  syncRoots,
 } from "../../lib/hook-tree-currency";
 import { GIT_ISOLATION_CONFIG, GIT_ISOLATION_ENV } from "../../lib/git-isolation";
 import type { TargetTreeCensus, TargetReading } from "../../lib/hook-target-tree";
@@ -516,6 +524,173 @@ describe("#1216: the mechanism has a production caller", () => {
       } else {
         expect(d.detail.length, `${d.dir} is ${d.state} with no reason given`).toBeGreaterThan(20);
       }
+    }
+  });
+});
+
+/**
+ * #3067 — SessionStart brings a clean main folder, and each hook tree, to
+ * origin/main, and says what changed.
+ *
+ * Reverses #1216's "report, never repair" for exactly one shape, Jason's call
+ * of 2026-11-29: HEAD on `main`, or parked on a snapshot of `origin/main`, with
+ * no tracked edits and no locked file in the update's path. Everything else is
+ * a report that touches nothing. Real git throughout: the fixture is an origin
+ * that moved two commits — one touching `hooks/` — past a clone.
+ */
+describe("#3067: SessionStart fast-forwards a clean main folder", () => {
+  const noFlags: FileFlags = () => new Map();
+  const deps = (flags: FileFlags = noFlags) => ({ git: realGit, fetch: realGit, flags });
+  const HOOK_FILE = join("hooks", "X.hook.ts");
+
+  /** origin moves 2 commits past `work`; the first touches hooks/. */
+  function moved(name: string): { work: string; origin: string; oldHead: string } {
+    const root = join(FIX, `sync-${name}`);
+    const origin = join(root, "origin.git");
+    const seed = join(root, "seed");
+    const work = join(root, "work");
+    mkdirSync(root, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    execFileSync("git", ["clone", "-q", origin, seed], { stdio: "ignore" });
+    mkdirSync(join(seed, "hooks"), { recursive: true });
+    writeFileSync(join(seed, HOOK_FILE), "v1\n");
+    commit(seed, "a.txt");
+    git(seed, ["push", "-q", "origin", "HEAD:main"]);
+    execFileSync("git", ["clone", "-q", origin, work], { stdio: "ignore" });
+    writeFileSync(join(seed, HOOK_FILE), "v2\n");
+    git(seed, ["add", "-A"]);
+    git(seed, ["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "fix the X hook"]);
+    commit(seed, "b.txt");
+    git(seed, ["push", "-q", "origin", "HEAD:main"]);
+    return { work, origin, oldHead: git(work, ["rev-parse", "HEAD"]) };
+  }
+  const head = (dir: string) => git(dir, ["rev-parse", "HEAD"]);
+  const tip = (origin: string) => git(origin, ["rev-parse", "main"]);
+
+  test("SY-1: a clean parked snapshot is fast-forwarded, and the hooks/ commit is named", () => {
+    const { work, origin, oldHead } = moved("parked");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+    expect(r.from).toBe(oldHead);
+    expect(r.commits).toBe(2);
+    expect(r.hookCommits.map(c => c.replace(/^\S+ /, ""))).toEqual(["fix the X hook"]);
+    const lines = syncReportLines([r]);
+    expect(lines[0]).toContain(`updated ${oldHead.slice(0, 8)}..${tip(origin).slice(0, 8)} (2 commits)`);
+    expect(lines.join("\n")).toContain("fix the X hook");
+  });
+
+  test("SY-2: HEAD on main, clean and behind, is fast-forwarded and stays on main", () => {
+    const { work, origin } = moved("onmain");
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+    expect(git(work, ["symbolic-ref", "--short", "HEAD"])).toBe("main");
+  });
+
+  test("SY-3: a tracked edit is reported, named, and HEAD does not move", () => {
+    const { work, oldHead } = moved("edited");
+    writeFileSync(join(work, "a.txt"), "hand edit\n");
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("held");
+    expect(r.paths).toContain("a.txt");
+    expect(head(work)).toBe(oldHead);
+    expect(readFileSync(join(work, "a.txt"), "utf-8")).toBe("hand edit\n");
+  });
+
+  test("SY-4: a locked file in the update's path is reported, and nothing moves", () => {
+    const { work, oldHead } = moved("locked");
+    const asked: string[] = [];
+    const flags: FileFlags = paths => {
+      asked.push(...paths);
+      return new Map(paths.filter(p => p.endsWith(HOOK_FILE)).map(p => [p, ["uchg"]]));
+    };
+    const r = syncFolderToOriginMain(work, deps(flags));
+    expect(asked.some(p => p.endsWith(HOOK_FILE)), "the lock reader was never asked").toBe(true);
+    expect(r.state).toBe("held");
+    expect(r.paths.some(p => p.endsWith(HOOK_FILE))).toBe(true);
+    expect(r.reason).toContain("uchg");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test.skipIf(process.platform !== "darwin")("SY-4b: a REAL uchg lock is read, reported, and left locked", () => {
+    const { work, oldHead } = moved("realock");
+    const locked = join(work, HOOK_FILE);
+    execFileSync("chflags", ["uchg", locked]);
+    try {
+      const r = syncFolderToOriginMain(work, deps(statFlagsReader(spawnSync)));
+      expect(r.state).toBe("held");
+      expect(head(work)).toBe(oldHead);
+      expect(execFileSync("stat", ["-f", "%Sf", locked], { encoding: "utf-8" }).trim()).toContain("uchg");
+    } finally {
+      execFileSync("chflags", ["nouchg", locked]); // the test's own fixture, so the temp dir can be removed
+    }
+  });
+
+  test("SY-5: a feature branch is left alone", () => {
+    const { work, oldHead } = moved("branch");
+    git(work, ["checkout", "-q", "-b", "rg/1-feature"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("skipped");
+    expect(r.reason).toContain("rg/1-feature");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-6: a mode-only change is not an edit — the folder is still fast-forwarded", () => {
+    const { work, origin } = moved("modeonly");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    chmodSync(join(work, "a.txt"), 0o755);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+  });
+
+  test("SY-7: main with local commits is reported, not merged", () => {
+    const { work, oldHead } = moved("diverged");
+    commit(work, "local.txt");
+    const local = head(work);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("held");
+    expect(head(work)).toBe(local);
+    expect(local).not.toBe(oldHead);
+  });
+
+  test("SY-8: an already-current folder says so in one line", () => {
+    const { work } = moved("current");
+    git(work, ["pull", "-q", "--ff-only", "origin", "main"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("current");
+    expect(syncReportLines([r])).toHaveLength(1);
+  });
+
+  test("SY-9: one sync per repository, however many registrations point into it", () => {
+    const { work } = moved("roots");
+    expect(syncRoots(work, [join(work, "hooks"), join(work, "hooks"), "/nonexistent/hooks"], realGit)).toEqual([
+      realpathSync(work),
+    ]);
+  });
+
+  test("SY-10: the only writes are fetch and merge, each isolated and carrying the write overrides", () => {
+    const { work } = moved("recorded");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const seen: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
+    const recorder: SpawnGit = (cmd, args, opts) => {
+      seen.push({ args, env: opts.env });
+      return spawnSync(cmd, args, opts) as ReturnType<SpawnGit>;
+    };
+    const runner = spawnGitRunner(recorder);
+    expect(syncFolderToOriginMain(work, { git: runner, fetch: runner, flags: noFlags }).state).toBe("updated");
+    const QUERIES = ["rev-parse", "rev-list", "status", "symbolic-ref", "merge-base", "diff", "log", "check-attr"];
+    const sub = (args: string[]) =>
+      args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c" && args[i - 1] !== "-C")!;
+    const writes = seen.filter(s => !QUERIES.includes(sub(s.args)));
+    expect(writes.map(s => sub(s.args)).sort()).toEqual(["fetch", "merge"]);
+    for (const w of writes) {
+      const argv = w.args.join(" ");
+      for (const [k, v] of SYNC_WRITE_CONFIG) expect(argv, `${sub(w.args)} lacks ${k}`).toContain(`-c ${k}=${v}`);
+      for (const [k, v] of GIT_ISOLATION_CONFIG) expect(argv).toContain(`-c ${k}=${v}`);
+      for (const [k, v] of Object.entries(GIT_ISOLATION_ENV)) expect(w.env[k]).toBe(v);
     }
   });
 });
