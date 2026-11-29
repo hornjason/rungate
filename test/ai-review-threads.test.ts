@@ -330,7 +330,7 @@ describe("postReviewThreads", () => {
     //
     // #2855: the findings are no longer sent to the path GitHub refuses.
     // They go at file level on the first changed file, which the diff does
-    // hold, so they are still threads a person must answer (CRC-B8). The
+    // hold, so they are still threads a person must answer. The
     // poster below refuses `lib/github.ts` exactly as #1740 recorded, and
     // nothing is ever sent there.
     const { sent, post } = recorder(() => ({ ok: true }));

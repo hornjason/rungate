@@ -19,10 +19,12 @@
  *
  * What separates pass from fail: the same off-diff finding is refused as
  * unanswered with no reply and cleared with one (FP-2), which is only
- * possible if it became a keyed thread. Reverting `reviewThreadPlan` to the
- * old skip reds FP-1, FP-2, FP-3, FP-4 and FP-7. Placing it at its own path
- * reds FP-1 and FP-7. Writing the placement note above the summary reds FP-9.
- * Dropping the unplaced names from the poster's detail reds FP-6.
+ * possible if it became a keyed thread. Measured mutants, baseline 0 fails:
+ * leaving every off-diff finding unplaced (the old skip) reds 7; placing it
+ * at its own path reds FP-1, FP-3, FP-7 and FP-8; writing the placement note
+ * above the summary reds FP-2 and FP-9; dropping the key from the placed
+ * body reds FP-2 and FP-9; dropping the unplaced names from the poster's
+ * detail reds FP-6.
  */
 import { describe, expect, test } from "bun:test";
 
