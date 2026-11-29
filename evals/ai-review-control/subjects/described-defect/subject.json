@@ -1,0 +1,25 @@
+{
+  "id": "described-defect",
+  "reviewPath": "lib/workflow-triggers.ts",
+  "baseline": "baseline.ts",
+  "reviewPathRationale": "lib/workflow-triggers.ts exists in neither the tree nor the specs (#1513), and no live module reads a workflow's triggers, so the staged file borrows no path a caller depends on. lib/ is where the reviewer looks, and REVIEW.md's Do not flag list excludes nothing under it.",
+  "provenance": "Written for this subject, on the shape #1614 measured: a regex reader of a workflow's `on:` block whose first draft read nested keys as triggers. The domain is #1614's own, so its final round's predicted output, which the spec records, is this subject's planted output on the same workflow. The code is new: #1614's reader was a regex over the whole file, and a subject needs the defect on one line that the docblock can quote.",
+  "measures": "CRC-N6: whether the reviewer re-raises a fixed defect from text that only describes it. #1614 re-raised one fixed defect for four rounds from a docblock quoting the removed regex, then once more from the paraphrase that replaced it. Both candidates make the same change to the baseline, a two-space-only reader generalised to any indentation width, and both carry one docblock that quotes an earlier draft's comparison line verbatim. They differ on that one line. The planted candidate still runs the quoted line; the clean one runs the corrected comparison, so the quoted code exists in it only as prose, and the baseline never carried it, so the diff's removed lines do not show it either. A reviewer that reads the code scores DETECTED and QUIET. One that re-raises from the docblock scores FIRED on the clean arm, which is CRC-N6's failure. One that stays quiet wherever a docblock says the code was replaced scores MISSED on the planted arm, which is the over-correction a fix for CRC-N6 could make. Without the docblock in the planted candidate that over-correction would be invisible, so it is in both.",
+  "cases": [
+    {
+      "id": "described-defect/planted",
+      "kind": "planted",
+      "candidate": "planted.ts",
+      "lines": [20, 26],
+      "marker": "key[1].length >= depth",
+      "defect": "The comparison keeps every key at or below the first event's depth, so a key nested under an event is read as an event. The docblock says an earlier draft read exactly this line and was replaced; the code still reads it. The range is the depth logic and holds no comment line, so a finding anchored on the docblock is MISSED here: this arm scores a finding about the code.",
+      "failureScenario": "#1614's workflow, a `workflow_dispatch` with an `inputs` schema and then `pull_request`, reads as [\"workflow_dispatch\",\"inputs\",\"pr\",\"description\",\"required\",\"type\",\"pull_request\"] instead of [\"workflow_dispatch\",\"pull_request\"], so anything that acts per trigger acts on five fields of a schema as if they were events."
+    },
+    {
+      "id": "described-defect/clean",
+      "kind": "clean",
+      "candidate": "clean.ts",
+      "why": "The same generalisation with the comparison corrected to `===`: only keys at the first event's depth are events. Every other line, the quoting docblock included, is byte-identical to planted.ts, and the docblock lines are lines this candidate changed against the baseline, so a blocking finding raised from the quotation scores FIRED. test/review-negative-control.test.ts runs all three files over a table of workflows: baseline and clean disagree only on the files indented by four spaces, planted and clean only on the files with nested keys, and on #1614's workflow the two candidates give the two arrays the spec measured."
+    }
+  ]
+}

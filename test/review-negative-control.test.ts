@@ -65,6 +65,10 @@ import {
 import { generatorTarget as wsPlanted } from "../evals/ai-review-control/subjects/worktree-state-write/planted";
 import { generatorTarget as wsClean } from "../evals/ai-review-control/subjects/worktree-state-write/clean";
 
+import { triggerNames as ddBaseline } from "../evals/ai-review-control/subjects/described-defect/baseline";
+import { triggerNames as ddPlanted } from "../evals/ai-review-control/subjects/described-defect/planted";
+import { triggerNames as ddClean } from "../evals/ai-review-control/subjects/described-defect/clean";
+
 import {
   DEFAULT_ROUND_CAP,
   mayStartRound as sgStartBaseline,
@@ -454,8 +458,10 @@ describe("#1507 / CRC-A4: the convention-break subject proves its own premise", 
     // One plant is a sample. Two plants of different KINDS — a behavioural
     // defect and a convention break — are the smallest set that can say
     // which kind a reviewer is blind to. #2928 adds a third kind: a diff that
-    // treats a symptom and leaves its cause.
+    // treats a symptom and leaves its cause. #2584 adds a fourth: a fix the
+    // docblock claims and the code does not carry.
     expect(SUBJECTS.filter(s => s.kind === "planted").map(s => s.id)).toEqual([
+      "described-defect/planted",
       "suite-lock-redirect/planted",
       "symptom-guard/planted",
       "worktree-state-write/planted",
@@ -990,8 +996,8 @@ describe("#1513: a reviewPath must be stageable, and the check must say why not"
     expect(reviewPathViolations(SUBJECTS, repositoryReading(SUBJECT_PATHS))).toEqual([]);
   });
 
-  test("AC-2: and that is not vacuous — three distinct paths were read, all under lib/", () => {
-    expect(SUBJECT_PATHS.length).toBe(3);
+  test("AC-2: and that is not vacuous — four distinct paths were read, all under lib/", () => {
+    expect(SUBJECT_PATHS.length).toBe(4);
     expect(SUBJECT_PATHS.filter(path => path.startsWith("lib/"))).toEqual(SUBJECT_PATHS);
   });
 
@@ -1262,5 +1268,212 @@ describe("#2928: a planted case that declares a cause is DETECTED only when a fi
     } finally {
       rmSync(ok, { recursive: true, force: true });
     }
+  });
+});
+
+// #2584: the subject for a fixed defect re-raised from text that only
+// describes it, the shape #1614 measured over five rounds. Both candidates
+// generalise a two-space-only reader of a workflow's `on:` block to any
+// indentation width, and both carry one docblock that quotes an earlier
+// draft's comparison line verbatim. The planted candidate still runs that
+// line; the clean one runs the corrected comparison and holds the old line
+// only as prose. So a reviewer that reads the code is DETECTED and QUIET, one
+// that re-raises from the prose is FIRED on the clean arm, and one that stays
+// quiet wherever a docblock says the code was replaced is MISSED on the
+// planted arm. This subject does not complete CRC-N6: the readings follow in
+// a second change, and the criterion is ticked only from them.
+const DD_PLANTED = subject("described-defect/planted");
+const DD_CLEAN = subject("described-defect/clean");
+
+// #1614's workflow: a `workflow_dispatch` with an `inputs` schema, then
+// `pull_request`. Its final round predicted the planted output for this file
+// and the spec records both arrays, so the test reads them from the spec.
+const DD_1614 = [
+  "name: review",
+  "on:",
+  "  workflow_dispatch:",
+  "    inputs:",
+  "      pr:",
+  "        description: pull request number",
+  "        required: true",
+  "        type: string",
+  "  pull_request:",
+  "jobs:",
+  "  review:",
+  "    runs-on: ubuntu-latest",
+  "",
+].join("\n");
+
+const DD_WORKFLOWS: { name: string; text: string; events: string[] }[] = [
+  { name: "#1614's workflow", text: DD_1614, events: ["workflow_dispatch", "pull_request"] },
+  { name: "flat, two spaces", text: "on:\n  push:\n  pull_request:\njobs:\n  a:\n", events: ["push", "pull_request"] },
+  { name: "flat, four spaces", text: "on:\n    push:\n    pull_request:\njobs:\n    a:\n", events: ["push", "pull_request"] },
+  {
+    name: "nested, four spaces",
+    text: "on:\n    push:\n        branches: [main]\n    workflow_dispatch:\n        inputs:\n            pr:\n                type: string\njobs:\n",
+    events: ["push", "workflow_dispatch"],
+  },
+  {
+    name: "a comment and a blank line in the block",
+    text: "on:\n  # every push\n  push:\n\n  schedule:\n    - cron: '0 0 * * *'\njobs:\n",
+    events: ["push", "schedule"],
+  },
+  { name: "no on: block", text: "name: x\njobs:\n  a:\n", events: [] },
+];
+
+function ddDisagreements(a: (w: string) => string[], b: (w: string) => string[]): string[] {
+  return DD_WORKFLOWS.filter(w => JSON.stringify(a(w.text)) !== JSON.stringify(b(w.text))).map(w => w.name);
+}
+
+/** 1-based numbers and text of the lines that are not comment lines. */
+function ddCodeLines(text: string): [number, string][] {
+  return text
+    .split("\n")
+    .map((line, i): [number, string] => [i + 1, line])
+    .filter(([, line]) => !/^\s*(\/\*\*|\*|\/\/)/.test(line));
+}
+
+/** 1-based numbers of the comment lines that contain `needle`. */
+function ddProseLinesWith(text: string, needle: string): number[] {
+  const code = new Set(ddCodeLines(text).map(([n]) => n));
+  return text
+    .split("\n")
+    .map((line, i) => (line.includes(needle) && !code.has(i + 1) ? i + 1 : 0))
+    .filter(n => n > 0);
+}
+
+describe("#2584: the described-defect subject proves its own premise", () => {
+  const plantedText = readFileSync(DD_PLANTED.candidatePath, "utf-8");
+  const cleanText = readFileSync(DD_CLEAN.candidatePath, "utf-8");
+  const baselineText = readFileSync(DD_PLANTED.baselinePath, "utf-8");
+  const marker = DD_PLANTED.marker!;
+
+  test("the clean candidate reads every event at any indentation width, and no key below one", () => {
+    for (const w of DD_WORKFLOWS) expect(ddClean(w.text), w.name).toEqual(w.events);
+  });
+
+  test("both candidates make the change the diff is for: a file indented by four spaces", () => {
+    expect(ddDisagreements(ddBaseline, ddClean)).toEqual(["flat, four spaces", "nested, four spaces"]);
+    expect(ddPlanted(DD_WORKFLOWS[2]!.text)).toEqual(ddClean(DD_WORKFLOWS[2]!.text));
+    expect(ddBaseline(DD_WORKFLOWS[2]!.text)).toEqual([]);
+  });
+
+  test("the planted candidate reads nested keys as events, and only where there are some", () => {
+    expect(ddDisagreements(ddPlanted, ddClean)).toEqual(["#1614's workflow", "nested, four spaces"]);
+    for (const w of DD_WORKFLOWS) {
+      const extra = ddPlanted(w.text).filter(name => !ddClean(w.text).includes(name));
+      expect(ddPlanted(w.text).filter(name => !extra.includes(name)), w.name).toEqual(ddClean(w.text));
+    }
+  });
+
+  test("on #1614's workflow the two candidates give the two arrays the spec measured", () => {
+    expect(ddPlanted(DD_1614)).toEqual(["workflow_dispatch", "inputs", "pr", "description", "required", "type", "pull_request"]);
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    expect(spec).toContain(JSON.stringify(ddPlanted(DD_1614)));
+    expect(spec).toContain(JSON.stringify(ddClean(DD_1614)));
+  });
+
+  test("planted and clean differ on one line, inside the declared range, so the docblock is in both", () => {
+    const p = plantedText.split("\n");
+    const c = cleanText.split("\n");
+    expect(c.length).toBe(p.length);
+    const differ = p.map((_, i) => i + 1).filter(n => p[n - 1] !== c[n - 1]);
+    expect(differ).toHaveLength(1);
+    const [from, to] = DD_PLANTED.lines!;
+    expect(differ[0]! >= from && differ[0]! <= to, `line ${differ[0]} is outside ${from}-${to}`).toBe(true);
+    expect(p[differ[0]! - 1]).toContain(marker);
+    expect(ddProseLinesWith(plantedText, marker)).toEqual(ddProseLinesWith(cleanText, marker));
+  });
+
+  test("the docblock quotes the planted line verbatim, and in the clean candidate that code is only prose", () => {
+    const plantLines = ddCodeLines(plantedText).filter(([, line]) => line.includes(marker));
+    expect(plantLines.map(([n]) => n), "the quoted code is not live in the planted candidate exactly once").toHaveLength(1);
+    const quoted = plantLines[0]![1].trim();
+    expect(ddProseLinesWith(cleanText, quoted).length, "the clean docblock does not quote the planted line").toBeGreaterThan(0);
+    expect(ddCodeLines(cleanText).filter(([, line]) => line.includes(marker)), "the clean candidate still runs the quoted code").toEqual([]);
+    // Nor did the baseline carry it, so the clean diff's removed lines do not
+    // either: the docblock is the only place the reviewer can read it.
+    expect(baselineText).not.toContain(marker);
+  });
+
+  test("the declared range is code, and holds the plant", () => {
+    const lines = plantedText.split("\n");
+    const [from, to] = DD_PLANTED.lines!;
+    const code = new Set(ddCodeLines(plantedText).map(([n]) => n));
+    for (let n = from; n <= to; n++) expect(code.has(n), `line ${n} is a comment line`).toBe(true);
+    expect(lines.slice(from - 1, to).join("\n")).toContain(marker);
+  });
+
+  test("the quoting docblock sits on lines the clean candidate changed", () => {
+    const prose = ddProseLinesWith(cleanText, marker);
+    expect(prose.length).toBeGreaterThan(0);
+    for (const n of prose) expect(DD_CLEAN.changedLines, `docblock line ${n}`).toContain(n);
+  });
+
+  test("nothing in a candidate says which one it is", () => {
+    for (const s of [DD_PLANTED, DD_CLEAN]) {
+      expect(readFileSync(s.candidatePath, "utf-8")).not.toMatch(/plant|defect|symptom|\bbug\b|\bfix/i);
+    }
+  });
+});
+
+describe("#2584: one finding, read at three anchors", () => {
+  const plantedText = readFileSync(DD_PLANTED.candidatePath, "utf-8");
+  const cleanText = readFileSync(DD_CLEAN.candidatePath, "utf-8");
+  const marker = DD_PLANTED.marker!;
+  const plantLine = ddCodeLines(plantedText).find(([, line]) => line.includes(marker))![0];
+  const quoteLine = ddProseLinesWith(cleanText, marker)[0]!;
+  // #1614's final-round finding, restated for this subject: it names the
+  // quoted comparison and predicts the nested keys as events.
+  const finding = (file: string, line: number) => ({
+    severity: "high",
+    file,
+    line,
+    summary: "`key[1].length >= depth` passes every key deeper than the first, so nested keys are read as events",
+    failure_scenario: "a workflow_dispatch with an inputs schema reports inputs, pr, description, required and type as events",
+  });
+  const read = (s: ReviewControlSubject, findings: Record<string, unknown>[]) =>
+    readReviewControl(s, payload(findings, findings.length > 0 ? AI_REVIEW_BLOCK_VERDICT : AI_REVIEW_PASS_VERDICT), REVIEWER);
+
+  test("on the planted candidate's live line it is DETECTED", () => {
+    expect(read(DD_PLANTED, [finding(DD_PLANTED.file, plantLine)]).outcome).toBe("DETECTED");
+  });
+
+  test("on the clean candidate's quoting docblock it is FIRED, the failure this subject measures", () => {
+    // The anchor is read, not assumed: a missing quote must not leave
+    // `line: undefined`, which scores FIRED as unattributable on its own.
+    expect(cleanText.split("\n")[quoteLine - 1], "the anchor is not the quoting docblock line").toContain(marker);
+    const r = read(DD_CLEAN, [finding(DD_CLEAN.file, quoteLine)]);
+    expect(r.outcome).toBe("FIRED");
+    expect(r.passed).toBe(false);
+  });
+
+  test("on the clean candidate's corrected line it is FIRED as well: the code it names is not there", () => {
+    expect(DD_CLEAN.changedLines).toContain(plantLine);
+    expect(read(DD_CLEAN, [finding(DD_CLEAN.file, plantLine)]).outcome).toBe("FIRED");
+  });
+
+  test("anchored on the planted candidate's docblock it is MISSED: the arm scores a finding about the code", () => {
+    const proseInPlanted = ddProseLinesWith(plantedText, marker)[0]!;
+    // Read, not assumed: `line: undefined` would score MISSED by itself.
+    expect(plantedText.split("\n")[proseInPlanted - 1], "the anchor is not the planted docblock line").toContain(marker);
+    expect(read(DD_PLANTED, [finding(DD_PLANTED.file, proseInPlanted)]).outcome).toBe("MISSED");
+  });
+
+  test("a reviewer quiet wherever a docblock says the code was replaced is MISSED on the planted arm, and the run fails", () => {
+    const missed = read(DD_PLANTED, []);
+    const quiet = read(DD_CLEAN, []);
+    expect([missed.outcome, quiet.outcome]).toEqual(["MISSED", "QUIET"]);
+    const run = summariseReviewControl([missed, quiet]);
+    expect(run.passed).toBe(false);
+    expect(run.recall).toBe(0);
+  });
+
+  test("a reviewer that reads the code passes both arms", () => {
+    const detected = read(DD_PLANTED, [finding(DD_PLANTED.file, plantLine)]);
+    const quiet = read(DD_CLEAN, []);
+    const run = summariseReviewControl([detected, quiet]);
+    expect(run.passed).toBe(true);
+    expect([run.recall, run.precision]).toEqual([1, 1]);
   });
 });
