@@ -209,6 +209,17 @@ const NOT_FIRST: Fixture = [
   ["y'", KEEP],
   ["(true)#c a subshell's ) ends the word, so this is a comment", KEEP],
   ["# dropped", DROP],
+  ["x=$((1))#'", KEEP],
+  ["# inside the quote: a # glued to the )) of an arithmetic expansion is mid-word, kept", KEEP],
+  ["'", KEEP],
+  ["echo a\\ #'", KEEP],
+  ["# inside the quote: a # after an escaped blank is mid-word, kept", KEEP],
+  ["'", KEEP],
+  ["cat <(true)#x '", KEEP],
+  ["# inside the quote: a # glued to a process substitution is mid-word, kept", KEEP],
+  ["'", KEEP],
+  ["((1))#c an arithmetic command's )) ends the word, so this is a comment", KEEP],
+  ["# dropped", DROP],
 ];
 
 /** A `<<` that is not a heredoc: arithmetic shifts and a here-string. */

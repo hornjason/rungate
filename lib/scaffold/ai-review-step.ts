@@ -10751,10 +10751,13 @@ exit ${AI_REVIEW_REQUIRED_EXIT}
  * - inside a quoted string that spans lines (`'…'`, `"…"`, `$'…'`, backticks);
  * - inside a `${…}` or `$((…))` that spans lines. A `${{ }}` expression opens
  *   with `${`, so it is a `${…}` here and closes at its first `}`;
- * - inside a `$(…)` that spans lines. Bash reads a comment there as a comment,
+ * - inside a `$(…)`, `<(…)` or `>(…)` that spans lines. Bash reads a comment there as a comment,
  *   but it keeps the substitution's text as written, so `declare -f` prints
  *   the comment back and the test that asks bash could not tell a comment
- *   from a command there. Kept, because unproven;
+ *   from a command there. Kept, because unproven. The one exception: a `case`
+ *   arm's `)` inside one ends it, for this lexer as for bash 3.2, which cannot
+ *   parse that script at all, so a comment line after the arm is dropped.
+ *   Bash 5.2 parses it, and its `declare -f` drops that comment itself;
  * - the line a trailing backslash continues onto, because dropping it would
  *   join the line above to the line below.
  *
@@ -10784,7 +10787,7 @@ export function stripScriptComments(script: string): string {
  * nothing but `paren` is open; `stripScriptComments` says why not in `cmd`.
  */
 function shellLineLexer() {
-  type Context = "sq" | "dq" | "ansi" | "bt" | "cmd" | "paren" | "param" | "arith";
+  type Context = "sq" | "dq" | "ansi" | "bt" | "cmd" | "paren" | "param" | "arith" | "arithcmd";
   const stack: Context[] = [];
   const pending: { delimiter: string; tabs: boolean }[] = [];
   let heredoc: { delimiter: string; tabs: boolean } | null = null;
@@ -10844,8 +10847,14 @@ function shellLineLexer() {
       const joined = joinsWord;
       continued = false;
       joinsWord = false;
-      /** Where a `$(…)` closed on this line: a `#` right after it is mid-word, `$(x)#y` being one word. */
-      let substitutionEnd = -1;
+      /**
+       * Where a word goes on past a character `wordStart` reads as a break:
+       * right after a `$(…)`, `<(…)`, `>(…)` or `$((…))` closes, or after a
+       * backslash-escaped character. `$(x)#y`, `<(x)#y`, `$((1))#y` and
+       * `a\ #y` are each one word to bash.
+       * A subshell's `)` and an arithmetic command's `))` do end a word.
+       */
+      let glued = -1;
       let i = 0;
       while (i < text.length) {
         const c = text[i]!;
@@ -10859,7 +10868,7 @@ function shellLineLexer() {
           if (i + 1 >= text.length) {
             continued = true;
             joinsWord = i === 0 ? joined : !" \t;&|()<>".includes(text[i - 1]!);
-          }
+          } else glued = i + 2;
           i += 2;
           continue;
         }
@@ -10914,15 +10923,19 @@ function shellLineLexer() {
           i++;
           continue;
         }
-        if (t === "arith" && text.startsWith("))", i)) {
+        if ((t === "arith" || t === "arithcmd") && text.startsWith("))", i)) {
+          if (t === "arith") glued = i + 2;
           stack.pop();
           i += 2;
           continue;
         }
         if (c === "(") {
-          if (t !== "arith" && text.startsWith("((", i) && wordStart(text, i)) {
-            stack.push("arith");
+          if (t !== "arith" && t !== "arithcmd" && text.startsWith("((", i) && wordStart(text, i)) {
+            stack.push("arithcmd");
             i += 2;
+          } else if (i > 0 && (text[i - 1] === "<" || text[i - 1] === ">")) {
+            stack.push("cmd");
+            i++;
           } else {
             stack.push("paren");
             i++;
@@ -10930,16 +10943,16 @@ function shellLineLexer() {
           continue;
         }
         if (c === ")") {
-          if (t === "cmd") substitutionEnd = i + 1;
+          if (t === "cmd") glued = i + 1;
           if (t === "paren" || t === "cmd") stack.pop();
           i++;
           continue;
         }
-        if (t === "arith") {
+        if (t === "arith" || t === "arithcmd") {
           i++;
           continue;
         }
-        if (c === "#" && (i === 0 ? !joined : wordStart(text, i) && i !== substitutionEnd)) break;
+        if (c === "#" && (i === 0 ? !joined : wordStart(text, i) && i !== glued)) break;
         if (text.startsWith("<<<", i)) {
           i += 3;
           continue;
