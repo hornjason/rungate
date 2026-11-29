@@ -28,6 +28,7 @@ import {
   syncRoots,
 } from "../../lib/hook-tree-currency";
 import { GIT_ISOLATION_CONFIG, GIT_ISOLATION_ENV } from "../../lib/git-isolation";
+import { structuralCut } from "../../lib/source-slice";
 import type { TargetTreeCensus, TargetReading } from "../../lib/hook-target-tree";
 import { liveRegistrationCurrency } from "../helpers/user-settings";
 
@@ -371,8 +372,15 @@ describe("#1216: the mechanism has a production caller", () => {
     ).toBe(0);
   });
 
-  test("HC-16: it never fetches, merges or writes — every git call is a query", () => {
-    const src = readFileSync(join(REPO_ROOT, "lib", "hook-tree-currency.ts"), "utf-8");
+  test("HC-16: the READING never fetches, merges or writes — every git call in it is a query", () => {
+    // Scoped to `directoryCurrency` since #3067: the module now also holds
+    // `syncFolderToOriginMain`, whose two writes are pinned by SY-10. The
+    // reading itself stays query-only, and this cut is where that is asserted.
+    const src = structuralCut(
+      readFileSync(join(REPO_ROOT, "lib", "hook-tree-currency.ts"), "utf-8"),
+      "export function directoryCurrency(",
+      { endAnchor: "\n}" },
+    );
     const calls = [...src.matchAll(/git\(\s*dir\s*,\s*\[([^\]]*)\]/g)].map(m =>
       m[1]!.split(",")[0]!.trim().replace(/['"]/g, ""),
     );

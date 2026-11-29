@@ -26,13 +26,22 @@
  * dormant until the next publish. Worse here, because a published package
  * carries a version number and a working tree carries nothing at all.
  *
- * ## This is a READING. It does not move anything
+ * ## The READING does not move anything — and #3067's one exception
  *
- * No `fetch`, no `merge`, no write of any kind. Silently updating a directory
- * somebody is executing from is worse than saying it is old: the operator
- * loses the one moment where they could have noticed, and a hook changing
- * under a running session is a failure mode nobody is looking for. Every git
- * invocation below is a query.
+ * `directoryCurrency` and everything it calls make no `fetch`, no `merge`, no
+ * write of any kind: every git invocation in the reading is a query. That was
+ * #1216's argument — silently updating a directory somebody executes from
+ * costs the operator the moment they could have noticed.
+ *
+ * #3067 (Jason, 2026-11-29) answers that argument instead of overriding it:
+ * `syncFolderToOriginMain` fast-forwards ONE shape — HEAD on `main` or parked
+ * on a snapshot of `origin/main`, no tracked edits, no locked file and no
+ * filtered file in the update's path — and it is NOT silent. It reports
+ * `updated <old>..<new> (N commits)` and every merged commit that touched
+ * `hooks/`, so the moment of noticing moves to the line that says what
+ * changed. Every other shape is reported and left exactly as it was. The
+ * measured cost of the old rule was rungate's main folder 61 commits behind
+ * and back to 5 behind within an hour of a hand update.
  *
  * Not fetching has a consequence the reading must own: the base is the
  * TARGET directory's own `origin/main`, whose freshness depends on when that
@@ -432,7 +441,7 @@ export function registrationCurrency(
  * know (`.claude/rules/config-access.md`: a built-in substituted silently is
  * the anti-pattern).
  */
-export function readRegistrationCurrency(input: {
+export interface RegistrationInput {
   repoRoot: string;
   home: string;
   base: string;
@@ -440,14 +449,28 @@ export function readRegistrationCurrency(input: {
   ownedHooks: string[];
   registryCommands: string[];
   git: GitRunner;
-}): RegistrationCurrency {
-  const census = registeredTreeCensus(
+}
+
+/** The one census both the reading and the sync take their directories from. */
+function censusOf(input: RegistrationInput): TargetTreeCensus {
+  return registeredTreeCensus(
     input.ownedHooks,
     readRegistrationScopes(input.repoRoot, input.home, input.readFile, input.registryCommands),
     readEnvScopes(input.repoRoot, input.home, input.readFile),
     input.repoRoot,
   );
-  return registrationCurrency(census, input.base, input.git);
+}
+
+export function readRegistrationCurrency(input: RegistrationInput): RegistrationCurrency {
+  return registrationCurrency(censusOf(input), input.base, input.git);
+}
+
+/** Every directory a resolved registration executes from (#3067's hook trees). */
+export function registeredHookDirs(input: RegistrationInput): string[] {
+  const c = censusOf(input);
+  return [...c.inRepo, ...c.foreign]
+    .filter(r => r.resolved !== null)
+    .map(r => r.resolved!.slice(0, r.resolved!.lastIndexOf("/")));
 }
 
 /**
@@ -491,4 +514,228 @@ export function currencyReportLines(r: RegistrationCurrency): string[] {
   }
 
   return lines;
+}
+
+// ── #3067: fast-forward a clean main folder to origin/main ───────────────
+
+/** The one network call gets a longer budget than a local query. */
+export const FETCH_TIMEOUT_MS = 20_000;
+
+/**
+ * Keys pinned at command scope on the two WRITE calls, `fetch` and `merge`,
+ * on top of the isolation every call carries (`gitIsolatedArgs`).
+ *
+ * The isolation was written for queries. A fetch and a checkout reach config a
+ * query never does, and several of those keys execute: a credential helper,
+ * `core.sshCommand`, a remote's `uploadpack`, and an `ext::` transport behind
+ * an `insteadOf`. Each is pinned to a value this module chose, so a folder's
+ * own `.git/config` cannot run anything through the update.
+ *
+ * - `credential.helper` is reset (an empty value clears the list) and then
+ *   set to `gh auth git-credential`. The isolation drops `~/.gitconfig` and
+ *   with it the user's helper: measured on 2026-11-29, an isolated fetch of a
+ *   private HTTPS consumer fails with "could not read Username", and succeeds
+ *   with this helper. Without `gh`, a private remote reports UNMEASURED.
+ * - `core.fileMode=false`: an executable-bit change is not an edit (#3067),
+ *   neither for the status check nor for the merge that follows it.
+ */
+export const SYNC_WRITE_CONFIG: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ["credential.helper", ""],
+  ["credential.helper", "!gh auth git-credential"],
+  ["core.sshCommand", "ssh"],
+  ["protocol.ext.allow", "never"],
+  ["remote.origin.uploadpack", "git-upload-pack"],
+  ["core.fileMode", "false"],
+] as const);
+
+/** BSD file flags that make a path unwritable: user- and system-immutable. */
+const LOCK_FLAGS = new Set(["uchg", "schg"]);
+
+/**
+ * Read BSD file flags for absolute paths: path → flags (empty = none).
+ * `null` means the reading could not be taken, and the caller holds.
+ */
+export type FileFlags = (paths: string[]) => Map<string, string[]> | null;
+
+/**
+ * The production flag reader. macOS only: `uchg` is a BSD flag, and on Linux
+ * there is no such flag to find, so the reader returns an empty map — git's
+ * own refusal is what a Linux immutable file would produce, and that is
+ * reported as a refused fast-forward. Only reads: `chflags` appears nowhere in
+ * this module, because changing a lock is Jason's call.
+ */
+export function statFlagsReader(spawn: SpawnGit, platform: string = process.platform): FileFlags {
+  return paths => {
+    if (platform !== "darwin" || paths.length === 0) return new Map();
+    const r = spawn("stat", ["-f", "%Sf\t%N", ...paths], {
+      encoding: "utf-8",
+      env: process.env,
+      timeout: GIT_TIMEOUT_MS,
+    });
+    // A path that does not exist yet is an error line and a non-zero exit;
+    // the paths that do exist are still printed. No output at all is a
+    // reading that was not taken.
+    if (r.status === null || (r.stdout ?? "") === "") return r.status === 0 ? new Map() : null;
+    const out = new Map<string, string[]>();
+    for (const line of (r.stdout ?? "").split("\n")) {
+      const tab = line.indexOf("\t");
+      if (tab === -1) continue;
+      const flags = line.slice(0, tab);
+      out.set(line.slice(tab + 1), flags === "-" ? [] : flags.split(","));
+    }
+    return out;
+  };
+}
+
+export type SyncState = "updated" | "current" | "held" | "skipped" | "unmeasured";
+
+export interface FolderSync {
+  dir: string;
+  state: SyncState;
+  from: string | null;
+  to: string | null;
+  /** Commits on origin/main that HEAD lacked — brought in, or that would have been. */
+  commits: number | null;
+  /** `<sha> <subject>` of each merged commit that touched `hooks/`. */
+  hookCommits: string[];
+  /** The files that held the update, when files are the reason. */
+  paths: string[];
+  reason: string;
+}
+
+const MAIN = "main";
+const ORIGIN_MAIN = "origin/main";
+
+function lines(stdout: string): string[] {
+  return stdout.split("\n").filter(l => l.trim() !== "");
+}
+
+/**
+ * Bring ONE repository folder to origin/main when it is safe, and say what
+ * happened either way. Never throws for a git failure; every exit is a state.
+ *
+ * Safe means all of: HEAD on `main` or detached on an ancestor of
+ * `origin/main`; no tracked edits (mode-only changes excepted); no `uchg` or
+ * `schg` file or directory in the update's path; no path the update touches
+ * carrying a `filter` attribute (LFS and friends cannot run in an isolated
+ * checkout, and would write pointer files). Anything else holds, naming why.
+ */
+export function syncFolderToOriginMain(
+  dir: string,
+  deps: { git: GitRunner; fetch: GitRunner; flags: FileFlags },
+): FolderSync {
+  const { git } = deps;
+  const at = (state: SyncState, reason: string, extra: Partial<FolderSync> = {}): FolderSync => ({
+    dir, state, from: null, to: null, commits: null, hookCommits: [], paths: [], reason, ...extra,
+  });
+  const write = (args: string[]) => [...SYNC_WRITE_CONFIG.flatMap(([k, v]) => ["-c", `${k}=${v}`]), ...args];
+
+  const head = git(dir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  if (head.status !== 0 || head.stdout.trim() === "") return at("unmeasured", "it has no HEAD commit");
+  const from = head.stdout.trim();
+
+  const branch = git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  const onBranch = branch.status === 0 ? branch.stdout.trim() : null;
+  if (onBranch !== null && onBranch !== MAIN) {
+    return at("skipped", `HEAD is on ${onBranch}, not ${MAIN}`, { from });
+  }
+
+  const fetched = deps.fetch(dir, write(["fetch", "--quiet", "--no-tags", "origin", MAIN]));
+  if (fetched.status !== 0) {
+    return at("unmeasured", `fetching origin ${MAIN} failed (exit ${fetched.status}), so nothing was compared or moved`, { from });
+  }
+  const tip = git(dir, ["rev-parse", "--verify", "--quiet", `${ORIGIN_MAIN}^{commit}`]);
+  if (tip.status !== 0 || tip.stdout.trim() === "") {
+    return at("unmeasured", `${ORIGIN_MAIN} does not resolve after the fetch`, { from });
+  }
+  const to = tip.stdout.trim();
+
+  const count = git(dir, ["rev-list", "--count", `${from}..${to}`]);
+  if (count.status !== 0 || !/^\d+$/.test(count.stdout.trim())) {
+    return at("unmeasured", `the commit count between HEAD and ${ORIGIN_MAIN} could not be read`, { from, to });
+  }
+  const commits = Number(count.stdout.trim());
+  if (commits === 0) return at("current", `contains every commit on ${ORIGIN_MAIN}`, { from, to, commits });
+  const base = { from, to, commits };
+
+  if (git(dir, ["merge-base", "--is-ancestor", from, to]).status !== 0) {
+    return at("held", onBranch
+      ? `${MAIN} has commits ${ORIGIN_MAIN} does not, so it cannot be fast-forwarded`
+      : `HEAD is detached on a commit that is not on ${ORIGIN_MAIN}, so it is not a parked snapshot`, base);
+  }
+
+  const status = git(dir, ["-c", "core.fileMode=false", "status", "--porcelain", "--untracked-files=no"]);
+  if (status.status !== 0) return at("unmeasured", "its working-tree status could not be read", base);
+  const edited = lines(status.stdout).map(l => l.slice(3));
+  if (edited.length > 0) return at("held", `${edited.length} tracked file(s) are edited`, { ...base, paths: edited });
+
+  const diff = git(dir, ["diff", "--name-only", from, to]);
+  if (diff.status !== 0) return at("unmeasured", "the paths the update would touch could not be listed", base);
+  const changed = lines(diff.stdout);
+  const abs = changed.map(p => `${dir}/${p}`);
+  const candidates = [...new Set([...abs, ...abs.map(p => p.slice(0, p.lastIndexOf("/")))])];
+  const flags = deps.flags(candidates);
+  if (flags === null) return at("held", "file locks could not be read, so the update's path was not checked", base);
+  const locked = [...flags.entries()].filter(([, f]) => f.some(x => LOCK_FLAGS.has(x)));
+  if (locked.length > 0) {
+    const kinds = [...new Set(locked.flatMap(([, f]) => f.filter(x => LOCK_FLAGS.has(x))))].join(", ");
+    return at("held", `${locked.length} path(s) the update would touch are locked (${kinds}). ` +
+      `Unlocking is Jason's call; nothing here changes a lock`, { ...base, paths: locked.map(([p]) => p) });
+  }
+
+  const attrs = git(dir, ["check-attr", "filter", "--", ...changed]);
+  if (attrs.status !== 0) return at("unmeasured", "the update's paths could not be checked for filters", base);
+  const filtered = lines(attrs.stdout).filter(l => !/: filter: (unspecified|unset)$/.test(l)).map(l => l.split(": filter: ")[0]!);
+  if (filtered.length > 0) {
+    return at("held", `${filtered.length} path(s) the update touches use a git filter (LFS or similar), ` +
+      `which an isolated update cannot run`, { ...base, paths: filtered });
+  }
+
+  const merged = git(dir, write(["merge", "--ff-only", "--quiet", to]));
+  const after = git(dir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).stdout.trim();
+  if (merged.status !== 0 || after !== to) {
+    return at(after === from ? "held" : "unmeasured",
+      `git merge --ff-only exited ${merged.status} and HEAD is ${short(after || "unknown")}`, base);
+  }
+  const hookLog = git(dir, ["log", "--format=%h %s", `${from}..${to}`, "--", "hooks/"]);
+  return at("updated", `fast-forwarded to ${ORIGIN_MAIN}`, { ...base, hookCommits: lines(hookLog.stdout) });
+}
+
+/**
+ * The repositories to sync: the session's folder first, then each hook
+ * tree's, once per repository however many registrations point into it.
+ */
+export function syncRoots(projectRoot: string, hookDirs: string[], git: GitRunner): string[] {
+  const roots: string[] = [];
+  for (const d of [projectRoot, ...hookDirs]) {
+    const top = git(d, ["rev-parse", "--show-toplevel"]);
+    const root = top.stdout.trim();
+    if (top.status === 0 && root !== "" && !roots.includes(root)) roots.push(root);
+  }
+  return roots;
+}
+
+/** How many held paths are named before the rest are counted. */
+const PATHS_SHOWN = 10;
+
+/** One line per folder, plus the hook commits or the held paths under it. */
+export function syncReportLines(results: FolderSync[]): string[] {
+  const out: string[] = [];
+  for (const r of results) {
+    if (r.state === "updated") {
+      out.push(`Folder sync: ${r.dir} updated ${short(r.from!)}..${short(r.to!)} (${r.commits} commits)`);
+      for (const c of r.hookCommits) out.push(`  hooks/ changed by ${c}`);
+    } else if (r.state === "current") {
+      out.push(`Folder sync: ${r.dir} current with ${ORIGIN_MAIN} (${short(r.to ?? r.from ?? "")})`);
+    } else if (r.state === "skipped") {
+      out.push(`Folder sync: ${r.dir} left alone — ${r.reason}`);
+    } else if (r.state === "held") {
+      out.push(`Folder sync: ${r.dir} NOT updated, ${r.commits} behind ${ORIGIN_MAIN} — ${r.reason}`);
+      for (const p of r.paths.slice(0, PATHS_SHOWN)) out.push(`  ${p}`);
+      if (r.paths.length > PATHS_SHOWN) out.push(`  … and ${r.paths.length - PATHS_SHOWN} more`);
+    } else {
+      out.push(`Folder sync UNMEASURED: ${r.dir} — ${r.reason}`);
+    }
+  }
+  return out;
 }
