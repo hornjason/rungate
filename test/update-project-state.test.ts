@@ -569,6 +569,40 @@ describe("update-project-state", () => {
     expect(r.out).not.toContain('"closed 15 issues"');
   });
 
+  // Review round 2 of PR #3026: a spelled number with a space between tens
+  // and unit, and the session a count belongs to read from the session its
+  // clause is about, not the first one it mentions.
+  test("#3004: \"Twenty one\" is twenty-one, read for agreement and for disagreement", () => {
+    writeTestJson(counted({ summary: "Twenty one issues were closed.", issues_closed: Array.from({ length: 21 }, (_, i) => 2900 + i) }));
+    expect(exec().status).toBe(0);
+    writeTestJson(counted({ summary: "Twenty one issues closed.", issues_closed: Array.from({ length: 20 }, (_, i) => 2900 + i) }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain('"Twenty one issues closed"');
+    expect(r.out).toContain("session.issues_closed lists 20");
+  });
+
+  test.each([
+    ["a parenthetical names an earlier session", "Session 7 (follow-up to session 6) closed 20 issues."],
+    ["a parenthetical names the previous session", "This session (it builds on the previous session) closed 20 issues."],
+    ["an earlier session is what this one builds on", "Building on session 6, this session closed 20 issues."],
+    ["an earlier session is a possessive", "Session 7 extended session 6's work and closed 20 issues."],
+    ["this session is a possessive after an earlier one", "Building on session 6, this session's agents closed 20 issues."],
+    ["another session is named only in an earlier sentence", "Session 6 closed 15 issues. 20 issues were closed."],
+  ])("#3004: this session's own total is still read when %s", (_label, summary) => {
+    writeTestJson(counted({ summary, issues_closed: Array.from({ length: 19 }, (_, i) => 2900 + i) }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("session.issues_closed lists 19");
+  });
+
+  test("#3004: a count the clause gives to another session is still that session's", () => {
+    for (const summary of ["In the last session, 15 issues were closed.", "Session 6 closed 15 issues.", "The previous session closed 15 issues."]) {
+      writeTestJson(counted({ summary, issues_closed: Array.from({ length: 19 }, (_, i) => 2900 + i) }));
+      expect(exec().status, summary).toBe(0);
+    }
+  });
+
   test("#3004: in the counted shape a list that is present and empty prints its zero; an absent one prints nothing", () => {
     writeTestJson(counted({ issues_closed: [], prs_merged: [] }));
     const md = run();

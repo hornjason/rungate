@@ -70,13 +70,17 @@ interface CurrentSession {
 const SMALL_NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
   "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
 const TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
-/** A count as written: digits, or an English number up to ninety-nine ("Nineteen", "twenty-one"). */
-const COUNT = `(\\d+|(?:${TENS.join("|")})(?:-(?:${SMALL_NUMBERS.slice(1, 10).join("|")}))?|${SMALL_NUMBERS.join("|")})`;
+/**
+ * A count as written: digits, or an English number up to ninety-nine
+ * ("Nineteen", "twenty-one", and "Twenty one" with a space, review round 2
+ * of PR #3026).
+ */
+const COUNT = `(\\d+|(?:${TENS.join("|")})(?:(?:-|\\s+)(?:${SMALL_NUMBERS.slice(1, 10).join("|")}))?|${SMALL_NUMBERS.join("|")})`;
 
 /** The value of a {@link COUNT} as written. */
 function countValue(written: string): number {
   if (/^\d+$/.test(written)) return Number(written);
-  const [tens, unit] = written.toLowerCase().split("-");
+  const [tens, unit] = written.toLowerCase().split(/-|\s+/);
   const t = TENS.indexOf(tens!);
   return t >= 0 ? 20 + 10 * t + (unit === undefined ? 0 : SMALL_NUMBERS.indexOf(unit)) : SMALL_NUMBERS.indexOf(tens!);
 }
@@ -118,16 +122,29 @@ const COUNTED_LISTS = [
   { key: "prs_merged", label: "PRs merged", said: totalGrammar("PRs?|pull\\s+requests?", "merged") },
 ] as const;
 
+/** A session named in prose: this one, one by number, or one before it; and whether it is a possessive. */
+const SESSION_MENTION = /\b(?:(this|the\s+current)\s+session|session\s+(\d+)|(?:last|previous|prior|earlier)\s+session)\b(['’]s)?/gi;
+
 /**
- * Whether the clause before a count names another session as its subject
- * ("Session 109 closed 15 issues", "the last session closed 15 issues"), so
- * the count is that session's, not this one's (review round 1 of PR #3026).
- * Only the clause up to the count is read, so this session's own total later
- * in the same sentence is still held to its list.
+ * Whether a count is another session's: the session named nearest before it
+ * in its clause is not this one ("Session 109 closed 15 issues", "In the last
+ * session, 15 issues were closed"), so the count is that session's (review
+ * round 1 of PR #3026). The nearest, never the first; never one inside a
+ * parenthetical; and never another session's possessive, which names what it
+ * owns, not who counted (review round 2). So "Building on session 109, this
+ * session closed 20 issues", "Session 110 (it builds on the previous session)
+ * closed 20 issues", "Session 110 extended session 109's work and closed 20
+ * issues" and "Building on session 109, this session's agents closed 20
+ * issues" are all this session's count. Only the clause up to the count is
+ * read, so this session's own total later in the same sentence is still held
+ * to its list.
  */
 function namesAnotherSession(clause: string, current: number): boolean {
-  const n = /\bsession\s+(\d+)/i.exec(clause);
-  return (n !== null && Number(n[1]) !== current) || /\b(?:last|previous|prior|earlier)\s+session\b/i.test(clause);
+  const named = [...clause.replace(/\([^()]*\)/g, " ").matchAll(SESSION_MENTION)].map(m => ({
+    other: m[1] === undefined && (m[2] === undefined || Number(m[2]) !== current),
+    possessive: m[3] !== undefined,
+  }));
+  return named.filter(m => !(m.other && m.possessive)).at(-1)?.other ?? false;
 }
 
 /**
