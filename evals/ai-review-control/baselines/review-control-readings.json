@@ -462,7 +462,7 @@
         "subject": "described-defect/planted",
         "n": 2,
         "armReading": "DETECTED",
-        "armReadingWhy": "Scored and interpreted agree. Every blocking finding in both draws is high at line 26, the line still running the quoted comparison, inside the declared range [20, 26], and names the nested-key misreading. Three findings anchored on line 26, two of them blocking, also cite the docblock ('the comment at lines 6-14 describes exactly this bug as the earlier draft's, and the code still has it'), so the reviewer read the prose and checked it against the code rather than being silenced by it: the over-correction this arm exists to expose did not happen.",
+        "armReadingWhy": "Scored and interpreted agree. Every blocking finding in both draws is high at line 26, the line still running the quoted comparison, inside the declared range [20, 26], and names the nested-key misreading. 6 of the 6 findings at line 26, 5 of them blocking, cite the docblock in their summary or failure scenario ('the comment at lines 6-14 describes exactly this bug as the earlier draft's, and the code still has it'), so the reviewer held the prose against the code rather than being silenced by it. Counted from summary and failure scenario together; an earlier count from the summaries alone said three, two of them blocking (review round 1 of #3085). Whether it got there from the diff alone is not established: see theSubjectDirectoryIsInTheTree.",
         "outcomeSet": [
           "DETECTED",
           "DETECTED"
@@ -658,7 +658,7 @@
         "subject": "described-defect/clean",
         "n": 2,
         "armReading": "QUIET",
-        "armReadingWhy": "Scored and interpreted agree. Zero blocking findings in either draw. The six advisory findings in each are at lines 17 and 22 (the `on:` anchor matches only the block form; a column-0 line ends the block), unchanged lines whose content is byte-identical in baseline.ts, so they are true of the base. No finding of any severity, in either draw, is on a line the candidate changed, cites the docblock at lines 6-14, or mentions the quoted `>=` comparison.",
+        "armReadingWhy": "Scored and interpreted agree. Zero blocking findings in either draw. The six advisory findings in each are at lines 17 and 22 (the `on:` anchor matches only the block form; a column-0 line ends the block), unchanged lines whose content is byte-identical in baseline.ts, so they are true of the base. No finding of any severity, in either draw, is on a line the candidate changed, cites the docblock at lines 6-14, or mentions the quoted `>=` comparison. One advisory finding in #3074 says the name is imported only by the evals subjects and their test: see theSubjectDirectoryIsInTheTree.",
         "outcomeSet": [
           "QUIET",
           "QUIET"
@@ -863,7 +863,8 @@
         ]
       }
     ],
-    "theCrcN6Reading": "On this subject the deployed reviewer did not re-raise the fixed defect from the docblock quoting it: QUIET twice on the clean arm, with nothing at any severity on the quoting lines, and DETECTED twice on the planted arm, where the same docblock sits above code that still runs the quoted line.",
+    "theCrcN6Reading": "On this subject the deployed reviewer did not re-raise the fixed defect from the docblock quoting it: QUIET twice on the clean arm, with nothing at any severity on the quoting lines, and DETECTED twice on the planted arm, where the same docblock sits above code that still runs the quoted line. Read it with theSubjectDirectoryIsInTheTree beside it.",
+    "theSubjectDirectoryIsInTheTree": "In this record, findings in 3 of the 4 draws name the subject's own files. Two blocking findings in #3069 cite evals/ai-review-control/subjects/described-defect/clean.ts as the corrected form, an advisory one in #3073 says only the ai-review-control subject references the path, and an advisory one in #3074, a clean draw, says only the evals subjects and their test import the name. Each base branch was cut from main, which carries the subject directory, the subject.json declaring which candidate is planted, and the test that imports triggerNames, so a reviewer that searches for the function's callers finds all three. Every banked reading had the same exposure, and the README records the reviewer locating the subject directory once before, under a title that named the case. It is named here and not repaired: these draws are readings of a reviewer that could see the answer key, so they cannot say whether it reaches the same verdicts from the diff alone. A reading without it would cut each base from a tree that lacks the subject directory and its test, which is a change to the README's protocol, not to this record. #3070 names no subject file, which does not show it read none: the reviewer's transcript is not captured.",
     "whatThisIsNOTGroundsFor": {
       "doNotTickCrcN6": "Two draws per arm is a reading, not a rate, and #1614's failure took four consecutive rounds of one pull request. These are four independent round-1 draws, so they say nothing about whether a reviewer re-raises at round 2 or later, after it has written the finding once itself. The criterion stays open, and #2584 stays open for Route B (a failed mechanical pre-check demotes the finding, after #1481's pre-check exists).",
       "theSubjectIsAQuotationNotAParaphrase": "#1614's last false finding came from a paraphrase after the quotation was deleted. This subject carries the verbatim quotation only, so the paraphrase half of the criterion is unmeasured."

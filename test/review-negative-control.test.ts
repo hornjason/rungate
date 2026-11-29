@@ -1609,4 +1609,27 @@ describe("#3068: the described-defect readings re-score as banked, each naming i
     expect(entry, "the status entry is gone").toBeDefined();
     expect(entry!.replace(/\s+/g, " ")).toContain(`${count(planted)} and ${count(clean)}`);
   });
+
+  // Review round 1 of #3085: the planted arm's account was counted from the
+  // summaries alone and said three docblock citations, two blocking. Counted
+  // here from summary and failure scenario together, and so is the number of
+  // draws whose findings name the subject's own files.
+  test("the record's counts of what the findings cite are computed from the banked payloads", () => {
+    const said = (f: any) => `${f.summary} ${f.failure_scenario}`;
+    const planted = cases.find(c => c.subject === "described-defect/planted");
+    const at26 = (planted.draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f => f.line === 26));
+    const citeDoc = at26.filter(f => /doc ?block|docstring|doc comment|comment at lines/i.test(said(f)));
+    const blocking = citeDoc.filter(f => severityBlocks(f.severity)).length;
+    expect(String(planted.armReadingWhy).replace(/\s+/g, " ")).toContain(
+      `${citeDoc.length} of the ${at26.length} findings at line 26, ${blocking} of them blocking, cite the docblock`,
+    );
+    const naming = draws.filter(({ d }) => (d.payload.findings as any[]).some(f => /evals|ai-review-control/i.test(said(f))));
+    expect(naming.length, "no draw names the subject's files, so the sentence below is vacuous").toBeGreaterThan(0);
+    const sentence = `findings in ${naming.length} of the ${draws.length} draws name the subject's own files`;
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const entry = spec.split("\n").find(l => l.startsWith("- **CRC-N6**"))!;
+    for (const [where, text] of [["fourthReadings", JSON.stringify(block)], ["the spec's status entry", entry]]) {
+      expect(text.replace(/\s+/g, " "), `${where} does not state it`).toContain(sentence);
+    }
+  });
 });
