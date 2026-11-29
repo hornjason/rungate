@@ -438,8 +438,11 @@ describe("AC-10 (#967): no git invocation in the restore step runs unprefixed", 
     ).toEqual([]);
     expect(
       (stripped.match(/<prefixed>/g) ?? []).length,
-      "the restore step prefixes a different number of git calls than its four",
-    ).toBe(4);
+      // Four from #967 (fetch, rm, cat-file, checkout), and three from #2970,
+      // which reads the merge ref's first parent (cat-file -p HEAD), asks
+      // whether the checkout holds it (cat-file -e), and fetches it if not.
+      "the restore step prefixes a different number of git calls than its seven",
+    ).toBe(7);
   });
 
   test("the prefix carries the -c keys and deliberately NOT the env vars", () => {

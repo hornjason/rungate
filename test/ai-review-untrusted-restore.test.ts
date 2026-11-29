@@ -119,6 +119,10 @@ import { dirname, join } from "path";
 import {
   AI_REVIEW_BASELINE_STEP_ID,
   AI_REVIEW_BASE_REF_VAR,
+  AI_REVIEW_BUILT_ON_OUTPUT,
+  AI_REVIEW_EVENT_VAR,
+  AI_REVIEW_PULL_REQUEST_EVENT,
+  AI_REVIEW_CHANGED_FILES_TITLE,
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_DRIFT_RUN_EXECUTION_VAR,
   AI_REVIEW_DRIFT_RUN_OUTCOME_VAR,
@@ -815,5 +819,118 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
         expect(env[AI_REVIEW_DRIFT_RUN_EXECUTION_VAR], `${label} ${drift}`).toBe(`\${{ steps.${run}.outputs.execution_file }}`);
       }
     }
+  });
+});
+
+/**
+ * #2970: the restore step also publishes the commit the checked-out merge ref
+ * was built on, its first parent, for the changed-files step to diff against.
+ * The checkout is shallow, so `HEAD^1` does not resolve: the parent is read
+ * from the commit's own header and fetched by id when the checkout lacks it.
+ */
+describe("#2970: the restore step publishes the commit the merge ref was built on", () => {
+  /** A shallow checkout of a merge ref built on B0, after the base moved to B1. */
+  function shallowMergeRef(): { work: string; origin: string; builtOn: string } {
+    const src = scratchDir("ai-review-built-on-src-");
+    const origin = scratchDir("ai-review-built-on-origin-");
+    const work = scratchDir("ai-review-built-on-work-");
+    const git = (dir: string, ...a: string[]) => {
+      const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.email=t@example.invalid", "-c", "user.name=t", ...a], { env: GIT_ENV() });
+      if (r.exitCode !== 0) throw new Error(`git ${a.join(" ")} failed: ${new TextDecoder().decode(r.stderr)}`);
+      return new TextDecoder().decode(r.stdout).trim();
+    };
+    const write = (rel: string, body: string) => {
+      mkdirSync(dirname(join(src, rel)), { recursive: true });
+      writeFileSync(join(src, rel), body);
+    };
+    Bun.spawnSync(["git", "init", "-q", "-b", "main", src], { env: GIT_ENV() });
+    write("tracked.ts", "export const a = 1;\n");
+    write(RESTORED_FILE, "BASE\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-qm", "B0");
+    const builtOn = git(src, "rev-parse", "HEAD");
+    git(src, "checkout", "-qb", "pr");
+    write("touched.ts", "export const b = 2;\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-qm", "the pull request");
+    git(src, "checkout", "-q", "main");
+    git(src, "merge", "-q", "--no-ff", "pr", "-m", "the merge ref\n\nparent 0000000000000000000000000000000000000000 is a message line, not the header");
+    git(src, "update-ref", "refs/pull/1/merge", "HEAD");
+    git(src, "reset", "-q", "--hard", builtOn);
+    write("added-on-main.ts", "export const c = 3;\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-qm", "B1");
+    Bun.spawnSync(["git", "init", "-q", "--bare", origin], { env: GIT_ENV() });
+    git(src, "push", "-q", `file://${origin}`, "refs/heads/main:refs/heads/main", "refs/pull/1/merge:refs/pull/1/merge");
+
+    Bun.spawnSync(["git", "init", "-q", work], { env: GIT_ENV() });
+    git(work, "remote", "add", "origin", `file://${origin}`);
+    git(work, "fetch", "-q", "--depth=1", "origin", "refs/pull/1/merge");
+    git(work, "checkout", "-q", "--detach", "FETCH_HEAD");
+    const has = Bun.spawnSync(["git", "-C", work, "cat-file", "-e", `${builtOn}^{commit}`], { env: GIT_ENV() });
+    expect(has.exitCode, "the fixture already holds the built-on commit, so the fetch is not load-bearing").not.toBe(0);
+    return { work, origin, builtOn };
+  }
+
+  function restore(work: string, env: Record<string, string> = {}): Run & { output: string } {
+    const out = join(scratchDir("ai-review-built-on-out-"), "github-output");
+    writeFileSync(out, "");
+    const run = sh(buildRestoreScript(), work, { [AI_REVIEW_BASE_REF_VAR]: "main", GITHUB_OUTPUT: out, ...env });
+    return { ...run, output: readFileSync(out, "utf-8") };
+  }
+
+  test("a shallow merge ref whose base moved: the first parent is published and fetched into the checkout", () => {
+    const f = shallowMergeRef();
+    const r = restore(f.work);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=${f.builtOn}\n`);
+    const has = Bun.spawnSync(["git", "-C", f.work, "cat-file", "-e", `${f.builtOn}^{commit}`], { env: GIT_ENV() });
+    expect(has.exitCode, "the built-on commit was published but never fetched, so the diff against it fails").toBe(0);
+    const diff = Bun.spawnSync(["git", "-C", f.work, "diff", "--name-only", f.builtOn, "HEAD"], { env: GIT_ENV() });
+    expect(new TextDecoder().decode(diff.stdout).split("\n").filter(Boolean)).toEqual(["touched.ts"]);
+  });
+
+  test("a built-on commit that cannot be fetched is published as nothing, with a warning, and the restore still succeeds", () => {
+    const f = shallowMergeRef();
+    // An origin whose main does not contain B0, so the base fetch works and the built-on fetch cannot.
+    const other = scratchDir("ai-review-built-on-other-");
+    Bun.spawnSync(["git", "init", "-q", "-b", "main", other], { env: GIT_ENV() });
+    writeFileSync(join(other, "x.ts"), "export const x = 1;\n");
+    Bun.spawnSync(["git", "-C", other, "add", "-A"], { env: GIT_ENV() });
+    Bun.spawnSync(["git", "-C", other, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-qm", "unrelated"], { env: GIT_ENV() });
+    Bun.spawnSync(["git", "-C", f.work, "remote", "set-url", "origin", `file://${other}`], { env: GIT_ENV() });
+    const r = restore(f.work);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).not.toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=`);
+    expect(r.stderr).toContain(AI_REVIEW_CHANGED_FILES_TITLE);
+    expect(r.stderr).toContain("UNMEASURED");
+  });
+
+  // Review of #3000, round 2: on a pull_request the checkout is GitHub's merge
+  // commit. A single-parent HEAD there has no built-on commit to read: its
+  // first parent is the pull request's own previous commit, and the list would
+  // shrink to the last commit's files.
+  test("on a pull_request, a HEAD that is not a two-parent merge publishes nothing and warns", () => {
+    const { work } = checkout();
+    const r = restore(work, { [AI_REVIEW_EVENT_VAR]: AI_REVIEW_PULL_REQUEST_EVENT });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).not.toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=`);
+    expect(r.stderr).toContain("1 parent(s)");
+    expect(r.stderr).toContain("UNMEASURED");
+  });
+
+  test("on a pull_request, the two-parent merge ref publishes its first parent", () => {
+    const f = shallowMergeRef();
+    const r = restore(f.work, { [AI_REVIEW_EVENT_VAR]: AI_REVIEW_PULL_REQUEST_EVENT });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=${f.builtOn}\n`);
+  });
+
+  test("a checkout that already holds the parent publishes it without a fetch", () => {
+    const { work } = checkout();
+    const parent = new TextDecoder().decode(Bun.spawnSync(["git", "-C", work, "rev-parse", "HEAD^1"], { env: GIT_ENV() }).stdout).trim();
+    const r = restore(work);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=${parent}\n`);
   });
 });
