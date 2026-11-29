@@ -526,6 +526,68 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       ]);
     });
 
+    // #3023: when something is at node_modules/<name>, the catch-all fallback
+    // gives the reading the non-alias path gives, so a link that cannot be
+    // followed keeps its error instead of reading as an alias miss. Only a name
+    // nothing installs keeps the alias line.
+    test("a catch-all `paths` miss keeps the reason node_modules gives when something is there", () => {
+      const root = tree({
+        "tsconfig.json": `{ "compilerOptions": { "paths": { "*": ["types/*"] } } }\n`,
+        "src/cases.ts": `import pad from "left-pad";\nimport { s } from "@acme/shared";\nimport flat from "flat";\nimport gone from "gone";\n`,
+        "packages/shared/index.ts": `export const s = 1;\n`,
+        "node_modules/flat": `not a package\n`,
+      });
+      mkdirSync(join(root, "node_modules", "@acme"), { recursive: true });
+      symlinkSync(join(root, "nowhere"), join(root, "node_modules", "left-pad"));
+      symlinkSync(join(root, "packages", "shared"), join(root, "node_modules", "@acme", "shared"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts left-pad: names 'node_modules/left-pad', which could not be followed, so whether it is an installed package is unknown (ENOENT)",
+        "src/cases.ts @acme/shared: names a package linked into node_modules from 'packages/shared' inside the repository, which this reader does not follow",
+        "src/cases.ts flat: names 'node_modules/flat', which is not a package directory (not a directory)",
+        "src/cases.ts gone: matches the tsconfig path '*' and resolves to no file in the tree",
+      ]);
+    });
+
+    // Review round 1 of #3024: the fallback follows any `paths` pattern that
+    // matched with no target, an exact key as much as a catch-all, as
+    // TypeScript and Bun fall back to node_modules for either.
+    test("an exact `paths` key with no target falls back to node_modules the same way", () => {
+      const root = tree({
+        "tsconfig.json": `{ "compilerOptions": { "paths": { "react": ["./shim.ts"], "lodash": ["./vendor/lodash.ts"], "left-pad": ["./pad.ts"] } } }\n`,
+        "src/cases.ts": `import React from "react";\nimport _ from "lodash";\nimport pad from "left-pad";\n`,
+        "node_modules/lodash/index.js": `module.exports = {};\n`,
+      });
+      symlinkSync(join(root, "nowhere"), join(root, "node_modules", "react"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts react: names 'node_modules/react', which could not be followed, so whether it is an installed package is unknown (ENOENT)",
+        "src/cases.ts left-pad: matches the tsconfig path 'left-pad' and resolves to no file in the tree",
+      ]);
+    });
+
+    // Review round 2 of #3024: TypeScript tries `paths`, then `baseUrl`, then
+    // node_modules, so a file baseUrl resolves is never shadowed by an
+    // installed package of the same name, which would drop it with nothing
+    // listed.
+    test("a `paths` miss tries baseUrl before node_modules, so an installed package never hides a file in the tree", () => {
+      const root = tree({
+        "tsconfig.json": `{ "compilerOptions": { "baseUrl": "src", "paths": { "*": ["types/*"], "lib": ["./shim/lib.ts"] } } }\n`,
+        "src/cases.ts": `import "utils";\nimport { l } from "lib";\nimport React from "react";\nimport pad from "left-pad";\n`,
+        "src/utils.ts": `export const u = 1;\n`,
+        "src/lib.ts": `export const l = 1;\n`,
+        "node_modules/utils/index.js": `module.exports = {};\n`,
+        "node_modules/lib/index.js": `module.exports = {};\n`,
+        "node_modules/react/index.js": `module.exports = {};\n`,
+      });
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts", "src/lib.ts", "src/utils.ts"]);
+      expect(r.files.find(f => f.path === "src/utils.ts")!.reachedBy).toEqual({ from: "src/cases.ts", specifier: "utils" });
+      expect(why(r)).toEqual(["src/cases.ts left-pad: matches the tsconfig path '*' and resolves to no file in the tree"]);
+    });
+
     test("a tsconfig path whose first target outside the repository cannot be followed is named", () => {
       const parent = mkdtempSync(join(tmpdir(), "feature-files-outside-"));
       scratch.push(parent);
