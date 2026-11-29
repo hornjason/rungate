@@ -813,6 +813,26 @@ describe("SC-2813: every router's routes, every page, and what could not be attr
     expect(unseen(md)).toContain("web/props-re.js: a <Route> whose props are not written in place, under /");
   });
 
+  // Review round 3 of #3022, the one regression: main's nesting check counted
+  // a <Route> anywhere under a route's children as nested, so a route in a
+  // wrapper's other prop was never walked from the root. This PR's reach
+  // made it a phantom. It is declined now, and recorded.
+  test("#2972, review round 3 of #3022: a <Route> in another prop of a wrapper among a route's children is recorded, never listed from the root", () => {
+    const md = codeMap({
+      "web/nav.tsx": [
+        'import { Route } from "react-router-dom";',
+        'export const c = <Route path="/c"><Layout nav={<Route path="m" element={<M />} />} /></Route>;',
+      ].join("\n"),
+      "web/quiet.tsx": [
+        'import { Route } from "react-router-dom";',
+        'export const q = <Route path="/q"><Layout title="t"><Route path="r" element={<R />} /></Layout></Route>;',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /c | web/nav.tsx", "| /q | web/quiet.tsx", "| /q/r | web/quiet.tsx"]);
+    expect(unseen(md)).toContain("web/nav.tsx: a route tree that cannot be read, under /c");
+    expect(unseen(md), "a wrapper whose other props hold no route adds an entry").not.toContain("web/quiet.tsx");
+  });
+
   test("CONTROL: a project with no routers and no pages renders neither section", () => {
     const md = codeMap({ "src/util.ts": "export const add = (a: number, b: number) => a + b;\n" });
     expect(md).not.toContain("## API Routes");

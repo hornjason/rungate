@@ -423,8 +423,15 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
     // walked through, so the routes inside it keep their parent's path. Text
     // holds no pages; anything else that yields routes is a tree this reader
     // cannot see.
-    if (n.type === "CallExpression" && isJsxCall(n)) for (const child of jsxChildren(n)) pagesUnder(child, parent, w);
-    else if (n.type !== "Literal") decline([n], `${w.file}: ${routesWithin(n).length > 0 ? "a route tree that cannot be read," : "an expression"} under ${parent}`, w, true);
+    if (n.type === "CallExpression" && isJsxCall(n)) {
+      for (const child of jsxChildren(n)) pagesUnder(child, parent, w);
+      // Review round 3 of #3022: a <Route> in another prop (`nav={<Route />}`)
+      // is under this route too. Main never walked it from the root; it is not
+      // read here, so it is declined, recorded only when one is written there.
+      const props = n.arguments[1];
+      const others = props?.type === "ObjectExpression" ? props.properties.filter((q: Node) => !(q.type === "Property" && !q.computed && (q.key.name ?? q.key.value) === "children")) : [];
+      decline(others, `${w.file}: a route tree that cannot be read, under ${parent}`, w, false);
+    } else if (n.type !== "Literal") decline([n], `${w.file}: ${routesWithin(n).length > 0 ? "a route tree that cannot be read," : "an expression"} under ${parent}`, w, true);
     return;
   }
   const pathNode = prop(props, "path");
