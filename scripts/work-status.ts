@@ -25,7 +25,6 @@ import {
   ladderLines,
   ladderReport,
   netGrowthLine,
-  offBoardReadyRefusal,
   readyRefusal,
   resolveFocus,
 } from "../lib/work-status";
@@ -990,13 +989,10 @@ if (closedReadings === null) {
 const cancelledClosed: number | null = abandonedOnBoard;
 
 const offBoardCount = open.filter((i: any) => !i.pull_request && !status.has(i.number)).length;
-// #2965: Ready's denominator and the off-board refusal below read this one
-// number, so the gate cannot judge a board by work its lane row did not count.
-const pickableOnBoard = pickable.filter((i: any) => status.has(i.number)).length;
 
 const laneReadings = laneHealth({
   counts: laneCounts,
-  pickable: pickableOnBoard,
+  pickable: pickable.filter((i: any) => status.has(i.number)).length,
   // **On the board, for the same reason Cancelled is.** An assigned issue
   // that was never added to the project cannot appear in the In progress
   // lane however well the writer works, so counting it reports a gap no
@@ -1009,6 +1005,10 @@ const laneReadings = laneHealth({
   cancelledClosed,
   throughput,
   complete: boardReadInFull(board),
+  // #2965: the Ready row reads it, so a board offering no pickable work while
+  // issues sit off it prints UNMEASURED, and the gate below refuses on that
+  // row. The membership line is handed the same variable.
+  offBoard: offBoardCount,
 });
 for (const line of laneHealthLines(laneReadings, offBoardCount)) console.log(line);
 // #1921, SC-2759. In review has no denominator, but an issue card there that
@@ -1065,9 +1065,10 @@ export const EXIT_READY_UNMEASURED = 4;
 // `laneCounts` drops by design (the header says "issues only"). Without it the
 // gate judged a population one card smaller than the writer's and the two
 // disagreed again — inside the change that exists to stop them.
-// #2940, #2965: a board offering no pickable work, while work is off it, is
-// asked first, whether or not it holds cards.
-const refusal = offBoardReadyRefusal(pickableOnBoard, offBoardCount) ?? readyRefusal(laneReadings, readyNow.length, readyUnseen);
+// #2940, #2965: a board offering no pickable work while work is off it is
+// decided in the Ready row itself, so this gate and the lane table above read
+// one reading (review round 1 of #3013).
+const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 if (refusal?.verdict === "REFUSE") {
   console.log(
     `\n  REFUSING: Ready is ${refusal.count} of ${refusal.against} — ${refusal.why}\n` +
@@ -1080,8 +1081,8 @@ if (refusal?.verdict === "UNMEASURED") {
   console.log(
     `\n  UNMEASURED: the Ready lane's state could not be established — ${refusal.why}\n` +
       "  This is NOT a passing reading. Nothing here says the lane is full, and\n" +
-      "  nothing here says it is empty. Re-run, and if it persists the board read\n" +
-      "  is what to fix — not this gate.",
+      "  nothing here says it is empty. Re-run, and if it persists, fix what the\n" +
+      "  reason above names — not this gate.",
   );
   process.exit(EXIT_READY_UNMEASURED);
 }

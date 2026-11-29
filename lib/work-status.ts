@@ -212,32 +212,6 @@ export interface ReadyRefusal {
 }
 
 /**
- * #2965 (#2940, review of #2961): a board that offers no pickable work while
- * open issues sit off it. Ready's denominator is the board's own pickable
- * work, so that board reads "0 of 0" and `readyRefusal` passes a dry lane with
- * startable work elsewhere. #2940 refused this only for a board holding no
- * cards; a board whose every card is assigned or blocked is the same dry lane
- * (3 cards In progress, Ready empty, 248 issues off it read OK). "0 of 0"
- * passes only when nothing is off the board.
- *
- * `pickableOnBoard` is the number Ready's denominator is taken from, so the
- * two cannot disagree. Asked before `readyRefusal`; `null` leaves the board
- * to it. `board-init --write` puts open issues on the board (#2941).
- */
-export function offBoardReadyRefusal(pickableOnBoard: number, offBoard: number): ReadyRefusal | null {
-  if (pickableOnBoard > 0 || offBoard === 0) return null;
-  return {
-    verdict: "UNMEASURED",
-    count: 0,
-    against: null,
-    why:
-      `the board offers no pickable work (no open issue on it is unblocked and unclaimed) while ${offBoard} open ` +
-      `issue(s) are off it, and Ready is judged against the board's own pickable work, so "0 of 0" says nothing ` +
-      `about the work there is to start. board-init --write puts open issues on the board (#2941)`,
-  };
-}
-
-/**
  * Whether the Ready lane's reading lets this run exit 0 — #1842.
  *
  * The ONE decider. The script restates its answer and spells no condition of

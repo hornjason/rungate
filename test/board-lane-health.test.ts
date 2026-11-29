@@ -41,6 +41,7 @@ const census = (over: Partial<LaneCensus> = {}): LaneCensus => ({
   // provenance it does not have is worse than no comment.
   throughput: { delivered: 237, days: 14 },
   complete: true,
+  offBoard: 0,
   ...over,
 });
 const by = (c: LaneCensus, lane: string) => laneHealth(c).find(r => r.lane === lane)!;
@@ -799,5 +800,36 @@ describe("#2965: whether the board was read in full is carried from the field pa
     expect(src).toContain("boardStatusReading(cards)");
     expect(src).not.toContain("(UNMEASURED — fields truncated)");
     expect(src).not.toContain("boardReadInFull(status)");
+  });
+});
+
+/**
+ * #2965, review round 1 of #3013: the Ready gate refused a board offering no
+ * pickable work while issues sat off it, and the lane table above it still
+ * printed `Ready 0 of 0 OK`: the producer read a zero denominator as a
+ * measured pass. The row decides it now, and the gate reads the row.
+ */
+describe("#2965: the Ready row reads UNMEASURED on a board offering no pickable work while open issues are off it", () => {
+  const dry = (offBoard: number | null) =>
+    by(census({ counts: new Map([["In progress", 3]]), pickable: 0, openAssigned: 3, throughput: { delivered: 84, days: 14 }, offBoard }), "Ready");
+
+  test("#2965: 3 cards In progress, Ready empty, 248 open issues off it: UNMEASURED naming the count and the remedy, never 0 of 0 OK", () => {
+    const r = dry(248);
+    expect(r.health).toBe("UNMEASURED");
+    expect(r.against, "no denominator is claimed").toBeNull();
+    expect(r.why).toContain("248 open issue(s) are off it");
+    expect(r.why).toContain("board-init --write");
+  });
+
+  test("#2965: membership that was not read leaves a 0 of 0 board unjudged too", () => {
+    const r = dry(null);
+    expect(r.health).toBe("UNMEASURED");
+    expect(r.why).toContain("not read");
+  });
+
+  test("#2965: controls: nothing off the board is a measured 0 of 0, and a board offering pickable work is judged as before", () => {
+    expect(dry(0)).toMatchObject({ count: 0, against: 0, health: "OK" });
+    const offering = by(census({ counts: new Map([["In progress", 3]]), pickable: 2, throughput: { delivered: 84, days: 14 }, offBoard: 248 }), "Ready");
+    expect(offering).toMatchObject({ count: 0, against: 2, health: "UNWRITTEN" });
   });
 });
