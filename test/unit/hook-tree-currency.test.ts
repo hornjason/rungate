@@ -629,8 +629,13 @@ describe("#3067: SessionStart fast-forwards a clean main folder", () => {
     try {
       const r = syncFolderToOriginMain(work, deps(statFlagsReader(spawnSync)));
       expect(r.state).toBe("held");
+      expect(r.reason, "held by git's refusal, not by the lock check").toContain("locked");
       expect(head(work)).toBe(oldHead);
       expect(execFileSync("stat", ["-f", "%Sf", locked], { encoding: "utf-8" }).trim()).toContain("uchg");
+      // Nothing was attempted. Without the lock check git's own merge also
+      // refuses the locked file, HEAD stays, and the files written before it
+      // stay written: a half-updated tree that the assertions above miss.
+      expect(git(work, ["status", "--porcelain", "--untracked-files=all"])).toBe("");
     } finally {
       execFileSync("chflags", ["nouchg", locked]); // the test's own fixture, so the temp dir can be removed
     }
