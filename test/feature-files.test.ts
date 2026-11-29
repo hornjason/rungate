@@ -550,6 +550,24 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       ]);
     });
 
+    // Review round 1 of #3024: the fallback follows any `paths` pattern that
+    // matched with no target, an exact key as much as a catch-all, as
+    // TypeScript and Bun fall back to node_modules for either.
+    test("an exact `paths` key with no target falls back to node_modules the same way", () => {
+      const root = tree({
+        "tsconfig.json": `{ "compilerOptions": { "paths": { "react": ["./shim.ts"], "lodash": ["./vendor/lodash.ts"], "left-pad": ["./pad.ts"] } } }\n`,
+        "src/cases.ts": `import React from "react";\nimport _ from "lodash";\nimport pad from "left-pad";\n`,
+        "node_modules/lodash/index.js": `module.exports = {};\n`,
+      });
+      symlinkSync(join(root, "nowhere"), join(root, "node_modules", "react"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts react: names 'node_modules/react', which could not be followed, so whether it is an installed package is unknown (ENOENT)",
+        "src/cases.ts left-pad: matches the tsconfig path 'left-pad' and resolves to no file in the tree",
+      ]);
+    });
+
     test("a tsconfig path whose first target outside the repository cannot be followed is named", () => {
       const parent = mkdtempSync(join(tmpdir(), "feature-files-outside-"));
       scratch.push(parent);

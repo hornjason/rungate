@@ -253,7 +253,8 @@ function lookupWhy(at: Lookup): string {
 /**
  * Where a specifier leads. `notThere` marks the package readings that found
  * nothing at `node_modules/<name>` (or no package name at all), so the
- * catch-all `paths` fallback can keep its own reason only then (#3023).
+ * `paths` fallback (a catch-all or an exact key that matched with no target)
+ * can keep its own reason only then (#3023).
  */
 type Resolution = { kind: "file"; path: string } | { kind: "outside-tree" } | { kind: "unmeasured"; why: string; notThere?: true };
 
