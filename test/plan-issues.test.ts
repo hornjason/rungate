@@ -922,8 +922,8 @@ describe("#2953: the closed-titles read keeps a closed issue the plan filed", ()
   const line = (...f: unknown[]) => JSON.stringify(f);
   const out = [
     line(2930, "row one", "completed", "NONE", "github-actions[bot]", "Bot", `body\n\n---\n\n${footer}`),
-    line(2931, "row two", "completed", "NONE", "github-actions[bot]", "Bot", `x\n${footer}`),
-    line(2932, "row three", "completed", "NONE", "github-actions[bot]", "Bot", `x\n${footer}`),
+    line(2931, "row two", "completed", "NONE", "github-actions[bot]", "Bot", `x\n\n---\n\n${footer}`),
+    line(2932, "row three", "completed", "NONE", "github-actions[bot]", "Bot", `x\n\n---\n\n${footer}`),
     line(9001, "a stranger's copy", "completed", "NONE", "someone", "User", `x\n${footer}`),
     line(9002, "row four", "not_planned", "NONE", "github-actions[bot]", "Bot", `x\n${footer}`),
     line(9003, "the owner's", "completed", "OWNER", "hornjason", "User", null),

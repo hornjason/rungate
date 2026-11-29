@@ -616,6 +616,103 @@ export function planDecomposition(
 }
 
 /**
+ * The start of the footer every issue `plan-issues --decompose` files ends
+ * with, followed by the plan's path and a closing backtick. One binding:
+ * `decomposedBody` writes it and `readPlannedIssue` reads it (#2927), for
+ * consumer triage to leave a planned issue unjudged (#2415) and for the
+ * filing gate and the closed-issue count to know the plan's own issues.
+ */
+export const PLANNED_ISSUE_FOOTER = "Created by `rungate plan-issues --decompose ";
+
+/**
+ * The account an accepted plan files its issues as (#2953): the workflow
+ * bot, `WORKFLOW_BOT_LOGIN` in `lib/github.ts`. Spelled here rather than
+ * imported because this module imports nothing (its tests copy it into a
+ * scratch directory); `test/issue-decomposition.test.ts` asserts the two agree.
+ */
+export const PLAN_BOT_LOGIN = "github-actions[bot]";
+
+/**
+ * The heading of the section `decomposedBody` writes the same way for every
+ * row. Everything from it down is template, the footer included.
+ */
+const PLANNED_TEMPLATE_HEADING = "## How we will know";
+
+/**
+ * What an issue body reads as (#2927): not a planned issue; a planned issue
+ * and the text its own row supplied; or a planned issue whose row cannot be
+ * told from the shared template, with the reason.
+ */
+export type PlannedIssueReading =
+  | { readonly kind: "unplanned" }
+  | { readonly kind: "planned"; readonly plan: string; readonly row: string }
+  | { readonly kind: "planned-row-unread"; readonly plan: string; readonly why: string };
+
+/** The plan a footer names when its path cannot be read off the line. */
+export const UNREADABLE_PLAN_PATH = "a plan whose path is unreadable";
+
+/**
+ * The one reading of a planned issue's body (#2927). The filing gate's trust
+ * check and corpus, the closed-issue count and consumer triage all ask it, so
+ * a body reads one way everywhere. They used to split it on `\n` in one place
+ * and `\r?\n` in another, and to require the footer after a `---` rule in one
+ * reader and anywhere at a line start in two.
+ *
+ * - **Line endings are normalised once, here.**
+ * - **Planned** means the footer `decomposedBody` writes, directly after a
+ *   `---` rule, blank lines between allowed, which is how `decomposedBody`
+ *   writes every body. The rule is any line that trims to `---`, so a space
+ *   edited in beside it does not unmake a planned issue (review of #3046).
+ *   The same words quoted in a sentence or a list item do not make a body
+ *   planned, and a section appended after the footer does not unmake one
+ *   (reviews of #2416). Planned is a reading of the text only: it says
+ *   nothing about who wrote it, so a reader that trusts the text must also
+ *   check the author, as the gate's `trustedAuthor` and `closedIssueCounts`
+ *   do. Consumer triage does not (its issues carry no author).
+ * - **The row** is the text above the template heading, which every row of
+ *   every plan shares (#2906 review): it names `scripts/sync-sc-status.ts`,
+ *   `.claude/rules/claiming-sc-coverage.md` and the plan's path, so sibling
+ *   rows read as duplicates on it. The heading is the last exact line of it
+ *   above the rule, so an outcome that is the heading's text does not cut
+ *   the row. A heading edited by hand, a trailing space say, is not found,
+ *   and the body is reported as unread rather than compared whole.
+ */
+export function readPlannedIssue(body: string | null | undefined): PlannedIssueReading {
+  const lines = (body ?? "").replace(/\r\n?/g, "\n").split("\n");
+  let plan: string | null = null;
+  let ruleAt = -1;
+  // The rule is a line that trims to `---`, so a hand edit that leaves a
+  // space beside it is still the rule (review of #3046): read exactly, a
+  // closed planned issue stopped counting and a re-run filed its row again.
+  for (let rule = 1; rule < lines.length && plan === null; rule++) {
+    if (lines[rule].trim() !== "---") continue;
+    let next = rule + 1;
+    while (next < lines.length && lines[next].trim() === "") next++;
+    const footer = (lines[next] ?? "").trimStart();
+    if (!footer.startsWith(PLANNED_ISSUE_FOOTER)) continue;
+    const rest = footer.slice(PLANNED_ISSUE_FOOTER.length);
+    const end = rest.indexOf("`");
+    plan = end > 0 ? rest.slice(0, end) : UNREADABLE_PLAN_PATH;
+    ruleAt = rule;
+  }
+  if (plan === null) return { kind: "unplanned" };
+  // The template heading is the LAST one above the rule (review of #3046):
+  // a row's outcome may be the heading's own text, and a section appended
+  // after the footer may repeat it.
+  const at = lines.lastIndexOf(PLANNED_TEMPLATE_HEADING, ruleAt);
+  if (at < 0) {
+    return {
+      kind: "planned-row-unread",
+      plan,
+      why:
+        `its template heading ${JSON.stringify(PLANNED_TEMPLATE_HEADING)} is not a line of the body, so the row's own ` +
+        `text cannot be told from the template every row of the plan shares, and it is not compared`,
+    };
+  }
+  return { kind: "planned", plan, row: lines.slice(0, at).join("\n") };
+}
+
+/**
  * The body a created issue carries.
  *
  * It names the criterion in the section `lib/issue-repair.ts` already owns the
@@ -639,47 +736,6 @@ export function planDecomposition(
  * a row that lost its criterion produces a body that says so rather than a
  * body carrying a sentence true of anything.
  */
-/**
- * The start of the footer every issue `plan-issues --decompose` files ends
- * with, followed by the plan's path and a closing backtick. One binding:
- * `decomposedBody` writes it and `lib/consumer-triage.ts` reads it to leave
- * a planned issue unjudged (#2415).
- */
-export const PLANNED_ISSUE_FOOTER = "Created by `rungate plan-issues --decompose ";
-
-/**
- * The account an accepted plan files its issues as (#2953): the workflow
- * bot, `WORKFLOW_BOT_LOGIN` in `lib/github.ts`. Spelled here rather than
- * imported because this module imports nothing (its tests copy it into a
- * scratch directory); `test/issue-decomposition.test.ts` asserts the two agree.
- */
-export const PLAN_BOT_LOGIN = "github-actions[bot]";
-
-/**
- * The heading of the section `decomposedBody` writes the same way for every
- * row. Everything from it down is template, the footer included.
- */
-const PLANNED_TEMPLATE_HEADING = "## How we will know";
-
-/** Whether `decomposedBody` wrote a body: a line starts with its footer. */
-export function isPlannedIssueBody(body: string): boolean {
-  return body.split("\n").some(line => line.startsWith(PLANNED_ISSUE_FOOTER));
-}
-
-/**
- * What a planned issue's own row supplied: its body above the template
- * section every row shares (#2906 review). That section names
- * `scripts/sync-sc-status.ts`, `.claude/rules/claiming-sc-coverage.md` and
- * the plan's path, so two rows of one plan shared three keys before either
- * named a file, and a sibling row sharing one file read as a duplicate.
- */
-export function plannedRowText(body: string): string {
-  // CRLF too: the heading is matched as a whole line (#2906 review round 3).
-  const lines = body.split(/\r?\n/);
-  const at = lines.indexOf(PLANNED_TEMPLATE_HEADING);
-  return at < 0 ? body : lines.slice(0, at).join("\n");
-}
-
 export function decomposedBody(
   row: DecompositionRow,
   criteriaHeading: string,
@@ -959,9 +1015,12 @@ export function closedIssueCounts(issue: {
   // read as unfinished and a re-run of the plan filed it again. The login
   // and type alone are not enough, as #2901 found for the open-issue check:
   // the same bot writes the pinned status issue, whose text comes from titles
-  // anybody can write. The planned-issue footer at the start of a line is
-  // what only a plan's issue carries, and a stranger cannot author as the bot.
-  return issue.user_type === "Bot" && issue.user_login === PLAN_BOT_LOGIN && isPlannedIssueBody(issue.body ?? "");
+  // anybody can write. Anybody can also type the planned-issue footer, so it
+  // is the two together that hold: among the bot's issues only a plan's
+  // carries the footer after a `---` rule, as `readPlannedIssue` reads it
+  // (#2927), because a title quoted in the status issue's list holds no
+  // newline, and a stranger cannot author as the bot.
+  return issue.user_type === "Bot" && issue.user_login === PLAN_BOT_LOGIN && readPlannedIssue(issue.body).kind !== "unplanned";
 }
 
 /**

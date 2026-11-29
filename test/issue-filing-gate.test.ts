@@ -112,7 +112,8 @@ import {
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
 import { API_BOOLEAN_FLAGS, filingDirectory, UNREADABLE_COMMAND } from "../lib/issue-create-override";
-import { decomposedBody, PLANNED_ISSUE_FOOTER } from "../lib/issue-decomposition";
+import { closedIssueCounts, decomposedBody, PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER } from "../lib/issue-decomposition";
+import { plannedFrom } from "../lib/consumer-triage";
 import {
   ISSUE_SECTIONS,
   headingFor,
@@ -1178,6 +1179,119 @@ describe("#1261 the four suppression classes", () => {
     expect(kept(trustedCorpus(page([filedA]))), "a CRLF planned body is the plan's own filing").toHaveLength(1);
     const siblingB = { id: "new", title: "Gate and client agree on authors", body: crlf(row("CRC-B6", "the client and gate agree", ["lib/issue-filing-gate.ts", "lib/github.ts"])) };
     expect(duplicateCollisions(siblingB, kept(trustedCorpus(page([filedA])))), "the shared template is cut at its heading").toEqual([]);
+  });
+
+  // #2927: the gate's trust check, its corpus and consumer triage decided
+  // "is this a planned issue" and "which text is its row" in three places that
+  // read a body differently: two line splits, a whole-body fallback when the
+  // template heading was edited, and a footer rule triage required and the
+  // gate did not. One table of bodies, every reader, one answer per row. The
+  // closed-issue count (#2953) reads the same function, so it is a column too.
+  describe("#2927: the gate and triage read a planned body one way", () => {
+    const row = { criterion: "CRC-B5", outcome: "the gate reads plan rows", files: ["lib/issue-filing-gate.ts"], milestone: null, blockedBy: [], line: 3 };
+    const lf = decomposedBody(row, "## Criteria this serves", "docs/adr/ADR-9-plan.md");
+    const footer = `${PLANNED_ISSUE_FOOTER}docs/adr/ADR-9-plan.md\` from a reviewed plan.`;
+    const BODIES: Array<{ shape: string; body: string; gate: string; triage: string; closed: boolean }> = [
+      { shape: "as the plan writes it", body: lf, gate: "compared on its row", triage: "planned from docs/adr/ADR-9-plan.md", closed: true },
+      { shape: "CRLF line endings", body: lf.replace(/\n/g, "\r\n"), gate: "compared on its row", triage: "planned from docs/adr/ADR-9-plan.md", closed: true },
+      {
+        shape: "a template heading edited by hand (trailing space)",
+        body: lf.replace("## How we will know\n", "## How we will know \n"),
+        gate: "planned, not compared",
+        triage: "planned from docs/adr/ADR-9-plan.md",
+        closed: true,
+      },
+      // Review of #3046: a rule line edited by hand is still the rule. Read
+      // exactly, the closed-issue count dropped a finished row and a re-run
+      // of the plan filed it again.
+      {
+        shape: "the rule line edited by hand (trailing space)",
+        body: lf.replace("\n---\n", "\n--- \n"),
+        gate: "compared on its row",
+        triage: "planned from docs/adr/ADR-9-plan.md",
+        closed: true,
+      },
+      {
+        shape: "the footer after a --- rule, with no template heading",
+        body: `x\n\n---\n\n${footer}`,
+        gate: "planned, not compared",
+        triage: "planned from docs/adr/ADR-9-plan.md",
+        closed: true,
+      },
+      // Review of #3046, round 2: the template heading is the last one above
+      // the rule, so a row whose outcome is the heading's text keeps its
+      // criterion and files, and a section appended after the footer that
+      // repeats the heading does not pull the template into the row.
+      {
+        shape: "an outcome that is itself the heading's text",
+        body: decomposedBody({ ...row, outcome: "## How we will know" }, "## Criteria this serves", "docs/adr/ADR-9-plan.md"),
+        gate: "compared on its row",
+        triage: "planned from docs/adr/ADR-9-plan.md",
+        closed: true,
+      },
+      {
+        shape: "a section appended after the footer repeats the heading",
+        body: `${lf}\n\n## How we will know\n\nA note someone appended later.`,
+        gate: "compared on its row",
+        triage: "planned from docs/adr/ADR-9-plan.md",
+        closed: true,
+      },
+      { shape: "the footer at the start of a line with no rule above it", body: `x\n\n${footer}`, gate: "untrusted", triage: "not planned", closed: false },
+      { shape: "the footer quoted mid-line", body: `see ${footer}`, gate: "untrusted", triage: "not planned", closed: false },
+    ];
+
+    const gateReads = (body: string): string => {
+      const r = trustedCorpus(page([trusted({ number: 61, ...bot, body })]));
+      const found = kept(r);
+      if (found.length === 1) {
+        if (found[0].body === body) return "compared whole";
+        if (found[0].body.includes("sync-sc-status")) return "compared with the shared template";
+        // Its row is the text above the template: the outcome, the criterion and the files.
+        return found[0].body.includes("CRC-B5") && found[0].body.includes("`lib/issue-filing-gate.ts`") ? "compared on its row" : "compared on a cut row";
+      }
+      const why = r.dropped.map(d => d.reason).join(",");
+      return why === "untrusted-author" ? "untrusted" : why === "planned-row-unread" ? "planned, not compared" : `dropped: ${why}`;
+    };
+    const triageReads = (body: string): string => {
+      const plan = plannedFrom(body);
+      return plan === null ? "not planned" : `planned from ${plan}`;
+    };
+    // The same body closed as completed by the plan's bot: counted as finished work, or not.
+    const closedReads = (body: string): boolean =>
+      closedIssueCounts({ state_reason: "completed", author_association: "NONE", user_login: PLAN_BOT_LOGIN, user_type: "Bot", body });
+
+    test("#2927: every body gets the same answer from the gate, from triage and from the closed-issue count", () => {
+      const read = BODIES.map(b => ({ shape: b.shape, gate: gateReads(b.body), triage: triageReads(b.body), closed: closedReads(b.body) }));
+      expect(read).toEqual(BODIES.map(b => ({ shape: b.shape, gate: b.gate, triage: b.triage, closed: b.closed })));
+      // One answer on whether it is planned: the gate trusts a bot's body exactly
+      // when triage leaves it and the closed-issue count counts it.
+      for (const r of read) {
+        expect(r.gate === "untrusted", r.shape).toBe(r.triage === "not planned");
+        expect(r.closed, r.shape).toBe(r.triage !== "not planned");
+      }
+    });
+
+    test("#2927: a planned body whose template heading cannot be found is named, with the heading, and never compared whole", () => {
+      const r = trustedCorpus(page([trusted({ number: 62, ...bot, body: BODIES[2].body })]));
+      expect(kept(r)).toEqual([]);
+      const drop = r.dropped.find(d => d.reason === "planned-row-unread");
+      expect(drop?.id).toBe("62");
+      expect(drop?.detail).toContain("## How we will know");
+      expect(drop?.detail).toContain("docs/adr/ADR-9-plan.md");
+    });
+
+    // Two readers with the same rule agree on every body, so no behavioural
+    // row can tell a reader that kept its own copy from one that reads the
+    // shared function (`.claude/rules/checks-must-be-able-to-fail.md`, two
+    // deciders that agree). The property is structural, so it is asserted so.
+    test("#2927: neither the gate nor triage keeps a rule of its own: both call readPlannedIssue and spell neither the rule nor the footer test", () => {
+      for (const f of ["consumer-triage.ts", "issue-filing-gate.ts"]) {
+        const src = readFileSync(join(REPO, "lib", f), "utf-8");
+        expect(src, f).toContain("readPlannedIssue(");
+        expect(src, f).not.toMatch(/isPlannedIssueBody|plannedRowText|startsWith\(PLANNED_ISSUE_FOOTER\)/);
+        expect(src, f).not.toContain(String.raw`"\n---\n"`);
+      }
+    });
   });
 
   test("FG-35: one issue cannot name enough to match everything", () => {
@@ -7441,7 +7555,7 @@ describe("FG-266..FG-278: the filing cap in direct-ship mode is the ceiling what
       issue(8, { created_at: hoursAgo(30), ...closedAgo(25, "completed") }), // closed before it
       // #2953: an issue the plan filed and finished is closed work; the
       // same bot's status issue, which carries no planned-issue footer, is not.
-      issue(9, { created_at: hoursAgo(48), ...closedAgo(3, "completed", "NONE"), user: { login: WORKFLOW_BOT_LOGIN, type: "Bot" }, body: `x\n\n${PLANNED_ISSUE_FOOTER}docs/adr/A.md\`.` }),
+      issue(9, { created_at: hoursAgo(48), ...closedAgo(3, "completed", "NONE"), user: { login: WORKFLOW_BOT_LOGIN, type: "Bot" }, body: `x\n\n---\n\n${PLANNED_ISSUE_FOOTER}docs/adr/A.md\`.` }),
       issue(10, { created_at: hoursAgo(48), ...closedAgo(3, "completed", "NONE"), user: { login: WORKFLOW_BOT_LOGIN, type: "Bot" }, body: "Where we are" }),
     ];
     const r = await countNetGrowth(fakeClient(n => (n === 1 ? rows : []), seen), "o/r", nowMs);
