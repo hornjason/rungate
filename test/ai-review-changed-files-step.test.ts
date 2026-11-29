@@ -367,6 +367,10 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     // the reading is "the producer is broken" rather than "this finding was
     // never anchorable".
     //
+    // SIX as of #2924. `ai-review-plan-evidence` is the sixth: it reads the
+    // list to find the changed ADRs whose plan-issues dry run the reviewer is
+    // shown (CRC-B15).
+    //
     // What must not happen is a second SPELLING, and that is the assertion
     // above: the census over the generator's source holds the literal at its
     // own declaration and nothing else. This count is the weaker claim and
@@ -387,16 +391,17 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     const bindings = JOB.split(`${AI_REVIEW_CHANGED_FILES_PATH_VAR}: `).length - 1;
     expect(
       bindings,
-      "the env bindings for the list no longer number four plus one per run. " +
+      "the env bindings for the list no longer number five plus one per run. " +
         "The consumers are `ai-review-changed-files` (writes it), " +
         "`ai-review-carry` (decides `review_scope` from it, #1600), each " +
         "run of `ai-review-action` (the reviewer is handed the path in its " +
         "prompt, #1600; one per run, #2667), `ai-review-run` (reports on it) " +
-        "and `ai-review-threads` (holds back a finding it cannot anchor, " +
-        "#1612). If you added or removed a consumer, update this number and " +
+        "`ai-review-threads` (holds back a finding it cannot anchor, " +
+        "#1612) and `ai-review-plan-evidence` (finds the changed ADRs, " +
+        "#2924). If you added or removed a consumer, update this number and " +
         "name it in the comment above; if you did not, a binding has gone " +
         "missing and a step is about to read a path nothing set.",
-    ).toBe(4 + AI_REVIEW_RUNS);
+    ).toBe(5 + AI_REVIEW_RUNS);
     // And the prompt's own mention, asserted separately rather than folded
     // into the count above: the reviewer cannot read an environment variable
     // (`--allowedTools Read,Grep,Glob,Write`), so the path has to be in the

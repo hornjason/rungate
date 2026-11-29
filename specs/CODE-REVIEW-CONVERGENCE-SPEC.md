@@ -1823,7 +1823,6 @@ instance of it.
 - **CRC-H2** Risky code requires a human. There is no `CODEOWNERS` and no required approval, so nothing does.
 - **CRC-M16** Added 2026-11-12 (ADR-015, #1816). `AI_REVIEW_ROUND_CAP` in `lib/ai-review-rounds.ts` counts the reviewer's rounds; nothing reads what the author does after the round-three step-back.
 - **CRC-B14** Added 2026-11-27 (ADR-030, #2917). Nothing retries a reviewer run. A round is three runs merged into one result, and a round where any run failed is never a pass, so one run that could not connect fails the job: on the DailyBriefDashboard consumer's run 45858831620, attempt 1, run 2 of 3 failed in about one second with "Unable to connect". The only retry in the job is the round counter's.
-- **CRC-B15** Added 2026-11-27 (ADR-030, #2917). The reviewer has Read, Grep, Glob and Write only, so it cannot run `plan-issues`, and nothing in the review job mentions it. On the DailyBriefDashboard consumer's #2455 and #2458 it reported twice that a comma in a Blocked by cell splits one blocker into two; the dry run linked both blockers correctly.
 
 ### Shipped since this audit was taken
 
@@ -1883,6 +1882,8 @@ it is stated under *The re-take, 2026-10-27*; it is repeated here because
 this is the paragraph that explains the order, and an order whose own stated
 criterion is unserved should say so where the order is given rather than
 only where the measurement is.
+
+- **CRC-B15** — **shipped by the pull request that closes #2924 (ADR-030 decision 5)**, and the open-item line is kept here as the record. It read: *Added 2026-11-27 (ADR-030, #2917). The reviewer has Read, Grep, Glob and Write only, so it cannot run `plan-issues`, and nothing in the review job mentions it. On the DailyBriefDashboard consumer's #2455 and #2458 it reported twice that a comma in a Blocked by cell splits one blocker into two; the dry run linked both blockers correctly.*
 
 ### Phase 0 — three settings, no engineering
 
@@ -3128,9 +3129,11 @@ Recorded because each one invalidates a naive reading of the criteria above.
 - [ ] CRC-B14: A reviewer run that failed before its first model call is run once more; a run that reached the model and failed, or was cut short, is reported as it is today, and a round is never measured as a pass from fewer runs than planned (Jason, 2026-11-27, ADR-030).
       needs: test
       placement: Phase 2
-- [ ] CRC-B15: When a pull request changes a `docs/adr/*.md` file that has a Decomposition table, the AI review job writes `plan-issues --decompose <adr> --json`, the dry run with no `--write`, into the findings directory, and the reviewer's prompt says that file is how the filing tool parsed the table (Jason, 2026-11-27, ADR-030).
+- [x] CRC-B15: When a pull request changes a `docs/adr/*.md` file that has a Decomposition table, the AI review job writes `plan-issues --decompose <adr> --json`, the dry run with no `--write`, into the findings directory, and the reviewer's prompt says that file is how the filing tool parsed the table (Jason, 2026-11-27, ADR-030).
       needs: test
       placement: Phase 2
+      proved-by: test/ai-review-changed-files-step.test.ts
+      fingerprint: 30468e11
 - [x] CRC-B16: A scaffold run whose config pins a review model other than rungate's default prints a note naming the pin and the default, and saying that removing the key follows the default; the pin itself is kept (Jason, 2026-11-27, ADR-030).
       needs: test
       placement: Phase 2
