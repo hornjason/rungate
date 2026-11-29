@@ -10780,8 +10780,8 @@ export function stripScriptComments(script: string): string {
  *
  * `paren` and `cmd` are code, like the top level: a `#` at a word start there
  * is a comment and a `<<` is a heredoc. Everything else on the stack is a
- * string or an expansion, where neither is. A line may be dropped only at the
- * top level or inside `paren`; `stripScriptComments` says why not in `cmd`.
+ * string or an expansion, where neither is. A line may be dropped only when
+ * nothing but `paren` is open; `stripScriptComments` says why not in `cmd`.
  */
 function shellLineLexer() {
   type Context = "sq" | "dq" | "ansi" | "bt" | "cmd" | "paren" | "param" | "arith";
@@ -10789,6 +10789,8 @@ function shellLineLexer() {
   const pending: { delimiter: string; tabs: boolean }[] = [];
   let heredoc: { delimiter: string; tabs: boolean } | null = null;
   let continued = false;
+  /** The line before ended `word\`, so this line's column 0 is inside that word. */
+  let joinsWord = false;
   let broken = false;
 
   const top = (): Context | undefined => stack[stack.length - 1];
@@ -10824,11 +10826,13 @@ function shellLineLexer() {
   };
 
   return {
-    /** True when the next line begins a command: no string, heredoc or continuation open. */
-    atCommandStart: (): boolean => {
-      const t = top();
-      return !broken && heredoc === null && !continued && (t === undefined || t === "paren");
-    },
+    /**
+     * True when the next line begins a command: no string, heredoc or
+     * continuation open, and nothing open but subshells. A subshell inside a
+     * `$(…)` is still inside the `$(…)`.
+     */
+    atCommandStart: (): boolean =>
+      !broken && heredoc === null && !continued && stack.every(c => c === "paren"),
 
     read(text: string): void {
       if (broken) return;
@@ -10837,7 +10841,11 @@ function shellLineLexer() {
         if (probe === heredoc.delimiter) heredoc = pending.shift() ?? null;
         return;
       }
+      const joined = joinsWord;
       continued = false;
+      joinsWord = false;
+      /** Where a `$(…)` closed on this line: a `#` right after it is mid-word, `$(x)#y` being one word. */
+      let substitutionEnd = -1;
       let i = 0;
       while (i < text.length) {
         const c = text[i]!;
@@ -10848,7 +10856,10 @@ function shellLineLexer() {
           continue;
         }
         if (c === "\\") {
-          if (i + 1 >= text.length) continued = true;
+          if (i + 1 >= text.length) {
+            continued = true;
+            joinsWord = i === 0 ? joined : !" \t;&|()<>".includes(text[i - 1]!);
+          }
           i += 2;
           continue;
         }
@@ -10919,6 +10930,7 @@ function shellLineLexer() {
           continue;
         }
         if (c === ")") {
+          if (t === "cmd") substitutionEnd = i + 1;
           if (t === "paren" || t === "cmd") stack.pop();
           i++;
           continue;
@@ -10927,7 +10939,7 @@ function shellLineLexer() {
           i++;
           continue;
         }
-        if (c === "#" && wordStart(text, i)) break;
+        if (c === "#" && (i === 0 ? !joined : wordStart(text, i) && i !== substitutionEnd)) break;
         if (text.startsWith("<<<", i)) {
           i += 3;
           continue;

@@ -151,6 +151,10 @@ const HEREDOC: Fixture = [
   ["# body of B, kept", KEEP],
   ["B", KEEP],
   ['echo "done" # a trailing comment stays with its line', KEEP],
+  ["let x=1<<3", KEEP],
+  ['echo "a', KEEP],
+  ["3", KEEP],
+  ["# bash reads the <<3 above as a heredoc too, so this is a comment line, dropped", DROP],
 ];
 
 const QUOTED: Fixture = [
@@ -196,6 +200,15 @@ const NOT_FIRST: Fixture = [
   ["# inside the quote a mid-word # did not end, kept", KEEP],
   ["'", KEEP],
   ["# dropped", DROP],
+  ["cat $(which cat)#x <<EOF", KEEP],
+  ["# a heredoc body line: a # glued to a substitution's ) is mid-word, kept", KEEP],
+  ["EOF", KEEP],
+  ["echo a\\", KEEP],
+  ["#b 'x", KEEP],
+  ["# inside the quote: the # above joins the word before the backslash, kept", KEEP],
+  ["y'", KEEP],
+  ["(true)#c a subshell's ) ends the word, so this is a comment", KEEP],
+  ["# dropped", DROP],
 ];
 
 /** A `<<` that is not a heredoc: arithmetic shifts and a here-string. */
@@ -219,6 +232,10 @@ const SUBSTITUTION: Fixture = [
   ["out=$( (cd / && pwd)", KEEP],
   ["  # still inside it: the subshell's ) closed the subshell, kept", KEEP],
   [")", KEEP],
+  ["out=$( (", KEEP],
+  ["  # inside a subshell inside a substitution, kept", KEEP],
+  ["  cd / && pwd", KEEP],
+  [") )", KEEP],
   ["{", KEEP],
   ["  # inside a group, dropped", DROP],
   ["  echo grouped", KEEP],
