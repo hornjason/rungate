@@ -87,24 +87,7 @@ The constant is in the test file itself unless stated otherwise.
 | a fixed in-repo scratch dir in a test | use `mkdtemp` |
 | committing a file `.gitignore` also matches | one or the other, not both |
 
-## Tier 3 — agreements that trip on housekeeping
-
-- `SUCCESS.md`'s standing line must equal `package.json` `version` **and** the
-  live npm version. A bump without a publish is red.
-- `.bun-version` must equal the version CI declares.
-- `AGENTS.md`'s Commands row, `.github/workflows/ci.yml` and
-  `.claude/rungate/config.json`'s `test.command` must all name the same string.
-- The `#666` measurement table must be **byte-identical** in
-  `reference/check-failure-worked-instances.md` and
-  `specs/HARNESS-STANDARD.md`. A reformat of either is red. It moved out of
-  `.claude/rules/` in #1009; both bindings read `RECORD_FILES`, so the path
-  lives in one place per test and not in this sentence.
-- The auto-loaded instruction surface — `CLAUDE.md`, `AGENTS.md` and every
-  un-scoped `.claude/rules/*.md` — must stay under `SURFACE_BUDGET_BYTES` in
-  `scripts/check-instruction-surface.ts`, and the budget must stay within 35%
-  of what it measures. Adding a rule can redden it.
-- Every reference in `AGENTS.md` must resolve on disk.
-- Every `.claude/rules/*.md` needs a `description` over 20 characters.
+**Tier 3 — agreements that trip on housekeeping** moved to `reference/self-referential-tests-worked-instances.md` (#3041).
 
 ## What to run before you push
 
