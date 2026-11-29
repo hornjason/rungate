@@ -148,8 +148,11 @@ describe("#2946, review of #2960: both readers read the whole list, and an empty
       const said = guard(JSON.stringify(policies), BARE);
       expect(said.filter(o => o.startsWith("BRIEF CONTENT UNMEASURED")).join(""), JSON.stringify(marcus)).toContain("declares no requiredPatterns");
     }
-    // Control: a file that names no policy for this agent polices nothing for it.
-    expect(guard(JSON.stringify({ policies: { quinn: { requiredPatterns: [{ name: "x", pattern: "x" }] } } }), BARE)).toEqual([]);
+    // Control, since #2993: a file that names no policy for this agent leaves
+    // the packaged one in force, as the gates read it, so the bare brief is
+    // warned about rather than passed unread.
+    const other = guard(JSON.stringify({ policies: { quinn: { requiredPatterns: [{ name: "x", pattern: "x" }] } } }), BARE);
+    expect(other.filter(o => o.startsWith("BRIEF CONTENT WARN")), other.join("\n")).toHaveLength(1);
   });
 });
 
@@ -194,5 +197,90 @@ describe("#2946, review round 2 of #2960: a policies member that is not an objec
       if (was === undefined) delete process.env.HOME;
       else process.env.HOME = was;
     }
+  });
+});
+
+// #2993: the guard read only the skill-folder copy, and the gates read the
+// packaged file with that copy merged over it per agent type, each with its
+// own handling of an absent, empty or malformed file, so a shape fixed in one
+// stayed open in the other. One loader hands both the same policy set, and one
+// table of shapes reads one way through both.
+describe("#2993: the guard and the gates load brief policies through one loader", () => {
+  type Row = { shape: string; file: string | null; verdict: "missing" | "pass" | { unreadable: string } };
+  const ROWS: Row[] = [
+    // BARE lacks the packaged marcus patterns, so "missing" is the packaged
+    // policy read, and a reader that read no policy at all says "pass".
+    { shape: "absent: the packaged policies alone", file: null, verdict: "missing" },
+    { shape: "{}", file: "{}", verdict: { unreadable: `has no "policies" object (it is absent)` } },
+    { shape: `{"policies": []}`, file: JSON.stringify({ policies: [] }), verdict: { unreadable: `has no "policies" object (it is an array)` } },
+    { shape: "a policies member that is not an object", file: JSON.stringify({ policies: "oops" }), verdict: { unreadable: `has no "policies" object (it is string)` } },
+    { shape: "not JSON", file: `{ "policies": {, }`, verdict: { unreadable: "is not JSON" } },
+    {
+      shape: "a nameless entry",
+      file: JSON.stringify({ policies: { marcus: { requiredPatterns: [{ pattern: "(?i)context" }] } } }),
+      verdict: { unreadable: "an entry with no name" },
+    },
+    {
+      shape: "an override naming one other agent: marcus keeps the packaged policy",
+      file: JSON.stringify({ policies: { quinn: { requiredPatterns: [{ name: "q", pattern: "q" }] } } }),
+      verdict: "missing",
+    },
+    {
+      shape: "an override naming marcus: its policy replaces the packaged one",
+      file: JSON.stringify({ policies: { marcus: { requiredPatterns: [{ name: "context", pattern: "## Context" }] } } }),
+      verdict: "pass",
+    },
+  ];
+
+  /** A $HOME whose `.claude` ship skill folder holds `file`, or holds nothing. */
+  function homeWith(file: string | null): string {
+    const home = mkdtempSync(join(tmpdir(), "rg-2993-"));
+    scratch.push(home);
+    mkdirSync(join(home, "work"), { recursive: true });
+    if (file !== null) {
+      const path = shipSkillPath(join(home, ".claude"), "brief-policies.json");
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, file);
+    }
+    return home;
+  }
+
+  /** One spelling of a verdict for both readers, so a row compares as one string. */
+  const spell = (row: Row, kind: "missing" | "pass" | "unreadable", said: string): string => {
+    if (kind !== "unreadable") return kind;
+    const says = typeof row.verdict === "object" ? row.verdict.unreadable : "";
+    return says !== "" && said.includes(says) ? `unreadable: ${says}` : `unreadable, saying: ${said}`;
+  };
+
+  function guardVerdict(row: Row, home: string): string {
+    const input = { tool_name: "Agent", tool_input: { prompt: BARE, subagent_type: "Engineer", mode: "bypassPermissions" } };
+    const said = validateAgentBrief(input as never, join(home, "work"), join(home, ".claude")).outputs.filter(o => o.startsWith("BRIEF CONTENT"));
+    if (said.length === 0) return "pass";
+    if (said.length > 1) return `two content lines: ${said.join(" | ")}`;
+    return spell(row, said[0].startsWith("BRIEF CONTENT WARN") ? "missing" : "unreadable", said[0]);
+  }
+
+  function gatesVerdict(row: Row, home: string): string {
+    const was = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      return validateBriefAgainst(BARE, loadBriefPolicies()) ? "pass" : "missing";
+    } catch (e) {
+      return spell(row, "unreadable", (e as Error).message);
+    } finally {
+      if (was === undefined) delete process.env.HOME;
+      else process.env.HOME = was;
+    }
+  }
+
+  test("#2993: every policy-file shape gets the same verdict from the guard and the gates", () => {
+    const expected = (row: Row) => (typeof row.verdict === "object" ? `unreadable: ${row.verdict.unreadable}` : row.verdict);
+    const read = ROWS.map(row => {
+      const home = homeWith(row.file);
+      return { shape: row.shape, guard: guardVerdict(row, home), gates: gatesVerdict(row, home) };
+    });
+    expect(read).toEqual(ROWS.map(row => ({ shape: row.shape, guard: expected(row), gates: expected(row) })));
+    // The table reaches all three verdicts, so agreement is not three rows of one answer.
+    expect(new Set(read.map(r => r.guard.split(":")[0]))).toEqual(new Set(["missing", "pass", "unreadable"]));
   });
 });

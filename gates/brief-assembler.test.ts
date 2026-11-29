@@ -1,6 +1,9 @@
-import { test, expect, describe, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "fs";
-import { join } from "path";
+import { test, expect, describe, beforeEach, afterEach, afterAll } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import { PACKAGED_BRIEF_POLICIES, loadBriefPolicySet } from "../lib/agent-brief-validation";
+import { shipSkillPath } from "../lib/ship-skill-folder";
 
 const TEST_BASE = `/tmp/brief-asm-test-${process.pid}`;
 const TEST_SLUG = `brief-test-${process.pid}`;
@@ -448,7 +451,9 @@ describe("#1174: brief policies resolve to the packaged config", () => {
 
   test("the packaged policy file exists where the module resolves it", () => {
     // Also the input CLOSURE-8 reads statically: this is a module-relative
-    // runtime read, so `config/` leaving `files[]` fails that check too.
+    // runtime read, so `config/` leaving `files[]` fails that check too. Since
+    // #2993 the module is the one loader, `lib/agent-brief-validation.ts`.
+    expect(PACKAGED_BRIEF_POLICIES).toBe(PACKAGED);
     expect(existsSync(PACKAGED)).toBe(true);
   });
 
@@ -485,5 +490,73 @@ describe("#1174: brief policies resolve to the packaged config", () => {
     // The other direction: the refusal above must not be the only outcome
     // the loaded policies can produce, or the check would be vacuous.
     expect(validateBriefAgainst("nothing useful here", loadBriefPolicies())).toBe(false);
+  });
+});
+
+// #2993: the gates and the brief guard read brief policies through one loader,
+// `loadBriefPolicySet`, so the gates hold no reading of their own: what they
+// validate against is the loader's set for `$HOME/.claude`, and what they
+// refuse is the loader's reason. The table of shapes both readers share is in
+// `test/brief-policy-pattern.test.ts`.
+describe("#2993: the gates load brief policies through the guard's loader", () => {
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+  const scratch = () => {
+    const d = mkdtempSync(join(tmpdir(), "rg-2993-gates-"));
+    made.push(d);
+    return d;
+  };
+  const asHome = <T>(home: string, read: () => T): T => {
+    const was = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      return read();
+    } finally {
+      if (was === undefined) delete process.env.HOME;
+      else process.env.HOME = was;
+    }
+  };
+
+  test("#2993: what the gates load is the loader's set for $HOME/.claude, with an override and without one", () => {
+    const bare = scratch();
+    expect(asHome(bare, loadBriefPolicies)).toEqual(loadBriefPolicySet(join(bare, ".claude")));
+    const home = scratch();
+    const file = shipSkillPath(join(home, ".claude"), "brief-policies.json");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ policies: { marcus: { requiredPatterns: [{ name: "x", pattern: "x" }] } } }));
+    const set = loadBriefPolicySet(join(home, ".claude"));
+    expect(asHome(home, loadBriefPolicies)).toEqual(set);
+    // The override replaced marcus and kept the shipped quinn and rook.
+    expect("policies" in set && Object.keys(set.policies).sort()).toEqual(["marcus", "quinn", "rook"]);
+  });
+
+  test("#2993: a packaged file that is absent, not JSON, or has no policies object is unreadable, naming it", () => {
+    const d = scratch();
+    const absent = join(d, "absent.json");
+    const notJson = join(d, "not-json.json");
+    const noMap = join(d, "no-map.json");
+    writeFileSync(notJson, "{ \"policies\": {, }");
+    writeFileSync(noMap, JSON.stringify({ policies: [] }));
+    for (const [packaged, says] of [
+      [absent, `brief policies not found at ${absent}`],
+      [notJson, `brief policies ${notJson} is not JSON`],
+      [noMap, `brief policies ${noMap} has no "policies" object (it is an array)`],
+    ] as const) {
+      const set = loadBriefPolicySet(join(d, ".claude"), packaged);
+      expect("unreadable" in set ? set.unreadable : "read as a policy set", packaged).toContain(says);
+    }
+  });
+
+  test("#2993: the gates refuse with the loader's reason, word for word", () => {
+    const home = scratch();
+    const file = shipSkillPath(join(home, ".claude"), "brief-policies.json");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "{ \"policies\": {, }");
+    const set = loadBriefPolicySet(join(home, ".claude"));
+    if (!("unreadable" in set)) throw new Error("a not-JSON override was read as a policy set");
+    expect(set.unreadable).toContain(`brief policies override ${file} is not JSON`);
+    expect(() => asHome(home, loadBriefPolicies)).toThrow(set.unreadable);
   });
 });

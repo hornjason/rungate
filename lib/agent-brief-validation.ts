@@ -17,7 +17,8 @@ import {
   statSync,
 } from 'fs';
 import { isRunDirectory } from './active-workflow';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
 import { shipSkillPath } from './ship-skill-folder';
 import { briefPolicyMap, compileBriefPolicy } from './brief-policy-pattern';
 
@@ -261,41 +262,88 @@ function findSizingFromCheckpoint(workDir: string): string | null {
 }
 
 /**
- * The required content this brief lacks, or why the policy file could not be
- * read. An absent file is the normal case and asks for nothing. A present file
- * that is not a JSON object, or carries a pattern that is not a regular
- * expression, is UNREADABLE: read as "no policies" it silenced the guard, and
- * the resolver prefers the ship-issue copy, so a corrupt one shadowed a valid
- * ship copy without a word (review round 2 of #2936;
- * `.claude/rules/config-access.md`: a corrupt config is never a missing one).
+ * The brief policies as the package ships them.
+ *
+ * #1174: the gates read `$HOME/.claude/skills/ship/brief-policies.json` and
+ * nothing else, a path that exists on exactly one machine, while the
+ * `config/brief-policies.json` the tarball carries was never read.
+ *
+ * Resolved from this module's own location, so it follows the package to
+ * wherever it is installed. `lib/package-closure.ts` reads this expression
+ * statically and fails the suite if `config/` ever leaves `files[]`.
+ */
+export const PACKAGED_BRIEF_POLICIES = join(dirname(fileURLToPath(import.meta.url)), '..', 'config', 'brief-policies.json');
+
+/** The effective brief policies, by agent type, or why they could not be read. */
+export type BriefPolicySet = { readonly policies: Readonly<Record<string, unknown>> } | { readonly unreadable: string };
+
+/** One policy file's `policies` map, or why it cannot be read. */
+function readPolicyFile(path: string, what: string): BriefPolicySet {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(readFileSync(path, 'utf-8'));
+  } catch (e) {
+    return { unreadable: `${what} ${path} is not JSON (${(e as Error).message})` };
+  }
+  // Review of #2960: a `policies` that is not an object is unreadable, never a
+  // file that names no policy (a string spread its characters, null nothing).
+  const map = briefPolicyMap(doc);
+  return map.ok ? { policies: map.policies } : { unreadable: `${what} ${path} ${map.why}` };
+}
+
+/**
+ * #2993: the one loader of brief policies. The brief guard and the gates both
+ * call it, so an absent, empty or malformed file reads one way in both. Before
+ * this the guard read only the skill-folder copy and the gates read the
+ * packaged file with that copy merged over it, each with its own handling, and
+ * a shape fixed in one stayed open in the other.
+ *
+ * The packaged file is required: an installation without it cannot validate a
+ * brief. The copy in the ship skill's folder under `baseDir` (a `.claude`
+ * directory, `ship-issue` before `ship`, #2932) is a local edit layered over
+ * it per agent type, so an override naming only `marcus` keeps the shipped
+ * `quinn` and `rook`. Absent is the normal case. Nothing here is caught into
+ * "no policies": a corrupt config is never a missing one
+ * (`.claude/rules/config-access.md`).
+ */
+export function loadBriefPolicySet(baseDir: string, packaged: string = PACKAGED_BRIEF_POLICIES): BriefPolicySet {
+  if (!existsSync(packaged)) {
+    return { unreadable: `brief policies not found at ${packaged}; the package ships config/brief-policies.json, and an installation without it cannot validate a brief` };
+  }
+  const shipped = readPolicyFile(packaged, 'brief policies');
+  if ('unreadable' in shipped) return shipped;
+  const overridePath = shipSkillPath(baseDir, 'brief-policies.json');
+  if (!existsSync(overridePath)) return shipped;
+  const override = readPolicyFile(overridePath, 'brief policies override');
+  if ('unreadable' in override) return override;
+  return { policies: { ...shipped.policies, ...override.policies } };
+}
+
+/**
+ * The required content this brief lacks, or why the policies could not be
+ * read: `loadBriefPolicySet`'s reading, the one the gates validate against
+ * (#2993). An unreadable set is reported, never read as "no policies": that
+ * silenced the guard, and the resolver prefers the ship-issue copy, so a
+ * corrupt one shadowed a valid ship copy without a word (review round 2 of
+ * #2936).
  */
 function validateBriefPolicies(
   baseDir: string,
   agent: AgentDef,
   prompt: string,
 ): { missing: string[] } | { unreadable: string } {
-  const policyPath = shipSkillPath(baseDir, 'brief-policies.json');
-  if (!existsSync(policyPath)) return { missing: [] };
-  let policies: unknown;
-  try {
-    policies = JSON.parse(readFileSync(policyPath, 'utf-8'));
-  } catch (e) {
-    return { unreadable: `${policyPath} is not JSON (${(e as Error).message})` };
-  }
-  // Review of #2960: a `policies` that is not an object is unreadable here, as
-  // the gates refuse it, never a file that names no policy.
-  const map = briefPolicyMap(policies);
-  if (!map.ok) return { unreadable: `${policyPath} ${map.why}` };
+  const set = loadBriefPolicySet(baseDir);
+  if ('unreadable' in set) return set;
   const key = agent.label.toLowerCase();
-  const policy = map.policies[key];
-  // No entry for this agent is no policy for it: the file names the agents it
-  // polices. An entry that is there is read whole (review of #2960).
+  const policy = set.policies[key];
+  // No entry for this agent is no policy for it: the policies name the agents
+  // they police. An entry that is there is read whole (review of #2960).
   if (policy === undefined) return { missing: [] };
   // #2946: the gates' compiler, so the shipped `(?i)` form reads here too. An
   // entry with no pattern or name, or an empty list, is unreadable here as it
   // is in the gates, never an empty regex or a clean brief.
   const compiled = compileBriefPolicy((policy as { requiredPatterns?: unknown } | null)?.requiredPatterns);
-  if (!compiled.ok) return { unreadable: `${policyPath}: the "${key}" policy ${compiled.why}` };
+  if (!compiled.ok) return { unreadable: `brief policies for "${key}": ${compiled.why}` };
   return { missing: compiled.patterns.filter(p => !p.re.test(prompt)).map(p => p.name) };
 }
 
