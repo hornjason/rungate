@@ -524,6 +524,59 @@ describe("update-project-state", () => {
     expect(r.out).toContain(lists);
   });
 
+  // Review round 1 of PR #3026: the phrasings a total is written in, read
+  // as one grammar per list, and a count that names another session is that
+  // session's, not this one's.
+  test.each([
+    ["a word between number and noun", "Closed 19 GitHub issues this session.", '"Closed 19 GitHub issues"'],
+    ["passive", "19 issues were closed.", '"19 issues were closed"'],
+    ["an adjective first", "19 open issues closed.", '"19 open issues closed"'],
+    ["spelled out", "Nineteen issues closed; release cut.", '"Nineteen issues closed"'],
+    ["spelled out and passive", "Nineteen issues were closed today.", '"Nineteen issues were closed"'],
+    ["the verb as an adjective", "19 closed issues.", '"19 closed issues"'],
+  ])("#3004: a disagreeing total is read %s", (_label, summary, said) => {
+    writeTestJson(counted({ summary, issues_closed: EIGHTEEN }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain(said);
+    expect(r.out).toContain("session.issues_closed lists 18");
+  });
+
+  test("#3004: merged pull requests are read in the same grammar, perfect and adjectival", () => {
+    for (const [summary, said] of [
+      ["19 issues were closed and 2 PRs have been merged.", '"2 PRs have been merged"'],
+      ["19 merged PRs.", '"19 merged PRs"'],
+    ]) {
+      writeTestJson(counted({ summary, issues_closed: Array.from({ length: 19 }, (_, i) => 2900 + i), prs_merged: [5] }));
+      const r = exec();
+      expect(r.status, summary).toBe(1);
+      expect(r.out, summary).toContain(said);
+      expect(r.out, summary).toContain("session.prs_merged lists 1");
+    }
+  });
+
+  test("#3004: a count that names another session is that session's, and this session's beside it is still read", () => {
+    const NINETEEN = Array.from({ length: 19 }, (_, i) => 2900 + i);
+    writeTestJson(counted({ summary: "Session 6 closed 15 issues; this session closed 19 issues.", issues_closed: NINETEEN }));
+    expect(exec().status).toBe(0);
+    writeTestJson(counted({ summary: "The last session closed 15 issues.", issues_closed: NINETEEN }));
+    expect(exec().status).toBe(0);
+    // This session's own count in the same sentence is still held to its list.
+    writeTestJson(counted({ summary: "Session 6 closed 15 issues; this session closed 20 issues.", issues_closed: NINETEEN }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain('"closed 20 issues"');
+    expect(r.out).not.toContain('"closed 15 issues"');
+  });
+
+  test("#3004: in the counted shape a list that is present and empty prints its zero; an absent one prints nothing", () => {
+    writeTestJson(counted({ issues_closed: [], prs_merged: [] }));
+    const md = run();
+    expect(md).toContain("Issues closed (0): none");
+    expect(md).toContain("PRs merged (0): none");
+    expect(md, "an absent list was printed").not.toContain("Issues opened");
+  });
+
   test("#3004: the archived entry for the same session is read too; an older session's prose is not", () => {
     const same = { date: `${projectStateDay()} session 7`, items: ["Closed 5 issues today."] };
     writeTestJson(counted({ issues_closed: [1, 2] }, [same]));
@@ -538,6 +591,11 @@ describe("update-project-state", () => {
 
   test("#3004: prose that agrees, or names a count with no list to read, renders", () => {
     writeTestJson(counted({ summary: "2 issues closed, 3 PRs merged.", issues_closed: [1, 2], prs_merged: [4, 5, 6] }));
+    expect(exec().status).toBe(0);
+    // An English number is read for its value, and a part of a count ("3 of the issues") is not a total.
+    writeTestJson(counted({ summary: "Twenty-one issues were closed.", issues_closed: Array.from({ length: 21 }, (_, i) => 2900 + i) }));
+    expect(exec().status).toBe(0);
+    writeTestJson(counted({ summary: "3 of the issues closed were old ones.", issues_closed: EIGHTEEN }));
     expect(exec().status).toBe(0);
     // No `prs_merged`: nothing to compare with, which is the live record's shape until the DA writes one.
     writeTestJson(counted({ summary: "19 PRs merged: the 15 session 109 listed as waiting." }));

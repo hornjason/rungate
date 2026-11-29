@@ -66,19 +66,69 @@ interface CurrentSession {
   prs_merged?: readonly (number | string)[];
 }
 
+/** The English numbers from zero to nineteen, by value. */
+const SMALL_NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+/** A count as written: digits, or an English number up to ninety-nine ("Nineteen", "twenty-one"). */
+const COUNT = `(\\d+|(?:${TENS.join("|")})(?:-(?:${SMALL_NUMBERS.slice(1, 10).join("|")}))?|${SMALL_NUMBERS.join("|")})`;
+
+/** The value of a {@link COUNT} as written. */
+function countValue(written: string): number {
+  if (/^\d+$/.test(written)) return Number(written);
+  const [tens, unit] = written.toLowerCase().split("-");
+  const t = TENS.indexOf(tens!);
+  return t >= 0 ? 20 + 10 * t + (unit === undefined ? 0 : SMALL_NUMBERS.indexOf(unit)) : SMALL_NUMBERS.indexOf(tens!);
+}
+
+/**
+ * Up to two words between a count and its noun ("19 GitHub issues", "19 open
+ * issues"), never a function word: "3 of the issues" is a part of a count,
+ * and "3 out of 9 issues" another count's.
+ */
+const BETWEEN = `(?:(?!(?:of|the|a|an|out|our|their|these|those|which|from|in|on|to|for|and|or|by|were|was|are|is|been|have|has|had)\\b)[A-Za-z][\\w-]*\\s+){0,2}`;
+/** A verb's auxiliaries: "were closed", "have been merged". */
+const AUXILIARY = `(?:(?:were|was|are|is|got|get|been|have\\s+been|has\\s+been|had\\s+been)\\s+)?`;
+
+/**
+ * How a total of one list is written, as one grammar (review round 1 of PR
+ * #3026): count, noun, verb ("19 issues closed", "19 issues were closed",
+ * "19 open issues closed"); verb, count, noun ("closed 19 GitHub issues");
+ * and count, verb as adjective, noun ("19 closed issues"). The count is digits
+ * or an English number. A bare numeral is never read: it is as often a
+ * sub-count ("the 15 session 109 listed").
+ */
+function totalGrammar(noun: string, verbs: string): RegExp[] {
+  return [
+    new RegExp(`\\b${COUNT}\\s+${BETWEEN}(?:${noun})\\s+${AUXILIARY}(?:${verbs})\\b`, "gi"),
+    new RegExp(`\\b(?:${verbs})\\s+${COUNT}\\s+${BETWEEN}(?:${noun})\\b`, "gi"),
+    new RegExp(`\\b${COUNT}\\s+(?:${verbs})\\s+(?:${noun})\\b`, "gi"),
+  ];
+}
+
 /**
  * #3004: each list a session carries, the label its count renders under, and
  * the prose that states that count. The renderer prints the count from the
  * list, so prose need not restate it; when prose does, `countViolations`
- * holds it to the list. A count is read only where its noun names the list
- * ("19 issues closed", "merged 3 pull requests"), not a bare numeral, which
- * is as often a sub-count ("the 15 session 109 listed").
+ * holds it to the list.
  */
 const COUNTED_LISTS = [
-  { key: "issues_created", label: "Issues opened", said: [/\b(\d+)\s+issues?\s+(?:opened|created|filed)\b/gi, /\b(?:opened|created|filed)\s+(\d+)\s+issues?\b/gi] },
-  { key: "issues_closed", label: "Issues closed", said: [/\b(\d+)\s+issues?\s+closed\b/gi, /\bclosed\s+(\d+)\s+issues?\b/gi] },
-  { key: "prs_merged", label: "PRs merged", said: [/\b(\d+)\s+(?:PRs?|pull\s+requests?)\s+merged\b/gi, /\bmerged\s+(\d+)\s+(?:PRs?|pull\s+requests?)\b/gi] },
+  { key: "issues_created", label: "Issues opened", said: totalGrammar("issues?", "opened|created|filed") },
+  { key: "issues_closed", label: "Issues closed", said: totalGrammar("issues?", "closed") },
+  { key: "prs_merged", label: "PRs merged", said: totalGrammar("PRs?|pull\\s+requests?", "merged") },
 ] as const;
+
+/**
+ * Whether the clause before a count names another session as its subject
+ * ("Session 109 closed 15 issues", "the last session closed 15 issues"), so
+ * the count is that session's, not this one's (review round 1 of PR #3026).
+ * Only the clause up to the count is read, so this session's own total later
+ * in the same sentence is still held to its list.
+ */
+function namesAnotherSession(clause: string, current: number): boolean {
+  const n = /\bsession\s+(\d+)/i.exec(clause);
+  return (n !== null && Number(n[1]) !== current) || /\b(?:last|previous|prior|earlier)\s+session\b/i.test(clause);
+}
 
 /**
  * Every prose total about the current session that disagrees with the list
@@ -105,7 +155,9 @@ function countViolations(state: ProjectState): string[] {
     for (const [where, text] of texts) {
       for (const re of said) {
         for (const m of text.matchAll(re)) {
-          if (Number(m[1]) !== list.length) {
+          const clause = text.slice(0, m.index).split(/[.;:!?\n]/).pop() ?? "";
+          if (namesAnotherSession(clause, s.number)) continue;
+          if (countValue(m[1]!) !== list.length) {
             out.push(`${where} says ${JSON.stringify(m[0])} but session.${key} lists ${list.length}`);
           }
         }
@@ -130,7 +182,9 @@ function referenceList(label: string, v: CurrentSession["issues_created"], count
   // The number the shared reading gives (#2817). The shape check has already
   // refused any entry it cannot read, so none is dropped here.
   const items = v.map(issueNumber).filter((n): n is number => n !== null);
-  if (items.length === 0) return null;
+  // #3004: in the counted shape a list that is present and empty says so, so
+  // "merged none" reads apart from "not recorded" (review round 1 of PR #3026).
+  if (items.length === 0) return counted ? `${label} (0): none` : null;
   // #3004: the count is the list's own length, never a number typed beside it.
   return `${label}${counted ? ` (${items.length})` : ""}: ${items.map(n => `#${n}`).join(", ")}`;
 }
