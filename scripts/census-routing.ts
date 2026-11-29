@@ -1252,7 +1252,7 @@ function topLevelOf(n: ts.Node): ts.Node {
  * binding: it is read only where the object is a module namespace, and then it
  * is that export and no other, in an expression, a type (`lane.Opts`) or an
  * index (`lane["x"]`; review round 1 of PR #3052). A dynamic `import()`
- * reaches its module. A
+ * reaches its module; one whose specifier is not a literal reaches none. A
  * namespace binding's own name reads nothing; what is then read from it
  * decides. `onRef` returning true ends the walk.
  */
@@ -1280,7 +1280,9 @@ function eachReference(
       ref(checker.getSymbolAtLocation(n.argumentExpression), n.argumentExpression);
       return;
     } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments[0] !== undefined) {
-      ref(checker.getSymbolAtLocation(n.arguments[0]), n.arguments[0]);
+      // A specifier named at run time names no module the checker can find.
+      const spec = n.arguments[0];
+      ref(ts.isStringLiteralLike(spec) ? checker.getSymbolAtLocation(spec) : undefined, spec);
     } else if (ts.isIdentifier(n)) {
       const shorthand = ts.isShorthandPropertyAssignment(n.parent) && n.parent.name === n;
       const sym = shorthand ? checker.getShorthandAssignmentValueSymbol(n.parent) : checker.getSymbolAtLocation(n);
@@ -1505,8 +1507,23 @@ function decide(rootIn: string): Decision {
             : ts.isQualifiedName(at.parent) && at.parent.right === at ? at.parent.left
             : ts.isElementAccessExpression(at.parent) && at.parent.argumentExpression === at ? at.parent.expression
             : undefined;
+          const file = at.getSourceFile().fileName;
           if (ts.isCallExpression(at.parent) && at.parent.expression.kind === ts.SyntaxKind.ImportKeyword) {
-            if (!(ts.isStringLiteralLike(at) && isPackage(at.text, at.getSourceFile().fileName))) say(at, `imports ${at.getText()}, which the checker resolves to no file under the root`);
+            if (!ts.isStringLiteralLike(at)) say(at, `imports a module named at run time (\`${at.getText()}\`), which the checker cannot follow`);
+            else if (!isPackage(at.text, file)) say(at, `imports ${at.getText()}, which the checker resolves to no file under the root`);
+          } else if (ts.isIdentifier(at) && at.text === "require" && ts.isCallExpression(at.parent) && at.parent.expression === at) {
+            // The checker binds no module to `require` in a TypeScript file
+            // (review round 2 of PR #3052). A literal one reaches the module
+            // the compiler's resolver names, when the program holds it.
+            const spec = at.parent.arguments[0];
+            if (spec === undefined || !ts.isStringLiteralLike(spec)) {
+              say(at.parent, `requires a module named at run time (\`${spec?.getText() ?? ""}\`), which the checker cannot follow`);
+            } else if (!isPackage(spec.text, file)) {
+              const target = ts.resolveModuleName(spec.text, file, DECISION_OPTIONS, { fileExists: f => ts.sys.fileExists(f), readFile: f => ts.sys.readFile(f) }).resolvedModule;
+              const module = target === undefined ? undefined : program.getSourceFile(target.resolvedFileName);
+              if (module !== undefined && !module.isDeclarationFile) decl.refs.add(module);
+              else say(at.parent, `requires ${JSON.stringify(spec.text)}, which is no file the decision reads`);
+            }
           } else if (member !== undefined) {
             say(at, `reads \`${ts.isStringLiteralLike(at) ? at.text : at.getText()}\` from the namespace \`${member.getText()}\`, whose module does not export it`);
           }

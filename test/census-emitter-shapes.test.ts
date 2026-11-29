@@ -164,6 +164,8 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
       "lib/scaffold/member.ts": `import { Lane } from "./space";\nexport import laneJob = Lane.job;\n`,
       "lib/scaffold/dynamic.ts": `export const viaDynamic = async (): Promise<string> => (await import("./lane-body")).laneBody();\n`,
       "lib/scaffold/parts.ts": `import { laneBody } from "./lane-body";\nexport const laneParts = () => ({ laneBody });\n`,
+      // Review round 2 of PR #3052: a literal relative require() reaches its module, as import() does.
+      "lib/scaffold/required.ts": `export const viaRequire = (): string => require("./lane-body").laneBody();\n`,
       // The controls: an alias to a member that writes no workflow text, and a
       // dynamic import of a module none of whose exports writes any.
       "lib/scaffold/quiet.ts": `export const note = (): string => "a note";\n`,
@@ -175,10 +177,11 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
       "test/dynamic.test.ts": caller("viaDynamic", "dynamic"),
       // Names only `laneParts`: `laneBody` is an emitter's name too, and would route it by its text.
       "test/parts.test.ts": caller("laneParts", "parts", "Object.keys(laneParts())"),
+      "test/required.test.ts": caller("viaRequire", "required"),
       "test/alias-title.test.ts": caller("viaTitleAlias", "alias-title"),
       "test/dynamic-quiet.test.ts": caller("viaQuiet", "dynamic-quiet"),
     });
-    expect(routed).toEqual(["test/alias.test.ts", "test/dynamic.test.ts", "test/member.test.ts", "test/parts.test.ts", "test/space.test.ts"]);
+    expect(routed).toEqual(["test/alias.test.ts", "test/dynamic.test.ts", "test/member.test.ts", "test/parts.test.ts", "test/required.test.ts", "test/space.test.ts"]);
   });
 
   test("#3029: a suite that takes the default through a namespace it destructures or rebinds is routed", () => {
@@ -295,6 +298,19 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
           `export const viaBare = (): string => laneBody();`,
         ].join("\n"),
       );
+      // Review round 2 of PR #3052: a module named at run time, and a
+      // require() of a file the program does not hold, cannot be followed.
+      writeFileSync(
+        join(dir, "lib", "scaffold", "runtime.ts"),
+        [
+          `const LANE = "./lane";`,
+          `export const viaLane = async (): Promise<string> => (await import(LANE)).laneBody();`,
+          `export const load = (p: string) => import(p);`,
+          `export const viaRequire = (): string => require("../lane-yaml").renderLane();`,
+          `export const viaFs = (): string => require("fs").readFileSync("x", "utf-8");`,
+          `export const viaNamed = (p: string): string => require(p).render();`,
+        ].join("\n"),
+      );
       const unread = scaffoldEmitters(dir).unread;
       const at = (line: string) => unread.find(u => u.startsWith(`${line} `)) ?? "";
       expect(at("lib/scaffold/odd.ts:2"), unread.join("\n")).toContain('"lane-package"');
@@ -308,13 +324,17 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
       expect(at("lib/scaffold/imports.ts:2"), unread.join("\n")).toContain('"./gone-too"');
       expect(at("lib/scaffold/imports.ts:3"), unread.join("\n")).toContain('"lib/scaffold/lane"');
       expect(at("lib/scaffold/imports.ts:4"), unread.join("\n")).toContain("`quiet`");
-      expect(unread.length, unread.join("\n")).toBe(11);
+      expect(at("lib/scaffold/runtime.ts:2"), unread.join("\n")).toContain("`LANE`");
+      expect(at("lib/scaffold/runtime.ts:3"), unread.join("\n")).toContain("`p`");
+      expect(at("lib/scaffold/runtime.ts:4"), unread.join("\n")).toContain('"../lane-yaml"');
+      expect(at("lib/scaffold/runtime.ts:6"), unread.join("\n")).toContain("`p`");
+      expect(unread.length, unread.join("\n")).toBe(15);
       // The command says so, beside the command it prints, for a change under lib/scaffold.
       const git = (...args: string[]) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-C", dir, ...args], { encoding: "utf-8" });
       git("init", "-q");
       git("commit", "-q", "--allow-empty", "-m", "base");
       const r = spawnSync("bun", [join(REPO, "scripts", "census-routing.ts"), "--root", dir, "--base", "HEAD"], { encoding: "utf-8" });
-      for (const line of ["odd.ts:2", "odd.ts:3", "odd.ts:4", "odd.ts:5", "odd.ts:9", "odd.ts:10", "broken.ts:2"]) {
+      for (const line of ["odd.ts:2", "odd.ts:3", "odd.ts:4", "odd.ts:5", "odd.ts:9", "odd.ts:10", "broken.ts:2", "runtime.ts:2", "runtime.ts:4"]) {
         expect(r.stderr, line).toContain(`census-routing: UNMEASURED — lib/scaffold/${line} `);
       }
       // A file outside lib/scaffold that the decision reaches is read too, so
