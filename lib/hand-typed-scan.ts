@@ -199,15 +199,17 @@ export function generatedMarker(text: string, kind: "doc" | "source"): { generat
     return { rest, signed, script };
   };
   // On a line a person signed, only a machine's marker counts: `@generated`,
-  // "auto-generated", a generator it names, or a `generated-by:`/`generator:`
-  // key where a key stands, opening the comment or the line, as it must
-  // everywhere else. "Generated" beside "do not edit", or "the generator:
-  // tally" mid-line, is the person's prose (review of #3018, rounds 1 and 2).
+  // and in a document "auto-generated", a generator it names, or a
+  // `generated-by:`/`generator:` key where a key stands, opening the comment
+  // or the line, as it must everywhere else. "Generated" beside "do not edit",
+  // or "the generator: tally" mid-line, is the person's prose (review of
+  // #3018, rounds 1 and 2). A source file's rule is `@generated` alone here,
+  // as its docblock says (review of #3034).
   const machine = (signed: { rest: string; script: string | null }, where: "opens" | "inside") =>
-    signed.script !== null ||
     /@generated/.test(signed.rest) ||
     (kind === "doc" &&
-      (/(?<![\p{L}])auto-generated(?![\p{L}])/iu.test(signed.rest) ||
+      (signed.script !== null ||
+        /(?<![\p{L}])auto-generated(?![\p{L}])/iu.test(signed.rest) ||
         (where === "opens" ? /^\s*<!--\s*(generated-by|generator):/i : /^\s*(generated-by|generator):/i).test(signed.rest)));
   const said = (raw: string) => {
     const signed = byHand(raw);
