@@ -14,11 +14,12 @@
  * every `not.toContain` below and witness nothing.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { buildDefaultHooks } from "../lib/scaffold/defaults";
-import { getCriteria, type Role } from "../lib/transcript-checker";
+import { extractDirectives, type Directive } from "../lib/directive-extractor";
+import { checkCompliance, getCriteria, type Role } from "../lib/transcript-checker";
 import {
   detectHillClimbNeeds,
   hillClimbSectionPreference,
@@ -69,6 +70,46 @@ describe("#2939: COMP-7 is graded for no role", () => {
     const ids = getCriteria(role).map((c) => c.id);
     expect(ids).toContain("COMP-6");
     expect(ids).not.toContain(RETIRED_COMP);
+  });
+});
+
+describe("#2939: COMP-7's rule survives in no brief and no directive grader", () => {
+  // COMP-7 was also graded in directive form: the discovery brief carried
+  // "Use `cat` via Bash — use Read tool instead" under `## Never Do`, and
+  // `checkNeverDirective` had an arm for exactly that text. Removing only the
+  // arm is the wrong fix — the generic arm then greps the backticked `cat`
+  // and grades it anyway — so the brief line is asserted here too.
+  const isCatRule = (text: string) => /\bcat\b/i.test(text) && /bash|read tool/i.test(text);
+  const BRIEF_DIRS = ["templates/agent-briefs", ".claude/agents"];
+
+  test("no brief rungate ships or renders carries the cat directive", () => {
+    const directives = BRIEF_DIRS.flatMap((dir) =>
+      readdirSync(join(ROOT, dir))
+        .filter((f) => f.endsWith(".md"))
+        .flatMap((f) =>
+          extractDirectives(readFileSync(join(ROOT, dir, f), "utf-8")).map((d) => ({ at: `${dir}/${f}:${d.line}`, text: d.text })),
+        ),
+    );
+    expect(directives.some((d) => d.text.startsWith("Read the same file twice"))).toBe(true);
+    expect(directives.filter((d) => isCatRule(d.text)).map((d) => d.at)).toEqual([]);
+  });
+
+  test("the directive grader has no cat arm left to grade it", () => {
+    const transcript = JSON.stringify({
+      type: "assistant",
+      message: { content: [
+        { type: "tool_use", name: "Bash", input: { command: "cat /project/file.ts" } },
+        { type: "tool_use", name: "Bash", input: { command: "bun test test/x.test.ts" } },
+      ] },
+    });
+    const never = (text: string): Directive => ({ text, type: "never", category: "quality", line: 1, section: "Never Do" });
+    const [cat, control] = checkCompliance(
+      [never("Use cat via Bash -- use Read tool instead"), never("Run `bun test` — you are read-only")],
+      transcript,
+    );
+    // The control proves never-directives are graded on this transcript.
+    expect(control.status).toBe("VIOLATED");
+    expect(cat.status).toBe("N/A");
   });
 });
 

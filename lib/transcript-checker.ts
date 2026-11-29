@@ -321,13 +321,8 @@ export function forbiddenCommandsIn(text: string): string[] {
 function checkNeverDirective(d: Directive, bashes: string[], toolCalls: ToolCall[]): ComplianceResult {
   const textLower = d.text.toLowerCase();
 
-  if (textLower.includes("cat") && (textLower.includes("bash") || textLower.includes("read tool"))) {
-    const catCalls = bashes.filter((b) =>
-      /^\s*cat\s|[;&|]\s*cat\s|\bhead\b|\btail\b/.test(b) &&
-      !b.includes("<<") && !b.includes("/tmp/claude-") && !b.includes(".output") && !b.includes(".exit")
-    );
-    return { directive: d, status: catCalls.length === 0 ? "FOLLOWED" : "VIOLATED", evidence: `${catCalls.length} cat commands` };
-  }
+  // No cat/head/tail arm: that was COMP-7's rule in directive form, retired
+  // with it by #2939 (Claude Code's own Read-before-Edit makes it redundant).
 
   if (textLower.includes("pwd") || textLower.includes("ls -la")) {
     const orientCalls = bashes.filter((b) => /\bpwd\b/.test(b) || /\bls -la\b/.test(b));
