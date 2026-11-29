@@ -180,6 +180,20 @@ function isRepoRailsOutput(x: unknown): x is RepoRailsOutput {
   );
 }
 
+/**
+ * The one decider for "this is a file's RepoRails reading" (#2996): a finite
+ * number quality and well-formed findings, or `null`. The cache hit and the
+ * fresh reply both pass through it before a reading is recorded, and
+ * `scoredBy` reads only what was recorded, so the three sites that each
+ * decided this for themselves (a null-quality cache hit was one, review of
+ * #2986) now agree by construction.
+ */
+function repoRailsFileReading(x: { quality: unknown; findings: unknown }): { quality: number; findings: RepoRailsFinding[] } | null {
+  if (typeof x.quality !== "number" || !Number.isFinite(x.quality)) return null;
+  if (!Array.isArray(x.findings) || !x.findings.every(isRepoRailsFinding)) return null;
+  return { quality: x.quality, findings: x.findings };
+}
+
 function isRepoRailsFinding(x: unknown): x is RepoRailsFinding {
   return (
     isObject(x) &&
@@ -390,8 +404,9 @@ export function complianceReading(
 }
 
 /**
- * The surface's quality score, or nothing when the reading says nothing was
- * measured.
+ * The mean RepoRails quality over the files RepoRails scored, or nothing when
+ * the reading says nothing was measured. It is the surface's score only when
+ * every file was scored; `overallQualityCoverage` says how many were (#2996).
  *
  * Averaging whatever came back is the shape this exists to refuse: with one
  * tool silent the mean is taken over the files the other tool happened to
@@ -402,9 +417,85 @@ export function overallQualityOf(
   reading: ComplianceReading,
 ): number | null {
   if (reading.reading === "UNMEASURED") return null;
-  const scored = fileScores.filter(f => f.reporailsQuality !== null);
+  const scored = fileScores.filter(hasRepoRailsScore);
   if (scored.length === 0) return null;
-  return scored.reduce((sum, f) => sum + f.reporailsQuality!, 0) / scored.length;
+  return scored.reduce((sum, f) => sum + f.reporailsQuality, 0) / scored.length;
+}
+
+/**
+ * Did RepoRails give this file a score? The one predicate the overall score,
+ * its coverage and the Layer 2 file set all read (#2996), so they cannot
+ * disagree about which files the mean is over.
+ */
+function hasRepoRailsScore(f: FileScore): f is FileScore & { reporailsQuality: number } {
+  return f.reporailsQuality !== null;
+}
+
+/** How many of the surface's files the overall score is the mean of (#2996). */
+export function overallQualityCoverage(fileScores: FileScore[]): { read: number; of: number } {
+  return { read: fileScores.filter(hasRepoRailsScore).length, of: fileScores.length };
+}
+
+/**
+ * The Layer 2 verdict on a generated run against its baseline (#2996): a
+ * degradation, a refusal to compare, or nothing to say.
+ *
+ * The two scores are means, each over the files its run scored. Compared
+ * across different file sets they measure different populations: a baseline
+ * that scored 33 files at 7.0 against a run that scored 5 at 4.1 read as
+ * "degraded from 7.0 to 4.1" though no instruction changed. So the comparison
+ * is over the files both runs scored, and says so when that is not all of
+ * them; with no file in common it is UNMEASURED.
+ */
+export function layer2Verdict(
+  baseline: ComplianceReport,
+  report: ComplianceReport,
+): { level: "error" | "warn"; line: string } | null {
+  if (baseline.overallQuality === null || report.overallQuality === null) {
+    // A comparison that could not be made is not a comparison that passed.
+    // Both sides are reported, because "which one had no number" is the first
+    // thing anyone reading this will want to know.
+    return {
+      level: "warn",
+      line:
+        `WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — ` +
+        `baseline ${baseline.reading.reading}/${baseline.overallQuality ?? "no score"}, ` +
+        `generated ${report.reading.reading}/${report.overallQuality ?? "no score"}` +
+        (report.reading.reason ? ` — ${report.reading.reason}` : ""),
+    };
+  }
+  // Review of #3001: compared over the files BOTH runs scored. Refusing
+  // whenever the sets differed let one file RepoRails could not read on the
+  // generated run turn a real drop on every other file into a warning.
+  const was = new Map(baseline.files.filter(hasRepoRailsScore).map(f => [f.file, f.reporailsQuality]));
+  const now = new Map(report.files.filter(hasRepoRailsScore).map(f => [f.file, f.reporailsQuality]));
+  const shared = [...was.keys()].filter(f => now.has(f));
+  if (shared.length === 0) {
+    return {
+      level: "warn",
+      line:
+        `WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — no file was scored by ` +
+        `both runs (${was.size} by the baseline, ${now.size} by the generated run), so there is nothing to compare`,
+    };
+  }
+  const mean = (m: Map<string, number>) => shared.reduce((sum, f) => sum + m.get(f)!, 0) / shared.length;
+  const before = mean(was);
+  const after = mean(now);
+  const whole = shared.length === was.size && shared.length === now.size;
+  const over = whole ? "" : ` over the ${shared.length} file(s) both runs scored`;
+  if (after < before - 0.5) {
+    return { level: "error", line: `FAIL: Scaffold degraded instruction quality from ${before.toFixed(1)} to ${after.toFixed(1)}${over}` };
+  }
+  if (!whole) {
+    return {
+      level: "warn",
+      line:
+        `WARN COMPLIANCE-PARTIAL: the Layer 2 degradation check compared only the ${shared.length} file(s) both runs ` +
+        `scored; ${was.size - shared.length} scored only by the baseline and ${now.size - shared.length} only by the ` +
+        `generated run were not compared`,
+    };
+  }
+  return null;
 }
 
 /**
@@ -445,7 +536,16 @@ export function complianceSummaryLines(report: ComplianceReport): string[] {
   const lines = [
     `📋 Template Compliance (${withFindings.length} of ${all.length} files with findings, ${report.totalFindings} findings, ${report.highCount} HIGH)`,
   ];
-  if (report.overallQuality !== null) lines.push(`   Overall RepoRails quality: ${report.overallQuality.toFixed(1)}/10`);
+  if (report.overallQuality !== null) {
+    // #2996: a mean over part of the surface says so; it is not the
+    // surface's score. Read from the report's own files, the population the
+    // score was taken over, so the label cannot disagree with the number.
+    const c = overallQualityCoverage(report.files);
+    lines.push(
+      `   Overall RepoRails quality: ${report.overallQuality.toFixed(1)}/10` +
+        (c.read === c.of ? "" : ` over the ${c.read} of ${c.of} files RepoRails scored, not the surface's score`),
+    );
+  }
   lines.push(`   Tools: agnix=${report.toolsAvailable.agnix}, reporails=${report.toolsAvailable.reporails}`);
   // #2595: how many RepoRails readings came from the cache, so a CI log shows
   // the call count falling rather than asserting that it did.
@@ -505,7 +605,7 @@ export async function runTemplateCompliance(
   // agnix: batch mode works fine for file attribution
   const agnixByFile = new Map<string, AgnixDiagnostic[]>();
   // RepoRails: per-file mode — batch drops findings for small files
-  const rrByFile = new Map<string, { quality: number | null; findings: RepoRailsFinding[] }>();
+  const rrByFile = new Map<string, { quality: number; findings: RepoRailsFinding[] }>();
 
   // Whether the batch answered at all. `agnixAvailable` says the probe found
   // the binary; this says the run over this surface produced a reading.
@@ -554,12 +654,13 @@ export async function runTemplateCompliance(
     files.forEach((filePath, i) => {
       const key = keys[i];
       const hit = cache && key ? freshReading(cache, key, now) : null;
-      // A cached entry with no quality is a miss (review of #2986): the cache
-      // file accepts one, a fresh check never yields one, and taking it as a
-      // hit recorded a reading for a file nothing scored.
-      if (hit && hit.quality !== null) {
+      // A cached entry that is not a reading is a miss: one with no quality
+      // (review of #2986) is accepted by the cache file, never yielded by a
+      // fresh check, and taken as a hit recorded a reading nothing scored.
+      const cached = hit ? repoRailsFileReading(hit) : null;
+      if (cached) {
         hits++;
-        rrByFile.set(relative(root, filePath), { quality: hit.quality, findings: hit.findings as RepoRailsFinding[] });
+        rrByFile.set(relative(root, filePath), cached);
       } else {
         toCheck.push(i);
       }
@@ -568,11 +669,10 @@ export async function runTemplateCompliance(
     const results = await mapWithConcurrency(toCheck.map(i => files[i]!), REPORAILS_CONCURRENCY, runner);
     toCheck.forEach((i, j) => {
       const result = results[j];
-      if (!result) return;
-      const fileReading = {
-        quality: result.quality,
-        findings: Object.values(result.files).flatMap(d => d.findings),
-      };
+      const fileReading = result
+        ? repoRailsFileReading({ quality: result.quality, findings: Object.values(result.files).flatMap(d => d.findings) })
+        : null;
+      if (!fileReading) return;
       rrByFile.set(relative(root, files[i]!), fileReading);
       const key = keys[i];
       if (cache && key) cache.entries[key] = { ...fileReading, at: new Date(now).toISOString() };
@@ -681,23 +781,9 @@ export async function runGeneratedCompliance(
   const report = await runTemplateCompliance(root, { writeReport: false });
   report.layer = "generated";
 
-  if (baselineReport && baselineReport.overallQuality !== null && report.overallQuality !== null) {
-    if (report.overallQuality < baselineReport.overallQuality - 0.5) {
-      console.error(
-        `FAIL: Scaffold degraded instruction quality from ${baselineReport.overallQuality.toFixed(1)} to ${report.overallQuality.toFixed(1)}`
-      );
-    }
-  } else if (baselineReport) {
-    // A comparison that could not be made is not a comparison that passed.
-    // Both sides are reported, because "which one had no number" is the first
-    // thing anyone reading this will want to know.
-    console.warn(
-      `WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — ` +
-      `baseline ${baselineReport.reading.reading}/${baselineReport.overallQuality ?? "no score"}, ` +
-      `generated ${report.reading.reading}/${report.overallQuality ?? "no score"}` +
-      (report.reading.reason ? ` — ${report.reading.reason}` : ""),
-    );
-  }
+  const verdict = baselineReport ? layer2Verdict(baselineReport, report) : null;
+  if (verdict?.level === "error") console.error(verdict.line);
+  else if (verdict) console.warn(verdict.line);
 
   const outDir = join(root, ".rungate");
   if (!existsSync(outDir)) mkdirSync(outDir, { recursive: true });
