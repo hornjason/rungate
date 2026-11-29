@@ -708,6 +708,58 @@ falls without the manifest (no transcript). Nor does it show that the
 reviewer cannot find a cause: every planted draw named the producer, and the
 failure is that two of three did not block on it.
 
+## The clean-PR score, and what reads it (#1661)
+
+Until #1661 nothing read this control: no gate, no CI job, no score. The
+score is now recorded in `baselines/clean-pr-scores.json`, one dated entry
+per reading, oldest first. For each clean subject it records the draws and
+how many scored `QUIET`, `FIRED` or `UNMEASURED` under the current rule.
+`test/clean-pr-score.test.ts` reads it in CI's `test` job. Each clean subject
+in the latest entry is compared with the lowest FIRED rate any earlier entry
+measured for it, and a rise on any subject is a `REGRESSION`, which fails.
+It stays red until the rate comes back down: appending another entry at the
+risen rate does not clear it.
+
+The first entry is the banked readings: **FIRED 0 of 4 measured clean draws
+on 2026-10-24**, two each on `worktree-state-write/clean` (second readings)
+and `suite-lock-redirect/clean` (third readings, re-scored under #1533).
+2 of the 4 carry a pre-existing blocking finding: the two
+`suite-lock-redirect/clean` draws, `high` at unchanged line 19. Under #1533
+that is not scored, so they count as `QUIET`. Their banked `armReading`
+says `UNMEASURED`, written before that rule existed, and it is left as it
+was banked. The first readings' clean draws are excluded with their reason: they staged
+the subject at a live module. The fourth to sixth readings' clean draws
+(2026-11-29, for CRC-N6 and CRC-B2) are excluded too, each with its reason:
+a different reviewer, on a subject this entry does not measure, and every
+draw re-scores `QUIET`. An entry citing them would also have to re-measure
+the two subjects above. Those readings bank each draw's findings inside its
+reviewer payload, and the scorer reads them from there. One entry has nothing before it, so the
+reader's verdict today is `FIRST`. The first real comparison comes with the
+next reading.
+
+| rule | why |
+|---|---|
+| each entry cites the banked draws it came from, and `clean-pr-score.ts` re-scores them | a count that disagrees is refused, so no number in the file is written by hand, and a scorer change that re-scales history is refused rather than absorbed |
+| every banked clean case is cited or excluded, with a reason, by exactly one entry | otherwise the cheapest way to keep the score down is to bank a reading that fired and not cite it |
+| an excluded case's draws are still read, and a case holding a `FIRED` draw cannot be excluded | an exclusion is free text, so without this a reading that fired could be excluded with any reason |
+| a draw labelled `UNMEASURED` that still carries findings is re-scored, and refused if they fire on a changed line | otherwise the label alone keeps a `FIRED` out of the score; an `UNMEASURED` draw with `findings: null` stays unread |
+| each entry is dated strictly after the one before it | one entry per reading, in the order taken |
+| compared per subject, as a rate | draws per subject vary, and one subject falling must not offset another rising |
+| each subject is held to the lowest rate measured before it, not to the previous entry's | compared with the previous entry alone, a rise was red once and cleared by recording another entry at the same rate |
+| every subject measured before is measured in the latest entry, or the entry is `UNMEASURED` and fails; a subject measured for the first time is named and not compared | the spec asks for the count on the same subject set, with N stated, and an entry that leaves out a subject could leave out the one that rose |
+| an entry with any `UNMEASURED` draw is not compared, and fails | an unread draw could hold a `FIRED`; re-take it, or exclude its case with the reason |
+| no shared measured subject, or an empty history, is `UNMEASURED` and fails | a comparison that could not be taken is not one that held |
+| a later reading is banked as an object with its own `takenOn`, `reviewer` and `cases`; any object holding draws anywhere else in the file is refused, nested inside an accepted case included, and so is a block entry that is not a case or carries both `draws` and `draw` | a skipped case is never scored and never has to be accounted for. The check covers the whole file, not a list of known wrong shapes, because a list of shapes missed six in two review rounds. It matches accepted cases by object, never by a path string, because a key containing `.` or `[0]` can spell another case's path |
+
+**Recording a reading:** bank its draws as a new block in
+`review-control-readings.json` (`takenOn`, `reviewer`, `cases` with
+`draws`), then append an entry citing them. The test's refusal prints the
+counts the draws give.
+
+This is not the criterion's own number. CRC-M7 counts findings that *would
+have led to a harmful change*, and that stays UNMEASURED for the reason in
+*The harmful-change count is UNMEASURED* below.
+
 ## The five readings
 
 | outcome | subject | meaning | verdict |

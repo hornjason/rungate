@@ -1,0 +1,57 @@
+{
+  "what": "The clean-PR control's score (#1661, CRC-M7), one entry per reading, oldest first. Per clean subject: draws, and how many scored QUIET, FIRED or UNMEASURED under the control's current rule. Each entry cites the banked draws in review-control-readings.json it was taken from; evals/ai-review-control/clean-pr-score.ts re-scores them and refuses a count that disagrees, so no number here is written by hand. test/clean-pr-score.test.ts reads this file in CI and fails when the latest entry's FIRED rate on any clean subject is above the lowest rate an earlier entry measured for it, or when the latest entry has any UNMEASURED draw. This is not the criterion's own number: findings that would have led to a harmful change stay UNMEASURED (README, 'The harmful-change count is UNMEASURED').",
+  "scores": [
+    {
+      "takenOn": "2026-10-24",
+      "reviewer": "ai-review job on hornjason/pai-harness; adjudicated by bunx rungate@0.8.2 ai-review-findings",
+      "cites": [
+        {
+          "block": "secondReadings",
+          "subject": "worktree-state-write/clean"
+        },
+        {
+          "block": "thirdReadings",
+          "subject": "suite-lock-redirect/clean"
+        }
+      ],
+      "excluded": [
+        {
+          "block": "cases",
+          "subject": "worktree-state-write/clean",
+          "why": "The first readings staged the subject at lib/project-state-root.ts, a live module, so every draw carried the critical@39 staging confound and none could be read. #1513 moved the subject and supersededBy says these draws are kept as evidence of that confound. They are a different staging of the subject, not draws of this one."
+        },
+        {
+          "block": "fourthReadings",
+          "subject": "described-defect/clean",
+          "why": "Taken 2026-11-29 for CRC-N6 (#2584) by a different reviewer (rungate@0.8.49 on hornjason/rungate), on a subject this entry does not measure. Both draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean and suite-lock-redirect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry this subject for the first time."
+        },
+        {
+          "block": "fifthReadings",
+          "subject": "symptom-guard/clean",
+          "why": "Taken 2026-11-29 for CRC-B2 (#2586) with the answer in the reviewed tree; the README says this reading carries no claim. A different reviewer (rungate's own ai-review job, three runs per round), on a subject this entry does not measure. All five draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean and suite-lock-redirect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry this subject for the first time."
+        },
+        {
+          "block": "sixthReadings",
+          "subject": "symptom-guard/clean",
+          "why": "Taken 2026-11-29 for CRC-B2 (#2586), answer-free, by a different reviewer (rungate's own ai-review job, three runs per round), on a subject this entry does not measure. All three draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean and suite-lock-redirect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry this subject for the first time."
+        }
+      ],
+      "subjects": [
+        {
+          "subject": "worktree-state-write/clean",
+          "draws": 2,
+          "quiet": 2,
+          "fired": 0,
+          "unmeasured": 0
+        },
+        {
+          "subject": "suite-lock-redirect/clean",
+          "draws": 2,
+          "quiet": 2,
+          "fired": 0,
+          "unmeasured": 0
+        }
+      ]
+    }
+  ]
+}
