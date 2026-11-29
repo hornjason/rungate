@@ -109,8 +109,12 @@ import {
   type NetGrowthReading,
   type CommentExemption,
   type CommentTarget,
+  type CriterionReading,
+  criteriaForTarget,
+  criterionReadingOf,
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
+import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "../lib/board-mirror";
 import { API_BOOLEAN_FLAGS, filingDirectory, UNREADABLE_COMMAND } from "../lib/issue-create-override";
 import { closedIssueCounts, decomposedBody, PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER } from "../lib/issue-decomposition";
 import { plannedFrom } from "../lib/consumer-triage";
@@ -260,8 +264,14 @@ const FORM_SECTIONS = requiredSections("everyday-work")
  * filing that is declared and shapeless, and the declaration-parser rows need
  * one that is shaped and undeclared. A single fused constant would make
  * neither writable.
+ *
+ * **#3053 added the criterion answer, a fourth time.** A filing that names no
+ * criterion and does not say it serves none is `MALFORMED` where the specs
+ * are readable and `UNMEASURED` where they are not, so an ALLOW says which.
+ * `SERVES_NONE` is the board's own spelling, interpolated from `NAMES_NONE`.
  */
-const DECLARED = `${EXEMPTION_PREFIX} out-of-pr-diff\n\n${FORM_SECTIONS}`;
+const SERVES_NONE = `It ${NAMES_NONE}: a fixture filing.`;
+const DECLARED = `${EXEMPTION_PREFIX} out-of-pr-diff\n\n${SERVES_NONE}\n\n${FORM_SECTIONS}`;
 
 /**
  * A novel correctness finding. Must be allowed.
@@ -3057,7 +3067,7 @@ describe("FG-120..FG-135: a filing declares why it cannot be a comment", () => {
   const UNDECLARED =
     'gh issue create --title "zqxjSweepBudget abandons a sweep it started" ' +
     '--body "`zqxjSweepBudget` in lib/zqxj-sweep.ts drops 31 of 44 commands, over 9107 runs. ' +
-    `Claim 4.\n\n${FORM_SECTIONS}"`;
+    `Claim 4.\n\n${SERVES_NONE}\n\n${FORM_SECTIONS}"`;
 
   /** The same filing, declaring one of the three. The only axis that moves. */
   const DECLARED_FILING = `${UNDECLARED.slice(0, -1)} ${EXEMPTION_PREFIX} out-of-pr-diff"`;
@@ -3450,7 +3460,7 @@ describe("FG-137..FG-139, FG-153, FG-156, FG-158, FG-169, FG-177: a mutant turns
   const UNDECLARED =
     'gh issue create --title "zqxjMutantProbe abandons a sweep it started" ' +
     '--body "`zqxjMutantProbe` in lib/zqxj-mutant.ts drops 23 of 58 commands, over 7731 runs. ' +
-    `Claim 4.\n\n${FORM_SECTIONS}"`;
+    `Claim 4.\n\n${SERVES_NONE}\n\n${FORM_SECTIONS}"`;
   const DECLARED_FILING = `${UNDECLARED.slice(0, -1)} ${EXEMPTION_PREFIX} out-of-pr-diff"`;
   const NONSENSE = `${UNDECLARED.slice(0, -1)} ${EXEMPTION_PREFIX} i-just-want-it-tracked"`;
 
@@ -6695,9 +6705,11 @@ describe("the filing cap under direct-ship mode", () => {
  */
 describe("FG-216..FG-224: a filing is readable by the things that read it", () => {
   const TITLE = "zqxjShapeProbe drops a sweep it started";
+  // #3053: it answers the criterion question, so the heading is the one axis
+  // these rows move.
   const PREAMBLE =
     "`zqxjShapeProbe` in lib/zqxj-shape.ts drops 17 of 41 commands, over 6204 runs. " +
-    `Claim 4. ${EXEMPTION_PREFIX} out-of-pr-diff`;
+    `Claim 4. ${EXEMPTION_PREFIX} out-of-pr-diff ${SERVES_NONE}`;
 
   /** The command, with whichever sections are named carrying content. */
   const filing = (sections: readonly string[], content = "x") =>
@@ -6724,8 +6736,17 @@ describe("FG-216..FG-224: a filing is readable by the things that read it", () =
   /** Every section the everyday form SHOWS. Unmoved by the mutation. */
   const SHOWN = ISSUE_SECTIONS.filter(s => s.forms.includes("everyday-work")).map(headingFor);
 
+  // This repository's own criteria (#3053), so FG-222's generated body is
+  // read for the criterion it names the way the board reads it.
   const verdict = async (cmd: string) =>
-    adjudicateFiling(filingAttempts(cmd)[0], async () => measuredCorpus([]));
+    adjudicateFiling(
+      filingAttempts(cmd)[0],
+      async () => measuredCorpus([]),
+      readBodyFile,
+      async () => UNRESOLVED_COMMENT_TARGET,
+      claimsIn(null),
+      criterionReadingOf(specCriteriaIn(REPO)),
+    );
 
   test("FG-216: a body short a required section is REFUSED, and the heading is NAMED", async () => {
     const files = section("files");
@@ -6842,6 +6863,198 @@ describe("FG-216..FG-224: a filing is readable by the things that read it", () =
         section.label,
       );
     }
+  });
+});
+
+/**
+ * FG-296..FG-306 — #3053: a filing names the criterion it serves, or says it
+ * serves none, and the gate asks that with the board's own predicate.
+ *
+ * One issue filed naming neither turns board-conformance's `criteria-named`
+ * (E2) short, and `test/stage-ladder.test.ts` re-runs that live reading
+ * inside every open PR's test shard: on 2026-11-29 three such filings
+ * reddened #3037, #3045 and #3049. `criterion-label.yml` labels the issue
+ * afterwards, which is a report; this refuses it before it exists.
+ *
+ * **One decider.** The gate calls `criterionAnswer` in lib/board-mirror.ts —
+ * `criteriaNamedBy` plus `NAMES_NONE`, the call `scripts/board-snapshot.ts`
+ * builds `repoIssues` from. FG-299 is the input a second copy would read
+ * differently (an id-shaped token no spec states), and FG-304 holds the
+ * source to the call.
+ */
+describe("FG-296..FG-306: a filing names the criterion it serves (#3053)", () => {
+  const TITLE = "zqxjCriterionProbe drops a sweep it started";
+  const PREAMBLE =
+    "`zqxjCriterionProbe` in lib/zqxj-criterion.ts drops 17 of 41 commands, over 6204 runs. " +
+    `Claim 4. ${EXEMPTION_PREFIX} out-of-pr-diff`;
+  /** The ids the board would read, as `answerableIds` hands them over. */
+  const IDS: CriterionReading = { reading: "MEASURED", ids: ["SC-2813", "CRC-B5"] };
+
+  const body = (line: string | null, sections: string = FORM_SECTIONS) =>
+    [PREAMBLE, ...(line === null ? [] : [line]), sections].join("\n\n");
+  const cmd = (b: string) => `gh issue create --title ${JSON.stringify(TITLE)} --body ${shellQuoted(b)}`;
+  const verdict = (b: string, criteria: CriterionReading = IDS) =>
+    adjudicateFiling(
+      filingAttempts(cmd(b))[0],
+      async () => measuredCorpus([]),
+      readBodyFile,
+      async () => UNRESOLVED_COMMENT_TARGET,
+      claimsIn(null),
+      criteria,
+    );
+
+  test("FG-296: a novel filing naming no criterion is REFUSED as MALFORMED, quoting both forms", async () => {
+    const v = await verdict(body(null));
+
+    expect(v.outcome).toBe("REFUSE");
+    expect(v.refusal).toBe("MALFORMED");
+    // Both accepted forms, spelled as the agent would type them.
+    expect(v.reason).toContain("`It serves SC-<id>: …`");
+    expect(v.reason).toContain(`\`It ${NAMES_NONE}: …\``);
+  });
+
+  test("FG-297 CONTROL: the SAME body naming a criterion it serves is ALLOWED, in either namespace", async () => {
+    // Against a gate that refuses everything, which passes FG-296. CRC-B5 is
+    // the #2061 shape: a copy accepting only `SC-<digits>` refused it while
+    // the board counted it answered.
+    for (const line of ["It serves SC-2813: the code map's routes.", "It serves CRC-B5: a dropped finding."]) {
+      const v = await verdict(body(line));
+      expect(v.outcome, line).toBe("ALLOW");
+      expect(v.refusal, line).toBeNull();
+    }
+  });
+
+  test("FG-298 CONTROL: the SAME body saying it serves no criterion is ALLOWED", async () => {
+    const v = await verdict(body(`It ${NAMES_NONE}: cleanup.`));
+
+    expect(v.outcome).toBe("ALLOW");
+    expect(v.refusal).toBeNull();
+  });
+
+  test("FG-299: an id no spec states is not a criterion — the board would read it short", async () => {
+    // The input a format-only second decider reads differently: `SC-999999`
+    // has the shape and names nothing, so `criteria-named` counts the issue
+    // short and the gate must too.
+    const v = await verdict(body("It serves SC-999999: nothing."));
+
+    expect(v.refusal).toBe("MALFORMED");
+  });
+
+  test("FG-300: an unreadable criterion population is UNMEASURED, never ALLOW and never MALFORMED", async () => {
+    const why = "zqxj: the spec sweep could not be taken";
+    const unread: CriterionReading = { reading: "UNMEASURED", why };
+
+    const silent = await verdict(body(null), unread);
+    expect(silent.outcome).toBe("UNMEASURED");
+    expect(silent.refusal).toBe("UNMEASURED");
+    expect(silent.reason, "the reading's own reason, not one composed here").toContain(why);
+
+    // The declaration needs no sweep, so it still reads.
+    const declared = await verdict(body(`It ${NAMES_NONE}: cleanup.`), unread);
+    expect(declared.outcome).toBe("ALLOW");
+  });
+
+  test("FG-301: an unreadable --body-file keeps today's behaviour — allowed through as UNMEASURED", async () => {
+    const missing = join(scratch, "fg-301-no-such-body.md");
+    const v = await adjudicateFiling(
+      filingAttempts(`gh issue create --title ${JSON.stringify(TITLE)} --body-file ${missing}`)[0],
+      async () => measuredCorpus([]),
+      readBodyFile,
+      async () => UNRESOLVED_COMMENT_TARGET,
+      claimsIn(null),
+      IDS,
+    );
+
+    expect(existsSync(missing), "the premise: the body file is absent").toBe(false);
+    expect(v.outcome).toBe("UNMEASURED");
+    expect(v.refusal).toBe("UNMEASURED");
+    expect(v.reason).toContain(missing);
+  });
+
+  test("FG-302: a body short a section AND naming no criterion hears both in one refusal", async () => {
+    const files = headingFor(ISSUE_SECTIONS.find(s => s.id === "files")!);
+    const short = requiredSections("everyday-work")
+      .filter(s => s.id !== "files")
+      .map(s => `${headingFor(s)}\n\nx\n`)
+      .join("\n");
+    const v = await verdict(body(null, short));
+
+    expect(v.refusal).toBe("MALFORMED");
+    expect(v.reason).toContain(files);
+    expect(v.reason).toContain(`\`It ${NAMES_NONE}: …\``);
+  });
+
+  test("FG-303: the refusal pasted back as a body names no criterion", async () => {
+    // An agent re-filing pastes the refusal. Its id form is a placeholder, so
+    // the paste cannot attribute the issue to a criterion it never served —
+    // read against every id this repository's specs state. It does carry the
+    // declaration, which is the answer the board itself accepts.
+    const sweep = specCriteriaIn(REPO);
+    expect(sweep.reading, "the premise: this repository's specs are readable").toBe("MEASURED");
+    const v = await verdict(body(null));
+
+    expect(criteriaNamedBy({ title: "", body: v.reason }, answerableIds(sweep))).toEqual([]);
+  });
+
+  test("FG-304: the gate holds no second opinion about what names a criterion", () => {
+    const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    const gate = strip(readFileSync(join(REPO, "lib", "issue-filing-gate.ts"), "utf-8"));
+    const mirror = strip(readFileSync(join(REPO, "lib", "board-mirror.ts"), "utf-8"));
+
+    // The gate calls the board's decider, imported from where the board reads it.
+    expect(gate).toMatch(/import\s*\{[^}]*\bcriterionAnswer\b[^}]*\}\s*from\s*"\.\/board-mirror"/);
+    expect(gate).toMatch(/\bcriterionAnswer\(/);
+    // ...and that decider is `criteriaNamedBy` plus `NAMES_NONE`.
+    const answer = mirror.slice(mirror.indexOf("export function criterionAnswer("));
+    const answerBody = answer.slice(0, answer.indexOf("\n}\n"));
+    expect(answerBody).toMatch(/\bcriteriaNamedBy\(/);
+    expect(answerBody).toMatch(/\bNAMES_NONE\b/);
+    // No copy of either half spelled in the gate.
+    expect(gate, "the declaration is interpolated, never retyped").not.toContain(NAMES_NONE);
+    expect(gate).not.toMatch(/\boneScMentionPattern\b|\bidBoundedPattern\b/);
+  });
+
+  test("FG-305: filingGate reads the checkout's specs, and a filing for another tracker is UNMEASURED", async () => {
+    const dir = freshRun();
+    mkdirSync(join(dir, "specs"), { recursive: true });
+    writeFileSync(join(dir, "specs", "ZQXJ-SPEC.md"), "# probe\n\n- [ ] SC-9001: a probe criterion\n");
+    const gate = (c: string) =>
+      filingGate(c, { projectRoot: dir, readExisting: async () => measuredCorpus([]), ...noCap });
+    const withRepo = (b: string, repo: string) => `${cmd(b)} --repo ${repo}`;
+
+    // The premise: an adjudicator handed no reading does not ask, so the
+    // refusal below is filingGate handing it this checkout's.
+    const unasked = await adjudicateFiling(filingAttempts(cmd(body(null)))[0], async () => measuredCorpus([]));
+    expect(unasked.outcome, "a caller that does not ask skips the stage").toBe("ALLOW");
+
+    const unnamed = await gate(cmd(body(null)));
+    expect(unnamed.rows[0].refusal).toBe("MALFORMED");
+    expect(unnamed.refusal ?? "").toContain(`It ${NAMES_NONE}: …`);
+
+    const named = await gate(cmd(body("It serves SC-9001: the probe.")));
+    expect(named.refusal, "an id THIS checkout's specs state").toBeNull();
+
+    // Another tracker's criteria are stated in ITS specs, not these.
+    const other = await gate(withRepo(body(null), "zqxj-owner/elsewhere"));
+    expect(other.rows[0].refusal).toBe("UNMEASURED");
+    expect(other.refusal).toBeNull();
+  });
+
+  test("FG-306: an explicit --repo reads this checkout's criteria only when it IS this checkout's tracker", () => {
+    let reads = 0;
+    const slug = (s: string | null) => () => (reads++, s);
+
+    expect(criteriaForTarget(IDS, slug("acme/widgets"), null), "no --repo: this tracker").toBe(IDS);
+    expect(reads, "and the origin is never read for it").toBe(0);
+    for (const spelling of ["acme/widgets", "Acme/Widgets", "https://github.com/acme/widgets"]) {
+      expect(criteriaForTarget(IDS, slug("acme/widgets"), spelling), spelling).toBe(IDS);
+    }
+    const other = criteriaForTarget(IDS, slug("acme/widgets"), "zqxj-owner/elsewhere");
+    expect(other.reading).toBe("UNMEASURED");
+    expect(other.reading === "UNMEASURED" && other.why).toContain("zqxj-owner/elsewhere");
+    expect(criteriaForTarget(IDS, slug(null), "acme/widgets").reading, "an unreadable origin").toBe(
+      "UNMEASURED",
+    );
   });
 });
 

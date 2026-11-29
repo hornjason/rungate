@@ -78,6 +78,12 @@
       "namespace": "FG"
     },
     {
+      "owner": "rg/3053-gate-criterion",
+      "from": 296,
+      "to": 306,
+      "namespace": "FG"
+    },
+    {
       "owner": "rg/2882-adr-ship-issue",
       "from": 2819,
       "to": 2819,

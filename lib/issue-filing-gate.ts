@@ -100,6 +100,7 @@ import { homedir } from "os";
 import { dirname, join, resolve } from "path";
 
 import { githubSlugFromRemoteUrl, resolveRepoSlug } from "./branch-cleanup";
+import { answerableIds, criterionAnswer, NAMES_NONE, specCriteriaIn, type SpecSweep } from "./board-mirror";
 import {
   createGitHubClient,
   listOpenIssues,
@@ -1704,8 +1705,76 @@ export function malformedReason(missing: readonly string[]): string {
     `file overlaps that put four agents on one file, and an issue with no "how we will know" ` +
     `is one nobody can close on evidence. The floor is ${both.join(", ")} — spec work also ` +
     `needs ${headingFor(requiredSections("spec-work").find(s => s.id === "criteria")!)}, ` +
-    `which the form asks for and this gate does not, because a consumer reporting a problem ` +
-    `upstream cannot know a criterion id`
+    `which the form asks for as a heading and this gate does not, because a consumer reporting a ` +
+    `problem upstream cannot know a criterion id`
+  );
+}
+
+/**
+ * The criterion ids a filing can name, or why they could not be read (#3053).
+ *
+ * `MEASURED` carries `answerableIds` of the checkout's spec sweep — the
+ * population `scripts/board-snapshot.ts` hands `criterionAnswer` when it
+ * builds `criteria-named`. `UNMEASURED` is never an empty list: read as "no
+ * ids", every filing naming a real criterion would be refused for naming
+ * none, which is the reason `closingCriteria` returns `null` rather than `[]`.
+ */
+export type CriterionReading =
+  | { reading: "MEASURED"; ids: readonly string[] }
+  | { reading: "UNMEASURED"; why: string };
+
+/** A spec sweep as a criterion reading — the sweep's own reasons when it refused. */
+export function criterionReadingOf(sweep: SpecSweep): CriterionReading {
+  return sweep.reading === "UNMEASURED"
+    ? { reading: "UNMEASURED", why: `the spec sweep could not be taken: ${sweep.unmeasuredReasons.join("; ")}` }
+    : { reading: "MEASURED", ids: answerableIds(sweep) };
+}
+
+/**
+ * The criterion population for a filing bound for `repo` (#3053).
+ *
+ * A filing bound for ANOTHER tracker names criteria that tracker's specs
+ * state, which this checkout does not hold, so it is UNMEASURED rather than
+ * read against the wrong population — the argument `corpusSlug` makes for the
+ * dedupe, and the tracker is compared through `corpusSlug`'s own binding.
+ * Read against this checkout's specs instead, a consumer naming the target's
+ * real criterion would be refused for naming none. `ownSlug` is a thunk so
+ * the origin is read only for a clause that names a `--repo`.
+ */
+export function criteriaForTarget(
+  own: CriterionReading,
+  ownSlug: () => string | null,
+  repo: string | null,
+): CriterionReading {
+  if (repo === null) return own;
+  const target = ghRepoTarget(repo);
+  const mine = ownSlug();
+  if (target !== null && mine !== null && target.toLowerCase() === mine.toLowerCase()) return own;
+  return {
+    reading: "UNMEASURED",
+    why:
+      `the filing targets \`${repo}\`, whose criteria that repository's specs state, and this ` +
+      `checkout ${mine === null ? "names no GitHub repository it could be compared with" : `is \`${mine}\``}`,
+  };
+}
+
+/**
+ * The `MALFORMED` sentence for a filing that names no criterion (#3053).
+ *
+ * **Both accepted forms, and the id form is a placeholder on purpose.** An
+ * agent re-filing pastes the refusal. `SC-<id>` names no criterion, so the
+ * paste cannot attribute the issue to one it never served; the declaration
+ * half does read, and that is the answer the board itself accepts, so a
+ * pasted refusal can only ever say "none". `NAMES_NONE` is interpolated,
+ * never retyped, so the spelling the board matches is the one shown.
+ */
+export function noCriterionReason(): string {
+  return (
+    `the filing names no criterion and does not say it serves none, so board-conformance's ` +
+    `criteria-named reading counts it short from the moment it is filed — and that reading runs ` +
+    `inside every open pull request's stage-ladder shard. Name the criterion it serves as ` +
+    `\`It serves SC-<id>: …\`, using an id a spec under specs/ states, or, if it serves none, ` +
+    `write \`It ${NAMES_NONE}: …\` — those words exactly, in lower case`
   );
 }
 
@@ -2577,6 +2646,10 @@ export async function adjudicateFiling(
   readBody: (path: string) => string | null = readBodyFile,
   readTarget: () => Promise<CommentTarget> = async () => UNRESOLVED_COMMENT_TARGET,
   claims: ClaimReading = OWN_CLAIMS,
+  // #3053. Absent means the caller did not ask, and the criterion stage is
+  // skipped, as before it existed: the variance eval and the rule's example
+  // call this for the stages before it. `filingGate` always asks — FG-305.
+  criteria?: CriterionReading,
 ): Promise<FilingAdjudication> {
   // ── where is the body? ──
   //
@@ -2833,14 +2906,43 @@ export async function adjudicateFiling(
   // every row of every decomposed plan. `test/issue-shape.test.ts`'s IS-31
   // is the standing proof that it no longer does.
   const malformed = missingSections(body, "everyday-work");
-  if (malformed.length > 0) {
+  // #3053: and does it name the criterion it serves, or say it serves none?
+  // `criterionAnswer` is the board's own decider — `criteria-named` and the
+  // `needs-criterion` label both read it — so the gate cannot pass a filing
+  // the board then counts short. One refusal names both shortfalls, so the
+  // agent repairs the body once. An unreadable population refuses nothing it
+  // could not read: the declaration still reads, and anything else is
+  // UNMEASURED below, never ALLOW.
+  const answer = criterionAnswer(
+    { title: attempt.title, body },
+    criteria?.reading === "MEASURED" ? criteria.ids : [],
+  );
+  const unnamed = criteria?.reading === "MEASURED" && !answer.answered;
+  if (malformed.length > 0 || unnamed) {
     return {
       ...base,
       outcome: "REFUSE",
       refusal: "MALFORMED",
-      reason: malformedReason(malformed),
+      reason: [
+        ...(malformed.length > 0 ? [malformedReason(malformed)] : []),
+        ...(unnamed ? [noCriterionReason()] : []),
+      ].join(". And "),
     };
   }
+  if (criteria?.reading === "UNMEASURED" && !answer.answered) {
+    return {
+      ...base,
+      outcome: "UNMEASURED",
+      refusal: "UNMEASURED",
+      reason: `whether the filing names a criterion it serves was never read — ${criteria.why}`,
+    };
+  }
+  const serves =
+    criteria === undefined
+      ? ""
+      : answer.names.length > 0
+        ? `it serves ${answer.names.join(", ")}, `
+        : `it says "${NAMES_NONE}", `;
 
   return {
     ...base,
@@ -2848,8 +2950,9 @@ export async function adjudicateFiling(
     refusal: null,
     reason:
       `no open issue shares this symptom, ${category} is not a dropped category, ` +
-      `it names SUCCESS.md claim ${namedClaim(`${attempt.title}\n${body}`, claims)}, and it declares ` +
-      `\`${declared}\` — ${COMMENT_EXEMPTIONS[declared]}`,
+      `it names SUCCESS.md claim ${namedClaim(`${attempt.title}\n${body}`, claims)}, ` +
+      serves +
+      `and it declares \`${declared}\` — ${COMMENT_EXEMPTIONS[declared]}`,
   };
 }
 
@@ -3601,6 +3704,12 @@ export async function filingGate(
   // #2317: the claims THIS repository states, read once per command. A
   // consumer names its own claims, not this package's seven.
   const claims = claimsIn(readSuccessDoc(root));
+  // #3053: the criterion ids THIS checkout's specs state, swept once per
+  // command — the same sweep the board's `criteria-named` reads. The origin
+  // is read only when a clause names a `--repo`, and at most once.
+  const ownCriteria = criterionReadingOf(specCriteriaIn(root));
+  let ownSlug: string | null | undefined;
+  const ownTracker = () => (ownSlug === undefined ? (ownSlug = corpusSlug(root, null)) : ownSlug);
   // Read once per TARGET TRACKER, not once per command and not once per
   // clause. Once per clause would adjudicate two creates against two
   // different snapshots; once per command would adjudicate a `--repo other/x`
@@ -3742,6 +3851,7 @@ export async function filingGate(
       readBody,
       () => targetFor(attempt.repo),
       claims,
+      criteriaForTarget(ownCriteria, ownTracker, attempt.repo),
     );
     // The in-run class check, applied to anything the per-filing stages did
     // not already refuse. It converts an UNMEASURED as well as an ALLOW, and
