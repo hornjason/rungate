@@ -2029,17 +2029,25 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
    * parenthesis, a line break nor the order of the operands is a spelling to
    * keep current (review round 1 of #3020; #968 says why a regex cannot).
    *
-   * - A call is `adrStatus(…)`, a local name imported for it, or a member call
-   *   `<x>.adrStatus(…)`, as through a namespace import (#3015).
+   * - A call is `adrStatus(…)`, a local name imported for it, a local name
+   *   bound to the function itself (`const f = idc.adrStatus`, `const {
+   *   adrStatus: st } = idc`), or a member call `<x>.adrStatus(…)`, as
+   *   through a namespace import (#3015; review round 2 of #3020).
    * - A comparison is `===`, `!==`, `==` or `!=` with a string literal, or a
    *   template with nothing interpolated, on the other side; or a `switch`
    *   with such a `case` of its own (#3015). `typeof` compares the result's
    *   type, not the status, so it is not one.
-   * - The result counts where it stands, and through a name a declaration or
-   *   an assignment binds it to: every comparison of that name after the
-   *   binding, inside the binding's scope (the block of a `const` or `let`,
-   *   the function of a `var` or an assignment), unless a nearer declaration
-   *   or parameter of the same name shadows it.
+   * - The result counts where it stands, through `??`, `||`, `&&`, either
+   *   branch of a conditional or an optional chain, and through a name a
+   *   declaration or an assignment binds it to: every comparison of that name
+   *   inside the binding's scope (the block of a `const` or `let`, the
+   *   function of a `var` or an assignment), before or after the binding in
+   *   the text, since a loop or a closure runs it after (review round 2 of
+   *   #3020), unless a nearer parameter, declaration, loop variable or caught
+   *   error of the same name shadows it.
+   * - Not followed: a result passed into a function's parameter, returned
+   *   from a function, or stored in an object or array. Following values
+   *   across functions is a different reading than this census takes.
    *
    * `calls` counts the call sites read, so a scan that saw none is visible. A
    * source that does not parse is one line, never clean.
@@ -2066,16 +2074,54 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
       }
     };
     visit(tree);
+    const node = (v: unknown) => v as AstNode;
     const names = new Set(["adrStatus"]);
     for (const [local, b] of importBindings(tree)) if (b.imported === "adrStatus") names.add(local);
-    const node = (v: unknown) => v as AstNode;
+    /** Whether `n` names the function itself: a known name, or `<x>.adrStatus`. */
+    const isFunctionRef = (n: AstNode | null | undefined): boolean =>
+      !!n &&
+      ((n.type === "Identifier" && names.has(String(n.name))) ||
+        (n.type === "MemberExpression" && !n.computed && node(n.property).type === "Identifier" && node(n.property).name === "adrStatus"));
+    // Review round 2 of #3020: a local alias of the function, assigned or
+    // destructured, is a name too, followed until no new one appears.
+    for (let size = -1; size !== names.size; ) {
+      size = names.size;
+      for (const n of nodes) {
+        if (n.type !== "VariableDeclarator") continue;
+        const id = node(n.id);
+        if (id.type === "Identifier" && isFunctionRef(n.init as AstNode | null)) names.add(String(id.name));
+        if (id.type === "ObjectPattern") {
+          for (const p of id.properties as AstNode[]) {
+            const key = node(p.key);
+            if (p.type === "Property" && !p.computed && key?.type === "Identifier" && key.name === "adrStatus" && node(p.value).type === "Identifier") names.add(String(node(p.value).name));
+          }
+        }
+      }
+    }
     const isLiteral = (n: AstNode | null | undefined) =>
       !!n && ((n.type === "Literal" && typeof n.value === "string") || (n.type === "TemplateLiteral" && (n.expressions as unknown[]).length === 0));
     const isName = (n: AstNode | null | undefined, name: string) => n?.type === "Identifier" && n.name === name;
     const text = (n: AstNode) => js.slice(n.start, n.end);
     const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
-    /** `n`, or the optional chain wrapping it. */
-    const outer = (n: AstNode) => (parent.get(n)?.type === "ChainExpression" ? parent.get(n)! : n);
+    /**
+     * The outermost expression `n`'s value flows into: through an optional
+     * chain, `??`, `||` or `&&`, either branch of a conditional, or the last
+     * of a sequence (review round 2 of #3020). Not through a conditional's
+     * test, which decides a branch and is not its value.
+     */
+    const outer = (n: AstNode): AstNode => {
+      let at = n;
+      for (let up = parent.get(at); up; up = parent.get(at)) {
+        const through =
+          up.type === "ChainExpression" ||
+          up.type === "LogicalExpression" ||
+          (up.type === "ConditionalExpression" && up.test !== at) ||
+          (up.type === "SequenceExpression" && (up.expressions as AstNode[]).at(-1) === at);
+        if (!through) break;
+        at = up;
+      }
+      return at;
+    };
     /** The comparison with a literal that `n` stands in, or null. */
     const literalUse = (n: AstNode): string | null => {
       const at = outer(n);
@@ -2097,12 +2143,30 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
     };
     const isBlock = (k: AstNode) => k.type === "BlockStatement" || k.type === "Program" || k.type === "StaticBlock";
     const isFunctionBody = (k: AstNode) => k.type === "Program" || (k.type === "BlockStatement" && FUNCTIONS.has(parent.get(k)?.type ?? ""));
-    const declares = (p: AstNode, name: string) => isName(p, name) || (p.type === "AssignmentPattern" && isName(node(p.left), name));
-    /** Whether a parameter or block declaration of `name` between `from` and `scope` shadows the binding. */
+    /** Whether the binding pattern `p` declares `name`, destructured or not. */
+    const declares = (p: AstNode | null | undefined, name: string): boolean => {
+      if (!p) return false;
+      if (p.type === "Identifier") return p.name === name;
+      if (p.type === "AssignmentPattern") return declares(node(p.left), name);
+      if (p.type === "RestElement") return declares(node(p.argument), name);
+      if (p.type === "ArrayPattern") return (p.elements as (AstNode | null)[]).some(e => declares(e, name));
+      if (p.type === "ObjectPattern") return (p.properties as AstNode[]).some(q => declares(node(q.type === "Property" ? q.value : q.argument), name));
+      return false;
+    };
+    const declarationDeclares = (d: AstNode | null | undefined, name: string) =>
+      d?.type === "VariableDeclaration" && (d.declarations as AstNode[]).some(x => declares(node(x.id), name));
+    /**
+     * Whether a parameter, block declaration, loop variable or caught error
+     * of `name` between `from` and `scope` shadows the binding (a loop
+     * variable and a caught error: review round 2 of #3020).
+     */
     const shadowed = (from: AstNode, scope: AstNode, name: string): boolean => {
       for (let up = parent.get(from); up && up !== scope; up = parent.get(up)) {
         if (FUNCTIONS.has(up.type) && (up.params as AstNode[]).some(p => declares(p, name))) return true;
-        if (isBlock(up) && (up.body as AstNode[]).some(st => st.type === "VariableDeclaration" && (st.declarations as AstNode[]).some(d => isName(node(d.id), name)))) return true;
+        if (isBlock(up) && (up.body as AstNode[]).some(st => declarationDeclares(st, name))) return true;
+        if ((up.type === "ForOfStatement" || up.type === "ForInStatement") && declarationDeclares(node(up.left), name)) return true;
+        if (up.type === "ForStatement" && declarationDeclares(node(up.init), name)) return true;
+        if (up.type === "CatchClause" && declares(node(up.param), name)) return true;
       }
       return false;
     };
@@ -2110,9 +2174,7 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
     let calls = 0;
     for (const call of nodes) {
       if (call.type !== "CallExpression") continue;
-      const callee = node(call.callee);
-      const isCall = callee.type === "Identifier" ? names.has(String(callee.name)) : callee.type === "MemberExpression" && !callee.computed && isName(node(callee.property), "adrStatus");
-      if (!isCall) continue;
+      if (!isFunctionRef(node(call.callee))) continue;
       calls++;
       const direct = literalUse(call);
       if (direct) out.push(direct);
@@ -2126,7 +2188,10 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
       }
       if (bound === null) continue;
       for (const n of nodes) {
-        if (!isName(n, bound.name) || n.start < call.end || n.start < bound.scope.start || n.end > bound.scope.end) continue;
+        // Review round 2 of #3020: before the binding in the text is not before
+        // it at run time (a loop, a closure, a hoisted function), so position
+        // in the scope is not a filter.
+        if (!isName(n, bound.name) || n.start < bound.scope.start || n.end > bound.scope.end) continue;
         const use = literalUse(n);
         if (use !== null && !shadowed(n, bound.scope, bound.name)) out.push(`${text(up!)} … ${use}`);
       }
@@ -2210,7 +2275,7 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
 
   // Review round 1 of #3020: the census reads the syntax tree, so a parenthesis,
   // a later assignment or an imported alias is not a spelling it can miss.
-  test("the census sees an assignment, a parenthesised call or literal, and an alias; shadowing and an earlier comparison are not one", () => {
+  test("the census sees an assignment, a parenthesised call or literal, and an alias; shadowing is not one", () => {
     const flagged = [
       `let s: AdrStatusName | UnmeasuredAdrStatus;\ns = adrStatus(text);\nif (s === "accepted") go();`,
       `if ((adrStatus(t)) === "accepted") go();`,
@@ -2221,7 +2286,6 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
     ];
     const clean = [
       `let s;\ns = adrStatus(t);\nuse(s);\nconst h = (s: string) => s === "accepted";`,
-      `let s = other();\nif (s === "accepted") go();\ns = adrStatus(t);\nuse(s);`,
       `function f() {\n  const s = adrStatus(t);\n  if (x) {\n    const s = other();\n    if (s === "accepted") go();\n  }\n  use(s);\n}`,
     ];
     for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.filter(c => c !== UNPARSED).length, src).toBe(1);
@@ -2232,6 +2296,38 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
     }
     // A source the census cannot parse is never read as clean.
     expect(adrStatusLiteralComparisons(`if (adrStatus(t) === `).comparisons).toEqual([UNPARSED]);
+  });
+
+  // Review round 2 of #3020. Source order is not run order, so a name that
+  // holds the status is held to the rule everywhere in its scope; the status
+  // flows through `??`, `||`, `&&` and either branch of a conditional; an
+  // alias may be the function itself or destructured; and a loop variable or
+  // a caught error shadows the name like a parameter does.
+  test("the census follows the status through loops, closures, wrappers and aliases; a loop or catch binding shadows it", () => {
+    const flagged = [
+      `let s;\nwhile (more) {\n  if (s === "accepted") go();\n  s = adrStatus(next());\n}`,
+      `let s: string | undefined;\nconst isAccepted = () => s === "accepted";\ns = adrStatus(t);`,
+      `function check() {\n  return s === "accepted";\n}\nconst s = adrStatus(t);`,
+      `let s = other();\nif (s === "accepted") go();\ns = adrStatus(t);\nuse(s);`,
+      `const s = adrStatus(t) ?? "proposed";\nif (s === "accepted") go();`,
+      `const s = cond ? adrStatus(t) : null;\nif (s === "accepted") go();`,
+      `if ((adrStatus(t) || fallback) === "accepted") go();`,
+      `import * as idc from "./issue-decomposition";\nconst { adrStatus: st } = idc;\nif (st(t) === "accepted") go();`,
+      `const f = idc.adrStatus;\nif (f(t) === "accepted") go();`,
+      `const s = (log(), adrStatus(t));\nif (s === "accepted") go();`,
+    ];
+    const clean = [
+      `const s = adrStatus(t);\nfor (const s of xs) {\n  if (s === "x") go();\n}\nuse(s);`,
+      `const s = adrStatus(t);\ntry {\n  go();\n} catch (s) {\n  if (s === "x") log();\n}\nuse(s);`,
+      `const s = adrStatus(t);\nconst h = ({ s }: { s: string }) => s === "x";\nuse(s);`,
+      `const label = adrStatus(t) ? "known" : "none";\nif (label === "known") go();`,
+    ];
+    for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.filter(c => c !== UNPARSED).length, src).toBe(1);
+    for (const src of clean) {
+      const read = adrStatusLiteralComparisons(src);
+      expect(read.calls, `the census read no call in: ${src}`).toBe(1);
+      expect(read.comparisons, src).toEqual([]);
+    }
   });
 
   test("no reader under lib/ or scripts/ compares adrStatus's result with one literal", () => {
