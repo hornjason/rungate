@@ -233,10 +233,12 @@ async function apply(api: BoardApi, projectId: string, repo: string, s: BoardSte
 
 const fieldId = (p: ProjectReading, name: string) => p.fields.find(f => f.name === name)?.id ?? "";
 
-/** The repository's open issues that are not on the project yet, in number order. */
-async function missingIssues(api: BoardApi, repo: string, projectId: string): Promise<OpenIssue[]> {
-  const onBoard = new Set(await api.issueItems(projectId));
-  return (await api.openIssues(repo)).filter(i => !onBoard.has(i.id)).sort((a, b) => a.number - b.number);
+/**
+ * The repository's open issues whose ids `held` lacks, in number order: the one
+ * list the preview and the write both name their adds from (#2998).
+ */
+async function missingIssues(api: BoardApi, repo: string, held: ReadonlySet<string>): Promise<OpenIssue[]> {
+  return (await api.openIssues(repo)).filter(i => !held.has(i.id)).sort((a, b) => a.number - b.number);
 }
 
 export async function boardInit(opts: {
@@ -266,10 +268,10 @@ export async function boardInit(opts: {
         fresh = hasGitHubDefaultLanes(reading);
       } else {
         if (!write) {
-          // A board not made yet holds nothing, so every open issue is one it
-          // lacks; sorted as missingIssues sorts, so the preview and the write
-          // name them in the same order (review of #2991).
-          const open = (await api.openIssues(repo)).sort((a, b) => a.number - b.number);
+          // A board not made yet holds nothing, so it lacks whatever
+          // missingIssues names against an empty held set: the write's own
+          // list, never a copy of it (review of #2991, #2998).
+          const lacking = await missingIssues(api, repo, new Set());
           return {
             kind: "PLANNED",
             steps: [
@@ -281,7 +283,7 @@ export async function boardInit(opts: {
               describeStep({ kind: "set-status-options", fieldId: "", options: [], added: [...BOARD_STATUS_OPTIONS], replace: true }, repo),
               ...(["create-criteria-field", "create-view"] as const).map(kind => describeStep({ kind }, repo)),
               ...AUTOMATIONS_OFF.map(name => `turn off the built-in automation "${name}"`),
-              ...(open.length > 0 ? [describeAdds(open)] : []),
+              ...(lacking.length > 0 ? [describeAdds(lacking)] : []),
             ],
           };
         }
@@ -296,7 +298,7 @@ export async function boardInit(opts: {
     const plan = boardPlan(reading, repo, fresh);
     if ("why" in plan) return no(plan.why);
     if (!write) {
-      const lacking = await missingIssues(api, repo, reading.id);
+      const lacking = await missingIssues(api, repo, new Set(await api.issueItems(reading.id)));
       return { kind: "PLANNED", steps: [...plan.steps.map(s => describeStep(s, repo)), ...(lacking.length > 0 ? [describeAdds(lacking)] : [])] };
     }
 
@@ -320,7 +322,7 @@ export async function boardInit(opts: {
     // #2941: membership, once the board is whole. Every open issue the board
     // lacks is added; one GitHub refuses is named, and the read-back catches
     // an add that was accepted and did not stick.
-    const lacking = await missingIssues(api, repo, after.id);
+    const lacking = await missingIssues(api, repo, new Set(await api.issueItems(after.id)));
     const added: OpenIssue[] = [];
     const refused: string[] = [];
     for (const issue of lacking) {

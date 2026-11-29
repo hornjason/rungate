@@ -22,6 +22,7 @@ import {
   type ProjectReading,
 } from "../lib/board-init";
 import { writeBoardConfig } from "../lib/config-loader";
+import { structuralCut } from "../lib/source-slice";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { REFUSAL_EXIT, liveBoardApi, main as boardInitMain } from "../scripts/board-init";
 import { fanoutDecisions, whyNotReady, type Dependent } from "../lib/board-ready-fanout";
@@ -289,6 +290,23 @@ describe("#2941: board setup adds every open issue the board lacks", () => {
     expect(done.changed.filter(c => c.startsWith("add the"))).toEqual(preview.steps.filter(s => s.startsWith("add the")));
   });
 
+  // Review of #3006: every dry run above previews a board that holds nothing,
+  // so the existing-board preview could drop the held set and still pass. An
+  // existing board holding #2 must preview only #1 and #3, as the write adds.
+  test("#2998: the dry run of an existing board that holds an issue names only the ones it lacks, as the write then does", async () => {
+    const mine = freshProject("MINE", "Our own board");
+    mine.linkedRepositories = [REPO];
+    const { api, writes } = memoryBoard([mine], {}, ISSUES, { MINE: ["I_2"] });
+    const preview = await run(api, false, "MINE");
+    if (preview.kind !== "PLANNED") throw new Error(JSON.stringify(preview));
+    expect(preview.steps).toContain("add the 2 open issues the board lacks: #1, #3");
+    expect(writes).toEqual([]);
+    const done = await run(api, true, "MINE");
+    if (done.kind !== "DONE") throw new Error(JSON.stringify(done));
+    expect(adds(writes)).toEqual(["add-item #1", "add-item #3"]);
+    expect(done.changed.filter(c => c.startsWith("add the"))).toEqual(preview.steps.filter(s => s.startsWith("add the")));
+  });
+
   // Review of #2991: GitHub need not return issues in number order, and the
   // fixture above already is, so it could not see a preview and a write that
   // order them differently. Both name them by number.
@@ -301,6 +319,23 @@ describe("#2941: board setup adds every open issue the board lacks", () => {
     const done = await run(api);
     if (done.kind !== "DONE") throw new Error(JSON.stringify(done));
     expect(done.changed).toContain("add the 3 open issues the board lacks: #1, #2, #3");
+  });
+
+  // #2998: the dry run of a board not made yet ordered its own copy of the
+  // open issues. A filter added to missingIssues alone would then leave the
+  // preview naming issues the write skips, and the agreement case above would
+  // stay green, because its fixture holds no issue such a filter drops. So the
+  // open issues are read, filtered and ordered in one place, and every path
+  // names its adds from that one list.
+  test("#2998: lib/board-init.ts reads and orders the open issues in one place, missingIssues", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "board-init.ts"), "utf8");
+    const sorts = /\.(?:sort|toSorted)\(/g;
+    const where = "every path names its adds through missingIssues; a second read or ordering of the open issues lets the preview and the write disagree";
+    expect(src.match(sorts) ?? [], where).toHaveLength(1);
+    expect(src.match(/\.openIssues\(/g) ?? [], where).toHaveLength(1);
+    const own = structuralCut(src, "function missingIssues(", { endAnchor: "\n}" });
+    expect(own.match(sorts) ?? [], where).toHaveLength(1);
+    expect(own.match(/\.openIssues\(/g) ?? [], where).toHaveLength(1);
   });
 
   test("#2941: an issue GitHub refuses to add is named, the others are added, and the run is UNMEASURED", async () => {
