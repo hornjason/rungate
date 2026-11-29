@@ -160,17 +160,6 @@ type Node = { type: string; [k: string]: any };
 const isNode = (v: unknown): v is Node => !!v && typeof (v as Node).type === "string";
 const isFunction = (n: Node) => n.type === "FunctionDeclaration" || n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression";
 
-/** Every node under `n`, depth first. */
-function* walk(n: unknown): Generator<Node> {
-  if (Array.isArray(n)) {
-    for (const c of n) yield* walk(c);
-    return;
-  }
-  if (!isNode(n)) return;
-  yield n;
-  for (const k of Object.keys(n)) if (k !== "type" && typeof n[k] === "object") yield* walk(n[k]);
-}
-
 /** A string the code writes literally: a string literal, or a template with no substitutions. */
 function literal(n: Node | undefined): string | null {
   if (!n) return null;
@@ -198,9 +187,26 @@ function routerLabel(base: Node): string {
   return base.callee.type === "Identifier" ? `${base.callee.name}()` : "express.Router()";
 }
 
-/** One binding a scope holds: whether it is a router the file creates, and its initial value. */
-type Binding = { router: boolean; init?: Node };
+/**
+ * One binding a scope holds: whether it is a router the file creates, and its
+ * initial value. `chain` is the scopes in force where it was declared, so a
+ * name inside its value resolves there and not at whatever call reads it
+ * (#2972). `reassigned` is set when the code assigns to it again, by `=`,
+ * by destructuring or by a for-in or for-of loop: its declared value is then
+ * not known to be the one a reader sees (#2972). `assigned` holds what each
+ * assignment gave it, so the routes written there are not lost either.
+ */
+type Binding = { router: boolean; init?: Node; chain?: Scope[]; reassigned?: boolean; assigned?: Node[] };
 type Scope = Map<string, Binding>;
+type Resolve = (name: string) => Binding | undefined;
+
+/** How a name resolves under `scopes`: the innermost scope that declares it. */
+const resolverOf =
+  (scopes: Scope[]): Resolve =>
+  name => {
+    for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(name)) return scopes[i].get(name);
+    return undefined;
+  };
 
 /** The names a pattern binds: `a`, `{ a, b: c }`, `[a, ...b]`, `a = 1`. */
 function patternNames(p: Node | null | undefined, out: string[] = []): string[] {
@@ -239,7 +245,7 @@ function declareIn(body: unknown, scope: Scope): void {
  * the declaration that is really in scope there: a parameter named `app`
  * is not the module's `app` router (#2911 review).
  */
-function visitScoped(n: unknown, scopes: Scope[], on: (n: Node, resolve: (name: string) => Binding | undefined) => void): void {
+function visitScoped(n: unknown, scopes: Scope[], on: (n: Node, resolve: Resolve) => void): void {
   if (Array.isArray(n)) return n.forEach(c => visitScoped(c, scopes, on));
   if (!isNode(n)) return;
   let inner = scopes;
@@ -249,16 +255,14 @@ function visitScoped(n: unknown, scopes: Scope[], on: (n: Node, resolve: (name: 
     for (const p of n.params) for (const name of patternNames(p)) s.set(name, { router: false });
     declareIn(n.body, s);
     inner = [...scopes, s];
+    for (const b of s.values()) b.chain = inner;
   }
-  on(n, name => {
-    for (let i = inner.length - 1; i >= 0; i--) if (inner[i].has(name)) return inner[i].get(name);
-    return undefined;
-  });
+  on(n, resolverOf(inner));
   for (const k of Object.keys(n)) if (k !== "type" && typeof n[k] === "object") visitScoped(n[k], inner, on);
 }
 
 /** The router a call chain such as `router.get(...).post(...)` or `new Hono().get(...)` is made on, by name or by label, or null. */
-function routerOf(n: Node, resolve: (name: string) => Binding | undefined): string | null {
+function routerOf(n: Node, resolve: Resolve): string | null {
   const base = routerBase(n);
   if (base) return routerLabel(base);
   let e: Node = n;
@@ -290,11 +294,50 @@ const childArguments = (n: Node): Node[] => (jsxCallee(n) === "createElement" ? 
 const bareName = (n: Node | undefined): string =>
   n?.type === "Identifier" ? n.name : n?.type === "MemberExpression" && !n.computed && n.property.type === "Identifier" ? n.property.name : "";
 
-/** The JSX element a compiled call creates, when it is a `<Route>`: its props object. */
-function routeElementProps(n: Node): Node | null {
-  if (n.type !== "CallExpression" || !isJsxCall(n)) return null;
-  const [tag, props] = n.arguments;
-  return bareName(tag) === "Route" && props?.type === "ObjectExpression" ? props : null;
+/** Whether a compiled call creates a `<Route>` element, however its props are written. */
+const isRouteElement = (n: Node): boolean => n.type === "CallExpression" && isJsxCall(n) && bareName(n.arguments[0]) === "Route";
+
+/** React Router's calls that turn `<Route>` elements into the same tree as objects: read through. */
+const FROM_ELEMENTS = new Set(["createRoutesFromElements", "createRoutesFromChildren"]);
+
+/** Every `<Route>` element written inside `n`, at any depth, callbacks included. */
+function routesWithin(n: unknown, out: Node[] = []): Node[] {
+  if (Array.isArray(n)) {
+    for (const c of n) routesWithin(c, out);
+    return out;
+  }
+  if (!isNode(n)) return out;
+  if (isRouteElement(n)) out.push(n);
+  for (const k of Object.keys(n)) if (k !== "type" && typeof n[k] === "object") routesWithin(n[k], out);
+  return out;
+}
+
+/**
+ * Where a walk declines to descend (review of #3022). Every `<Route>` written
+ * inside `parts` is marked reached, so none is walked again from the root as
+ * if it had no parent, and `entry` is recorded as unread: always, or only
+ * when a route was written there, for an element that is usually a component.
+ */
+function decline(parts: unknown[], entry: string, w: PageWalk, always: boolean): void {
+  const inside = routesWithin(parts);
+  for (const r of inside) w.reached.add(r);
+  if (always || inside.length > 0) w.unread.push(entry);
+}
+
+/**
+ * A `<Route>` element's props object: written in place, `null` for none, or
+ * named by a variable this file declares and never reassigns (#2972). Null
+ * when it is none of these, so its path is not known.
+ */
+function routeProps(n: Node, resolve: Resolve): Node | null {
+  const props = n.arguments[1];
+  if (props === undefined || (props.type === "Literal" && props.value === null)) return { type: "ObjectExpression", properties: [] };
+  if (props.type === "ObjectExpression") return props;
+  if (props.type === "Identifier") {
+    const b = resolve(props.name);
+    if (b?.init?.type === "ObjectExpression" && !b.reassigned) return b.init;
+  }
+  return null;
 }
 
 /** The children a compiled element holds, as its `children` prop or as classic-runtime arguments. */
@@ -312,8 +355,14 @@ interface PageWalk {
   /** Each page, with where its path literal starts in the compiled code, or -1 for a computed path. */
   pages: Array<{ path: string; raw: string | null; at: number }>;
   unread: string[];
-  resolve: (name: string) => Binding | undefined;
+  resolve: Resolve;
   file: string;
+  /**
+   * Every `<Route>` element this walk descended into. A route some walk
+   * reaches is a child, so it is never walked again from the root: nesting
+   * and children are decided by this one walk (#2972).
+   */
+  reached: Set<Node>;
   /** The named trees being walked right now, so one that contains itself is walked once (#2912). */
   walking: Set<Node>;
   /** Where a tree that contains itself is recorded: its pages ARE listed, once (review of #2971). */
@@ -331,8 +380,15 @@ interface PageWalk {
 function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): void {
   if (!n) return;
   if (n.type === "Identifier") {
-    const init = w.resolve(n.name)?.init;
-    if (!init) {
+    const b = w.resolve(n.name);
+    const init = b?.init;
+    if (b?.reassigned) {
+      // #2972: only the declaration was read, so a reassigned tree listed its
+      // first value. No value is listed, and no route written in one is
+      // either. Asked first: `let routes;` assigned later has no declared
+      // value at all (review round 2 of #3022).
+      decline([init, ...(b.assigned ?? [])], `${w.file}: ${n.name} under ${parent} is reassigned, so which value it holds there is not known`, w, true);
+    } else if (!init) {
       w.unread.push(`${w.file}: ${n.name} under ${parent}`);
     } else if (w.walking.has(init)) {
       // #2912: `const routes = [{ children: routes }]` walked itself without
@@ -340,7 +396,8 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
       w.selfContaining.push(`${w.file}: ${n.name} under ${parent}`);
     } else {
       w.walking.add(init);
-      pagesUnder(init, parent, w);
+      // #2972: the names inside its value resolve where it was declared.
+      pagesUnder(init, parent, { ...w, resolve: b.chain ? resolverOf(b.chain) : w.resolve });
       w.walking.delete(init);
     }
     return;
@@ -349,14 +406,32 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
     for (const el of n.elements) pagesUnder(el?.type === "SpreadElement" ? el.argument : el, parent, w);
     return;
   }
-  const props = n.type === "ObjectExpression" ? n : routeElementProps(n);
+  if (n.type === "CallExpression" && FROM_ELEMENTS.has(bareName(n.callee))) return pagesUnder(n.arguments[0], parent, w);
+  if (isRouteElement(n)) w.reached.add(n);
+  const props = n.type === "ObjectExpression" ? n : isRouteElement(n) ? routeProps(n, w.resolve) : null;
+  if (!props && isRouteElement(n)) {
+    // #2972: a <Route> whose path cannot be read. Its children are under it,
+    // so they are walked to mark them reached, and listed nowhere.
+    // A props variable's own values may hold routes too, as a `children` prop (review round 2 of #3022).
+    const held = n.arguments[1]?.type === "Identifier" ? w.resolve(n.arguments[1].name) : undefined;
+    decline([n.arguments[1], held?.init, ...(held?.assigned ?? [])], `${w.file}: a <Route> whose props are not written in place, under ${parent}`, w, true);
+    for (const child of childArguments(n)) pagesUnder(child, parent, { ...w, pages: [], unread: [], selfContaining: [] });
+    return;
+  }
   if (!props) {
     // #2912: a JSX element that is not a <Route> (a fragment, a <Layout>) is
     // walked through, so the routes inside it keep their parent's path. Text
     // holds no pages; anything else that yields routes is a tree this reader
     // cannot see.
-    if (n.type === "CallExpression" && isJsxCall(n)) for (const child of jsxChildren(n)) pagesUnder(child, parent, w);
-    else if (n.type !== "Literal") w.unread.push(`${w.file}: an expression under ${parent}`);
+    if (n.type === "CallExpression" && isJsxCall(n)) {
+      for (const child of jsxChildren(n)) pagesUnder(child, parent, w);
+      // Review round 3 of #3022: a <Route> in another prop (`nav={<Route />}`)
+      // is under this route too. Main never walked it from the root; it is not
+      // read here, so it is declined, recorded only when one is written there.
+      const props = n.arguments[1];
+      const others = props?.type === "ObjectExpression" ? props.properties.filter((q: Node) => !(q.type === "Property" && !q.computed && (q.key.name ?? q.key.value) === "children")) : [];
+      decline(others, `${w.file}: a route tree that cannot be read, under ${parent}`, w, false);
+    } else if (n.type !== "Literal") decline([n], `${w.file}: ${routesWithin(n).length > 0 ? "a route tree that cannot be read," : "an expression"} under ${parent}`, w, true);
     return;
   }
   const pathNode = prop(props, "path");
@@ -369,6 +444,48 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
   pagesUnder(prop(props, "children"), here, w);
   // The classic runtime passes children as arguments: createElement(Route, props, ...children).
   if (n.type === "CallExpression") for (const child of childArguments(n)) pagesUnder(child, here, w);
+  routesInElement(prop(props, "element"), here, w);
+}
+
+/**
+ * The routes a route's `element` declares, under that route's path (#2972):
+ * `element={<Routes><Route path="b" /></Routes>}` is `/a/b`. An element is
+ * usually a component, so only elements and the variables holding them are
+ * descended into, and anything else adds nothing. A component's own
+ * `<Routes>` are not followed here, as they are not for any page.
+ */
+function routesInElement(n: Node | undefined | null, parent: string, w: PageWalk): void {
+  if (!n || n.type === "Literal") return;
+  if (n.type === "Identifier") {
+    const b = w.resolve(n.name);
+    // Asked before the value: `let el;` assigned later has none (review round 2 of #3022).
+    if (b?.reassigned) {
+      decline([b.init, ...(b.assigned ?? [])], `${w.file}: ${n.name} under ${parent} is reassigned, so which value it holds there is not known`, w, false);
+      return;
+    }
+    // A name this file does not give a value, such as an import, holds no route written here.
+    if (!b?.init) return;
+    if (w.walking.has(b.init)) {
+      w.selfContaining.push(`${w.file}: ${n.name} under ${parent}`);
+    } else {
+      // Review of #3022: any value is followed, a list of <Route> elements included.
+      w.walking.add(b.init);
+      routesInElement(b.init, parent, { ...w, resolve: b.chain ? resolverOf(b.chain) : w.resolve });
+      w.walking.delete(b.init);
+    }
+    return;
+  }
+  if (n.type === "ArrayExpression") {
+    for (const el of n.elements) routesInElement(el?.type === "SpreadElement" ? el.argument : el, parent, w);
+    return;
+  }
+  if (n.type === "CallExpression" && isJsxCall(n)) {
+    if (isRouteElement(n)) return pagesUnder(n, parent, w);
+    for (const child of jsxChildren(n)) routesInElement(child, parent, w);
+    return;
+  }
+  // A conditional, a .map(...), a member: not read. Recorded when a route is written inside it.
+  decline([n], `${w.file}: a route tree that cannot be read, under ${parent}`, w, false);
 }
 
 /**
@@ -424,24 +541,37 @@ function scanRoutesAndPages(root: string): RouteScan {
     scan.files++;
     const top: Scope = new Map();
     declareIn(ast.body, top);
+    for (const b of top.values()) b.chain = [top];
     const pages: PageWalk["pages"] = [];
+    // #2972: every page router and every <Route> element, walked once the
+    // whole file has been visited, so a later reassignment is known and a
+    // route is judged a child by whether some walk reaches it.
+    const walks: Array<{ tree: Node | undefined; resolve: Resolve; route: Node | null; none?: string }> = [];
     // Each route's line is found once the file is read, when the number of
     // routes sharing its call text is known (#2912).
     const located: Array<{ route: RouteScan["routes"][number]; pattern: RegExp; key: string; at: number }> = [];
     visitScoped(ast, [top], (n, resolve) => {
-      if (n.type !== "CallExpression") return;
-      const c = n.callee;
-      const walkFrom = (tree: Node | undefined) => pagesUnder(tree, "/", { pages, unread: scan.pageRoutersUnread, resolve, file, walking: new Set(), selfContaining: scan.pageTreesSelfContaining });
-      // By name or through a namespace: `createBrowserRouter(…)` or `RR.createBrowserRouter(…)` (#2912).
-      if (PAGE_ROUTERS.has(bareName(c))) {
-        if (n.arguments[0]) walkFrom(n.arguments[0]);
-        else scan.pageRoutersUnread.push(`${file}: ${bareName(c)}() with no routes`);
+      // `x = …`, `({ x } = …)`, `[x] = …`, and `for (x of …)`, `for (x in …)` (review of #3022).
+      const target = n.type === "AssignmentExpression" ? n.left : (n.type === "ForOfStatement" || n.type === "ForInStatement") && n.left.type !== "VariableDeclaration" ? n.left : null;
+      if (target) {
+        for (const name of patternNames(target)) {
+          const b = resolve(name);
+          if (b) {
+            b.reassigned = true;
+            (b.assigned ??= []).push(n.right);
+          }
+        }
         return;
       }
-      if (routeElementProps(n)) {
-        // A top-level <Route>: one whose parent is not itself a <Route>,
-        // which pagesUnder reaches through `children` or child arguments.
-        if (!isNestedRoute(ast, n)) walkFrom(n);
+      if (n.type !== "CallExpression") return;
+      const c = n.callee;
+      // By name or through a namespace: `createBrowserRouter(…)` or `RR.createBrowserRouter(…)` (#2912).
+      if (PAGE_ROUTERS.has(bareName(c))) {
+        walks.push({ tree: n.arguments[0], resolve, route: null, none: n.arguments[0] ? undefined : `${file}: ${bareName(c)}() with no routes` });
+        return;
+      }
+      if (isRouteElement(n)) {
+        walks.push({ tree: n, resolve, route: n });
         return;
       }
       // A route is a method call with a path and at least one handler: an
@@ -461,6 +591,38 @@ function scanRoutesAndPages(root: string): RouteScan {
       scan.routes.push(route);
       located.push({ route, pattern, key, at: c.property.start });
     });
+    // Which <Route> elements are children: each walk is taken once without
+    // listing anything, and every route it reaches other than its own start
+    // is under some other route or router.
+    const children = new Set<Node>();
+    const startOf = (wk: (typeof walks)[number]) => new Set<Node>(wk.route ? [wk.route] : []);
+    const reach = walks.map(wk => {
+      const reached = new Set<Node>();
+      pagesUnder(wk.tree, "/", { pages: [], unread: [], resolve: wk.resolve, file, walking: startOf(wk), selfContaining: [], reached });
+      for (const r of reached) if (r !== wk.route) children.add(r);
+      return reached;
+    });
+    // A root is a router, or a route no walk reaches. Routes that reach each
+    // other and nothing else reaches have no root, and were listed nowhere
+    // (review of #3022): the first of them is walked from the root, and what
+    // repeats under it is recorded as a tree that contains itself.
+    const roots = new Set<number>();
+    const covered = new Set<Node>();
+    walks.forEach((wk, i) => {
+      if (wk.route !== null && children.has(wk.route)) return;
+      roots.add(i);
+      for (const r of reach[i]) covered.add(r);
+    });
+    walks.forEach((wk, i) => {
+      if (wk.route === null || covered.has(wk.route)) return;
+      roots.add(i);
+      for (const r of reach[i]) covered.add(r);
+    });
+    walks.forEach((wk, i) => {
+      if (wk.none) scan.pageRoutersUnread.push(wk.none);
+      else if (roots.has(i))
+        pagesUnder(wk.tree, "/", { pages, unread: scan.pageRoutersUnread, resolve: wk.resolve, file, walking: startOf(wk), selfContaining: scan.pageTreesSelfContaining, reached: new Set() });
+    });
     const sharing = (key: string) => located.filter(l => l.key === key).length;
     for (const l of located) l.route.line = lineOf(text, js, l.pattern, l.at, sharing(l.key));
     const segOf = (raw: string) => raw.replace(/^\//, "");
@@ -477,16 +639,6 @@ function scanRoutesAndPages(root: string): RouteScan {
     }
   }
   return scan;
-}
-
-/** Whether a compiled <Route> call sits in another <Route>'s children, as a prop or as a classic-runtime argument. */
-function isNestedRoute(ast: Node, target: Node): boolean {
-  for (const n of walk(ast)) {
-    const props = routeElementProps(n);
-    if (!props || n === target) continue;
-    for (const c of walk([prop(props, "children"), ...childArguments(n)])) if (c === target) return true;
-  }
-  return false;
 }
 
 // ── Directory structure ──────────────────────────────────────
