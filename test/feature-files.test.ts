@@ -7,9 +7,14 @@
  * dropped an import it could not follow would list fewer files and look
  * complete, so every UNMEASURED case asserts the line naming it, not only the
  * absence of a file.
+ *
+ * #2981: a bare specifier is outside the tree only when it is positively a
+ * builtin or an installed package; a link, a tsconfig.json or a package.json
+ * that is there and cannot be followed is named with its error, never read as
+ * absent.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -62,6 +67,7 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       "src/a.ts": `export const a = 1;\n`,
       "src/vendor-lib/l.ts": `export const l = 1;\n`,
       "src/util/u.ts": `export const u = 1;\n`,
+      "node_modules/react/index.js": `module.exports = {};\n`,
     });
     const r = one(root, ["src/cases.ts"]);
     // `@/lib/l` matches both keys; the longer prefix wins, and its first target is not there.
@@ -89,6 +95,7 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       "tsconfig.json": `{ "extends": "@tsconfig/node20", "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }\n`,
       "src/cases.ts": `import { a } from "@/a";\nimport React from "react";\n`,
       "src/a.ts": `export const a = 1;\n`,
+      "node_modules/react/index.js": `module.exports = {};\n`,
     });
     const r = one(root, ["src/cases.ts"]);
     expect(paths(r)).toEqual(["src/a.ts", "src/cases.ts"]);
@@ -117,9 +124,11 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
     expect(r.unmeasured).toEqual([]);
   });
 
-  test("a package, a builtin and a `node:` specifier are outside the tree and are not followed", () => {
+  test("an installed package, a builtin and a `node:` specifier are outside the tree and are not followed", () => {
     const root = tree({
-      "src/cases.ts": `import React from "react";\nimport { readFileSync } from "fs";\nimport { join } from "node:path";\nimport { z } from "zod/v4";\nimport { test } from "bun:test";\n`,
+      "src/cases.ts": `import React from "react";\nimport { readFileSync } from "fs";\nimport { join } from "node:path";\nimport { z } from "zod/v4";\nimport { test } from "bun:test";\nimport { $ } from "bun";\n`,
+      "node_modules/react/index.js": `module.exports = {};\n`,
+      "node_modules/zod/v4/index.js": `module.exports = {};\n`,
     });
     const r = one(root, ["src/cases.ts"]);
     expect(paths(r)).toEqual(["src/cases.ts"]);
@@ -174,6 +183,7 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       "src/cases.ts": `import { fmt } from "#lib/fmt";\nimport cfg from "#cfg";\nimport c from "#cond";\nimport m from "#missing";\nimport p from "#pkg";\n`,
       "src/lib/fmt.ts": `export const fmt = 1;\n`,
       "src/config.ts": `export default 1;\n`,
+      "node_modules/lodash/index.js": `module.exports = {};\n`,
     });
     const r = one(root, ["src/cases.ts"]);
     expect(paths(r)).toEqual(["src/cases.ts", "src/config.ts", "src/lib/fmt.ts"]);
@@ -212,6 +222,19 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
     });
     const r = one(root, ["src/cases.ts"]);
     expect(paths(r)).toEqual(["src/cases.ts"]);
+    expect(r.unmeasured).toEqual([]);
+  });
+
+  // #2981, from the review of #2975: Bun keeps a plain import of a name that
+  // is only a type, so the file is loaded at run time; this row goes red if
+  // the reader starts trimming it.
+  test("a plain import of a name that is only a type is still followed", () => {
+    const root = tree({
+      "src/cases.ts": `import { Shape } from "./shape";\nexport const s: Shape | null = null;\n`,
+      "src/shape.ts": `export interface Shape {\n  side: number;\n}\n`,
+    });
+    const r = one(root, ["src/cases.ts"]);
+    expect(paths(r)).toEqual(["src/cases.ts", "src/shape.ts"]);
     expect(r.unmeasured).toEqual([]);
   });
 
@@ -346,6 +369,123 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       expect(r.unmeasured).toHaveLength(1);
       expect(r.unmeasured[0]).toMatchObject({ from: "src/cases.ts", specifier: "react" });
       expect(r.unmeasured[0].why).toStartWith("tsconfig.json could not be read, so whether this is a path alias is unknown");
+    });
+
+    // #2981: a link the reader could not follow has not been shown to be an
+    // installed package. One that leads out of the repository has.
+    test("a node_modules link that cannot be followed is named with its error, and one out of the repository is an installed package", () => {
+      const outside = tree({ "ext/index.js": `module.exports = {};\n` });
+      const root = tree({ "src/cases.ts": `import React from "react";\nimport { s } from "@acme/gone";\nimport ext from "ext";\n` });
+      mkdirSync(join(root, "node_modules", "@acme"), { recursive: true });
+      symlinkSync(join(root, "nowhere"), join(root, "node_modules", "react"));
+      symlinkSync(join(root, "packages", "gone"), join(root, "node_modules", "@acme", "gone"));
+      symlinkSync(join(outside, "ext"), join(root, "node_modules", "ext"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts react: names 'node_modules/react', which could not be followed, so whether it is an installed package is unknown (ENOENT)",
+        "src/cases.ts @acme/gone: names 'node_modules/@acme/gone', which could not be followed, so whether it is an installed package is unknown (ENOENT)",
+      ]);
+    });
+
+    // #2981, the issue's own example: EACCES on a link into a directory the
+    // reader may not enter. Root enters it anyway.
+    test.skipIf(process.getuid?.() === 0)("a node_modules link through a directory nobody may search is named with EACCES", () => {
+      const root = tree({ "src/cases.ts": `import dep from "dep";\n`, "vendor/locked/dep/index.js": `module.exports = {};\n` });
+      mkdirSync(join(root, "node_modules"));
+      symlinkSync(join(root, "vendor", "locked", "dep"), join(root, "node_modules", "dep"));
+      chmodSync(join(root, "vendor", "locked"), 0o000);
+      try {
+        expect(why(one(root, ["src/cases.ts"]))).toEqual([
+          "src/cases.ts dep: names 'node_modules/dep', which could not be followed, so whether it is an installed package is unknown (EACCES)",
+        ]);
+      } finally {
+        chmodSync(join(root, "vendor", "locked"), 0o755);
+      }
+    });
+
+    // #2981: macOS's realpath opens the directory, so a link to one nobody may
+    // read is found by stat and still cannot be followed (measured on Bun
+    // 1.3.14). This row runs where that was measured.
+    test.skipIf(process.platform !== "darwin" || process.getuid?.() === 0)("a node_modules link that stat finds and realpath cannot follow is named with its error", () => {
+      const root = tree({ "src/cases.ts": `import dep from "dep";\n`, "vendor/dep/index.js": `module.exports = {};\n` });
+      mkdirSync(join(root, "node_modules"));
+      symlinkSync(join(root, "vendor", "dep"), join(root, "node_modules", "dep"));
+      chmodSync(join(root, "vendor", "dep"), 0o000);
+      try {
+        expect(why(one(root, ["src/cases.ts"]))).toEqual([
+          "src/cases.ts dep: names 'node_modules/dep', which could not be followed, so whether it is an installed package is unknown (EACCES)",
+        ]);
+      } finally {
+        chmodSync(join(root, "vendor", "dep"), 0o755);
+      }
+    });
+
+    // #2981: outside the tree only when positively a builtin or an installed
+    // package; every other bare specifier is named, never dropped.
+    test("a bare specifier that names no builtin and no installed package", () => {
+      const root = tree({
+        "src/cases.ts": `import pad from "left-pad";\nimport routes from "virtual:routes";\nimport s from "@acme";\nimport flat from "flat";\n`,
+        "node_modules/flat": `not a package\n`,
+      });
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts left-pad: names no builtin, and 'node_modules/left-pad' is not there",
+        "src/cases.ts virtual:routes: names no builtin, and 'node_modules/virtual:routes' is not there",
+        "src/cases.ts @acme: is neither a path in the tree nor a package name",
+        "src/cases.ts flat: names 'node_modules/flat', which is not a package directory (not a directory)",
+      ]);
+    });
+
+    test("a `#` import whose target is not a path is held to the builtins and node_modules like any bare specifier", () => {
+      const root = tree({
+        "package.json": JSON.stringify({ imports: { "#fs": "node:fs", "#pkg": "lodash", "#gone": "left-pad", "#up": "../outside.ts" } }),
+        "src/cases.ts": `import fs from "#fs";\nimport p from "#pkg";\nimport g from "#gone";\nimport u from "#up";\n`,
+        "node_modules/lodash/index.js": `module.exports = {};\n`,
+      });
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts #gone: matches package.json's imports '#gone', whose target 'left-pad' names no builtin, and 'node_modules/left-pad' is not there",
+        "src/cases.ts #up: matches package.json's imports '#up', whose target '../outside.ts' is neither a path in the tree nor a package name",
+      ]);
+    });
+
+    // #2981, from the review of #2975: a tsconfig.json that is there and cannot
+    // be followed is not "no tsconfig", so its aliases are not dropped.
+    test("a tsconfig.json that cannot be followed leaves every bare specifier unmeasured", () => {
+      const root = tree({ "src/cases.ts": `import React from "react";\n`, "node_modules/react/index.js": `module.exports = {};\n` });
+      symlinkSync(join(root, "nowhere.json"), join(root, "tsconfig.json"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(why(r)).toEqual(["src/cases.ts react: tsconfig.json could not be read, so whether this is a path alias is unknown (ENOENT)"]);
+      // A directory where the file is named is there and is not the file.
+      const dir = tree({ "src/cases.ts": `import React from "react";\n`, "node_modules/react/index.js": `module.exports = {};\n`, "tsconfig.json/x": "" });
+      expect(why(one(dir, ["src/cases.ts"]))).toEqual(["src/cases.ts react: tsconfig.json could not be read, so whether this is a path alias is unknown (EISDIR)"]);
+    });
+
+    test("a package.json that cannot be followed leaves a `#` specifier unmeasured, naming why", () => {
+      const root = tree({ "src/cases.ts": `import { fmt } from "#lib/fmt";\n` });
+      symlinkSync(join(root, "nowhere.json"), join(root, "package.json"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(why(r)).toEqual(["src/cases.ts #lib/fmt: package.json could not be read, so this subpath import is unresolved (ENOENT)"]);
+    });
+
+    // #2981: a tsconfig path target outside the repository that is there and
+    // cannot be followed is named, never passed over for a later target.
+    test("a tsconfig path whose first target outside the repository cannot be followed is named", () => {
+      const parent = mkdtempSync(join(tmpdir(), "feature-files-outside-"));
+      scratch.push(parent);
+      const root = join(parent, "repo");
+      mkdirSync(join(parent, "shared"), { recursive: true });
+      mkdirSync(join(root, "src", "lib"), { recursive: true });
+      writeFileSync(join(root, "tsconfig.json"), `{ "compilerOptions": { "paths": { "@lib/*": ["../shared/*", "./src/lib/*"] } } }\n`);
+      writeFileSync(join(root, "src", "cases.ts"), `import { z } from "@lib/z";\n`);
+      writeFileSync(join(root, "src", "lib", "z.ts"), `export const z = 1;\n`);
+      symlinkSync(join(parent, "nowhere.ts"), join(parent, "shared", "z.ts"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual(["src/cases.ts @lib/z: resolves to '../shared/z.ts', outside the repository, which could not be read (ENOENT)"]);
     });
   });
 });
