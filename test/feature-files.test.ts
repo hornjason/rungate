@@ -464,6 +464,27 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       expect(why(one(dir, ["src/cases.ts"]))).toEqual(["src/cases.ts react: tsconfig.json could not be read, so whether this is a path alias is unknown (EISDIR)"]);
     });
 
+    // Review round 1 of #3011: an `extends` parent that is there and cannot be
+    // read stops the search, so a later candidate's aliases are never taken
+    // for the parent's.
+    test("an extends parent that is there and cannot be followed leaves every bare specifier unmeasured", () => {
+      const root = tree({
+        "tsconfig.json": `{ "extends": "./base" }\n`,
+        "base/tsconfig.json": `{ "compilerOptions": { "paths": { "~/*": ["../src/*"] } } }\n`,
+        "src/cases.ts": `import React from "react";\n`,
+        "node_modules/react/index.js": `module.exports = {};\n`,
+      });
+      symlinkSync(join(root, "nowhere.json"), join(root, "base.json"));
+      expect(why(one(root, ["src/cases.ts"]))).toEqual([
+        "src/cases.ts react: tsconfig.json could not be read, so whether this is a path alias is unknown (tsconfig.json extends './base', which could not be read at base.json (ENOENT))",
+      ]);
+      // A parent at none of its candidates is named with every place looked.
+      const gone = tree({ "tsconfig.json": `{ "extends": "./gone" }\n`, "src/cases.ts": `import React from "react";\n`, "node_modules/react/index.js": `module.exports = {};\n` });
+      expect(why(one(gone, ["src/cases.ts"]))).toEqual([
+        "src/cases.ts react: tsconfig.json could not be read, so whether this is a path alias is unknown (tsconfig.json extends './gone', which is not at gone.json or gone/tsconfig.json)",
+      ]);
+    });
+
     test("a package.json that cannot be followed leaves a `#` specifier unmeasured, naming why", () => {
       const root = tree({ "src/cases.ts": `import { fmt } from "#lib/fmt";\n` });
       symlinkSync(join(root, "nowhere.json"), join(root, "package.json"));

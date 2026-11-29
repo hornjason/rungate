@@ -518,19 +518,20 @@ function readAliases(root: string): Aliases {
       const tried = parent.startsWith(".")
         ? json(posix.join(dir, parent)).map(p => posix.normalize(p))
         : json(posix.join("node_modules", parent));
+      // Review round 1 of #3011: only a candidate with nothing there is passed
+      // over. One that is there and cannot be read stops the search, so a
+      // later candidate's aliases are never taken for the parent's.
       let parentRel = "";
       let parentText: string | null = null;
-      let why = "";
       for (const candidate of tried) {
-        try {
-          parentText = readFileSync(join(root, candidate), "utf8");
-          parentRel = candidate;
-          break;
-        } catch (e) {
-          why ||= (e as NodeJS.ErrnoException).code ?? String(e);
-        }
+        const file = readRootFile(root, candidate);
+        if (file.kind === "absent") continue;
+        if (file.kind === "unread") return `${rel} extends '${parent}', which could not be read at ${candidate} (${file.why})`;
+        parentText = file.text;
+        parentRel = candidate;
+        break;
       }
-      if (parentText === null) return `${rel} extends '${parent}', which could not be read at ${tried.join(" or ")} (${why})`;
+      if (parentText === null) return `${rel} extends '${parent}', which is not at ${tried.join(" or ")}`;
       const problem = read(parentRel, parentText);
       if (problem) return problem;
     }
