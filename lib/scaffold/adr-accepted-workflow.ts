@@ -34,8 +34,14 @@ import { CRITERION_LABEL_WORKFLOW_FILE } from "./criterion-label-workflow";
 /** The file this module generates, under `.github/workflows/`. */
 export const ADR_ACCEPTED_WORKFLOW_FILE = "adr-accepted.yml";
 
-/** The one job in it. */
+/** The job that places the plan, and on a merge-triggered run closes what the merge declared. */
 export const ADR_ACCEPTED_JOB = "place-the-plan";
+
+/**
+ * The job that dispatches criterion-label.yml after those closes, written only
+ * with a merge workflow named. The one job holding `actions: write` (#2997).
+ */
+export const ADR_ACCEPTED_DISPATCH_JOB = "start-successor-sweep";
 
 /**
  * The five commands, in the order each needs the one before it, after the
@@ -215,10 +221,21 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
   workflow_run:
     workflows: [${JSON.stringify(mergeName)}]
     types: [completed]`;
+  // #2997: actions: write is not here. Every step of ${ADR_ACCEPTED_JOB} would
+  // hold it, the range read that runs the CLI with GITHUB_TOKEN among them, so
+  // the dispatch is a job of its own and holds it in its own permissions.
+  const writesComment =
+    mergeName === null
+      ? `
+  # Issues, milestones and blocked-by edges. Nothing else this job writes is
+  # reachable with GITHUB_TOKEN.`
+      : `
+  # Issues, milestones and blocked-by edges. Nothing else ${ADR_ACCEPTED_JOB} writes is
+  # reachable with GITHUB_TOKEN. ${ADR_ACCEPTED_DISPATCH_JOB} alone holds actions: write,
+  # in its own permissions below, to dispatch ${CRITERION_LABEL_WORKFLOW_FILE} (#2997).`;
   const mergePermission = mergeName === null ? "" : `
-  # The range read lists this workflow's own successful runs (ADR-022), and
-  # after a close the job dispatches ${CRITERION_LABEL_WORKFLOW_FILE} (#2978).
-  actions: write
+  # The range read lists this workflow's own successful runs (ADR-022).
+  actions: read
   # The merged pull requests, and the issues each declares closed (SC-2788).
   pull-requests: read`;
   // #2842: on a merge-triggered run, whether anything merged is decided
@@ -276,15 +293,31 @@ ${buildMergedGateScript().split("\n").map(l => `          ${l}`).join("\n")}`;
   //
   // #2978: those closes use the same token, so they start no workflow, and
   // ${CRITERION_LABEL_WORKFLOW_FILE}'s `issues: closed` run never files the successor a
-  // close left owed; only its daily sweep did, up to a day later. The close
-  // step says whether it closed anything, and the next step dispatches that
-  // workflow: `workflow_dispatch` is one of the two events a GITHUB_TOKEN call
-  // does start a run for. A dispatched run is the daily run, early — the
-  // labelling pass over every open issue as well as the sweep. `!cancelled()`,
-  // so a close step that went red after closing one still starts it. A
-  // dispatch that cannot start (the workflow deleted or disabled) is a
-  // warning, not a red run: the closes already landed, and the daily sweep
-  // still files what they left owed (review of #2979).
+  // close left owed; only its daily sweep did, up to a day later. So when the
+  // close step closed anything, the workflow dispatches that workflow:
+  // `workflow_dispatch` is one of the two events a GITHUB_TOKEN call does
+  // start a run for.
+  //
+  // #2997: the step's signal is `closed=<n>`, which the command itself records
+  // with --github-output, counted from the closes that returned. It used to
+  // grep the printed `closed #` line, so a reworded line would have stopped
+  // the dispatch and turned nothing red. The job hands the count on as an
+  // output; job outputs are evaluated at the end of the job, whatever its
+  // result. The dispatch is a job of its own, the only one holding
+  // `actions: write`, and the run it starts sweeps only: the labelling pass
+  // stays on that workflow's schedule and issue events. `!cancelled()`, so a
+  // ${ADR_ACCEPTED_JOB} that went red after closing one still starts it, and a
+  // count that is absent or empty compares as 0 (GitHub's expression
+  // coercion). A dispatch that cannot start (the workflow deleted or disabled)
+  // is a warning, not a red run: the closes already landed, and the daily
+  // sweep still files what they left owed (review of #2979).
+  const jobOutputs =
+    mergeName === null
+      ? ""
+      : `
+    # How many issues the close step closed, for ${ADR_ACCEPTED_DISPATCH_JOB} (#2997).
+    outputs:
+      closed: \${{ steps.close.outputs.closed }}`;
   const closeStep =
     mergeName === null
       ? ""
@@ -295,16 +328,23 @@ ${buildMergedGateScript().split("\n").map(l => `          ${l}`).join("\n")}`;
         if: \${{ !cancelled() && github.event_name == 'workflow_run'${gate} }}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/close-merged-references.out"
-          code=0
-          ${cli} close-merged-references --since-last-run ${ADR_ACCEPTED_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --write | tee "$out" || code=$?
-          if grep -q '^closed #' "$out"; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
-          exit "$code"
+        run: ${cli} close-merged-references --since-last-run ${ADR_ACCEPTED_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --write --github-output "$GITHUB_OUTPUT"`;
+  const dispatchJob =
+    mergeName === null
+      ? ""
+      : `
 
-      - name: Start ${CRITERION_LABEL_WORKFLOW_FILE}'s daily pass now, so the successors those closes left owed are filed today
-        if: \${{ !cancelled() && steps.close.outputs.any == 'true' }}
+  # #2978, #2997: the closes above start no workflow, so this dispatches
+  # ${CRITERION_LABEL_WORKFLOW_FILE}, whose dispatched run sweeps for the successors they
+  # left owed. The one job holding actions: write; it runs no CLI.
+  ${ADR_ACCEPTED_DISPATCH_JOB}:
+    needs: ${ADR_ACCEPTED_JOB}
+    if: \${{ !cancelled() && needs.${ADR_ACCEPTED_JOB}.outputs.closed > 0 }}
+    runs-on: ${opts.runsOn}
+    permissions:
+      actions: write
+    steps:
+      - name: Start ${CRITERION_LABEL_WORKFLOW_FILE}'s sweep now, so the successors those closes left owed are filed today
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           REF: \${{ github.event.repository.default_branch }}
@@ -356,9 +396,7 @@ on:
     paths: ["docs/adr/**"]${mergeTrigger}
 
 permissions:
-  contents: read
-  # Issues, milestones and blocked-by edges. Nothing else this job writes is
-  # reachable with GITHUB_TOKEN.
+  contents: read${writesComment}
   issues: write${mergePermission}
 
 # Two merges in quick succession must not race each other's issue creation:
@@ -369,7 +407,7 @@ concurrency:
 
 jobs:
   ${ADR_ACCEPTED_JOB}:
-    runs-on: ${opts.runsOn}
+    runs-on: ${opts.runsOn}${jobOutputs}
     env:
       SPEC: ${envValue(spec)}
       PREFIX: ${envValue(prefix)}
@@ -445,6 +483,6 @@ ${indent(boardProjectRun(cli, "Criteria column", `${cli} board-mirror --project 
           PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
           ACTOR: \${{ github.actor }}
         run: |
-${indent(boardProjectRun(cli, "Ready top-up", `${cli} board-ready --repo "$GITHUB_REPOSITORY" --project "$project" --actor "$ACTOR" --top-up --write`))}${closeStep}
+${indent(boardProjectRun(cli, "Ready top-up", `${cli} board-ready --repo "$GITHUB_REPOSITORY" --project "$project" --actor "$ACTOR" --top-up --write`))}${closeStep}${dispatchJob}
 `;
 }

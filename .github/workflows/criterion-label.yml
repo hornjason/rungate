@@ -1,13 +1,15 @@
-# generated-sha: 84630c6e53eee3c8
+# generated-sha: 13275eb620e6ba33
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
 # say it serves none is labelled needs-criterion when it is filed, told why
 # once, and unlabelled when an edit answers it. The daily run re-reads every
-# open issue, and a run by hand with no issue is the backfill. When an issue
-# closes, a criterion it leaves owed by nobody gets a successor (#2532); the
-# daily run sweeps for any a missed event left, and a run that files one
-# writes the board's Criteria column and queue label itself (#2542).
+# open issue. When an issue closes, a criterion it leaves owed by nobody gets a
+# successor (#2532); the daily run sweeps for any a missed event left, and a
+# run that files one writes the board's Criteria column and queue label itself
+# (#2542). A dispatched run sweeps only: adr-accepted.yml dispatches one after
+# an automated merge's closes, and labelling every open issue is not its job
+# (#2997).
 name: Criterion label
 
 on:
@@ -45,8 +47,10 @@ jobs:
       # The issue number and the event name go through env:, never into the
       # script text. The title and body are written by whoever opened the
       # issue, so they are read through the API and never interpolated here.
+      # Not on a dispatch, which sweeps only (#2997): the schedule re-reads
+      # every open issue, and an issue event labels its own.
       - name: Label issues that name no criterion
-        if: github.event.action != 'closed'
+        if: github.event_name != 'workflow_dispatch' && github.event.action != 'closed'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE: ${{ github.event.issue.number }}

@@ -2,9 +2,9 @@
  * Close the issues a pull request merged by automation declares (#2496, ADR-022).
  *
  * Usage:
- *   rungate close-merged-references --since <sha> [--repo owner/name] [--project-root <dir>] [--write]
- *   rungate close-merged-references --since-last-run <workflow.yml> [--repo owner/name] [--project-root <dir>] [--write]
- *   rungate close-merged-references --fixture <prs.json> [--repo owner/name]     # offline, never writes
+ *   rungate close-merged-references --since <sha> [--repo owner/name] [--project-root <dir>] [--write] [--github-output <file>]
+ *   rungate close-merged-references --since-last-run <workflow.yml> [--repo owner/name] [--project-root <dir>] [--write] [--github-output <file>]
+ *   rungate close-merged-references --fixture <prs.json> [--repo owner/name] [--github-output <file>]     # offline, never writes
  *
  * A merge made with `GITHUB_TOKEN` starts no workflow, and GitHub does not act
  * on its closing keywords: the issues it names stay open until somebody closes
@@ -25,6 +25,14 @@
  * **Nothing is written without `--write`.** A run without it prints what it
  * would close and what it leaves, and why.
  *
+ * **`--github-output <file>`** appends `closed=<n>` to `<file>`: how many
+ * issues this run closed, counted from the closes that returned, in the
+ * `key=value` form GitHub Actions reads from `$GITHUB_OUTPUT` (#2997). The
+ * generated adr-accepted.yml starts criterion-label.yml's sweep on it. It used
+ * to grep the printed `closed #` line instead, so a reworded line would have
+ * stopped that dispatch and turned nothing red. A run that refuses records
+ * nothing; a run without `--write` closed nothing and records 0.
+ *
  * **A partial reading closes nothing.** Every pull request in the range is
  * read before any issue is touched. One that cannot be read, a range that
  * cannot be resolved, or a commit whose pull request cannot be found is
@@ -37,7 +45,7 @@
  * cannot make every link read as another repository's.
  */
 import { spawnSync } from "child_process";
-import { readFileSync } from "fs";
+import { appendFileSync, readFileSync } from "fs";
 import { resolve } from "path";
 
 import {
@@ -52,7 +60,7 @@ import { resolveRepo } from "./status-view";
 
 /** A reading that could not be taken, or a run that was asked for wrongly. Nothing was written. */
 export const REFUSAL_EXIT = 2;
-/** Every issue was read and planned, and at least one close failed. */
+/** Every issue was read and planned, and at least one close, or the `--github-output` record of them, failed. */
 export const WRITE_FAILED_EXIT = 1;
 
 /** Commits asked about in one GraphQL request. */
@@ -172,13 +180,15 @@ export async function mergedPullRequestNodes(
   return { nodes };
 }
 
+/** Each close the plan owes; what closed, and why each that did not close failed. */
 export async function closeAll(
   client: ReturnType<typeof createGitHubClient>,
   owner: string,
   name: string,
   verdicts: MergedReferenceVerdict[],
   mergedAt: Map<number, string>,
-): Promise<string[]> {
+): Promise<{ closed: number[]; failed: string[] }> {
+  const closed: number[] = [];
   const failed: string[] = [];
   for (const v of verdicts) {
     if (!v.close) continue;
@@ -194,12 +204,29 @@ export async function closeAll(
           `${mergedAt.get(v.pr)}. A merge made by automation does not run GitHub's closing keywords, so nothing closed it then.`,
       });
       await client.rest.issues.update({ owner, repo: name, issue_number: v.issue, state: "closed", state_reason: "completed" });
+      closed.push(v.issue);
       console.log(`closed #${v.issue} (declared by #${v.pr})`);
     } catch (e) {
       failed.push(`#${v.issue}: ${(e as Error).message}`);
     }
   }
-  return failed;
+  return { closed, failed };
+}
+
+/**
+ * Append `closed=<n>` to the `--github-output` file, when one was named
+ * (#2997). False, having said why, when it could not be written: the closes
+ * landed, and the workflow reading the count would read none.
+ */
+function recordClosed(file: string | null, closed: number): boolean {
+  if (file === null) return true;
+  try {
+    appendFileSync(file, `closed=${closed}\n`);
+    return true;
+  } catch (e) {
+    console.error(`close-merged-references: ${closed} issue(s) closed, and that could not be recorded in ${file} (${(e as Error).message}).`);
+    return false;
+  }
 }
 
 /**
@@ -230,13 +257,20 @@ export async function resolveSince(opts: {
   };
 }
 
-export async function main(argv: string[], root = process.cwd(), runs: RunsGitHub = LIVE_RUNS): Promise<number> {
+export async function main(
+  argv: string[],
+  root = process.cwd(),
+  runs: RunsGitHub = LIVE_RUNS,
+  github: () => ReturnType<typeof createGitHubClient> = createGitHubClient,
+): Promise<number> {
   const fixture = flag(argv, "--fixture");
   const since = flag(argv, "--since");
   const sinceLastRun = flag(argv, "--since-last-run");
   const write = argv.includes("--write");
   const rootFlag = flag(argv, "--project-root");
   if (rootFlag === "") return refuse("--project-root needs a directory after it");
+  const outputFile = flag(argv, "--github-output");
+  if (outputFile === "") return refuse("--github-output needs a file after it");
   const projectRoot = rootFlag === null ? root : resolve(rootFlag);
 
   if (fixture !== null && write) {
@@ -274,7 +308,7 @@ export async function main(argv: string[], root = process.cwd(), runs: RunsGitHu
     const r = readAll(entries);
     if ("unread" in r) return refuse(`${r.unread.length} pull request(s) could not be read: ${r.unread.join("; ")}`);
     printPlan(plan(r.prs, `${owner}/${name}`), r.prs.length, false);
-    return 0;
+    return recordClosed(outputFile, 0) ? 0 : WRITE_FAILED_EXIT;
   }
 
   if (sinceLastRun === null && (since === null || since === "")) {
@@ -297,8 +331,10 @@ export async function main(argv: string[], root = process.cwd(), runs: RunsGitHu
   const commits = commitsSince(projectRoot, start.sha);
   if ("why" in commits) return refuse(commits.why);
 
+  let closed: number[] = [];
+  let failed: string[] = [];
   try {
-    const client = createGitHubClient();
+    const client = github();
     const canonical = (await client.graphql(`query($o: String!, $n: String!) { repository(owner: $o, name: $n) { nameWithOwner } }`, { o: owner, n: name })) as {
       repository?: { nameWithOwner?: unknown };
     };
@@ -312,16 +348,17 @@ export async function main(argv: string[], root = process.cwd(), runs: RunsGitHu
 
     const verdicts = plan(r.prs, repo);
     printPlan(verdicts, r.prs.length, write);
-    if (!write) return 0;
-    const failed = await closeAll(client, owner, name, verdicts, new Map(r.prs.map(p => [p.number, p.mergedAt])));
-    if (failed.length > 0) {
-      console.error(`close-merged-references: ${failed.length} close(s) failed: ${failed.join("; ")}`);
-      return WRITE_FAILED_EXIT;
-    }
-    return 0;
+    if (write) ({ closed, failed } = await closeAll(client, owner, name, verdicts, new Map(r.prs.map(p => [p.number, p.mergedAt]))));
   } catch (e) {
     return refuse(`GitHub could not be read (${(e as Error).message})`);
   }
+  // Outside the try: a record that cannot be written is not "Nothing was closed".
+  const recorded = recordClosed(outputFile, closed.length);
+  if (failed.length > 0) {
+    console.error(`close-merged-references: ${failed.length} close(s) failed: ${failed.join("; ")}`);
+    return WRITE_FAILED_EXIT;
+  }
+  return recorded ? 0 : WRITE_FAILED_EXIT;
 }
 
 if (import.meta.main) process.exit(await main(process.argv.slice(2)));
