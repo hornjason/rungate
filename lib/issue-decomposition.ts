@@ -736,7 +736,29 @@ export interface UnmeasuredAdrStatus {
    * on the first line at all (review of #2959, rounds 1 and 2).
    */
   readonly unmeasured: string | null;
+  /**
+   * #2964: the first line opens a frontmatter and no `---` line closes it, so
+   * where the frontmatter ends, and whether a `status:` line is in it or in
+   * the body, cannot be told.
+   */
+  readonly unclosed?: true;
+  /**
+   * Review of #2999: the first line inside the frontmatter that is not YAML,
+   * met before any `---` closed it, such as a close mistyped as `----`.
+   * Absent when no such line came before the end of the text.
+   */
+  readonly brokenAt?: string;
 }
+
+/**
+ * A line that can sit inside a YAML frontmatter: blank, indented (a
+ * continuation or a nested item), a sequence item at column 0 (`- a` under
+ * its key, which YAML allows at the key's own indentation), a top-level
+ * `key:`, quoted or not, or a comment (review of #2999, round 2). Anything
+ * else (`----`, a table row, a sentence) means the frontmatter's close was
+ * missed, so a later `---` in the body is not taken as it (review of #2999).
+ */
+const FRONTMATTER_LINE = /^\s*$|^\s|^-(\s|$)|^"[^"]*"\s*:(\s|$)|^'[^']*'\s*:(\s|$)|^[A-Za-z0-9_][^:]*:(\s|$)|^#/;
 
 /**
  * The `status:` an ADR's FRONTMATTER declares: one of {@link ADR_STATUSES},
@@ -755,9 +777,23 @@ export function adrStatus(text: string): AdrStatusName | UnmeasuredAdrStatus {
   // fence) are each a declaration no reader can read, never "no status".
   const NO_KEY: UnmeasuredAdrStatus = { unmeasured: null };
   if (lines[0]?.trim() !== "---") return NO_KEY;
+  // #2964: the fence is found first. Without it the loop read on into the
+  // body, so `status: accepted` under a mistyped `----` filed the plan.
+  // Review of #2999: and only past lines that can be YAML. A body `---` rule
+  // after a mistyped close was otherwise taken as the close, and the body's
+  // status filed the plan all the same.
+  let close = -1;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!;
-    if (line.trim() === "---") return NO_KEY;
+    if (line.trim() === "---") {
+      close = i;
+      break;
+    }
+    if (!FRONTMATTER_LINE.test(line)) return { unmeasured: null, unclosed: true, brokenAt: line.trim() };
+  }
+  if (close === -1) return { unmeasured: null, unclosed: true };
+  for (let i = 1; i < close; i++) {
+    const line = lines[i]!;
     // Quotes and case are YAML spelling, not a different status: `"accepted"`
     // and `Accepted` were read as not-accepted and the plan was silently
     // never placed (security review of #2009).
@@ -908,15 +944,35 @@ export function hasDecompositionTable(text: string): boolean {
 }
 
 /**
+ * Is this file in `docs/adr/` an ADR at all (#2964)? Yes when its first line
+ * that is not blank opens a frontmatter, as every ADR here does, or when it carries a
+ * Decomposition table, so a plan written without a frontmatter is still
+ * read. Anything else, such as a plain index note, is not an ADR: no reader
+ * refuses it for its status, and it has no plan to place.
+ */
+export function isAdrDocument(text: string): boolean {
+  // Review of #2999: the first line that is not blank, so a frontmatter after
+  // a blank line is still an ADR, refused as `adrStatus` reads it, unreadable.
+  const first = text.split("\n").find(l => l.trim() !== "");
+  return first?.trim() === "---" || hasDecompositionTable(text);
+}
+
+/**
  * Why no reader can say what this ADR's status is, naming the value, or `null`
- * when it declares a known status or none (#2955). The one sentence the merge
- * audit and placement both print.
+ * when it declares a known status or is not an ADR at all ({@link isAdrDocument},
+ * #2964). The one sentence the merge audit and placement both print, so both
+ * readers tell an ADR from a note by the same rule.
  */
 export function adrStatusRefusal(text: string): string | null {
+  if (!isAdrDocument(text)) return null;
   const s = adrStatus(text);
   if (typeof s === "string") return null;
   const declares =
-    s.unmeasured === null
+    s.unclosed
+      ? s.brokenAt !== undefined
+        ? `opens a frontmatter on its first line that never closes: its line \`${s.brokenAt}\` is not YAML and comes before any \`---\`, so where the frontmatter ends, and whether a \`status:\` line is in it or in the body, cannot be told`
+        : "opens a frontmatter on its first line that no `---` line closes, so it never closes and its `status:` cannot be told from the body"
+      : s.unmeasured === null
       ? "declares no `status:` key in a frontmatter opening on its first line (a key spelled any other way, such as `Status:`, or a status only the body states, is not read)"
       : `declares status ${JSON.stringify(s.unmeasured)}, which is none of ${ADR_STATUSES.join(", ")}`;
   return `${declares}, so whether its plan is proposed, accepted or neither was never read. UNMEASURED, not "not accepted"`;

@@ -341,6 +341,24 @@ describe("SC-2738: plan-issues --accepted-since lists what a push accepted", () 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  test("#2964: a note in docs/adr with no frontmatter and no plan is neither listed nor refused", async () => {
+    const { dir, git } = repo();
+    try {
+      writeFileSync(join(dir, "docs/adr/README.md"), "# Decisions\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "before");
+      const before = git("rev-parse", "HEAD");
+      writeFileSync(join(dir, "docs/adr/README.md"), "# Decisions\n\n- ADR-099: a decision\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "index");
+      const r = await since(dir, before);
+      expect(r.code, r.err).toBe(0);
+      expect(r.out.trim()).toBe("");
+      expect(r.err).not.toContain("README.md");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 /** Scaffold a throwaway consumer with `board` in its config; hand back the generated adr-accepted.yml. */
