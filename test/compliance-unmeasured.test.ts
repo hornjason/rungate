@@ -37,6 +37,7 @@ import {
   type ComplianceTool,
   type FileScore,
 } from "../lib/compliance";
+import { structuralCut } from "../lib/source-slice";
 import { TOOL_PROBE_TIMEOUT_MS, toolProbe, type ToolProbe, type ToolProbeOutcome } from "../lib/tool-probe";
 
 /**
@@ -235,7 +236,22 @@ describe("SC-2079: the quality score is withheld, not averaged over whoever answ
       reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "ok" }),
     });
     expect(reading.reading).toBe("MEASURED");
-    expect(overallQualityOf(scored, reading)).toBe(7);
+    // #3002: the mean travels with its population, so no reader re-derives it.
+    expect(overallQualityOf(scored, reading)).toEqual({ mean: 7, read: 2, of: 2 });
+  });
+
+  test("#3002: a mean over part of the surface says so — read is less than of", () => {
+    const reading = complianceReading({
+      agnix: toolProbe({ outcome: "available", tool: "agnix", exitCode: 0, reason: "ok" }),
+      reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "ok" }),
+    });
+    const partial: FileScore[] = [
+      ...scored,
+      { file: "c.md", agnixFindings: 0, reporailsFindings: 0, reporailsQuality: null, findings: [], scoredBy: ["agnix"] },
+    ];
+    const q = overallQualityOf(partial, reading);
+    expect(q, "the unscored file is in the population, not in the mean").toEqual({ mean: 7, read: 2, of: 3 });
+    expect(q!.read).toBeLessThan(q!.of);
   });
 
   test("an UNMEASURED reading withholds the same number", () => {
@@ -258,6 +274,19 @@ describe("SC-2079: the quality score is withheld, not averaged over whoever answ
     expect(declarations, "one declaration, so there is one thing to mutate").toBe(1);
     expect(mentions - declarations, "overallQualityOf must be called exactly once").toBe(1);
     expect(COMPLIANCE_SOURCE).toContain("overallQuality: overallQualityOf(");
+  });
+
+  // #3002: coverage used to be re-derived by each reader, so one that took the
+  // stored mean without recomputing read part of the surface as all of it.
+  // It is now computed once, where the mean is, and stored with it.
+  test("#3002: no reader recomputes coverage — overallQualityCoverage is called only inside overallQualityOf", () => {
+    const calls = (src: string) => [...src.matchAll(/overallQualityCoverage\s*\(/g)].length;
+    const declarations = [...COMPLIANCE_SOURCE.matchAll(/function\s+overallQualityCoverage\s*\(/g)].length;
+    const inside = calls(structuralCut(COMPLIANCE_SOURCE, "export function overallQualityOf(", { endAnchor: "\n}" }));
+    expect(declarations, "one declaration, so there is one thing to mutate").toBe(1);
+    expect(inside, "the census is about a call that exists: overallQualityOf takes its population from it").toBe(1);
+    expect(calls(COMPLIANCE_SOURCE) - declarations - inside, "a call outside overallQualityOf recomputes coverage").toBe(0);
+    expect(COMPLIANCE_SOURCE, "exported, another module could recompute it").not.toMatch(/export\s+function\s+overallQualityCoverage/);
   });
 });
 
