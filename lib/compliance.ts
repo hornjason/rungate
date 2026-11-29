@@ -75,12 +75,27 @@ export interface ComplianceReading {
   reason: string | null;
 }
 
+/**
+ * The overall RepoRails score with the population it is the mean of (#3002).
+ * `read < of` is a mean over part of the surface, not the surface's score.
+ * Stored as one value so a reader that takes the score takes its coverage
+ * with it, rather than re-deriving coverage from `files` or not at all.
+ */
+export interface OverallQuality {
+  /** The mean RepoRails quality over the `read` files RepoRails scored. */
+  mean: number;
+  /** How many files RepoRails scored. */
+  read: number;
+  /** How many files the surface has. */
+  of: number;
+}
+
 export interface ComplianceReport {
   timestamp: string;
   layer: "template" | "generated" | "behavioral";
   surface: string[];
   files: FileScore[];
-  overallQuality: number | null;
+  overallQuality: OverallQuality | null;
   totalFindings: number;
   highCount: number;
   toolsAvailable: { agnix: boolean; reporails: boolean };
@@ -404,9 +419,12 @@ export function complianceReading(
 }
 
 /**
- * The mean RepoRails quality over the files RepoRails scored, or nothing when
- * the reading says nothing was measured. It is the surface's score only when
- * every file was scored; `overallQualityCoverage` says how many were (#2996).
+ * The mean RepoRails quality over the files RepoRails scored, with how many
+ * files that is out of how many (#3002), or nothing when the reading says
+ * nothing was measured or no file was scored. It is the surface's score only
+ * when `read === of`; every reader takes the coverage from here, so none can
+ * take the mean without it (#2996 labelled it where the summary printed it,
+ * and the persisted report still carried a bare number).
  *
  * Averaging whatever came back is the shape this exists to refuse: with one
  * tool silent the mean is taken over the files the other tool happened to
@@ -415,11 +433,11 @@ export function complianceReading(
 export function overallQualityOf(
   fileScores: FileScore[],
   reading: ComplianceReading,
-): number | null {
+): OverallQuality | null {
   if (reading.reading === "UNMEASURED") return null;
   const scored = fileScores.filter(hasRepoRailsScore);
   if (scored.length === 0) return null;
-  return scored.reduce((sum, f) => sum + f.reporailsQuality, 0) / scored.length;
+  return { mean: scored.reduce((sum, f) => sum + f.reporailsQuality, 0) / scored.length, ...overallQualityCoverage(fileScores) };
 }
 
 /**
@@ -431,8 +449,11 @@ function hasRepoRailsScore(f: FileScore): f is FileScore & { reporailsQuality: n
   return f.reporailsQuality !== null;
 }
 
-/** How many of the surface's files the overall score is the mean of (#2996). */
-export function overallQualityCoverage(fileScores: FileScore[]): { read: number; of: number } {
+/**
+ * How many of the surface's files the overall score is the mean of (#2996).
+ * Called only by `overallQualityOf`, which stores it with the mean (#3002).
+ */
+function overallQualityCoverage(fileScores: FileScore[]): { read: number; of: number } {
   return { read: fileScores.filter(hasRepoRailsScore).length, of: fileScores.length };
 }
 
@@ -451,16 +472,22 @@ export function layer2Verdict(
   baseline: ComplianceReport,
   report: ComplianceReport,
 ): { level: "error" | "warn"; line: string } | null {
-  if (baseline.overallQuality === null || report.overallQuality === null) {
+  const b = baseline.overallQuality;
+  const r = report.overallQuality;
+  if (b === null || r === null) {
     // A comparison that could not be made is not a comparison that passed.
     // Both sides are reported, because "which one had no number" is the first
-    // thing anyone reading this will want to know.
+    // thing anyone reading this will want to know. A side with a number says
+    // what it covers (#3002): a bare mean over 24 of 33 files reads as the
+    // surface's score.
+    const scoreOf = (q: OverallQuality | null) =>
+      q === null ? "no score" : `${q.mean.toFixed(1)} over ${q.read} of ${q.of} files`;
     return {
       level: "warn",
       line:
         `WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — ` +
-        `baseline ${baseline.reading.reading}/${baseline.overallQuality ?? "no score"}, ` +
-        `generated ${report.reading.reading}/${report.overallQuality ?? "no score"}` +
+        `baseline ${baseline.reading.reading}/${scoreOf(b)}, ` +
+        `generated ${report.reading.reading}/${scoreOf(r)}` +
         (report.reading.reason ? ` — ${report.reading.reason}` : ""),
     };
   }
@@ -475,7 +502,7 @@ export function layer2Verdict(
       level: "warn",
       line:
         `WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — no file was scored by ` +
-        `both runs (${was.size} by the baseline, ${now.size} by the generated run), so there is nothing to compare`,
+        `both runs (the baseline scored ${b.read} of ${b.of} files, the generated run ${r.read} of ${r.of}), so there is nothing to compare`,
     };
   }
   const mean = (m: Map<string, number>) => shared.reduce((sum, f) => sum + m.get(f)!, 0) / shared.length;
@@ -536,14 +563,14 @@ export function complianceSummaryLines(report: ComplianceReport): string[] {
   const lines = [
     `📋 Template Compliance (${withFindings.length} of ${all.length} files with findings, ${report.totalFindings} findings, ${report.highCount} HIGH)`,
   ];
-  if (report.overallQuality !== null) {
+  const q = report.overallQuality;
+  if (q !== null) {
     // #2996: a mean over part of the surface says so; it is not the
-    // surface's score. Read from the report's own files, the population the
-    // score was taken over, so the label cannot disagree with the number.
-    const c = overallQualityCoverage(report.files);
+    // surface's score. #3002: the coverage is the one stored with the score,
+    // so the label cannot disagree with the number.
     lines.push(
-      `   Overall RepoRails quality: ${report.overallQuality.toFixed(1)}/10` +
-        (c.read === c.of ? "" : ` over the ${c.read} of ${c.of} files RepoRails scored, not the surface's score`),
+      `   Overall RepoRails quality: ${q.mean.toFixed(1)}/10` +
+        (q.read === q.of ? "" : ` over the ${q.read} of ${q.of} files RepoRails scored, not the surface's score`),
     );
   }
   lines.push(`   Tools: agnix=${report.toolsAvailable.agnix}, reporails=${report.toolsAvailable.reporails}`);

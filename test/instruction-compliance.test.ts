@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -462,4 +462,66 @@ describe("#2996: the overall score says what it covers, and Layer 2 compares lik
     });
     expect(layer2Verdict(baseline, reportOf([score("a.md", 6.8), score("b.md", 6.8)]))).toBeNull();
   });
+
+  // #3002: the score is stored with the files it covers, and every reader
+  // reads that one value. A reader that re-derived coverage from `files`
+  // agreed with the stored value only while the two travelled together.
+  const UNMEASURED = complianceReading({
+    agnix: toolProbe({ outcome: "absent", tool: "agnix", exitCode: null, reason: "PLANTED-agnix-absent" }),
+    reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED" }),
+  });
+  const withheld = (files: FileScore[]): ComplianceReport => ({ ...reportOf(files), reading: UNMEASURED, overallQuality: null });
+
+  test("#3002: the summary label reads the coverage stored with the score, not a recount of files", () => {
+    const report = { ...reportOf([score("a.md", 8), score("b.md", 6)]), overallQuality: { mean: 7, read: 24, of: 33 } };
+    expect(complianceSummaryLines(report).find(l => l.includes("Overall RepoRails quality"))).toBe(
+      "   Overall RepoRails quality: 7.0/10 over the 24 of 33 files RepoRails scored, not the surface's score",
+    );
+  });
+
+  test("#3002: Layer 2's UNMEASURED line names both runs' coverage, never a bare mean", () => {
+    const files = [score("a.md", 8), score("b.md", 6), score("c.md", null)];
+    const partial = reportOf(files);
+    expect(layer2Verdict(partial, withheld(files))?.line).toStartWith(
+      "WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — " +
+        "baseline MEASURED/7.0 over 2 of 3 files, generated UNMEASURED/no score — UNMEASURED:",
+    );
+    expect(layer2Verdict(withheld(files), partial)?.line).toBe(
+      "WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — " +
+        "baseline UNMEASURED/no score, generated MEASURED/7.0 over 2 of 3 files",
+    );
+  });
+
+  test("#3002: with no file in common, the UNMEASURED line names each run's coverage", () => {
+    // The baseline's stored coverage is one a recount of its files cannot
+    // produce, so a line that recounts reads 1 of 2 here and is caught.
+    const baseline = { ...reportOf([score("a.md", 7), score("b.md", null)]), overallQuality: { mean: 7, read: 24, of: 33 } };
+    const v = layer2Verdict(baseline, reportOf([score("a.md", null), score("b.md", 3)]));
+    expect(v?.line).toBe(
+      "WARN COMPLIANCE-UNMEASURED: the Layer 2 degradation check did not run — no file was scored by both runs " +
+        "(the baseline scored 24 of 33 files, the generated run 1 of 2), so there is nothing to compare",
+    );
+  });
+
+  test("#3002: the persisted report carries the score with its coverage", async () => {
+    const root = mkdtempSync(join(tmpdir(), "compliance-persisted-"));
+    writeFileSync(join(root, "AGENTS.md"), "# Agents\n\nDo the thing.\n");
+    writeFileSync(join(root, "CLAUDE.md"), "# Claude\n\nRead AGENTS.md.\n");
+    writeFileSync(join(root, "README.md"), "# Readme\n");
+    const report = await runTemplateCompliance(root, {
+      surface: ["AGENTS.md", "CLAUDE.md", "README.md"],
+      reporailsCachePath: null,
+      reporailsVersion: "9.9.1",
+      reporailsRunner: async path =>
+        path.endsWith("AGENTS.md") ? ({ quality: 7, files: { [path]: { findings: [] } } } as unknown as RepoRailsOutput) : null,
+      probes: {
+        agnix: toolProbe({ outcome: "available", tool: "agnix", exitCode: 0, reason: "PLANTED-agnix-present" }),
+        reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED-reporails-present" }),
+      },
+    });
+    expect(report.reading.reading).toBe("MEASURED");
+    const persisted = JSON.parse(readFileSync(join(root, ".rungate", "compliance-report.json"), "utf-8"));
+    expect(persisted.overallQuality, "a bare number reads as the surface's score").toEqual({ mean: 7, read: 1, of: 3 });
+    rmSync(root, { recursive: true, force: true });
+  }, 30_000);
 });
