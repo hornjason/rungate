@@ -565,6 +565,93 @@ describe("SC-2813: every router's routes, every page, and what could not be attr
     ]);
   });
 
+  /**
+   * #2972: shapes where the reader's idea of a route's place in its tree was
+   * not how the tree is built, so a wrong page was listed as measured. Each
+   * row lists the page where the code declares it, or records it UNMEASURED,
+   * and never lists a phantom.
+   */
+  const pages = (md: string) => rows(md, /^## Pages/).map(r => r.split(" | ").slice(0, 2).join(" | "));
+  const unseen = (md: string) => md.split("\n").find(l => l.startsWith("UNMEASURED: ") && l.includes("part(s) of a page tree could not be seen")) ?? "";
+
+  test("#2972: a <Route> inside another route's element is listed under that route", () => {
+    const md = codeMap({
+      "web/el.tsx": [
+        'import { Route, Routes } from "react-router-dom";',
+        'export const a = <Route path="/a" element={<Routes><Route path="b" element={<B />} /></Routes>} />;',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /a | web/el.tsx", "| /a/b | web/el.tsx"]);
+  });
+
+  test("#2972: an element that is an ordinary component, with expression children, adds no page and no UNMEASURED line", () => {
+    const md = codeMap({
+      "web/page.tsx": [
+        'import { Route } from "react-router-dom";',
+        "declare const t: string, content: string;",
+        'export const q = <Route path="/q" element={<Page title={t}>{content}</Page>} />;',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /q | web/page.tsx"]);
+    expect(unseen(md)).toBe("");
+  });
+
+  test("#2972: a <Route> held in a variable is listed under the route that uses it, and never again from the root", () => {
+    const md = codeMap({
+      "web/var.tsx": [
+        'import { Route } from "react-router-dom";',
+        'const b = <Route path="b" element={<B />} />;',
+        'export const v = <Route path="/v">{b}</Route>;',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /v | web/var.tsx", "| /v/b | web/var.tsx"]);
+  });
+
+  test("#2972: a classic-runtime <Route> whose props are held in a variable is read from it; one that cannot be read is recorded, and so are its children", () => {
+    const md = codeMap({
+      "web/held.js": [
+        'const React = require("react");',
+        'const p = { path: "/c" };',
+        'module.exports = React.createElement(Route, p, React.createElement(Route, { path: "k" }));',
+      ].join("\n"),
+      "web/lost.js": [
+        'const React = require("react");',
+        'const { lost } = require("./elsewhere");',
+        'module.exports = React.createElement(Route, lost, React.createElement(Route, { path: "m" }));',
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /c | web/held.js", "| /c/k | web/held.js"]);
+    expect(unseen(md)).toContain("web/lost.js: a <Route> whose props are not written in place, under /");
+  });
+
+  test("#2972: a name inside a tree is read in the scope the tree was declared in, not the scope of the call", () => {
+    const md = codeMap({
+      "web/scope.tsx": [
+        'import { createBrowserRouter } from "react-router-dom";',
+        'const sub = [{ path: "x", element: <X /> }];',
+        'const routes = [{ path: "/s", element: <S />, children: sub }];',
+        "export function make() {",
+        '  const sub = [{ path: "y", element: <Y /> }];',
+        "  return createBrowserRouter(routes);",
+        "}",
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual(["| /s | web/scope.tsx", "| /s/x | web/scope.tsx"]);
+  });
+
+  test("#2972: a tree held in a variable that is reassigned is recorded, and neither value is listed", () => {
+    const md = codeMap({
+      "web/re.tsx": [
+        'import { createBrowserRouter } from "react-router-dom";',
+        'let routes = [{ path: "/first", element: <F /> }];',
+        'routes = [{ path: "/second", element: <S /> }];',
+        "export const router = createBrowserRouter(routes);",
+      ].join("\n"),
+    });
+    expect(pages(md)).toEqual([]);
+    expect(unseen(md)).toContain("web/re.tsx: routes under / is reassigned, so which value it holds there is not known");
+  });
+
   test("CONTROL: a project with no routers and no pages renders neither section", () => {
     const md = codeMap({ "src/util.ts": "export const add = (a: number, b: number) => a + b;\n" });
     expect(md).not.toContain("## API Routes");
