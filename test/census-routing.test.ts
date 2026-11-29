@@ -68,7 +68,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -654,20 +654,34 @@ describe("#1368: a generated workflow routes to the suites that read it", () => 
       },
     );
 
-    test("#2966: an emitter call is read by its shape, so the next emitter is in too; a script builder or a comment is not", () => {
-      const dir = mkdtempSync(join(tmpdir(), "rg-census-2966-"));
+    // #2995: the emitters come from what `lib/scaffold/` writes, not from a
+    // name shape, so a builder named anything is in, and one that writes no
+    // workflow text is out whatever it is called.
+    test("#2995: an emitter is read by what it writes, so any name is in; a comment, or a builder of other text, is not", () => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-census-2995-"));
       try {
         mkdirSync(join(dir, "test"));
+        mkdirSync(join(dir, "lib", "scaffold"), { recursive: true });
+        writeFileSync(
+          join(dir, "lib", "scaffold", "x.ts"),
+          [
+            "export function buildReviewRunStep(i: string): string {",
+            "  return `${i}- name: Review\\n${i}  run: echo review`;",
+            "}",
+            'export const laneJobs = (): string => "jobs:\\n  lane:\\n    runs-on: ubuntu-latest\\n";',
+            'export function buildSomeNewWorkflow(): string {',
+            '  return "a note for a person";',
+            "}",
+          ].join("\n"),
+        );
         const planted: Record<string, string> = {
           job: "const job = buildReviewRunStep(x);\n",
-          // Review of #2967: a plural emitter, as `buildShardMarkerSteps` is named.
-          plural: "const steps = buildShardMarkerSteps(indent);\n",
-          future: "const wf = buildSomeNewWorkflow(cfg);\n",
-          script: "const s = buildDriftScript();\n",
+          lane: "const jobs = laneJobs();\n",
+          named: "const wf = buildSomeNewWorkflow();\n",
           comment: "// buildReviewRunStep(x) is not called here\nconst z = 1;\n",
         };
         for (const [name, src] of Object.entries(planted)) writeFileSync(join(dir, `test/${name}.test.ts`), src);
-        expect(generatedWorkflowCensusSuites(dir)).toEqual(["test/future.test.ts", "test/job.test.ts", "test/plural.test.ts"]);
+        expect(generatedWorkflowCensusSuites(dir)).toEqual(["test/job.test.ts", "test/lane.test.ts"]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -685,12 +699,23 @@ describe("#1368: a generated workflow routes to the suites that read it", () => 
     // (suites that ENUMERATE `test/`), so the containment it implied is not
     // even true. Found by the AI review on PR #1930, round 3. Every member
     // existing on disk is the containment that IS meaningful here.
+    //
+    // #2995: the ceiling is a quarter of the suites on disk, as its message
+    // says, not the 150 it was written as at 674 files. Reading emitters by
+    // what they write put 146 suites in the population, of 769.
     test("the walk resolves some suites but not most of them, and all of them exist", () => {
       expect(derived.length, "the walk resolved no suite at all").toBeGreaterThan(0);
+      const suites = (dir: string): number =>
+        readdirSync(dir, { withFileTypes: true }).reduce(
+          (n, e) => n + (e.isDirectory() ? suites(join(dir, e.name)) : /\.test\.tsx?$/.test(e.name) ? 1 : 0),
+          0,
+        );
+      const onDisk = suites(join(REPO, "test"));
+      expect(onDisk, "no suite was counted, so the ceiling is zero").toBeGreaterThan(500);
       expect(
         derived.length,
         "the walk routes a quarter of every test file — that is routing everything",
-      ).toBeLessThan(150);
+      ).toBeLessThan(onDisk / 4);
       expect(
         derived.filter(p => !existsSync(join(REPO, p))),
         "the walk named a suite that is not on disk",
