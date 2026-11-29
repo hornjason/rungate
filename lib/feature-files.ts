@@ -250,7 +250,12 @@ function lookupWhy(at: Lookup): string {
   }
 }
 
-type Resolution = { kind: "file"; path: string } | { kind: "outside-tree" } | { kind: "unmeasured"; why: string };
+/**
+ * Where a specifier leads. `notThere` marks the package readings that found
+ * nothing at `node_modules/<name>` (or no package name at all), so the
+ * catch-all `paths` fallback can keep its own reason only then (#3023).
+ */
+type Resolution = { kind: "file"; path: string } | { kind: "outside-tree" } | { kind: "unmeasured"; why: string; notThere?: true };
 
 /** What the walk needs to resolve a specifier that is not relative: the tsconfig's aliases, package.json's `imports`, and the tree. */
 interface Resolver {
@@ -297,9 +302,13 @@ function resolve(from: string, specifier: string, r: Resolver): Resolution {
     // when no target exists, so an installed package a pattern matches is
     // outside the tree. A target the tree spells differently is a broken
     // import on a case-sensitive file system, so it does not fall back.
+    // #3023: whatever is at node_modules/<name> gives the reading the
+    // non-alias path gives (a link that cannot be followed, a workspace link,
+    // something that is not a directory); only nothing there keeps the alias
+    // line below.
     if (spelled === null) {
       const pkg = resolvePackage(specifier, r);
-      if (pkg.kind === "outside-tree") return pkg;
+      if (pkg.kind !== "unmeasured" || pkg.notThere !== true) return pkg;
     }
     return { kind: "unmeasured", why: `matches the tsconfig path '${match.pattern}' and resolves to no file in the tree${spelledAs(spelled)}` };
   }
@@ -325,7 +334,7 @@ function resolvePackage(specifier: string, r: Resolver): Resolution {
   const scoped = specifier.startsWith("@");
   const name = specifier.split("/").slice(0, scoped ? 2 : 1);
   if (name.length < (scoped ? 2 : 1) || name.some(part => part === "" || part === "@" || part.startsWith("."))) {
-    return { kind: "unmeasured", why: "is neither a path in the tree nor a package name" };
+    return { kind: "unmeasured", why: "is neither a path in the tree nor a package name", notThere: true };
   }
   return r.installed(name.join("/"));
 }
@@ -347,7 +356,10 @@ function installedPackage(root: string, rootReal: string, name: string): Resolut
   const unfollowed = (why: string): Resolution => ({ kind: "unmeasured", why: `names '${rel}', which could not be followed, so whether it is an installed package is unknown (${why})` });
   let why = "";
   return Presence.decide(at, "dir", (_, w) => (why = w)).on<Resolution>({
-    absent: () => ({ kind: "unmeasured", why: why === "" ? `names no builtin, and '${rel}' is not there` : `names '${rel}', which is not a package directory (${why})` }),
+    absent: () =>
+      why === ""
+        ? { kind: "unmeasured", why: `names no builtin, and '${rel}' is not there`, notThere: true }
+        : { kind: "unmeasured", why: `names '${rel}', which is not a package directory (${why})` },
     unread: () => unfollowed(why),
     present: () => {
       let real: string;

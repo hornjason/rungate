@@ -526,6 +526,30 @@ describe("#2973: a feature's files from the import graph of its entry files", ()
       ]);
     });
 
+    // #3023: when something is at node_modules/<name>, the catch-all fallback
+    // gives the reading the non-alias path gives, so a link that cannot be
+    // followed keeps its error instead of reading as an alias miss. Only a name
+    // nothing installs keeps the alias line.
+    test("a catch-all `paths` miss keeps the reason node_modules gives when something is there", () => {
+      const root = tree({
+        "tsconfig.json": `{ "compilerOptions": { "paths": { "*": ["types/*"] } } }\n`,
+        "src/cases.ts": `import pad from "left-pad";\nimport { s } from "@acme/shared";\nimport flat from "flat";\nimport gone from "gone";\n`,
+        "packages/shared/index.ts": `export const s = 1;\n`,
+        "node_modules/flat": `not a package\n`,
+      });
+      mkdirSync(join(root, "node_modules", "@acme"), { recursive: true });
+      symlinkSync(join(root, "nowhere"), join(root, "node_modules", "left-pad"));
+      symlinkSync(join(root, "packages", "shared"), join(root, "node_modules", "@acme", "shared"));
+      const r = one(root, ["src/cases.ts"]);
+      expect(paths(r)).toEqual(["src/cases.ts"]);
+      expect(why(r)).toEqual([
+        "src/cases.ts left-pad: names 'node_modules/left-pad', which could not be followed, so whether it is an installed package is unknown (ENOENT)",
+        "src/cases.ts @acme/shared: names a package linked into node_modules from 'packages/shared' inside the repository, which this reader does not follow",
+        "src/cases.ts flat: names 'node_modules/flat', which is not a package directory (not a directory)",
+        "src/cases.ts gone: matches the tsconfig path '*' and resolves to no file in the tree",
+      ]);
+    });
+
     test("a tsconfig path whose first target outside the repository cannot be followed is named", () => {
       const parent = mkdtempSync(join(tmpdir(), "feature-files-outside-"));
       scratch.push(parent);
