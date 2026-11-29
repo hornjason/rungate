@@ -328,18 +328,25 @@ describe("postReviewThreads", () => {
     // so both landed in `failed`, the job exited 1, and a required check
     // sat red over a branch with nothing wrong in it.
     //
-    // The finding is not dropped — it stays in `reported`, in the ledger,
-    // and in the adjudicator's annotation. It simply stops being posted to
-    // a diff that has no such path, which is the only honest thing to do
-    // with it and is not a defect in this producer.
-    const { sent, post } = recorder(() => ({
-      ok: false,
-      status: 422,
-      message: 'Validation Failed: {"field":"pull_request_review_thread.path"}',
-    }));
-    const r = await postReviewThreads(outOfDiff(), post);
-    expect(sent).toEqual([]);
-    expect(r.outcome).toBe("NOTHING_TO_POST");
+    // #2855: the findings are no longer sent to the path GitHub refuses.
+    // They go at file level on the first changed file, which the diff does
+    // hold, so they are still threads a person must answer. The
+    // poster below refuses `lib/github.ts` exactly as #1740 recorded, and
+    // nothing is ever sent there.
+    const { sent, post } = recorder(() => ({ ok: true }));
+    const refusing: AiReviewThreadPoster = async req =>
+      req.path === "lib/github.ts"
+        ? { ok: false, status: 422, message: 'Validation Failed: {"field":"pull_request_review_thread.path"}' }
+        : post(req);
+    const r = await postReviewThreads(outOfDiff(), refusing);
+    // Two threads: #2838 shares a thread only at a file AND line, so each
+    // file-level finding keeps its own and is answered on its own.
+    expect(sent).toEqual([
+      { path: "lib/work-status.ts", line: null },
+      { path: "lib/work-status.ts", line: null },
+    ]);
+    expect(r.outcome).toBe("POSTED");
+    expect(r.posted).toBe(2);
     expect(aiReviewThreadsExitCode(r)).toBe(0);
   });
 
