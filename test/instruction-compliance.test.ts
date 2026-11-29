@@ -8,7 +8,11 @@ import {
   COMPLIANCE_TOOLS,
   repoRailsReading,
   complianceSummaryLines,
+  complianceReading,
+  layer2Verdict,
+  overallQualityOf,
   type ComplianceReport,
+  type FileScore,
   type RepoRailsOutput,
 } from "../lib/compliance";
 import { toolProbe, type ToolProbe } from "../lib/tool-probe";
@@ -365,3 +369,70 @@ describe("#2401: a RepoRails reply is a reading only when it has the reading's s
 // `beforeAll`, which carries its own 240s timeout (above) and is the only
 // place a timeout applies. Removed rather than "fixed" because there is
 // nothing left for it to cover. (TS2554, surfaced by #65.)
+
+/**
+ * #2996: the overall RepoRails score is the mean over the files RepoRails
+ * scored. Under @reporails/cli 0.6.9 that is 24 of this surface's 33, so a
+ * bare "Overall RepoRails quality" line read as the surface's score while the
+ * line under it said most files were not read. The score now says how many
+ * of how many it covers. And the Layer 2 check, which compared two such
+ * means, refuses to compare runs that scored different file sets.
+ */
+describe("#2996: the overall score says what it covers, and Layer 2 compares like with like", () => {
+  const MEASURED = complianceReading({
+    agnix: toolProbe({ outcome: "available", tool: "agnix", exitCode: 0, reason: "PLANTED" }),
+    reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED" }),
+  });
+  const score = (file: string, q: number | null): FileScore => ({
+    file,
+    agnixFindings: 0,
+    reporailsFindings: 0,
+    reporailsQuality: q,
+    findings: [],
+    scoredBy: q === null ? ["agnix"] : ["agnix", "reporails"],
+  });
+  /** A report built the way runTemplateCompliance builds one, from file scores. */
+  const reportOf = (files: FileScore[]): ComplianceReport => ({
+    timestamp: "2026-11-29T00:00:00.000Z",
+    layer: "template",
+    surface: files.map(f => f.file),
+    files,
+    overallQuality: overallQualityOf(files, MEASURED),
+    totalFindings: 0,
+    highCount: 0,
+    toolsAvailable: { agnix: true, reporails: true },
+    toolProbes: { agnix: MEASURED as never, reporails: MEASURED as never } as ComplianceReport["toolProbes"],
+    reading: MEASURED,
+  });
+
+  test("a score over part of the surface names its coverage, not a bare surface score", () => {
+    const lines = complianceSummaryLines(reportOf([score("a.md", 8), score("b.md", 6), score("c.md", null), score("d.md", null), score("e.md", null)]));
+    const line = lines.find(l => l.includes("Overall RepoRails quality"));
+    expect(line, lines.join("\n")).toBe("   Overall RepoRails quality: 7.0/10 over the 2 of 5 files RepoRails scored, not the surface's score");
+  });
+
+  test("a score over every file is the surface's, and says nothing more", () => {
+    const lines = complianceSummaryLines(reportOf([score("a.md", 8), score("b.md", 6)]));
+    expect(lines.find(l => l.includes("Overall RepoRails quality"))).toBe("   Overall RepoRails quality: 7.0/10");
+  });
+
+  test("Layer 2 refuses to compare runs that scored different file sets, and prints no degradation", () => {
+    const baseline = reportOf([score("a.md", 7), score("b.md", 7), score("c.md", 7)]);
+    const generated = reportOf([score("a.md", 4.1), score("b.md", null), score("c.md", null)]);
+    const v = layer2Verdict(baseline, generated);
+    expect(v?.level).toBe("warn");
+    expect(v?.line).toContain("COMPLIANCE-UNMEASURED");
+    expect(v?.line).toContain("3 file(s)");
+    expect(v?.line).toContain("1 file(s)");
+    expect(v?.line).not.toContain("FAIL");
+  });
+
+  test("Layer 2 over the same scored files still fails a real drop, and passes a small one", () => {
+    const baseline = reportOf([score("a.md", 7), score("b.md", 7)]);
+    expect(layer2Verdict(baseline, reportOf([score("a.md", 5), score("b.md", 5)]))).toEqual({
+      level: "error",
+      line: "FAIL: Scaffold degraded instruction quality from 7.0 to 5.0",
+    });
+    expect(layer2Verdict(baseline, reportOf([score("a.md", 6.8), score("b.md", 6.8)]))).toBeNull();
+  });
+});
