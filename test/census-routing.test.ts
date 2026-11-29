@@ -75,6 +75,8 @@ import { join } from "path";
 import {
   ANTI_SCANNED_DIRS,
   CENSUS_TRIGGERS,
+  LATE_ENV_DELETE,
+  LATE_ENV_WRITE,
   allCensusTests,
   censusDirsRead,
   censusTestsFor,
@@ -84,8 +86,10 @@ import {
   ownSpecTestPath,
   parseUnifiedDiff,
   testPopulationCensusSuites,
+  writesProcessEnv,
   type Change,
 } from "../scripts/census-routing";
+import { lateEnvSpawnReading } from "../lib/late-env-spawn";
 import { TRACKED_ID_PREFIXES } from "../lib/sc-ids";
 import { WRITE_PRIMITIVES } from "../lib/spec-write-sweep";
 import { LINE_CITATION } from "../lib/line-citation";
@@ -2286,5 +2290,130 @@ describe("#2477: a change to a .ts file the anti suite walks routes test/anti.te
     expect(calls.length, "no findTsFiles call read, so the comparison is over nothing").toBeGreaterThan(2);
     const walked = new Set(calls.flatMap(m => [...m[1].matchAll(/"([^"]+)"/g)].map(d => d[1])));
     expect([...walked].sort()).toEqual([...ANTI_SCANNED_DIRS].sort());
+  });
+});
+
+describe("#3019: a change to a test file the late-env scan reads routes it", () => {
+  const LATE_ENV = "test/late-env-spawn.test.ts";
+  const WRITE = 'process.env.GITHUB_TOKEN = "x";';
+  const SPAWN = 'execSync("git status");';
+
+  // The scan's population is a property of the FILE: a test file whose
+  // comment- and literal-blanked text writes `process.env` anywhere, and
+  // every spawn without `env:` in it is a site. So the row reads the changed
+  // file as it is on disk, not only the lines the diff touched (round 1 on
+  // PR #3033). Each case plants the post-change file in a fresh tree.
+  function routed(files: Record<string, string>, c: Change): string[] {
+    const root = mkdtempSync(join(tmpdir(), "rg-census-3019-"));
+    try {
+      for (const [p, body] of Object.entries(files)) {
+        mkdirSync(join(root, p, ".."), { recursive: true });
+        writeFileSync(join(root, p), body);
+      }
+      return censusTestsFor([c], root).tests;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  // #3009: a diff added a process.env write to a test file, the census line
+  // (137 files) passed locally, and CI's test-shard (4) failed two cases in
+  // the late-env scan.
+  test("an added write routes it, and the same diff without the write does not (the issue's fixture)", () => {
+    expect(routed({ "test/foo.test.ts": `${WRITE}\n${SPAWN}\n` }, change({ path: "test/foo.test.ts", added: [WRITE] })))
+      .toContain(LATE_ENV);
+    expect(
+      routed({ "test/foo.test.ts": `const token = "x";\n${SPAWN}\n` }, change({ path: "test/foo.test.ts", added: ['const token = "x";'] })),
+    ).not.toContain(LATE_ENV);
+  });
+
+  test("a diff that touches no write line, in a file that writes process.env, routes it", () => {
+    const cases: [string, Record<string, string>, Change][] = [
+      // A bare spawn added beside an unchanged write: the scan gains a site.
+      ["added bare spawn", { "test/foo.test.ts": `${WRITE}\nconst out = ${SPAWN}\n` },
+        change({ path: "test/foo.test.ts", added: [`const out = ${SPAWN}`] })],
+      // An env option removed from an existing spawn: the site loses its exemption.
+      ["removed env option", { "test/foo.test.ts": `${WRITE}\nexecSync("git status", {\n});\n` },
+        change({ path: "test/foo.test.ts", removed: ["  env: { ...process.env },"] })],
+      // A commented-out write made live by deleting only the comment markers.
+      ["uncommented write", { "test/foo.test.ts": `${WRITE}\n${SPAWN}\n` },
+        change({ path: "test/foo.test.ts", removed: ["/*", "*/"] })],
+      // A write split across two lines: no single line spells it.
+      ["multi-line write", { "test/foo.test.ts": `process.env.RG_FLAG\n  = "1";\n${SPAWN}\n` },
+        change({ path: "test/foo.test.ts", added: ["process.env.RG_FLAG", '  = "1";'] })],
+      // A delete, in a new file one directory down.
+      ["delete in a nested new file", { "test/unit/bar.test.ts": `delete process.env.HOME;\n${SPAWN}\n` },
+        change({ path: "test/unit/bar.test.ts", isNew: true, added: ["delete process.env.HOME;", SPAWN] })],
+    ];
+    for (const [name, files, c] of cases) expect(routed(files, c), name).toContain(LATE_ENV);
+  });
+
+  // The file left the population. That can only remove sites, but the scan
+  // asserts its population is non-empty, so the departure is routed too.
+  test("a removed write routes it even when the file no longer writes process.env", () => {
+    expect(
+      routed({ "test/foo.test.ts": `${SPAWN}\n` }, change({ path: "test/foo.test.ts", removed: ['  process.env.RG_FLAG = "1";'] })),
+    ).toContain(LATE_ENV);
+  });
+
+  test("control: a read, a spread, a write the scan blanks, or a write outside the files the scan walks, does not", () => {
+    const cases: [string, Record<string, string>, Change][] = [
+      ["=== read", { "test/foo.test.ts": `if (process.env.GITHUB_TOKEN === "x") ${SPAWN}\n` },
+        change({ path: "test/foo.test.ts", added: ['if (process.env.GITHUB_TOKEN === "x") skip();'] })],
+      ["spread", { "test/foo.test.ts": `const env = { ...process.env, GITHUB_TOKEN: "x" };\n${SPAWN}\n` },
+        change({ path: "test/foo.test.ts", added: ['const env = { ...process.env, GITHUB_TOKEN: "x" };'] })],
+      // The scan reads blanked text, so neither of these is a write to it.
+      ["write in a comment", { "test/foo.test.ts": `// ${WRITE}\n${SPAWN}\n` },
+        change({ path: "test/foo.test.ts", added: [`// ${WRITE}`] })],
+      ["write in a string", { "test/foo.test.ts": `const fixture = '${WRITE}';\n${SPAWN}\n` },
+        change({ path: "test/foo.test.ts", added: [`const fixture = '${WRITE}';`] })],
+      ["lib/ file", { "lib/x.ts": `${WRITE}\n${SPAWN}\n` }, change({ path: "lib/x.ts", added: [WRITE] })],
+      // A `.test.ts` outside test/: the scan walks only test/.
+      ["gates/ test file", { "gates/x.test.ts": `${WRITE}\n${SPAWN}\n` }, change({ path: "gates/x.test.ts", added: [WRITE] })],
+      // A non-`.test.ts` file under test/: the scan reads only `.test.ts`.
+      ["test/ helper", { "test/helpers.ts": `${WRITE}\n${SPAWN}\n` }, change({ path: "test/helpers.ts", added: [WRITE] })],
+    ];
+    for (const [name, files, c] of cases) expect(routed(files, c), name).not.toContain(LATE_ENV);
+  });
+
+  // The row's reading is a second spelling of the scan's, so it is held to
+  // it: the same two regex sources, the same walk, and, shape by shape, the
+  // same answer as the scan itself on a planted one-file tree. Planted rather
+  // than walked over this repository: this file is `#1547`'s control for a
+  // suite that enumerates no directory of the tree.
+  test("the row reads a write the way the scan does, over the files the scan walks", () => {
+    const src = readFileSync(join(REPO, "lib/late-env-spawn.ts"), "utf8");
+    const literal = (name: string) => new RegExp(`const ${name} = \\/(.+)\\/g;`).exec(src)?.[1];
+    expect(literal("ENV_WRITE"), "ENV_WRITE not found in lib/late-env-spawn.ts").toBe(LATE_ENV_WRITE.source);
+    expect(literal("ENV_DELETE"), "ENV_DELETE not found in lib/late-env-spawn.ts").toBe(LATE_ENV_DELETE.source);
+    expect(src, "the scan no longer walks test/").toContain('walk(join(root, "test"))');
+    expect(src, "the scan no longer reads .test.ts files").toContain('p.endsWith(".test.ts")');
+
+    const shapes = [
+      WRITE,
+      "delete process.env.HOME;",
+      'process.env.RG_FLAG\n  = "1";',
+      `// ${WRITE}`,
+      `/*\n${WRITE}\n*/`,
+      `const fixture = '${WRITE}';`,
+      `const fixture = \`${WRITE}\`;`,
+      'if (process.env.GITHUB_TOKEN === "x") skip();',
+      'const env = { ...process.env, GITHUB_TOKEN: "x" };',
+      'process.env.lower = "1";',
+    ];
+    const verdicts = shapes.map(shape => {
+      const body = `${shape}\n${SPAWN}\n`;
+      const root = mkdtempSync(join(tmpdir(), "rg-census-3019-"));
+      try {
+        mkdirSync(join(root, "test"));
+        writeFileSync(join(root, "test", "foo.test.ts"), body);
+        return { shape, scan: lateEnvSpawnReading(root).candidateFiles === 1, row: writesProcessEnv(body) };
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+    expect(verdicts.filter(v => v.scan).length, "no shape is in the scan's population").toBeGreaterThan(0);
+    expect(verdicts.filter(v => !v.scan).length, "every shape is in the scan's population").toBeGreaterThan(0);
+    expect(verdicts.filter(v => v.scan !== v.row), "the row and the scan disagree on these shapes").toEqual([]);
   });
 });
