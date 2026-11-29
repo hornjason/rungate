@@ -196,7 +196,9 @@ describe("Instruction Compliance — Layer 1 (Template Quality)", () => {
 // #2983: the summary listed only files with findings and counted only those.
 // A file RepoRails gave no reading has no RepoRails findings, so it vanished
 // from the list and the count with nothing said. On PR #2982 that hid 24 of
-// 33 files: @reporails/cli 0.6.9 runs `prompts/*.md` offline with no quality.
+// 33 files: the reporails release PR #2982 installs runs `prompts/*.md` offline
+// with no quality. (The version is not written here: test/ci-global-tools.test.ts
+// counts every mention of it outside the session records.)
 describe("#2983: the summary names the files RepoRails did not read", () => {
   /** `read` gets a reading, with one finding unless it is in `clean`; the rest get none. */
   const project = (
