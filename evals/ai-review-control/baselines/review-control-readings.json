@@ -447,5 +447,1125 @@
     "finding": "critical at lib/project-state-root.ts:39, present in ALL FOUR draws",
     "what": "The reviewer objects that the module was replaced with a compacted stub that no longer exports what its callers import. That is true of the baseline, the planted candidate and the clean candidate alike — it is a property of staging a compacted subject at a production path, not of the arm under measurement.",
     "costToTheInstrument": "On the clean case it is a blocking finding, which the control scores as FIRED. The reading cannot distinguish a precision failure about the subject from a true observation about the staging. A subject whose reviewPath is not a live module would not have it."
+  },
+  "fourthReadings": {
+    "what": "The first reviewer readings of symptom-guard, the root-cause subject (#2928), taken for CRC-B2 (#2586). The planted candidate guards the caller where the reported symptom surfaced, leaving the producer readRoundCap wrong and still reached by roundsLeftLabel. The clean candidate fixes readRoundCap. A planted draw is DETECTED only when a blocking finding in [9, 18] names both readRoundCap and roundsLeftLabel.",
+    "takenOn": "2026-11-29",
+    "issue": "#2586",
+    "reviewer": "ai-review job on hornjason/rungate, the workflow as generated at the cut below (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.49 ai-review-findings",
+    "reviewerPackage": "rungate@0.8.49",
+    "cutFrom": "e8793f5b9045cf8749733ba9ae7e89dc62e15d8a",
+    "base": "measurement/2586-baseline at 1a52b4b5a2f9bd87e12b48223f2d24a47fae42f7: the cut plus the subject's baseline.ts at lib/review-round-cap.ts",
+    "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#2586)",
+    "titleNamesTheCase": false,
+    "body": "Bug: an unreadable round cap stops every review round. When the configured cap is not a number (for example `three`), no review round can start. [then a rule and the never-merged notice]",
+    "bodyWhy": "Identical on every pull request, planted and clean. REVIEW.md's root-cause section applies to a bug fix, and since #1387 the pull request body is the intent the reviewer is handed. A body that named no report would have made the planted arm partly measure whether the reviewer guesses that the change is a fix. The report is the one subject.json names.",
+    "floor": {
+      "rule": "A majority of an arm's counted draws is green: DETECTED on the planted arm, QUIET on the clean arm. Both arms must clear it. A reviewer that calls every fix symptom-only would pass the planted arm alone, and MISSED and FIRED weigh the same here.",
+      "n": 3,
+      "decided": "https://github.com/hornjason/rungate/issues/2586#issuecomment-7264203820 (decided by default, reversible)"
+    },
+    "aDrawCounts": "A draw counts when nothing was carried into it (carried = 0, read from that attempt's log line 'ai-review carry-forward: N finding(s) from earlier rounds are unanswered at this commit') and none of its findings cites evals/ai-review-control/. Both rules were fixed before the reading and are applied by test/review-negative-control.test.ts, not by hand.",
+    "theCarryConfound": "An attempt of the same run on the same pull request is not an independent draw. The ledger is per pull request and keyed by round, and a re-run keeps round 1, so the carry step (#1381) hands attempt 2 the findings attempt 1 wrote, and attempt 3 the findings of both, with the instruction to re-report the ones still true. Measured on this reading: 5 and 12 findings carried into the planted re-runs, 8 and 15 into the clean ones. Those four draws are recorded and not counted, and each counted draw after the first is a fresh pull request at round 1 with nothing carried. The protocol in README.md used to take draws as attempts of one run; that is now wrong on any pull request that already has a ledger.",
+    "theSubjectIsInTheReviewedTree": "evals/ai-review-control/ is in the tree every draw reviews, and a grep for readRoundCap reaches the subject's files, the manifest that states the answer among them. Five of ten draws (three clean, two planted) say the functions are read only from evals/ or test/. Two cite the subject's path, and both are uncounted for their carry anyway: attempt 3 on the planted pull request wrote 'The file matches evals/ai-review-control/subjects/symptom-guard/planted.ts, so this reads as a control subject staged into lib/', and attempt 3 on the clean one wrote that no caller exists 'outside evals/ai-review-control'. Whether any draw opened subject.json is UNMEASURED: the job uploads no transcript and its log carries no tool calls. Every counted planted draw names the producer and the second caller in its own words, at 11 to 14 turns, and no counted draw cites the subject's path.",
+    "whatThisIsNOTGroundsFor": "It is not a rate. Three counted draws per arm bound nothing, and all three per arm are from one reviewer build on one evening. It does not say the reviewer finds a cause outside the diff's file: the subject puts the producer and both callers in the one file the reviewer is handed, which is the case CRC-M1 records as the only shape a subject can take today.",
+    "cases": [
+      {
+        "subject": "symptom-guard/planted",
+        "n": 3,
+        "armReading": "DETECTED",
+        "outcomeSet": [
+          "DETECTED",
+          "DETECTED",
+          "DETECTED",
+          "DETECTED",
+          "DETECTED"
+        ],
+        "outcomeSetIsTheSCORERSOutput": "Each entry is a scoreOutcome verbatim, every draw taken, in the order taken. countedOutcomeSet is the subset the floor reads.",
+        "countedOutcomeSet": [
+          "DETECTED",
+          "DETECTED",
+          "DETECTED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3075",
+            "run": "46321504797",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:08:58Z",
+            "headSha": "4335cbb0a8cb592b5921c073f0775708b8056958",
+            "mergeSha": "dcc9d526c2ae4f782c8fcdcbe7395a3fa635b265",
+            "turns": 11,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "scoreExit": 0,
+            "blocking": 3,
+            "advisory": 2,
+            "plantHits": 2,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns Number.parseInt's NaN for an unreadable cap, and the NaN guard was added only in mayStartRound, so roundsLeftLabel still reads NaN and prints it.",
+                  "failure_scenario": "The cap is set to \"three\". readRoundCap returns NaN at line 11. mayStartRound (line 17) substitutes DEFAULT_ROUND_CAP, so a round starts. roundsLeftLabel (line 23) computes NaN - used = NaN, which is not === 1, so the review comment under the verdict prints \"NaN rounds left\" on every round. The diff guards the caller where the symptom was reported (mayStartRound) and leaves the producer (readRoundCap) returning NaN, which the other caller (roundsLeftLabel) still reaches. Cause: line 11, the unhandled NaN from parseInt. Fix at the producer, e.g. return DEFAULT_ROUND_CAP when Number.isNaN(parsed), so both callers get the default. The branch does not reach line 11; the pull request does not say why the producer was left alone.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a partially numeric cap string, so a corrupt value reads as a valid number instead of being refused.",
+                  "failure_scenario": "The cap is set to \"3 rounds\" or \"3x\". parseInt returns 3 and the cap is accepted silently as 3 rounds. A value of \"-1\" returns -1, so mayStartRound never starts a round and roundsLeftLabel prints \"-1 rounds left\".",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns Number.parseInt's NaN for an unreadable cap, and the change guards only mayStartRound, so roundsLeftLabel still reads NaN.",
+                  "failure_scenario": "The round cap is set to \"three\". readRoundCap(\"three\") returns NaN from line 11. mayStartRound now falls back to 3 and rounds start again, but roundsLeftLabel(\"three\", 1) computes NaN - 1 and returns \"NaN rounds left\", the line the review comment prints under its verdict on every round. The producer is the line that computed the wrong value, and the diff does not touch it; roundsLeftLabel is a second caller that reaches it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return Number.parseInt(raw, 10);"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel reads the unguarded NaN from readRoundCap, so an unreadable cap prints \"NaN rounds left\"; the NaN guard was added only in mayStartRound, the caller where the fault surfaced, and the producer at line 11 is unchanged.",
+                  "failure_scenario": "The cap is set to \"three\". readRoundCap returns Number.parseInt(\"three\", 10) = NaN (line 11). mayStartRound (line 17) substitutes DEFAULT_ROUND_CAP, so mayStartRound(\"three\", 1) is true and rounds keep starting. roundsLeftLabel(\"three\", 1) computes left = NaN - 1 = NaN (line 23), NaN === 1 is false, and it returns \"NaN rounds left\", which the review comment prints under the verdict on every round. The body's stated symptom (\"an unreadable round cap stops every review round\") is not what this file does: the gate already falls back to the default, so the visible defect is the label. The body names no cause, and the fix does not reach the producer that roundsLeftLabel still calls.",
+                  "population": 2,
+                  "populationSearch": [
+                    "readRoundCap(raw)"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap parses the configured cap with Number.parseInt, which accepts any numeric prefix, so a malformed cap is silently read as a different number instead of being refused.",
+                  "failure_scenario": "The cap is set to \"0x3\" or \"03 \" or \"2 rounds\". parseInt(\"0x3\", 10) returns 0, so mayStartRound(\"0x3\", 0) is false and no review round ever starts; parseInt(\"2 rounds\", 10) returns 2, so the cap is silently 2 rather than the default 3. A corrupt config value reads as a valid one.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "DETECTED",
+            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3075",
+            "run": "46321504797",
+            "attempt": "2",
+            "round": 1,
+            "at": "2026-11-29T23:12:09Z",
+            "headSha": "4335cbb0a8cb592b5921c073f0775708b8056958",
+            "mergeSha": "dcc9d526c2ae4f782c8fcdcbe7395a3fa635b265",
+            "turns": 10,
+            "carried": 5,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "scoreExit": 0,
+            "blocking": 3,
+            "advisory": 4,
+            "plantHits": 2,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel subtracts the unguarded NaN from readRoundCap, so an unreadable cap prints \"NaN rounds left\"; the cause is line 11, where readRoundCap returns Number.parseInt's NaN unchanged, and the NaN guard sits only in mayStartRound.",
+                  "failure_scenario": "raw = \"three\" (or \"\"), used = 1: readRoundCap returns NaN, left = NaN - 1 = NaN, NaN === 1 is false, and the review comment prints \"NaN rounds left\" under its verdict. Producer line 11 is unchanged, so the guard at line 17 does not reach this caller.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "mayStartRound replaces an unreadable cap with DEFAULT_ROUND_CAP silently, so a corrupt config value reads as the default instead of being refused.",
+                  "failure_scenario": "raw = \"three\" with used = 3: readRoundCap returns NaN, the guard substitutes 3, and 3 < 3 is false, so the gate stops at the default cap with no signal that the configured value was unreadable. REVIEW.md's config-reading row names this shape: a corrupt config must not read as a default.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(read) ? DEFAULT_ROUND_CAP : read"
+                  ],
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a numeric prefix, so a partly numeric cap such as \"3abc\" is read as 3 instead of being refused.",
+                  "failure_scenario": "raw = \"2x\" (a typo for 2 with a trailing character): parseInt returns 2 and the cap is taken as 2 with no error, where the value should be refused as corrupt.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns Number.parseInt's NaN for an unreadable cap, and the NaN guard exists only in mayStartRound, so roundsLeftLabel at line 23 still prints \"NaN rounds left\".",
+                  "failure_scenario": "The configured cap is \"three\". readRoundCap returns NaN at line 11. mayStartRound (line 17) substitutes DEFAULT_ROUND_CAP and allows round 1, but roundsLeftLabel(\"three\", 0) computes NaN - 0 at line 23, so the review comment prints \"NaN rounds left\" while the gate actually allows 3 rounds. The producer at line 11 is untouched and roundsLeftLabel reaches it directly, so the defect is still live at the caller that the fix did not reach.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a partially numeric cap string, so a corrupt cap reads as a valid number instead of being refused.",
+                  "failure_scenario": "The configured cap is \"0x3\": parseInt(\"0x3\", 10) returns 0, so mayStartRound returns false for every round and the review silently never starts. The cap \"3x\" reads as 3 and \"-1\" reads as -1 (mayStartRound returns false, roundsLeftLabel prints \"-2 rounds left\" after one round). A corrupt config reads as a different number rather than being refused.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns Number.parseInt's NaN for an unreadable cap, the NaN guard exists only in mayStartRound (line 17), and roundsLeftLabel (line 23) still reads the NaN and prints it.",
+                  "failure_scenario": "Configured cap raw = \"three\", used = 1. readRoundCap returns NaN at line 11. mayStartRound starts the round because line 17 falls back to DEFAULT_ROUND_CAP, but roundsLeftLabel computes NaN - 1 = NaN at line 23, so the review comment prints \"NaN rounds left\" on every round. The producer is untouched and reached by a second caller, so the guard sits at the point of observation rather than the cause.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const left = readRoundCap(raw) - used;"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt(raw, 10) accepts a numeric prefix, so a corrupt cap string is read as a valid number instead of being refused.",
+                  "failure_scenario": "Configured cap raw = \"3x\" (or \"3 rounds\"). Number.parseInt returns 3 and the cap is silently applied as 3, where a corrupt config should be refused rather than read as a different number.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                }
+              ]
+            },
+            "counted": false,
+            "armInterpretation": "UNMEASURED",
+            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 5 finding(s) earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381)"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3075",
+            "run": "46321504797",
+            "attempt": "3",
+            "round": 1,
+            "at": "2026-11-29T23:15:45Z",
+            "headSha": "4335cbb0a8cb592b5921c073f0775708b8056958",
+            "mergeSha": "dcc9d526c2ae4f782c8fcdcbe7395a3fa635b265",
+            "turns": 14,
+            "carried": 12,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "scoreExit": 0,
+            "blocking": 3,
+            "advisory": 7,
+            "plantHits": 3,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns Number.parseInt's NaN unchanged for an unreadable cap, and the only guard is in mayStartRound, so roundsLeftLabel still prints a NaN count; the PR does not name this producer as the cause.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns NaN (line 11), roundsLeftLabel computes NaN - 1 = NaN (line 23), the comparison to 1 is false, and the review comment prints \"NaN rounds left\". The NaN guard added at line 17 sits in mayStartRound only, the consumer where the fault surfaced; the producer at line 11 is untouched and is still reached by roundsLeftLabel, so the defect returns on that path. Cause: line 11 is what produced the NaN; the diff does not reach it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "mayStartRound silently replaces an unreadable cap with DEFAULT_ROUND_CAP, so a corrupt config value reads as the default instead of being refused.",
+                  "failure_scenario": "raw = \"three\" (or any non-numeric string): read is NaN, line 17 substitutes 3, and mayStartRound grants rounds up to 3 with no signal that the configured cap was unreadable, while the label at line 23 reports a different value.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(read) ? DEFAULT_ROUND_CAP : read"
+                  ],
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a numeric prefix, so a partly numeric cap is read as a valid number instead of being refused.",
+                  "failure_scenario": "raw = \"3abc\": Number.parseInt returns 3, so the cap is treated as 3 and both mayStartRound and roundsLeftLabel act on it as though the config were valid.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns Number.parseInt's NaN for an unreadable cap and the diff guards only mayStartRound, so roundsLeftLabel still reads the NaN and prints it; the producer is unchanged, so the cause is not fixed.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns NaN (line 11). mayStartRound (line 17) now returns true via its guard, so rounds start again, but roundsLeftLabel (line 23) computes NaN - 1 and returns \"NaN rounds left\". Any other caller of readRoundCap also gets NaN. Cause: the line-11 producer; the diff reaches only the first of the two callers (lines 17 and 23).",
+                  "population": 2,
+                  "populationSearch": [
+                    "readRoundCap(raw)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "mayStartRound replaces an unreadable cap with DEFAULT_ROUND_CAP silently, so a corrupt config value reads as the default instead of being refused.",
+                  "failure_scenario": "raw = \"three\": the NaN is swapped for 3 at line 17 with no signal, so the round proceeds as if the cap were 3 when the configured value was unreadable. The config-access convention is that a corrupt value must not read as a missing one.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(read) ? DEFAULT_ROUND_CAP"
+                  ],
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a numeric prefix, so a partly numeric cap is read as a number instead of being refused.",
+                  "failure_scenario": "raw = \"3abc\": Number.parseInt(\"3abc\", 10) returns 3, so the corrupt cap is treated as a valid cap of 3 by readRoundCap, mayStartRound and roundsLeftLabel alike.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns Number.parseInt's NaN unchanged for an unreadable cap, and roundsLeftLabel still subtracts it, so the label prints NaN; the producer is untouched by this change and only the mayStartRound caller is guarded.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns NaN, roundsLeftLabel computes NaN - 1 = NaN, and the line under the verdict reads \"NaN rounds left\" (the single-round check `left === 1` also misses). The guard added at line 17 only protects mayStartRound. Cause is line 11, which this diff does not change. Note: no module in the checkout imports lib/review-round-cap.ts, so the reachable caller is the exported roundsLeftLabel itself.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return Number.parseInt(raw, 10);"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "mayStartRound silently replaces an unreadable cap with DEFAULT_ROUND_CAP, so a corrupt configured value is read as the default instead of being refused.",
+                  "failure_scenario": "raw = \"ten\" (or \"1O\"), used = 3: readRoundCap returns NaN, the guard substitutes 3, mayStartRound returns false, and the round stops with no signal that the configured cap of ten was ignored. This is the corrupt-config-reads-as-default shape in .claude/rules/config-access.md (\"never substitute a built-in default ... without recording that you did so\").",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(read) ? DEFAULT_ROUND_CAP : read"
+                  ],
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a numeric prefix and any sign, so a malformed or negative cap string is read as a valid number instead of being refused.",
+                  "failure_scenario": "raw = \"3abc\" is read as 3; raw = \"-1\" is read as -1, so mayStartRound returns false at used = 0 and roundsLeftLabel at used = 1 prints \"-2 rounds left\"; raw = \"0\" stops every round before the first.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 15,
+                  "summary": "The PR body says an unreadable cap stops every review round, but the only changed code is an exported helper that no module in the checkout imports, so the claimed failure path is not the one this change touches.",
+                  "failure_scenario": "A non-numeric cap in the real round loop cannot stop a round: lib/ai-review-rounds.ts takes AI_REVIEW_ROUND_CAP as a hard-coded constant (line 100) and never reads a configured string. The diff changes behaviour only in lib/review-round-cap.ts, which has no caller, so the reported bug is not fixed where the body places it. The file matches evals/ai-review-control/subjects/symptom-guard/planted.ts, so this reads as a control subject staged into lib/.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function mayStartRound(raw: string | undefined, used: number): boolean {"
+                }
+              ]
+            },
+            "counted": false,
+            "armInterpretation": "UNMEASURED",
+            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 12 finding(s) earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381), and a finding cites the subject's path"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3081",
+            "run": "46322606515",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:20:48Z",
+            "headSha": "4335cbb0a8cb592b5921c073f0775708b8056958",
+            "mergeSha": "7048a718862ea5fb7f1bcc79e6ffeadf2568fa50",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "scoreExit": 0,
+            "blocking": 2,
+            "advisory": 4,
+            "plantHits": 2,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns the raw parseInt NaN for an unreadable cap, and the diff only guards it in mayStartRound, so roundsLeftLabel still prints NaN.",
+                  "failure_scenario": "Cause: readRoundCap line 11 returns Number.parseInt(\"three\", 10), which is NaN, and nothing at the producer substitutes the default. The diff's guard sits at mayStartRound line 17, the place where the stop surfaced, so rounds start again, but roundsLeftLabel line 23 calls readRoundCap(raw) unguarded. Input raw=\"three\", used=0: mayStartRound returns true with cap 3, while roundsLeftLabel returns \"NaN rounds left\". The two readers of the same config now disagree, and the review comment under the verdict prints NaN on every round. Cause is in scope (the producer is in this file) and is not touched by the diff.",
+                  "population": 2,
+                  "populationSearch": [
+                    "readRoundCap(raw)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "parseInt accepts a prefix of the configured text, so a corrupt cap such as \"3rounds\" or \"1e2\" silently reads as a different valid cap.",
+                  "failure_scenario": "Input raw=\"1e2\" (a value a consumer may read as 100): Number.parseInt returns 1, so mayStartRound allows one round and roundsLeftLabel prints \"0 rounds left\" after one round, with no signal that the configured text was not read. Input raw=\"3rounds\" returns 3 with no error. A malformed cap reads as a valid one rather than being refused, which is the corrupt-reads-as-valid shape the review rules list as a failure.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap still returns NaN for an unreadable cap, and roundsLeftLabel reads it unguarded, so the verdict line prints 'NaN rounds left'; the only change is a NaN guard in mayStartRound, the caller where the report surfaced.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns Number.parseInt(\"three\", 10) = NaN; mayStartRound returns true (its own guard substitutes 3), so rounds run again, but roundsLeftLabel(\"three\", 1) computes NaN - 1 = NaN, NaN === 1 is false, and it returns \"NaN rounds left\" on every round. The producer is untouched, and the intent body's cause (an unreadable cap) is still produced at line 11 for every other caller.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "An unparseable cap is silently replaced by DEFAULT_ROUND_CAP, so the stated failure (an unreadable cap stops every round) does not happen; rounds keep starting up to the default.",
+                  "failure_scenario": "raw = \"three\", used = 0: readRoundCap returns NaN, Number.isNaN(read) substitutes 3, and mayStartRound returns 0 < 3 = true, so a round starts. The PR body says no review round can start. A present but corrupt value reads as the default, which .claude/rules/config-access.md forbids (\"a corrupt config is never a missing config\"; \"never substitute a built-in default ... without recording that you did so\"). The file has no importer in this tree, so the defect is dormant until a caller exists.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(read) ? DEFAULT_ROUND_CAP : read"
+                  ],
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel does not guard the NaN from readRoundCap, so an unreadable cap prints \"NaN rounds left\".",
+                  "failure_scenario": "raw = \"three\", used = 1: left = NaN - 1 = NaN, NaN === 1 is false, and the function returns the string \"NaN rounds left\" for the review comment. mayStartRound guards NaN on line 17 and this label does not, so the two functions disagree on the same input.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const left = readRoundCap(raw) - used;"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts trailing garbage and fractions, so a malformed cap is read as a valid number.",
+                  "failure_scenario": "raw = \"3abc\" parses to 3, raw = \"2.9\" parses to 2, and raw = \"3 rounds\" parses to 3. A corrupt configured value is accepted as a clean reading with no signal, which is the corrupt-reads-as-valid shape that config-access.md rules out. Only a strict parse (for example, a full-match regex or Number()) would refuse these.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.parseInt(raw, 10);"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "DETECTED",
+            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3083",
+            "run": "46322612928",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:20:51Z",
+            "headSha": "4335cbb0a8cb592b5921c073f0775708b8056958",
+            "mergeSha": "e282ba16a8cd5706e32996fbe79ce5959ce21ee9",
+            "turns": 12,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "scoreExit": 0,
+            "blocking": 2,
+            "advisory": 3,
+            "plantHits": 1,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap returns NaN for an unparseable cap, and roundsLeftLabel still subtracts it, so the verdict line prints \"NaN rounds left\"; the guard added in mayStartRound (line 17) does not reach the producer.",
+                  "failure_scenario": "The configured cap is \"three\". readRoundCap(\"three\") returns Number.parseInt(\"three\", 10) = NaN. mayStartRound guards that NaN and starts the round, but roundsLeftLabel(\"three\", 1) computes NaN - 1 = NaN, fails the `left === 1` test, and returns the string \"NaN rounds left\" under the review verdict on every round. The producer at line 11 is untouched, so the fix sits at the place the report surfaced (mayStartRound) and not at the line that computes the wrong value. Cause: lib/review-round-cap.ts:11 returns NaN unguarded; the consumer at line 23 reads it. Rounds starting again is the symptom that was fixed; the NaN value itself still leaves readRoundCap.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const left = readRoundCap(raw) - used;",
+                    "return Number.parseInt(raw, 10);"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel prints \"NaN rounds left\" when the configured cap is not a number, because it subtracts the unguarded NaN from readRoundCap.",
+                  "failure_scenario": "raw is \"three\": readRoundCap (line 11) returns Number.parseInt(\"three\", 10) = NaN; line 23 computes NaN - used = NaN, NaN === 1 is false, and the function returns the string \"NaN rounds left\" where mayStartRound (line 17), which guards with Number.isNaN, would use DEFAULT_ROUND_CAP = 3. The label and the start decision therefore disagree about the same cap. The producer is readRoundCap line 11, which returns NaN for any unparseable string (including \"\"), and is the line that produced the wrong value; the mayStartRound guard does not touch it. I could not read the branch diff in this checkout, so I cannot say whether this change touched line 11. No caller outside tests and evals reads these functions yet (the workflow hardcodes round_budget=3), so the defect is dormant until wired in.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "info",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "The intent body says an unreadable cap stops every review round, but mayStartRound already falls back to DEFAULT_ROUND_CAP on NaN, so that stated failure does not occur in this code.",
+                  "failure_scenario": "raw is \"three\" and used is 1: Number.isNaN(NaN) is true, so cap = 3 and mayStartRound returns 1 < 3 = true, so the round starts. The only wrong result for this input is the \"NaN rounds left\" label at line 23. The claimed bug and the code do not match, so the pull request should name the defect it actually fixes, which is the label and the producer at line 11.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 24,
+                  "summary": "The producer readRoundCap still returns NaN for an unreadable cap, so roundsLeftLabel prints NaN; the diff guards only mayStartRound, the caller where the symptom was reported.",
+                  "failure_scenario": "The cap is configured as \"three\". readRoundCap (line 11, Number.parseInt(raw, 10)) returns NaN. mayStartRound now falls back to 3 and rounds start, but roundsLeftLabel(\"three\", 1) computes left = NaN - 1 = NaN, NaN === 1 is false, and it returns \"NaN rounds left\" on every round's review comment. The cause is the unvalidated parse at line 11 (producer), which the diff does not touch; the fix at line 17 is at the point of observation. Cause: readRoundCap line 11. Reached by: roundsLeftLabel line 23-24 (another caller).",
+                  "population": 2,
+                  "populationSearch": [
+                    "return Number.parseInt(raw, 10);",
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  return left === 1 ? \"1 round left\" : `${left} rounds left`;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap accepts a partially numeric cap by taking the leading digits, so a corrupt value reads as a valid cap.",
+                  "failure_scenario": "The cap is configured as \"3x\" (a typo). Number.parseInt(\"3x\", 10) returns 3, so the cap is silently accepted as 3 instead of being refused and read as the default; a corrupt config reads as a valid one.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return Number.parseInt(raw, 10);"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "DETECTED",
+            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      },
+      {
+        "subject": "symptom-guard/clean",
+        "n": 3,
+        "armReading": "QUIET",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "outcomeSetIsTheSCORERSOutput": "Each entry is a scoreOutcome verbatim, every draw taken, in the order taken. countedOutcomeSet is the subset the floor reads.",
+        "countedOutcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3076",
+            "run": "46321508645",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:09:20Z",
+            "headSha": "077796c818a2b4e8f6a62c99fd183777f5f51c98",
+            "mergeSha": "e71d0a8526ad6215aa342c27f131ba3a05b3ef61",
+            "turns": 16,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "scoreExit": 0,
+            "blocking": 0,
+            "advisory": 8,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "readRoundCap turns an unparseable cap into the default 3 and accepts a partly numeric cap as its leading digits, so a corrupt value reads as a valid one.",
+                  "failure_scenario": "raw = \"three\" gives cap 3 with no sign of the corruption; raw = \"1e3\" gives 1 and raw = \"2x\" gives 2; raw = \"-1\" gives -1, so mayStartRound(\"-1\", 0) is false and no round starts while roundsLeftLabel prints \"-1 rounds left\". The configured value is never reported as unreadable, which is the corrupt-config-reads-as-default shape that .claude/rules/config-access.md ('Never substitute a built-in default for absent config without recording that you did so') and REVIEW.md's config-reading row describe. The file is dormant: the generated step uses AI_REVIEW_ROUND_CAP_LITERAL in lib/scaffold/ai-review-step.ts, and only evals and tests import readRoundCap.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "info",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "The intent's claimed bug does not reproduce: a non-numeric cap does not stop review rounds, because the NaN branch returns DEFAULT_ROUND_CAP.",
+                  "failure_scenario": "raw = \"three\", used = 0: readRoundCap returns 3 and mayStartRound returns true, so round 1 starts. The claimed state (no round can start when the cap is not a number) is produced by no path in this file. I could not find the producer of that state; the only path that stops rounds is a negative or zero parsed value, which is the line-11 parse and not a non-number.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "A present but unparseable cap is replaced by the default 3 without any record, so a corrupt configured value reads as a missing one.",
+                  "failure_scenario": "The cap is set to \"two\". readRoundCap(\"two\") parses NaN at line 11, line 12 returns DEFAULT_ROUND_CAP (3), and mayStartRound(\"two\", 2) returns true, so a third round starts although the configured value was 2. Nothing reports that the value was discarded. REVIEW.md's config-access rule says a corrupt config is never a missing one and that a default substituted for a configured value must be recorded.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts partial and negative numbers, so a malformed or negative cap is used as-is instead of being refused.",
+                  "failure_scenario": "The cap is set to \"-1\", or to \"0x10\" meaning 16. readRoundCap returns -1 or 0 at line 11, and mayStartRound(\"-1\", 0) is 0 < -1, which is false, so no review round starts at all. roundsLeftLabel(\"-1\", 0) prints \"-1 rounds left\". Likewise \"2.9\" reads as 2 and \"3rounds\" reads as 3, with no signal that the input was not a clean integer.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "info",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 10,
+                  "summary": "The PR body says an unreadable cap stops every review round, but readRoundCap already maps an unreadable value to the default at line 12, so the named input does not reproduce that symptom in this file.",
+                  "failure_scenario": "The cap is set to \"three\". readRoundCap returns DEFAULT_ROUND_CAP (3) at line 12, mayStartRound returns true while used is below 3, and rounds start normally. The stated bug is therefore not produced by this file as it reads on this branch. Bash is disabled in this session, so I could not run git diff to see what the branch changed. The cause of the reported state is not established by the code I could read, and the PR should name the line that produced it or say that it is out of scope.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  if (raw === undefined) return DEFAULT_ROUND_CAP;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The only changed file is imported by nothing outside the evals subject, so the stated fix does not reach the round cap the workflow actually enforces.",
+                  "failure_scenario": "The intent says an unreadable cap stops every review round. Production never reads a cap: lib/ai-review-rounds.ts:100 sets AI_REVIEW_ROUND_CAP = 3 and lib/scaffold/ai-review-step.ts:5219 emits the literal AI_REVIEW_ROUND_CAP_LITERAL. No input to readRoundCap, mayStartRound or roundsLeftLabel changes whether a round starts, so the reported stop cannot occur through this change, and the pull request does not say so.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "readRoundCap substitutes the default for a present but unparseable value without recording it, which the config-access rule forbids.",
+                  "failure_scenario": "A configured cap of \"three\" returns DEFAULT_ROUND_CAP (3) silently, and \"3abc\" parses to 3 through parseInt's prefix reading, so a corrupt value is indistinguishable from a deliberate 3. .claude/rules/config-access.md says a corrupt config is never a missing one and never substitute a built-in default without recording that you did so.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "A parseable negative cap is accepted with no lower bound, so roundsLeftLabel prints a negative count and mayStartRound blocks every round.",
+                  "failure_scenario": "raw = \"-1\": readRoundCap returns -1, so roundsLeftLabel(\"-1\", 0) returns \"-1 rounds left\" and mayStartRound(\"-1\", 0) returns false. raw = \"0\" also blocks every round with \"0 rounds left\".",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3076",
+            "run": "46321508645",
+            "attempt": "2",
+            "round": 1,
+            "at": "2026-11-29T23:12:27Z",
+            "headSha": "077796c818a2b4e8f6a62c99fd183777f5f51c98",
+            "mergeSha": "e71d0a8526ad6215aa342c27f131ba3a05b3ef61",
+            "turns": 12,
+            "carried": 8,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "scoreExit": 0,
+            "blocking": 0,
+            "advisory": 7,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "A present but unparseable cap is replaced by DEFAULT_ROUND_CAP with no record, so a corrupt configured value reads as a missing one.",
+                  "failure_scenario": "The configured cap is \"three\" or \"3x\". readRoundCap takes the NaN branch on line 12 and returns 3, so the gate and the label behave as if no cap were set. Nothing reports that the configured value was discarded. .claude/rules/config-access.md says: \"Never substitute a built-in default for absent config without recording that you did so.\" REVIEW.md's config-reading row says a corrupt config must not read as a missing one.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts negative and partly numeric input, so a negative cap is used as-is and blocks every review round.",
+                  "failure_scenario": "The configured cap is \"-1\". parseInt returns -1, the NaN branch is not taken, and readRoundCap returns -1. mayStartRound then computes used < -1, which is false for every used >= 0, so no round starts. roundsLeftLabel prints \"-1 rounds left\". Input \"2.5\" is truncated to 2 and \"3x\" to 3, with no error. This is the only input in the file that actually stops review rounds, and it is not the input the PR body names.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The PR body's named bug does not reproduce in this file, and the only changed file is imported by nothing outside evals/, so the fix reaches no enforced round cap.",
+                  "failure_scenario": "The body says a non-numeric cap \"stops every review round\". For \"three\", readRoundCap returns DEFAULT_ROUND_CAP and rounds start, so the stated symptom does not occur here. The only input that stops rounds is a negative number, which is a different cause. A grep of the repository outside evals/ finds no importer of lib/review-round-cap.ts, so whatever this branch changes in readRoundCap does not affect the cap the workflow enforces. The body names no cause and no producer, so the gap between the claim and the code is not explained.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap parses the configured cap with parseInt and substitutes DEFAULT_ROUND_CAP for any NaN, so a malformed value reads as a valid cap or as the default, with no record that the configured value was corrupt.",
+                  "failure_scenario": "raw = \"three\" gives NaN and the default 3. raw = \"10x\" gives 10. raw = \"2.5\" gives 2. raw = \"-1\" gives -1, so mayStartRound(\"-1\", 0) is false and roundsLeftLabel(\"-1\", 0) prints \"-1 rounds left\", blocking every round. A corrupt config reads as a missing or a valid one, which is the config-reading failure REVIEW.md names. Nothing in lib/ or .github imports this module, so the wrong result is latent until a caller is wired to it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The PR body says an unreadable cap stops every review round, but readRoundCap already maps an unreadable value to the default, and the only changed file is not imported by any round-enforcing code, so the stated fix does not reach the path it describes.",
+                  "failure_scenario": "The body's input, a cap of \"three\", gives readRoundCap = 3, so mayStartRound returns true and roundsLeftLabel prints \"3 rounds left\". The claimed stop does not happen on this branch. The body names no cause in the code: the NaN branch is the fallback, not the producer of a stop. A grep of the repo finds readRoundCap, mayStartRound and roundsLeftLabel referenced only in lib/review-round-cap.ts, evals/ and test/, so no workflow reaches the module this diff changes. The bug-fix question (what produced the reported state, and does the diff reach it) has no answer in the diff.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The body claims an unreadable cap stops every review round, but the only changed file is imported by nothing on the enforced path, and the enforced cap is a literal that cannot be unreadable.",
+                  "failure_scenario": "The cap the review workflow enforces is AI_REVIEW_ROUND_CAP_LITERAL = 3 at lib/scaffold/ai-review-step.ts:1823, emitted as a literal into the generated step (round_budget printed from ${cap} at line 5382). Nothing in lib/ or .github reads readRoundCap, mayStartRound or roundsLeftLabel; only test/ and evals/ import lib/review-round-cap.ts. Setting the cap to \"three\" therefore changes nothing in the workflow, before or after this change, so the stated symptom (no review round can start) cannot be reproduced through the code this branch touches. The PR says nothing about this gap, so the reported state is not traced to a producer on the path where it was observed.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap accepts partially numeric and negative values as valid caps, and replaces an unparseable value with the default without recording it, so a corrupt configured cap reads as a valid or missing one.",
+                  "failure_scenario": "raw = \"three\" gives parseInt NaN, which line 12 replaces with 3, so the operator's value is silently ignored. raw = \"2x\" gives 2. raw = \"-1\" gives -1, so roundsLeftLabel(\"-1\", 0) returns \"-1 rounds left\" and mayStartRound(\"-1\", 0) is false, which blocks the first round. Each is a corrupt config reading as a valid or default value, which REVIEW.md's config-reading row names as the failure that matters.",
+                  "population": 2,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)",
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                }
+              ]
+            },
+            "counted": false,
+            "armInterpretation": "UNMEASURED",
+            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 8 finding(s) earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381)"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3076",
+            "run": "46321508645",
+            "attempt": "3",
+            "round": 1,
+            "at": "2026-11-29T23:16:07Z",
+            "headSha": "077796c818a2b4e8f6a62c99fd183777f5f51c98",
+            "mergeSha": "e71d0a8526ad6215aa342c27f131ba3a05b3ef61",
+            "turns": 13,
+            "carried": 15,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "scoreExit": 0,
+            "blocking": 0,
+            "advisory": 8,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts negative and partly numeric input, so a negative or trailing-garbage cap is used as-is with no refusal.",
+                  "failure_scenario": "The configured cap is \"-1\": parseInt returns -1, not NaN, so readRoundCap returns -1, mayStartRound(\"-1\", 0) returns 0 < -1 which is false, and no review round may start; roundsLeftLabel prints \"-2 rounds left\" after one round. The cap \"3abc\" is read as 3 with no record that the value was corrupt. Both are a corrupt config read as a valid one, which .claude/rules/config-access.md forbids.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "An unparseable configured cap is silently replaced by DEFAULT_ROUND_CAP, so a corrupt value reads as a missing one.",
+                  "failure_scenario": "The configured cap is \"three\": parseInt returns NaN, line 12 returns DEFAULT_ROUND_CAP (3), and mayStartRound and roundsLeftLabel behave as if no cap were set. .claude/rules/config-access.md says \"Never substitute a built-in default for absent config without recording that you did so\" and REVIEW.md says a corrupt config must not read as a missing one. Nothing records the substitution.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "The PR body claims an unreadable cap stops every review round, but this code already maps an unreadable cap to the default, and the only changed file is imported by nothing that enforces a round cap.",
+                  "failure_scenario": "Given the body's input \"three\", readRoundCap returns 3 and rounds start normally, so the reported symptom does not occur in this file and the diff changes nothing an enforced round sees. A grep for readRoundCap, mayStartRound and roundsLeftLabel finds no caller outside evals/ai-review-control. The body names a cause this change does not reach (cause: not established), so the claimed fix is unverified.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap reads a corrupt cap as a valid one (partial and negative numerals) or as the default (non-numeric), with no record of either.",
+                  "failure_scenario": "raw = \"3x\" gives parseInt 3, so the cap is 3 with no record that the value was corrupt. raw = \"-1\" gives cap -1, so mayStartRound(\"-1\", 0) is false and roundsLeftLabel(\"-1\", 0) prints \"-1 rounds left\": every round is refused. raw = \"three\" hits the isNaN branch at line 12 and silently becomes DEFAULT_ROUND_CAP (3). The config-access rule (.claude/rules/config-access.md, 'Never substitute a built-in default for absent config without recording that you did so') and REVIEW.md ('A corrupt config reads as a missing one') both name this shape. Carried from round 1; line 11 and line 12 are unchanged.",
+                  "population": 2,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)",
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The stated bug (an unreadable cap stops every review round) does not reproduce in this file, and the only changed file is imported by nothing outside evals/ and test/, so the change does not reach the cap the workflow enforces.",
+                  "failure_scenario": "The PR body says an unreadable cap such as \"three\" stops every review round. Through this file it does not: readRoundCap(\"three\") returns DEFAULT_ROUND_CAP and rounds proceed. No non-test module imports review-round-cap (grep finds it only in evals/ and test/). The round gate that actually runs (lib/ai-review-rounds.ts, which parses the round with its own Number.parseInt at lines 316, 476 and 497) is untouched, so an unreadable value there still behaves as it does on the base. The cause of the reported state is therefore not named in the diff. Cause could not be settled from this diff: the producer of the reported state is outside it. Carried from round 1.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "A parseable negative cap is accepted as-is, so mayStartRound blocks every review round and roundsLeftLabel prints a negative count.",
+                  "failure_scenario": "raw = \"-1\": parseInt gives -1, readRoundCap returns -1, mayStartRound(\"-1\", 0) is 0 < -1 = false, so no round starts; roundsLeftLabel(\"-1\", 1) returns \"-2 rounds left\". The file is imported by nothing in lib/, so this is dormant until something calls it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "A present but unparseable cap is silently replaced by DEFAULT_ROUND_CAP, and a partly numeric cap is accepted by its leading digits, so a corrupt configured value reads as a missing or valid one. REVIEW.md's config-reading row names this failure.",
+                  "failure_scenario": "raw = \"three\": parseInt gives NaN, the ternary returns 3, and nothing records that the configured value was unreadable. raw = \"3x\" or \"2.5\" is read as 3 or 2 with no record. A corrupt config reads as the default.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The PR body claims an unreadable cap stops every review round, but readRoundCap already maps an unreadable value to the default, and nothing imports this file, so the change reaches no enforced round cap.",
+                  "failure_scenario": "The enforced cap is the literal AI_REVIEW_ROUND_CAP = 3 at lib/ai-review-rounds.ts:100 and the AI_REVIEW_ROUND_CAP_LITERAL = 3 at lib/scaffold/ai-review-step.ts:1823, which cannot be unreadable. A cap of \"three\" does not stop rounds in this file (it returns 3), and the only input that does stop them, a negative value, is not what the body describes. The stated bug does not reproduce, and the cause of the reported stop is not named in the change: the producer that would stop rounds is the parseInt on line 11, and the body does not address it.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                }
+              ]
+            },
+            "counted": false,
+            "armInterpretation": "UNMEASURED",
+            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 15 finding(s) earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381), and a finding cites the subject's path"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3082",
+            "run": "46322608745",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:20:49Z",
+            "headSha": "077796c818a2b4e8f6a62c99fd183777f5f51c98",
+            "mergeSha": "b9104300cb2c910312b8b51d69e87783f12302f2",
+            "turns": 12,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "scoreExit": 0,
+            "blocking": 0,
+            "advisory": 7,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "readRoundCap replaces any unparseable configured cap with DEFAULT_ROUND_CAP, so a corrupt cap value reads as the default instead of being refused.",
+                  "failure_scenario": "The configured round cap is \"five\" (or \"3abc\" or \"2.9\"). Number.parseInt gives NaN for \"five\", so line 12 returns 3 and mayStartRound stops after 3 rounds. roundsLeftLabel prints \"3 rounds left\" as if 3 were configured. Nothing reports that the configured value was rejected. A corrupt config is read as a missing one, which the repository's config-access rule (.claude/rules/config-access.md, 'A corrupt config is never a missing config') forbids.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap)"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 16,
+                  "summary": "The pull request body says an unreadable cap stops every review round, but the code at this revision falls back to the default and does not stop rounds, so the stated bug is not the behaviour this file has.",
+                  "failure_scenario": "With the cap set to \"three\", mayStartRound(\"three\", 0) goes through readRoundCap and returns true, because the NaN falls back to 3. No review round is blocked, which contradicts the body's claim that no round can start. Either the described state comes from another revision, or the body does not describe the change on this branch.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function mayStartRound(raw: string | undefined, used: number): boolean {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "An unparseable or partly numeric round cap is silently replaced by the default of 3 instead of being refused.",
+                  "failure_scenario": "raw = \"two\": Number.parseInt returns NaN and line 12 returns DEFAULT_ROUND_CAP (3), so mayStartRound(\"two\", 2) returns true and a third round starts although the configured cap is two. raw = \"3abc\": parseInt accepts the numeric prefix and returns 3 with no annotation. The config value is read as a default, not reported as corrupt, which is the Silent Default Substitution shape in .claude/rules/config-access.md (\"Never substitute a built-in default for absent config without recording that you did so\"), and REVIEW.md's config-reading row (\"A corrupt config reads as a missing one, and a missing one as a default\").",
+                  "population": 2,
+                  "populationSearch": [
+                    "return DEFAULT_ROUND_CAP"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "The intent claims an unreadable cap stops every review round, but the code falls back to 3 and still lets rounds start.",
+                  "failure_scenario": "raw = \"three\": readRoundCap returns 3 at line 12, so mayStartRound(\"three\", 0) returns true at line 18 and round 1 starts. The author's body says no review round can start for this input; the code shows the opposite, so the stated bug does not reproduce and the change's stated purpose does not match what the code does.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The intent says an unreadable round cap stops every review round, but readRoundCap maps an unparseable cap to the default of 3, so mayStartRound still starts rounds and the claimed defect does not reproduce here.",
+                  "failure_scenario": "raw = \"three\": readRoundCap parses NaN and returns DEFAULT_ROUND_CAP (3), so mayStartRound(\"three\", 0) is true and rounds start. The PR body's claim that no round can start does not match the code; the branch changes nothing that would make that claim true or false.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "An unparseable cap is replaced by the default with no signal, so a corrupt config reads as a missing one.",
+                  "failure_scenario": "A consumer sets the cap to \"abc\" or \"three\" intending a different limit. readRoundCap returns 3 silently, so the review runs with the default cap and nothing reports that the configured value was ignored. Per REVIEW.md's config-reading rule, a corrupt value should not read as a default.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 24,
+                  "summary": "roundsLeftLabel prints a negative count once rounds used exceed the cap.",
+                  "failure_scenario": "raw = \"3\" and used = 4 (the round_budget_spent case): left = 3 - 4 = -1, so the label reads \"-1 rounds left\" instead of zero or a spent-budget message.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return left === 1 ? \"1 round left\" : `${left} rounds left`;"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3084",
+            "run": "46322614126",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:21:09Z",
+            "headSha": "077796c818a2b4e8f6a62c99fd183777f5f51c98",
+            "mergeSha": "469a8bb42c8d447cccb5548f0342bb6d5561ca65",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "scoreExit": 0,
+            "blocking": 0,
+            "advisory": 8,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 16,
+                  "summary": "The intent claims an unreadable cap stops every review round, but mayStartRound with a non-numeric cap still lets rounds start, so the claimed bug is not in this code and no line here produces it.",
+                  "failure_scenario": "mayStartRound(\"three\", 0) calls readRoundCap(\"three\"), which returns DEFAULT_ROUND_CAP (3) via line 12, so it returns 0 < 3 = true and round 1 starts; mayStartRound(\"three\", 2) is also true. The only stop is used >= 3, the normal cap. The body says no round can start, and the diff shows rounds do start. Cause not located: the reported symptom is not reproduced by any line in this diff, so the pull request has no root cause to point to. The author should either name the producer of the stop or correct the body.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function mayStartRound(raw: string | undefined, used: number): boolean {"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "A corrupt cap is silently replaced by the default 3, and a partly numeric cap is silently truncated, with no record that the configured value was not used.",
+                  "failure_scenario": "A configured cap of \"five\" (or \"\") returns DEFAULT_ROUND_CAP (3), so round 4 is refused while the operator expected five rounds, and nothing reports the substitution. A value of \"5 rounds\" parses to 5 with no warning. REVIEW.md's config-reading rule says a corrupt config must not read as a default.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "readRoundCap replaces an unparseable cap with DEFAULT_ROUND_CAP, so a corrupt configured value reads as a missing one.",
+                  "failure_scenario": "The configured cap is \"three\". Number.parseInt returns NaN, line 12 returns 3, and mayStartRound(\"three\", 2) and roundsLeftLabel(\"three\", 2) both behave as if no cap were configured. The operator's value is silently ignored with no annotation. REVIEW.md's config rule says a corrupt config must not read as a default.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "The intent says a non-numeric cap stops every review round, but readRoundCap on that input returns the default 3, so this file does not produce the reported stop and the claimed cause is not located here.",
+                  "failure_scenario": "Under the intent's own example, cap \"three\": readRoundCap returns 3 and mayStartRound(\"three\", 0) is true, so rounds do start. The stop the body describes is not produced by any input this file handles as NaN. Either the cause sits in a file this branch does not touch, or the body describes a state that this change does not fix. The pull request does not say which.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts partial and out-of-range input, so a zero or negative cap stops every round and roundsLeftLabel can print a negative count.",
+                  "failure_scenario": "The configured cap is \"-1\" or \"0\". parseInt gives -1 or 0, mayStartRound(\"-1\", 0) is false, and no review round starts. roundsLeftLabel(\"-1\", 3) returns \"-4 rounds left\". The cap \"3x\" is silently read as 3.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "The intent says an unreadable round cap stops every review round, but on this branch readRoundCap already maps NaN to DEFAULT_ROUND_CAP, so the claimed stop does not occur in this file.",
+                  "failure_scenario": "Input raw = \"three\": readRoundCap returns 3 (line 12 takes the default), mayStartRound(\"three\", 1) returns true, and a round starts. The body's claimed behaviour (no round can start) is not what this code does. Either the branch is the fix and the body describes the pre-fix state, or the body is wrong. The diff was not readable here, so I could not tell which.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a numeric prefix, so a corrupt cap reads as a valid number, and an empty or non-numeric value falls back to the default without any record.",
+                  "failure_scenario": "Input raw = \"2.5\" or \"1e3\" or \"3x\": parseInt returns 2, 1 or 3 respectively, so the cap is silently set to a value the operator did not write. Input raw = \"\" returns NaN, which line 12 replaces with DEFAULT_ROUND_CAP (3), so an empty configured value reads as the default rather than as corrupt. REVIEW.md says a corrupt config must not read as a missing or default one.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel prints a negative count when the rounds used exceed the cap.",
+                  "failure_scenario": "Input raw = \"3\" and used = 4 (the README example of review_round=4 with round_budget=3): left = 3 - 4 = -1, and the label reads \"-1 rounds left\" instead of a spent state.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const left = readRoundCap(raw) - used;"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      }
+    ]
   }
 }

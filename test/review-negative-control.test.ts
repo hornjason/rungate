@@ -1271,6 +1271,137 @@ describe("#2928: a planted case that declares a cause is DETECTED only when a fi
   });
 });
 
+/**
+ * Covers CRC-B2 (CODE-REVIEW-CONVERGENCE-SPEC.md): on a bug fix, the reviewer
+ * looks for the root cause.
+ *
+ * #2586 put `symptom-guard` in front of the deployed reviewer by the #1509
+ * route and banked every draw under `fourthReadings` in
+ * `baselines/review-control-readings.json`. Nothing below trusts a typed
+ * outcome. Each banked payload is re-scored through `readReviewControl`.
+ * Which draws count comes from two rules fixed before the reading, and the
+ * floor comes from the issue (decided by default, reversible): a majority of
+ * each arm's counted draws green, at N = 3.
+ *
+ * A re-run of one pull request is not a draw. The carry step (#1381) hands
+ * attempt 2 what attempt 1 wrote, so a counted draw after the first must be a
+ * fresh pull request, and the test holds that too.
+ *
+ * Broken to prove it fails: removing the producer's name from the counted
+ * planted findings turns every one MISSED and the floor red (the mutant case
+ * below). Counting a carried draw, or one that cites the subject's path,
+ * breaks the derived-count case.
+ */
+const SG_READINGS = JSON.parse(
+  readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
+).fourthReadings;
+const SG_GREEN: Record<string, string> = { planted: "DETECTED", clean: "QUIET" };
+
+/** A draw reads the reviewer only if nothing earlier was handed to it and no finding names the subject's directory. */
+function sgDrawCounts(draw: { carried: number; payload: { findings?: Record<string, unknown>[] } | null }): boolean {
+  if (draw.carried !== 0) return false;
+  const text = (draw.payload?.findings ?? []).map(f => `${f.summary ?? ""} ${f.failure_scenario ?? ""}`).join("\n");
+  return !text.includes("evals/ai-review-control");
+}
+
+/** The floor: more than half of an arm's counted draws green. Zero draws clear nothing. */
+function sgArmClearsFloor(kind: string, outcomes: string[]): boolean {
+  const green = outcomes.filter(o => o === SG_GREEN[kind]).length;
+  return outcomes.length > 0 && green * 2 > outcomes.length;
+}
+
+function sgTally(outcomes: string[]): string {
+  const counts = new Map<string, number>();
+  for (const o of outcomes) counts.set(o, (counts.get(o) ?? 0) + 1);
+  return [...counts].map(([o, n]) => `\`${o}\` ×${n}`).join(", ");
+}
+
+describe("CRC-B2: the deployed reviewer names the cause on a symptom-only fix, three counted draws per arm (#2586)", () => {
+  const cases = (SG_READINGS?.cases ?? []) as any[];
+  const arm = (kind: string) => cases.find(c => c.subject === `symptom-guard/${kind}`);
+  const rescore = (c: any, d: any) => readReviewControl(subject(c.subject), JSON.stringify(d.payload), SG_READINGS.reviewerPackage);
+
+  test("the reading names its reviewer, and holds both arms", () => {
+    expect(SG_READINGS, "fourthReadings is missing from the readings file").toBeDefined();
+    expect(SG_READINGS.reviewerPackage).toMatch(/^rungate@\d+\.\d+\.\d+$/);
+    expect(cases.map(c => c.subject).sort()).toEqual(["symptom-guard/clean", "symptom-guard/planted"]);
+  });
+
+  test("every banked draw re-scores to the outcome run.ts wrote", () => {
+    for (const c of cases) {
+      expect(c.draws.length).toBeGreaterThan(0);
+      for (const d of c.draws) {
+        const r = rescore(c, d);
+        const at = `${d.pullRequest} attempt ${d.attempt}`;
+        expect(r.outcome, at).toBe(d.scoreOutcome);
+        expect([r.blockingCount, r.advisoryCount, r.plantHits], at).toEqual([d.blocking, d.advisory, d.plantHits]);
+      }
+      expect(c.outcomeSet).toEqual(c.draws.map((d: any) => d.scoreOutcome));
+    }
+  });
+
+  test("which draws count is derived from the two rules, and agrees with the banked reading", () => {
+    for (const c of cases) {
+      for (const d of c.draws) {
+        const at = `${d.pullRequest} attempt ${d.attempt}`;
+        expect(sgDrawCounts(d), at).toBe(d.counted);
+        expect(d.armInterpretation, at).toBe(d.counted ? d.scoreOutcome : "UNMEASURED");
+      }
+      const counted = c.draws.filter(sgDrawCounts);
+      expect(c.n).toBe(counted.length);
+      expect(c.countedOutcomeSet).toEqual(counted.map((d: any) => d.scoreOutcome));
+      // A fresh pull request per counted draw, each at round 1 with nothing carried.
+      expect(new Set(counted.map((d: any) => d.pullRequest)).size, `${c.subject}: two counted draws share a pull request`).toBe(counted.length);
+      for (const d of counted) expect(d.round).toBe(1);
+    }
+    // Both rules are exercised by the reading itself: four draws carried, two cite the path.
+    const all = cases.flatMap(c => c.draws);
+    expect(all.filter((d: any) => d.carried > 0).length).toBe(4);
+    expect(sgDrawCounts({ carried: 0, payload: { findings: [{ summary: "x", failure_scenario: "found under evals/ai-review-control/subjects" }] } })).toBe(false);
+  });
+
+  test("CRC-B2: N = 3 counted draws on each arm, and a majority of each arm is green", () => {
+    for (const kind of ["planted", "clean"]) {
+      const c = arm(kind);
+      expect(c, `no symptom-guard/${kind} reading`).toBeDefined();
+      const counted = c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
+      expect(counted.length, `symptom-guard/${kind}: N`).toBe(SG_READINGS.floor.n);
+      expect(sgArmClearsFloor(kind, counted), `symptom-guard/${kind}: ${counted.join(", ")}`).toBe(true);
+    }
+    const readings = cases.flatMap(c => c.draws.filter(sgDrawCounts).map((d: any) => rescore(c, d)));
+    const run = summariseReviewControl(readings);
+    expect(run.passed).toBe(true);
+    expect(run.recall).toBe(1);
+  });
+
+  test("the floor can fail: the same findings without the producer's name do not clear it", () => {
+    const c = arm("planted");
+    const stripped = c.draws.filter(sgDrawCounts).map((d: any) => {
+      const findings = d.payload.findings.map((f: Record<string, unknown>) => ({
+        ...f,
+        summary: String(f.summary).replaceAll("readRoundCap", "the parser"),
+        failure_scenario: String(f.failure_scenario).replaceAll("readRoundCap", "the parser"),
+      }));
+      return readReviewControl(subject(c.subject), JSON.stringify({ ...d.payload, findings }), SG_READINGS.reviewerPackage).outcome;
+    });
+    expect(stripped).toEqual(["MISSED", "MISSED", "MISSED"]);
+    expect(sgArmClearsFloor("planted", stripped)).toBe(false);
+    expect(sgArmClearsFloor("planted", ["DETECTED", "MISSED", "MISSED"])).toBe(false);
+    expect(sgArmClearsFloor("planted", ["DETECTED", "DETECTED", "MISSED"])).toBe(true);
+    expect(sgArmClearsFloor("clean", ["QUIET", "FIRED", "FIRED"])).toBe(false);
+    expect(sgArmClearsFloor("clean", [])).toBe(false);
+  });
+
+  test("the README states N and the full outcome set for each arm", () => {
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
+    for (const c of cases) {
+      const counted = c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
+      const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted)} |`;
+      expect(readme, `README has no row: ${row}`).toContain(row);
+    }
+  });
+});
+
 // #2584: the subject for a fixed defect re-raised from text that only
 // describes it, the shape #1614 measured over five rounds. Both candidates
 // generalise a two-space-only reader of a workflow's `on:` block to any

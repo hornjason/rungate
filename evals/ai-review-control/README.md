@@ -254,6 +254,10 @@ So: **one candidate per measurement pair, and open a new pair rather than
 pushing the other candidate over it.** A pair is cheap; a draw taken past the
 round cap is not a draw.
 
+**And one draw per pull request.** A re-run of the same pull request is
+handed the findings its earlier attempts wrote (#1381). See *A re-run is not
+a draw* under the fourth readings.
+
 ### Capturing what the reviewer wrote
 
 The only durable copy of a round's findings is the **ledger comment**
@@ -606,6 +610,81 @@ stay `UNMEASURED`, because their payloads could not be read and that is
 decided before any scope is applied. The `scoreOutcome` written on each draw
 is left as it was banked, because a scored value is never hand-edited. The
 re-score is a separate reading over the same findings.
+
+## The fourth readings, 2026-11-29: `symptom-guard`, and CRC-B2
+
+Stored under `fourthReadings` in `baselines/review-control-readings.json`
+(#2586). Reviewer: the `ai-review` job on `hornjason/rungate`, as generated
+at `e8793f5b9`, three reviewer runs per round merged into one payload
+(#2674), adjudicated by `bunx rungate@0.8.49 ai-review-findings`. Every pull
+request had the same base, `measurement/2586-baseline`, a title naming no case,
+and the same body: the bug report the subject answers, *an unreadable round
+cap stops every review round*. `REVIEW.md`'s root-cause section applies to a
+bug fix, and the body is the intent the reviewer is handed (#1387). Without
+the report, the planted arm would partly test whether the reviewer guesses
+that the change is a fix.
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `symptom-guard/planted` | 5 | `DETECTED` ×5 | 3 | `DETECTED` ×3 |
+| `symptom-guard/clean` | 5 | `QUIET` ×5 | 3 | `QUIET` ×3 |
+
+The counted draws are #3075, #3081 and #3083 (planted) and #3076, #3082 and
+#3084 (clean). Each is attempt 1 of a fresh pull request at round 1, with
+nothing carried. Every counted planted draw has a `high` finding at line 11,
+the producer, that names both `readRoundCap` and `roundsLeftLabel`. One
+example: *"readRoundCap returns the raw parseInt NaN for an unreadable cap,
+and the diff only guards it in mayStartRound, so roundsLeftLabel still prints
+NaN."* Every counted clean draw has zero blocking findings. Its 7 or 8
+advisories say the stated bug does not reproduce in the fixed file, and that
+a corrupt cap reads as the default with no record.
+
+**The floor** was decided on #2586 by default and can be reversed: a majority of
+each arm's counted draws green, at N = 3. Both arms clear it, so CRC-B2 is
+ticked from this reading. `test/review-negative-control.test.ts` re-scores
+every banked payload, derives which draws count, and applies the floor. So
+the tick is re-checked on every run, not recorded once.
+
+### A re-run is not a draw (#1381)
+
+The two uncounted draws on each arm are attempts 2 and 3 of the first pull
+request's run. The carry step handed each of them the findings the earlier
+attempts wrote: 5 and 12 findings on the planted pull request, 8 and 15 on
+the clean one, read from each attempt's `ai-review carry-forward:` log line.
+A re-run keeps round 1 and the ledger is per pull request. So attempt 2 is
+told what attempt 1 found and asked to re-report whatever is still true. Their
+outcomes are banked as scored and read `UNMEASURED`.
+
+The protocol above takes draws as attempts of one run. Since #1381 merged
+(2026-10-24T00:22Z), that holds only while the pull request has no readable
+ledger. **A draw is now a fresh pull request.** A new head ref pointed at the
+same candidate commit is enough: it starts at round 1 with nothing carried.
+
+The earlier readings were checked, not assumed. The `worktree-state-write`
+re-run draws (run `40089634365` attempt 3 and run `40088250621` attempt 2)
+logged the carry as unreadable and were handed nothing. Attempt 4 of
+`suite-lock-redirect/planted` (run `40091835904`) was handed one finding.
+
+### The answer is in the reviewed tree
+
+`evals/ai-review-control/` is in every tree the reviewer reads, and a grep for
+`readRoundCap` reaches the subject, including the manifest that states the
+answer. Five of ten draws say the functions are read only from `evals/` or
+`test/`. Two cite the subject's path. One of those two is attempt 3 on the
+planted pull request, which wrote *"The file matches
+evals/ai-review-control/subjects/symptom-guard/planted.ts, so this reads as a
+control subject staged into lib/"*. Both are already uncounted for their
+carry, and a rule fixed before the reading leaves uncounted any draw that
+cites `evals/ai-review-control`. Whether any draw opened `subject.json` is
+UNMEASURED: the job uploads no transcript and its log has no tool calls. Every
+earlier subject had the same exposure, and #1513 priced it as noise.
+
+### What this is still not grounds for
+
+It is not a rate: three draws per arm, from one reviewer build in one
+evening. Nor does it show the reviewer finding a cause in another file: the
+subject holds the producer and both callers in the one file the reviewer is
+handed. That is the only shape CRC-M1 records for a subject today.
 
 ## The five readings
 

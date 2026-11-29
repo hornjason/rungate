@@ -585,7 +585,13 @@ const UNCLAIMED_RATCHET = 150;
 // by its old name in either form, a reading of the whole tree that no
 // registered pattern expresses; test/ship-skill-name.test.ts names it
 // (2026-11-28).
-const CLAIMED_UNBINDABLE = 223;
+// 224: CRC-B2 (#2586) ticked by `sync-sc-status --only CRC-B2` — on a bug
+// fix the deployed reviewer names the cause, read as three counted draws per
+// arm of the symptom-guard control subject and held to a majority floor, a
+// reading of banked reviewer payloads that no registered pattern expresses;
+// the CRC-B2 describe in test/review-negative-control.test.ts names it
+// (2026-11-29).
+const CLAIMED_UNBINDABLE = 224;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
