@@ -42,9 +42,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AI_REVIEW_DEPTHS,
   AI_REVIEW_JOB,
   AI_REVIEW_RUNS,
   AI_REVIEW_WORKFLOW_FILE,
+  type AiReviewActionRefs,
+  type ReviewDepthDecision,
+  type VertexCiConfig,
+  type VertexCiDecision,
   buildAuthDetectScript,
   buildAuthDetectStep,
   buildBaselineScript,
@@ -68,7 +73,8 @@ import {
   stripScriptComments,
   vertexCiConfig,
 } from "../lib/scaffold/ai-review-step";
-import { createCiWorkflows } from "../lib/scaffold/steps";
+import * as AI_REVIEW_STEP from "../lib/scaffold/ai-review-step";
+import { createCiWorkflows, readHarnessVersion } from "../lib/scaffold/steps";
 
 /** GitHub's limit, for the failure message: 500 KiB. */
 const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
@@ -92,10 +98,15 @@ function budgetReading(label: string, text: string): string {
 
 /** The ai-review workflow the scaffold writes for this repository's own config. */
 function generatedForThisRepo(): string {
+  return generatedFor(readFileSync(CONFIG_PATH, "utf8"));
+}
+
+/** The ai-review workflow the scaffold writes for a config.json holding this text. */
+function generatedFor(configText: string): string {
   const root = mkdtempSync(join(tmpdir(), "rg-3036-size-"));
   try {
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
-    writeFileSync(join(root, ".claude", "rungate", "config.json"), readFileSync(CONFIG_PATH, "utf8"));
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), configText);
     writeFileSync(join(root, "package.json"), readFileSync(join(REPO, "package.json"), "utf8"));
     writeFileSync(join(root, ".bun-version"), readFileSync(join(REPO, ".bun-version"), "utf8"));
     createCiWorkflows(root, [], { force: true });
@@ -310,30 +321,44 @@ const VERTEX = vertexCiConfig(CI);
 const DEPTH = reviewDepthConfig(CI);
 const VERSION = "0.0.0-fixture";
 
+/** A script the step emitters write into a `run:` body, and the builder that wrote it. */
+type NamedScript = { name: string; script: string };
+
 /**
- * Every script the two step emitters write into a `run:` body, by builder.
- * `buildKeepExecutionScript` is emitted once per run and `buildDriftScript`
- * after every run, so both appear `AI_REVIEW_RUNS` times.
+ * Every script the two step emitters write into a `run:` body, by builder,
+ * for one reading of the config. `buildKeepExecutionScript` is emitted once
+ * per run and `buildDriftScript` after every run, so both appear
+ * `AI_REVIEW_RUNS` times.
  */
-const SCRIPTS: string[] = [
-  buildAuthDetectScript(VERTEX),
-  buildPrepareScript(),
-  ...(VERTEX.config === null ? [] : [buildCredsRelocateScript()]),
-  buildRestoreScript(),
-  buildRoundsScript(),
-  buildChangedFilesScript(),
-  buildCarryScript(),
-  buildBaselineScript(),
-  buildSealInputsScript(),
-  ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => buildKeepExecutionScript(i + 1)),
-  ...Array.from({ length: AI_REVIEW_RUNS }, () => buildDriftScript()),
-  buildMergeDraftsScript(VERSION),
-  buildPersistScript(),
-  buildThreadsScript(VERSION),
-  buildExecutionStageScript(),
-  buildReviewRunScript(VERSION, DEPTH),
-  buildDisarmScript(),
-];
+function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, version: string): NamedScript[] {
+  return [
+    { name: "buildAuthDetectScript", script: buildAuthDetectScript(vertex) },
+    { name: "buildPrepareScript", script: buildPrepareScript() },
+    ...(vertex.config === null ? [] : [{ name: "buildCredsRelocateScript", script: buildCredsRelocateScript() }]),
+    { name: "buildRestoreScript", script: buildRestoreScript() },
+    { name: "buildRoundsScript", script: buildRoundsScript() },
+    { name: "buildChangedFilesScript", script: buildChangedFilesScript() },
+    { name: "buildCarryScript", script: buildCarryScript() },
+    { name: "buildBaselineScript", script: buildBaselineScript() },
+    { name: "buildSealInputsScript", script: buildSealInputsScript() },
+    ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => ({
+      name: `buildKeepExecutionScript(${i + 1})`,
+      script: buildKeepExecutionScript(i + 1),
+    })),
+    ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => ({
+      name: `buildDriftScript (after run ${i + 1})`,
+      script: buildDriftScript(),
+    })),
+    { name: "buildMergeDraftsScript", script: buildMergeDraftsScript(version) },
+    { name: "buildPersistScript", script: buildPersistScript() },
+    { name: "buildThreadsScript", script: buildThreadsScript(version) },
+    { name: "buildExecutionStageScript", script: buildExecutionStageScript() },
+    { name: "buildReviewRunScript", script: buildReviewRunScript(version, depth) },
+    { name: "buildDisarmScript", script: buildDisarmScript() },
+  ];
+}
+
+const SCRIPTS: string[] = scriptsFor(VERTEX, DEPTH, VERSION).map(s => s.script);
 
 /**
  * Each file's `declare -f` print, in argument order, separated by a marker
@@ -408,4 +433,364 @@ describe("#3036: bash reads every emitted script the same with or without its co
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+/**
+ * #3065: the check above, over every config a consumer can hold.
+ *
+ * The scripts depend on the config. No `ci.vertex` drops the credential
+ * relocation script and changes the auth-detect script, and each
+ * `ci.reviewDepth` writes its own turn budget and lever into the review-run
+ * script. So the same bash check runs over a matrix of configs, built from the
+ * generator's own options rather than listed by hand:
+ *
+ *   ci.vertex       absent | refused | required fields only | every field
+ *   ci.reviewDepth  absent | each of AI_REVIEW_DEPTHS
+ *
+ * Every pair is a cell. The cell with neither key is a config with no `ci`
+ * section at all, which is the defaults. Each cell is scaffolded through
+ * `createCiWorkflows` from a config.json on disk, so its readings are the ones
+ * the scaffold takes.
+ *
+ * A new option reaches the matrix, or a test says it is missing: a new depth
+ * is a new column with no edit here; a new `ci.vertex` field is a type error in
+ * `VERTEX_EVERY_FIELD` until it has a value; a new `ci` key read inside the
+ * module while the scaffold writes any cell, or by an export taking `ci`, by a
+ * get, an `in` or an enumeration, fails the coverage test until it has an
+ * axis; and a new input threaded into either step emitter fails it too, and is
+ * a type error in `EmitterInputsAreTheAxes`. The keys the scaffold reads
+ * outside the module (runs-on, the push branches) are not axes: they reach no
+ * run: body, which a test shows by comparing this repository's run: bodies
+ * with those of a config holding only its axis keys.
+ */
+
+/**
+ * One accepted value per `ci.vertex` field, each different from the default
+ * the reader substitutes when the field is absent. Typed by the field list, so
+ * a field added to `VertexCiConfig` is a type error here until it has a value.
+ */
+const VERTEX_EVERY_FIELD: Record<keyof VertexCiConfig, string> = {
+  project: "fixture-project-3065",
+  workloadIdentityProvider: "projects/123456/locations/global/workloadIdentityPools/fixture/providers/fixture",
+  region: "us-east5",
+  model: "claude-sonnet-5-5",
+};
+
+const VERTEX_FIELDS = Object.keys(VERTEX_EVERY_FIELD) as (keyof VertexCiConfig)[];
+
+/** A `ci.vertex` block holding these fields and no others. */
+const vertexBlock = (fields: readonly (keyof VertexCiConfig)[]) =>
+  Object.fromEntries(fields.map(k => [k, VERTEX_EVERY_FIELD[k]]));
+
+/** The fields the reader refuses the block without: asked of the reader, not listed. */
+const VERTEX_REQUIRED = VERTEX_FIELDS.filter(
+  k => vertexCiConfig({ vertex: vertexBlock(VERTEX_FIELDS.filter(f => f !== k)) }).config === null,
+);
+
+/** The fields the reader fills with a default when they are absent. */
+const VERTEX_DEFAULTED = VERTEX_FIELDS.filter(k => !VERTEX_REQUIRED.includes(k));
+
+/** An axis value of `undefined` is a config without the key. */
+type Axis = { label: string; value: unknown }[];
+
+const VERTEX_AXIS: Axis = [
+  { label: "no ci.vertex", value: undefined },
+  { label: "ci.vertex refused", value: vertexBlock(VERTEX_DEFAULTED) },
+  { label: "ci.vertex with required fields only", value: vertexBlock(VERTEX_REQUIRED) },
+  { label: "ci.vertex with every field", value: vertexBlock(VERTEX_FIELDS) },
+];
+
+const DEPTH_AXIS: Axis = [
+  { label: "no ci.reviewDepth", value: undefined },
+  ...AI_REVIEW_DEPTHS.map(d => ({ label: `ci.reviewDepth ${d}`, value: d })),
+];
+
+/** The `ci` keys the matrix varies, each with its axis. */
+const AXES: Record<string, Axis> = { vertex: VERTEX_AXIS, reviewDepth: DEPTH_AXIS };
+
+type Cell = { label: string; config: { ci?: Record<string, unknown> } };
+
+/** Every combination of one value per axis. */
+const CELLS: Cell[] = Object.entries(AXES)
+  .reduce<{ label: string; ci: Record<string, unknown> }[]>(
+    (cells, [key, axis]) =>
+      cells.flatMap(cell =>
+        axis.map(({ label, value }) => ({
+          label: cell.label === "" ? label : `${cell.label}, ${label}`,
+          ci: value === undefined ? cell.ci : { ...cell.ci, [key]: value },
+        })),
+      ),
+    [{ label: "", ci: {} }],
+  )
+  .map(({ label, ci }) => ({ label, config: Object.keys(ci).length === 0 ? {} : { ci } }));
+
+/** What is recorded when something enumerates `ci`: every key, so no axis list can match it. */
+const EVERY_KEY = "<every key: a reader enumerates ci>";
+
+/** `ci` wrapped so each key read off it is noted: a get, an `in`, a descriptor, or an enumeration. */
+function recordingCi(ci: Record<string, unknown>, note: (key: string) => void): Record<string, unknown> {
+  const noteString = (key: string | symbol) => {
+    if (typeof key === "string") note(key);
+  };
+  return new Proxy(ci, {
+    get: (target, key, receiver) => (noteString(key), Reflect.get(target, key, receiver)),
+    has: (target, key) => (noteString(key), Reflect.has(target, key)),
+    getOwnPropertyDescriptor: (target, key) => (noteString(key), Reflect.getOwnPropertyDescriptor(target, key)),
+    ownKeys: target => (note(EVERY_KEY), Reflect.ownKeys(target)),
+  });
+}
+
+/** An export's source opening with a first parameter named `ci`, as a declaration or an arrow. */
+const CI_FIRST_PARAMETER = /^(?:async\s+)?(?:function\b[^(]*\(\s*ci\b|\(\s*ci\b|ci\s*=>)/;
+
+/**
+ * The `ci` keys the module's exported readers touch: every export whose first
+ * parameter is `ci`, called on every cell's `ci`, so it runs down the path
+ * that cell takes (absent, refused, accepted with defaults, accepted in full,
+ * each depth) and a key read after an early return on one path is read on
+ * another. `scaffold` below covers readers the scaffold calls, whatever they
+ * name the parameter and however the call passes `ci`.
+ */
+function ciKeysRead(): { readers: string[]; keys: string[] } {
+  const exports = AI_REVIEW_STEP as unknown as Record<string, unknown>;
+  const readers = Object.keys(exports)
+    .filter(
+      name => typeof exports[name] === "function" && CI_FIRST_PARAMETER.test(Function.prototype.toString.call(exports[name])),
+    )
+    .sort();
+  const keys = new Set<string>();
+  for (const name of readers) {
+    for (const cell of CELLS) {
+      (exports[name] as (ci: unknown) => unknown)(recordingCi({ ...cell.config.ci }, key => keys.add(key)));
+    }
+  }
+  return { readers, keys: [...keys].sort() };
+}
+
+const AI_REVIEW_STEP_PATH = join("lib", "scaffold", "ai-review-step.ts");
+
+/** A cell's generated workflow, and the `ci` keys the scaffold read while writing it. */
+type Scaffolded = {
+  workflow: string;
+  /** Read with `lib/scaffold/ai-review-step.ts` on the stack: by a reader in the module. */
+  inModule: Set<string>;
+  /** Read with no frame of the module on the stack: by the scaffold itself, for its other lines. */
+  outsideModule: Set<string>;
+};
+
+const SCAFFOLDED = new Map<string, Scaffolded>();
+
+/**
+ * Scaffold a config, recording every `ci` key read off it. The config.json the
+ * scaffold parses is the one place every reader's `ci` comes from, so its `ci`
+ * is wrapped at the parse: a read is recorded whatever function makes it, what
+ * it names its parameter, and whether `ci` reached it as one argument of
+ * several or through an alias. Each read is attributed by the stack at the
+ * moment it happens.
+ */
+function scaffold(configText: string): Scaffolded {
+  const cached = SCAFFOLDED.get(configText);
+  if (cached) return cached;
+  const inModule = new Set<string>();
+  const outsideModule = new Set<string>();
+  const note = (key: string) =>
+    ((new Error().stack ?? "").includes(AI_REVIEW_STEP_PATH) ? inModule : outsideModule).add(key);
+  const parse = JSON.parse;
+  JSON.parse = ((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+    const value = parse(text, reviver);
+    if (text !== configText || value?.ci === null || typeof value?.ci !== "object") return value;
+    return { ...value, ci: recordingCi({ ...value.ci }, note) };
+  }) as typeof JSON.parse;
+  let workflow: string;
+  try {
+    workflow = generatedFor(configText);
+  } finally {
+    JSON.parse = parse;
+  }
+  const result = { workflow, inModule, outsideModule };
+  SCAFFOLDED.set(configText, result);
+  return result;
+}
+
+/** The config.json text a cell is scaffolded from. */
+const cellConfigText = (cell: Cell): string => JSON.stringify(cell.config, null, 2);
+
+/** The run: bodies of the ai-review job in a generated workflow. */
+const runBodies = (workflow: string): string[] =>
+  ((Bun.YAML.parse(workflow) as any).jobs[AI_REVIEW_JOB].steps as { run?: string }[])
+    .filter(s => typeof s.run === "string")
+    .map(s => s.run!);
+
+/**
+ * A function's parameter names, read from its source: the list between its
+ * first `(` and the `)` that closes it, split at top-level commas.
+ */
+function parameterNames(fn: Function): string[] {
+  const src = Function.prototype.toString.call(fn);
+  const pieces: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let piece = "";
+  for (let i = src.indexOf("("); i < src.length; i++) {
+    const c = src[i]!;
+    if (quote !== "") {
+      if (c === "\\") piece += c + (src[++i] ?? "");
+      else {
+        if (c === quote) quote = "";
+        piece += c;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") quote = c;
+    else if ("([{".includes(c) && ++depth === 1) continue;
+    else if (")]}".includes(c) && --depth === 0) {
+      pieces.push(piece);
+      break;
+    } else if (c === "," && depth === 1) {
+      pieces.push(piece);
+      piece = "";
+      continue;
+    }
+    piece += c;
+  }
+  return pieces.map(p => /^\s*(?:\.\.\.)?([A-Za-z_$][\w$]*)/.exec(p)?.[1] ?? p.trim()).filter(n => n !== "");
+}
+
+/**
+ * The inputs the two step emitters take: the two readings the matrix varies,
+ * plus refs, version and indent, which carry no consumer config into a script.
+ * A new input threaded in from the scaffold fails the coverage test, by name,
+ * until it has an axis and this list names it.
+ */
+const EMITTER_PARAMETERS: { buildAuthDetectStep: string[]; buildReviewRunStep: string[] } = {
+  buildAuthDetectStep: ["vertex", "indent"],
+  buildReviewRunStep: ["vertex", "refs", "version", "indent", "depth"],
+};
+
+/** `true` when A and B are the same type. */
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+type Holds<T extends true[]> = T;
+
+/**
+ * The same inputs by type, checked by `bun run typecheck` and never at
+ * runtime: an input whose type changes is a type error here.
+ */
+type EmitterInputsAreTheAxes = Holds<
+  [
+    Same<Parameters<typeof buildAuthDetectStep>, [VertexCiDecision, string?]>,
+    Same<
+      Parameters<typeof buildReviewRunStep>,
+      [VertexCiDecision, AiReviewActionRefs, string, string?, ReviewDepthDecision?]
+    >,
+  ]
+>;
+
+/** Where two `declare -f` prints first differ, for the failure message. */
+function firstDifference(before: string, after: string): string {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  let i = 0;
+  while (i < Math.max(a.length, b.length) && a[i] === b[i]) i++;
+  return `print line ${i + 1}: ${JSON.stringify(a[i] ?? "<none>")} became ${JSON.stringify(b[i] ?? "<none>")}`;
+}
+
+describe("#3065: bash reads every emitted script the same with or without its comments, for every consumer config", () => {
+  test("the axes reach every state the two readers return", () => {
+    // ci.vertex: the reader requires some fields and defaults others, so the
+    // refused cell is a refusal and the required-only cell takes a default.
+    expect(VERTEX_REQUIRED.length).toBeGreaterThan(0);
+    expect(VERTEX_DEFAULTED.length).toBeGreaterThan(0);
+    const vertex = VERTEX_AXIS.map(({ value }) => vertexCiConfig(value === undefined ? {} : { vertex: value }));
+    expect(vertex.map(v => v.config === null)).toEqual([true, true, false, false]);
+    expect(vertex[0]!.reason).toContain("declares no ci.vertex");
+    expect(vertex[1]!.reason).toContain("refused as a whole");
+    for (const k of VERTEX_DEFAULTED) expect(vertex[2]!.config![k]).not.toBe(VERTEX_EVERY_FIELD[k]);
+    expect(vertex[3]!.config).toEqual(VERTEX_EVERY_FIELD);
+    // ci.reviewDepth: absent reads undeclared, and each depth reads as itself.
+    const depth = DEPTH_AXIS.map(({ value }) => reviewDepthConfig(value === undefined ? {} : { reviewDepth: value }));
+    expect(depth.map(d => d.declared)).toEqual([false, ...AI_REVIEW_DEPTHS.map(() => true)]);
+    expect(depth.slice(1).map(d => d.depth)).toEqual([...AI_REVIEW_DEPTHS]);
+    // Every pair, and exactly one of them is the config with no ci section.
+    expect(CELLS.length).toBe(VERTEX_AXIS.length * DEPTH_AXIS.length);
+    expect(CELLS.filter(c => c.config.ci === undefined).map(c => c.label)).toEqual([
+      "no ci.vertex, no ci.reviewDepth",
+    ]);
+  });
+
+  test("the matrix has an axis for every ci key the module reads and every input the step emitters take", () => {
+    const { readers, keys } = ciKeysRead();
+    const scaffolded = CELLS.map(cell => scaffold(cellConfigText(cell)));
+    const inModule = [...new Set(scaffolded.flatMap(s => [...s.inModule]))];
+    // Presence first: the export probe found readers, and the scaffold's reads
+    // were seen and split both ways, so an empty list below is a reading and
+    // not a detector that saw nothing.
+    expect(readers.length).toBeGreaterThan(0);
+    expect(inModule.length).toBeGreaterThan(0);
+    expect(scaffolded.filter((_, i) => CELLS[i]!.config.ci !== undefined).every(s => s.outsideModule.size > 0)).toBe(true);
+    expect([...new Set([...keys, ...inModule])].sort()).toEqual(Object.keys(AXES).sort());
+    expect({
+      buildAuthDetectStep: parameterNames(buildAuthDetectStep),
+      buildReviewRunStep: parameterNames(buildReviewRunStep),
+    }).toEqual(EMITTER_PARAMETERS);
+  });
+
+  test("the ci keys the scaffold reads outside the module change no run: body", () => {
+    // They reach the workflow's other lines (runs-on, the push branches). A
+    // run: body comes only from the two step emitters, so one of these keys
+    // could reach it only as an emitter input, which EMITTER_PARAMETERS pins,
+    // or by the scaffold changing a reading before passing it on. This
+    // repository's config sets most of them, so its run: bodies must be the
+    // ones a config holding only its axis keys gets.
+    const repoText = readFileSync(CONFIG_PATH, "utf8");
+    const repoCi = JSON.parse(repoText).ci as Record<string, unknown>;
+    const axesOnly = { ci: Object.fromEntries(Object.keys(AXES).filter(k => k in repoCi).map(k => [k, repoCi[k]])) };
+    const repo = scaffold(repoText);
+    // Presence first: the comparison varies keys the scaffold does read.
+    expect(Object.keys(repoCi).filter(k => repo.outsideModule.has(k)).length).toBeGreaterThan(0);
+    expect(runBodies(repo.workflow)).toEqual(runBodies(scaffold(JSON.stringify(axesOnly, null, 2)).workflow));
+  });
+
+  const version = readHarnessVersion(REPO);
+  for (const cell of CELLS) {
+    test(`${cell.label}: each run: body is its builder's script stripped, and stripping changes no declare -f print`, () => {
+      const runs = runBodies(scaffold(cellConfigText(cell)).workflow);
+      const scripts = scriptsFor(vertexCiConfig(cell.config.ci), reviewDepthConfig(cell.config.ci), version);
+      // The builder list is every script this config's workflow runs, so the
+      // bash check below covers the whole file and not a list beside it.
+      expect(runs.length).toBe(scripts.length);
+      const want = scripts.map(s => stripScriptComments(s.script).trimEnd() + "\n");
+      expect([...runs].sort()).toEqual([...want].sort());
+
+      const dir = mkdtempSync(join(tmpdir(), "rg-3065-matrix-"));
+      try {
+        const before = bashPrints(dir, scripts.map(s => s.script), "original");
+        const after = bashPrints(dir, scripts.map(s => stripScriptComments(s.script)), "stripped");
+        // Presence first: bash defined every original, so the comparison is
+        // between real prints, and stripping did something to each script
+        // that holds a comment line.
+        expect(before.stderr).toBe("");
+        expect(before.out.length).toBe(scripts.length);
+        expect(before.out.filter(p => !p.startsWith("rg_3036_body"))).toEqual([]);
+        expect(
+          scripts
+            .filter(s => /^[ \t]*#(?!!)/m.test(s.script) && stripScriptComments(s.script) === s.script)
+            .map(s => s.name),
+        ).toEqual([]);
+        // Named before bash's stderr is read: a stripped script bash cannot
+        // define prints UNDEFINED, which this names with its config.
+        const changed = scripts
+          .map((s, i) => ({ s, i }))
+          .filter(({ i }) => after.out[i] !== before.out[i])
+          .map(
+            ({ s, i }) =>
+              `${cell.label} ${JSON.stringify(cell.config)}: ${s.name}: ` +
+              firstDifference(before.out[i]!, after.out[i] ?? ""),
+          );
+        expect(changed).toEqual([]);
+        expect(after.stderr).toBe("");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });
