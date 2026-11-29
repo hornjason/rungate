@@ -5,16 +5,20 @@ import { join } from "path";
 const settingsPath = join(__dirname, "..", ".claude", "settings.json");
 const settings = JSON.parse(readFileSync(settingsPath, "utf-8"));
 
-describe("permissions.deny (#45, narrowed in #62)", () => {
-  test("cat is denied", () => {
-    // "Bash(cat *)" only matches cat as the leading command with an argument,
-    // which is always a file read — no false positives.
-    expect(settings.permissions.deny).toContain("Bash(cat *)");
+describe("permissions.deny (#45, narrowed in #62, cat lifted in #2939)", () => {
+  test("cat is NOT denied (#2939)", () => {
+    // #45 denied "Bash(cat *)" to enforce COMP-7. #2939 retired COMP-7:
+    // Claude Code's Edit and Write tools refuse a file not Read in the
+    // session, and its bypass-mode prompt tells the model to read with cat.
+    // Jason removed the deny entry; this keeps it from coming back.
+    expect(settings.permissions.deny).toBeInstanceOf(Array);
+    expect(settings.permissions.deny).not.toContain("Bash(cat *)");
   });
 
   test("head is NOT denied by glob — the glob cannot see file operands", () => {
     // "Bash(head *)" matched stdin filters too (`bun test | head -20`).
-    // BashToolGuard + lib/bash-file-read.ts handle head precisely instead.
+    // BashToolGuard handled head precisely until #2939 retired COMP-7, and
+    // nothing refuses a head or tail file read since.
     expect(settings.permissions.deny).not.toContain("Bash(head *)");
   });
 
@@ -26,8 +30,9 @@ describe("permissions.deny (#45, narrowed in #62)", () => {
     expect(settings.permissions.allow).not.toContain("Bash(cat *)");
   });
 
-  test("deny array exists and has entries", () => {
+  test("deny array exists", () => {
+    // The length floor went with the cat entry (#2939): the array is empty
+    // today, and an empty array is a reading, unlike an absent key.
     expect(settings.permissions.deny).toBeInstanceOf(Array);
-    expect(settings.permissions.deny.length).toBeGreaterThanOrEqual(1);
   });
 });

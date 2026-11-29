@@ -89,32 +89,6 @@ describe("transcript-checker", () => {
     expect(results[0].status).toBe("FOLLOWED");
   });
 
-  test("checkCompliance returns FOLLOWED for never-cat directive when no cat used", () => {
-    const directives: Directive[] = [
-      makeDirective({ type: "never", text: "Use cat via Bash -- use Read tool instead" }),
-    ];
-    const transcript = makeTranscript([
-      { name: "Read", input: { file_path: "/project/file.ts" } },
-    ]);
-    const results = checkCompliance(directives, transcript);
-
-    expect(results).toHaveLength(1);
-    expect(results[0].status).toBe("FOLLOWED");
-  });
-
-  test("checkCompliance returns VIOLATED for never-cat directive when cat used", () => {
-    const directives: Directive[] = [
-      makeDirective({ type: "never", text: "Use cat via Bash -- use Read tool instead" }),
-    ];
-    const transcript = makeTranscript([
-      { name: "Bash", input: { command: "cat /project/file.ts" } },
-    ]);
-    const results = checkCompliance(directives, transcript);
-
-    expect(results).toHaveLength(1);
-    expect(results[0].status).toBe("VIOLATED");
-  });
-
   test("checkCompliance handles always-type directives", () => {
     const directives: Directive[] = [
       makeDirective({ type: "always", text: "Read AGENTS.md before starting work" }),
