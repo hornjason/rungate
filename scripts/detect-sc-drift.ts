@@ -17,7 +17,7 @@
  *   import { detectDrift } from "./detect-sc-drift"  # Programmatic use
  */
 
-import { existsSync, readdirSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { collectSpecFiles } from "../lib/spec-files";
 import { SC_ID_SOURCE } from "../lib/sc-ids";
 import { join } from "path";
@@ -92,9 +92,10 @@ const READ_EXTENSIONS = new RegExp(`${READ_EXTENSION_SOURCE}$`);
  * `*lib/a.ts*`, `__lib/a.md__`, `_lib/a.ts_` (review round 2 of #2968). Its
  * markers are not a wildcard and not part of the file name. A glob has no
  * matching marker after a whole file name, so `src/` + `**` + `/x.ts` is not
- * emphasis.
+ * emphasis. A glob inside emphasis (`_lib/` + `*.ts_`) is unwrapped the same way, so
+ * its markers never reach the pattern (review round 1 of #3037).
  */
-const EMPHASIS = new RegExp(String.raw`(\*\*|\*|__|_)([\p{L}\p{M}\p{N}_.@~/+-]+?${READ_EXTENSION_SOURCE})\1`, "gu");
+const EMPHASIS = new RegExp(String.raw`(\*\*|\*|__|_)([\p{L}\p{M}\p{N}_.@~/+*-]+?${READ_EXTENSION_SOURCE})\1`, "gu");
 
 /** What one token of criterion prose is, read as a path (#2897). */
 export type PathToken =
@@ -129,11 +130,21 @@ const PATH_OR_GLOB_SPAN = /[\p{L}\p{M}\p{N}_.@~/+*-]+/gu;
  *   (`**` + `/lib/x.ts`, `*` + `/lib/x.ts`, `*lib/gone.ts`), so `**Fix/Bar**`, a
  *   marker at each end, is emphasis and not a glob;
  * - a trailing wildcard directory (`lib/*`, `lib/**`), never a closing marker
- *   after a word (`reader**`).
+ *   after a word (`reader**`);
+ * - one trailing wildcard ending a file name in a path (`lib/x.` + `*`,
+ *   `lib/sc-` + `*`), except after a read extension, where it closes emphasis
+ *   opened in an earlier word (`lib/a.ts` + `*`), as main read it (review
+ *   round 1 of #3037).
  * A glob is matched against the tree (#3032), so reading the leading shape as
  * one no longer drops the existence check review round 1 of #3021 found.
  */
 const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]|^\*+[^*]*\/[^*]*$|\/\*+$/u;
+const GLOB_NAME_END = /^[^*][^*]*\/[^*]*[^*/]\*$/u;
+const AFTER_READ_EXTENSION = new RegExp(`${READ_EXTENSION_SOURCE}\\.*\\*+$`);
+
+function isGlob(span: string): boolean {
+  return GLOB.test(span) || (GLOB_NAME_END.test(span) && !AFTER_READ_EXTENSION.test(span));
+}
 
 /**
  * One token of criterion prose, read as paths, by the rules tabled in
@@ -159,7 +170,7 @@ const GLOB = /[\p{L}\p{M}\p{N}_.@~/+-]\*+[\p{L}\p{M}\p{N}_.@~/+-]|^\*+[^*]*\/[^*
 export function classifyPathRuns(raw: string): PathToken[] {
   const out: PathToken[] = [];
   for (const span of raw.replace(EMPHASIS, " $2 ").matchAll(PATH_OR_GLOB_SPAN)) {
-    if (GLOB.test(span[0])) {
+    if (isGlob(span[0])) {
       out.push(globToken(span[0].replace(/\.+$/, "")));  // a sentence end is not part of the pattern
       continue;
     }
@@ -369,16 +380,26 @@ const UNWALKED_DIRS: ReadonlySet<string> = new Set(["node_modules", ".git"]);
  * Every file under `root`, relative and `/`-separated, that a glob is matched
  * against (#3032). A vendored copy under `node_modules` and a nested checkout
  * (a directory holding `.git`, such as a worktree) are other trees, so a file
- * there never satisfies a criterion about this one. Links are not followed.
+ * there never satisfies a criterion about this one. A link is followed, as
+ * the plain-path check's `existsSync` follows it, so a linked file is matched
+ * and read and a broken one is absent; a link back to a directory on the
+ * current walk ends that branch (review round 1 of #3037).
  */
 function treeFiles(root: string): string[] {
   const out: string[] = [];
+  const onWalk = new Set<string>();  // Real paths of the directories being walked, root first
   const walk = (dir: string, rel: string) => {
+    const real = realpathSync(dir);
+    if (onWalk.has(real)) return;
+    onWalk.add(real);
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const abs = join(dir, entry.name);
       const path = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isFile()) out.push(path);
-      else if (entry.isDirectory() && !UNWALKED_DIRS.has(entry.name) && !existsSync(join(dir, entry.name, ".git"))) walk(join(dir, entry.name), path);
+      const kind = entry.isSymbolicLink() ? (existsSync(abs) ? statSync(abs) : null) : entry;
+      if (kind?.isFile()) out.push(path);
+      else if (kind?.isDirectory() && !UNWALKED_DIRS.has(entry.name) && !existsSync(join(abs, ".git"))) walk(abs, path);
     }
+    onWalk.delete(real);
   };
   walk(root, "");
   return out.sort();

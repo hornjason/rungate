@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -471,6 +471,17 @@ const PATH_TOKEN_RULES: Array<{ token: string; reads: string[]; globs?: string[]
   { token: "/package.json", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "a root-relative root file is a root file, not an absolute path" },
   { token: "**Fix/Bar**", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "emphasis around a path with no read extension is no glob: both ends are markers" },
   { token: "reader**", reads: [], subject: null, main: { reads: [], subject: null }, rule: "a closing emphasis marker after a word is no glob" },
+  // Review round 1 of #3037: emphasis around a glob is not part of the pattern. `main` here is 05bc60cb6.
+  { token: "_lib/*.ts_", reads: [], globs: ["lib/*.ts"], subject: { glob: "lib/*.ts" }, main: { reads: [], subject: "dropped" }, rule: "underscore emphasis around a glob is not part of the pattern" },
+  { token: "__lib/*.md__", reads: [], globs: ["lib/*.md"], subject: { glob: "lib/*.md" }, main: { reads: [], subject: "dropped" }, rule: "likewise double underscores" },
+  { token: "*lib/*.ts*", reads: [], globs: ["lib/*.ts"], subject: { glob: "lib/*.ts" }, main: { reads: [], subject: "dropped" }, rule: "likewise single stars, which left in the pattern would widen it to lib/a.tsx" },
+  { token: "**lib/*.ts**", reads: [], globs: ["lib/*.ts"], subject: { glob: "lib/*.ts" }, main: { reads: [], subject: "dropped" }, rule: "likewise double stars" },
+  // Review round 1 of #3037: a wildcard ending a file name is a glob.
+  { token: "lib/x.*", reads: [], subject: { glob: "lib/x.*" }, main: { reads: [], subject: "dropped" }, rule: "a wildcard extension is a glob, not the extension-less file lib/x" },
+  { token: "lib/sc-*", reads: [], subject: { glob: "lib/sc-*" }, main: { reads: [], subject: "dropped" }, rule: "likewise a wildcard ending a file name" },
+  { token: "lib/a.ts*", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: "lib/a.ts" }, rule: "a star after a read extension closes emphasis opened in an earlier word, so the token is the path, as on main" },
+  { token: "lib/a.ts.*", reads: ["lib/a.ts"], subject: "lib/a.ts", main: { reads: ["lib/a.ts"], subject: "lib/a.ts" }, rule: "likewise after a sentence end inside the emphasis" },
+  { token: "Fix/Bar**", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "a double star after a name closes emphasis: a glob's trailing double star follows a slash" },
 ];
 
 describe("#2897: one table of token rules, run through both readers", () => {
@@ -487,7 +498,7 @@ describe("#2897: one table of token rules, run through both readers", () => {
 
   test("the table names main's reading for every row, and says which rows changed", () => {
     const changed = PATH_TOKEN_RULES.filter(r => JSON.stringify(r.main) !== JSON.stringify({ reads: r.reads, subject: r.subject })).map(r => r.token);
-    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/**/x.ts", "src/*a*/lib/x.ts", "**/lib/x.ts", "*/lib/x.ts", "*lib/gone.ts", "lib/*", "lib/**", "lib/*.ts."]);
+    expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/**/x.ts", "src/*a*/lib/x.ts", "**/lib/x.ts", "*/lib/x.ts", "*lib/gone.ts", "lib/*", "lib/**", "lib/*.ts.", "_lib/*.ts_", "__lib/*.md__", "*lib/*.ts*", "**lib/*.ts**", "lib/x.*", "lib/sc-*"]);
   });
 });
 
@@ -604,12 +615,17 @@ describe("#2969: a contains clause bound to a file drift detection does not read
 describe("#3032: a glob clause is matched against the tree: no match drifts, a match is checked", () => {
   const UNREAD_MATCHES = "files this reader does not read (it reads .ts, .js, .md, .json under lib/, scripts/, test/, gates/, workflows/, hooks/)";
   /** A scratch project holding `files` and one spec with `criteria`, read by detectDrift. */
-  const driftOf = (files: Record<string, string>, criteria: string[]) => {
+  /** `links` maps a path to the target its symlink points at, as written (relative to the link). */
+  const driftOf = (files: Record<string, string>, criteria: string[], links: Record<string, string> = {}) => {
     const root = mkdtempSync(join(tmpdir(), "rungate-3032-"));
     try {
       for (const [path, content] of Object.entries(files)) {
         mkdirSync(join(root, path, ".."), { recursive: true });
         writeFileSync(join(root, path), content);
+      }
+      for (const [path, target] of Object.entries(links)) {
+        mkdirSync(join(root, path, ".."), { recursive: true });
+        symlinkSync(target, join(root, path));
       }
       mkdirSync(join(root, "specs"), { recursive: true });
       writeFileSync(join(root, "specs", "s.md"), ["---", "doc-type: spec", "---", "", "## Success Criteria", "", ...criteria, ""].join("\n"));
@@ -716,6 +732,51 @@ describe("#3032: a glob clause is matched against the tree: no match drifts, a m
     expect(r.drifted, "*lib/gone.ts is a pattern, never lib/gone.ts").toEqual(["SC-9583 *lib/gone.ts"]);
     expect(r.stale, "lib/* and lib/** check the file they match, not an extension-less lib/").toEqual(["SC-9584 lib/a.ts foo", "SC-9585 lib/a.ts foo"]);
     expect(r.unmeasured).toEqual([]);
+  });
+
+  // Review round 1 of #3037 (two medium threads, one class): the walk skipped symlinks, which the
+  // plain-path check reads through, so a linked file drifted under a glob, or went unchecked.
+  test("a symlinked file is matched and read, as the plain-path check reads it through the link", () => {
+    const r = driftOf({ "shared/a.ts": "foo\n" }, ["- [ ] SC-9588: lib/*.ts contains [foo]", "- [ ] SC-9589: lib/a.ts contains [foo]"], { "lib/a.ts": "../shared/a.ts" });
+    expect(r.drifted).toEqual([]);
+    expect(r.stale).toEqual([]);
+  });
+
+  test("a symlinked file a glob matches is checked, so one lacking the keyword is stale, never skipped", () => {
+    const r = driftOf({ "lib/a.ts": "foo\n", "shared/b.ts": "nothing\n" }, ["- [ ] SC-9590: lib/*.ts contains [foo]"], { "lib/b.ts": "../shared/b.ts" });
+    expect(r.stale).toEqual(["SC-9590 lib/b.ts foo"]);
+  });
+
+  test("a symlinked directory is walked, a link back to an ancestor ends the walk, and a broken link is no file", () => {
+    const r = driftOf(
+      { "shared/sub/x.ts": "nothing\n" },
+      ["- [ ] SC-9591: lib/sub/*.ts contains [foo]", "- [ ] SC-9592: lib/dead*.ts contains [foo]", "- [ ] SC-9598: **/sub/x.ts contains [foo]"],
+      { "lib/sub": "../shared/sub", "lib/loop": "..", "lib/dead.ts": "../nowhere.ts" },
+    );
+    // Each file once under each path, and never a copy reached back through lib/loop
+    // (lib/loop/lib/sub/x.ts would be checked, and shared/ is no listed directory).
+    expect(r.stale).toEqual(["SC-9591 lib/sub/x.ts foo", "SC-9598 lib/sub/x.ts foo"]);
+    expect(r.unmeasured.map(d => `${d.scId} ${d.matched?.join(" ")}`)).toEqual(["SC-9598 shared/sub/x.ts"]);
+    expect(r.drifted, "a broken link is absent, as existsSync reads it").toEqual(["SC-9592 lib/dead*.ts"]);
+  });
+
+  // Review round 1 of #3037 (low): stated, not changed. A glob gates only on the files it names.
+  test("*/lib/x.ts names one directory before lib/, so a root lib/x.ts is not it and drifts, while **/lib/x.ts matches the root", () => {
+    const r = driftOf({ "lib/x.ts": "foo\n" }, ["- [ ] SC-9593: */lib/x.ts contains [foo]", "- [ ] SC-9594: **/lib/x.ts contains [foo]"]);
+    expect(r.drifted).toEqual(["SC-9593 */lib/x.ts"]);
+    expect(r.stale).toEqual([]);
+  });
+
+  test("a wildcard extension checks each file it names (review round 1 of #3037)", () => {
+    const r = driftOf({ "lib/x.ts": "foo\n", "lib/x.md": "nothing\n", "lib/y.ts": "nothing\n" }, ["- [ ] SC-9595: lib/x.* contains [foo]"]);
+    expect(r.stale).toEqual(["SC-9595 lib/x.md foo"]);
+    expect(r.unmeasured).toEqual([]);
+  });
+
+  test("emphasis around a glob is not part of the pattern: _lib/*.ts_ matches lib/a.ts, *lib/*.ts* never names lib/a.tsx (review round 1 of #3037)", () => {
+    const r = driftOf({ "lib/a.ts": "foo\n", "lib/a.tsx": "nothing\n" }, ["- [ ] SC-9596: _lib/*.ts_ contains [foo]", "- [ ] SC-9597: *lib/*.ts* contains [foo]"]);
+    expect(r.drifted).toEqual([]);
+    expect(r.stale).toEqual([]);
   });
 
   test("CONTROL: a plain path beside a glob is existence-checked and keyword-checked as before", () => {
