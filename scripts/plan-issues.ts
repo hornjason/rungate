@@ -50,6 +50,7 @@ import {
   parseDecompositionPlan,
   planDecomposition,
 } from "../lib/issue-decomposition";
+import type { DecompositionRow, LiveTracker } from "../lib/issue-decomposition";
 import { readQueueLabel } from "../lib/config-readers";
 import { answerableIds, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
 import { milestonePlan, placementCoverage, placementReading, placementsById } from "../lib/spec-placement";
@@ -454,11 +455,17 @@ export function refusalReporter(
   headline: string,
   reasons: readonly string[],
   rejected?: readonly { line: number; why: string; text: string }[],
+  /** #3014: the parse, once the table parsed, so a refusal never drops it. */
+  planned?: PlannedParse,
 ) => number {
-  return (headline, reasons, rejected = []) => {
+  return (headline, reasons, rejected = [], planned) => {
     if (json) {
       console.log(
-        JSON.stringify({ reading: "UNMEASURED", unmeasuredReasons: reasons, rejected }, null, 2),
+        JSON.stringify(
+          { reading: "UNMEASURED", unmeasuredReasons: reasons, rejected, ...(planned ? { planned } : {}) },
+          null,
+          2,
+        ),
       );
     } else {
       console.error(`plan-issues: ${headline}`);
@@ -529,6 +536,40 @@ function acceptedSince(root: string, since: string): number {
   return unmeasured.length > 0 ? REFUSAL_EXIT : 0;
 }
 
+/** #3014: what `--json` prints as `planned` — the table's half of the reading. */
+export interface PlannedParse {
+  /** One per row, in table order. `title` is the row's outcome, which becomes the issue title verbatim. */
+  rows: { criterion: string; title: string; milestone: string | null; files: string[] }[];
+  /** Each Blocked by (and Blocks) cell split into its blockers; an end is a row's outcome or `#<n>`. */
+  edges: { blocked: string; blocker: string }[];
+}
+
+/** A tracker that holds nothing, for the half of the plan that never reads it. */
+const NO_TRACKER: LiveTracker = {
+  openTitles: new Map(),
+  closedTitles: new Map(),
+  milestones: new Set(),
+  statedCriteria: new Set(),
+  namedIssues: new Map(),
+};
+
+/**
+ * The plan as the table states it, with no tracker read (#3014).
+ *
+ * The edges come from `planDecomposition`, the one place that decides them
+ * (its docblock: the script restates that reading rather than taking its own
+ * view), so the edges printed here are the edges `--write` wires. They are a
+ * function of the rows alone, so it is handed a tracker that holds nothing,
+ * and its verdict, which is about the tracker, is discarded: the reading this
+ * command reports is always the one taken against the real tracker.
+ */
+export function plannedParse(rows: readonly DecompositionRow[], planLabel: string): PlannedParse {
+  return {
+    rows: rows.map(r => ({ criterion: r.criterion, title: r.outcome, milestone: r.milestone, files: [...r.files] })),
+    edges: planDecomposition(rows, NO_TRACKER, planLabel, CRITERIA_HEADING).edges,
+  };
+}
+
 async function decompose(
   planPath: string,
   /**
@@ -561,6 +602,10 @@ async function decompose(
       reading.rejected,
     );
   }
+  // #3014: from here on the table has parsed, and every output carries it.
+  // A tracker that cannot be read is the tracker half UNMEASURED, never a
+  // reason to drop a parse that succeeded.
+  const parse = plannedParse(reading.rows, planLabel);
 
   // The two pre-flight reads were the only `api.*` calls in this function
   // with no try/catch, so a rate limit or a network blip left `decompose()`
@@ -576,6 +621,8 @@ async function decompose(
     return refuse(
       `UNMEASURED — the criterion ids under ${join(root, "specs")} could not be read, so no row's criterion could be checked:`,
       [...sweep.unmeasuredReasons],
+      [],
+      parse,
     );
   }
   // An id two specs both state is still STATED; it is ambiguous for the board
@@ -601,14 +648,16 @@ async function decompose(
       namedIssues: named.length > 0 ? await api.issueStates(repo, named) : new Map<number, "open" | "closed">(),
     };
   } catch (e) {
-    return refuse(`UNMEASURED — could not read the tracker, so the plan was not applied:`, [
-      (e as Error).message,
-      `Nothing was created. Re-run when the read succeeds.`,
-    ]);
+    return refuse(
+      `UNMEASURED — could not read the tracker, so the plan was not applied:`,
+      [(e as Error).message, `Nothing was created. Re-run when the read succeeds.`],
+      [],
+      parse,
+    );
   }
   const planned = planDecomposition(reading.rows, live, planLabel, CRITERIA_HEADING);
   if (planned.reading === "UNMEASURED") {
-    return refuse(`UNMEASURED — the plan does not fit the tracker:`, planned.unmeasuredReasons);
+    return refuse(`UNMEASURED — the plan does not fit the tracker:`, planned.unmeasuredReasons, [], parse);
   }
 
   /** Outcome → number, grown as issues are created, so pass two can resolve. */
@@ -697,6 +746,7 @@ async function decompose(
           edges,
           alreadyWired,
           failed,
+          planned: parse,
         },
         null,
         2,

@@ -35,7 +35,7 @@ import type { PlacingFamily } from "../lib/issue-repair";
 import { REFUSAL_EXIT, issueTitleMap, main as planIssuesMain } from "../scripts/plan-issues";
 import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER } from "../lib/issue-decomposition";
 import { WORKFLOW_BOT_LOGIN } from "../lib/github";
-import type { IssueState, PlaceGitHub, PlanIssuesGitHub } from "../scripts/plan-issues";
+import type { DecomposeGitHub, IssueState, PlaceGitHub, PlanIssuesGitHub } from "../scripts/plan-issues";
 
 /** A plan document: a header, then the rows given. */
 function plan(rows: string[]): string {
@@ -949,5 +949,154 @@ describe("#2953: the closed-titles read keeps a closed issue the plan filed", ()
   test("the live read asks GitHub for the author's login and type and the body, in the order the parser reads them", () => {
     const src = readFileSync(join(import.meta.dir, "..", "scripts", "plan-issues.ts"), "utf-8");
     expect(src).toContain("[.number, .title, .state_reason, .author_association, .user.login, .user.type, .body]");
+  });
+});
+
+/**
+ * #3014: the `--decompose` dry run's JSON carries the parse. Before, it
+ * printed counts only, `edges` filled only by `--write`, and a tracker read
+ * that failed dropped the parse entirely, so the review evidence for an ADR
+ * pull request could not show how a Blocked by cell was split.
+ */
+describe("#3014: the --decompose --json dry run carries the planned rows and edges", () => {
+  const FIRST = "the first planned outcome here";
+  const SECOND = "the second planned outcome here";
+  const THIRD = "the third planned outcome here";
+  /** An ADR whose Decomposition table has a two-blocker cell and a one-blocker cell. */
+  const ADR = [
+    "# ADR-999: a fixture decision",
+    "",
+    "## Decomposition",
+    "",
+    "| Criterion | Outcome | Files | Milestone | Blocked by |",
+    "|---|---|---|---|---|",
+    `| ZZ-1 | ${FIRST} | lib/a.ts | Phase 6 | — |`,
+    `| ZZ-2 | ${SECOND} | lib/b.ts, lib/c.ts | Phase 6 | ${FIRST} |`,
+    `| ZZ-3 | ${THIRD} | lib/d.ts | — | #77, ${SECOND} |`,
+    "",
+  ].join("\n");
+  const ROWS = [
+    { criterion: "ZZ-1", title: FIRST, milestone: "Phase 6", files: ["lib/a.ts"] },
+    { criterion: "ZZ-2", title: SECOND, milestone: "Phase 6", files: ["lib/b.ts", "lib/c.ts"] },
+    { criterion: "ZZ-3", title: THIRD, milestone: null, files: ["lib/d.ts"] },
+  ];
+  const EDGES = [
+    { blocked: SECOND, blocker: FIRST },
+    { blocked: THIRD, blocker: "#77" },
+    { blocked: THIRD, blocker: SECOND },
+  ];
+  const TRACKER_DOWN = "HTTP 403: Resource not accessible by integration";
+
+  /** A tracker that holds Phase 6 and an open #77, and refuses every write. */
+  function tracker(over: Partial<DecomposeGitHub> = {}): DecomposeGitHub {
+    return {
+      openTitles: async () => new Map(),
+      closedTitles: async () => new Map(),
+      milestones: async () => new Set(["Phase 6"]),
+      issueStates: async () => new Map([[77, "open" as const]]),
+      blockedBy: async () => [],
+      create: async () => {
+        throw new Error("a dry run must not create");
+      },
+      addBlockedBy: async () => {
+        throw new Error("a dry run must not wire");
+      },
+      ...over,
+    };
+  }
+
+  async function dryRun(api: DecomposeGitHub, opts: { specs?: boolean; adr?: string } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-plan-json-3014-"));
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = () => {};
+    try {
+      if (opts.specs ?? true) {
+        mkdirSync(join(dir, "specs"), { recursive: true });
+        writeFileSync(
+          join(dir, "specs", "FIXTURE-SPEC.md"),
+          ["# Fixture", "", "- [ ] ZZ-1: one", "- [ ] ZZ-2: two", "- [ ] ZZ-3: three", ""].join("\n"),
+        );
+      }
+      mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+      writeFileSync(join(dir, "docs", "adr", "ADR-999-fixture.md"), opts.adr ?? ADR);
+      const code = await planIssuesMain(
+        ["--decompose", "docs/adr/ADR-999-fixture.md", "--repo", "o/r", "--project-root", dir, "--json"],
+        undefined as never,
+        api,
+      );
+      return { code, payload: JSON.parse(out.join("\n")) as Record<string, any> };
+    } finally {
+      console.log = log;
+      console.error = err;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("a two-blocker Blocked by cell prints two edges in planned.edges, a one-blocker cell one", async () => {
+    const { code, payload } = await dryRun(tracker());
+    expect(code).toBe(0);
+    expect(payload.reading).toBe("MEASURED");
+    expect(payload.planned.rows).toEqual(ROWS);
+    expect(payload.planned.edges).toEqual(EDGES);
+    expect(payload.planned.edges.filter((e: { blocked: string }) => e.blocked === THIRD)).toHaveLength(2);
+    expect(payload.planned.edges.filter((e: { blocked: string }) => e.blocked === SECOND)).toHaveLength(1);
+  });
+
+  test("the keys it printed before keep their meanings: counts, and `edges` is what --write wired", async () => {
+    const { payload } = await dryRun(tracker());
+    expect(payload).toMatchObject({
+      wouldCreate: 3,
+      alreadyOpen: 0,
+      alreadyClosed: 0,
+      wrote: false,
+      created: [],
+      edges: [],
+      alreadyWired: [],
+      failed: [],
+    });
+  });
+
+  test("a tracker read that fails prints the planned rows and edges beside reading UNMEASURED and its reason", async () => {
+    const { code, payload } = await dryRun(
+      tracker({
+        openTitles: async () => {
+          throw new Error(TRACKER_DOWN);
+        },
+      }),
+    );
+    expect(code).toBe(REFUSAL_EXIT);
+    expect(payload.reading).toBe("UNMEASURED");
+    expect(payload.unmeasuredReasons.join("\n")).toContain(TRACKER_DOWN);
+    expect(payload.planned.rows).toEqual(ROWS);
+    expect(payload.planned.edges).toEqual(EDGES);
+  });
+
+  test("every other refusal after the table parsed keeps the parse too", async () => {
+    // The criterion ids could not be read: no specs/ under the root.
+    const noSpecs = await dryRun(tracker(), { specs: false });
+    // The plan does not fit the tracker: Phase 6 is not a milestone there.
+    const noFit = await dryRun(tracker({ milestones: async () => new Set() }));
+    for (const [name, r, says] of [
+      ["no specs", noSpecs, "could not read"],
+      ["no milestone", noFit, "Phase 6"],
+    ] as const) {
+      expect(r.code, name).toBe(REFUSAL_EXIT);
+      expect(r.payload.reading, name).toBe("UNMEASURED");
+      expect(r.payload.unmeasuredReasons.join("\n"), name).toContain(says);
+      expect(r.payload.planned, name).toEqual({ rows: ROWS, edges: EDGES });
+    }
+  });
+
+  test("a table that did not parse prints no planned key: there is no parse to carry", async () => {
+    const { code, payload } = await dryRun(tracker(), {
+      adr: ADR.replace(`| ZZ-1 | ${FIRST} | lib/a.ts |`, `| ZZ-1 | ${FIRST} |  |`),
+    });
+    expect(code).toBe(REFUSAL_EXIT);
+    expect(payload.reading).toBe("UNMEASURED");
+    expect(payload.rejected.length).toBeGreaterThan(0);
+    expect("planned" in payload).toBe(false);
   });
 });
