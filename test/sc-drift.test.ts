@@ -2,7 +2,16 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { containsClauses, containsSubject, detectDrift, extractFilePaths, extractKeywords, keywordsFor } from "../scripts/detect-sc-drift";
+import {
+  containsClauses,
+  containsSubject,
+  detectDrift,
+  extractFilePaths,
+  extractKeywords,
+  keywordsFor,
+  unmeasuredLine,
+  unreadClauses,
+} from "../scripts/detect-sc-drift";
 
 const ROOT = join(import.meta.dir, "..");
 /** Created in `beforeAll`, not at module scope — see #437. */
@@ -440,6 +449,12 @@ const PATH_TOKEN_RULES: Array<{ token: string; reads: string[]; subject: Subject
   { token: "lib/my_file.ts", reads: ["lib/my_file.ts"], subject: "lib/my_file.ts", main: { reads: ["lib/my_file.ts"], subject: "lib/my_file.ts" }, rule: "an underscore inside a name is part of it" },
   { token: "src/**/x.ts", reads: [], subject: "dropped", main: { reads: [], subject: "dropped" }, rule: "a double-star glob is still a glob, not emphasis" },
   { token: "src/*a*/lib/x.ts", reads: [], subject: "dropped", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "stars around a segment that is no file name are a glob, not emphasis" },
+  // #2969 (scope from review round 4 of #2968): `main` here is f2c960614.
+  // Review round 1 of #3021: a leading-wildcard glob read as unmeasured is never existence-checked,
+  // so a missing file stopped gating sync-sc-status. It reads as main read it until #3032 matches
+  // globs against the tree.
+  { token: "**/lib/x.ts", reads: ["lib/x.ts"], subject: "lib/x.ts", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "a leading wildcard directory is a glob, not the file after it" },
+  { token: "*/lib/x.ts", reads: ["lib/x.ts"], subject: "lib/x.ts", main: { reads: ["lib/x.ts"], subject: "lib/x.ts" }, rule: "likewise a single-star leading directory" },
 ];
 
 describe("#2897: one table of token rules, run through both readers", () => {
@@ -455,5 +470,103 @@ describe("#2897: one table of token rules, run through both readers", () => {
   test("the table names main's reading for every row, and says which rows changed", () => {
     const changed = PATH_TOKEN_RULES.filter(r => JSON.stringify(r.main) !== JSON.stringify({ reads: r.reads, subject: r.subject })).map(r => r.token);
     expect(changed).toEqual(["/home/u/proj/lib/y.ts", "node_modules/@scope/pkg/scripts/run.js", "lib/x.ts:42", "lib/x.ts,", "lib/x.ts.", "lib/x.ts's", ".github/workflows/release.yml", "lib/x.ts)", "[lib/x.ts]", "lib/parser.tsx", "hooks/pre-commit.sh", "lib/*.ts", "https://example.com/lib/x.ts", "lib/x.ts:10-20", "lib/x.ts:L42", "lib/x.ts#L42", "lib/a.md#some-heading", "lib/x.ts?", "lib/x.ts—the", "<lib/x.ts>", "**lib/x.ts**", "hooks/pre-commit.sh,", "SUCCESS.md's", "src/*/lib/x.ts", "../lib/x.ts", "scripts/build", "lib/x.ts—SUCCESS.md", "lib/a.ts —", "lib/a.ts — ,", "lib/a.ts—src/*/x.ts", "`lib/gone.ts`/`scripts/*.ts`", "hooks/pre-commit.sh —", "**lib/a.ts**/lib/b.ts", "**lib/a.ts**/**lib/b.ts**", "_lib/gone.ts_", "__lib/x.md__", "src/*a*/lib/x.ts"]);
+  });
+});
+
+/**
+ * #2969: a `contains [...]` clause bound to a file this reader does not read
+ * (a root file, a `.sh`, a workflow, a glob) was dropped. #2897 chose that so
+ * its keywords are not lent to other files, and that stays. What changes is
+ * that nothing said so: `lib/a.ts and hooks/pre-commit.sh contains [foo]`
+ * read clean with `foo` checked nowhere. Such a clause is now reported as
+ * UNMEASURED, naming the criterion, the file and why it is not read.
+ */
+describe("#2969: a contains clause bound to a file drift detection does not read is reported UNMEASURED, never dropped without a word", () => {
+  const EXTENSION = "an extension drift detection does not read (.ts, .js, .md, .json)";
+  const GLOB = "a glob, a pattern rather than one file";
+  /** A scratch project holding `lib/a.ts` (which lacks `foo`) and one spec with `criteria`. */
+  const driftOf = (criteria: string[]) => {
+    const root = mkdtempSync(join(tmpdir(), "rungate-2969-"));
+    try {
+      mkdirSync(join(root, "specs"));
+      mkdirSync(join(root, "lib"));
+      writeFileSync(join(root, "lib", "a.ts"), "export const a = 1;\n");
+      writeFileSync(join(root, "specs", "s.md"), ["---", "doc-type: spec", "---", "", "## Success Criteria", "", ...criteria, ""].join("\n"));
+      const result = detectDrift(join(root, "specs"), root);
+      return {
+        drifted: (result.drifted.get("s.md") ?? []).map(d => `${d.scId} ${d.path}`),
+        stale: (result.stale.get("s.md") ?? []).map(d => `${d.scId} ${d.path} ${d.keyword}`),
+        unmeasured: result.unmeasured.get("s.md") ?? [],
+      };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test("an unread file beside a listed path is reported, naming the criterion, the file and why, and lends nothing", () => {
+    const r = driftOf(["- [ ] SC-9560: lib/a.ts and hooks/pre-commit.sh contains [foo]"]);
+    expect(r.stale, "the clause is lent to no other file (#2897)").toEqual([]);
+    expect(r.unmeasured).toEqual([
+      { scId: "SC-9560", statement: "lib/a.ts and hooks/pre-commit.sh contains [foo]", path: "hooks/pre-commit.sh", keywords: ["foo"], why: EXTENSION },
+    ]);
+  });
+
+  test("the dashed form produces the same line", () => {
+    const r = driftOf([
+      "- [ ] SC-9560: lib/a.ts and hooks/pre-commit.sh contains [foo]",
+      "- [ ] SC-9561: lib/a.ts and hooks/pre-commit.sh — contains [foo]",
+    ]);
+    const lines = r.unmeasured.map(d => unmeasuredLine("s.md", d));
+    expect(lines).toEqual([
+      `  SC-9560 in s.md: contains [foo] was checked nowhere — hooks/pre-commit.sh is not read: ${EXTENSION}`,
+      `  SC-9561 in s.md: contains [foo] was checked nowhere — hooks/pre-commit.sh is not read: ${EXTENSION}`,
+    ]);
+    expect(r.stale).toEqual([]);
+  });
+
+  test("CONTROL: a clause bound to a listed path is checked as before, and nothing is unmeasured", () => {
+    const r = driftOf([
+      "- [ ] SC-9562: hooks/pre-commit.sh and lib/a.ts contains [foo]",
+      "- [ ] SC-9563: lib/a.ts contains [const a]",
+    ]);
+    expect(r.stale).toEqual(["SC-9562 lib/a.ts foo"]);
+    expect(r.unmeasured).toEqual([]);
+  });
+
+  // Review round 1 of #3021 (high): reading a leading-wildcard glob as unmeasured stopped a missing
+  // file from gating sync-sc-status: drift exited 0 and the box could be ticked. Until #3032 matches
+  // a glob against the tree, the clause is existence-checked as main checks it, so a missing file drifts.
+  test("a leading-wildcard clause over a missing file still drifts, so sync-sc-status refuses the tick", () => {
+    const r = driftOf(["- [ ] SC-9564: **/lib/gone.ts contains [foo]"]);
+    expect(r.drifted.length, "a missing file under a leading wildcard went ungated").toBeGreaterThan(0);
+    expect(r.unmeasured.map(d => d.path)).not.toContain("**/lib/gone.ts");
+  });
+
+  test("each kind of file this reader does not read says why", () => {
+    const why = (statement: string) => unreadClauses(statement).map(u => [u.file, u.why]);
+    expect(why("hooks/pre-commit.sh contains [x]")).toEqual([["hooks/pre-commit.sh", EXTENSION]]);
+    expect(why("scripts/build contains [x]")).toEqual([["scripts/build", EXTENSION]]);
+    expect(why("lib/*.ts contains [x]")).toEqual([["lib/*.ts", GLOB]]);
+    expect(why("SUCCESS.md contains [x]")).toEqual([["SUCCESS.md", "a root file, in no listed directory (lib/, scripts/, test/, gates/, workflows/, hooks/)"]]);
+    expect(why("config/x.json contains [x]")).toEqual([["config/x.json", "in no listed directory (lib/, scripts/, test/, gates/, workflows/, hooks/)"]]);
+    expect(why("@/lib/x.ts contains [x]")).toEqual([["@/lib/x.ts", "an alias this reader cannot resolve"]]);
+    expect(why("../lib/x.ts contains [x]")).toEqual([["../lib/x.ts", "a path through .. leaves the project"]]);
+    expect(why("/home/u/lib/x.ts contains [x]")).toEqual([["/home/u/lib/x.ts", "an absolute path outside the project"]]);
+  });
+
+  test("every row of the #2897 table whose clause is dropped is reported, naming a file in its token, and no other row is", () => {
+    // The property across every site the table names, not one site at a time:
+    // a dropped clause that is not reported is the defect this issue closes.
+    const dropped = PATH_TOKEN_RULES.filter(r => r.subject === "dropped");
+    expect(dropped.length, "the table must hold dropped rows for this to witness anything").toBeGreaterThan(10);
+    const wrong = PATH_TOKEN_RULES.flatMap(row => {
+      const u = unreadClauses(`${row.token} contains [kw]`);
+      const ok =
+        row.subject === "dropped"
+          ? u.length === 1 && u[0]!.file.length > 0 && row.token.includes(u[0]!.file) && u[0]!.why.length > 0 && u[0]!.keywords.join() === "kw"
+          : u.length === 0;
+      return ok ? [] : [`${row.token} -> ${JSON.stringify(u)}`];
+    });
+    expect(wrong).toEqual([]);
   });
 });
