@@ -412,8 +412,8 @@ describe("update-project-state", () => {
     const md = run();
     expect(md).toContain("Issues opened: #1675, #1680");
     // The premise: without the formatting there really would be a bare list.
-    expect(md, "the raw Array.toString form survived").not.toContain("Issues opened: 1675,1680");
-    expect(md, "an empty list rendered a label with nothing after it").not.toContain("Issues closed:");
+    expect(md, "the raw Array.toString form survived").not.toContain("1675,1680");
+    expect(md, "an empty list rendered a label with nothing after it").not.toContain("Issues closed");
   });
 
   // #2817: the renderer prints the number the shared reading gives, so a
@@ -444,8 +444,9 @@ describe("update-project-state", () => {
       sessions: []
     });
     const md = run();
-    expect(md).not.toContain("Issues opened:");
-    expect(md).not.toContain("Issues closed:");
+    expect(md).not.toContain("Issues opened");
+    expect(md).not.toContain("Issues closed");
+    expect(md).not.toContain("PRs merged");
     expect(md, "an absent field rendered as the string undefined").not.toContain("undefined");
   });
 
@@ -458,6 +459,103 @@ describe("update-project-state", () => {
       sessions: []
     });
     expect(run()).toContain("Issues closed: #1676");
+  });
+
+  /**
+   * #3004: a session's counts are derived from its own lists. The prose beside
+   * them was typed by hand ("19 PRs merged", "19 issues closed"), nothing
+   * compared it with the list it summarised, and session 109's "15 armed PRs"
+   * was one too many. The renderer now prints each count from its list, and a
+   * prose numeral that names a list and disagrees with it refuses the render.
+   */
+  const counted = (session: Record<string, unknown>, sessions: unknown[] = []) => ({
+    updated: "2026-01-01", priorities: [],
+    phases: [{ name: "Phase 0", scs: [{ id: "SC-9441", what: "A", done: true }] }],
+    session: { number: 7, date: projectStateDay(), summary: "s", suite: "t", ...session },
+    sessions,
+  });
+  const EIGHTEEN = Array.from({ length: 18 }, (_, i) => 2900 + i);
+
+  // #3004, option B: the counted shape starts with the first session that
+  // carries `prs_merged`. One written before renders exactly as it always has,
+  // so the record committed before #3004 is a render of itself unchanged
+  // (`--check`), and the DA writes the next session in the new shape.
+  test("#3004: a session with no prs_merged renders its lists as before, with no counts", () => {
+    writeTestJson(counted({ issues_created: [1675, 1680], issues_closed: [1676] }));
+    const md = run();
+    expect(md).toContain("Issues opened: #1675, #1680");
+    expect(md).toContain("Issues closed: #1676");
+    expect(md).not.toContain("Issues opened (");
+    expect(md).not.toContain("PRs merged");
+  });
+
+  test("#3004: each count is derived from its list and printed by the renderer, merged pull requests included", () => {
+    writeTestJson(counted({ issues_created: [1675, 1680], issues_closed: EIGHTEEN, prs_merged: [3001, "#3002", "3003"] }));
+    const md = run();
+    expect(md).toContain("Issues opened (2): #1675, #1680");
+    expect(md).toContain(`Issues closed (18): ${EIGHTEEN.map(n => `#${n}`).join(", ")}`);
+    expect(md).toContain("PRs merged (3): #3001, #3002, #3003");
+  });
+
+  test("#3004: a summary saying 19 issues closed beside an 18-entry issues_closed fails the render, naming both, and writes nothing", () => {
+    writeTestJson(counted({ issues_closed: [1] }));
+    const before = run();
+    writeTestJson(counted({ summary: "A long day: 19 issues closed and a release cut.", issues_closed: EIGHTEEN }));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("session.summary");
+    expect(r.out).toContain('"19 issues closed"');
+    expect(r.out).toContain("session.issues_closed lists 18");
+    expect(r.out).toContain("nothing was written");
+    expect(readFileSync(STATE_MD, "utf-8"), "the markdown was rewritten by a refused render").toBe(before);
+  });
+
+  test.each([
+    ["suite", { suite: "20 PRs merged (#3001 to #3019); no release.", prs_merged: EIGHTEEN }, "session.suite", '"20 PRs merged"', "session.prs_merged lists 18"],
+    ["opened, verb first", { summary: "We opened 3 issues for follow-ups.", issues_created: [1, 2] }, "session.summary", '"opened 3 issues"', "session.issues_created lists 2"],
+    ["filed", { summary: "4 issues filed from review.", issues_created: [1, 2] }, "session.summary", '"4 issues filed"', "session.issues_created lists 2"],
+    ["pull requests, merged first", { summary: "Merged 2 pull requests.", prs_merged: [5] }, "session.summary", '"Merged 2 pull requests"', "session.prs_merged lists 1"],
+  ])("#3004: a disagreeing count is refused wherever it is written: %s", (_label, session, where, said, lists) => {
+    writeTestJson(counted(session as Record<string, unknown>));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain(where);
+    expect(r.out).toContain(said);
+    expect(r.out).toContain(lists);
+  });
+
+  test("#3004: the archived entry for the same session is read too; an older session's prose is not", () => {
+    const same = { date: `${projectStateDay()} session 7`, items: ["Closed 5 issues today."] };
+    writeTestJson(counted({ issues_closed: [1, 2] }, [same]));
+    const r = exec();
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("sessions[0].items[0]");
+    expect(r.out).toContain('"Closed 5 issues"');
+    // An earlier session's entry is about that session's lists, which this record no longer holds.
+    writeTestJson(counted({ issues_closed: [1, 2] }, [{ date: "2026-01-01 session 6", items: ["Closed 5 issues today."] }]));
+    expect(exec().status).toBe(0);
+  });
+
+  test("#3004: prose that agrees, or names a count with no list to read, renders", () => {
+    writeTestJson(counted({ summary: "2 issues closed, 3 PRs merged.", issues_closed: [1, 2], prs_merged: [4, 5, 6] }));
+    expect(exec().status).toBe(0);
+    // No `prs_merged`: nothing to compare with, which is the live record's shape until the DA writes one.
+    writeTestJson(counted({ summary: "19 PRs merged: the 15 session 109 listed as waiting." }));
+    expect(exec().status).toBe(0);
+  });
+
+  test("#3004: a prs_merged that is not a list of distinct pull request numbers refuses the render, naming the entry", () => {
+    for (const [prs, named] of [
+      ["3001,3002", "session.prs_merged is"],
+      [[3001, "x"], "session.prs_merged[1]"],
+      [[3001, 3001], "session.prs_merged[1] names #3001 again"],
+    ] as const) {
+      writeTestJson(counted({ prs_merged: prs }));
+      const r = exec();
+      expect(r.status, JSON.stringify(prs)).toBe(1);
+      expect(r.out, JSON.stringify(prs)).toContain(named);
+      expect(r.out, JSON.stringify(prs)).toContain("does not have the shape the renderer reads");
+    }
   });
 
   /**

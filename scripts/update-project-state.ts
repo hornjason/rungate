@@ -62,6 +62,57 @@ interface CurrentSession {
   // shape here and a clear message for every other.
   issues_created?: readonly (number | string)[];
   issues_closed?: readonly (number | string)[];
+  /** #3004: the pull requests the session merged, so their count is derived like the issues'. */
+  prs_merged?: readonly (number | string)[];
+}
+
+/**
+ * #3004: each list a session carries, the label its count renders under, and
+ * the prose that states that count. The renderer prints the count from the
+ * list, so prose need not restate it; when prose does, `countViolations`
+ * holds it to the list. A count is read only where its noun names the list
+ * ("19 issues closed", "merged 3 pull requests"), not a bare numeral, which
+ * is as often a sub-count ("the 15 session 109 listed").
+ */
+const COUNTED_LISTS = [
+  { key: "issues_created", label: "Issues opened", said: [/\b(\d+)\s+issues?\s+(?:opened|created|filed)\b/gi, /\b(?:opened|created|filed)\s+(\d+)\s+issues?\b/gi] },
+  { key: "issues_closed", label: "Issues closed", said: [/\b(\d+)\s+issues?\s+closed\b/gi, /\bclosed\s+(\d+)\s+issues?\b/gi] },
+  { key: "prs_merged", label: "PRs merged", said: [/\b(\d+)\s+(?:PRs?|pull\s+requests?)\s+merged\b/gi, /\bmerged\s+(\d+)\s+(?:PRs?|pull\s+requests?)\b/gi] },
+] as const;
+
+/**
+ * Every prose total about the current session that disagrees with the list
+ * it counts (#3004): in `session.summary`, `session.suite`, and the items of
+ * the archived entry for the same session. A list the session does not carry
+ * has nothing to disagree with. Session 110's totals were corrected three
+ * times in review because nothing here compared them.
+ */
+function countViolations(state: ProjectState): string[] {
+  const s = state.session;
+  if (!s) return [];
+  const texts: [where: string, text: string][] = [
+    ["session.summary", s.summary],
+    ["session.suite", s.suite],
+  ];
+  state.sessions.forEach((entry, i) => {
+    if (readSession(entry).number !== s.number) return;
+    entry.items.forEach((item, j) => texts.push([`sessions[${i}].items[${j}]`, item]));
+  });
+  const out: string[] = [];
+  for (const { key, said } of COUNTED_LISTS) {
+    const list = s[key];
+    if (list === undefined) continue;
+    for (const [where, text] of texts) {
+      for (const re of said) {
+        for (const m of text.matchAll(re)) {
+          if (Number(m[1]) !== list.length) {
+            out.push(`${where} says ${JSON.stringify(m[0])} but session.${key} lists ${list.length}`);
+          }
+        }
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -74,13 +125,14 @@ interface CurrentSession {
  * Substitution* (`.claude/rules/config-access.md`), in the document every
  * session is told to read first.
  */
-function issueList(v: CurrentSession["issues_created"]): string | null {
+function referenceList(label: string, v: CurrentSession["issues_created"], counted: boolean): string | null {
   if (v === undefined) return null;
   // The number the shared reading gives (#2817). The shape check has already
   // refused any entry it cannot read, so none is dropped here.
   const items = v.map(issueNumber).filter((n): n is number => n !== null);
   if (items.length === 0) return null;
-  return items.map(n => `#${n}`).join(", ");
+  // #3004: the count is the list's own length, never a number typed beside it.
+  return `${label}${counted ? ` (${items.length})` : ""}: ${items.map(n => `#${n}`).join(", ")}`;
 }
 
 interface ProjectState {
@@ -215,10 +267,16 @@ function render(state: ProjectState): string {
     // the line anyway, so the suppression reads as covered while the only
     // thing holding it up is this line. Measured — a mutant that deleted the
     // guard left the suite green.
-    const opened = issueList(state.session.issues_created);
-    const closed = issueList(state.session.issues_closed);
-    if (opened !== null) lines.push(`Issues opened: ${opened}`);
-    if (closed !== null) lines.push(`Issues closed: ${closed}`);
+    // #3004: a session that carries `prs_merged` is in the counted shape, and
+    // each list prints with its count. One written before it renders as it
+    // always has, so the record committed before #3004 still renders byte for
+    // byte: a code change cannot carry a re-render of the DA's record, which
+    // is written only as a state-only pull request.
+    const counted = state.session.prs_merged !== undefined;
+    for (const { key, label } of COUNTED_LISTS) {
+      const line = referenceList(label, state.session[key], counted);
+      if (line !== null) lines.push(line);
+    }
   }
 
   if (state.notes) lines.push(`\n${state.notes}`);
@@ -380,6 +438,21 @@ if (parsed !== null && typeof parsed === "object" && "stages" in parsed) {
     console.error(`project-state: nothing was written. Fix the entries above and re-run.`);
     process.exit(PROJECT_STATE_REFUSE_EXIT);
   }
+}
+
+/**
+ * #3004: a prose total beside a list it disagrees with refuses the render,
+ * before `--check` and before any write, so neither the check nor the writer
+ * passes it. The lists' shape, `prs_merged` included, was refused above by
+ * `projectStateViolations`, so every list read here is one it accepted.
+ */
+const countProblems = countViolations(parsed as ProjectState);
+if (countProblems.length > 0) {
+  console.error(`project-state: ${STATE_JSON} states a session count its own list does not support:`);
+  for (const p of countProblems) console.error(`  - ${p}`);
+  console.error(`project-state: the renderer prints each count from its list; drop the number from the prose, or fix the list.`);
+  console.error(`project-state: nothing was written.`);
+  process.exit(PROJECT_STATE_REFUSE_EXIT);
 }
 
 /**
