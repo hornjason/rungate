@@ -278,6 +278,8 @@ describe("#2522: --since-last-run reads the range from the workflow's last succe
     for (const d of made) rmSync(d, { recursive: true, force: true });
   });
   const git = (cwd: string, ...args: string[]) => {
+    // late-env-ok: the child is git on a scratch repository; it reads neither
+    // GITHUB_TOKEN nor GITHUB_API_URL, the two variables the #2997 cases set.
     const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
     if (r.status !== 0) throw new Error(r.stderr);
     return r.stdout.trim();
@@ -372,6 +374,8 @@ describe("#2997: --github-output records how many issues the run closed, whateve
     for (const d of made) rmSync(d, { recursive: true, force: true });
   });
   const git = (cwd: string, ...args: string[]) => {
+    // late-env-ok: the child is git on a scratch repository; it reads neither
+    // GITHUB_TOKEN nor GITHUB_API_URL, the two variables the #2997 cases set.
     const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
     if (r.status !== 0) throw new Error(r.stderr);
     return r.stdout.trim();
