@@ -14,6 +14,7 @@ import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, relative } from "path";
+import { importBindings, parseTsModule, type AstNode } from "../lib/ts-ast";
 import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
 import type { DecomposeGitHub } from "../scripts/plan-issues";
 import {
@@ -1323,7 +1324,7 @@ describe.skipIf(process.env[MUTANT_GUARD] === "1")(
 
         // ── the mutant suite ───────────────────────────────────────────────
         // A copy, so every case runs against the mutant rather than a hand-
-        // picked subset. Its three relative references are rewritten to
+        // picked subset. Its four relative references are rewritten to
         // absolute ones; each rewrite is asserted, because a substitution
         // that silently matched nothing produces a suite that fails to load,
         // and a suite that fails to load reports zero named failures.
@@ -1344,6 +1345,8 @@ describe.skipIf(process.env[MUTANT_GUARD] === "1")(
             /from "\.\.\/lib\/suite-run-reading"/g,
             `from ${JSON.stringify(join(root, "lib", "suite-run-reading.ts"))}`,
           ],
+          // #3015: the ADR-status census reads the syntax tree through it.
+          [/from "\.\.\/lib\/ts-ast"/g, `from ${JSON.stringify(join(root, "lib", "ts-ast.ts"))}`],
           [/import\.meta\.dir/g, JSON.stringify(import.meta.dir)],
         ];
         let text = suite;
@@ -2021,39 +2024,177 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
   const doc = (status: string) => `---\nstatus: ${status}\n---\n\n# ADR\n`;
 
   /**
-   * Each place in `source` where `adrStatus(`'s result is compared with a
-   * string literal: either operand order, strict or loose, across line breaks,
-   * and through a `const` bound to it, within that const's block. `typeof` is
-   * a comparison of the result's type, not of the status, so it is not one.
-   * `calls` counts the call sites read, so a scan that saw none is visible.
+   * Each place in `source` where `adrStatus`'s result is compared with a
+   * string literal, read from the syntax tree (`lib/ts-ast.ts`), so neither a
+   * parenthesis, a line break nor the order of the operands is a spelling to
+   * keep current (review round 1 of #3020; #968 says why a regex cannot).
+   *
+   * - A call is `adrStatus(…)`, a local name imported for it, a local name
+   *   bound to the function itself (`const f = idc.adrStatus`, `const {
+   *   adrStatus: st } = idc`), or a member call `<x>.adrStatus(…)`, as
+   *   through a namespace import (#3015; review round 2 of #3020).
+   * - A comparison is `===`, `!==`, `==` or `!=` with a string literal, or a
+   *   template with nothing interpolated, on the other side; or a `switch`
+   *   with such a `case` of its own (#3015). `typeof` compares the result's
+   *   type, not the status, so it is not one.
+   * - The result counts where it stands, through `??`, `||`, `&&`, either
+   *   branch of a conditional or an optional chain, and through a name a
+   *   declaration or an assignment binds it to: every comparison of that name
+   *   inside the binding's scope (the block of a `const` or `let`, the
+   *   function of a `var` or an assignment), before or after the binding in
+   *   the text, since a loop or a closure runs it after (review round 2 of
+   *   #3020), unless a nearer parameter, declaration, loop variable or caught
+   *   error of the same name shadows it.
+   * - Not followed: a result passed into a function's parameter, returned
+   *   from a function, or stored in an object or array. Following values
+   *   across functions is a different reading than this census takes.
+   *
+   * `calls` counts the call sites read, so a scan that saw none is visible. A
+   * source that does not parse is one line, never clean.
    */
+  /** The census's one line for a source it could not parse. */
+  const UNPARSED = "does not parse, so its comparisons were not read";
+
   function adrStatusLiteralComparisons(source: string): { calls: number; comparisons: string[] } {
+    if (!source.includes("adrStatus")) return { calls: 0, comparisons: [] };
+    const parsed = parseTsModule(source);
+    if (parsed === null) return { calls: 0, comparisons: [UNPARSED] };
+    const { tree, js } = parsed;
+    const parent = new Map<AstNode, AstNode>();
+    const nodes: AstNode[] = [];
+    const visit = (n: AstNode): void => {
+      nodes.push(n);
+      for (const v of Object.values(n)) {
+        for (const c of Array.isArray(v) ? v : [v]) {
+          if (c !== null && typeof c === "object" && typeof (c as AstNode).type === "string" && typeof (c as AstNode).start === "number") {
+            parent.set(c as AstNode, n);
+            visit(c as AstNode);
+          }
+        }
+      }
+    };
+    visit(tree);
+    const node = (v: unknown) => v as AstNode;
+    const names = new Set(["adrStatus"]);
+    for (const [local, b] of importBindings(tree)) if (b.imported === "adrStatus") names.add(local);
+    /** Whether `n` names the function itself: a known name, or `<x>.adrStatus`. */
+    const isFunctionRef = (n: AstNode | null | undefined): boolean =>
+      !!n &&
+      ((n.type === "Identifier" && names.has(String(n.name))) ||
+        (n.type === "MemberExpression" && !n.computed && node(n.property).type === "Identifier" && node(n.property).name === "adrStatus"));
+    // Review round 2 of #3020: a local alias of the function, assigned or
+    // destructured, is a name too, followed until no new one appears.
+    for (let size = -1; size !== names.size; ) {
+      size = names.size;
+      for (const n of nodes) {
+        if (n.type !== "VariableDeclarator") continue;
+        const id = node(n.id);
+        if (id.type === "Identifier" && isFunctionRef(n.init as AstNode | null)) names.add(String(id.name));
+        if (id.type === "ObjectPattern") {
+          for (const p of id.properties as AstNode[]) {
+            const key = node(p.key);
+            if (p.type === "Property" && !p.computed && key?.type === "Identifier" && key.name === "adrStatus" && node(p.value).type === "Identifier") names.add(String(node(p.value).name));
+          }
+        }
+      }
+    }
+    const isLiteral = (n: AstNode | null | undefined) =>
+      !!n && ((n.type === "Literal" && typeof n.value === "string") || (n.type === "TemplateLiteral" && (n.expressions as unknown[]).length === 0));
+    const isName = (n: AstNode | null | undefined, name: string) => n?.type === "Identifier" && n.name === name;
+    const text = (n: AstNode) => js.slice(n.start, n.end);
+    const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
+    /**
+     * The outermost expression `n`'s value flows into: through an optional
+     * chain, `??`, `||` or `&&`, either branch of a conditional, or the last
+     * of a sequence (review round 2 of #3020). Not through a conditional's
+     * test, which decides a branch and is not its value.
+     */
+    const outer = (n: AstNode): AstNode => {
+      let at = n;
+      for (let up = parent.get(at); up; up = parent.get(at)) {
+        const through =
+          up.type === "ChainExpression" ||
+          up.type === "LogicalExpression" ||
+          (up.type === "ConditionalExpression" && up.test !== at) ||
+          (up.type === "SequenceExpression" && (up.expressions as AstNode[]).at(-1) === at);
+        if (!through) break;
+        at = up;
+      }
+      return at;
+    };
+    /** The comparison with a literal that `n` stands in, or null. */
+    const literalUse = (n: AstNode): string | null => {
+      const at = outer(n);
+      const up = parent.get(at);
+      if (up?.type === "BinaryExpression" && ["===", "!==", "==", "!="].includes(String(up.operator))) {
+        if (isLiteral(node(up.left === at ? up.right : up.left))) return text(up);
+      }
+      if (up?.type === "SwitchStatement" && up.discriminant === at) {
+        const hit = (up.cases as AstNode[]).find(c => isLiteral(node(c.test)));
+        if (hit) return `switch (${text(at)}) case ${text(node(hit.test))}`;
+      }
+      return null;
+    };
+    /** The nearest ancestor of `n` that `is` accepts, or the whole tree. */
+    const enclosing = (n: AstNode, is: (k: AstNode) => boolean) => {
+      let up = parent.get(n);
+      while (up && !is(up)) up = parent.get(up);
+      return up ?? tree;
+    };
+    const isBlock = (k: AstNode) => k.type === "BlockStatement" || k.type === "Program" || k.type === "StaticBlock";
+    const isFunctionBody = (k: AstNode) => k.type === "Program" || (k.type === "BlockStatement" && FUNCTIONS.has(parent.get(k)?.type ?? ""));
+    /** Whether the binding pattern `p` declares `name`, destructured or not. */
+    const declares = (p: AstNode | null | undefined, name: string): boolean => {
+      if (!p) return false;
+      if (p.type === "Identifier") return p.name === name;
+      if (p.type === "AssignmentPattern") return declares(node(p.left), name);
+      if (p.type === "RestElement") return declares(node(p.argument), name);
+      if (p.type === "ArrayPattern") return (p.elements as (AstNode | null)[]).some(e => declares(e, name));
+      if (p.type === "ObjectPattern") return (p.properties as AstNode[]).some(q => declares(node(q.type === "Property" ? q.value : q.argument), name));
+      return false;
+    };
+    const declarationDeclares = (d: AstNode | null | undefined, name: string) =>
+      d?.type === "VariableDeclaration" && (d.declarations as AstNode[]).some(x => declares(node(x.id), name));
+    /**
+     * Whether a parameter, block declaration, loop variable or caught error
+     * of `name` between `from` and `scope` shadows the binding (a loop
+     * variable and a caught error: review round 2 of #3020).
+     */
+    const shadowed = (from: AstNode, scope: AstNode, name: string): boolean => {
+      for (let up = parent.get(from); up && up !== scope; up = parent.get(up)) {
+        if (FUNCTIONS.has(up.type) && (up.params as AstNode[]).some(p => declares(p, name))) return true;
+        if (isBlock(up) && (up.body as AstNode[]).some(st => declarationDeclares(st, name))) return true;
+        if ((up.type === "ForOfStatement" || up.type === "ForInStatement") && declarationDeclares(node(up.left), name)) return true;
+        if (up.type === "ForStatement" && declarationDeclares(node(up.init), name)) return true;
+        if (up.type === "CatchClause" && declares(node(up.param), name)) return true;
+      }
+      return false;
+    };
     const out: string[] = [];
     let calls = 0;
-    for (const m of source.matchAll(/(?<![\w$.])adrStatus\s*\(/g)) {
-      const start = m.index!;
-      const before = source.slice(0, start);
-      if (/\bfunction\s+$/.test(before)) continue;
+    for (const call of nodes) {
+      if (call.type !== "CallExpression") continue;
+      if (!isFunctionRef(node(call.callee))) continue;
       calls++;
-      let end = start + m[0].length - 1;
-      for (let depth = 0; end < source.length; end++) {
-        if (source[end] === "(") depth++;
-        else if (source[end] === ")" && --depth === 0) break;
+      const direct = literalUse(call);
+      if (direct) out.push(direct);
+      const at = outer(call);
+      const up = parent.get(at);
+      let bound: { name: string; scope: AstNode } | null = null;
+      if (up?.type === "VariableDeclarator" && up.init === at && node(up.id).type === "Identifier") {
+        bound = { name: String(node(up.id).name), scope: enclosing(up, parent.get(up)?.kind === "var" ? isFunctionBody : isBlock) };
+      } else if (up?.type === "AssignmentExpression" && up.operator === "=" && up.right === at && node(up.left).type === "Identifier") {
+        bound = { name: String(node(up.left).name), scope: enclosing(up, isFunctionBody) };
       }
-      const lineEnd = source.indexOf("\n", end);
-      const line = source.slice(source.lastIndexOf("\n", start) + 1, lineEnd === -1 ? undefined : lineEnd).trim();
-      const after = source.slice(end + 1);
-      if (!/\btypeof\s*$/.test(before) && (/^\s*[!=]==?\s*["'`]/.test(after) || /["'`]\s*[!=]==?\s*$/.test(before))) out.push(line);
-      const bound = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*$/.exec(before);
-      if (!bound) continue;
-      let stop = end + 1;
-      for (let depth = 0; stop < source.length; stop++) {
-        if (source[stop] === "{") depth++;
-        else if (source[stop] === "}" && --depth < 0) break;
+      if (bound === null) continue;
+      for (const n of nodes) {
+        // Review round 2 of #3020: before the binding in the text is not before
+        // it at run time (a loop, a closure, a hoisted function), so position
+        // in the scope is not a filter.
+        if (!isName(n, bound.name) || n.start < bound.scope.start || n.end > bound.scope.end) continue;
+        const use = literalUse(n);
+        if (use !== null && !shadowed(n, bound.scope, bound.name)) out.push(`${text(up!)} … ${use}`);
       }
-      const name = bound[1]!.replaceAll("$", "\\$");
-      const compared = new RegExp(`(?<!typeof\\s+)(?<![\\w$.])${name}\\s*[!=]==?\\s*["'\`]|["'\`]\\s*[!=]==?\\s*${name}(?![\\w$])`, "g");
-      for (const c of source.slice(end + 1, stop).matchAll(compared)) out.push(`${line} … ${c[0]}`);
     }
     return { calls, comparisons: out };
   }
@@ -2087,7 +2228,7 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
 
   test("the census sees a comparison in either order, across lines and through a const; typeof and another block are not one", () => {
     const flagged = [
-      `if (adrStatus(text) !== "accepted" || !hasDecompositionTable(text)) continue;`,
+      `for (const text of texts) {\n  if (adrStatus(text) !== "accepted" || !hasDecompositionTable(text)) continue;\n}`,
       `return adrStatus(t) === 'proposed';`,
       'return adrStatus(t) == `accepted`;',
       `return "accepted" === adrStatus(t);`,
@@ -2102,8 +2243,91 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
       `return adrStatusRefusal(text) !== "x";`,
       `function f() {\n  const s = adrStatus(t);\n  return g(s);\n}\nconst h = (s: string) => s === "accepted";`,
     ];
-    for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.length, src).toBe(1);
+    for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.filter(c => c !== UNPARSED).length, src).toBe(1);
     for (const src of clean) expect(adrStatusLiteralComparisons(src).comparisons, src).toEqual([]);
+  });
+
+  // #3015, from the round-1 review of #3010: a `switch` with a literal `case`
+  // and a member call through a namespace import are the same comparison.
+  test("the census sees a switch with a literal case and a member call; a typeof switch and a nested switch's case are not one", () => {
+    const flagged = [
+      `switch (adrStatus(t)) {\n  case "accepted":\n    return true;\n  default:\n    return false;\n}`,
+      `const s = adrStatus(text);\nswitch (s) {\n  case 'proposed': return 1;\n}`,
+      `if (idc.adrStatus(text) === "proposed") go();`,
+      `return "accepted" !== idc.adrStatus(t);`,
+      `const s = idc.adrStatus(text);\nif (s === "accepted") go();`,
+      `switch (idc.adrStatus(t)) { case \`accepted\`: return 1; }`,
+    ];
+    const clean = [
+      `switch (typeof adrStatus(t)) {\n  case "string": return a();\n}`,
+      `switch (adrStatus(t)) {\n  default:\n    switch (k) { case "x": return 1; }\n}`,
+      `return typeof idc.adrStatus(t) === "string";`,
+      `return idc.adrStatusRefusal(text) !== "x";`,
+      `const s = idc.adrStatus(text);\nreturn typeof s === "string" ? a(s) : b(s);`,
+    ];
+    for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.filter(c => c !== UNPARSED).length, src).toBe(1);
+    for (const src of clean) {
+      const read = adrStatusLiteralComparisons(src);
+      expect(read.calls, `the census read no call in: ${src}`).toBe(src.includes("Refusal") ? 0 : 1);
+      expect(read.comparisons, src).toEqual([]);
+    }
+  });
+
+  // Review round 1 of #3020: the census reads the syntax tree, so a parenthesis,
+  // a later assignment or an imported alias is not a spelling it can miss.
+  test("the census sees an assignment, a parenthesised call or literal, and an alias; shadowing is not one", () => {
+    const flagged = [
+      `let s: AdrStatusName | UnmeasuredAdrStatus;\ns = adrStatus(text);\nif (s === "accepted") go();`,
+      `if ((adrStatus(t)) === "accepted") go();`,
+      `if (adrStatus(text) === ("accepted")) go();`,
+      `let s;\nif (x) {\n  s = adrStatus(t);\n}\nif (s !== "accepted") return;`,
+      `import { adrStatus as st } from "./issue-decomposition";\nif (st(t) === "accepted") go();`,
+      `if (idc?.adrStatus(text) === "proposed") go();`,
+    ];
+    const clean = [
+      `let s;\ns = adrStatus(t);\nuse(s);\nconst h = (s: string) => s === "accepted";`,
+      `function f() {\n  const s = adrStatus(t);\n  if (x) {\n    const s = other();\n    if (s === "accepted") go();\n  }\n  use(s);\n}`,
+    ];
+    for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.filter(c => c !== UNPARSED).length, src).toBe(1);
+    for (const src of clean) {
+      const read = adrStatusLiteralComparisons(src);
+      expect(read.calls, `the census read no call in: ${src}`).toBe(1);
+      expect(read.comparisons, src).toEqual([]);
+    }
+    // A source the census cannot parse is never read as clean.
+    expect(adrStatusLiteralComparisons(`if (adrStatus(t) === `).comparisons).toEqual([UNPARSED]);
+  });
+
+  // Review round 2 of #3020. Source order is not run order, so a name that
+  // holds the status is held to the rule everywhere in its scope; the status
+  // flows through `??`, `||`, `&&` and either branch of a conditional; an
+  // alias may be the function itself or destructured; and a loop variable or
+  // a caught error shadows the name like a parameter does.
+  test("the census follows the status through loops, closures, wrappers and aliases; a loop or catch binding shadows it", () => {
+    const flagged = [
+      `let s;\nwhile (more) {\n  if (s === "accepted") go();\n  s = adrStatus(next());\n}`,
+      `let s: string | undefined;\nconst isAccepted = () => s === "accepted";\ns = adrStatus(t);`,
+      `function check() {\n  return s === "accepted";\n}\nconst s = adrStatus(t);`,
+      `let s = other();\nif (s === "accepted") go();\ns = adrStatus(t);\nuse(s);`,
+      `const s = adrStatus(t) ?? "proposed";\nif (s === "accepted") go();`,
+      `const s = cond ? adrStatus(t) : null;\nif (s === "accepted") go();`,
+      `if ((adrStatus(t) || fallback) === "accepted") go();`,
+      `import * as idc from "./issue-decomposition";\nconst { adrStatus: st } = idc;\nif (st(t) === "accepted") go();`,
+      `const f = idc.adrStatus;\nif (f(t) === "accepted") go();`,
+      `const s = (log(), adrStatus(t));\nif (s === "accepted") go();`,
+    ];
+    const clean = [
+      `const s = adrStatus(t);\nfor (const s of xs) {\n  if (s === "x") go();\n}\nuse(s);`,
+      `const s = adrStatus(t);\ntry {\n  go();\n} catch (s) {\n  if (s === "x") log();\n}\nuse(s);`,
+      `const s = adrStatus(t);\nconst h = ({ s }: { s: string }) => s === "x";\nuse(s);`,
+      `const label = adrStatus(t) ? "known" : "none";\nif (label === "known") go();`,
+    ];
+    for (const src of flagged) expect(adrStatusLiteralComparisons(src).comparisons.filter(c => c !== UNPARSED).length, src).toBe(1);
+    for (const src of clean) {
+      const read = adrStatusLiteralComparisons(src);
+      expect(read.calls, `the census read no call in: ${src}`).toBe(1);
+      expect(read.comparisons, src).toEqual([]);
+    }
   });
 
   test("no reader under lib/ or scripts/ compares adrStatus's result with one literal", () => {

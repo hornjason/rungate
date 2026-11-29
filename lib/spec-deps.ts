@@ -358,12 +358,14 @@ export function unreadPlansThatMatter(
  * edges" from "twelve wrong ones".
  *
  * `declared` is required, never defaulted: an absent declaration read as
- * "none" is an empty plan that reads as a sequenced tracker.
+ * "none" is an empty plan that reads as a sequenced tracker. `unreadPlans`
+ * is required for the same reason (#3015): an omitted list read as none, so
+ * a tree holding a plan nobody could read was MEASURED.
  */
 export function dependencyPlan(
   issues: readonly DepIssue[],
   declared: readonly DepEdge[],
-  opts: { readonly includeClosed?: boolean; readonly unreadPlans?: readonly UnreadPlanRef[] } = {},
+  opts: { readonly includeClosed?: boolean; readonly unreadPlans: readonly UnreadPlanRef[] },
 ): DependencyPlan {
   const considered = issues.filter(i => opts.includeClosed || i.state === "OPEN");
   const unphased: number[] = [];
@@ -387,7 +389,7 @@ export function dependencyPlan(
     phases,
     includeClosed: opts.includeClosed === true,
     truncated: issues.filter(i => i.blockedByTruncated === true).map(i => i.number),
-    unreadPlans: opts.unreadPlans ?? [],
+    unreadPlans: opts.unreadPlans,
   });
 
   // The declared edges whose BLOCKED end is in the population this run
