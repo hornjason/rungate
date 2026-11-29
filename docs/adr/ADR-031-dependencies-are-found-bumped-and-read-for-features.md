@@ -9,7 +9,7 @@ updated: 2026-11-29
 
 ## Status
 
-**Proposed, 2026-11-29.** Jason asked for the process on 2026-11-29 and set its scope the same day, in his two comments on #3042. The DailyBriefDashboard coordinator session drafted this ADR from #3042, wrote its criteria, and reserved SC-2823 to SC-2828 in `specs/sc-reservations.json` for this branch. Decisions 1, 5, 6 and 7, the wording of the seven criteria, and every step under "Steps only Jason can take" are his. When he accepts it, the author sets `status: accepted` on this branch and he merges it. Until then `closing-references` refuses this pull request, because an ADR with a plan may not merge while it says `proposed` (SC-2820). Filed under #3042, which this ADR's pull request closes. Still open: everything under "Not decided here".
+**Proposed, 2026-11-29.** Jason asked for the process on 2026-11-29 and set its scope the same day, in his two comments on #3042. The DailyBriefDashboard coordinator session drafted this ADR from #3042, wrote its criteria, and reserved SC-2823 to SC-2828 in `specs/sc-reservations.json` for this branch. Decisions 1, 5, 6 and 7, the wording of the seven criteria, and every step under "Steps only Jason can take" are his. When he accepts it, the author sets `status: accepted` on this branch and he merges it. It must not merge while it says `proposed`, because then its plan is never placed (ADR-030, item 3). The refusal for that, SC-2820, is on main but in no release yet: `closing-references` runs the published `rungate@0.8.49`, released 2026-11-25, and SC-2820 merged on 2026-11-28 (#2945). So today that check passes this pull request. Filed under #3042, which this ADR's pull request closes. Still open: everything under "Not decided here".
 
 ## Context
 
