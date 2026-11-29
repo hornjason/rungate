@@ -96,7 +96,7 @@ describe("#2532: on a closed issue, the job files a successor for each criterion
 
   test("#2532: it runs only when an issue closes, and the label step never runs then", () => {
     expect(successor()!.if).toBe("github.event_name == 'issues' && github.event.action == 'closed'");
-    expect(label().if, "the label step runs on a close too").toBe("github.event.action != 'closed'");
+    expect(label().if, "the label step runs on a close too").toContain("github.event.action != 'closed'");
   });
 
   test("#2532: it holds the job's own token, and the issue number reaches it through env, never the script text", () => {
@@ -182,4 +182,57 @@ describe("#2542: the sweep runs daily, and a filed successor reaches the board",
       expect(run('echo "criterion-successor: UNMEASURED — no spec" >&2; exit 2')).toEqual({ code: 2, output: "" });
     });
   }
+});
+
+/**
+ * #2997: adr-accepted.yml dispatches this workflow after an automated merge's
+ * closes (#2978), to file the successors those closes left owed. Its run was
+ * the daily run, early: the labelling pass over every open issue as well as
+ * the sweep, so each automated close bought a full labelling pass, queued in
+ * the `criterion-label-all` group. A dispatched run now sweeps only, and the
+ * labelling pass stays on the schedule and the issue events.
+ */
+describe("#2997: a dispatched run sweeps only; the labelling pass stays on the schedule and issue events", () => {
+  const steps = () => doc().jobs[CRITERION_LABEL_JOB]!.steps;
+  const sweep = () => steps().find(s => (s.run ?? "").includes("criterion-successor --sweep"))!;
+  /**
+   * A step's `if:` for one event: `||` of `&&` of `<context> ==|!= '<value>'`,
+   * reading only the event name and action. A term of any other shape throws,
+   * so a condition that grows a third input cannot be read as true or false here.
+   */
+  const runs = (cond: string, event: string, action = ""): boolean => {
+    const context: Record<string, string> = { "github.event_name": event, "github.event.action": action };
+    return cond.split("||").some(any =>
+      any.split("&&").every(term => {
+        const m = term.trim().match(/^(github\.event_name|github\.event\.action) (==|!=) '([a-z_]*)'$/);
+        if (!m) throw new Error(`a term this reader does not know: ${JSON.stringify(term.trim())} in ${cond}`);
+        return (context[m[1]!] === m[3]) === (m[2] === "==");
+      }),
+    );
+  };
+  const EVENTS: [string, string, { label: boolean; successor: boolean; sweep: boolean }][] = [
+    ["schedule", "", { label: true, successor: false, sweep: true }],
+    ["issues", "opened", { label: true, successor: false, sweep: false }],
+    ["issues", "edited", { label: true, successor: false, sweep: false }],
+    ["issues", "reopened", { label: true, successor: false, sweep: false }],
+    ["issues", "closed", { label: false, successor: true, sweep: false }],
+    // A dispatch carries no action. adr-accepted.yml's, or one by hand: the sweep only.
+    ["workflow_dispatch", "", { label: false, successor: false, sweep: true }],
+  ];
+
+  for (const [event, action, want] of EVENTS) {
+    test(`#2997: on ${event}${action === "" ? "" : ` ${action}`}, the label step ${want.label ? "runs" : "does not run"} and the sweep ${want.sweep ? "runs" : "does not"}`, () => {
+      expect({
+        label: runs(label().if!, event, action),
+        successor: runs(successor()!.if!, event, action),
+        sweep: runs(sweep().if!, event, action),
+      }).toEqual(want);
+    });
+  }
+
+  test("#2997: the label step names the dispatch it skips, and the header says a dispatched run sweeps only", () => {
+    expect(label().if).toBe("github.event_name != 'workflow_dispatch' && github.event.action != 'closed'");
+    expect(yml()).toContain("A dispatched run sweeps only");
+    expect(yml(), "the header still offers a run by hand as the label backfill").not.toContain("a run by hand with no issue is the backfill");
+  });
 });

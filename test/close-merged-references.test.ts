@@ -20,7 +20,7 @@ import { join } from "path";
 
 import { mergedPullRequestFrom, mergedReferencesToClose } from "../lib/closing-reference-audit";
 import { CLI_COMMANDS } from "../lib/cli-commands";
-import { closeAll, mergedPullRequestNodes, plan, resolveSince } from "../scripts/close-merged-references";
+import { closeAll, main, mergedPullRequestNodes, plan, resolveSince } from "../scripts/close-merged-references";
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "close-merged-references.ts");
@@ -175,8 +175,10 @@ describe("#2496: the live read and the writes, against a client that records wha
       },
     } as any;
     const verdicts = plan([read(pr(80, [ref(1), ref(2), ref(3, { state: "CLOSED" })]))], REPO);
-    const failed = await closeAll(client, "owner", "repo", verdicts, new Map([[80, MERGED_AT]]));
+    const { closed, failed } = await closeAll(client, "owner", "repo", verdicts, new Map([[80, MERGED_AT]]));
     expect(failed).toEqual(["#2: rate limited"]);
+    // #2997: what was closed is returned, not left to be read back out of the printed lines.
+    expect(closed).toEqual([1]);
     expect(calls.filter(c => c.startsWith("update"))).toEqual(["update #1 closed completed"]);
     expect(calls[0]).toStartWith("comment #1: ");
     expect(calls[0]).toContain("#80");
@@ -276,6 +278,8 @@ describe("#2522: --since-last-run reads the range from the workflow's last succe
     for (const d of made) rmSync(d, { recursive: true, force: true });
   });
   const git = (cwd: string, ...args: string[]) => {
+    // late-env-ok: the child is git on a scratch repository; it reads neither
+    // GITHUB_TOKEN nor GITHUB_API_URL, the two variables the #2997 cases set.
     const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
     if (r.status !== 0) throw new Error(r.stderr);
     return r.stdout.trim();
@@ -352,5 +356,130 @@ describe("#2522: --since-last-run reads the range from the workflow's last succe
       expect(src(p), `${p} defines its own copy`).not.toContain("function sinceLastSuccessfulRun(");
       expect(src(p), `${p} does not import the shared one`).toMatch(/from "\.\.\/lib\/last-successful-run"/);
     }
+  });
+});
+
+/**
+ * #2997: the generated adr-accepted.yml starts criterion-label.yml's sweep
+ * when this command closed anything. It used to read that from a grep of the
+ * printed `closed #` line, so a reworded line would have stopped the dispatch
+ * and nothing would have turned red. `--github-output <file>` records how many
+ * closes returned, as `closed=<n>`, the form GitHub Actions reads from
+ * `$GITHUB_OUTPUT`. These run the live path in-process against a client that
+ * records nothing, with every printed close line reworded.
+ */
+describe("#2997: --github-output records how many issues the run closed, whatever the printed lines say", () => {
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+  const git = (cwd: string, ...args: string[]) => {
+    // late-env-ok: the child is git on a scratch repository; it reads neither
+    // GITHUB_TOKEN nor GITHUB_API_URL, the two variables the #2997 cases set.
+    const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(r.stderr);
+    return r.stdout.trim();
+  };
+  /** A branch whose one commit after `base` is the merge of #80, and an empty output file beside it. */
+  const branch = () => {
+    const root = mkdtempSync(join(tmpdir(), "close-github-output-"));
+    made.push(root);
+    git(root, "init", "-q", "-b", "main");
+    git(root, "config", "user.email", "t@example.com");
+    git(root, "config", "user.name", "t");
+    const shas: string[] = [];
+    for (const n of ["base", "merge"]) {
+      writeFileSync(join(root, n), n);
+      git(root, "add", n);
+      git(root, "commit", "-q", "-m", n);
+      shas.push(git(root, "rev-parse", "HEAD"));
+    }
+    const output = join(root, "github-output");
+    writeFileSync(output, "");
+    return { root, base: shas[0]!, merge: shas[1]!, output };
+  };
+  /** A client that reads #80, merged by `merge` and declaring `refs`; closing an issue in `failing` throws. */
+  const client = (merge: string | null, refs: unknown[], failing: number[] = []) =>
+    ({
+      graphql: async (q: string) =>
+        q.includes("object(oid:")
+          ? {
+              repository: {
+                c0:
+                  merge === null
+                    ? null
+                    : { oid: merge, associatedPullRequests: { totalCount: 1, nodes: [{ ...pr(80, refs), merged: true, mergeCommit: { oid: merge }, baseRepository: { nameWithOwner: REPO } }] } },
+              },
+            }
+          : { repository: { nameWithOwner: REPO } },
+      rest: {
+        issues: {
+          createComment: async () => {},
+          update: async (p: { issue_number: number }) => {
+            if (failing.includes(p.issue_number)) throw new Error("rate limited");
+          },
+        },
+      },
+    }) as any;
+  /**
+   * main, live and in-process, with each `closed #N` line reworded as it is
+   * printed. The API base is a closed loopback port, so a run that ignored the
+   * client handed to it fails offline instead of reaching GitHub.
+   */
+  const live = async (args: string[], root: string, github: unknown) => {
+    const printed: string[] = [];
+    const { log, error } = console;
+    const saved = { GITHUB_TOKEN: process.env.GITHUB_TOKEN, GITHUB_API_URL: process.env.GITHUB_API_URL };
+    console.log = (...a: unknown[]) => void printed.push(String(a[0]).replace(/^closed #(\d+)/, "Closed issue $1,"));
+    console.error = (...a: unknown[]) => void printed.push(String(a[0]));
+    process.env.GITHUB_TOKEN = "x";
+    process.env.GITHUB_API_URL = "http://127.0.0.1:9";
+    try {
+      return { code: await main(args, root, undefined, () => github as any), printed };
+    } finally {
+      console.log = log;
+      console.error = error;
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  };
+
+  test("#2997: two closes with their printed lines reworded record closed=2", async () => {
+    const b = branch();
+    const r = await live(["--since", b.base, "--repo", REPO, "--write", "--github-output", b.output], b.root, client(b.merge, [ref(1), ref(2)]));
+    expect(r.code, r.printed.join("\n")).toBe(0);
+    expect(readFileSync(b.output, "utf8")).toBe("closed=2\n");
+    expect(r.printed).toContain("Closed issue 1, (declared by #80)");
+    expect(r.printed.some(l => l.startsWith("closed #")), "the rewording did not take").toBe(false);
+  });
+
+  test("#2997: one of two closes failed: closed=1 is recorded and the run is still red", async () => {
+    const b = branch();
+    const r = await live(["--since", b.base, "--repo", REPO, "--write", "--github-output", b.output], b.root, client(b.merge, [ref(1), ref(2)], [2]));
+    expect(r.code, r.printed.join("\n")).toBe(1);
+    expect(readFileSync(b.output, "utf8")).toBe("closed=1\n");
+  });
+
+  test("#2997: without --write nothing closes, and closed=0 is recorded", async () => {
+    const b = branch();
+    const r = await live(["--since", b.base, "--repo", REPO, "--github-output", b.output], b.root, client(b.merge, [ref(1), ref(2)]));
+    expect(r.code, r.printed.join("\n")).toBe(0);
+    expect(readFileSync(b.output, "utf8")).toBe("closed=0\n");
+  });
+
+  test("#2997: a refused reading records nothing, and --github-output naming no file is refused before any read", async () => {
+    const b = branch();
+    const unread = await live(["--since", b.base, "--repo", REPO, "--write", "--github-output", b.output], b.root, client(null, []));
+    expect(unread.code).toBe(2);
+    expect(readFileSync(b.output, "utf8")).toBe("");
+    const bare = await live(["--since", b.base, "--repo", REPO, "--write", "--github-output"], b.root, {
+      graphql: async () => {
+        throw new Error("read before the flag was checked");
+      },
+    });
+    expect(bare.code).toBe(2);
+    expect(bare.printed.join("\n")).toContain("--github-output needs a file");
   });
 });

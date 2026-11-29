@@ -4,8 +4,8 @@
  * An issue that names no criterion and does not say it serves none is
  * labelled `needs-criterion` when it is filed, gets one comment saying why,
  * and loses the label when an edit answers it (#2020). The daily run re-reads
- * every open issue, so a missed event cannot leave the label stale, and a run
- * by hand with no issue is the backfill.
+ * every open issue, so a missed event cannot leave the label stale; it is the
+ * backfill.
  *
  * ## Why it is generated
  *
@@ -42,6 +42,18 @@
  * to run seconds later. So a run that files anything runs the same two
  * board-mirror steps itself, as `specs-placed.yml` and `adr-accepted.yml` do
  * after their own filings. A run that files nothing runs neither.
+ *
+ * ## A dispatched run sweeps only (#2997)
+ *
+ * `adr-accepted.yml` dispatches this workflow after an automated merge's
+ * closes (#2978), because closes made with its own token start no `issues:
+ * closed` run here. That run is for the successors those closes left owed. It
+ * used to be the daily run, early: the labelling pass over every open issue as
+ * well as the sweep, so every automated close bought a full labelling pass,
+ * queued behind the others in the `criterion-label-all` group. The labelling
+ * step now skips `workflow_dispatch`, so a dispatched run, adr-accepted.yml's
+ * or one by hand, runs the sweep alone, and labelling stays on the schedule
+ * and the issue events.
  */
 
 import { boardProjectRun } from "./board-project-step";
@@ -103,10 +115,12 @@ export function buildCriterionLabelWorkflow(opts: CriterionLabelWorkflowOptions)
 # #2020, generated since #2467: an issue that names no criterion and does not
 # say it serves none is labelled needs-criterion when it is filed, told why
 # once, and unlabelled when an edit answers it. The daily run re-reads every
-# open issue, and a run by hand with no issue is the backfill. When an issue
-# closes, a criterion it leaves owed by nobody gets a successor (#2532); the
-# daily run sweeps for any a missed event left, and a run that files one
-# writes the board's Criteria column and queue label itself (#2542).
+# open issue. When an issue closes, a criterion it leaves owed by nobody gets a
+# successor (#2532); the daily run sweeps for any a missed event left, and a
+# run that files one writes the board's Criteria column and queue label itself
+# (#2542). A dispatched run sweeps only: adr-accepted.yml dispatches one after
+# an automated merge's closes, and labelling every open issue is not its job
+# (#2997).
 name: Criterion label
 
 on:
@@ -138,8 +152,10 @@ ${opts.setupBunEnv}
       # The issue number and the event name go through env:, never into the
       # script text. The title and body are written by whoever opened the
       # issue, so they are read through the API and never interpolated here.
+      # Not on a dispatch, which sweeps only (#2997): the schedule re-reads
+      # every open issue, and an issue event labels its own.
       - name: Label issues that name no criterion
-        if: github.event.action != 'closed'
+        if: github.event_name != 'workflow_dispatch' && github.event.action != 'closed'
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           ISSUE: \${{ github.event.issue.number }}

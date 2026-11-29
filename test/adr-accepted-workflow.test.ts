@@ -30,6 +30,7 @@ import { CLI_COMMANDS } from "../lib/cli-commands";
 import { actionRef } from "../lib/workflow-actions";
 import {
   ADR_ACCEPTED_COMMANDS,
+  ADR_ACCEPTED_DISPATCH_JOB,
   ADR_ACCEPTED_JOB,
   ADR_ACCEPTED_WORKFLOW_FILE,
   boardInput,
@@ -674,8 +675,9 @@ describe("SC-2788: a merge-triggered run closes the issues the merged pull reque
   });
 
   test("SC-2788: reading the merged pull requests needs pull-requests: read, and nothing else is widened", () => {
-    // actions: write, not read, since #2978: the job dispatches criterion-label.yml after a close.
-    expect(doc.permissions).toEqual({ contents: "read", issues: "write", actions: "write", "pull-requests": "read" });
+    // actions: read for the range read. #2978's dispatch holds actions: write
+    // in its own job since #2997, never at the workflow level.
+    expect(doc.permissions).toEqual({ contents: "read", issues: "write", actions: "read", "pull-requests": "read" });
   });
 
   test("SC-2788: with no merge workflow named, or one refused by name, there is no such step and no wider permission", () => {
@@ -691,14 +693,21 @@ describe("SC-2788: a merge-triggered run closes the issues the merged pull reque
 /**
  * #2978: a close made with the job's own token starts no workflow, so
  * criterion-label.yml's `issues: closed` run never fired for these closes, and
- * a criterion they left owed waited for the next daily sweep. The close step
- * now says whether it closed anything, and when it did, the job dispatches
- * criterion-label.yml: `workflow_dispatch` is one of the two events a
- * GITHUB_TOKEN call does start a run for, and a dispatched run sweeps.
+ * a criterion they left owed waited for the next daily sweep. When the close
+ * step closed anything, the workflow dispatches criterion-label.yml:
+ * `workflow_dispatch` is one of the two events a GITHUB_TOKEN call does start
+ * a run for, and a dispatched run sweeps.
+ *
+ * #2997 narrowed it three ways. The signal is the count the command records
+ * with `--github-output`, never a grep of the lines it prints, so a reworded
+ * line cannot silently stop the dispatch. The dispatch is a job of its own, so
+ * `actions: write` is held by that job alone and not by every step that runs
+ * the CLI with GITHUB_TOKEN. And a dispatched run of criterion-label.yml
+ * sweeps only: the labelling pass stays on the schedule and issue events.
  */
-describe("#2978: an automated merge's closes start the successor filing in the same run", () => {
+describe("#2978 / #2997: an automated merge's closes start the successor sweep, from the one job that may dispatch", () => {
   const BOARD = { engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine", mergeWorkflow: "approve-on-green" };
-  /** adr-accepted.yml and criterion-label.yml from one scaffold run. */
+  /** adr-accepted.yml, as text and parsed, and criterion-label.yml, from one scaffold run. */
   const both = (() => {
     const root = mkdtempSync(join(tmpdir(), "rg-adr-accepted-2978-"));
     try {
@@ -709,23 +718,36 @@ describe("#2978: an automated merge's closes start the successor filing in the s
       );
       writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "0.0.0" }));
       createCiWorkflows(root, [], { force: true });
-      const read = (f: string) => Bun.YAML.parse(readFileSync(join(root, ".github", "workflows", f), "utf-8")) as any;
-      return { adr: read(ADR_ACCEPTED_WORKFLOW_FILE), label: read(CRITERION_LABEL_WORKFLOW_FILE) };
+      const text = (f: string) => readFileSync(join(root, ".github", "workflows", f), "utf-8");
+      return { adrText: text(ADR_ACCEPTED_WORKFLOW_FILE), adr: Bun.YAML.parse(text(ADR_ACCEPTED_WORKFLOW_FILE)) as any, label: Bun.YAML.parse(text(CRITERION_LABEL_WORKFLOW_FILE)) as any };
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   })();
-  const steps: any[] = both.adr.jobs[ADR_ACCEPTED_JOB].steps;
+  const jobs: Record<string, any> = both.adr.jobs;
+  const steps: any[] = jobs[ADR_ACCEPTED_JOB].steps;
+  const dispatchJob = jobs[ADR_ACCEPTED_DISPATCH_JOB];
   const runOf = (s: any) => String(s?.run ?? "");
   const close = steps.find(s => runOf(s).includes("close-merged-references"));
-  const dispatch = steps.find(s => runOf(s).includes("gh workflow run"));
+  const dispatch = ((dispatchJob?.steps ?? []) as any[]).find(s => runOf(s).includes("gh workflow run"));
 
-  /** The close step's script under bash -e, with a stub `bunx` that prints `lines` and exits `code`. */
-  const runClose = (lines: string[], code: number) => {
+  /**
+   * The close step's script under bash -e, with a stub `bunx` that prints
+   * `line`, records `closed=<closed>` in the file named after
+   * `--github-output` (nothing when null, as a refusal does), and exits `code`.
+   */
+  const runClose = (line: string, closed: number | null, code: number) => {
     const dir = mkdtempSync(join(tmpdir(), "rg-adr-accepted-close-"));
     try {
-      const body = lines.map(l => `echo ${JSON.stringify(l)}`).join("\n");
-      writeFileSync(join(dir, "bunx"), `#!/usr/bin/env bash\n${body}\nexit ${code}\n`, { mode: 0o755 });
+      const stub = [
+        "#!/usr/bin/env bash",
+        'out=""',
+        'while [ $# -gt 0 ]; do if [ "$1" = "--github-output" ]; then out="$2"; fi; shift; done',
+        `echo ${JSON.stringify(line)}`,
+        closed === null ? "" : `if [ -n "$out" ]; then echo "closed=${closed}" >> "$out"; fi`,
+        `exit ${code}`,
+      ];
+      writeFileSync(join(dir, "bunx"), `${stub.join("\n")}\n`, { mode: 0o755 });
       const out = join(dir, "output");
       writeFileSync(out, "");
       const r = spawnSync("bash", ["-e", "-c", runOf(close)], {
@@ -739,37 +761,62 @@ describe("#2978: an automated merge's closes start the successor filing in the s
     }
   };
 
-  test("the close step says it closed something only when an issue was closed, and keeps the command's exit", () => {
-    const closed = runClose(["closed #12 (declared by #34)"], 0);
-    expect(closed.status).toBe(0);
-    expect(closed.output).toBe("any=true\n");
-    expect(closed.stdout, "the command's own lines are still printed").toContain("closed #12 (declared by #34)");
-    const left = runClose(["leave #12 (declared by #34): already closed"], 0);
-    expect(left.status).toBe(0);
-    expect(left.output, "a run that closed nothing starts nothing").toBe("");
-    // A later close failed after one succeeded: the step is red, and the one
-    // it closed still starts its successor.
-    const partial = runClose(["closed #12 (declared by #34)", "close-merged-references: 1 close(s) failed"], 1);
+  test("#2997: the close step's signal is the count the command records, whatever its printed lines say", () => {
+    // The printed wording of a close changed: the count still reaches the output.
+    const reworded = runClose("Closed issue 12, which #34 declared", 1, 0);
+    expect(reworded.status).toBe(0);
+    expect(reworded.output).toBe("closed=1\n");
+    expect(reworded.stdout, "the command's own lines are still printed").toContain("Closed issue 12, which #34 declared");
+    // A line that reads like the old close line is not the signal either.
+    const bait = runClose("closed #12 (declared by #34)", 0, 0);
+    expect(bait.output, "a printed line, not the count, decided the signal").toBe("closed=0\n");
+    // A later close failed after one succeeded: the step is red, and the one it closed is still counted.
+    const partial = runClose("close-merged-references: 1 close(s) failed", 1, 1);
     expect(partial.status).toBe(1);
-    expect(partial.output).toBe("any=true\n");
+    expect(partial.output).toBe("closed=1\n");
+    // A refusal records nothing, which the dispatch reads as no close.
+    const refused = runClose("close-merged-references: UNMEASURED — no range. Nothing was closed.", null, 2);
+    expect(refused.status).toBe(2);
+    expect(refused.output).toBe("");
+    expect(runOf(close), "the step reads the printed text again").not.toMatch(/\bgrep\b|\btee\b/);
   });
 
-  test("the line the step looks for is the line the command prints when it closes an issue, and only then", () => {
-    const src = readFileSync(join(import.meta.dir, "..", "scripts", "close-merged-references.ts"), "utf-8");
-    const printed = [...src.matchAll(/console\.log\(`([^`]*)`\)/g)].map(m => m[1]);
-    // The step greps `^closed #`: exactly one printed line starts so, and it is the write.
-    expect(printed.filter(l => l.startsWith("closed #"))).toEqual(["closed #${v.issue} (declared by #${v.pr})"]);
-    expect(runOf(close)).toContain("grep -q '^closed #'");
-  });
-
-  test("right after the close, and only when it closed one, the job dispatches criterion-label.yml on the default branch", () => {
+  test("#2997: the flag the step passes is one the command reads, and the key it records is the one the job hands on", () => {
     expect(close.id).toBe("close");
+    expect(runOf(close)).toContain(`close-merged-references --since-last-run ${ADR_ACCEPTED_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --write --github-output "$GITHUB_OUTPUT"`);
+    // The real command, given the flag as the step spells it, offline: a fixture of no pull requests closes none.
+    const dir = mkdtempSync(join(tmpdir(), "rg-adr-accepted-flag-"));
+    try {
+      const prs = join(dir, "prs.json");
+      const out = join(dir, "output");
+      writeFileSync(prs, "[]");
+      const env: Record<string, string | undefined> = { ...process.env };
+      delete env.GITHUB_TOKEN;
+      delete env.GH_TOKEN;
+      const r = spawnSync("bun", [join(ROOT, "scripts", "close-merged-references.ts"), "--fixture", prs, "--repo", "o/r", "--github-output", out], { encoding: "utf-8", env, timeout: 30_000 });
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+      const recorded = readFileSync(out, "utf-8");
+      expect(recorded).toBe("closed=0\n");
+      const key = recorded.split("=")[0];
+      expect(jobs[ADR_ACCEPTED_JOB].outputs).toEqual({ [key!]: `\${{ steps.close.outputs.${key} }}` });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#2997: the dispatch is a job of its own after place-the-plan, run when the close step closed one, even if it went red", () => {
+    expect(Object.keys(jobs)).toEqual([ADR_ACCEPTED_JOB, ADR_ACCEPTED_DISPATCH_JOB]);
+    expect(dispatchJob.needs).toBe(ADR_ACCEPTED_JOB);
+    // `!cancelled()`: a place-the-plan that went red after closing one still
+    // starts it. Job outputs are evaluated at the end of the job, and an empty
+    // or absent count compares as 0 (GitHub's expression coercion).
+    expect(dispatchJob.if).toBe(`\${{ !cancelled() && needs.${ADR_ACCEPTED_JOB}.outputs.closed > 0 }}`);
     expect(dispatch, "no step dispatches the successor filing").toBeDefined();
-    expect(steps.indexOf(dispatch)).toBe(steps.indexOf(close) + 1);
-    // `!cancelled()`: a close step that went red after closing one still starts it.
-    expect(dispatch.if).toBe("${{ !cancelled() && steps.close.outputs.any == 'true' }}");
+    expect(dispatchJob.steps).toHaveLength(1);
+    expect(dispatchJob.steps.some((s: any) => s.uses !== undefined), "the dispatch checks out or sets up nothing").toBe(false);
     expect(runOf(dispatch)).toContain(`gh workflow run ${CRITERION_LABEL_WORKFLOW_FILE} --repo "$GITHUB_REPOSITORY" --ref "$REF"`);
     expect(dispatch.env).toEqual({ GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", REF: "${{ github.event.repository.default_branch }}" });
+    expect(steps.some(s => runOf(s).includes("gh workflow run")), "place-the-plan still dispatches").toBe(false);
   });
 
   /** The dispatch step's script under bash -e, with a stub `gh` that logs its arguments and exits `code`. */
@@ -805,35 +852,40 @@ describe("#2978: an automated merge's closes start the successor filing in the s
     expect(refused.stdout).toContain("daily sweep");
   });
 
-  // Review of #2979: a dispatched run is the scheduled run, early. It runs
-  // the sweep AND the labelling pass over every open issue, because that step
-  // is gated only on the event not being a close, and a dispatch has no
-  // action. Pinned here so a change to either is a change to this sentence.
-  test("a dispatched run is the daily run: the labelling pass runs on a dispatch as well as the sweep", () => {
-    const label = both.label.jobs[CRITERION_LABEL_JOB].steps.find((s: any) => String(s.run ?? "").includes(" criterion-label "));
-    expect(label, "no labelling step").toBeDefined();
-    expect(label.if).toBe("github.event.action != 'closed'");
-    // A dispatch carries no issue, so ISSUE is empty and no --issue is added: every open issue.
-    expect(label.env.ISSUE).toBe("${{ github.event.issue.number }}");
-    expect(String(label.run)).toContain('if [ -n "${ISSUE}" ]; then');
-    expect(String(dispatch.name)).toContain("daily pass");
+  test("#2997: actions: write is held by the dispatching job alone, and the permissions comment names it", () => {
+    expect(both.adr.permissions).toEqual({ contents: "read", issues: "write", actions: "read", "pull-requests": "read" });
+    expect(dispatchJob.permissions).toEqual({ actions: "write" });
+    const others = Object.entries(jobs).filter(([name, job]) => name !== ADR_ACCEPTED_DISPATCH_JOB && job.permissions !== undefined);
+    expect(others.map(([name]) => name), "another job sets its own permissions").toEqual([]);
+    // The comment block over the workflow's permissions says who holds actions: write.
+    const lines = both.adrText.split("\n");
+    const from = lines.indexOf("permissions:");
+    const block = lines.slice(from, lines.indexOf("", from)).join("\n");
+    expect(block).toContain(ADR_ACCEPTED_DISPATCH_JOB);
+    expect(block).toContain("actions: write");
+    expect(block, "the comment still says nothing else is reachable, with no exception").not.toMatch(/Nothing else this job writes is\s+# reachable with GITHUB_TOKEN\.\n/);
   });
 
-  test("the workflow it dispatches is the one the scaffold writes, it accepts a dispatch, and a dispatched run sweeps", () => {
+  test("#2997: the workflow it dispatches accepts a dispatch, and a dispatched run sweeps only", () => {
     expect(both.label.on).toHaveProperty("workflow_dispatch");
-    const sweep = both.label.jobs[CRITERION_LABEL_JOB].steps.find((s: any) => s.id === CRITERION_SWEEP_STEP_ID);
+    const labelSteps: any[] = both.label.jobs[CRITERION_LABEL_JOB].steps;
+    const sweep = labelSteps.find(s => s.id === CRITERION_SWEEP_STEP_ID);
     expect(String(sweep.if)).toContain("github.event_name == 'workflow_dispatch'");
     expect(String(sweep.run)).toContain("criterion-successor --sweep");
+    // The labelling pass reads every open issue; on a dispatch it does not run (test/criterion-label-workflow.test.ts, #2997).
+    const label = labelSteps.find(s => String(s.run ?? "").includes(" criterion-label "));
+    expect(label, "no labelling step").toBeDefined();
+    expect(label.if).toBe("github.event_name != 'workflow_dispatch' && github.event.action != 'closed'");
+    expect(String(dispatch.name)).toContain("sweep");
+    expect(String(dispatch.name), "the step still says it starts the daily pass").not.toContain("daily pass");
   });
 
-  test("dispatching needs actions: write, and nothing else is widened", () => {
-    expect(both.adr.permissions).toEqual({ contents: "read", issues: "write", actions: "write", "pull-requests": "read" });
-  });
-
-  test("with no merge workflow named there is no close, no dispatch, and no actions permission", () => {
+  test("with no merge workflow named there is no close, no dispatch job, no job output, and no actions permission", () => {
     const d = Bun.YAML.parse(generated({ engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine" })) as any;
+    expect(Object.keys(d.jobs)).toEqual([ADR_ACCEPTED_JOB]);
     const s: any[] = d.jobs[ADR_ACCEPTED_JOB].steps;
     expect(s.some(x => runOf(x).includes("gh workflow run"))).toBe(false);
+    expect(d.jobs[ADR_ACCEPTED_JOB].outputs).toBeUndefined();
     expect(d.permissions).toEqual({ contents: "read", issues: "write" });
   });
 });
