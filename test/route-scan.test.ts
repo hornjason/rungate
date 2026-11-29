@@ -14,7 +14,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
-import { COMPUTED, scanRoutesAndPages } from "../lib/route-scan";
+import { COMPUTED, COMPUTED_SEGMENT, scanRoutesAndPages } from "../lib/route-scan";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const LIB = join(REPO_ROOT, "lib", "route-scan.ts");
@@ -142,7 +142,7 @@ describe("#2974: scanRoutesAndPages, called from lib", () => {
     expect(existsSync(join(control, "CODE-MAP.md"))).toBe(true);
   });
 
-  test("the generator prints this reading, and holds no reader of its own", () => {
+  test("the generator prints this reading", () => {
     const root = plant(TREE);
     const scan = scanRoutesAndPages(root);
     const gen = Bun.spawnSync(["bun", GENERATOR, root], { cwd: REPO_ROOT });
@@ -151,14 +151,51 @@ describe("#2974: scanRoutesAndPages, called from lib", () => {
     expect(md).toContain(`| API routes | ${scan.routes.filter(r => r.router !== null).length} |`);
     expect(md).toContain(`| Route calls not attributed to a router | ${scan.unattributed} |`);
     expect(md).toContain(`| Pages | ${scan.pages.length} |`);
+  });
 
+  test("every route, page and note the generator prints comes from scanRoutesAndPages, and from no other reader", () => {
     // Two readers answering one question agree on every tree until one is
-    // fixed, so the agreement above cannot see a second copy. Comments are
-    // stripped first: prose may name the function.
-    const code = readFileSync(GENERATOR, "utf-8")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/^[ \t]*\/\/.*$/gm, "");
-    expect(code).toMatch(/import\s*\{[^}]*\bscanRoutesAndPages\b[^}]*\}\s*from\s*"\.\.\/lib\/route-scan"/);
-    expect(code, "the generator declares a route reader of its own").not.toMatch(/function\s+(scanRoutesAndPages|pagesUnder|sourceFiles)\b/);
+    // fixed, so the agreement above cannot see a second one, and a check on
+    // the generator's function names misses one under any other name (review
+    // of #3038). So the lib module is replaced, at load, by a stub returning
+    // one route and one page the tree does not hold. Anything else printed
+    // was read from the tree some other way.
+    const stub = {
+      routes: [{ method: "GET", path: "/from-the-stub", file: "stub.ts", line: 1, router: "stubRouter" }],
+      pages: [{ path: "/stub-page", file: "stub.ts", line: 2 }],
+      unattributed: 0,
+      computed: 0,
+      files: 1,
+      unparsed: [],
+      pageRoutersUnread: [],
+      pageTreesSelfContaining: [],
+    };
+    const contents = [
+      `export const COMPUTED = ${JSON.stringify(COMPUTED)};`,
+      `export const COMPUTED_SEGMENT = ${JSON.stringify(COMPUTED_SEGMENT)};`,
+      `export function scanRoutesAndPages() { return ${JSON.stringify(stub)}; }`,
+    ].join("\n");
+    const preload = join(mkdtempSync(join(scratch, "stub-")), "stub.ts");
+    const filter = `^${LIB.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`;
+    writeFileSync(
+      preload,
+      `import { plugin } from "bun";\n` +
+        `plugin({ name: "route-scan-stub", setup(build) { build.onLoad({ filter: new RegExp(${JSON.stringify(filter)}) }, () => ({ contents: ${JSON.stringify(contents)}, loader: "ts" })); } });\n`,
+    );
+    const root = plant(TREE);
+    const gen = Bun.spawnSync(["bun", "--preload", preload, GENERATOR, root], { cwd: REPO_ROOT });
+    expect(gen.exitCode, gen.stderr.toString()).toBe(0);
+    const md = readFileSync(join(root, "CODE-MAP.md"), "utf-8");
+
+    // The stub was loaded: without it, neither row exists.
+    expect(md).toContain("| /from-the-stub | stubRouter | stub.ts | 1 |");
+    expect(md).toContain("| /stub-page | stub.ts | 2 |");
+    expect(md).toContain("| API routes | 1 |");
+    expect(md).toContain("| Route calls not attributed to a router | 0 |");
+    expect(md).toContain("| Pages | 1 |");
+    // And nothing the tree holds, from any field of the reading.
+    for (const fromTree of ["/health", "/admin/users", "/loose", "/settings", "/cases", "/loop", "src/broken.ts", "imported under", "server/app.js", "dashboard/src/"]) {
+      expect(md, `the generator printed ${fromTree} from the tree, not from scanRoutesAndPages`).not.toContain(fromTree);
+    }
   });
 });
