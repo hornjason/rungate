@@ -323,7 +323,9 @@ export function fanoutDecisions(
 ): FanoutDecision[] {
   return dependents.map((d): FanoutDecision => {
     if (!d.onBoard) {
-      return { number: d.number, move: false, why: "not on the board — board-mirror owns membership" };
+      // #2941: board-intake adds an issue when it opens, and board-init --write
+      // adds every open issue the board lacks, so a re-run is the remedy.
+      return { number: d.number, move: false, why: "not on the board — run `rungate board-init --write`, which adds every open issue the board lacks" };
     }
     // On the board, and no Status value. Distinct from the line above on
     // purpose: the caller resolves the Status FIELD ID from the item's own

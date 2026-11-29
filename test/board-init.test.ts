@@ -23,7 +23,8 @@ import {
 } from "../lib/board-init";
 import { writeBoardConfig } from "../lib/config-loader";
 import { CLI_COMMANDS } from "../lib/cli-commands";
-import { REFUSAL_EXIT, main as boardInitMain } from "../scripts/board-init";
+import { REFUSAL_EXIT, liveBoardApi, main as boardInitMain } from "../scripts/board-init";
+import { fanoutDecisions, type Dependent } from "../lib/board-ready-fanout";
 
 const REPO = "acme/widgets";
 
@@ -53,9 +54,19 @@ function freshProject(id: string, title: string): ProjectReading {
   };
 }
 
-/** An in-memory board. `writes` records every mutation in order. */
-function memoryBoard(seed: ProjectReading[] = [], faults: { failOn?: string; ignoreOptions?: boolean } = {}) {
+/**
+ * An in-memory board. `writes` records every mutation in order. `issues` are
+ * the repository's open issues; `items` the issue ids already on each project.
+ * `dropAdds` accepts an add and keeps nothing, for the read-back.
+ */
+function memoryBoard(
+  seed: ProjectReading[] = [],
+  faults: { failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean } = {},
+  issues: Array<{ number: number; id: string }> = [],
+  items: Record<string, string[]> = {},
+) {
   const projects = new Map(seed.map(p => [p.id, structuredClone(p)]));
+  const onBoard = new Map<string, Set<string>>(Object.entries(items).map(([k, v]) => [k, new Set(v)]));
   const writes: string[] = [];
   let n = 0;
   const fault = (what: string) => {
@@ -102,9 +113,20 @@ function memoryBoard(seed: ProjectReading[] = [], faults: { failOn?: string; ign
       fault(`delete-workflow ${workflowId}`);
       for (const p of projects.values()) p.workflows = p.workflows.filter(w => w.id !== workflowId);
     },
+    openIssues: async () => issues.map(i => ({ ...i })),
+    issueItems: async projectId => [...(onBoard.get(projectId) ?? [])],
+    addItem: async (projectId, contentId) => {
+      const n = issues.find(i => i.id === contentId)?.number;
+      fault(`add-item #${n}`);
+      if (faults.dropAdds) return;
+      if (!onBoard.has(projectId)) onBoard.set(projectId, new Set());
+      onBoard.get(projectId)!.add(contentId);
+    },
   };
-  return { api, writes, projects, faults };
+  return { api, writes, projects, faults, onBoard };
 }
+
+const ISSUES = [1, 2, 3].map(number => ({ number, id: `I_${number}` }));
 
 const statusNames = (p: ProjectReading) => p.fields.find(f => f.name === "Status")?.options?.map(o => o.name);
 
@@ -217,6 +239,134 @@ describe("SC-2789: board-init makes a board and wires it", () => {
     if (planned.kind !== "PLANNED" || done.kind !== "DONE") return;
     expect(planned.steps.slice(1)).toEqual(done.changed.slice(1));
     expect(planned.steps.join("\n")).not.toContain("create the Status field");
+  });
+});
+
+// #2941: a board made after the issues it should hold stayed empty, because
+// board-intake adds an issue only when it is opened. DDB ran board-init with
+// 248 open issues and none reached the board. Board setup now adds every open
+// issue the board lacks, on every --write, so a re-run is also the remedy.
+describe("#2941: board setup adds every open issue the board lacks", () => {
+  const run = (api: BoardApi, write = true, boardId: string | null = null) => boardInit({ repo: REPO, owner: "acme", boardId, write, api });
+  const adds = (writes: string[]) => writes.filter(w => w.startsWith("add-item"));
+
+  test("#2941: a fresh board over a repository with open issues holds every one of them afterwards", async () => {
+    const { api, onBoard } = memoryBoard([], {}, ISSUES);
+    const r = await run(api);
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    if (r.kind !== "DONE") return;
+    expect([...onBoard.get(r.projectId)!].sort()).toEqual(["I_1", "I_2", "I_3"]);
+    expect(r.changed).toContain("add the 3 open issues the board lacks: #1, #2, #3");
+  });
+
+  test("#2941: a second run adds nothing", async () => {
+    const { api, writes } = memoryBoard([], {}, ISSUES);
+    const first = await run(api);
+    if (first.kind !== "DONE") throw new Error(JSON.stringify(first));
+    const before = writes.length;
+    const second = await run(api, true, first.projectId);
+    expect(second.kind).toBe("DONE");
+    expect(writes.slice(before)).toEqual([]);
+  });
+
+  test("#2941: a board that already holds an issue gains only the ones it lacks", async () => {
+    // P1 is the id the in-memory board gives the first project it creates.
+    const { api, writes } = memoryBoard([], {}, ISSUES, { P1: ["I_2"] });
+    const r = await run(api);
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    expect(adds(writes)).toEqual(["add-item #1", "add-item #3"]);
+  });
+
+  test("#2941: a dry run names the issues it would add, adds none, and matches what the write then reports", async () => {
+    const { api, writes } = memoryBoard([], {}, ISSUES);
+    const preview = await run(api, false);
+    expect(preview.kind).toBe("PLANNED");
+    if (preview.kind !== "PLANNED") return;
+    expect(preview.steps).toContain("add the 3 open issues the board lacks: #1, #2, #3");
+    expect(writes).toEqual([]);
+    const done = await run(api);
+    if (done.kind !== "DONE") throw new Error(JSON.stringify(done));
+    expect(done.changed.filter(c => c.startsWith("add the"))).toEqual(preview.steps.filter(s => s.startsWith("add the")));
+  });
+
+  test("#2941: an issue GitHub refuses to add is named, the others are added, and the run is UNMEASURED", async () => {
+    const { api, onBoard } = memoryBoard([], { failOn: "add-item #2" }, ISSUES);
+    const r = await run(api);
+    expect(r.kind).toBe("UNMEASURED");
+    if (r.kind !== "UNMEASURED") return;
+    expect(r.why).toContain("refused to add 1 open issue to the board: #2");
+    expect([...onBoard.get("P1")!].sort()).toEqual(["I_1", "I_3"]);
+    expect(r.changed).toContain("add the 2 open issues the board lacks: #1, #3");
+  });
+
+  test("#2941: an add GitHub accepts and does not keep is caught by the read-back", async () => {
+    const { api } = memoryBoard([], { dropAdds: true }, ISSUES);
+    const r = await run(api);
+    expect(r.kind).toBe("UNMEASURED");
+    if (r.kind === "UNMEASURED") expect(r.why).toContain("3 open issues are still not on the board: #1, #2, #3");
+  });
+
+  test("#2941: through the command, a refused add exits non-zero and writes no board ids", async () => {
+    const d = mkdtempSync(join(tmpdir(), "rg-board-init-2941-"));
+    try {
+      mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w" }));
+      const { api } = memoryBoard([], { failOn: "add-item #3" }, ISSUES);
+      const real = { log: console.log, error: console.error };
+      const out: string[] = [];
+      console.log = (...a: unknown[]) => void out.push(a.join(" "));
+      console.error = (...a: unknown[]) => void out.push(a.join(" "));
+      try {
+        expect(await boardInitMain(["--repo", REPO, "--project-root", d, "--write"], d, api)).toBe(REFUSAL_EXIT);
+      } finally {
+        console.log = real.log;
+        console.error = real.error;
+      }
+      expect(out.join("\n")).toContain("#3");
+      expect(JSON.parse(readFileSync(join(d, ".claude", "rungate", "config.json"), "utf8")).board).toBeUndefined();
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  test("#2941: board-ready's refusal for an issue off the board names the command that owns membership", () => {
+    const off = { number: 7, state: "OPEN", milestone: null, labels: [], blockedByOpen: 0, assignees: 0, onBoard: false, boardStatus: null } as unknown as Dependent;
+    const [d] = fanoutDecisions([off], "Ready");
+    if (d.move) throw new Error("an issue off the board was moved");
+    expect(d.why).toContain("board-init --write");
+  });
+
+  // The live reader must read every page: 248 open issues is three pages of
+  // 100, and a reader that stopped at the first would add 100 and say done.
+  test("#2941: the live readers follow every page and refuse a short read", async () => {
+    const pages = [
+      { nodes: Array.from({ length: 100 }, (_, i) => ({ number: i + 1, id: `I_${i + 1}` })), hasNextPage: true, endCursor: "c1" },
+      { nodes: [{ number: 101, id: "I_101" }], hasNextPage: false, endCursor: "c2" },
+    ];
+    const client = {
+      graphql: async (query: string, vars: Record<string, unknown>) => {
+        const page = vars.c === "c1" ? pages[1] : pages[0];
+        if (query.includes("issues(")) {
+          return { repository: { issues: { totalCount: 101, pageInfo: { hasNextPage: page.hasNextPage, endCursor: page.endCursor }, nodes: page.nodes } } };
+        }
+        return {
+          node: {
+            items: {
+              totalCount: 101,
+              pageInfo: { hasNextPage: page.hasNextPage, endCursor: page.endCursor },
+              nodes: page.nodes.map(n => ({ content: { id: n.id } })),
+            },
+          },
+        };
+      },
+    };
+    const live = liveBoardApi(client as never);
+    expect((await live.openIssues(REPO)).length).toBe(101);
+    expect((await live.issueItems("P")).length).toBe(101);
+    const short = {
+      graphql: async () => ({ repository: { issues: { totalCount: 248, pageInfo: { hasNextPage: false, endCursor: null }, nodes: pages[0].nodes } } }),
+    };
+    await expect(liveBoardApi(short as never).openIssues(REPO)).rejects.toThrow("248");
   });
 });
 

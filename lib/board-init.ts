@@ -111,7 +111,32 @@ export interface BoardApi {
   setOptions(fieldId: string, options: Array<Omit<FieldOption, "id"> & { id?: string }>): Promise<void>;
   createView(projectId: string, name: string): Promise<void>;
   deleteWorkflow(workflowId: string): Promise<void>;
+  /** Every open issue in the repository, read whole (#2941). */
+  openIssues(repo: string): Promise<OpenIssue[]>;
+  /** The node id of every issue already on the project, read whole. */
+  issueItems(projectId: string): Promise<string[]>;
+  /** Put an issue on the project. */
+  addItem(projectId: string, contentId: string): Promise<void>;
 }
+
+/** An open issue, by its number and its node id. */
+export interface OpenIssue {
+  number: number;
+  id: string;
+}
+
+/**
+ * The membership line, one spelling for the preview and the report (#2941).
+ * Every number is named: a list that stops at twenty is a list nobody can
+ * check against the board.
+ */
+export function describeAdds(issues: readonly OpenIssue[]): string {
+  const noun = issues.length === 1 ? "open issue" : "open issues";
+  return `add the ${issues.length} ${noun} the board lacks: ${issues.map(i => `#${i.number}`).join(", ")}`;
+}
+
+const numbers = (issues: readonly OpenIssue[]) => issues.map(i => `#${i.number}`).join(", ");
+const issueNoun = (n: number) => (n === 1 ? "open issue" : "open issues");
 
 export type BoardStep =
   | { kind: "link-repository" }
@@ -207,6 +232,12 @@ async function apply(api: BoardApi, projectId: string, repo: string, s: BoardSte
 
 const fieldId = (p: ProjectReading, name: string) => p.fields.find(f => f.name === name)?.id ?? "";
 
+/** The repository's open issues that are not on the project yet, in number order. */
+async function missingIssues(api: BoardApi, repo: string, projectId: string): Promise<OpenIssue[]> {
+  const onBoard = new Set(await api.issueItems(projectId));
+  return (await api.openIssues(repo)).filter(i => !onBoard.has(i.id)).sort((a, b) => a.number - b.number);
+}
+
 export async function boardInit(opts: {
   repo: string;
   owner: string;
@@ -234,6 +265,8 @@ export async function boardInit(opts: {
         fresh = hasGitHubDefaultLanes(reading);
       } else {
         if (!write) {
+          // A board not made yet holds nothing, so every open issue is one it lacks.
+          const open = await api.openIssues(repo);
           return {
             kind: "PLANNED",
             steps: [
@@ -245,6 +278,7 @@ export async function boardInit(opts: {
               describeStep({ kind: "set-status-options", fieldId: "", options: [], added: [...BOARD_STATUS_OPTIONS], replace: true }, repo),
               ...(["create-criteria-field", "create-view"] as const).map(kind => describeStep({ kind }, repo)),
               ...AUTOMATIONS_OFF.map(name => `turn off the built-in automation "${name}"`),
+              ...(open.length > 0 ? [describeAdds(open)] : []),
             ],
           };
         }
@@ -258,7 +292,10 @@ export async function boardInit(opts: {
 
     const plan = boardPlan(reading, repo, fresh);
     if ("why" in plan) return no(plan.why);
-    if (!write) return { kind: "PLANNED", steps: plan.steps.map(s => describeStep(s, repo)) };
+    if (!write) {
+      const lacking = await missingIssues(api, repo, reading.id);
+      return { kind: "PLANNED", steps: [...plan.steps.map(s => describeStep(s, repo)), ...(lacking.length > 0 ? [describeAdds(lacking)] : [])] };
+    }
 
     for (const s of plan.steps) {
       try {
@@ -275,6 +312,28 @@ export async function boardInit(opts: {
     if ("why" in left) return no(left.why);
     if (left.steps.length > 0) {
       return no(`after the writes the board still needs: ${left.steps.map(s => describeStep(s, repo)).join("; ")}`);
+    }
+
+    // #2941: membership, once the board is whole. Every open issue the board
+    // lacks is added; one GitHub refuses is named, and the read-back catches
+    // an add that was accepted and did not stick.
+    const lacking = await missingIssues(api, repo, after.id);
+    const added: OpenIssue[] = [];
+    const refused: string[] = [];
+    for (const issue of lacking) {
+      try {
+        await api.addItem(after.id, issue.id);
+        added.push(issue);
+      } catch (e) {
+        refused.push(`#${issue.number} (${(e as Error).message})`);
+      }
+    }
+    if (added.length > 0) changed.push(describeAdds(added));
+    if (refused.length > 0) return no(`GitHub refused to add ${refused.length} ${issueNoun(refused.length)} to the board: ${refused.join(", ")}`);
+    if (lacking.length > 0) {
+      const held = new Set(await api.issueItems(after.id));
+      const absent = lacking.filter(i => !held.has(i.id));
+      if (absent.length > 0) return no(`after the writes ${absent.length} ${issueNoun(absent.length)} are still not on the board: ${numbers(absent)}`);
     }
     return { kind: "DONE", projectId: after.id, fields: { Status: fieldId(after, STATUS_FIELD), Criteria: fieldId(after, CRITERIA_FIELD) }, changed };
   } catch (e) {

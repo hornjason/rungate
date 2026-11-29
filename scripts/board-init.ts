@@ -129,7 +129,63 @@ export function liveBoardApi(client: GitHubClient): BoardApi {
     deleteWorkflow: async workflowId => {
       await q(`mutation($w: ID!) { deleteProjectV2Workflow(input: { workflowId: $w }) { deletedWorkflowId } }`, { w: workflowId });
     },
+    // #2941. Both readers follow every page and refuse a short read: a board
+    // over 248 issues is three pages, and stopping at one would add 100 and
+    // report the rest as already there.
+    openIssues: async repo => {
+      const { owner, repo: name } = parseOwnerRepo(repo);
+      return pagedWhole(`open issues in ${repo}`, async cursor => {
+        const r = await q<{ repository?: { issues?: Paged<{ number: number; id: string }> } | null }>(
+          `query($o: String!, $n: String!, $c: String) { repository(owner: $o, name: $n) {
+            issues(states: OPEN, first: ${PAGE}, after: $c) { totalCount pageInfo { hasNextPage endCursor } nodes { number id } }
+          } }`,
+          { o: owner, n: name, c: cursor },
+        );
+        if (!r.repository) throw new Error(`${repo} was not found, or the token cannot read it`);
+        return r.repository.issues;
+      });
+    },
+    issueItems: async projectId => {
+      const items = await pagedWhole("items on the project", async cursor => {
+        const r = await q<{ node?: { items?: Paged<{ content?: { id?: string } | null }> } | null }>(
+          `query($id: ID!, $c: String) { node(id: $id) { ... on ProjectV2 {
+            items(first: ${PAGE}, after: $c) { totalCount pageInfo { hasNextPage endCursor } nodes { content { ... on Issue { id } } } }
+          } } }`,
+          { id: projectId, c: cursor },
+        );
+        return r.node?.items;
+      });
+      // Pull requests and draft items carry no Issue id; only issues are compared.
+      return items.map(i => i.content?.id).filter((id): id is string => typeof id === "string");
+    },
+    addItem: async (projectId, contentId) => {
+      await q(`mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: { projectId: $p, contentId: $c }) { item { id } } }`, { p: projectId, c: contentId });
+    },
   };
+}
+
+interface Paged<T> {
+  totalCount?: unknown;
+  pageInfo?: { hasNextPage?: unknown; endCursor?: unknown };
+  nodes?: unknown;
+}
+
+/** Every page of a connection, refused unless what was read is its whole `totalCount`. */
+async function pagedWhole<T>(what: string, page: (cursor: string | null) => Promise<Paged<T> | undefined>): Promise<T[]> {
+  const all: T[] = [];
+  let cursor: string | null = null;
+  let total: number | null = null;
+  for (;;) {
+    const conn = await page(cursor);
+    if (!conn || !Array.isArray(conn.nodes) || typeof conn.totalCount !== "number") throw new Error(`the ${what} could not be read`);
+    total = conn.totalCount;
+    all.push(...(conn.nodes as T[]));
+    if (conn.pageInfo?.hasNextPage !== true) break;
+    if (typeof conn.pageInfo.endCursor !== "string") throw new Error(`the ${what} gave a next page with no cursor`);
+    cursor = conn.pageInfo.endCursor;
+  }
+  if (all.length !== total) throw new Error(`there are ${total} ${what} and ${all.length} were read`);
+  return all;
 }
 
 export async function main(argv: string[], root = process.cwd(), api?: BoardApi): Promise<number> {
