@@ -90,8 +90,10 @@ Creates the issues. `--repair <plan.md>` is the other mode: it links and
 demotes issues that already exist. A demotion removes **that issue's** edges
 and only that issue's.
 
-Issues reach the project board on their own — the *Auto-add to project*
-workflow is on and covers every open issue.
+An issue opened after the board exists reaches it on its own. One that was
+open before the board was made does not: none of DDB's 248 did (#2941).
+`rungate board-init --write` adds every open issue the board lacks (see
+"Making the board" below).
 
 ### 5. Phase order → blocked-by edges
 

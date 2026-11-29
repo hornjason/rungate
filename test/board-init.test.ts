@@ -24,7 +24,7 @@ import {
 import { writeBoardConfig } from "../lib/config-loader";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { REFUSAL_EXIT, liveBoardApi, main as boardInitMain } from "../scripts/board-init";
-import { fanoutDecisions, type Dependent } from "../lib/board-ready-fanout";
+import { fanoutDecisions, whyNotReady, type Dependent } from "../lib/board-ready-fanout";
 
 const REPO = "acme/widgets";
 
@@ -348,6 +348,18 @@ describe("#2941: board setup adds every open issue the board lacks", () => {
     const [d] = fanoutDecisions([off], "Ready");
     if (d.move) throw new Error("an issue off the board was moved");
     expect(d.why).toContain("board-init --write");
+  });
+
+  // Round 2: board-init adds open issues only, so naming it for a closed
+  // issue off the board sends the reader to a run that adds nothing, and the
+  // same line comes back on the next close. The state is the reason.
+  test("#2941: a closed issue off the board is refused for its state, not sent to board-init", () => {
+    const closed = { number: 12, state: "CLOSED", milestone: null, labels: [], blockedByOpen: 0, assignees: 0, onBoard: false, boardStatus: null } as unknown as Dependent;
+    const [d] = fanoutDecisions([closed], "Ready");
+    if (d.move) throw new Error("a closed issue was moved");
+    expect(d.why).toBe(whyNotReady(closed));
+    expect(d.why).toBe("the issue is CLOSED");
+    expect(d.why).not.toContain("board-init");
   });
 
   // The live reader must read every page: 248 open issues is three pages of
