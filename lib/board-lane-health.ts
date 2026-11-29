@@ -262,19 +262,56 @@ export interface LaneCensus {
   readonly complete: boolean;
 }
 
+/** One issue card's field page, as `boardStatus()` in `scripts/work-status.ts` reads it. */
+export interface CardFieldPage {
+  readonly pageInfo?: { readonly hasNextPage?: boolean } | null;
+  readonly nodes: ReadonlyArray<{ readonly name?: string; readonly field?: { readonly name?: string } | null } | null>;
+}
+
 /**
- * Whether the board was read in full (#2940).
+ * The board's issue cards: each one's Status, and the cards whose field page
+ * was cut before a Status value was read (#2965).
+ */
+export interface BoardStatusReading {
+  readonly statuses: ReadonlyMap<number, string>;
+  /** Issue numbers whose field page had more pages and no Status value on the one read. */
+  readonly truncated: ReadonlySet<number>;
+}
+
+/**
+ * Each card's Status, read from its field page, and the cards whose page was
+ * cut before one was found. A card with no Status shows `(no status)`, and a
+ * cut one `(UNMEASURED — fields truncated)`, as the lane it is counted in.
+ * Those are display names only: whether the board was read in full is
+ * `truncated`, decided here where the cut is seen, so a Status option spelled
+ * like a marker is a status and nothing else (#2965).
+ */
+export function boardStatusReading(cards: Iterable<{ readonly number: number; readonly fieldValues: CardFieldPage }>): BoardStatusReading {
+  const statuses = new Map<number, string>();
+  const truncated = new Set<number>();
+  for (const { number, fieldValues } of cards) {
+    const s = fieldValues.nodes.find(f => f?.field?.name === "Status")?.name;
+    const cut = s === undefined && fieldValues.pageInfo?.hasNextPage === true;
+    if (cut) truncated.add(number);
+    statuses.set(number, s ?? (cut ? "(UNMEASURED — fields truncated)" : "(no status)"));
+  }
+  return { statuses, truncated };
+}
+
+/**
+ * Whether the board was read in full (#2940, #2965).
  *
  * `boardStatus()` in `scripts/work-status.ts` throws on a page it could not
- * read, so the one partial reading it can return is an item whose field page
- * truncated, which it marks `(UNMEASURED …)`. A board holding no issue cards
- * was read in full, and its lanes are measured zeros. This was
- * `!truncated && status.size > 0` in the script, which reported DDB's new,
- * empty board as one that "could not be paged in full".
+ * read, so the one partial reading it can return is a card whose field page
+ * truncated. A board holding no issue cards was read in full, and its lanes
+ * are measured zeros. This was `!truncated && status.size > 0` in the script,
+ * which reported DDB's new, empty board as one that "could not be paged in
+ * full". Then it was any status beginning `(UNMEASURED`, which a Status option
+ * of that spelling forged (#2965). It reads the truncated cards and is handed
+ * no status, so no name can decide it.
  */
-export function boardReadInFull(statuses: ReadonlyMap<number, string>): boolean {
-  for (const s of statuses.values()) if (s.startsWith("(UNMEASURED")) return false;
-  return true;
+export function boardReadInFull(board: Pick<BoardStatusReading, "truncated">): boolean {
+  return board.truncated.size === 0;
 }
 
 /** The line that says a board holds no issue cards, or `null` when it holds some. */

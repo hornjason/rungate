@@ -7,6 +7,7 @@ import { join } from "path";
 import {
   LANES,
   boardReadInFull,
+  boardStatusReading,
   emptyBoardLine,
   handPlacedInReview,
   handPlacedInReviewLine,
@@ -698,10 +699,27 @@ describe("#1921 / SC-2759: handPlacedInReview", () => {
     // contains the name and throws the reading away.
     expect(call, "the report's own closing list").toMatch(/^\s*declaredClosing,\s*$/m);
     expect(call, "the report's own record of cut closing lists").toMatch(/^\s*closingTruncated,\s*$/m);
-    // #2940: through the one decider, which an empty board passes.
-    expect(call, "the board's own completeness").toMatch(/complete:\s*boardReadInFull\(status\)/);
+    // #2940: through the one decider, which an empty board passes; #2965:
+    // handed the board reading, which carries its truncated cards.
+    expect(call, "the board's own completeness").toMatch(/complete:\s*boardReadInFull\(board\)/);
     expect(src, "the reading is decided and never printed").toContain("handPlacedInReviewLine(handPlaced)");
   });
+});
+
+/**
+ * One issue card as \`boardStatus()\` in \`scripts/work-status.ts\` hands it over:
+ * its number and its field page. \`status\` undefined is a card with no Status
+ * value; \`more\` says the field page has another page after this one.
+ */
+const card = (number: number, status: string | undefined, more = false) => ({
+  number,
+  fieldValues: {
+    pageInfo: { hasNextPage: more },
+    nodes: [
+      { name: "P2", field: { name: "Priority" } },
+      ...(status === undefined ? [] : [{ name: status, field: { name: "Status" } }]),
+    ],
+  },
 });
 
 /**
@@ -714,13 +732,13 @@ describe("#1921 / SC-2759: handPlacedInReview", () => {
  */
 describe("#2940: a board that holds no issues was read in full, and says so", () => {
   test("an empty board and an ordinary one were read in full; a truncated field page was not", () => {
-    expect(boardReadInFull(new Map())).toBe(true);
-    expect(boardReadInFull(new Map([[1, "Ready"], [2, "(no status)"]]))).toBe(true);
-    expect(boardReadInFull(new Map([[1, "Ready"], [2, "(UNMEASURED — fields truncated)"]]))).toBe(false);
+    expect(boardReadInFull(boardStatusReading([]))).toBe(true);
+    expect(boardReadInFull(boardStatusReading([card(1, "Ready"), card(2, undefined)]))).toBe(true);
+    expect(boardReadInFull(boardStatusReading([card(1, "Ready"), card(2, undefined, true)]))).toBe(false);
   });
 
   test("its lanes are readings, not floors: none says the board could not be paged", () => {
-    const empty = new Map<number, string>();
+    const empty = boardStatusReading([]);
     const rows = laneHealth(census({ counts: new Map(), pickable: 0, openAssigned: 0, cancelledClosed: 0, complete: boardReadInFull(empty) }));
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.filter(r => /could not be paged/.test(r.why)).map(r => r.lane)).toEqual([]);
@@ -734,10 +752,52 @@ describe("#2940: a board that holds no issues was read in full, and says so", ()
 
   test("review of #2961: the line claims the counts are measured, never that every lane is, because Ready can still be UNMEASURED", () => {
     const empty = new Map<number, string>();
-    const rows = laneHealth(census({ counts: new Map(), pickable: 0, openAssigned: 0, cancelledClosed: 0, throughput: null, complete: boardReadInFull(empty) }));
+    const rows = laneHealth(census({ counts: new Map(), pickable: 0, openAssigned: 0, cancelledClosed: 0, throughput: null, complete: boardReadInFull(boardStatusReading([])) }));
     expect(rows.find(r => r.lane === "Ready")?.health, "the case this line must not contradict").toBe("UNMEASURED");
     const line = emptyBoardLine(empty) ?? "";
     expect(line).not.toMatch(/every lane below is a measured 0/);
     expect(line).toContain("every lane's count below is a measured 0");
+  });
+});
+
+/**
+ * #2965: whether the board was read in full was inferred from a status name.
+ * \`boardReadInFull\` returned false for any status beginning \`(UNMEASURED\`,
+ * the marker the script writes for a truncated field page, so a board whose
+ * Status field has an option of that spelling read as not read in full, every
+ * lane printed UNMEASURED and the Ready gate refused a board read whole. The
+ * truncation is now carried from where it is detected, the card's field page.
+ */
+describe("#2965: whether the board was read in full is carried from the field page, never read off a status name", () => {
+  const OPTION = "(UNMEASURED — awaiting triage)";
+
+  test("#2965: a board read whole whose Status option is named (UNMEASURED — awaiting triage) was read in full", () => {
+    const board = boardStatusReading([card(1, "Ready"), card(2, OPTION), card(3, OPTION)]);
+    expect(boardReadInFull(board)).toBe(true);
+    expect(board.statuses.get(2), "the option is the card's status, as the board shows it").toBe(OPTION);
+    expect([...board.truncated]).toEqual([]);
+    const rows = laneHealth(census({ counts: new Map([["Ready", 1], [OPTION, 2]]), complete: boardReadInFull(board) }));
+    expect(rows.find(r => r.lane === "Ready")?.health, "Ready is judged, not refused as unread").not.toBe("UNMEASURED");
+  });
+
+  test("#2965: a board whose field page was cut before a Status value still was not read in full, naming the card", () => {
+    const board = boardStatusReading([card(1, "Ready"), card(2, undefined, true)]);
+    expect(boardReadInFull(board)).toBe(false);
+    expect([...board.truncated]).toEqual([2]);
+    expect(board.statuses.get(2)).toBe("(UNMEASURED — fields truncated)");
+  });
+
+  test("#2965: controls: no Status on a whole page is (no status), and a Status read on a page with more after it is read", () => {
+    const board = boardStatusReading([card(1, undefined), card(2, "In review", true)]);
+    expect(boardReadInFull(board)).toBe(true);
+    expect(board.statuses.get(1)).toBe("(no status)");
+    expect(board.statuses.get(2)).toBe("In review");
+  });
+
+  test("#2965: the report reads its cards through boardStatusReading and passes the reading, not the statuses, to the decider", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/work-status.ts"), "utf-8");
+    expect(src).toContain("boardStatusReading(cards)");
+    expect(src).not.toContain("(UNMEASURED — fields truncated)");
+    expect(src).not.toContain("boardReadInFull(status)");
   });
 });
