@@ -112,7 +112,7 @@ import {
   type OpenIssue,
   type OpenIssuePage,
 } from "./github";
-import { closedIssueCounts, isPlannedIssueBody, PLANNED_ISSUE_FOOTER, plannedRowText } from "./issue-decomposition";
+import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue } from "./issue-decomposition";
 import { branchOf, toplevel } from "./launch-base";
 import { readWorktreeRemote, repoSlug, type RemoteReading } from "./worktree-repo";
 import {
@@ -2905,7 +2905,8 @@ export interface CorpusDrop {
     | "over-key-cap"
     | "pull-request"
     | "malformed-row"
-    | "page-cap";
+    | "page-cap"
+    | "planned-row-unread";
   /** The producing filter's own sentence, so the report is not re-derived. */
   detail: string;
 }
@@ -3178,12 +3179,13 @@ export function describeDrops(dropped: readonly CorpusDrop[]): string {
  * rebuilt from the tracker, issue titles anybody can write included, so a
  * login-only rule made outside text a suppressor (#2906 review). The plan's
  * text is a merged ADR's, and every issue it files carries
- * `PLANNED_ISSUE_FOOTER` at the start of a line, which a title quoted inside
- * a list item cannot: a GitHub title holds no newline.
+ * `PLANNED_ISSUE_FOOTER` directly after a `---` rule, which a title quoted
+ * inside a list item cannot: a GitHub title holds no newline. Whether a body
+ * is planned is `readPlannedIssue`'s reading, the one triage reads too (#2927).
  */
 export function trustedAuthor(issue: Pick<OpenIssue, "authorAssociation" | "authorLogin" | "authorType" | "body">): boolean {
   if (TRUSTED_ASSOCIATIONS.has(issue.authorAssociation)) return true;
-  return workflowBotAuthored(issue) && isPlannedIssueBody(issue.body);
+  return workflowBotAuthored(issue) && readPlannedIssue(issue.body).kind !== "unplanned";
 }
 
 /**
@@ -3230,14 +3232,21 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
         reason: "untrusted-author",
         detail:
           `author association ${issue.authorAssociation === "" ? "(absent)" : issue.authorAssociation}` +
-          ` is not one of ${[...TRUSTED_ASSOCIATIONS].join("/")}, and it is not an issue the plan filed as this repository's workflow bot (${WORKFLOW_BOT_LOGIN}, a line starting ${JSON.stringify(PLANNED_ISSUE_FOOTER.trim())})`,
+          ` is not one of ${[...TRUSTED_ASSOCIATIONS].join("/")}, and it is not an issue the plan filed as this repository's workflow bot (${WORKFLOW_BOT_LOGIN}, a ${JSON.stringify(PLANNED_ISSUE_FOOTER.trim())} footer after a --- rule)`,
       });
       continue;
     }
     // A planned issue is compared on what its row supplied, not on the
     // template every row of every plan shares (#2906 review): otherwise two
-    // sibling rows that share one file read as duplicates.
-    const body = isPlannedIssueBody(issue.body) ? plannedRowText(issue.body) : issue.body;
+    // sibling rows that share one file read as duplicates. One whose row
+    // cannot be told from the template is named and not compared, never
+    // compared whole (#2927).
+    const planned = readPlannedIssue(issue.body);
+    if (planned.kind === "planned-row-unread") {
+      dropped.push({ id, reason: "planned-row-unread", detail: `planned from ${planned.plan}, but ${planned.why}` });
+      continue;
+    }
+    const body = planned.kind === "planned" ? planned.row : issue.body;
     const finding: Finding = { id, title: issue.title, body };
     if (!withinKeyCap(finding)) {
       dropped.push({

@@ -38,7 +38,7 @@
 import { activeMilestone } from "./board-ready-rule";
 import { criterionAnswer } from "./board-mirror";
 import { duplicateCollisions, type Finding } from "./finding-arbiter";
-import { PLANNED_ISSUE_FOOTER } from "./issue-decomposition";
+import { readPlannedIssue } from "./issue-decomposition";
 import { declaredFiles, sharedFiles } from "./issue-file-overlap";
 import { issuePlacement, type PlacingFamily } from "./issue-repair";
 
@@ -93,24 +93,21 @@ export interface TriageContext {
 const asFinding = (i: TriageIssue): Finding => ({ id: String(i.number), title: i.title, body: i.body ?? "" });
 
 /**
- * The plan a planned issue's OWN footer names, or null (#2415). The footer
- * counts only where `decomposedBody` writes it: directly after a `---` rule.
- * The same words quoted inside a sentence, say by a consumer citing another
- * issue, do not make a report a plan, and a section someone appends after
- * the footer does not unmake one (reviews of #2416). A footer whose path
- * cannot be read still marks the issue planned, naming the path unread.
+ * The plan a planned issue's OWN footer names, or null (#2415).
+ * `readPlannedIssue` decides it, the reading the filing gate's trust check and
+ * corpus also read, so a body's TEXT reads as planned to triage exactly when
+ * it does to the gate (#2927). A footer whose path cannot be read still marks
+ * the issue planned, naming the path unread.
+ *
+ * **What triage does not check: the author** (review of #3046). The gate
+ * also requires the workflow bot (`trustedAuthor`); a `TriageIssue` carries
+ * no author, so a report anybody files with the footer after a `---` rule is
+ * LEFT unjudged here, as it was before #2927. Reading the author needs
+ * `scripts/consumer-triage.ts` to fetch it, which is a change of its own.
  */
 export function plannedFrom(body: string | null | undefined): string | null {
-  const text = (body ?? "").replace(/\r\n/g, "\n");
-  for (let rule = text.indexOf("\n---\n"); rule >= 0; rule = text.indexOf("\n---\n", rule + 1)) {
-    const after = text.slice(rule + "\n---\n".length).replace(/^\s*/, "");
-    if (!after.startsWith(PLANNED_ISSUE_FOOTER)) continue;
-    const rest = after.slice(PLANNED_ISSUE_FOOTER.length);
-    const end = rest.indexOf("`");
-    const line = rest.indexOf("\n");
-    return end > 0 && (line < 0 || end < line) ? rest.slice(0, end) : "a plan whose path is unreadable";
-  }
-  return null;
+  const reading = readPlannedIssue(body);
+  return reading.kind === "unplanned" ? null : reading.plan;
 }
 
 export function triageVerdict(issue: TriageIssue, ctx: TriageContext): Triage {
