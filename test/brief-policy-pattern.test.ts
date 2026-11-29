@@ -15,7 +15,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 
 import { briefPolicyMap, compileBriefPattern, compileBriefPolicy } from "../lib/brief-policy-pattern";
-import { validateAgentBrief } from "../lib/agent-brief-validation";
+import { GATED_BRIEF_AGENT, loadBriefPolicySet, validateAgentBrief } from "../lib/agent-brief-validation";
 import { shipSkillPath } from "../lib/ship-skill-folder";
 import { loadBriefPolicies, validateBriefAgainst } from "../gates/brief-assembler";
 
@@ -182,8 +182,11 @@ describe("#2946, review round 2 of #2960: a policies member that is not an objec
     scratch.push(home);
     const file = shipSkillPath(join(home, ".claude"), "brief-policies.json");
     mkdirSync(dirname(file), { recursive: true });
-    const was = process.env.HOME;
+    // The gates read the PAI directory, as the guard does (review of #3007).
+    // Bun's homedir() is fixed at launch, so PAI_DIR is what a test can point.
+    const was = { HOME: process.env.HOME, PAI_DIR: process.env.PAI_DIR };
     process.env.HOME = home;
+    process.env.PAI_DIR = join(home, ".claude");
     try {
       for (const doc of CORRUPT) {
         writeFileSync(file, JSON.stringify(doc));
@@ -194,8 +197,10 @@ describe("#2946, review round 2 of #2960: a policies member that is not an objec
       writeFileSync(file, JSON.stringify({ policies: { marcus: { requiredPatterns: mine } } }));
       expect(loadBriefPolicies().policies.marcus.requiredPatterns).toEqual(mine);
     } finally {
-      if (was === undefined) delete process.env.HOME;
-      else process.env.HOME = was;
+      if (was.HOME === undefined) delete process.env.HOME;
+      else process.env.HOME = was.HOME;
+      if (was.PAI_DIR === undefined) delete process.env.PAI_DIR;
+      else process.env.PAI_DIR = was.PAI_DIR;
     }
   });
 });
@@ -260,17 +265,29 @@ describe("#2993: the guard and the gates load brief policies through one loader"
     return spell(row, said[0].startsWith("BRIEF CONTENT WARN") ? "missing" : "unreadable", said[0]);
   }
 
-  function gatesVerdict(row: Row, home: string): string {
-    const was = process.env.HOME;
-    process.env.HOME = home;
+  /** Run `fn` with HOME and PAI_DIR set as given (undefined unsets), then restore both. */
+  function withEnv<T>(env: { HOME?: string; PAI_DIR?: string }, fn: () => T): T {
+    const was = { HOME: process.env.HOME, PAI_DIR: process.env.PAI_DIR };
+    const set = (k: "HOME" | "PAI_DIR", v: string | undefined) => (v === undefined ? delete process.env[k] : (process.env[k] = v));
+    set("HOME", env.HOME);
+    set("PAI_DIR", env.PAI_DIR);
     try {
-      return validateBriefAgainst(BARE, loadBriefPolicies()) ? "pass" : "missing";
-    } catch (e) {
-      return spell(row, "unreadable", (e as Error).message);
+      return fn();
     } finally {
-      if (was === undefined) delete process.env.HOME;
-      else process.env.HOME = was;
+      set("HOME", was.HOME);
+      set("PAI_DIR", was.PAI_DIR);
     }
+  }
+
+  /** The gates' verdict with the PAI directory at `paiDir`, by default `home`'s `.claude`. */
+  function gatesVerdict(row: Row, home: string, paiDir: string = join(home, ".claude")): string {
+    return withEnv({ HOME: home, PAI_DIR: paiDir }, () => {
+      try {
+        return validateBriefAgainst(BARE, loadBriefPolicies()) ? "pass" : "missing";
+      } catch (e) {
+        return spell(row, "unreadable", (e as Error).message);
+      }
+    });
   }
 
   test("#2993: every policy-file shape gets the same verdict from the guard and the gates", () => {
@@ -282,5 +299,34 @@ describe("#2993: the guard and the gates load brief policies through one loader"
     expect(read).toEqual(ROWS.map(row => ({ shape: row.shape, guard: expected(row), gates: expected(row) })));
     // The table reaches all three verdicts, so agreement is not three rows of one answer.
     expect(new Set(read.map(r => r.guard.split(":")[0]))).toEqual(new Set(["missing", "pass", "unreadable"]));
+  });
+
+  // Review of #3007: the guard is handed BASE_DIR, which honours PAI_DIR, and
+  // the gates read $HOME/.claude, so with PAI_DIR set they read different
+  // override files. The gates now resolve the directory the way the guard does.
+  test("#2993, review of #3007: with PAI_DIR set, the gates read the override the guard is handed, not $HOME's", () => {
+    const lax = ROWS.find(r => r.verdict === "pass")!;
+    const pai = homeWith(lax.file);
+    const home = homeWith(null);
+    expect(guardVerdict(lax, pai)).toBe("pass");
+    expect(gatesVerdict(lax, home, join(pai, ".claude")), "the gates read $HOME/.claude while the guard read PAI_DIR").toBe("pass");
+    // Control: pointed at the HOME that holds no override, the packaged policy applies.
+    expect(gatesVerdict(lax, home)).toBe("missing");
+  });
+
+  // Review of #3007: a policy set naming no marcus read as "no policy for
+  // Marcus" to the guard, which then passed the brief unchecked, while the
+  // gates refused it. The loader now refuses it, so both readers do.
+  test(`#2993, review of #3007: a policy set with no "${GATED_BRIEF_AGENT}" entry is unreadable from the one loader`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-2993-packaged-"));
+    scratch.push(dir);
+    const packaged = join(dir, "brief-policies.json");
+    writeFileSync(packaged, JSON.stringify({ policies: { quinn: { requiredPatterns: [{ name: "q", pattern: "q" }] } } }));
+    const home = homeWith(null);
+    const none = loadBriefPolicySet(join(home, ".claude"), packaged);
+    expect("unreadable" in none && none.unreadable, "a set with no marcus policy was read as a set").toContain(`no "${GATED_BRIEF_AGENT}" policy`);
+    // Control: an override naming marcus completes the same packaged file.
+    const completed = homeWith(JSON.stringify({ policies: { [GATED_BRIEF_AGENT]: { requiredPatterns: [{ name: "context", pattern: "## Context" }] } } }));
+    expect("policies" in loadBriefPolicySet(join(completed, ".claude"), packaged)).toBe(true);
   });
 });

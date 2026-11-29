@@ -508,14 +508,19 @@ describe("#2993: the gates load brief policies through the guard's loader", () =
     made.push(d);
     return d;
   };
+  // The gates read the PAI directory, as the guard does (review of #3007).
+  // Bun's homedir() is fixed at launch, so PAI_DIR is what a test can point.
   const asHome = <T>(home: string, read: () => T): T => {
-    const was = process.env.HOME;
+    const was = { HOME: process.env.HOME, PAI_DIR: process.env.PAI_DIR };
     process.env.HOME = home;
+    process.env.PAI_DIR = join(home, ".claude");
     try {
       return read();
     } finally {
-      if (was === undefined) delete process.env.HOME;
-      else process.env.HOME = was;
+      if (was.HOME === undefined) delete process.env.HOME;
+      else process.env.HOME = was.HOME;
+      if (was.PAI_DIR === undefined) delete process.env.PAI_DIR;
+      else process.env.PAI_DIR = was.PAI_DIR;
     }
   };
 

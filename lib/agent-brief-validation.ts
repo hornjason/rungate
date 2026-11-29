@@ -277,6 +277,13 @@ export const PACKAGED_BRIEF_POLICIES = join(dirname(fileURLToPath(import.meta.ur
 /** The effective brief policies, by agent type, or why they could not be read. */
 export type BriefPolicySet = { readonly policies: Readonly<Record<string, unknown>> } | { readonly unreadable: string };
 
+/**
+ * The agent every ship brief is checked for: the gates validate its brief and
+ * nothing else, so a policy set without it cannot validate a brief (review of
+ * #3007). One binding, read by the loader and the gates.
+ */
+export const GATED_BRIEF_AGENT = 'marcus';
+
 /** One policy file's `policies` map, or why it cannot be read. */
 function readPolicyFile(path: string, what: string): BriefPolicySet {
   let doc: unknown;
@@ -312,11 +319,19 @@ export function loadBriefPolicySet(baseDir: string, packaged: string = PACKAGED_
   }
   const shipped = readPolicyFile(packaged, 'brief policies');
   if ('unreadable' in shipped) return shipped;
+  let policies = shipped.policies;
   const overridePath = shipSkillPath(baseDir, 'brief-policies.json');
-  if (!existsSync(overridePath)) return shipped;
-  const override = readPolicyFile(overridePath, 'brief policies override');
-  if ('unreadable' in override) return override;
-  return { policies: { ...shipped.policies, ...override.policies } };
+  if (existsSync(overridePath)) {
+    const override = readPolicyFile(overridePath, 'brief policies override');
+    if ('unreadable' in override) return override;
+    policies = { ...policies, ...override.policies };
+  }
+  // Review of #3007: without this the guard read a set naming no marcus as no
+  // policy for Marcus and passed the brief, while the gates refused the set.
+  if (!Object.hasOwn(policies, GATED_BRIEF_AGENT)) {
+    return { unreadable: `brief policies declare no "${GATED_BRIEF_AGENT}" policy (${packaged}, then ${overridePath}); every ship brief is checked against it, so a set without one cannot validate a brief` };
+  }
+  return { policies };
 }
 
 /**

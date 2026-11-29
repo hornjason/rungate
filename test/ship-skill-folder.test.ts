@@ -124,13 +124,18 @@ describe("#2932: the brief guard and the gates read brief policies through the r
   test("the gates' brief-policy override is read from ship-issue when it is there", () => {
     const home = tmp();
     put(join(home, ".claude"), "ship-issue", "brief-policies.json", JSON.stringify({ policies: { "rg-2932-agent": { requiredPatterns: [] } } }));
-    const was = process.env.HOME;
+    // The gates read the PAI directory, as the guard does (review of #3007);
+    // Bun's homedir() is fixed at launch, so PAI_DIR is what a test can point.
+    const was = { HOME: process.env.HOME, PAI_DIR: process.env.PAI_DIR };
     process.env.HOME = home;
+    process.env.PAI_DIR = join(home, ".claude");
     try {
       expect(Object.keys(loadBriefPolicies().policies)).toContain("rg-2932-agent");
     } finally {
-      if (was === undefined) delete process.env.HOME;
-      else process.env.HOME = was;
+      if (was.HOME === undefined) delete process.env.HOME;
+      else process.env.HOME = was.HOME;
+      if (was.PAI_DIR === undefined) delete process.env.PAI_DIR;
+      else process.env.PAI_DIR = was.PAI_DIR;
     }
   });
 });

@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync, existsSync } from "fs";
 import { join, basename } from "path";
 import { plantCanaries, getDefaultCanaries } from "../lib/canary.js";
 import { tryLoadRungateConfig } from "../lib/config-loader";
-import { loadBriefPolicySet } from "../lib/agent-brief-validation";
+import { GATED_BRIEF_AGENT, loadBriefPolicySet } from "../lib/agent-brief-validation";
+import { getPaiDir } from "../hooks/lib/paths";
 import { briefPolicyMap, compileBriefPolicy } from "../lib/brief-policy-pattern";
 import {
   classifyContextDoc, classifyContextDocs, contextDocLines, contextDocNotes, hasBriefUnsafeChars,
@@ -335,7 +336,9 @@ function buildReportSection(): string {
 }
 
 /**
- * Shipped policies, with the `$HOME` copy layered over them per agent type:
+ * Shipped policies, with the copy under the PAI directory (`PAI_DIR`, else
+ * `~/.claude`: the `BASE_DIR` the brief guard is handed, review of #3007)
+ * layered over them per agent type:
  * `loadBriefPolicySet`, the one loader the brief guard reads too (#2993), so
  * an absent, empty or malformed file reads one way in both.
  *
@@ -347,7 +350,7 @@ function buildReportSection(): string {
  * is explicit that a corrupt config is never a missing config.
  */
 export function loadBriefPolicies(): any {
-  const set = loadBriefPolicySet(join(process.env.HOME || "", ".claude"));
+  const set = loadBriefPolicySet(getPaiDir());
   if ("unreadable" in set) {
     throw new Error(`${set.unreadable}. An unreadable policy file cannot validate a brief, and UNMEASURED refuses rather than passing.`);
   }
@@ -372,9 +375,9 @@ export function validateBriefAgainst(brief: string, policies: any): boolean {
   if (!map.ok) {
     throw new Error(`brief policies ${map.why}. An unreadable policy file cannot validate a brief, so this refuses.`);
   }
-  const compiled = compileBriefPolicy((map.policies.marcus as { requiredPatterns?: unknown } | null | undefined)?.requiredPatterns);
+  const compiled = compileBriefPolicy((map.policies[GATED_BRIEF_AGENT] as { requiredPatterns?: unknown } | null | undefined)?.requiredPatterns);
   if (!compiled.ok) {
-    throw new Error(`brief policies for "marcus": ${compiled.why}. An unreadable policy cannot validate a brief, so this refuses.`);
+    throw new Error(`brief policies for "${GATED_BRIEF_AGENT}": ${compiled.why}. An unreadable policy cannot validate a brief, so this refuses.`);
   }
   return compiled.patterns.every(p => p.re.test(brief));
 }
