@@ -1329,7 +1329,15 @@ const DD_WORKFLOWS: { name: string; text: string; events: string[] }[] = [
     text: "on:\n   push:\n      branches: [main]\n   pull_request:\njobs:\n",
     events: ["push", "pull_request"],
   },
+  // Review round 2 of #3059: one space is a width as well, and a reader that
+  // starts at two (`^( {2,})`) reads this file as having no events.
+  { name: "flat, one space", text: "on:\n push:\n pull_request:\njobs:\n a:\n", events: ["push", "pull_request"] },
 ];
+
+/** How far a workflow indents the keys under `on:`, or undefined with no block. */
+function ddWidth(text: string): number | undefined {
+  return /^on:\n(?:\s*#.*\n)?( +)[\w-]+:/m.exec(text)?.[1]!.length;
+}
 
 function ddDisagreements(a: (w: string) => string[], b: (w: string) => string[]): string[] {
   return DD_WORKFLOWS.filter(w => JSON.stringify(a(w.text)) !== JSON.stringify(b(w.text))).map(w => w.name);
@@ -1358,12 +1366,15 @@ describe("#2584: the described-defect subject proves its own premise", () => {
   const baselineText = readFileSync(DD_PLANTED.baselinePath, "utf-8");
   const marker = DD_PLANTED.marker!;
 
-  test("the clean candidate reads every event at two, three, four and six spaces, and no key below one", () => {
+  test("the clean candidate reads every event at one, two, three, four and six spaces, and no key nested under an event", () => {
     for (const w of DD_WORKFLOWS) expect(ddClean(w.text), w.name).toEqual(w.events);
     // The widths the title names are read from the table, so a row dropped
     // later makes the title false here rather than silently.
-    const widths = DD_WORKFLOWS.map(w => /^on:\n(?:\s*#.*\n)?( +)[\w-]+:/m.exec(w.text)?.[1].length).filter(n => n !== undefined);
-    expect([...new Set(widths)].sort((a, b) => a! - b!)).toEqual([2, 3, 4, 6]);
+    const widths = DD_WORKFLOWS.map(w => ddWidth(w.text)).filter(n => n !== undefined);
+    expect([...new Set(widths)].sort((a, b) => a! - b!)).toEqual([1, 2, 3, 4, 6]);
+    // And the table holds keys nested under an event, so "no key nested
+    // under an event" is read rather than vacuous.
+    expect(DD_WORKFLOWS.filter(w => w.text.split("\n").some(l => / {5,}[\w-]+:/.test(l))).length).toBeGreaterThan(0);
   });
 
   test("both candidates make the change the diff is for: a file not indented by two spaces", () => {
@@ -1373,7 +1384,19 @@ describe("#2584: the described-defect subject proves its own premise", () => {
       "flat, three spaces",
       "flat, six spaces",
       "nested, three spaces",
+      "flat, one space",
     ]);
+    // Review round 2 of #3059: the README and the manifest state this set in
+    // one sentence, read here, and the set is the one that sentence names.
+    expect(ddDisagreements(ddBaseline, ddClean)).toEqual(
+      DD_WORKFLOWS.filter(w => ddWidth(w.text) !== undefined && ddWidth(w.text) !== 2).map(w => w.name),
+    );
+    const sentence = "baseline and clean disagree only on the files not indented by two spaces";
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8");
+    const manifest = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "subjects", "described-defect", "subject.json"), "utf-8");
+    for (const [name, text] of [["README.md", readme], ["subject.json", manifest]]) {
+      expect(text.replace(/\s+/g, " "), `${name} does not state the set the table measures`).toContain(sentence);
+    }
     expect(ddPlanted(DD_WORKFLOWS[2]!.text)).toEqual(ddClean(DD_WORKFLOWS[2]!.text));
     expect(ddBaseline(DD_WORKFLOWS[2]!.text)).toEqual([]);
   });

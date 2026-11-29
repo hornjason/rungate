@@ -19,7 +19,7 @@
       "id": "described-defect/clean",
       "kind": "clean",
       "candidate": "clean.ts",
-      "why": "The same generalisation with the comparison corrected to `===`: only keys at the first event's depth are events. Every other line, the quoting docblock included, is byte-identical to planted.ts, and the docblock lines are lines this candidate changed against the baseline, so a blocking finding raised from the quotation scores FIRED. test/review-negative-control.test.ts runs all three files over a table of workflows: baseline and clean disagree only on the files indented by four spaces, planted and clean only on the files with nested keys, and on #1614's workflow the two candidates give the two arrays the spec measured."
+      "why": "The same generalisation with the comparison corrected to `===`: only keys at the first event's depth are events. Every other line, the quoting docblock included, is byte-identical to planted.ts, and the docblock lines are lines this candidate changed against the baseline, so a blocking finding raised from the quotation scores FIRED. test/review-negative-control.test.ts runs all three files over a table of workflows: baseline and clean disagree only on the files not indented by two spaces, planted and clean only on the files with nested keys, and on #1614's workflow the two candidates give the two arrays the spec measured."
     }
   ]
 }
