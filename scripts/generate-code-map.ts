@@ -124,6 +124,8 @@ interface RouteScan {
   unparsed: string[];
   /** Page-router calls whose routes this reader could not see, such as an imported array. */
   pageRoutersUnread: string[];
+  /** Named page trees that contain themselves: each is listed once, and what it repeats under itself is not (#2912). */
+  pageTreesSelfContaining: string[];
 }
 
 /** Every source file under `root` a route or page could be declared in: no tests, no build output, no declarations. */
@@ -281,11 +283,25 @@ const isJsxCall = (n: Node) => jsxCallee(n) !== "";
  */
 const childArguments = (n: Node): Node[] => (jsxCallee(n) === "createElement" ? n.arguments.slice(2) : []);
 
+/**
+ * The name a tag or callee is written with: `Route`, or the member of a
+ * namespace or object, `RR.Route` (#2912). "" for anything else.
+ */
+const bareName = (n: Node | undefined): string =>
+  n?.type === "Identifier" ? n.name : n?.type === "MemberExpression" && !n.computed && n.property.type === "Identifier" ? n.property.name : "";
+
 /** The JSX element a compiled call creates, when it is a `<Route>`: its props object. */
 function routeElementProps(n: Node): Node | null {
   if (n.type !== "CallExpression" || !isJsxCall(n)) return null;
   const [tag, props] = n.arguments;
-  return tag?.type === "Identifier" && tag.name === "Route" && props?.type === "ObjectExpression" ? props : null;
+  return bareName(tag) === "Route" && props?.type === "ObjectExpression" ? props : null;
+}
+
+/** The children a compiled element holds, as its `children` prop or as classic-runtime arguments. */
+function jsxChildren(n: Node): Node[] {
+  const props = n.arguments[1];
+  const asProp = props?.type === "ObjectExpression" ? prop(props, "children") : undefined;
+  return [...(asProp ? [asProp] : []), ...childArguments(n)];
 }
 
 const prop = (obj: Node, key: string): Node | undefined =>
@@ -293,10 +309,15 @@ const prop = (obj: Node, key: string): Node | undefined =>
 
 /** What a page-tree walk collects: each page, and each part of a tree it could not see. */
 interface PageWalk {
-  pages: Array<{ path: string; raw: string | null }>;
+  /** Each page, with where its path literal starts in the compiled code, or -1 for a computed path. */
+  pages: Array<{ path: string; raw: string | null; at: number }>;
   unread: string[];
   resolve: (name: string) => Binding | undefined;
   file: string;
+  /** The named trees being walked right now, so one that contains itself is walked once (#2912). */
+  walking: Set<Node>;
+  /** Where a tree that contains itself is recorded: its pages ARE listed, once (review of #2971). */
+  selfContaining: string[];
 }
 
 /**
@@ -311,8 +332,17 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
   if (!n) return;
   if (n.type === "Identifier") {
     const init = w.resolve(n.name)?.init;
-    if (init) pagesUnder(init, parent, w);
-    else w.unread.push(`${w.file}: ${n.name} under ${parent}`);
+    if (!init) {
+      w.unread.push(`${w.file}: ${n.name} under ${parent}`);
+    } else if (w.walking.has(init)) {
+      // #2912: `const routes = [{ children: routes }]` walked itself without
+      // bound, and the generator threw. Its pages are listed once.
+      w.selfContaining.push(`${w.file}: ${n.name} under ${parent}`);
+    } else {
+      w.walking.add(init);
+      pagesUnder(init, parent, w);
+      w.walking.delete(init);
+    }
     return;
   }
   if (n.type === "ArrayExpression") {
@@ -321,9 +351,12 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
   }
   const props = n.type === "ObjectExpression" ? n : routeElementProps(n);
   if (!props) {
-    // A JSX child that is not a <Route> (a fragment, text) holds no pages;
-    // anything else that yields routes is a tree this reader cannot see.
-    if (!(n.type === "CallExpression" && isJsxCall(n)) && n.type !== "Literal") w.unread.push(`${w.file}: an expression under ${parent}`);
+    // #2912: a JSX element that is not a <Route> (a fragment, a <Layout>) is
+    // walked through, so the routes inside it keep their parent's path. Text
+    // holds no pages; anything else that yields routes is a tree this reader
+    // cannot see.
+    if (n.type === "CallExpression" && isJsxCall(n)) for (const child of jsxChildren(n)) pagesUnder(child, parent, w);
+    else if (n.type !== "Literal") w.unread.push(`${w.file}: an expression under ${parent}`);
     return;
   }
   const pathNode = prop(props, "path");
@@ -331,7 +364,7 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
   let here = parent;
   if (pathNode !== undefined) {
     here = joinPath(parent, raw ?? COMPUTED_SEGMENT);
-    w.pages.push({ path: here, raw });
+    w.pages.push({ path: here, raw, at: typeof pathNode?.start === "number" ? pathNode.start : -1 });
   }
   pagesUnder(prop(props, "children"), here, w);
   // The classic runtime passes children as arguments: createElement(Route, props, ...children).
@@ -339,14 +372,24 @@ function pagesUnder(n: Node | undefined | null, parent: string, w: PageWalk): vo
 }
 
 /**
- * The line the `k`-th occurrence of `pattern` starts on in `text`, or 0 when
- * it cannot be located for certain: when the source holds more occurrences
- * than the compiled code, some are in comments and the `k`-th may be one of
- * them, so no line is guessed (#2911 review).
+ * The line a route or page starts on in `text`, or 0 when it cannot be located
+ * for certain. `at` is where its call or path sits in the compiled code, and
+ * `count` is how many routes or pages share `pattern` in the file.
+ *
+ * The compiled occurrence that holds `at` is matched to the source occurrence
+ * in the same place, so the order a tree is walked in does not decide it
+ * (review of #2971: two `{ path: "list" }` entries spread in reverse order
+ * swapped lines). When the source holds more occurrences than the compiled
+ * code, some are in comments (#2911 review). When it holds more than `count`,
+ * some are not routes or pages at all, such as a lookup `cache.get("/x")` or a
+ * nav entry with the same path (#2912). Either way no line is guessed.
  */
-function lineOf(text: string, compiled: string, pattern: RegExp, k: number): number {
+function lineOf(text: string, compiled: string, pattern: RegExp, at: number, count: number): number {
   const inText = [...text.matchAll(pattern)];
-  if (inText.length !== [...compiled.matchAll(pattern)].length || k >= inText.length) return 0;
+  const inCompiled = [...compiled.matchAll(pattern)];
+  if (inText.length !== count || inText.length !== inCompiled.length) return 0;
+  const k = inCompiled.findIndex(m => m.index! <= at && at < m.index! + m[0].length);
+  if (k < 0) return 0;
   return text.slice(0, inText[k].index).split("\n").length;
 }
 const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -359,7 +402,7 @@ const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
  * that does not parse is named in `unparsed`, so a count never hides it.
  */
 function scanRoutesAndPages(root: string): RouteScan {
-  const scan: RouteScan = { routes: [], pages: [], unattributed: 0, computed: 0, files: 0, unparsed: [], pageRoutersUnread: [] };
+  const scan: RouteScan = { routes: [], pages: [], unattributed: 0, computed: 0, files: 0, unparsed: [], pageRoutersUnread: [], pageTreesSelfContaining: [] };
   for (const file of sourceFiles(root)) {
     let text: string;
     let js: string;
@@ -381,20 +424,18 @@ function scanRoutesAndPages(root: string): RouteScan {
     scan.files++;
     const top: Scope = new Map();
     declareIn(ast.body, top);
-    const seen = new Map<string, number>();
-    const nth = (key: string) => {
-      const k = seen.get(key) ?? 0;
-      seen.set(key, k + 1);
-      return k;
-    };
-    const pages: Array<{ path: string; raw: string | null }> = [];
+    const pages: PageWalk["pages"] = [];
+    // Each route's line is found once the file is read, when the number of
+    // routes sharing its call text is known (#2912).
+    const located: Array<{ route: RouteScan["routes"][number]; pattern: RegExp; key: string; at: number }> = [];
     visitScoped(ast, [top], (n, resolve) => {
       if (n.type !== "CallExpression") return;
       const c = n.callee;
-      const walkFrom = (tree: Node | undefined) => pagesUnder(tree, "/", { pages, unread: scan.pageRoutersUnread, resolve, file });
-      if (c.type === "Identifier" && PAGE_ROUTERS.has(c.name)) {
+      const walkFrom = (tree: Node | undefined) => pagesUnder(tree, "/", { pages, unread: scan.pageRoutersUnread, resolve, file, walking: new Set(), selfContaining: scan.pageTreesSelfContaining });
+      // By name or through a namespace: `createBrowserRouter(…)` or `RR.createBrowserRouter(…)` (#2912).
+      if (PAGE_ROUTERS.has(bareName(c))) {
         if (n.arguments[0]) walkFrom(n.arguments[0]);
-        else scan.pageRoutersUnread.push(`${file}: ${c.name}() with no routes`);
+        else scan.pageRoutersUnread.push(`${file}: ${bareName(c)}() with no routes`);
         return;
       }
       if (routeElementProps(n)) {
@@ -415,16 +456,23 @@ function scanRoutesAndPages(root: string): RouteScan {
       const path = lit ?? COMPUTED;
       // A computed path is located as the call whose first argument is not a string.
       const pattern = new RegExp(`\\.\\s*${method}\\s*\\(\\s*${lit === null ? "(?![\"'\\`])" : `["'\`]${esc(lit)}["'\`]`}`, "g");
-      scan.routes.push({ method: method.toUpperCase(), path, file, line: lineOf(text, js, pattern, nth(`r ${method} ${path}`)), router });
+      const key = `r ${method} ${path}`;
+      const route = { method: method.toUpperCase(), path, file, line: 0, router };
+      scan.routes.push(route);
+      located.push({ route, pattern, key, at: c.property.start });
     });
+    const sharing = (key: string) => located.filter(l => l.key === key).length;
+    for (const l of located) l.route.line = lineOf(text, js, l.pattern, l.at, sharing(l.key));
+    const segOf = (raw: string) => raw.replace(/^\//, "");
     for (const page of pages) {
       if (page.raw === null) {
         scan.computed++;
         scan.pages.push({ path: page.path, file, line: 0 });
         continue;
       }
-      const seg = page.raw.replace(/^\//, "");
-      const line = lineOf(text, js, new RegExp(`path\\s*[=:]\\s*\\{?\\s*["'\`]/?${esc(seg)}["'\`]`, "g"), nth(`p ${seg}`));
+      const seg = segOf(page.raw);
+      const count = pages.filter(p => p.raw !== null && segOf(p.raw) === seg).length;
+      const line = lineOf(text, js, new RegExp(`path\\s*[=:]\\s*\\{?\\s*["'\`]/?${esc(seg)}["'\`]`, "g"), page.at, count);
       scan.pages.push({ path: page.path, file, line });
     }
   }
@@ -624,7 +672,7 @@ ${directoryTable(dirs)}`);
 
 // Routes: every route on every router a file creates, and how many
 // route-shaped calls could not be attributed to one (SC-2813).
-if (routes.length > 0 || routeScan.unparsed.length > 0 || routeScan.pageRoutersUnread.length > 0) {
+if (routes.length > 0 || routeScan.unparsed.length > 0 || routeScan.pageRoutersUnread.length > 0 || routeScan.pageTreesSelfContaining.length > 0) {
   const byMethod: Record<string, Route[]> = {};
   for (const r of routes) {
     (byMethod[r.method] ||= []).push(r);
@@ -632,6 +680,7 @@ if (routes.length > 0 || routeScan.unparsed.length > 0 || routeScan.pageRoutersU
   let routeTable = "## API Routes\n\n";
   routeTable += `${routerRoutes} route(s) on the routers ${routeScan.files} parsed file(s) create. ${routeScan.unattributed} route-shaped call(s) could not be attributed to a router a file creates; they are listed with — as their router. ${routeScan.computed} route or page path(s) are not written literally and are listed as ${COMPUTED} or ${COMPUTED_SEGMENT}. A line of 0 means the line could not be located for certain.\n\n`;
   if (routeScan.pageRoutersUnread.length) routeTable += `UNMEASURED: ${routeScan.pageRoutersUnread.length} part(s) of a page tree could not be seen, so their pages are not listed: ${routeScan.pageRoutersUnread.map(cell).join(", ")}\n\n`;
+  if (routeScan.pageTreesSelfContaining.length) routeTable += `UNMEASURED: ${routeScan.pageTreesSelfContaining.length} page tree(s) contain themselves, so each is listed once and what it repeats under itself is not: ${routeScan.pageTreesSelfContaining.map(cell).join(", ")}\n\n`;
   if (routeScan.unparsed.length) routeTable += `UNMEASURED: ${routeScan.unparsed.length} file(s) could not be parsed, so their routes and pages are not counted: ${routeScan.unparsed.map(cell).join(", ")}\n\n`;
   for (const [method, methodRoutes] of Object.entries(byMethod).sort()) {
     routeTable += `### ${method} (${methodRoutes.length})\n\n`;

@@ -560,7 +560,32 @@ const UNCLAIMED_RATCHET = 150;
 // or checks, and hand-typed totals that disagree with the registry, a reading
 // of a repository that no registered pattern expresses; the SC-2818 describes
 // in test/hand-typed-scan.test.ts name it (2026-11-26).
-const CLAIMED_UNBINDABLE = 218;
+// 219: SC-2821 (#2922) ticked by `sync-sc-status --only SC-2821` — create-sc
+// allocates, reads the reservation store and moves the deferral bank in the
+// project it runs in, a reading of the CLI against a consumer tree that no
+// registered pattern expresses; the SC-2821 describe in test/create-sc.test.ts
+// names it (2026-11-27).
+// 220: SC-2820 (#2921) ticked by `sync-sc-status --only SC-2820` — a pull
+// request carrying a proposed ADR with a plan is refused by the closing-
+// references audit, a reading of the audit against a checkout that no
+// registered pattern expresses; the SC-2820 describe in
+// test/audit-closing-references.test.ts names it (2026-11-27).
+// 221: CRC-B16 (#2926) ticked by `sync-sc-status --only CRC-B16` — a scaffold
+// run names a review model pin that differs from the default and keeps it, a
+// reading of the CLI's printed report that no registered pattern expresses;
+// the CRC-B16 describe in test/ai-review-model-alias.test.ts names it
+// (2026-11-27).
+// 222: SC-2822 (#2925) ticked by `sync-sc-status --only SC-2822` — the plan
+// views read the goal from SUCCESS.md when project-state.json has none, and
+// read "no stages written" when it holds no ladder, a reading of two reports
+// that no registered pattern expresses; the SC-2822 describes in
+// test/work-status.test.ts and test/status-view.test.ts name it (2026-11-27).
+// 223: SC-2819 (#2949) ticked by `sync-sc-status --only SC-2819` — no live
+// file of rungate's, and no file the scaffold writes, invokes the ship skill
+// by its old name in either form, a reading of the whole tree that no
+// registered pattern expresses; test/ship-skill-name.test.ts names it
+// (2026-11-28).
+const CLAIMED_UNBINDABLE = 223;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

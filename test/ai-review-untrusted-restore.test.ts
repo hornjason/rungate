@@ -119,8 +119,17 @@ import { dirname, join } from "path";
 import {
   AI_REVIEW_BASELINE_STEP_ID,
   AI_REVIEW_BASE_REF_VAR,
+  AI_REVIEW_BUILT_ON_OUTPUT,
+  AI_REVIEW_EVENT_VAR,
+  AI_REVIEW_PULL_REQUEST_EVENT,
+  AI_REVIEW_CHANGED_FILES_TITLE,
+  AI_REVIEW_ACTION_STEP_IDS,
+  AI_REVIEW_DRIFT_RUN_EXECUTION_VAR,
+  AI_REVIEW_DRIFT_RUN_OUTCOME_VAR,
   AI_REVIEW_DRIFT_STEP_ID,
   AI_REVIEW_JOB,
+  AI_REVIEW_RUNS,
+  aiReviewRunDriftStepId,
   AI_REVIEW_RESTORE_STEP_ID,
   AI_REVIEW_SETUP_BUN_STEP_ID,
   AI_REVIEW_RESTORE_STEP_NAME,
@@ -424,11 +433,12 @@ function runBaseline(work: string): { run: Run; path: string } {
  * nothing, so a fixture that omitted it would be exercising that refusal and
  * not the comparison.
  */
-function runDrift(work: string, before: string, baseRemote = "refs/remotes/origin/main"): Run {
+function runDrift(work: string, before: string, baseRemote = "refs/remotes/origin/main", run: Record<string, string> = {}): Run {
   return sh(buildDriftScript(), work, {
     AI_REVIEW_MODE: "vertex",
     AI_REVIEW_TREE_BEFORE: before,
     AI_REVIEW_BASE_REMOTE: baseRemote,
+    ...run,
   });
 }
 
@@ -730,5 +740,197 @@ describe("AC-7: the committed workflow came out of the generator", () => {
     // against a predicted 3 until this line existed.
     expect(ids.length, "the step-id reader returned nothing, so uniqueness is vacuous").toBeGreaterThan(4);
     expect(new Set(ids).size, `duplicate step ids: ${ids.join(", ")}`).toBe(ids.length);
+  });
+});
+
+// ── #2950: a run whose action failed and left no execution file ──────────
+
+/**
+ * Seen on a consumer at 0.8.48 (asaCommandCenter run 46078589854, attempt 2):
+ * `anthropics/claude-code-action` moved the untrusted paths aside for its own
+ * restore, lost the network on its `git fetch`, and stopped with the restore
+ * half done. The reviewer never ran. The drift step after that run then failed
+ * the job with "The reviewer modified the tree it was reviewing".
+ *
+ * The step cannot tell that case from a reviewer that ran and an action that
+ * stopped before writing its record: both leave outcome `failure` and an empty
+ * `execution_file`. So it blames nobody. It refuses UNMEASURED, and says
+ * whether the reviewer ran is unmeasured too (review of #2963).
+ */
+describe("#2950: a run that failed and left no execution file is UNMEASURED, never a reviewer write", () => {
+  const FAILED_FIRST = { [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: "failure", [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: "" };
+
+  /** A restored tree with its restored file gone after the baseline: the half-done restore. */
+  function halfRestored(): { work: string; path: string } {
+    const { work } = checkout();
+    expect(runRestore(work).code).toBe(0);
+    const { run: baseline, path } = runBaseline(work);
+    expect(baseline.code, `the baseline step refused:\n${baseline.stderr}`).toBe(0);
+    rmSync(join(work, RESTORED_FILE));
+    return { work, path };
+  }
+
+  test("an absence after a run that failed with no execution file names the action's failure and refuses UNMEASURED", () => {
+    const { work, path } = halfRestored();
+    const drift = runDrift(work, path, undefined, FAILED_FIRST);
+    expect(drift.code, "the job carried on over a tree nobody can attribute").not.toBe(0);
+    expect(drift.stderr).toContain("the review action failed and left no execution file");
+    expect(drift.stderr).toContain("Whether the reviewer ran at all is UNMEASURED");
+    expect(drift.stderr, "an empty execution file was read as proof the reviewer never ran").not.toContain("before the reviewer started");
+    expect(drift.stderr).toContain("UNMEASURED");
+    expect(drift.stderr).toContain(RESTORED_FILE);
+    expect(drift.stderr, "a reviewer that never ran was blamed").not.toContain("The reviewer modified the tree it was reviewing");
+  });
+
+  test("the same absence after a run that reached the reviewer is still the reviewer's write", () => {
+    const runs: Record<string, string>[] = [
+      { [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: "failure", [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: "/tmp/claude-execution-output.json" },
+      { [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: "success", [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: "" },
+      {},
+    ];
+    for (const run of runs) {
+      const { work, path } = halfRestored();
+      const drift = runDrift(work, path, undefined, run);
+      expect(drift.code, JSON.stringify(run)).not.toBe(0);
+      expect(drift.stderr, JSON.stringify(run)).toContain("The reviewer modified the tree it was reviewing");
+      expect(drift.stderr, JSON.stringify(run)).toContain(RESTORED_FILE);
+    }
+  });
+
+  test("a clean tree after a failed run still passes: the failure alone refuses nothing here", () => {
+    const { work } = checkout();
+    expect(runRestore(work).code).toBe(0);
+    const { path } = runBaseline(work);
+    const drift = runDrift(work, path, undefined, FAILED_FIRST);
+    expect(drift.code, drift.stderr).toBe(0);
+  });
+
+  test("each drift step is told the outcome and execution file of the run it checks, in the generated and the committed workflow", () => {
+    for (const [label, yaml] of [["generated", generatedJob()], ["committed", COMMITTED]] as const) {
+      const steps = (Bun.YAML.parse(yaml) as any).jobs[AI_REVIEW_JOB].steps as any[];
+      const checks = [
+        ...Array.from({ length: AI_REVIEW_RUNS - 1 }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as const),
+        [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_ACTION_STEP_IDS[AI_REVIEW_RUNS - 1]!] as const,
+      ];
+      expect(checks.length, `${label}: one drift step per run`).toBe(AI_REVIEW_RUNS);
+      for (const [drift, run] of checks) {
+        const env = steps.find(s => s?.id === drift)?.env ?? {};
+        expect(env[AI_REVIEW_DRIFT_RUN_OUTCOME_VAR], `${label} ${drift}`).toBe(`\${{ steps.${run}.outcome }}`);
+        expect(env[AI_REVIEW_DRIFT_RUN_EXECUTION_VAR], `${label} ${drift}`).toBe(`\${{ steps.${run}.outputs.execution_file }}`);
+      }
+    }
+  });
+});
+
+/**
+ * #2970: the restore step also publishes the commit the checked-out merge ref
+ * was built on, its first parent, for the changed-files step to diff against.
+ * The checkout is shallow, so `HEAD^1` does not resolve: the parent is read
+ * from the commit's own header and fetched by id when the checkout lacks it.
+ */
+describe("#2970: the restore step publishes the commit the merge ref was built on", () => {
+  /** A shallow checkout of a merge ref built on B0, after the base moved to B1. */
+  function shallowMergeRef(): { work: string; origin: string; builtOn: string } {
+    const src = scratchDir("ai-review-built-on-src-");
+    const origin = scratchDir("ai-review-built-on-origin-");
+    const work = scratchDir("ai-review-built-on-work-");
+    const git = (dir: string, ...a: string[]) => {
+      const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.email=t@example.invalid", "-c", "user.name=t", ...a], { env: GIT_ENV() });
+      if (r.exitCode !== 0) throw new Error(`git ${a.join(" ")} failed: ${new TextDecoder().decode(r.stderr)}`);
+      return new TextDecoder().decode(r.stdout).trim();
+    };
+    const write = (rel: string, body: string) => {
+      mkdirSync(dirname(join(src, rel)), { recursive: true });
+      writeFileSync(join(src, rel), body);
+    };
+    Bun.spawnSync(["git", "init", "-q", "-b", "main", src], { env: GIT_ENV() });
+    write("tracked.ts", "export const a = 1;\n");
+    write(RESTORED_FILE, "BASE\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-qm", "B0");
+    const builtOn = git(src, "rev-parse", "HEAD");
+    git(src, "checkout", "-qb", "pr");
+    write("touched.ts", "export const b = 2;\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-qm", "the pull request");
+    git(src, "checkout", "-q", "main");
+    git(src, "merge", "-q", "--no-ff", "pr", "-m", "the merge ref\n\nparent 0000000000000000000000000000000000000000 is a message line, not the header");
+    git(src, "update-ref", "refs/pull/1/merge", "HEAD");
+    git(src, "reset", "-q", "--hard", builtOn);
+    write("added-on-main.ts", "export const c = 3;\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-qm", "B1");
+    Bun.spawnSync(["git", "init", "-q", "--bare", origin], { env: GIT_ENV() });
+    git(src, "push", "-q", `file://${origin}`, "refs/heads/main:refs/heads/main", "refs/pull/1/merge:refs/pull/1/merge");
+
+    Bun.spawnSync(["git", "init", "-q", work], { env: GIT_ENV() });
+    git(work, "remote", "add", "origin", `file://${origin}`);
+    git(work, "fetch", "-q", "--depth=1", "origin", "refs/pull/1/merge");
+    git(work, "checkout", "-q", "--detach", "FETCH_HEAD");
+    const has = Bun.spawnSync(["git", "-C", work, "cat-file", "-e", `${builtOn}^{commit}`], { env: GIT_ENV() });
+    expect(has.exitCode, "the fixture already holds the built-on commit, so the fetch is not load-bearing").not.toBe(0);
+    return { work, origin, builtOn };
+  }
+
+  function restore(work: string, env: Record<string, string> = {}): Run & { output: string } {
+    const out = join(scratchDir("ai-review-built-on-out-"), "github-output");
+    writeFileSync(out, "");
+    const run = sh(buildRestoreScript(), work, { [AI_REVIEW_BASE_REF_VAR]: "main", GITHUB_OUTPUT: out, ...env });
+    return { ...run, output: readFileSync(out, "utf-8") };
+  }
+
+  test("a shallow merge ref whose base moved: the first parent is published and fetched into the checkout", () => {
+    const f = shallowMergeRef();
+    const r = restore(f.work);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=${f.builtOn}\n`);
+    const has = Bun.spawnSync(["git", "-C", f.work, "cat-file", "-e", `${f.builtOn}^{commit}`], { env: GIT_ENV() });
+    expect(has.exitCode, "the built-on commit was published but never fetched, so the diff against it fails").toBe(0);
+    const diff = Bun.spawnSync(["git", "-C", f.work, "diff", "--name-only", f.builtOn, "HEAD"], { env: GIT_ENV() });
+    expect(new TextDecoder().decode(diff.stdout).split("\n").filter(Boolean)).toEqual(["touched.ts"]);
+  });
+
+  test("a built-on commit that cannot be fetched is published as nothing, with a warning, and the restore still succeeds", () => {
+    const f = shallowMergeRef();
+    // An origin whose main does not contain B0, so the base fetch works and the built-on fetch cannot.
+    const other = scratchDir("ai-review-built-on-other-");
+    Bun.spawnSync(["git", "init", "-q", "-b", "main", other], { env: GIT_ENV() });
+    writeFileSync(join(other, "x.ts"), "export const x = 1;\n");
+    Bun.spawnSync(["git", "-C", other, "add", "-A"], { env: GIT_ENV() });
+    Bun.spawnSync(["git", "-C", other, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-qm", "unrelated"], { env: GIT_ENV() });
+    Bun.spawnSync(["git", "-C", f.work, "remote", "set-url", "origin", `file://${other}`], { env: GIT_ENV() });
+    const r = restore(f.work);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).not.toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=`);
+    expect(r.stderr).toContain(AI_REVIEW_CHANGED_FILES_TITLE);
+    expect(r.stderr).toContain("UNMEASURED");
+  });
+
+  // Review of #3000, round 2: on a pull_request the checkout is GitHub's merge
+  // commit. A single-parent HEAD there has no built-on commit to read: its
+  // first parent is the pull request's own previous commit, and the list would
+  // shrink to the last commit's files.
+  test("on a pull_request, a HEAD that is not a two-parent merge publishes nothing and warns", () => {
+    const { work } = checkout();
+    const r = restore(work, { [AI_REVIEW_EVENT_VAR]: AI_REVIEW_PULL_REQUEST_EVENT });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).not.toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=`);
+    expect(r.stderr).toContain("1 parent(s)");
+    expect(r.stderr).toContain("UNMEASURED");
+  });
+
+  test("on a pull_request, the two-parent merge ref publishes its first parent", () => {
+    const f = shallowMergeRef();
+    const r = restore(f.work, { [AI_REVIEW_EVENT_VAR]: AI_REVIEW_PULL_REQUEST_EVENT });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=${f.builtOn}\n`);
+  });
+
+  test("a checkout that already holds the parent publishes it without a fetch", () => {
+    const { work } = checkout();
+    const parent = new TextDecoder().decode(Bun.spawnSync(["git", "-C", work, "rev-parse", "HEAD^1"], { env: GIT_ENV() }).stdout).trim();
+    const r = restore(work);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.output).toContain(`${AI_REVIEW_BUILT_ON_OUTPUT}=${parent}\n`);
   });
 });

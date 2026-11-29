@@ -17,14 +17,18 @@ import {
   NO_MILESTONE,
   isPickable,
   milestoneOf,
+  goalLines,
+  goalReading,
   ladderLines,
   ladderReport,
   milestoneRollup,
   netGrowthLine,
+  emptyBoardReadyRefusal,
   readyRefusal,
   resolveFocus,
 } from "../lib/work-status";
 import { rankableFromRestIssue, readyOrderFor } from "../lib/board-ready-rule";
+import { UNREADABLE, successThing } from "../lib/success-doc";
 
 const ROOT = join(import.meta.dir, "..");
 const open = (blockers: { state: string }[] = [], assignees: unknown[] = []) =>
@@ -295,10 +299,10 @@ describe("#1984: the report reads the plan from project-state.json", () => {
     expect(text).toContain("stage A is complete and has no retro");
   });
 
-  test("no stages key is UNMEASURED, by name, and prints no open-item list", () => {
-    // Written out, not `plan(undefined)`: a default parameter would put the stages back.
-    const noStages = JSON.stringify({ goal: { statement: "x", verify: "true" }, goals: [{ id: 1, goal: "g", doneWhen: "d" }] });
-    const r = ladderReport(noStages, "project-state.json");
+  test("a stages key that is not a ladder is UNMEASURED, by name, and prints no open-item list", () => {
+    // An ABSENT stages key reads "no stages written" since #2925, in the
+    // describe below; a present one that is not an array is still malformed.
+    const r = ladderReport(plan("not a ladder"), "project-state.json");
     expect(r.kind).toBe("UNMEASURED");
     const text = ladderLines(r).join("\n");
     expect(text).toContain("UNMEASURED");
@@ -346,6 +350,165 @@ describe("#1984: the report reads the plan from project-state.json", () => {
   test("the live plan reads, so the report is not UNMEASURED on this tree", () => {
     const r = ladderReport(readFileSync(join(ROOT, "project-state.json"), "utf-8"), "project-state.json");
     expect(r.kind, r.kind === "UNMEASURED" ? r.why : "").toBe("READ");
+  });
+});
+
+/**
+ * SC-2822 (#2925, ADR-030 decision 6). The scaffold writes a consumer's
+ * project-state.json with updated, priorities, notes, phases and sessions, and
+ * no goal, goals or stages, so every plan view read UNMEASURED for the whole
+ * plan. The consumer had already written its goal in SUCCESS.md's
+ * `## The thing`, which `create-success` creates.
+ */
+describe("SC-2822: with no plan written, the goal comes from SUCCESS.md and the ladder reads no stages written", () => {
+  const SCAFFOLDED = JSON.stringify({ updated: "2026-11-27", priorities: [], notes: [], phases: [], sessions: [] });
+  const THING = "Every account brief is built from live data, and a stale one says so.";
+  const success = (thing: string) =>
+    `# What success looks like\n\n## The thing\n\n${thing}\nThe same paragraph, second line.\n\n` +
+    `A second paragraph that elaborates.\n\n## The claims\n`;
+  const TEMPLATE = readFileSync(join(ROOT, "templates", "SUCCESS-TEMPLATE.md"), "utf-8");
+  const STAGE = {
+    id: "A", name: "Measure it", goal: "g", serves: 1, agreed: "2026-10-30 Jason",
+    items: [{ id: "A1", what: "a thing", done: false, verify: null }],
+    retro: null,
+  };
+  const PLAN = JSON.stringify({
+    goal: { statement: "the plan's own goal", verify: "true" },
+    goals: [{ id: 1, goal: "g", doneWhen: "d" }],
+    stages: [STAGE],
+  });
+
+  test("successThing reads the first paragraph of ## The thing, and nothing from the template or a missing section", () => {
+    expect(successThing(success(THING))).toBe(`${THING} The same paragraph, second line.`);
+    expect(successThing(TEMPLATE)).toBeNull();
+    expect(successThing("# x\n\n## Something else\n\nA paragraph long enough to be a goal.\n")).toBeNull();
+    expect(successThing("# x\n\n## The thing\n\n## The claims\n\nA paragraph long enough to be a goal.\n")).toBeNull();
+    // Review of #2948: a heading inside a code fence is an example, not the section.
+    const example = "```markdown\n## The thing\n\nAn example goal sentence that is long enough.\n```\n";
+    expect(successThing(`# x\n\n${example}\n## The thing\n\n${THING}\n`)).toBe(THING);
+    expect(successThing(`# x\n\n${example}`)).toBeNull();
+    const live = successThing(readFileSync(join(ROOT, "SUCCESS.md"), "utf-8"));
+    expect(live ?? "").toStartWith("A ship harness someone else can point at their own repository");
+  });
+
+  test("a scaffolded project-state.json: the goal is SUCCESS.md's, and the report says where it came from", () => {
+    const r = goalReading(SCAFFOLDED, "project-state.json", success(THING));
+    expect(r.kind === "READ" && r.from).toBe("SUCCESS.md");
+    const text = goalLines(r).join("\n");
+    expect(text).toContain(THING);
+    expect(text).toContain(`SUCCESS.md's "## The thing"`);
+    expect(text).toContain("project-state.json has no goal");
+    expect(text).not.toContain("UNMEASURED");
+  });
+
+  test("a scaffolded project-state.json: the ladder reads no stages written, not UNMEASURED for the whole plan", () => {
+    // The scaffold's shape, and a goal with no stages: neither holds a ladder.
+    const goalOnly = JSON.stringify({ goal: { statement: "x", verify: "true" }, goals: [{ id: 1, goal: "g", doneWhen: "d" }] });
+    for (const source of [SCAFFOLDED, goalOnly]) {
+      const r = ladderReport(source, "project-state.json");
+      expect(r.kind).toBe("UNWRITTEN");
+      const text = ladderLines(r).join("\n");
+      expect(text).toContain("no stages written");
+      expect(text).not.toContain("UNMEASURED");
+      expect(text).not.toContain("Open items");
+    }
+  });
+
+  test("when SUCCESS.md cannot supply the goal, the goal is UNMEASURED and says which reading failed", () => {
+    const cases: Array<[string | null, string]> = [
+      [null, "there is no SUCCESS.md"],
+      [UNREADABLE, "SUCCESS.md could not be read"],
+      [TEMPLATE, "absent or still the template's placeholder"],
+      ["# x\n\n## The claims\n", "absent or still the template's placeholder"],
+    ];
+    for (const [text, why] of cases) {
+      const r = goalReading(SCAFFOLDED, "project-state.json", text);
+      expect(r.kind === "UNMEASURED" && r.why, String(text).slice(0, 40)).toContain(why);
+      expect(goalLines(r).join("\n")).toContain("UNMEASURED");
+    }
+  });
+
+  test("a goal written in project-state.json wins over SUCCESS.md, and a malformed plan's goal is UNMEASURED as before", () => {
+    const fromPlan = goalReading(PLAN, "project-state.json", success(THING));
+    expect(fromPlan).toEqual({ kind: "READ", statement: "the plan's own goal", from: "project-state.json" });
+    expect(goalLines(fromPlan).join("\n")).not.toContain("SUCCESS.md");
+    // A goal with no stages: the goal is the plan's, the ladder is unwritten.
+    const goalOnly = JSON.stringify({ goal: { statement: "a written goal", verify: "true" } });
+    expect(goalReading(goalOnly, "project-state.json", success(THING))).toEqual({
+      kind: "READ", statement: "a written goal", from: "project-state.json",
+    });
+    // A goal key with no statement is not a goal, and SUCCESS.md does not stand in for it.
+    const empty = goalReading(JSON.stringify({ goal: { statement: " " } }), "project-state.json", success(THING));
+    expect(empty.kind === "UNMEASURED" && empty.why).toContain("goal has no statement");
+    // Malformed, unreadable and unparseable plans: the goal is UNMEASURED with the ladder's reason.
+    const malformed = JSON.stringify({ goal: { statement: "x", verify: "true" }, goals: [], stages: "not a ladder" });
+    for (const source of [malformed, null, "{ not json"]) {
+      const g = goalReading(source, "project-state.json", success(THING));
+      const l = ladderReport(source, "project-state.json");
+      expect(g.kind).toBe("UNMEASURED");
+      expect(l.kind).toBe("UNMEASURED");
+      expect(g.kind === "UNMEASURED" && l.kind === "UNMEASURED" && g.why).toBe(l.kind === "UNMEASURED" ? l.why : "");
+    }
+  });
+
+  test("#2957: a key outside the known set is UNMEASURED and names the key, never no stages written or SUCCESS.md's goal", () => {
+    // Review of #2948 found one more misspelling each round. A closed set of
+    // keys ends the search: two edits away (`stgs`, `goa1`) is refused as
+    // surely as one, and so is a key that is no spelling of anything.
+    for (const key of ["stgs", "Stages", "stage", "goa1", "Goal", "gaol", "status"]) {
+      const source = JSON.stringify({ updated: "2026-11-27", [key]: [STAGE] });
+      const r = ladderReport(source, "project-state.json");
+      expect(r.kind === "UNMEASURED" && r.why, key).toContain(`"${key}"`);
+      expect(ladderLines(r).join("\n")).not.toContain("no stages written");
+      const g = goalReading(source, "project-state.json", success(THING));
+      expect(g.kind === "UNMEASURED" && g.why, key).toContain(`"${key}"`);
+    }
+    // A written ladder beside an unknown key is refused too, not read past it.
+    const beside = { ...JSON.parse(PLAN), stgs: [] };
+    const r = ladderReport(JSON.stringify(beside), "project-state.json");
+    expect(r.kind === "UNMEASURED" && r.why).toContain(`"stgs"`);
+    // Control: every known key but the plan's own reads as before, with no
+    // ladder written and the goal from SUCCESS.md.
+    const known = JSON.stringify({
+      updated: "2026-11-27", priorities: [], notes: "n", phases: [], sessions: [], session: {}, antipatterns: [],
+      goals: [{ id: 1, goal: "g", doneWhen: "d" }],
+    });
+    expect(ladderReport(known, "project-state.json").kind).toBe("UNWRITTEN");
+    const g = goalReading(known, "project-state.json", success(THING));
+    expect(g.kind === "READ" && g.from).toBe("SUCCESS.md");
+  });
+
+  test("a well-formed plan with an empty stages list has no ladder written, never \"every stage is complete\"", () => {
+    // Review of #2948, round 2: the two views agree, and neither reads a vacuous completion.
+    const empty = JSON.stringify({ goal: { statement: "the goal", verify: "true" }, goals: [{ id: 1, goal: "g", doneWhen: "d" }], stages: [] });
+    const r = ladderReport(empty, "project-state.json");
+    expect(r.kind).toBe("UNWRITTEN");
+    const text = ladderLines(r).join("\n");
+    expect(text).toContain("no stages written — project-state.json lists no stages");
+    expect(text).not.toContain("every stage is complete");
+    expect(goalReading(empty, "project-state.json", success(THING))).toEqual({ kind: "READ", statement: "the goal", from: "project-state.json" });
+  });
+
+  test("a refused plan with no goal key gives the ladder's reason for the goal, not SUCCESS.md's goal", () => {
+    // Review of #2948: SUCCESS.md stands in only where no ladder is written.
+    const source = JSON.stringify({ updated: "2026-11-27", stages: "not a ladder" });
+    const l = ladderReport(source, "project-state.json");
+    expect(l.kind).toBe("UNMEASURED");
+    expect(goalReading(source, "project-state.json", success(THING))).toEqual({
+      kind: "UNMEASURED", why: l.kind === "UNMEASURED" ? l.why : "",
+    });
+  });
+
+  test("rungate's own plan reads as before: its goal from project-state.json, its ladder READ", () => {
+    const text = readFileSync(join(ROOT, "project-state.json"), "utf-8");
+    const r = goalReading(text, "project-state.json", readFileSync(join(ROOT, "SUCCESS.md"), "utf-8"));
+    expect(r).toEqual({ kind: "READ", statement: JSON.parse(text).goal.statement.trim(), from: "project-state.json" });
+    expect(ladderReport(text, "project-state.json").kind).toBe("READ");
+  });
+
+  test("the report prints the goal through goalReading, with SUCCESS.md read from the project root", () => {
+    const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+    expect(script).toMatch(/goalLines\(goalReading\(planSource, "project-state\.json", readSuccessDoc\(ROOT\)\)\)/);
   });
 });
 
@@ -1746,3 +1909,39 @@ describe("SC-2764: the filing cap line names the counts and the cap they set", (
   });
 });
 
+
+// #2940: both lane readings take completeness from the one function, so an
+// empty board cannot read as unpaged in one place and paged in the other.
+describe("#2940: the report decides whether the board was read in full in one place", () => {
+  test("both lane readings call boardReadInFull, and no read is judged by its size", () => {
+    const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+    expect(script.split("complete: boardReadInFull(status)").length - 1).toBe(2);
+    expect(script).not.toContain("status.size > 0");
+    expect(script).toContain("emptyBoardLine(status)");
+  });
+});
+
+/**
+ * #2940, review of #2961: an empty board read in full made Ready "0 of 0 OK",
+ * because Ready's denominator is the board's own pickable work. With 248 open
+ * issues off the board, the gate passed a dry lane where it used to refuse.
+ */
+describe("#2940: an empty board with open issues off it does not pass the Ready gate", () => {
+  test("no cards and open issues off the board: UNMEASURED, naming the count and #2941", () => {
+    const r = emptyBoardReadyRefusal(new Map(), 248);
+    expect(r?.verdict).toBe("UNMEASURED");
+    expect(r?.why).toContain("248");
+    expect(r?.why).toContain("#2941");
+    expect(r?.why).toContain("holds no issue cards");
+  });
+
+  test("controls: an empty board with nothing off it, and a board holding cards, are left to readyRefusal", () => {
+    expect(emptyBoardReadyRefusal(new Map(), 0)).toBeNull();
+    expect(emptyBoardReadyRefusal(new Map([[1, "Ready"]]), 248)).toBeNull();
+  });
+
+  test("the report asks this before readyRefusal, so the gate exits UNMEASURED on that board", () => {
+    const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+    expect(script).toMatch(/const refusal = emptyBoardReadyRefusal\(status, offBoardCount\) \?\? readyRefusal\(/);
+  });
+});

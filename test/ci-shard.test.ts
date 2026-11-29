@@ -641,7 +641,27 @@ describe("#2595: ci.persistPaths", () => {
       expect(yml).toContain("restore-keys: |\n            rungate-persist-");
       expect(yml).toContain(`key: rungate-persist-\${{ hashFiles('${P}') }}`);
       // A failed suite still saves what it read.
-      expect(/- name: Save persisted paths[^\n]*\n {8}if: always\(\)/.test(yml), "the save is skipped when the suite fails").toBe(true);
+      expect(/- name: Save persisted paths[^\n]*\n {8}if: \$\{\{ always\(\) /.test(yml), "the save is skipped when the suite fails").toBe(true);
+    });
+
+    // #2984: caches are scoped per pull request ref, so on a pull request's
+    // first run the restored key is not yet taken there, and a shard that
+    // changed nothing saved the restored copy too. Saved after the shard that
+    // wrote new readings, the stale copy became the newest, and the next run
+    // restored it: PR #2982's second run read "0 from cache, 33 checked".
+    test(`${b.what}: a shard saves only when its file differs from the copy it restored (#2984)`, () => {
+      const steps = (Bun.YAML.parse(emit({ ...b.ci, persistPaths: [P, "b/c.json"] })) as any).jobs;
+      const all: any[] = Object.values(steps).flatMap((j: any) => j.steps ?? []);
+      const restore = all.find(s => s.uses === "actions/cache/restore@v4");
+      const save = all.find(s => s.uses === "actions/cache/save@v4");
+      expect(restore.id, "the save cannot read a restore step with no id").toBe("persist_restore");
+      // The condition rebuilds the save key from the same hashFiles call and the
+      // same prefix the restore matched on, so the two cannot drift apart.
+      const keyExpr = /^rungate-persist-\$\{\{ (hashFiles\([^)]*\)) \}\}$/.exec(save.with.key);
+      expect(keyExpr, String(save.with.key)).not.toBeNull();
+      expect(restore.with["restore-keys"].trim()).toBe("rungate-persist-");
+      expect(save.if).toBe(`\${{ always() && format('rungate-persist-{0}', ${keyExpr![1]}) != steps.persist_restore.outputs.cache-matched-key }}`);
+      expect(keyExpr![1]).toBe(`hashFiles('${P}', 'b/c.json')`);
     });
 
     test(`${b.what}: nothing declared is byte-identical to today`, () => {

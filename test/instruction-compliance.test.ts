@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll } from "bun:test";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -7,9 +7,16 @@ import {
   collectComplianceSurface,
   COMPLIANCE_TOOLS,
   repoRailsReading,
+  complianceSummaryLines,
+  complianceReading,
+  layer2Verdict,
+  overallQualityOf,
   type ComplianceReport,
+  type FileScore,
+  type RepoRailsOutput,
 } from "../lib/compliance";
 import { toolProbe, type ToolProbe } from "../lib/tool-probe";
+import { reporailsCacheKey, saveReporailsCache } from "../lib/reporails-cache";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -185,22 +192,118 @@ describe("Instruction Compliance — Layer 1 (Template Quality)", () => {
   });
 
   test("summary: print compliance scores per file", () => {
-    const scored = report.files.filter(f => f.findings.length > 0);
-    if (scored.length === 0) return;
-    console.log(`\n📋 Template Compliance (${scored.length} files, ${report.totalFindings} findings, ${report.highCount} HIGH)`);
-    if (report.overallQuality !== null) {
-      console.log(`   Overall RepoRails quality: ${report.overallQuality.toFixed(1)}/10`);
-    }
-    console.log(`   Tools: agnix=${report.toolsAvailable.agnix}, reporails=${report.toolsAvailable.reporails}`);
-    // #2595: how many RepoRails readings came from the cache, so a CI log
-    // shows the call count falling rather than asserting that it did.
-    const c = report.reporailsCache;
-    if (c) console.log(`   RepoRails cache: ${c.hits} from cache, ${c.checked} checked (${c.path ?? "off"}; ${c.version ?? "no CLI version"})`);
-    for (const f of scored.sort((a, b) => (a.reporailsQuality ?? 0) - (b.reporailsQuality ?? 0))) {
-      const q = f.reporailsQuality !== null ? `${f.reporailsQuality.toFixed(1)}/10` : "n/a";
-      const high = f.findings.filter(fi => fi.severity === "HIGH").length;
-      console.log(`   ${q.padStart(6)} ${f.file} (agnix:${f.agnixFindings} rr:${f.reporailsFindings} high:${high})`);
-    }
+    const lines = complianceSummaryLines(report);
+    if (lines.length > 0) console.log(`\n${lines.join("\n")}`);
+  });
+});
+
+// #2983: the summary listed only files with findings and counted only those.
+// A file RepoRails gave no reading has no RepoRails findings, so it vanished
+// from the list and the count with nothing said. On PR #2982 that hid 24 of
+// 33 files: the reporails release PR #2982 installs runs `prompts/*.md` offline
+// with no quality. (The version is not written here: test/ci-global-tools.test.ts
+// counts every mention of it outside the session records.)
+describe("#2983: the summary names the files RepoRails did not read", () => {
+  /** `read` gets a reading, with one finding unless it is in `clean`; the rest get none. */
+  const project = (
+    read: string[],
+    clean: string[] = [],
+    opts: { reporails?: "absent" | "errored"; surface?: string[]; cachePath?: string; asked?: string[] } = {},
+  ) => {
+    const root = mkdtempSync(join(tmpdir(), "compliance-unread-"));
+    mkdirSync(join(root, "prompts"), { recursive: true });
+    writeFileSync(join(root, "AGENTS.md"), "# Agents\n\nDo the thing.\n");
+    writeFileSync(join(root, "CLAUDE.md"), "# Claude\n\nRead AGENTS.md.\n");
+    writeFileSync(join(root, "prompts", "marcus.md"), "# Marcus\n\nBuild it.\n");
+    // A reading for the files in `read`, and none for the rest: the shape a
+    // refused or offline reply takes once `repoRailsReading` has judged it.
+    const runner = async (path: string): Promise<RepoRailsOutput | null> =>
+      (opts.asked?.push(path), read.some(r => path.endsWith(r)))
+        ? ({
+            quality: 7,
+            files: { [path]: { findings: clean.some(c => path.endsWith(c)) ? [] : [{ line: 1, severity: "warning", rule: "R", message: "m" }] } },
+          } as unknown as RepoRailsOutput)
+        : null;
+    return runTemplateCompliance(root, {
+      surface: opts.surface ?? ["AGENTS.md", "CLAUDE.md", "prompts/marcus.md"],
+      writeReport: false,
+      reporailsCachePath: opts.cachePath ?? null,
+      reporailsRunner: runner,
+      reporailsVersion: "9.9.1",
+      probes: {
+        agnix: toolProbe({ outcome: "absent", tool: "agnix", exitCode: null, reason: "PLANTED-agnix-absent" }),
+        reporails:
+          opts.reporails === "absent"
+            ? toolProbe({ outcome: "absent", tool: "reporails", exitCode: null, reason: "PLANTED-reporails-absent" })
+            : opts.reporails === "errored"
+              ? toolProbe({ outcome: "errored", tool: "reporails", exitCode: 1, reason: "PLANTED-reporails-errored" })
+              : toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED-reporails-present" }),
+      },
+    });
+  };
+
+  test("each file with no RepoRails reading is named, and the read count says how many of all", async () => {
+    const lines = complianceSummaryLines(await project(["AGENTS.md"]));
+    const readLine = lines.find(l => l.includes("RepoRails read"));
+    expect(readLine, lines.join("\n")).toBeDefined();
+    expect(readLine).toContain("RepoRails read 1 of 3 files");
+    expect(readLine).toContain("CLAUDE.md");
+    expect(readLine).toContain("prompts/marcus.md");
+    expect(readLine, "a file that was read is not named as unread").not.toContain("AGENTS.md");
+    // The header says how many of ALL the files had findings, so an unread
+    // file is not silently subtracted from the population.
+    expect(lines[0]).toContain("1 of 3 files with findings");
+  });
+
+  // CLAUDE.md is read and CLEAN: zero findings, and a reading. Deciding
+  // "unread" from `findings.length === 0` is the cheapest wrong fix (#755
+  // names it), and only a read-and-clean file can refuse it.
+  test("when every file was read, the line says so and names nothing, even a file read clean", async () => {
+    const lines = complianceSummaryLines(await project(["AGENTS.md", "CLAUDE.md", "prompts/marcus.md"], ["CLAUDE.md"]));
+    const readLine = lines.find(l => l.includes("RepoRails read"));
+    expect(readLine).toBe("   RepoRails read 3 of 3 files");
+  });
+
+  test("a run where no file has findings still prints the unread files, not nothing", async () => {
+    const lines = complianceSummaryLines(await project([]));
+    expect(lines.length, "the old summary returned early here and printed nothing").toBeGreaterThan(0);
+    expect(lines.find(l => l.includes("RepoRails read"))).toContain("RepoRails read 0 of 3 files");
+  });
+
+  // Review of #2986: the two remaining ways the summary could say nothing.
+  test("with RepoRails not run, the summary says why and that no file has a RepoRails score", async () => {
+    const lines = complianceSummaryLines(await project([], [], { reporails: "absent" }));
+    expect(lines).toContain("   RepoRails did not run (absent: PLANTED-reporails-absent), so none of the 3 files has a RepoRails score");
+    expect(lines.some(l => l.includes("RepoRails read")), "an unavailable tool read nothing, so it gets no read count").toBe(false);
+  });
+
+  // Review round 2 of #2986: an errored probe is installed-and-failing, not
+  // missing, and SC-183 keeps the two apart. The line names the outcome.
+  test("an errored RepoRails probe is named as errored, not as missing", async () => {
+    const lines = complianceSummaryLines(await project([], [], { reporails: "errored" }));
+    expect(lines).toContain("   RepoRails did not run (errored: PLANTED-reporails-errored), so none of the 3 files has a RepoRails score");
+  });
+
+  // Review round 2 of #2986: the cache accepts an entry with `quality: null`
+  // (lib/reporails-cache.ts), and a hit on one was recorded as a reading. A
+  // fresh check never produces one, because `repoRailsReading` needs a number,
+  // so a null-quality entry is a miss: the file is asked again.
+  test("a cached entry with no quality is a miss, so the file is checked again and not counted as read", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "compliance-nullq-"));
+    const cachePath = join(dir, "c.json");
+    const key = reporailsCacheKey("# Agents\n\nDo the thing.\n", "9.9.1");
+    saveReporailsCache(cachePath, { [key]: { quality: null, findings: [], at: new Date().toISOString() } }, Date.now());
+    const asked: string[] = [];
+    const lines = complianceSummaryLines(await project([], [], { cachePath, asked }));
+    expect(asked.some(p => p.endsWith("AGENTS.md")), "the null-quality entry was taken as a hit").toBe(true);
+    const readLine = lines.find(l => l.includes("RepoRails read"))!;
+    expect(readLine).toContain("RepoRails read 0 of 3 files");
+    expect(readLine).toContain("AGENTS.md");
+  });
+
+  test("a surface that resolves to no files says so, rather than printing nothing", async () => {
+    const lines = complianceSummaryLines(await project([], [], { surface: ["no-such-file.md"] }));
+    expect(lines).toEqual(["📋 Template Compliance: the surface resolved to no files, so nothing was checked"]);
   });
 });
 
@@ -268,3 +371,95 @@ describe("#2401: a RepoRails reply is a reading only when it has the reading's s
 // `beforeAll`, which carries its own 240s timeout (above) and is the only
 // place a timeout applies. Removed rather than "fixed" because there is
 // nothing left for it to cover. (TS2554, surfaced by #65.)
+
+/**
+ * #2996: the overall RepoRails score is the mean over the files RepoRails
+ * scored. Under the reporails release PR #2982 installs, that is 24 of this
+ * surface's 33, so a bare "Overall RepoRails quality" line read as the
+ * surface's score while the line under it said most files were not read. The
+ * score now says how many of how many it covers. And the Layer 2 check, which
+ * compared two such means, now takes both over the files both runs scored:
+ * a drop there fails, a partial comparison says what it left out, and no file
+ * in common is UNMEASURED (review of #3001, round 1).
+ */
+describe("#2996: the overall score says what it covers, and Layer 2 compares like with like", () => {
+  const MEASURED = complianceReading({
+    agnix: toolProbe({ outcome: "available", tool: "agnix", exitCode: 0, reason: "PLANTED" }),
+    reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED" }),
+  });
+  const score = (file: string, q: number | null): FileScore => ({
+    file,
+    agnixFindings: 0,
+    reporailsFindings: 0,
+    reporailsQuality: q,
+    findings: [],
+    scoredBy: q === null ? ["agnix"] : ["agnix", "reporails"],
+  });
+  /** A report built the way runTemplateCompliance builds one, from file scores. */
+  const reportOf = (files: FileScore[]): ComplianceReport => ({
+    timestamp: "2026-11-29T00:00:00.000Z",
+    layer: "template",
+    surface: files.map(f => f.file),
+    files,
+    overallQuality: overallQualityOf(files, MEASURED),
+    totalFindings: 0,
+    highCount: 0,
+    toolsAvailable: { agnix: true, reporails: true },
+    toolProbes: { agnix: MEASURED as never, reporails: MEASURED as never } as ComplianceReport["toolProbes"],
+    reading: MEASURED,
+  });
+
+  test("a score over part of the surface names its coverage, not a bare surface score", () => {
+    const lines = complianceSummaryLines(reportOf([score("a.md", 8), score("b.md", 6), score("c.md", null), score("d.md", null), score("e.md", null)]));
+    const line = lines.find(l => l.includes("Overall RepoRails quality"));
+    expect(line, lines.join("\n")).toBe("   Overall RepoRails quality: 7.0/10 over the 2 of 5 files RepoRails scored, not the surface's score");
+  });
+
+  test("a score over every file is the surface's, and says nothing more", () => {
+    const lines = complianceSummaryLines(reportOf([score("a.md", 8), score("b.md", 6)]));
+    expect(lines.find(l => l.includes("Overall RepoRails quality"))).toBe("   Overall RepoRails quality: 7.0/10");
+  });
+
+  // Review of #3001, round 1: refusing whenever the sets differed let one file
+  // RepoRails failed to read hide a real drop on all the others. Layer 2 now
+  // compares the files both runs scored, never two different populations.
+  test("Layer 2 compares only the files both runs scored: an unchanged shared file is no degradation", () => {
+    const baseline = reportOf([score("a.md", 7), score("b.md", 7), score("c.md", 7)]);
+    const v = layer2Verdict(baseline, reportOf([score("a.md", 7), score("b.md", null), score("c.md", null)]));
+    expect(v?.level).toBe("warn");
+    expect(v?.line).toContain("only the 1 file(s) both runs scored");
+    expect(v?.line).toContain("2 scored only by the baseline");
+    expect(v?.line).not.toContain("FAIL");
+  });
+
+  test("one file the generated run could not score does not hide a real drop on the rest", () => {
+    const baseline = reportOf([score("a.md", 7), score("b.md", 7), score("c.md", 7)]);
+    expect(layer2Verdict(baseline, reportOf([score("a.md", 4), score("b.md", 4), score("c.md", null)]))).toEqual({
+      level: "error",
+      line: "FAIL: Scaffold degraded instruction quality from 7.0 to 4.0 over the 2 file(s) both runs scored",
+    });
+  });
+
+  test("sets of the same size with different files compare only the file they share", () => {
+    const baseline = reportOf([score("a.md", 7), score("b.md", 7)]);
+    const v = layer2Verdict(baseline, reportOf([score("a.md", 7), score("c.md", 4)]));
+    expect(v?.level, "c.md scored 4 and b.md was never scored here, so 7.0 to 5.5 is two populations").toBe("warn");
+    expect(v?.line).toContain("only the 1 file(s) both runs scored");
+  });
+
+  test("no file scored by both runs is UNMEASURED", () => {
+    const v = layer2Verdict(reportOf([score("a.md", 7)]), reportOf([score("b.md", 3)]));
+    expect(v?.level).toBe("warn");
+    expect(v?.line).toContain("COMPLIANCE-UNMEASURED");
+    expect(v?.line).toContain("no file was scored by both runs");
+  });
+
+  test("Layer 2 over the same scored files still fails a real drop, and passes a small one", () => {
+    const baseline = reportOf([score("a.md", 7), score("b.md", 7)]);
+    expect(layer2Verdict(baseline, reportOf([score("a.md", 5), score("b.md", 5)]))).toEqual({
+      level: "error",
+      line: "FAIL: Scaffold degraded instruction quality from 7.0 to 5.0",
+    });
+    expect(layer2Verdict(baseline, reportOf([score("a.md", 6.8), score("b.md", 6.8)]))).toBeNull();
+  });
+});

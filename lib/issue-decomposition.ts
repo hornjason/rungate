@@ -75,8 +75,13 @@ export interface DecompositionReading {
   rejected: { line: number; text: string; why: string }[];
 }
 
-/** The header the table must open with, so another table is never read as one. */
-const HEADER = /^\|\s*Criterion\s*\|\s*Outcome\s*\|\s*Files\s*\|/;
+/**
+ * The header the table must open with, so another table is never read as one.
+ * Up to three leading spaces, as GFM renders a table row (#2955): `tableBody`
+ * measured 0 to 3 render and 4 is a code block, and a header anchored at
+ * column 0 missed an indented table in every reader while GitHub showed it.
+ */
+const HEADER = /^ {0,3}\|\s*Criterion\s*\|\s*Outcome\s*\|\s*Files\s*\|/;
 
 /** An existing issue, as a cell names one. */
 const ISSUE_REF = /^#\d+$/;
@@ -643,6 +648,14 @@ export function planDecomposition(
 export const PLANNED_ISSUE_FOOTER = "Created by `rungate plan-issues --decompose ";
 
 /**
+ * The account an accepted plan files its issues as (#2953): the workflow
+ * bot, `WORKFLOW_BOT_LOGIN` in `lib/github.ts`. Spelled here rather than
+ * imported because this module imports nothing (its tests copy it into a
+ * scratch directory); `test/issue-decomposition.test.ts` asserts the two agree.
+ */
+export const PLAN_BOT_LOGIN = "github-actions[bot]";
+
+/**
  * The heading of the section `decomposedBody` writes the same way for every
  * row. Everything from it down is template, the footer included.
  */
@@ -706,25 +719,101 @@ export function decomposedBody(
   ].join("\n");
 }
 
+/** Every status an ADR may declare (#2955). */
+export const ADR_STATUSES = ["proposed", "accepted", "superseded", "deprecated", "rejected"] as const;
+export type AdrStatusName = (typeof ADR_STATUSES)[number];
+
 /**
- * The `status:` an ADR's FRONTMATTER declares, or `null` when it has none.
+ * A `status:` an ADR declares that is none of {@link ADR_STATUSES} (#2955):
+ * the value as read, so a refusal can name it. No reader can say whether such
+ * an ADR is proposed or accepted, so each refuses rather than read it as
+ * "not proposed" or "not accepted".
+ */
+export interface UnmeasuredAdrStatus {
+  /**
+   * The value as read, or `null` when there is no `status:` key to read: the
+   * key spelled another way (`Status:`, `staus:`), or no frontmatter opening
+   * on the first line at all (review of #2959, rounds 1 and 2).
+   */
+  readonly unmeasured: string | null;
+  /**
+   * #2964: the first line opens a frontmatter and no `---` line closes it, so
+   * where the frontmatter ends, and whether a `status:` line is in it or in
+   * the body, cannot be told.
+   */
+  readonly unclosed?: true;
+  /**
+   * Review of #2999: the first line inside the frontmatter that is not YAML,
+   * met before any `---` closed it, such as a close mistyped as `----`.
+   * Absent when no such line came before the end of the text.
+   */
+  readonly brokenAt?: string;
+}
+
+/**
+ * A line that can sit inside a YAML frontmatter: blank, indented (a
+ * continuation or a nested item), a sequence item at column 0 (`- a` under
+ * its key, which YAML allows at the key's own indentation), a top-level
+ * `key:`, quoted or not, or a comment (review of #2999, round 2). Anything
+ * else (`----`, a table row, a sentence) means the frontmatter's close was
+ * missed, so a later `---` in the body is not taken as it (review of #2999).
+ */
+const FRONTMATTER_LINE = /^\s*$|^\s|^-(\s|$)|^"[^"]*"\s*:(\s|$)|^'[^']*'\s*:(\s|$)|^[A-Za-z0-9_][^:]*:(\s|$)|^#/;
+
+/**
+ * The `status:` an ADR's FRONTMATTER declares: one of {@link ADR_STATUSES},
+ * or {@link UnmeasuredAdrStatus} for anything else (#2955): any other value, a
+ * frontmatter with no `status:` key, or a text whose first line opens no
+ * frontmatter. Every ADR here declares a status in a frontmatter on its first
+ * line, so any other shape is one no reader can read, never "no status".
  *
  * Only the frontmatter: an ADR's body quotes statuses freely ("revision 2 was
  * accepted"), and a body line must not be able to file a plan.
  */
-export function adrStatus(text: string): string | null {
+export function adrStatus(text: string): AdrStatusName | UnmeasuredAdrStatus {
   const lines = text.split("\n");
-  if (lines[0]?.trim() !== "---") return null;
+  // Review of #2959: a frontmatter with no `status:` key, closed or not, and a
+  // text whose first line opens none (a body-only ADR, a blank line before the
+  // fence) are each a declaration no reader can read, never "no status".
+  const NO_KEY: UnmeasuredAdrStatus = { unmeasured: null };
+  if (lines[0]?.trim() !== "---") return NO_KEY;
+  // #2964: the fence is found first. Without it the loop read on into the
+  // body, so `status: accepted` under a mistyped `----` filed the plan.
+  // Review of #2999: and only past lines that can be YAML. A body `---` rule
+  // after a mistyped close was otherwise taken as the close, and the body's
+  // status filed the plan all the same.
+  let close = -1;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!;
-    if (line.trim() === "---") return null;
+    if (line.trim() === "---") {
+      close = i;
+      break;
+    }
+    if (!FRONTMATTER_LINE.test(line)) return { unmeasured: null, unclosed: true, brokenAt: line.trim() };
+  }
+  if (close === -1) return { unmeasured: null, unclosed: true };
+  for (let i = 1; i < close; i++) {
+    const line = lines[i]!;
     // Quotes and case are YAML spelling, not a different status: `"accepted"`
     // and `Accepted` were read as not-accepted and the plan was silently
     // never placed (security review of #2009).
     const m = /^status:\s*(.*?)\s*$/.exec(line);
-    if (m) return m[1]!.replace(/^(["'])(.*)\1$/, "$2").trim().toLowerCase();
+    if (m) {
+      // A quoted value is read to its closing quote, so a `#` inside it is
+      // text. Unquoted, ` #…` is a YAML comment and not part of the status
+      // (review of #2945): `status: proposed  # awaiting the owner` is proposed.
+      const quoted = /^(["'])(.*?)\1/.exec(m[1]!);
+      // An opening quote with no closing one is malformed YAML. Its value is
+      // read past the quote, so `status: 'proposed` is still proposed and still
+      // refused, rather than read as some other status (review of #2945).
+      const value = (quoted ? quoted[2]! : m[1]!.replace(/^["']/, "").replace(/\s+#.*$/, "")).trim().toLowerCase();
+      // #2955: a value outside the set is kept and named, never read as some
+      // other status. Rounds 1 to 3 of #2945 each found one more spelling this
+      // reader misread; whatever the next one is, it now refuses.
+      return (ADR_STATUSES as readonly string[]).includes(value) ? (value as AdrStatusName) : { unmeasured: value };
+    }
   }
-  return null;
+  return NO_KEY;
 }
 
 /**
@@ -758,7 +847,7 @@ export interface AdrPlacement {
    * new rows are placed. `none`: anything else, including an edit to an
    * accepted ADR that adds no row, which is SC-2738's case unchanged.
    */
-  kind: "accepted" | "grew" | "none";
+  kind: "accepted" | "grew" | "none" | "unmeasured";
   /**
    * The parsed rows to place. For `grew`, only rows whose outcome the earlier
    * text did not have: the outcome becomes the issue title, and `decompose`
@@ -767,6 +856,12 @@ export interface AdrPlacement {
    * `grew`, so the plan is run and `decompose` refuses that row out loud.
    */
   rows: DecompositionRow[];
+  /**
+   * `unmeasured` only (#2955): the ADR now declares a status none of the
+   * readers knows, so nothing is placed, and this says why, naming the value,
+   * for the caller to print.
+   */
+  why?: string;
 }
 
 /**
@@ -779,6 +874,14 @@ export interface AdrPlacement {
  * the plan would never run to say why.
  */
 export function adrPlacement(before: string | null, after: string): AdrPlacement {
+  // #2955: a status the change leaves unreadable places nothing, out loud.
+  // Only the AFTER text: an unreadable status before is not accepted, so a
+  // change that corrects it to `accepted` is an acceptance.
+  const why = adrStatusRefusal(after);
+  // Review of #2959: an ADR this change did not touch places nothing and
+  // refuses nothing, so an old unreadable status cannot hold up a plan
+  // another ADR accepts in the same push.
+  if (why !== null) return before === after ? { kind: "none", rows: [] } : { kind: "unmeasured", rows: [], why };
   if (newlyAccepted(before, after)) return { kind: "accepted", rows: parseDecompositionPlan(after).rows };
   if (before === null || adrStatus(before) !== "accepted" || adrStatus(after) !== "accepted") return { kind: "none", rows: [] };
   // Counted, not collected: a second copy of a row the table already had
@@ -802,17 +905,89 @@ export const TRUSTED_AUTHORS: readonly string[] = ["OWNER", "MEMBER", "COLLABORA
 /**
  * May this CLOSED issue stand for a plan row with the same title? (SC-2738)
  *
- * Only finished work by somebody who can merge. Security review of #2009: on a
- * public repository anyone can open an issue titled with a row's outcome
- * (copied from the open ADR pull request) and close it themselves; read as
- * done, the row is never filed and its dependents point at the stranger's
- * issue. A close as "not planned" or "duplicate" is not finished work either.
+ * Only finished work, opened by somebody who can merge or by the plan itself.
+ * Security review of #2009: on a public repository anyone can open an issue
+ * titled with a row's outcome (copied from the open ADR pull request) and
+ * close it themselves; read as done, the row is never filed and its
+ * dependents point at the stranger's issue. The plan's own issues are the one
+ * other author (#2953): opened as this repository's workflow bot, which no
+ * stranger can author as, and carrying the planned-issue footer. A close as
+ * "not planned" or "duplicate" is not finished work either.
  */
-export function closedIssueCounts(issue: { state_reason: string | null; author_association: string }): boolean {
-  return issue.state_reason === "completed" && TRUSTED_AUTHORS.includes(issue.author_association);
+export function closedIssueCounts(issue: {
+  state_reason: string | null;
+  author_association: string;
+  user_login: string;
+  user_type: string;
+  body: string | null;
+}): boolean {
+  if (issue.state_reason !== "completed") return false;
+  if (TRUSTED_AUTHORS.includes(issue.author_association)) return true;
+  // #2953: an issue the plan itself filed. The plan files as the workflow bot
+  // with association NONE, so without this arm every planned issue it closed
+  // read as unfinished and a re-run of the plan filed it again. The login
+  // and type alone are not enough, as #2901 found for the open-issue check:
+  // the same bot writes the pinned status issue, whose text comes from titles
+  // anybody can write. The planned-issue footer at the start of a line is
+  // what only a plan's issue carries, and a stranger cannot author as the bot.
+  return issue.user_type === "Bot" && issue.user_login === PLAN_BOT_LOGIN && isPlannedIssueBody(issue.body ?? "");
 }
 
-/** Whether a document carries a Decomposition table for `--decompose` to read. */
+/**
+ * Whether a document carries a Decomposition table for `--decompose` to read.
+ * Looser than the parser's header on purpose, so a table missing its Files
+ * column is still handed to the parser and refused there by name; indented
+ * by up to three spaces, as the parser's header is (#2955).
+ */
 export function hasDecompositionTable(text: string): boolean {
-  return /^\|\s*Criterion\s*\|\s*Outcome\s*\|/m.test(text);
+  return /^ {0,3}\|\s*Criterion\s*\|\s*Outcome\s*\|/m.test(text);
+}
+
+/**
+ * Is this file in `docs/adr/` an ADR at all (#2964)? Yes when its first line
+ * that is not blank opens a frontmatter, as every ADR here does, or when it carries a
+ * Decomposition table, so a plan written without a frontmatter is still
+ * read. Anything else, such as a plain index note, is not an ADR: no reader
+ * refuses it for its status, and it has no plan to place.
+ */
+export function isAdrDocument(text: string): boolean {
+  // Review of #2999: the first line that is not blank, so a frontmatter after
+  // a blank line is still an ADR, refused as `adrStatus` reads it, unreadable.
+  const first = text.split("\n").find(l => l.trim() !== "");
+  return first?.trim() === "---" || hasDecompositionTable(text);
+}
+
+/**
+ * Why no reader can say what this ADR's status is, naming the value, or `null`
+ * when it declares a known status or is not an ADR at all ({@link isAdrDocument},
+ * #2964). The one sentence the merge audit and placement both print, so both
+ * readers tell an ADR from a note by the same rule.
+ */
+export function adrStatusRefusal(text: string): string | null {
+  if (!isAdrDocument(text)) return null;
+  const s = adrStatus(text);
+  if (typeof s === "string") return null;
+  const declares =
+    s.unclosed
+      ? s.brokenAt !== undefined
+        ? `opens a frontmatter on its first line that never closes: its line \`${s.brokenAt}\` is not YAML and comes before any \`---\`, so where the frontmatter ends, and whether a \`status:\` line is in it or in the body, cannot be told`
+        : "opens a frontmatter on its first line that no `---` line closes, so it never closes and its `status:` cannot be told from the body"
+      : s.unmeasured === null
+      ? "declares no `status:` key in a frontmatter opening on its first line (a key spelled any other way, such as `Status:`, or a status only the body states, is not read)"
+      : `declares status ${JSON.stringify(s.unmeasured)}, which is none of ${ADR_STATUSES.join(", ")}`;
+  return `${declares}, so whether its plan is proposed, accepted or neither was never read. UNMEASURED, not "not accepted"`;
+}
+
+/**
+ * An ADR whose merge is refused (SC-2820, ADR-030 decision 1): it carries a
+ * Decomposition table and still says `status: proposed`. Merged like that,
+ * its plan is never placed, because {@link adrPlacement} places a plan only
+ * when the status changes to `accepted`. Any other status is not refused, so
+ * a superseded ADR that carries a plan can still be edited.
+ */
+export function proposedWithPlan(text: string): boolean {
+  // The parser's own header, not the looser `hasDecompositionTable`: a table
+  // `--decompose` would not read is not a plan it could fail to place
+  // (review of #2945).
+  return adrStatus(text) === "proposed" && text.split("\n").some(l => HEADER.test(l));
 }

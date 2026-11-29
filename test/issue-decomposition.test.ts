@@ -11,19 +11,30 @@
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, relative } from "path";
 import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
 import type { DecomposeGitHub } from "../scripts/plan-issues";
 import {
+  ADR_STATUSES,
   MAX_FILES,
   MIN_OUTCOME,
   type DecompositionRow,
   type LiveTracker,
+  PLAN_BOT_LOGIN,
+  PLANNED_ISSUE_FOOTER,
+  adrPlacement,
+  adrStatus,
+  adrStatusRefusal,
+  isAdrDocument,
+  closedIssueCounts,
   decomposedBody,
+  hasDecompositionTable,
+  newlyAccepted,
   parseDecompositionPlan,
   planDecomposition,
+  proposedWithPlan,
 } from "../lib/issue-decomposition";
 import { readSuiteRun } from "../lib/suite-run-reading";
 
@@ -1740,5 +1751,256 @@ describe("#2339: a plan links rows to existing issues, both directions", () => {
     const r = await decompose(plan("| CRC-C2 | an outcome long enough to pass | lib/a.ts | — | — |"), api);
     expect(r.code, r.said).toBe(0);
     expect(asked).toEqual([]);
+  });
+});
+
+// #2921: the predicate the closing-references audit refuses on. The audit's
+// own cases (test/audit-closing-references.test.ts) claim the criterion.
+describe("#2921: an ADR is refused for merge only while it says proposed and carries a plan", () => {
+  const TABLE = "| Criterion | Outcome | Files | Milestone | Blocked by |\n|---|---|---|---|---|\n";
+  const doc = (frontmatter: string, body: string) => `---\n${frontmatter}\n---\n\n# ADR\n\n${body}`;
+
+  test("proposed with a Decomposition table, in any YAML spelling of the status", () => {
+    for (const status of ["proposed", '"proposed"', "'Proposed'", "PROPOSED"]) {
+      expect(proposedWithPlan(doc(`status: ${status}`, TABLE)), status).toBe(true);
+    }
+  });
+
+  test("a trailing YAML comment is not part of the status, inside quotes it is", () => {
+    expect(proposedWithPlan(doc("status: proposed  # awaiting the owner", TABLE))).toBe(true);
+    expect(proposedWithPlan(doc('status: "proposed" # quoted, then a comment', TABLE))).toBe(true);
+    expect(proposedWithPlan(doc('status: "proposed # not a comment"', TABLE))).toBe(false);
+    // Review of #2945: an unclosed quote is malformed, and it is still refused.
+    expect(proposedWithPlan(doc("status: 'proposed", TABLE))).toBe(true);
+    expect(proposedWithPlan(doc('status: "proposed', TABLE))).toBe(true);
+  });
+
+  test("a header the parser does not read as a plan is not a plan", () => {
+    expect(proposedWithPlan(doc("status: proposed", "| Criterion | Outcome | Notes |\n|---|---|---|\n"))).toBe(false);
+  });
+
+  test("any other status, no table, or a status only the body states, is not refused", () => {
+    expect(proposedWithPlan(doc("status: accepted", TABLE))).toBe(false);
+    expect(proposedWithPlan(doc("status: superseded", TABLE))).toBe(false);
+    expect(proposedWithPlan(doc("status: proposed", "No plan here."))).toBe(false);
+    expect(proposedWithPlan(`# ADR\n\nstatus: proposed\n\n${TABLE}`), "a body line is not frontmatter").toBe(false);
+  });
+});
+
+/**
+ * #2953: a closed issue the plan itself filed is finished work. The plan files
+ * as the workflow bot (association NONE), so the #2009 trusted-author rule
+ * alone dropped every closed planned issue, and a re-run of the plan, such as
+ * an ADR amendment, planned their rows as `create` again. ADR-029's #2930,
+ * #2931 and #2932 were three of them.
+ */
+describe("#2953: a closed issue the plan filed counts as finished work, and nothing else new does", () => {
+  const planned = `## What must become true\n\nx\n\n---\n\n${PLANNED_ISSUE_FOOTER}docs/adr/ADR-029.md\` from a reviewed plan.\n`;
+  const bot = { author_association: "NONE", user_login: PLAN_BOT_LOGIN, user_type: "Bot" };
+
+  test("completed, by the workflow bot, carrying the planned-issue footer: counts", () => {
+    expect(closedIssueCounts({ ...bot, state_reason: "completed", body: planned })).toBe(true);
+  });
+
+  test("the same issue closed as not planned or duplicate does not count", () => {
+    for (const r of ["not_planned", "duplicate", null]) {
+      expect(closedIssueCounts({ ...bot, state_reason: r, body: planned }), String(r)).toBe(false);
+    }
+  });
+
+  test("the bot without the footer, the footer without the bot, and the footer mid-line do not count", () => {
+    // The pinned status issue is the bot's too, and its text is rebuilt from titles anybody can write.
+    expect(closedIssueCounts({ ...bot, state_reason: "completed", body: "Where we are\n\n- a title" })).toBe(false);
+    expect(closedIssueCounts({ ...bot, state_reason: "completed", body: null })).toBe(false);
+    // A stranger who copies the footer into an issue of their own.
+    expect(closedIssueCounts({ author_association: "NONE", user_login: "someone", user_type: "User", state_reason: "completed", body: planned })).toBe(false);
+    expect(closedIssueCounts({ ...bot, user_type: "User", state_reason: "completed", body: planned })).toBe(false);
+    expect(closedIssueCounts({ ...bot, state_reason: "completed", body: `see ${PLANNED_ISSUE_FOOTER}x` })).toBe(false);
+  });
+
+  // The agreement with lib/github.ts's WORKFLOW_BOT_LOGIN is asserted in
+  // test/plan-issues.test.ts: the SC-2602 battery copies THIS file and
+  // rewrites only its three relative imports.
+});
+
+/**
+ * #2955: an ADR's plan table and its status are read one way by every reader.
+ * GFM renders a table row indented by up to three spaces and reads four, or a
+ * tab, as a code block. So the merge refusal, the parser, the growth check and
+ * the table test all find a table indented by one to three spaces, and none
+ * finds one indented by four. A status outside the known set is UNMEASURED and
+ * keeps its value: never "not proposed", "not accepted" or "no status".
+ */
+describe("#2955: every reader finds the same Decomposition table and reads the same status", () => {
+  const ROW = "| SC-9955 | An indented table still places its one row | lib/x.ts | — | — |";
+  const table = (indent: string, rows = [ROW]) => [...HEAD, ...rows].map(l => indent + l).join("\n");
+  const doc = (status: string, body: string) => `---\nstatus: ${status}\n---\n\n# ADR\n\n## Decomposition\n\n${body}\n`;
+
+  test("a table indented by one to three spaces is refused while proposed, parsed, and placed on acceptance", () => {
+    for (const n of [0, 1, 2, 3]) {
+      const t = table(" ".repeat(n));
+      expect(proposedWithPlan(doc("proposed", t)), `${n} spaces`).toBe(true);
+      expect(hasDecompositionTable(doc("accepted", t)), `${n} spaces`).toBe(true);
+      const parsed = parseDecompositionPlan(doc("accepted", t));
+      expect(parsed.reading, `${n} spaces: ${parsed.unmeasuredReasons.join("; ")}`).toBe("MEASURED");
+      expect(parsed.rows.map(r => r.criterion), `${n} spaces`).toEqual(["SC-9955"]);
+      const placed = adrPlacement(doc("proposed", t), doc("accepted", t));
+      expect(placed.kind, `${n} spaces`).toBe("accepted");
+      expect(placed.rows.map(r => r.criterion), `${n} spaces`).toEqual(["SC-9955"]);
+      // The growth check reads the same table: an indented row added after acceptance is placed.
+      const grew = adrPlacement(doc("accepted", table(" ".repeat(n), [])), doc("accepted", t));
+      expect(grew.kind, `${n} spaces`).toBe("grew");
+      expect(grew.rows.map(r => r.criterion), `${n} spaces`).toEqual(["SC-9955"]);
+    }
+  });
+
+  test("four spaces or a tab is a code block: no reader finds a table", () => {
+    for (const indent of ["    ", "\t"]) {
+      const t = table(indent);
+      expect(proposedWithPlan(doc("proposed", t)), JSON.stringify(indent)).toBe(false);
+      expect(hasDecompositionTable(doc("accepted", t)), JSON.stringify(indent)).toBe(false);
+      expect(parseDecompositionPlan(doc("accepted", t)).rows).toEqual([]);
+      expect(adrPlacement(doc("proposed", t), doc("accepted", t)).rows).toEqual([]);
+    }
+  });
+
+  test("each known status reads as itself, in any YAML spelling, and the set is exactly five", () => {
+    expect([...ADR_STATUSES]).toEqual(["proposed", "accepted", "superseded", "deprecated", "rejected"]);
+    for (const s of ADR_STATUSES) {
+      expect(adrStatus(doc(s, "x")), s).toBe(s);
+      expect(adrStatus(doc(`"${s.toUpperCase()}"  # a comment`, "x")), s).toBe(s);
+    }
+    expect(adrStatus("# no frontmatter\n\nstatus: accepted\n"), "a body line is not a status").toEqual({ unmeasured: null });
+  });
+
+  test("a status outside the known set is UNMEASURED, keeps its value, and is neither proposed nor accepted", () => {
+    for (const value of ["acepted", "accepted, revised", "draft", '"proposed # not a comment"', ""]) {
+      const s = adrStatus(doc(value, table("")));
+      const read = value.startsWith('"') ? value.slice(1, -1) : value;
+      expect(s, JSON.stringify(value)).toEqual({ unmeasured: read });
+      expect(proposedWithPlan(doc(value, table(""))), JSON.stringify(value)).toBe(false);
+      expect(newlyAccepted(doc("proposed", table("")), doc(value, table(""))), JSON.stringify(value)).toBe(false);
+    }
+  });
+
+  test("review of #2959: a frontmatter with no `status:` key is UNMEASURED, so `Status:` and `staus:` are never read as no status", () => {
+    for (const key of ["Status", "staus", "doc-type"]) {
+      const text = `---\n${key}: accepted\n---\n\n# ADR\n\n${table("")}\n`;
+      expect(adrStatus(text), key).toEqual({ unmeasured: null });
+      expect(adrStatusRefusal(text) ?? "", key).toContain("declares no `status:` key");
+      expect(adrPlacement(null, text).kind, key).toBe("unmeasured");
+    }
+    // An unclosed frontmatter with no key is the same. Round 2: so is a text
+    // whose first line opens no frontmatter, body-only or with a blank line first.
+    expect(adrStatus("---\ndoc-type: adr\n\n# ADR\n")).toEqual({ unmeasured: null, unclosed: true });
+    for (const text of [`# ADR\n\nstatus: accepted\n\n${table("")}\n`, `\n---\nstatus: proposed\n---\n\n${table("")}\n`]) {
+      expect(adrStatus(text), JSON.stringify(text.slice(0, 20))).toEqual({ unmeasured: null });
+      expect(proposedWithPlan(text)).toBe(false);
+      expect(adrPlacement(null, text).kind).toBe("unmeasured");
+    }
+  });
+
+  test("an ADR whose status is UNMEASURED places nothing and says why, naming the value", () => {
+    const p = adrPlacement(doc("proposed", table("")), doc("acepted", table("")));
+    expect(p.kind).toBe("unmeasured");
+    expect(p.rows).toEqual([]);
+    expect(p.kind === "unmeasured" ? p.why : "").toContain('"acepted"');
+    // An edit to an ADR whose status was already unreadable is unmeasured too.
+    expect(adrPlacement(doc("acepted", table("")), doc("acepted", table("")) + "\nA paragraph added.\n").kind).toBe("unmeasured");
+    // Review of #2959: one the change did not touch places nothing and refuses nothing.
+    expect(adrPlacement(doc("acepted", table("")), doc("acepted", table("")))).toEqual({ kind: "none", rows: [] });
+    // Control: an unreadable status BEFORE the change does not stop this change accepting it.
+    expect(adrPlacement(doc("acepted", table("")), doc("accepted", table(""))).kind).toBe("accepted");
+  });
+
+  test("every ADR in this repository declares a known status, so none is refused by this change", () => {
+    const dir = join(import.meta.dir, "..", "docs", "adr");
+    const names = readdirSync(dir).filter(n => /^ADR-.*\.md$/.test(n));
+    expect(names.length, "no ADRs listed, so this case measured nothing").toBeGreaterThan(20);
+    const unread = names.filter(n => {
+      const s = adrStatus(readFileSync(join(dir, n), "utf-8"));
+      return s === null || typeof s === "object";
+    });
+    expect(unread).toEqual([]);
+  });
+});
+
+/**
+ * #2964: two ways a file in `docs/adr/` was still misread after #2955.
+ * A frontmatter that never closes was read into the body, so a body line could
+ * file a plan. And every markdown file there was an ADR, so a plain index note
+ * with no frontmatter was refused for having no `status:` key. One rule,
+ * `isAdrDocument`, tells an ADR from a note, and `adrStatusRefusal` (which
+ * both readers call) asks it first.
+ */
+describe("#2964: an unclosed frontmatter is UNMEASURED, and a note in docs/adr is not an ADR", () => {
+  const TABLE = [...HEAD, "| SC-9964 | A row a body line must not place | lib/x.ts | — | — |"].join("\n");
+  const unclosed = `---\n# ADR\n\nstatus: accepted\n\n${TABLE}\n`;
+  const note = "# Decisions\n\nAn index of this folder.\n\n- ADR-001: the first decision\n";
+
+  test("a frontmatter with no closing fence reads UNMEASURED, not the status a body line states", () => {
+    expect(adrStatus(unclosed)).toMatchObject({ unmeasured: null, unclosed: true });
+    // `----` is not a closing fence either.
+    expect(adrStatus("---\ndoc-type: adr\n----\nstatus: accepted\n")).toMatchObject({ unmeasured: null, unclosed: true, brokenAt: "----" });
+    expect(adrStatusRefusal(unclosed) ?? "").toContain("never closes");
+    const p = adrPlacement(null, unclosed);
+    expect(p.kind).toBe("unmeasured");
+    expect(p.rows).toEqual([]);
+    // Control: the same text with the fence closed reads its status.
+    expect(adrStatus(unclosed.replace("---\n# ADR", "---\nstatus: accepted\n---\n# ADR"))).toBe("accepted");
+  });
+
+  // Review round 1: a later `---` in the body, a horizontal rule as ADR-001
+  // and ADR-002 carry, was taken as the close of a frontmatter whose own
+  // close was mistyped, so the body's status filed the plan.
+  test("round 1: a body `---` rule does not close a frontmatter broken by a line that is not YAML", () => {
+    const broken = `---\ndoc-type: adr\n----\n# ADR\n\nstatus: accepted\n\n---\n\n${TABLE}\n`;
+    expect(adrStatus(broken)).toEqual({ unmeasured: null, unclosed: true, brokenAt: "----" });
+    expect(adrStatusRefusal(broken) ?? "").toContain("never closes");
+    expect(adrStatusRefusal(broken) ?? "").toContain("`----`");
+    expect(adrPlacement(null, broken)).toMatchObject({ kind: "unmeasured", rows: [] });
+    // Control: a closed frontmatter with a body rule and a body status reads its own.
+    expect(adrStatus("---\nstatus: accepted\n---\n# ADR\n\n---\n\nstatus: proposed\n")).toBe("accepted");
+  });
+
+  // Round 2: a sequence item at column 0 under its key, and a quoted key
+  // holding a colon, are YAML; read as breaks, a well-formed accepted ADR was
+  // refused as never closing and its plan was never placed.
+  test("round 2: a column-0 list item and a quoted key with a colon are YAML, so the frontmatter closes", () => {
+    for (const fm of ["tags:\n- adr\n- board", "tags:\n-\n- adr", '"a:b": c', "'x:y': z"]) {
+      const text = `---\ndoc-type: adr\nstatus: accepted\n${fm}\n---\n\n# ADR\n\n${TABLE}\n`;
+      expect(adrStatus(text), fm).toBe("accepted");
+      expect(adrStatusRefusal(text), fm).toBeNull();
+      expect(adrPlacement(null, text).kind, fm).toBe("accepted");
+    }
+    // Control: `----` and `--- x` still break it.
+    for (const bad of ["----", "--- x"]) {
+      expect(adrStatus(`---\ndoc-type: adr\n${bad}\nstatus: accepted\n`), bad).toMatchObject({ unclosed: true, brokenAt: bad });
+    }
+  });
+
+  test("round 1: a frontmatter after a blank first line is an ADR, so its unreadable status is still refused", () => {
+    const text = "\n---\ndoc-type: adr\nstatus: accpeted\n---\n\n# ADR\n\nNo plan.\n";
+    expect(isAdrDocument(text)).toBe(true);
+    expect(adrStatusRefusal(text)).not.toBeNull();
+    expect(adrPlacement(null, text).kind).toBe("unmeasured");
+  });
+
+  test("a file with no frontmatter on its first line and no Decomposition table is a note: neither refused nor placed", () => {
+    expect(isAdrDocument(note)).toBe(false);
+    expect(adrStatusRefusal(note)).toBeNull();
+    expect(adrPlacement(null, note)).toEqual({ kind: "none", rows: [] });
+    expect(adrPlacement(note, note + "\n- ADR-002: the second\n")).toEqual({ kind: "none", rows: [] });
+    expect(proposedWithPlan(note)).toBe(false);
+  });
+
+  test("a frontmatter on the first line, or a Decomposition table, makes it an ADR, whose unreadable status is still refused", () => {
+    const frontmatterOnly = "---\ndoc-type: adr\n---\n\n# ADR\n\nNo plan.\n";
+    const tableOnly = `# ADR\n\nStatus: accepted\n\n${TABLE}\n`;
+    for (const [label, text] of [["frontmatter, no table", frontmatterOnly], ["table, no frontmatter", tableOnly], ["unclosed", unclosed]] as const) {
+      expect(isAdrDocument(text), label).toBe(true);
+      expect(adrStatusRefusal(text), label).not.toBeNull();
+      expect(adrPlacement(null, text).kind, label).toBe("unmeasured");
+    }
   });
 });

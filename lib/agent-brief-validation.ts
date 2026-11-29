@@ -16,7 +16,10 @@ import {
   readFileSync,
   statSync,
 } from 'fs';
+import { isRunDirectory } from './active-workflow';
 import { join } from 'path';
+import { shipSkillPath } from './ship-skill-folder';
+import { briefPolicyMap, compileBriefPolicy } from './brief-policy-pattern';
 
 // --- Interfaces ---
 
@@ -97,7 +100,21 @@ const NAMED_AGENTS: AgentDef[] = [
 
 const SIZE_MAX_TURNS: Record<string, number> = { XS: 20, S: 30, M: 50, L: 75 };
 const DEFAULT_MAX_TURNS = 30;
-const SHIP_MARKER_TTL_MS = 4 * 60 * 60 * 1000;
+/** How long a marker or a state file stands for a live ship session (#2918: one window for both). */
+export const SHIP_MARKER_TTL_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * How far past now a marker's time or a state file's modification time may
+ * sit and still be read. A file's time can run a moment ahead of
+ * `Date.now()`; one further ahead (a bad clock, an extracted archive) cannot
+ * be right, and read as live it would stay live forever (review of #2977).
+ */
+export const SHIP_CLOCK_SKEW_MS = 60 * 1000;
+
+/** A time a session's evidence can carry: it parses, and it is not later than now allows. */
+function plausibleTime(ms: number, now: number): boolean {
+  return Number.isFinite(ms) && ms - now <= SHIP_CLOCK_SKEW_MS;
+}
 
 // --- Helper Functions ---
 
@@ -117,78 +134,102 @@ function detectAgentDef(input: BriefValidationInput): AgentDef | null {
   return null;
 }
 
-/** A marker names an issue and a time that parses; one whose time cannot be read is no evidence of a session (#2899 review). */
-function usableMarker(m: ShipMarker): boolean {
-  return Boolean(m.issue && m.ts) && Number.isFinite(new Date(m.ts).getTime());
+/**
+ * A marker names an issue and a time that parses and is not in the future;
+ * one whose time cannot be read, or cannot be right, is no evidence of a
+ * session (#2899 review; review of #2977).
+ */
+function usableMarker(m: ShipMarker, now: number): boolean {
+  return Boolean(m.issue && m.ts) && plausibleTime(new Date(m.ts).getTime(), now);
 }
 
-export function checkShipActive(workDir: string): ShipMarker | null {
-  if (!existsSync(workDir)) return null;
-  const markers: ShipMarker[] = [];
-
+/**
+ * Every run directory in the work dir, at the two layouts a run is written
+ * at: `<work dir>/<slug>` and `<work dir>/<group>/<issue>`, as
+ * `hooks/lib/findWorkflow.ts` reads them. The work dir's hidden bookkeeping
+ * (`.archive`) is not a run at either level (`isRunDirectory`, #1648).
+ */
+function runDirectories(workDir: string): string[] {
+  const out: string[] = [];
+  let entries;
   try {
-    const entries = readdirSync(workDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const markerPath = join(workDir, entry.name, '.ship-active');
-      if (existsSync(markerPath)) {
-        try {
-          const raw = readFileSync(markerPath, 'utf-8').trim();
-          if (!raw.startsWith('{')) continue;
-          const parsed = JSON.parse(raw) as ShipMarker;
-          if (usableMarker(parsed)) markers.push(parsed);
-        } catch {}
+    entries = readdirSync(workDir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !isRunDirectory(entry.name)) continue;
+    const dir = join(workDir, entry.name);
+    out.push(dir);
+    try {
+      for (const sub of readdirSync(dir, { withFileTypes: true })) {
+        if (sub.isDirectory() && isRunDirectory(sub.name)) out.push(join(dir, sub.name));
       }
-      // Nested scan for 2-level slugs
-      try {
-        const subs = readdirSync(join(workDir, entry.name), { withFileTypes: true });
-        for (const sub of subs) {
-          if (!sub.isDirectory()) continue;
-          const nested = join(workDir, entry.name, sub.name, '.ship-active');
-          if (!existsSync(nested)) continue;
-          try {
-            const raw = readFileSync(nested, 'utf-8').trim();
-            if (!raw.startsWith('{')) continue;
-            const parsed = JSON.parse(raw) as ShipMarker;
-            if (usableMarker(parsed)) markers.push(parsed);
-          } catch {}
-        }
-      } catch {}
-    }
-  } catch { return null; }
-
-  if (markers.length === 0) return null;
-  markers.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime());
-  return markers[0];
+    } catch {}
+  }
+  return out;
 }
 
-function checkWorkflowState(workDir: string): ShipMarker | null {
-  if (!existsSync(workDir)) return null;
+/** The newest usable `.ship-active` marker in any run directory, however old. */
+export function checkShipActive(workDir: string, now: number = Date.now()): ShipMarker | null {
+  let newest: ShipMarker | null = null;
+  for (const dir of runDirectories(workDir)) {
+    const markerPath = join(dir, '.ship-active');
+    if (!existsSync(markerPath)) continue;
+    try {
+      const raw = readFileSync(markerPath, 'utf-8').trim();
+      if (!raw.startsWith('{')) continue;
+      const parsed = JSON.parse(raw) as ShipMarker;
+      if (usableMarker(parsed, now) && (!newest || new Date(parsed.ts).getTime() > new Date(newest.ts).getTime())) newest = parsed;
+    } catch {}
+  }
+  return newest;
+}
+
+/**
+ * The newest `workflow-state.json` in a live phase, dated by the file's own
+ * modification time, whatever its age. Every live-phase file is read and the
+ * newest decides: returning the first one readdir lists let a days-old DONE
+ * file hide a live BUILD run (#2899 review round 3).
+ */
+function checkWorkflowState(workDir: string, now: number = Date.now()): ShipMarker | null {
   const BUILD_PHASES = ['BUILD', 'VERIFY', 'SHIP', 'DONE'];
-  // Every live-phase file is read and the newest decides: returning the first
-  // one readdir lists let a days-old DONE file hide a live BUILD run (#2899
-  // review round 3).
   let newest: { issue: number; mtimeMs: number } | null = null;
-  try {
-    const entries = readdirSync(workDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const wfPath = join(workDir, entry.name, 'workflow-state.json');
-      if (!existsSync(wfPath)) continue;
-      try {
-        const raw = readFileSync(wfPath, 'utf-8').trim();
-        if (!raw.startsWith('{')) continue;
-        const wf = JSON.parse(raw);
-        if (wf.issue && wf.phase && BUILD_PHASES.includes(wf.phase)) {
-          // Its age is the file's, not "now": a run that finished or crashed
-          // days ago is no session (#2899 review round 2).
-          const mtimeMs = statSync(wfPath).mtimeMs;
-          if (!newest || mtimeMs > newest.mtimeMs) newest = { issue: wf.issue, mtimeMs };
-        }
-      } catch {}
-    }
-  } catch {}
+  for (const dir of runDirectories(workDir)) {
+    const wfPath = join(dir, 'workflow-state.json');
+    if (!existsSync(wfPath)) continue;
+    try {
+      const raw = readFileSync(wfPath, 'utf-8').trim();
+      if (!raw.startsWith('{')) continue;
+      const wf = JSON.parse(raw);
+      if (wf.issue && wf.phase && BUILD_PHASES.includes(wf.phase)) {
+        // Its age is the file's, not "now": a run that finished or crashed
+        // days ago is no session (#2899 review round 2).
+        const mtimeMs = statSync(wfPath).mtimeMs;
+        if (plausibleTime(mtimeMs, now) && (!newest || mtimeMs > newest.mtimeMs)) newest = { issue: wf.issue, mtimeMs };
+      }
+    } catch {}
+  }
   return newest ? { issue: newest.issue, ts: new Date(newest.mtimeMs).toISOString() } : null;
+}
+
+/**
+ * Whether a ship session is live, and which: the newest of the marker and the
+ * state-file evidence that is at most `SHIP_MARKER_TTL_MS` old, or null.
+ *
+ * The one decider (#2918). The early bypass read only markers while the
+ * Engineer's check read both, so a Quinn or Rook spawn whose only evidence
+ * was a live `workflow-state.json` took the bypass that an Engineer in the
+ * same state did not get the advisory for. Each source is judged by its own
+ * age, so a stale marker cannot hide a live state file, nor the reverse.
+ */
+export function liveShipSession(workDir: string, now: number = Date.now()): ShipMarker | null {
+  let newest: ShipMarker | null = null;
+  for (const m of [checkShipActive(workDir, now), checkWorkflowState(workDir, now)]) {
+    if (m === null || now - new Date(m.ts).getTime() > SHIP_MARKER_TTL_MS) continue;
+    if (!newest || new Date(m.ts).getTime() > new Date(newest.ts).getTime()) newest = m;
+  }
+  return newest;
 }
 
 function findSizingFromCheckpoint(workDir: string): string | null {
@@ -219,21 +260,43 @@ function findSizingFromCheckpoint(workDir: string): string | null {
   } catch { return null; }
 }
 
-function validateBriefPolicies(baseDir: string, agent: AgentDef, prompt: string): string[] {
-  const policyPath = join(baseDir, 'skills', 'ship', 'brief-policies.json');
-  if (!existsSync(policyPath)) return [];
+/**
+ * The required content this brief lacks, or why the policy file could not be
+ * read. An absent file is the normal case and asks for nothing. A present file
+ * that is not a JSON object, or carries a pattern that is not a regular
+ * expression, is UNREADABLE: read as "no policies" it silenced the guard, and
+ * the resolver prefers the ship-issue copy, so a corrupt one shadowed a valid
+ * ship copy without a word (review round 2 of #2936;
+ * `.claude/rules/config-access.md`: a corrupt config is never a missing one).
+ */
+function validateBriefPolicies(
+  baseDir: string,
+  agent: AgentDef,
+  prompt: string,
+): { missing: string[] } | { unreadable: string } {
+  const policyPath = shipSkillPath(baseDir, 'brief-policies.json');
+  if (!existsSync(policyPath)) return { missing: [] };
+  let policies: unknown;
   try {
-    const raw = readFileSync(policyPath, 'utf-8').trim();
-    if (!raw.startsWith('{')) return [];
-    const policies = JSON.parse(raw);
-    const policy = policies.policies?.[agent.label.toLowerCase()];
-    if (!policy?.requiredPatterns) return [];
-    const missing: string[] = [];
-    for (const req of policy.requiredPatterns) {
-      if (!new RegExp(req.pattern, 'i').test(prompt)) missing.push(req.name);
-    }
-    return missing;
-  } catch { return []; }
+    policies = JSON.parse(readFileSync(policyPath, 'utf-8'));
+  } catch (e) {
+    return { unreadable: `${policyPath} is not JSON (${(e as Error).message})` };
+  }
+  // Review of #2960: a `policies` that is not an object is unreadable here, as
+  // the gates refuse it, never a file that names no policy.
+  const map = briefPolicyMap(policies);
+  if (!map.ok) return { unreadable: `${policyPath} ${map.why}` };
+  const key = agent.label.toLowerCase();
+  const policy = map.policies[key];
+  // No entry for this agent is no policy for it: the file names the agents it
+  // polices. An entry that is there is read whole (review of #2960).
+  if (policy === undefined) return { missing: [] };
+  // #2946: the gates' compiler, so the shipped `(?i)` form reads here too. An
+  // entry with no pattern or name, or an empty list, is unreadable here as it
+  // is in the gates, never an empty regex or a clean brief.
+  const compiled = compileBriefPolicy((policy as { requiredPatterns?: unknown } | null)?.requiredPatterns);
+  if (!compiled.ok) return { unreadable: `${policyPath}: the "${key}" policy ${compiled.why}` };
+  return { missing: compiled.patterns.filter(p => !p.re.test(prompt)).map(p => p.name) };
 }
 
 // --- Signal Logging ---
@@ -271,9 +334,7 @@ export function validateAgentBrief(
   }
 
   const agent = detectAgentDef(input);
-  const earlyShipMarker = checkShipActive(workDir);
-  const shipIsActive = earlyShipMarker &&
-    (Date.now() - new Date(earlyShipMarker.ts).getTime()) <= SHIP_MARKER_TTL_MS;
+  const shipIsActive = liveShipSession(workDir) !== null;
 
   // Bypass 3: No active ship (except Engineer)
   if (!shipIsActive && agent?.label !== 'Marcus') return { action: 'exit', outputs, signalEvents };
@@ -322,13 +383,10 @@ export function validateAgentBrief(
   // only a user can start a ship run, so a block stopped every agent working
   // an issue outside one, and a project in direct-ship mode never starts one.
   if (isEngineer) {
-    // Either source is enough, each judged by its own age: a stale marker must
-    // not hide a live ship run in workflow-state.json, and a state file left
-    // by a finished run must not stand for one (#2899 review).
-    const fresh = (m: ShipMarker | null) => m !== null && Date.now() - new Date(m.ts).getTime() <= SHIP_MARKER_TTL_MS;
-    if (!fresh(checkShipActive(workDir)) && !fresh(checkWorkflowState(workDir))) {
+    // The bypass's reading, so the two cannot disagree (#2918).
+    if (!shipIsActive) {
       outputs.push(
-        `ADVISORY: no ship session — no fresh .ship-active marker in ~/.rungate/. This Engineer spawn runs without what a ship run's SCOPE adds: the issue's scope, its acceptance criteria, DISCOVERY, and sizing. Put them in the brief yourself, or start a ship run if this work needs its gates.`
+        `ADVISORY: no ship session — no .ship-active marker and no live-phase workflow-state.json from the last four hours in the work directory. This Engineer spawn runs without what a ship run's SCOPE adds: the issue's scope, its acceptance criteria, DISCOVERY, and sizing. Put them in the brief yourself, or start a ship run if this work needs its gates.`
       );
       signalEvents.push({
         ts: new Date().toISOString(), type: 'agent_spawn_advisory',
@@ -338,7 +396,11 @@ export function validateAgentBrief(
   }
 
   // Check 6: Brief content policies
-  const policyMissing = validateBriefPolicies(baseDir, agent, rawPrompt);
+  const policyReading = validateBriefPolicies(baseDir, agent, rawPrompt);
+  if ('unreadable' in policyReading) {
+    outputs.push(`BRIEF CONTENT UNMEASURED: ${agent.label} brief's content policies were not checked: ${policyReading.unreadable}. A corrupt policy file is not an absent one.`);
+  }
+  const policyMissing = 'missing' in policyReading ? policyReading.missing : [];
   if (policyMissing.length > 0) {
     outputs.push(`BRIEF CONTENT WARN: ${agent.label} brief missing: ${policyMissing.join(', ')}. See BRIEF-TEMPLATES/${agent.label.toLowerCase()}.md for required content.`);
     signalEvents.push({

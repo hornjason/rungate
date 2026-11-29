@@ -11,7 +11,8 @@
 import type { LaneReading } from "./board-lane-health";
 import type { NetGrowthBasis } from "./issue-filing-gate";
 import { readyOccupancy, undispatchableRemedy } from "./board-ready-rule";
-import { ladderViolations, nextStage, retrosOwed, type ItemScope, type Stage } from "./stage-ladder";
+import { PROJECT_STATE_KEYS, ladderViolations, nextStage, retrosOwed, unknownStateKeys, type ItemScope, type Stage } from "./stage-ladder";
+import { UNREADABLE, successThing } from "./success-doc";
 
 /**
  * Is this issue something anybody may pick up right now?
@@ -211,6 +212,28 @@ export interface ReadyRefusal {
 }
 
 /**
+ * #2940, review of #2961: a board read in full that holds no issue cards,
+ * while open issues sit off it. Ready's denominator is the board's own
+ * pickable work, so that board reads "0 of 0" and `readyRefusal` would pass a
+ * dry lane with startable work elsewhere. Before #2940 the same board read as
+ * unpaged and the gate refused UNMEASURED; this keeps that verdict, now for
+ * the true reason. Asked before `readyRefusal`; `null` leaves the board to it.
+ * How those issues reach the board is #2941.
+ */
+export function emptyBoardReadyRefusal(statuses: ReadonlyMap<number, string>, offBoard: number): ReadyRefusal | null {
+  if (statuses.size > 0 || offBoard === 0) return null;
+  return {
+    verdict: "UNMEASURED",
+    count: 0,
+    against: null,
+    why:
+      `the board holds no issue cards while ${offBoard} open issue(s) are off it, and Ready is judged against ` +
+      `the board's own pickable work, so "0 of 0" says nothing about the work there is to start. ` +
+      `Putting those issues on the board is #2941`,
+  };
+}
+
+/**
  * Whether the Ready lane's reading lets this run exit 0 — #1842.
  *
  * The ONE decider. The script restates its answer and spells no condition of
@@ -369,6 +392,8 @@ export interface LadderRow {
 
 export type LadderReport =
   | { readonly kind: "UNMEASURED"; readonly why: string }
+  /** #2925, SC-2822: the document holds no `stages`, so there is no ladder to read. */
+  | { readonly kind: "UNWRITTEN"; readonly why: string }
   | {
       readonly kind: "READ";
       /** The stage id `nextStage` names, or `null` when every stage is complete. */
@@ -416,6 +441,28 @@ export function ladderReport(source: string | null, where: string): LadderReport
       why: `${where} is not valid JSON (${e instanceof Error ? e.message : String(e)})`,
     };
   }
+  if (doc !== null && typeof doc === "object" && !Array.isArray(doc)) {
+    // #2957: a key outside the closed set is refused before anything reads an
+    // absent key as unwritten, so a misspelled `stages` or `goal` is never an
+    // absent one. Both readers of the document come through here first.
+    const unknown = unknownStateKeys(doc);
+    if (unknown.length > 0) {
+      return {
+        kind: "UNMEASURED",
+        why:
+          `${where} has ${unknown.length === 1 ? "a key" : "keys"} outside the known set: ` +
+          `${unknown.map(k => JSON.stringify(k)).join(", ")}. The known keys are ${PROJECT_STATE_KEYS.join(", ")}; ` +
+          `a misspelled key is not an absent one`,
+      };
+    }
+    // #2925, SC-2822: a project-state.json with no `stages` key has no ladder
+    // written, which is a reading, not a failure to take one. The scaffold
+    // writes a consumer's file without one, and that read as UNMEASURED for the
+    // whole plan. A `stages` key that is present still goes to the validator.
+    if (!("stages" in doc)) {
+      return { kind: "UNWRITTEN", why: `${where} holds no "stages", so there is no ladder to read` };
+    }
+  }
   const violations = ladderViolations(doc);
   if (violations.length > 0) {
     return {
@@ -426,6 +473,12 @@ export function ladderReport(source: string | null, where: string): LadderReport
   // `ladderViolations` returning empty is what establishes the shape. The
   // cast is the assertion it already made, not a second opinion about it.
   const stages = (doc as { stages: Stage[] }).stages;
+  // Review of #2948, round 2: a well-formed plan with `"stages": []` has no
+  // ladder written either. Read as READ it printed "every stage is complete",
+  // and `stageIsComplete` calls a stage with no items NOT complete.
+  if (stages.length === 0) {
+    return { kind: "UNWRITTEN", why: `${where} lists no stages, so there is no ladder to read` };
+  }
 
   const open: LadderRow[] = [];
   for (const stage of stages) {
@@ -451,6 +504,71 @@ export function ladderReport(source: string | null, where: string): LadderReport
   };
 }
 
+/** #2925, SC-2822: how both plan views say a project has no ladder written. */
+export const NO_STAGES_WRITTEN = "no stages written";
+
+/**
+ * The goal the plan views show, and where it came from (#2925, SC-2822).
+ *
+ * `project-state.json`'s `goal.statement` when the document has a `goal`.
+ * When it has none, SUCCESS.md's `## The thing` (`successThing`), which every
+ * consumer already writes with `create-success`: ADR-030 decision 6, one goal
+ * source per project. A goal key that is present is never replaced by
+ * SUCCESS.md, so a malformed one stays UNMEASURED, and a plan the ladder
+ * refuses gives the ladder's reason, as it did before.
+ */
+export type GoalReading =
+  | { readonly kind: "READ"; readonly statement: string; readonly from: "project-state.json" | "SUCCESS.md" }
+  | { readonly kind: "UNMEASURED"; readonly why: string };
+
+export function goalReading(source: string | null, where: string, success: string | null): GoalReading {
+  // The ladder first (review of #2948): a plan it refuses gives its reason
+  // for the goal too, whatever SUCCESS.md says, as it did before #2925.
+  const ladder = ladderReport(source, where);
+  if (ladder.kind === "UNMEASURED") return { kind: "UNMEASURED", why: ladder.why };
+  // READ or UNWRITTEN: the document parsed, as an object. A READ ladder
+  // always has a goal (`ladderViolations`), so SUCCESS.md is read only for a
+  // document with no ladder written.
+  const doc = JSON.parse(source as string) as Record<string, unknown>;
+  // `ladderReport` refused any key outside the closed set, so an absent
+  // `goal` here is absent, never misspelled (#2957).
+  if (!("goal" in doc)) {
+    const lead = `${where} has no goal, so it is read from SUCCESS.md's "## The thing"`;
+    if (success === null) return { kind: "UNMEASURED", why: `${lead}, and there is no SUCCESS.md` };
+    if (success === UNREADABLE) return { kind: "UNMEASURED", why: `${lead}, and SUCCESS.md could not be read` };
+    const thing = successThing(success);
+    if (thing === null) {
+      return { kind: "UNMEASURED", why: `${lead}, and that section is absent or still the template's placeholder` };
+    }
+    return { kind: "READ", statement: thing, from: "SUCCESS.md" };
+  }
+  // Read on a READ ladder, which `ladderViolations` checked, and on an
+  // UNWRITTEN one, which nothing else checked.
+  const goal = doc.goal;
+  const statement =
+    goal !== null && typeof goal === "object" && typeof (goal as { statement?: unknown }).statement === "string"
+      ? ((goal as { statement: string }).statement).trim()
+      : "";
+  if (statement === "") return { kind: "UNMEASURED", why: `${where}'s goal has no statement` };
+  return { kind: "READ", statement, from: "project-state.json" };
+}
+
+/**
+ * The goal as one string: the statement, and where it came from when that was
+ * SUCCESS.md. A goal from project-state.json prints as it always did.
+ */
+export function goalText(r: Extract<GoalReading, { kind: "READ" }>): string {
+  return r.from === "SUCCESS.md"
+    ? `${r.statement} (from SUCCESS.md's "## The thing": project-state.json has no goal)`
+    : r.statement;
+}
+
+/** The goal line of `work-status`'s plan section. A printer; `goalReading` decides. */
+export function goalLines(r: GoalReading): string[] {
+  const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+  return r.kind === "UNMEASURED" ? [`  Goal: UNMEASURED — ${clean(r.why)}`] : [`  Goal: ${clean(goalText(r))}`];
+}
+
 /**
  * The plan section of the report, as lines — #1984.
  *
@@ -467,6 +585,7 @@ export function ladderLines(r: LadderReport): string[] {
   // an item could otherwise redraw the rows above it (security review, #2014).
   const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
   if (r.kind === "UNMEASURED") return [`  UNMEASURED — ${clean(r.why)}`];
+  if (r.kind === "UNWRITTEN") return [`  ${NO_STAGES_WRITTEN} — ${clean(r.why)}`];
   const out: string[] = [];
   out.push(`  Next stage: ${r.next ?? "none — every stage is complete"}`);
   if (r.blocked !== null) out.push(`  Blocked: ${clean(r.blocked)}`);

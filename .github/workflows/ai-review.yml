@@ -1,4 +1,4 @@
-# generated-sha: 52aebc30a839178e
+# generated-sha: ce6be35a7a707379
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -579,6 +579,43 @@ jobs:
             exit 1
           fi
 
+          # #2970. The commit the checked-out merge ref was built on, for the
+          # changed-files step: HEAD's first parent, from the commit's own header,
+          # because this checkout is shallow and `HEAD^1` does not resolve. The header
+          # ends at the first blank line, so a "parent" line in the message is never
+          # read. Fetched by id, with the credential above, only when the checkout lacks
+          # it, which is the case once the base has moved. A commit that cannot be read
+          # or fetched is published as nothing, never replaced by the base fetched
+          # above: the changed-files step then writes no list and says UNMEASURED.
+          #
+          # On a pull_request the checkout must be GitHub's merge commit, two parents.
+          # A single-parent HEAD there would make its first parent the pull request's
+          # own previous commit, and the list would shrink to the last commit's files
+          # (review of #3000, round 2). Counted in this shell, no pipeline: the
+          # parents are the header's `parent` lines.
+          built_on=""
+          n_parents=0
+          if header=$(git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null cat-file -p HEAD 2>/dev/null); then
+            if parents=$(sed -n '/^$/q; s/^parent //p' <<< "${header}"); then
+              for p in ${parents}; do
+                n_parents=$((n_parents + 1))
+                [ -n "${built_on}" ] || built_on="${p}"
+              done
+            fi
+          fi
+          if [ -n "${built_on}" ] && [ "${AI_REVIEW_EVENT:-}" = "pull_request" ] && [ "${n_parents}" -ne 2 ]; then
+            echo "::warning title=AI review changed-file list::the checked-out commit has $(escape_annotation "${n_parents}") parent(s), not the two of the merge commit a pull_request checks out, so the commit this pull request was built on cannot be told. The changed-file list will not be taken, and the scope reading is UNMEASURED; it is never taken against the base fetched at run time, or against the pull request's own previous commit (#2970)." >&2
+            built_on=""
+          elif [ -z "${built_on}" ]; then
+            echo "::warning title=AI review changed-file list::no parent could be read from the checked-out commit, so the commit this pull request's merge ref was built on is unknown. The changed-file list will not be taken, and the scope reading is UNMEASURED; it is never taken against the base fetched at run time, which may have moved since (#2970)." >&2
+          elif ! git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null cat-file -e "${built_on}^{commit}" 2>/dev/null; then
+            if ! out=$(git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null --config-env=http.extraheader=AI_REVIEW_GIT_AUTH fetch --no-tags --depth=1 \
+              origin "${built_on}" 2>&1); then
+              echo "::warning title=AI review changed-file list::could not fetch $(escape_annotation "${built_on}"), the commit this pull request's merge ref was built on, so the changed-file list will not be taken and the scope reading is UNMEASURED. It is never taken against the base fetched at run time, which may have moved since (#2970): $(escape_annotation "${out}")" >&2
+              built_on=""
+            fi
+          fi
+
           unset AI_REVIEW_GIT_AUTH
 
           # `git rm` first, then restore. A bare `git checkout <base> -- <dir>` writes
@@ -623,6 +660,13 @@ jobs:
           if ! grep -qF "base_remote=${base_remote}" "${GITHUB_OUTPUT}"; then
             echo "::error title=AI review modified the tree::the base ref was written to GITHUB_OUTPUT and is not there when read back. A write that returned success and landed nowhere is the same empty value as a write that never happened, and the drift step would refuse every run for a cause nothing names. Refusing" >&2
             exit 1
+          fi
+
+          # #2970. Published only when read, so an empty value downstream means one thing.
+          if [ -n "${built_on}" ]; then
+            if ! out=$( { echo "built_on=${built_on}" >> "${GITHUB_OUTPUT}"; } 2>&1 ); then
+              echo "::warning title=AI review changed-file list::could not publish $(escape_annotation "${built_on}"), the commit this pull request's merge ref was built on, so the changed-file list will not be taken and the scope reading is UNMEASURED. It is never taken against the base fetched at run time, which may have moved since (#2970): $(escape_annotation "${out}")" >&2
+            fi
           fi
       - name: Install bun for the findings adjudicator
         id: ai-review-setup-bun
@@ -876,7 +920,7 @@ jobs:
         env:
           AI_REVIEW_CHANGED_FILES_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-changed-files.txt
           AI_REVIEW_LINE_COUNTS_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-line-counts.tsv
-          AI_REVIEW_BASE_REMOTE: ${{ steps.ai-review-restore-untrusted.outputs.base_remote }}
+          AI_REVIEW_BUILT_ON: ${{ steps.ai-review-restore-untrusted.outputs.built_on }}
         run: |
           # Generated by rungate — lib/scaffold/ai-review-step.ts. Do not edit.
           set -uo pipefail
@@ -905,17 +949,18 @@ jobs:
           # stale file is reachable.
           rm -f "${dest}" "${dest}.partial"
 
-          base="${AI_REVIEW_BASE_REMOTE:-}"
+          # #2970: the merge ref's first parent, never the base as fetched at run time.
+          base="${AI_REVIEW_BUILT_ON:-}"
           if [ -z "${base}" ]; then
-            echo "::warning title=AI review changed-file list::the base ref is empty, so the pull request's changed paths could not be determined and the scope reading is UNMEASURED. The restore step publishes this ref; an empty value here means that step did not reach its output." >&2
+            echo "::warning title=AI review changed-file list::the commit this pull request's merge ref was built on is empty, so the pull request's changed paths could not be determined and the scope reading is UNMEASURED. The restore step publishes it; an empty value means that step could not read or fetch it, or did not reach its output. The list is never taken against the base fetched at run time, which may have moved since (#2970)." >&2
             exit 0
           fi
 
           # TWO DOTS, not three. The checkout is `fetch-depth: 1` and the restore
-          # step fetches the base at `--depth=1`, so there is no merge base and
-          # `base...HEAD` fails on every runner. On a `pull_request` the checkout is
-          # the MERGE ref, which already contains the base, so the two-dot form is the
-          # pull request's own change set.
+          # step fetches at `--depth=1`, so there is no merge base and `base...HEAD`
+          # fails on every runner. On a `pull_request` the checkout is the MERGE ref,
+          # and `base` is the commit it was built on, so the two-dot form is exactly
+          # what the merge brings, whatever the base branch did since (#2970).
           #
           # Redirected to `.partial` and checked on its own line. `x=$(...)` would
           # DISCARD the exit code, and under the runner's `bash -e` an assignment
@@ -2715,6 +2760,8 @@ jobs:
         id: ai-review-tree-check-after-run-1
         env:
           AI_REVIEW_MODE: ${{ steps.ai-review-auth.outputs.mode }}
+          AI_REVIEW_DRIFT_RUN_OUTCOME: ${{ steps.ai-review-action.outcome }}
+          AI_REVIEW_DRIFT_RUN_EXECUTION: ${{ steps.ai-review-action.outputs.execution_file }}
           AI_REVIEW_TREE_BEFORE: ${{ steps.ai-review-baseline.outputs.path }}
           AI_REVIEW_TREE_BEFORE_SHA: ${{ steps.ai-review-baseline.outputs.sha256 }}
           AI_REVIEW_BASE_REMOTE: ${{ steps.ai-review-restore-untrusted.outputs.base_remote }}
@@ -3287,6 +3334,17 @@ jobs:
           # encoder as git's error output above, for the same reason and on the same
           # line as its capture — the first draft encoded only the second use, and a
           # value that is safe at one of its two uses is not encoded, it is lucky.
+          #
+          # #2950: a run whose action failed and left no execution file cannot say
+          # whether the reviewer ran, so what is left here is UNMEASURED, not counted
+          # as a reviewer write (review of #2963). Asked only now,
+          # after the moved-base acquittal above, so a run that failed AFTER a clean
+          # restore is still acquitted, and a run that reached the reviewer is refused
+          # as before. An empty outcome is not a failure and falls through.
+          if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. Paths: $(escape_annotation "${added}")" >&2
+            exit 1
+          fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
           exit 1
       - name: Run the AI review (run 2 of 3)
@@ -3727,6 +3785,8 @@ jobs:
         id: ai-review-tree-check-after-run-2
         env:
           AI_REVIEW_MODE: ${{ steps.ai-review-auth.outputs.mode }}
+          AI_REVIEW_DRIFT_RUN_OUTCOME: ${{ steps.ai-review-action-2.outcome }}
+          AI_REVIEW_DRIFT_RUN_EXECUTION: ${{ steps.ai-review-action-2.outputs.execution_file }}
           AI_REVIEW_TREE_BEFORE: ${{ steps.ai-review-baseline.outputs.path }}
           AI_REVIEW_TREE_BEFORE_SHA: ${{ steps.ai-review-baseline.outputs.sha256 }}
           AI_REVIEW_BASE_REMOTE: ${{ steps.ai-review-restore-untrusted.outputs.base_remote }}
@@ -4299,6 +4359,17 @@ jobs:
           # encoder as git's error output above, for the same reason and on the same
           # line as its capture — the first draft encoded only the second use, and a
           # value that is safe at one of its two uses is not encoded, it is lucky.
+          #
+          # #2950: a run whose action failed and left no execution file cannot say
+          # whether the reviewer ran, so what is left here is UNMEASURED, not counted
+          # as a reviewer write (review of #2963). Asked only now,
+          # after the moved-base acquittal above, so a run that failed AFTER a clean
+          # restore is still acquitted, and a run that reached the reviewer is refused
+          # as before. An empty outcome is not a failure and falls through.
+          if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. Paths: $(escape_annotation "${added}")" >&2
+            exit 1
+          fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
           exit 1
       - name: Run the AI review (run 3 of 3)
@@ -4825,6 +4896,8 @@ jobs:
         id: ai-review-drift
         env:
           AI_REVIEW_MODE: ${{ steps.ai-review-auth.outputs.mode }}
+          AI_REVIEW_DRIFT_RUN_OUTCOME: ${{ steps.ai-review-action-3.outcome }}
+          AI_REVIEW_DRIFT_RUN_EXECUTION: ${{ steps.ai-review-action-3.outputs.execution_file }}
           AI_REVIEW_TREE_BEFORE: ${{ steps.ai-review-baseline.outputs.path }}
           AI_REVIEW_TREE_BEFORE_SHA: ${{ steps.ai-review-baseline.outputs.sha256 }}
           AI_REVIEW_BASE_REMOTE: ${{ steps.ai-review-restore-untrusted.outputs.base_remote }}
@@ -5397,6 +5470,17 @@ jobs:
           # encoder as git's error output above, for the same reason and on the same
           # line as its capture — the first draft encoded only the second use, and a
           # value that is safe at one of its two uses is not encoded, it is lucky.
+          #
+          # #2950: a run whose action failed and left no execution file cannot say
+          # whether the reviewer ran, so what is left here is UNMEASURED, not counted
+          # as a reviewer write (review of #2963). Asked only now,
+          # after the moved-base acquittal above, so a run that failed AFTER a clean
+          # restore is still acquitted, and a run that reached the reviewer is refused
+          # as before. An empty outcome is not a failure and falls through.
+          if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. Paths: $(escape_annotation "${added}")" >&2
+            exit 1
+          fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
           exit 1
       - name: Persist this round's findings to the pull request

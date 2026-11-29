@@ -280,18 +280,31 @@ function issueTitles(repo: string, state: "open" | "closed"): Map<string, number
     "--paginate",
     `repos/${repo}/issues?state=${state}&per_page=100`,
     "--jq",
-    ".[] | select(.pull_request == null) | [.number, .title, .state_reason, .author_association] | @json",
+    ".[] | select(.pull_request == null) | [.number, .title, .state_reason, .author_association, .user.login, .user.type, .body] | @json",
   ]);
+  return issueTitleMap(out, state);
+}
+
+/**
+ * Title to number, from the lines `issueTitles` reads, one JSON array per
+ * issue. A closed issue is kept only where `closedIssueCounts` says the close
+ * is finished work, which since #2953 includes an issue the plan itself filed
+ * as the workflow bot: login, type and body are read for that.
+ */
+export function issueTitleMap(out: string, state: "open" | "closed"): Map<string, number> {
   const map = new Map<string, number>();
   for (const line of out.split("\n")) {
     if (line.trim() === "") continue;
-    const [number, title, state_reason, author_association] = JSON.parse(line) as [
+    const [number, title, state_reason, author_association, user_login, user_type, body] = JSON.parse(line) as [
       number,
       string,
       string | null,
       string,
+      string,
+      string,
+      string | null,
     ];
-    if (state === "closed" && !closedIssueCounts({ state_reason, author_association })) continue;
+    if (state === "closed" && !closedIssueCounts({ state_reason, author_association, user_login, user_type, body })) continue;
     // The FIRST number seen for a title is kept. Two closed issues sharing a
     // title are both finished work; which one a blocked row points at does
     // not change what it waits for.
@@ -319,7 +332,7 @@ const LIVE_DECOMPOSE: DecomposeGitHub = {
   openTitles: async repo => issueTitles(repo, "open"),
   /**
    * The same read, for closed issues, kept only where `closedIssueCounts`
-   * says the close is finished work by a trusted author.
+   * says the close is finished work, by a trusted author or by the plan (#2953).
    */
   closedTitles: async repo => issueTitles(repo, "closed"),
   /**
@@ -489,6 +502,7 @@ function acceptedSince(root: string, since: string): number {
   }
   const dir = join(root, "docs", "adr");
   const names = existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith(".md")).sort() : [];
+  const unmeasured: string[] = [];
   for (const name of names) {
     const path = `docs/adr/${name}`;
     const after = readFileSync(join(root, path), "utf-8");
@@ -499,11 +513,20 @@ function acceptedSince(root: string, since: string): number {
     }
     // Accepted by this push, or accepted already with rows added (#2366):
     // decompose files only the rows that have no issue yet.
-    if (adrPlacement(was === null ? null : was.stdout, after).kind === "none") continue;
+    const placement = adrPlacement(was === null ? null : was.stdout, after);
+    // #2955: a status no reader knows places nothing and says so. The run
+    // refuses after naming every such ADR, so the workflow stops red rather
+    // than reading the ADR as "not accepted" on a green run.
+    if (placement.kind === "unmeasured") {
+      unmeasured.push(`plan-issues: UNMEASURED — ${path} ${placement.why}. Nothing is placed from it.`);
+      continue;
+    }
+    if (placement.kind === "none") continue;
     if (hasDecompositionTable(after)) console.log(path);
     else console.error(`plan-issues: ${path} was accepted, and carries no Decomposition table — nothing to place.`);
   }
-  return 0;
+  for (const line of unmeasured) console.error(line);
+  return unmeasured.length > 0 ? REFUSAL_EXIT : 0;
 }
 
 async function decompose(

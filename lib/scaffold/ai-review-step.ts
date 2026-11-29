@@ -1615,6 +1615,12 @@ export function vertexCiConfig(ci: unknown): VertexCiDecision {
         `(projects/N/locations/L/workloadIdentityPools/P/providers/R)`,
     );
   }
+  // Review of #2947: a region or model that is present and not a string is
+  // refused, never read as absent. Read as absent, the default replaced the
+  // consumer's value with no line saying so, which is what CRC-B16 exists to stop.
+  for (const k of ["region", "model"] as const) {
+    if (k in block && typeof block[k] !== "string") return refuse(`ci.vertex.${k} is ${JSON.stringify(block[k])}, not a string`);
+  }
   if (!VERTEX_REGION.test(region)) return refuse(`ci.vertex.region is not a Vertex location`);
   if (!EXACT_MODEL_PATTERN.test(model)) {
     return refuse(
@@ -2178,10 +2184,11 @@ export const AI_REVIEW_CARRY_STEP_NAME =
  * ref, which already contains the base, so `diff <base> HEAD` is the pull
  * request's own change set.
  *
- * If the base moved between the merge ref being built and this fetch, the
- * set is WIDER than the pull request. That is the direction this is allowed
- * to be wrong in — a wider set demotes fewer findings, and a finding that
- * keeps blocking is a finding somebody reads.
+ * The `<base>` is the merge ref's first parent ({@link AI_REVIEW_BUILT_ON_OUTPUT}),
+ * never the base branch as fetched at run time. It used to be the latter, on
+ * the reasoning that a moved base only widens the set and a wider set demotes
+ * fewer findings. In practice the reviewer read the wider list as the pull
+ * request's changes and raised blocking findings on main's newer files (#2970).
  */
 export const AI_REVIEW_CHANGED_FILES_PATH_VAR = "AI_REVIEW_CHANGED_FILES_PATH";
 
@@ -3368,6 +3375,32 @@ export function turnBudgetLever(depth: ReviewDepthDecision): string {
 }
 
 /**
+ * The model the generated job reviews on: the consumer's `ci.vertex.model` when
+ * the block was accepted, else `AI_REVIEW_MODEL`. A refused block pins nothing,
+ * because no part of it reaches the job. One binding, read by `--model` below
+ * and by `reviewModelPinNote`, so the note cannot name a model the job lacks.
+ */
+export function reviewModel(vertex: VertexCiDecision): string {
+  return vertex.config?.model ?? AI_REVIEW_MODEL;
+}
+
+/**
+ * #2926, CRC-B16: the scaffold's note when the config pins a review model other
+ * than the default, or `null` when the job reviews on the default. It names
+ * both and how to follow the default, and changes nothing: a pin is the
+ * consumer's to remove. One consumer kept `claude-sonnet-5` after the default
+ * moved, with nothing saying so, until it removed the key by hand (ADR-030).
+ */
+export function reviewModelPinNote(ci: unknown): string | null {
+  const model = reviewModel(vertexCiConfig(ci));
+  if (model === AI_REVIEW_MODEL) return null;
+  return (
+    `Review model: ci.vertex.model pins the AI review to ${model}; rungate's default is ` +
+    `${AI_REVIEW_MODEL}. The pin is kept. Remove ci.vertex.model to follow the default.`
+  );
+}
+
+/**
  * The `claude_args` line, with the model the consumer's config resolved.
  *
  * A function rather than a constant because the model is now a `ci.vertex`
@@ -3382,7 +3415,7 @@ export function turnBudgetLever(depth: ReviewDepthDecision): string {
  * whole subject.
  */
 export function aiReviewClaudeArgs(vertex: VertexCiDecision, depth: ReviewDepthDecision = AI_REVIEW_UNSET_DEPTH): string {
-  const model = vertex.config?.model ?? AI_REVIEW_MODEL;
+  const model = reviewModel(vertex);
   return (
     `--model ${model} --max-turns ${depth.maxTurns} ` +
     `--allowedTools ${AI_REVIEW_ALLOWED_TOOLS} ` +
@@ -3460,6 +3493,16 @@ export const AI_REVIEW_CHECKOUT_STEP_NAME = "Check out the pull request";
 
 /** The step that reports the reviewer having written outside its one file. */
 export const AI_REVIEW_DRIFT_STEP_ID = "ai-review-drift";
+
+/**
+ * #2950: the drift step's env names for the outcome and the execution file of
+ * the run it checks. A run whose action failed and left no execution file
+ * cannot say who changed the tree: the action may have stopped before the
+ * reviewer, or after it and before the write. So that tree is UNMEASURED,
+ * never counted as a reviewer write.
+ */
+export const AI_REVIEW_DRIFT_RUN_OUTCOME_VAR = "AI_REVIEW_DRIFT_RUN_OUTCOME";
+export const AI_REVIEW_DRIFT_RUN_EXECUTION_VAR = "AI_REVIEW_DRIFT_RUN_EXECUTION";
 
 export const AI_REVIEW_DRIFT_STEP_NAME = "Refuse a reviewer that modified the tree";
 
@@ -8418,6 +8461,26 @@ export const AI_REVIEW_BASE_REMOTE_OUTPUT = "base_remote";
 
 export const AI_REVIEW_BASE_REMOTE_VAR = "AI_REVIEW_BASE_REMOTE";
 
+/**
+ * #2970. The commit the checked-out merge ref was built on: its FIRST PARENT,
+ * published by the restore step for the changed-files step to diff against.
+ *
+ * Not `AI_REVIEW_BASE_REMOTE_OUTPUT`. That ref is the base branch as the
+ * restore step fetched it, at run time, and a re-run keeps the original
+ * event's merge ref while fetching the base fresh. Once the base moves, a diff
+ * against it hands the reviewer the base's newer commits, reversed, as the
+ * pull request's own changes. A consumer at 0.8.48 got a blocking finding on
+ * a file its pull request never touched that way.
+ *
+ * Read from the commit object's header, because the checkout is
+ * `fetch-depth: 1` and `HEAD^1` does not resolve in a shallow clone; fetched
+ * by id when the checkout lacks it. When it can be neither read nor fetched,
+ * nothing is published, and the changed-files step writes no list.
+ */
+export const AI_REVIEW_BUILT_ON_OUTPUT = "built_on";
+
+export const AI_REVIEW_BUILT_ON_VAR = "AI_REVIEW_BUILT_ON";
+
 /** The env var the auth header is passed through, never a command line. */
 export const AI_REVIEW_GIT_AUTH_VAR = "AI_REVIEW_GIT_AUTH";
 
@@ -8478,6 +8541,13 @@ export const AI_REVIEW_QUEUE_EVENT = "merge_group";
  * no part of it and must not be read as adding one.
  */
 export const AI_REVIEW_PUSH_EVENT = "push";
+
+/**
+ * #2970, review round 2: the event whose checkout is GitHub's merge commit,
+ * two parents, the first the base it was built on. On it a HEAD with any other
+ * number of parents has no built-on commit to read.
+ */
+export const AI_REVIEW_PULL_REQUEST_EVENT = "pull_request";
 
 /**
  * The one spelling of "this run is a push, so there is no pull request".
@@ -8614,6 +8684,21 @@ export function buildRestoreScript(): string {
     `it report UNMEASURED rather than measuring against a ref this step ` +
     `invented.`;
 
+  const builtOnUnread =
+    `no parent could be read from the checked-out commit, so the commit this pull request's ` +
+    `merge ref was built on is unknown. The changed-file list will not be taken, ` +
+    `and the scope reading is UNMEASURED; it is never taken against the base fetched ` +
+    `at run time, which may have moved since (#2970).`;
+  const builtOnNotMerge =
+    `so the commit this pull request was built on cannot be told. The changed-file ` +
+    `list will not be taken, and the scope reading is UNMEASURED; it is never taken ` +
+    `against the base fetched at run time, or against the pull request's own ` +
+    `previous commit (#2970).`;
+  const builtOnUnfetched =
+    `the commit this pull request's merge ref was built on, so the changed-file ` +
+    `list will not be taken and the scope reading is UNMEASURED. It is never taken ` +
+    `against the base fetched at run time, which may have moved since (#2970)`;
+
   return `# Generated by rungate — lib/scaffold/ai-review-step.ts. Do not edit.
 set -uo pipefail
 
@@ -8674,6 +8759,43 @@ if ! out=$(${AI_REVIEW_GIT_KEYS_ONLY} --config-env=http.extraheader=${AI_REVIEW_
   exit ${AI_REVIEW_REQUIRED_EXIT}
 fi
 
+# #2970. The commit the checked-out merge ref was built on, for the
+# changed-files step: HEAD's first parent, from the commit's own header,
+# because this checkout is shallow and \`HEAD^1\` does not resolve. The header
+# ends at the first blank line, so a "parent" line in the message is never
+# read. Fetched by id, with the credential above, only when the checkout lacks
+# it, which is the case once the base has moved. A commit that cannot be read
+# or fetched is published as nothing, never replaced by the base fetched
+# above: the changed-files step then writes no list and says UNMEASURED.
+#
+# On a pull_request the checkout must be GitHub's merge commit, two parents.
+# A single-parent HEAD there would make its first parent the pull request's
+# own previous commit, and the list would shrink to the last commit's files
+# (review of #3000, round 2). Counted in this shell, no pipeline: the
+# parents are the header's \`parent\` lines.
+built_on=""
+n_parents=0
+if header=$(${AI_REVIEW_GIT_KEYS_ONLY} cat-file -p HEAD 2>/dev/null); then
+  if parents=$(sed -n '/^$/q; s/^parent //p' <<< "\${header}"); then
+    for p in \${parents}; do
+      n_parents=$((n_parents + 1))
+      [ -n "\${built_on}" ] || built_on="\${p}"
+    done
+  fi
+fi
+if [ -n "\${built_on}" ] && [ "\${${AI_REVIEW_EVENT_VAR}:-}" = "${AI_REVIEW_PULL_REQUEST_EVENT}" ] && [ "\${n_parents}" -ne 2 ]; then
+  echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::the checked-out commit has $(escape_annotation "\${n_parents}") parent(s), not the two of the merge commit a pull_request checks out, ${builtOnNotMerge}" >&2
+  built_on=""
+elif [ -z "\${built_on}" ]; then
+  echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::${builtOnUnread}" >&2
+elif ! ${AI_REVIEW_GIT_KEYS_ONLY} cat-file -e "\${built_on}^{commit}" 2>/dev/null; then
+  if ! out=$(${AI_REVIEW_GIT_KEYS_ONLY} --config-env=http.extraheader=${AI_REVIEW_GIT_AUTH_VAR} fetch --no-tags --depth=1 \\
+    origin "\${built_on}" 2>&1); then
+    echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::could not fetch $(escape_annotation "\${built_on}"), ${builtOnUnfetched}: $(escape_annotation "\${out}")" >&2
+    built_on=""
+  fi
+fi
+
 unset ${AI_REVIEW_GIT_AUTH_VAR}
 
 # \`git rm\` first, then restore. A bare \`git checkout <base> -- <dir>\` writes
@@ -8718,6 +8840,13 @@ fi
 if ! grep -qF "${AI_REVIEW_BASE_REMOTE_OUTPUT}=\${base_remote}" "\${GITHUB_OUTPUT}"; then
   echo "::error title=${AI_REVIEW_DRIFT_TITLE}::${outputGone}" >&2
   exit ${AI_REVIEW_REQUIRED_EXIT}
+fi
+
+# #2970. Published only when read, so an empty value downstream means one thing.
+if [ -n "\${built_on}" ]; then
+  if ! out=$( { echo "${AI_REVIEW_BUILT_ON_OUTPUT}=\${built_on}" >> "\${GITHUB_OUTPUT}"; } 2>&1 ); then
+    echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::could not publish $(escape_annotation "\${built_on}"), ${builtOnUnfetched}: $(escape_annotation "\${out}")" >&2
+  fi
 fi
 `;
 }
@@ -9952,9 +10081,11 @@ export function buildChangedFilesScript(): string {
     `checking whether it names a file this pull request touches.`;
 
   const noBase =
-    `the base ref is empty, so the pull request's changed paths could not be ` +
-    `determined and the scope reading is UNMEASURED. The restore step publishes ` +
-    `this ref; an empty value here means that step did not reach its output.`;
+    `the commit this pull request's merge ref was built on is empty, so the pull ` +
+    `request's changed paths could not be determined and the scope reading is ` +
+    `UNMEASURED. The restore step publishes it; an empty value means that step ` +
+    `could not read or fetch it, or did not reach its output. The list is never ` +
+    `taken against the base fetched at run time, which may have moved since (#2970).`;
 
   const diffFailed =
     `git diff against the base failed, so NO changed-path list was written — ` +
@@ -9988,17 +10119,18 @@ fi
 # stale file is reachable.
 rm -f "\${dest}" "\${dest}.partial"
 
-base="\${${AI_REVIEW_BASE_REMOTE_VAR}:-}"
+# #2970: the merge ref's first parent, never the base as fetched at run time.
+base="\${${AI_REVIEW_BUILT_ON_VAR}:-}"
 if [ -z "\${base}" ]; then
   echo "::warning title=${AI_REVIEW_CHANGED_FILES_TITLE}::${noBase}" >&2
   exit 0
 fi
 
 # TWO DOTS, not three. The checkout is \`fetch-depth: 1\` and the restore
-# step fetches the base at \`--depth=1\`, so there is no merge base and
-# \`base...HEAD\` fails on every runner. On a \`pull_request\` the checkout is
-# the MERGE ref, which already contains the base, so the two-dot form is the
-# pull request's own change set.
+# step fetches at \`--depth=1\`, so there is no merge base and \`base...HEAD\`
+# fails on every runner. On a \`pull_request\` the checkout is the MERGE ref,
+# and \`base\` is the commit it was built on, so the two-dot form is exactly
+# what the merge brings, whatever the base branch did since (#2970).
 #
 # Redirected to \`.partial\` and checked on its own line. \`x=$(...)\` would
 # DISCARD the exit code, and under the runner's \`bash -e\` an assignment
@@ -10227,6 +10359,19 @@ export function buildDriftScript(): string {
     `start that. Paths`;
 
   const runtimeConfig = AI_REVIEW_RUNTIME_CONFIG_UNMEASURED;
+
+  const failedFirst =
+    `the review action failed and left no execution file: the run's outcome ` +
+    `is failure and its execution_file output is empty. The action writes ` +
+    `that file once the reviewer has run, so an empty one shows only that the ` +
+    `action stopped before writing it. Whether the reviewer ran at all is ` +
+    `UNMEASURED: the action may have failed before starting it, or the ` +
+    `reviewer may have run and the action stopped before the write. The tree ` +
+    `still differs from the baseline, and the action's own restore of the ` +
+    `untrusted paths can stop halfway, as it did on a lost network (#2950). ` +
+    `So these paths are not counted as a reviewer write; who changed them is ` +
+    `UNMEASURED, and the job stops here rather than review a tree nobody can ` +
+    `attribute. Paths`;
 
   return `# Generated by rungate — lib/scaffold/ai-review-step.ts. Do not edit.
 set -uo pipefail
@@ -10570,6 +10715,17 @@ fi
 # encoder as git's error output above, for the same reason and on the same
 # line as its capture — the first draft encoded only the second use, and a
 # value that is safe at one of its two uses is not encoded, it is lucky.
+#
+# #2950: a run whose action failed and left no execution file cannot say
+# whether the reviewer ran, so what is left here is UNMEASURED, not counted
+# as a reviewer write (review of #2963). Asked only now,
+# after the moved-base acquittal above, so a run that failed AFTER a clean
+# restore is still acquitted, and a run that reached the reviewer is refused
+# as before. An empty outcome is not a failure and falls through.
+if [ "\${${AI_REVIEW_DRIFT_RUN_OUTCOME_VAR}:-}" = failure ] && [ -z "\${${AI_REVIEW_DRIFT_RUN_EXECUTION_VAR}:-}" ]; then
+  echo "::error title=${AI_REVIEW_UNMEASURED_TITLE}::${failedFirst}: $(escape_annotation "\${added}")" >&2
+  exit ${AI_REVIEW_REQUIRED_EXIT}
+fi
 echo "::error title=${AI_REVIEW_DRIFT_TITLE}::The reviewer modified the tree it was reviewing: $(escape_annotation "\${added}"). A review that edits the code under review is not a result." >&2
 exit ${AI_REVIEW_REQUIRED_EXIT}
 `;
@@ -12299,11 +12455,11 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_CHANGED_FILES_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_CHANGED_FILES_BASENAME}`,
     // #1357: the line counts, written beside the list by the same step.
     `    ${AI_REVIEW_LINE_COUNTS_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_LINE_COUNTS_BASENAME}`,
-    // The ref the restore step resolved and published. Taken from the step
-    // output rather than re-derived from the event, so there is one decider
-    // for which commit the base is — the same reason the drift step reads it
-    // from here.
-    `    ${AI_REVIEW_BASE_REMOTE_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BASE_REMOTE_OUTPUT} }}`,
+    // #2970: the commit the merge ref was built on, as the restore step read
+    // and published it, so there is one decider for which commit that is. Not
+    // the base remote, which is the base branch as fetched at run time and may
+    // have moved since the merge ref was built.
+    `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
     `  run: |`,
     ...buildChangedFilesScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
   ];
@@ -12319,11 +12475,18 @@ export function buildReviewRunStep(
     ...buildBaselineScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
   ];
 
+  // #2950: the run each drift step checks, for its outcome and execution
+  // file. The step after the merge checks the last run.
+  const driftChecks = (k: number) => [
+    `    ${AI_REVIEW_DRIFT_RUN_OUTCOME_VAR}: \${{ steps.${AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outcome }}`,
+    `    ${AI_REVIEW_DRIFT_RUN_EXECUTION_VAR}: \${{ steps.${AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outputs.execution_file }}`,
+  ];
   const drift = [
     `- name: ${AI_REVIEW_DRIFT_STEP_NAME}`,
     `  id: ${AI_REVIEW_DRIFT_STEP_ID}`,
     `  env:`,
     `    AI_REVIEW_MODE: \${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode }}`,
+    ...driftChecks(AI_REVIEW_RUNS),
     `    ${AI_REVIEW_TREE_BEFORE_VAR}: \${{ steps.${AI_REVIEW_BASELINE_STEP_ID}.outputs.path }}`,
     // The seal (#843 finding 2). A step OUTPUT, so it is fixed when the
     // baseline step ends — unlike the file it is about, which stays writable
@@ -12341,10 +12504,12 @@ export function buildReviewRunStep(
   // #2674: the same step after each run but the last, so an edit one run made
   // is refused before a later run can revert it. The step above, after the
   // merge, checks the last run and keeps the id every reader knows.
+  const lastChecks = driftChecks(AI_REVIEW_RUNS);
   const driftAfterRun = (k: number) =>
     drift
       .map(l => (l === `- name: ${AI_REVIEW_DRIFT_STEP_NAME}` ? `- name: ${AI_REVIEW_DRIFT_STEP_NAME} (after run ${k} of ${AI_REVIEW_RUNS})` : l))
-      .map(l => (l === `  id: ${AI_REVIEW_DRIFT_STEP_ID}` ? `  id: ${aiReviewRunDriftStepId(k)}` : l));
+      .map(l => (l === `  id: ${AI_REVIEW_DRIFT_STEP_ID}` ? `  id: ${aiReviewRunDriftStepId(k)}` : l))
+      .map(l => (l === lastChecks[0] ? driftChecks(k)[0]! : l === lastChecks[1] ? driftChecks(k)[1]! : l));
 
   const report = [
     `- name: ${AI_REVIEW_RUN_STEP_NAME}`,

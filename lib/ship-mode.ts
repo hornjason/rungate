@@ -69,6 +69,21 @@ export class ShipModeError extends Error {
 const CONFIG_PATH = RUNGATE_CONFIG_RELATIVE_PATH;
 const SINCE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * A real calendar date, not only the shape of one (#2944): `2026-02-31` has
+ * the shape and names no day. Read back through UTC, a day that does not
+ * exist rolls over into another month and no longer matches what was written.
+ * `setUTCFullYear` rather than `Date.UTC`, which reads years 0 to 99 as 1900
+ * to 1999 and so refused a real day there (review of #2956).
+ */
+function isCalendarDate(value: string): boolean {
+  if (!SINCE_FORMAT.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
+  const t = new Date(0);
+  t.setUTCFullYear(y, m - 1, d);
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+
 function refuse(detail: string): never {
   throw new ShipModeError(`REFUSED: ${CONFIG_PATH} declares an unusable \`ship\` block — ${detail}`);
 }
@@ -132,6 +147,9 @@ export function resolveShipPolicy(harnessConfig: Record<string, unknown> | null 
   if (!SINCE_FORMAT.test(since)) {
     refuse(`\`ship.since\` is ${JSON.stringify(since)}, which is not a "YYYY-MM-DD" date`);
   }
+  if (!isCalendarDate(since)) {
+    refuse(`\`ship.since\` is ${JSON.stringify(since)}, which has the "YYYY-MM-DD" shape but is not a calendar date`);
+  }
   if (!nonEmptyString(reason)) {
     refuse(
       `\`ship.mode\` is "direct" but \`ship.reason\` is ${JSON.stringify(reason ?? null)}. ` +
@@ -159,10 +177,12 @@ export const SHIP_LAUNCH_SCRIPT = "workflows/ship.run.js";
  *
  * One binding, so there is one thing to mutate and the two modes cannot drift
  * into two renderers. The `"harness"` arm is byte-identical to what the
- * generator emitted before #911 except for the launch path #2288 changed —
- * `test/ship-mode.test.ts` asserts that
- * against the file in this repository rather than against a copy of the
- * string, so a reformat here is caught.
+ * generator emitted before #911 except for the launch path #2288 changed and
+ * the skill's new name, with a line for a machine without it, from #2930
+ * (ADR-029). `test/ship-mode.test.ts` pins it to that pre-#911 body by the
+ * body's recorded sha, applying only those changes, so a reformat here is
+ * caught. This repository's own rule file is compared with whichever mode
+ * it declares, which is direct today.
  */
 export function shipWorkflowRule(policy: ShipPolicy): string {
   if (policy.mode === "harness") {
@@ -175,12 +195,13 @@ description: All implementation work must go through the ship workflow — never
 When shipping an issue or implementing code changes, use the ship workflow:
 
 \`\`\`
-Skill("ship")  →  Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" })
+Skill("ship-issue")  →  Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" })
 \`\`\`
 
 **NEVER spawn Marcus, Quinn, or Rook directly with the Agent tool.** The ship workflow captures transcripts, runs compliance grading, and enforces gates. Spawning agents directly bypasses all measurement.
 
-If Skill("harness") or Skill("goal") fails, fall back to Skill("ship") with the issue number.
+If Skill("harness") or Skill("goal") fails, fall back to Skill("ship-issue") with the issue number.
+If Skill("ship-issue") is not available, invoke Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" }) directly with the issue number.
 `;
   }
 
@@ -193,7 +214,7 @@ description: This project ships DIRECTLY as of ${policy.since} — do not route 
 **This project is in direct-ship mode as of ${policy.since}: ${policy.reason}.**
 
 Shipping an issue without the ship workflow is the current, declared policy of
-this project. Do not call \`Skill("ship")\` and do not invoke
+this project. Do not call \`Skill("ship-issue")\` and do not invoke
 \`Workflow({ scriptPath: "${SHIP_LAUNCH_SCRIPT}" })\`. If another document tells you
 to, that document is out of date and this one is not: the mode is declared in
 \`${CONFIG_PATH}\` under \`ship\`, and this file is generated from it, so a
@@ -225,7 +246,7 @@ and the reason above are the answer.
 ## This is temporary, and reversible in one line
 
 Set \`ship.mode\` back to \`"harness"\` in \`${CONFIG_PATH}\` and re-scaffold.
-Nothing about the harness has been removed — \`Skill("ship")\` and
-\`workflows/ship.js\` are unchanged and still work.
+Nothing about the harness has been removed: \`workflows/ship.js\` still works,
+and \`Skill("ship-issue")\` launches it where that skill is installed.
 `;
 }
