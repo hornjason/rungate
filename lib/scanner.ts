@@ -19,7 +19,7 @@ import { resolveConfig } from "./config-loader";
 // instead of drifting apart (#380).
 import { isHarnessItself } from "./harness-identity";
 import { isSpecFile } from "./spec-listing";
-import { scanDocsDirectory } from "./doc-routing";
+import { regularOrSkipped, scanDocsDirectory } from "./doc-routing";
 import { agentTestCommand, testCommandDecision } from "./test-command";
 import { projectStateDerivation, projectStateKeyFileRows } from "./project-state-derivation";
 import type {
@@ -38,6 +38,16 @@ import type {
 
 // Re-export ProjectType for callers that need it
 export type { ProjectType } from "./generators/types";
+
+/**
+ * What `scanProject` returns: the scan, plus every path it found and did not
+ * read because the path is not a regular file (a FIFO, a socket, a directory
+ * named `*.md`, a dangling link), project-relative. A FIFO hung the scan
+ * forever before this; skipping it in silence would make an unread file look
+ * like an absent one, so it is named here instead (`regularOrSkipped` in
+ * `lib/doc-routing.ts` decides and records).
+ */
+export type ScannedProject = ProjectScan & { skippedNonRegular: string[] };
 
 // ── Project type detection ─────────────────────────────────────
 
@@ -116,8 +126,12 @@ function detectTechStack(root: string): string[] {
  * filter and #579's `criteriaNone` and `testable` derivation — each time
  * because a fix landed here and nobody knew a second implementation existed.
  * One derivation, so the next fix cannot land in only half of them (#827).
+ *
+ * A spec path that is not a regular file is never read; it goes into
+ * `skipped`. A caller that passes no `skipped` (the scaffold's copy in
+ * `lib/scaffold/steps.ts`) is still spared the hang, but is told nothing.
  */
-export function scanSpecs(root: string): SpecEntry[] {
+export function scanSpecs(root: string, skipped: string[] = []): SpecEntry[] {
   const specsDir = join(root, "specs");
   if (!existsSync(specsDir)) return [];
 
@@ -129,6 +143,7 @@ export function scanSpecs(root: string): SpecEntry[] {
   const specFiles = readdirSorted(specsDir).filter(isSpecFile);
 
   for (const f of specFiles) {
+    if (!regularOrSkipped(join(specsDir, f), `specs/${f}`, skipped)) continue;
     const content = readFileSync(join(specsDir, f), "utf-8");
     const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
     let governs = "";
@@ -159,11 +174,15 @@ export function scanSpecs(root: string): SpecEntry[] {
 
     for (const sub of specSubDirs) {
       const subPath = join(specsDir, sub);
-      const subFiles = readdirSorted(subPath).filter(f => f.endsWith(".md") && f !== "INDEX.md");
+      // A member that is not a regular file is named in `skipped`, and is not
+      // counted as a spec: the testable derivation below would read it.
+      const subFiles = readdirSorted(subPath)
+        .filter(f => f.endsWith(".md") && f !== "INDEX.md")
+        .filter(f => regularOrSkipped(join(subPath, f), `specs/${sub}/${f}`, skipped));
       if (subFiles.length > 0) {
         const indexPath = join(subPath, "INDEX.md");
         let groupGoverns = `${sub} (${subFiles.length} specs)`;
-        if (existsSync(indexPath)) {
+        if (existsSync(indexPath) && regularOrSkipped(indexPath, `specs/${sub}/INDEX.md`, skipped)) {
           const indexContent = readFileSync(indexPath, "utf-8");
           const fmMatch = indexContent.match(/^---\n([\s\S]*?)\n---/);
           if (fmMatch) {
@@ -319,7 +338,7 @@ function scanRefFiles(root: string): RefFile[] {
 
 // ── Doc routing scanning ───────────────────────────────────────
 
-function scanDocRouting(root: string, categories: Category[]): DocRoute[] {
+function scanDocRouting(root: string, categories: Category[], skipped: string[]): DocRoute[] {
   const docRouting: DocRoute[] = [];
 
   // Always include scaffold-generated files for idempotency (SC-364)
@@ -353,7 +372,7 @@ function scanDocRouting(root: string, categories: Category[]): DocRoute[] {
   // with its own inline `governs:` regex — which is how one site could learn
   // about a new frontmatter field and the other not.
   try {
-    docRouting.push(...scanDocsDirectory(join(root, "docs"), categories.map(c => c.dir)));
+    docRouting.push(...scanDocsDirectory(join(root, "docs"), categories.map(c => c.dir), skipped));
   } catch {}
 
   // The "filter to non-obvious mappings" that used to end this function is
@@ -370,10 +389,10 @@ function scanDocRouting(root: string, categories: Category[]): DocRoute[] {
 
 // ── Identity detection ─────────────────────────────────────────
 
-function detectIdentity(root: string, pkgDesc: string, type: ProjectType): string {
+function detectIdentity(root: string, pkgDesc: string, type: ProjectType, skipped: string[]): string {
   // Read README.md first paragraph
   const readmePath = join(root, "README.md");
-  if (existsSync(readmePath)) {
+  if (existsSync(readmePath) && regularOrSkipped(readmePath, "README.md", skipped)) {
     try {
       let readme = readFileSync(readmePath, "utf-8");
       // Normalize CRLF to LF for consistent parsing
@@ -420,9 +439,10 @@ function detectRepoUrl(root: string): string {
 
 // ── Makefile targets ───────────────────────────────────────────
 
-function scanMakeTargets(root: string): string {
+function scanMakeTargets(root: string, skipped: string[]): string {
   const makefile = join(root, "Makefile");
   if (!existsSync(makefile)) return "";
+  if (!regularOrSkipped(makefile, "Makefile", skipped)) return "";
 
   try {
     const content = readFileSync(makefile, "utf-8");
@@ -555,7 +575,7 @@ function countDeps(root: string): { deps: number; devDeps: number } {
 
 // ── Prompt routing scanning ────────────────────────────────────
 
-function scanPromptRouting(root: string, harness: Record<string, any> | null): Record<string, Array<{ file: string; when: string }>> {
+function scanPromptRouting(root: string, harness: Record<string, any> | null, skipped: string[]): Record<string, Array<{ file: string; when: string }>> {
   const defaultKeywords: Record<string, string[]> = {
     marcus: ["coding", "code", "standard", "implementation", "engineering", "convention", "principle"],
     quinn: ["testing", "test", "qa", "quality", "coverage"],
@@ -575,6 +595,7 @@ function scanPromptRouting(root: string, harness: Record<string, any> | null): R
   try {
     const promptFiles = readdirSorted(promptsDir).filter(f => f.endsWith(".md"));
     for (const f of promptFiles) {
+      if (!regularOrSkipped(join(promptsDir, f), `prompts/${f}`, skipped)) continue;
       const content = readFileSync(join(promptsDir, f), "utf-8");
       const lower = f.toLowerCase();
 
@@ -658,7 +679,7 @@ function detectPromptPrefix(root: string): string {
 
 // ── Main scanner ───────────────────────────────────────────────
 
-export function scanProject(root: string): ProjectScan {
+export function scanProject(root: string): ScannedProject {
   const type = detectProjectType(root);
   const pkgPath = join(root, "package.json");
   let pkgName = basename(root);
@@ -675,6 +696,9 @@ export function scanProject(root: string): ProjectScan {
   const harness = loadHarnessConfig(root);
   const categories = buildCategories();
   const { deps, devDeps } = countDeps(root);
+  // Every reader below that meets a path which is not a regular file names it
+  // here instead of reading it (`regularOrSkipped`).
+  const skipped: string[] = [];
 
   const harnessTemplatesDir = (() => {
     // Find templates relative to scanner location
@@ -690,22 +714,22 @@ export function scanProject(root: string): ProjectScan {
     name: pkgName,
     type,
     root,
-    identity: detectIdentity(root, pkgDesc, type),
+    identity: detectIdentity(root, pkgDesc, type, skipped),
     techStack: detectTechStack(root),
     repoUrl: detectRepoUrl(root),
     testCmd: detectTestCmd(root),
     agentTestCmd: agentTestCommand(root),
     keyFiles: scanKeyFiles(root),
-    specs: scanSpecs(root),
+    specs: scanSpecs(root, skipped),
     testFiles: scanTestFiles(root),
     refFiles: scanRefFiles(root),
-    docRouting: scanDocRouting(root, categories),
+    docRouting: scanDocRouting(root, categories, skipped),
     categories,
     consumers: detectConsumers(root),
     hasCodeMap: true, // Always true for idempotency — scaffold generates CODE-MAP.md (SC-364)
-    makeTargets: scanMakeTargets(root),
+    makeTargets: scanMakeTargets(root, skipped),
     sourceDirs: detectSourceDirectories(root),
-    promptRouting: scanPromptRouting(root, harness),
+    promptRouting: scanPromptRouting(root, harness, skipped),
     harnessConfig: harness,
     agentMeta: scanAgentMeta(harness),
     dirs: scanDirs(root),
@@ -715,5 +739,7 @@ export function scanProject(root: string): ProjectScan {
     routes: scanRoutes(root),
     harnessTemplatesDir,
     promptPrefix: detectPromptPrefix(root),
+    // Filled by the readers above as this object is built.
+    skippedNonRegular: skipped,
   };
 }

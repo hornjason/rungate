@@ -56,7 +56,7 @@
  * make it dead code that no mutation could distinguish from live code.
  */
 
-import { existsSync, readdirSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { parseFrontmatter } from "./frontmatter";
 
@@ -98,6 +98,31 @@ export type DocRoutingReading = "GOVERNS" | "UNMEASURED";
 export type TopLevelDocDecision =
   | { routed: true; need: string; reading: DocRoutingReading }
   | { routed: false; excludedBy: string };
+
+/**
+ * The one decider of whether a scan may read a path: it must be a regular
+ * file. Opening a FIFO for reading blocks until a writer appears, so a
+ * `readFileSync` on one hung `scanProject` forever (#2860's prompt-audit hit
+ * it). `statSync` never opens the path, so asking cannot block.
+ *
+ * `statSync`, not `lstatSync` or a `Dirent`'s type: both of those call a
+ * symlink "not a file", which would skip every symlinked document. Following
+ * the link judges what a read would actually open, so a link to a FIFO is
+ * skipped and a link to a document is read. A path that no longer resolves (a
+ * dangling link) is not a regular file either.
+ *
+ * A path that fails is recorded in `skipped` by `relPath`, never dropped in
+ * silence: an entry the scan could not read is UNMEASURED, and a missing row
+ * would read as a file that was never there. `lib/scanner.ts` uses this for
+ * its readers under `docs/`, `specs/` and `prompts/`, and for `README.md` and
+ * `Makefile`; it lives here because the scanner already imports this module
+ * and this module cannot import the scanner.
+ */
+export function regularOrSkipped(absPath: string, relPath: string, skipped: string[]): boolean {
+  if (statSync(absPath, { throwIfNoEntry: false })?.isFile() === true) return true;
+  skipped.push(relPath);
+  return false;
+}
 
 /** `MAC-MINI-DEMO-SETUP.md` → `mac mini demo setup`. */
 export function filenameDescription(filename: string): string {
@@ -141,12 +166,22 @@ export function topLevelDocRoute(filename: string, content: string): TopLevelDoc
  *
  * The caller owns the categories because the two sites build that list from
  * their own configuration; everything else about the scan lives here.
+ *
+ * A top-level entry that is not a regular file is never read: its path goes
+ * into `skipped` instead (`regularOrSkipped`). A caller that passes no
+ * `skipped` (`lib/scaffold/steps.ts`) is still spared the hang, but is told
+ * nothing.
  */
-export function scanDocsDirectory(docsDir: string, categoryDirs: readonly string[]): DocRoutingRow[] {
+export function scanDocsDirectory(
+  docsDir: string,
+  categoryDirs: readonly string[],
+  skipped: string[] = [],
+): DocRoutingRow[] {
   if (!existsSync(docsDir)) return [];
   const rows: DocRoutingRow[] = [];
 
   for (const f of readdirSync(docsDir).filter(f => f.endsWith(".md"))) {
+    if (!regularOrSkipped(join(docsDir, f), `docs/${f}`, skipped)) continue;
     const decision = topLevelDocRoute(f, readFileSync(join(docsDir, f), "utf-8"));
     if (!decision.routed) continue;
     rows.push({ need: decision.need, file: `docs/${f}` });
