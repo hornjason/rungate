@@ -24,10 +24,14 @@ import {
   USER_PREFIX,
   USER_SURFACE_UNREAD,
   formatAudit,
-  generatedNames,
   lineOwners,
   orphanNote,
   preStampNote,
+  projectGeneratedSet,
+  recordedProfile,
+  undecidedLine,
+  undecidedNote,
+  type GeneratedSet,
   looksLikeRepoPath,
   promptAudit,
   upstreamBodies,
@@ -40,6 +44,7 @@ import { generateScopedRules } from "../lib/generators/agents-md";
 import { mockProjectScan } from "../lib/generators/types";
 import { SURFACE_LINTS, USER_SURFACE, UnreadSurface, WALK_ENTRY_CAP, lintRenderedTree, presenceRecorder, readRenderedSurface } from "../lib/surface-lint";
 import { ACCEPT_GENERATED_RULE, acceptGeneratedAdvice, generatedVersionSteps, stampProvenance } from "../lib/rule-provenance";
+import { PROFILE_RECORD_PATH, RULES_NOT_MINIMAL, profileRecord } from "../lib/scaffold/profiles";
 import { commitFixture, initFixtureRepo } from "./helpers/git-fixture";
 
 const ROOT = join(import.meta.dir, "..");
@@ -47,19 +52,25 @@ const FIXTURE = join(import.meta.dir, "fixtures", "golden-project");
 const scratch = mkdtempSync(join(tmpdir(), "rg-2606-prompt-audit-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
+/** `rungate scaffold <root> --fix`, the consumer's own command, asserted to exit 0; its stdout. */
+function scaffoldFix(root: string, ...args: string[]): string {
+  const r = spawnSync("bun", [join(ROOT, "bin", "rungate.ts"), "scaffold", root, "--fix", ...args], {
+    cwd: root,
+    encoding: "utf-8",
+    timeout: 120_000,
+    env: { ...process.env, GITHUB_TOKEN: "", GH_TOKEN: "", GITHUB_API_URL: "http://127.0.0.1:1" },
+  });
+  expect(r.status, r.stderr).toBe(0);
+  return r.stdout;
+}
+
 let rendered = "";
 beforeAll(() => {
   rendered = join(scratch, "rendered");
   cpSync(FIXTURE, rendered, { recursive: true });
   initFixtureRepo(rendered);
   commitFixture(rendered, "init fixture consumer");
-  const r = spawnSync("bun", [join(ROOT, "bin", "rungate.ts"), "scaffold", rendered, "--fix"], {
-    cwd: rendered,
-    encoding: "utf-8",
-    timeout: 120_000,
-    env: { ...process.env, GITHUB_TOKEN: "", GH_TOKEN: "", GITHUB_API_URL: "http://127.0.0.1:1" },
-  });
-  expect(r.status, r.stderr).toBe(0);
+  scaffoldFix(rendered);
 }, 180_000);
 
 /**
@@ -241,23 +252,23 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
   });
 
   test("the generator decides which rule names are rungate's, so a new generated rule needs no second list", () => {
-    const { rules, commands } = generatedNames();
+    const set = fullSet();
     for (const r of readdirSync(join(rendered, ".claude", "rules"))) {
       const text = readFileSync(join(rendered, ".claude", "rules", r), "utf-8");
-      if (/^generated-sha:/m.test(text)) expect(rules.has(r), `${r} is stamped by the scaffold but not a generated name`).toBe(true);
+      if (/^generated-sha:/m.test(text)) expect(set.files.has(`.claude/rules/${r}`), `${r} is stamped by the scaffold but not in the generated set`).toBe(true);
     }
-    expect([...commands].sort()).toEqual(["board.md", "dry-run.md", "work-loop.md"]);
+    expect([...set.files.keys()].filter(p => p.startsWith(".claude/commands/")).sort()).toEqual([".claude/commands/board.md", ".claude/commands/dry-run.md", ".claude/commands/work-loop.md"]);
     // #2835: a generated name decides no owner; it only earns the note.
-    expect(lineOwners(".claude/rules/docs-routing.md", "no stamp at all\n", presenceRecorder().presence).every(o => o === "consumer")).toBe(true);
-    expect(preStampNote(".claude/rules/docs-routing.md", "no stamp at all\n")).toContain(ACCEPT_GENERATED_RULE);
-    expect(preStampNote(".claude/rules/our-own.md", "no stamp at all\n"), "a name the generator never writes").toBeNull();
+    expect(lineOwners(".claude/rules/docs-routing.md", "no stamp at all\n", presenceRecorder().presence, undefined, set).every(o => o === "consumer")).toBe(true);
+    expect(preStampNote(".claude/rules/docs-routing.md", "no stamp at all\n", set)).toContain(ACCEPT_GENERATED_RULE);
+    expect(preStampNote(".claude/rules/our-own.md", "no stamp at all\n", set), "a name the generator never writes").toBeNull();
     const stampedEdited = readFileSync(join(rendered, ".claude", "rules", "docs-routing.md"), "utf-8") + "\nan edit\n";
-    expect(preStampNote(".claude/rules/docs-routing.md", stampedEdited), "an edited stamped file would lose the edit").toBeNull();
+    expect(preStampNote(".claude/rules/docs-routing.md", stampedEdited, set), "an edited stamped file would lose the edit").toBeNull();
     // Review of #2852, round 5: the note says what the audit read and gives the
     // one command; it makes no promise about what the scaffold does on its own,
     // because each promise it made was wrong for some file (a `## Project-owned`
     // section is always kept, never adopted).
-    const note = preStampNote(".claude/rules/docs-routing.md", "no stamp at all\n") ?? "";
+    const note = preStampNote(".claude/rules/docs-routing.md", "no stamp at all\n", set) ?? "";
     expect(note).toContain("this audit reads it as yours");
     for (const promise of ["decides", "adopt", "keeps it", "will "]) expect(note, promise).not.toContain(promise);
     expect(note.endsWith(generatedVersionSteps("no stamp at all\n")), "the note's steps are the shared ones, not a copy").toBe(true);
@@ -265,7 +276,7 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
     expect(acceptGeneratedAdvice("no stamp at all\n")).toContain(`re-run \`${ACCEPT_GENERATED_RULE}\``);
     // Round 3 of #2852: a delete discards a `## Project-owned` section too, and
     // both surfaces that advise one say so.
-    for (const advice of [acceptGeneratedAdvice("no stamp at all\n"), acceptGeneratedAdvice(null), preStampNote(".claude/rules/docs-routing.md", "no stamp at all\n") ?? ""]) {
+    for (const advice of [acceptGeneratedAdvice("no stamp at all\n"), acceptGeneratedAdvice(null), preStampNote(".claude/rules/docs-routing.md", "no stamp at all\n", set) ?? ""]) {
       expect(advice, advice).toContain("discards everything in it, a `## Project-owned` section included");
     }
     expect(acceptGeneratedAdvice(null)).toContain("to accept it, delete the file");
@@ -284,11 +295,12 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
   // never land. It is the project's to delete, and the finding says so.
   test("#2835: a stamped rule the generator no longer writes is the project's, and its findings say to delete it", () => {
     const stamped = readFileSync(join(rendered, ".claude", "rules", "docs-routing.md"), "utf-8");
-    expect(lineOwners(".claude/rules/docs-routing.md", stamped, presenceRecorder().presence).some(o => o === "harness")).toBe(true);
-    expect(lineOwners(".claude/rules/old-rule.md", stamped, presenceRecorder().presence).every(o => o === "consumer")).toBe(true);
-    expect(orphanNote(".claude/rules/old-rule.md", stamped)).toContain("no longer generates");
-    expect(orphanNote(".claude/rules/docs-routing.md", stamped)).toBeNull();
-    expect(orphanNote(".claude/rules/our-own.md", "no stamp at all\n")).toBeNull();
+    const set = fullSet();
+    expect(lineOwners(".claude/rules/docs-routing.md", stamped, presenceRecorder().presence, undefined, set).some(o => o === "harness")).toBe(true);
+    expect(lineOwners(".claude/rules/old-rule.md", stamped, presenceRecorder().presence, undefined, set).every(o => o === "consumer")).toBe(true);
+    expect(orphanNote(".claude/rules/old-rule.md", stamped, set)).toContain("no longer generates");
+    expect(orphanNote(".claude/rules/docs-routing.md", stamped, set)).toBeNull();
+    expect(orphanNote(".claude/rules/our-own.md", "no stamp at all\n", set)).toBeNull();
 
     const artifact = "Read the files in ${SOURCE_DIRS} first.";
     const root = restamped(planted([".claude/rules/old-rule.md", `---\ndescription: a rule an older rungate generated\n---\n\n${artifact}\n`]), ".claude/rules/old-rule.md");
@@ -342,7 +354,7 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
     expect(after).toMatch(/^generated-sha:/m);
     expect(after).not.toContain("(3 files)");
     expect(promptAudit(root).findings.filter(f => f.file === ".claude/rules/docs-routing.md")).toEqual([]);
-    expect(lineOwners(".claude/rules/docs-routing.md", after, presenceRecorder().presence).includes("harness")).toBe(true);
+    expect(lineOwners(".claude/rules/docs-routing.md", after, presenceRecorder().presence, undefined, projectGeneratedSet(root, { status: "recorded", profile: "full" })).includes("harness")).toBe(true);
   }, 300_000);
 
   test("rungate's findings become upstream drafts, the project's do not, and nothing is filed", () => {
@@ -409,6 +421,184 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
     expect(refused.stdout).not.toContain("finding(s)");
   });
 });
+
+/**
+ * #2860: the audit's owner for a rule or command file is `decideRuleWrite`'s
+ * decision over the project's own generated set. The scaffold records the profile it
+ * ran with in `.claude/scaffold-profile.json`, the audit builds the project's
+ * generated set from `scanProject` and that profile, and it asks
+ * `decideRuleWrite` of each file. With no profile recorded, the files the
+ * profile decides are UNMEASURED rather than guessed.
+ */
+describe("#2860: the audit reads a rule's owner from the project's own generated set and recorded profile", () => {
+  const ARTIFACT = "Read the files in ${SOURCE_DIRS} first.";
+  /** A copy of `from` holding `rel` from the full render with the artifact appended, restamped as a render would. */
+  const withStampedRule = (from: string, rel: string): string => {
+    const root = join(scratch, `stamped-${Math.random().toString(36).slice(2)}`);
+    cpSync(from, root, { recursive: true });
+    writeFileSync(join(root, rel), stampProvenance(readFileSync(join(rendered, rel), "utf-8") + `\n${ARTIFACT}\n`));
+    return root;
+  };
+  const artifactIn = (root: string, rel: string) => promptAudit(root).findings.filter(f => f.file === rel && f.lint === "template-artifact");
+
+  // A full render re-scaffolded with --profile minimal: the stamped rules
+  // minimal drops stay in the tree untouched, which is the issue's case. A
+  // tree minimal scaffolded from nothing has no config and no briefs, so the
+  // audit refuses it as not rendered before any owner is read.
+  let minimal = "";
+  beforeAll(() => {
+    minimal = join(scratch, "minimal");
+    cpSync(rendered, minimal, { recursive: true });
+    scaffoldFix(minimal, "--profile=minimal");
+  }, 180_000);
+
+  test("under --profile minimal, a stamped ship-workflow.md is the project's, with the delete note; under full it is rungate's", () => {
+    const rel = ".claude/rules/ship-workflow.md";
+    expect(readFileSync(join(minimal, PROFILE_RECORD_PATH), "utf-8")).toBe(profileRecord("minimal"));
+    expect(readFileSync(join(minimal, rel), "utf-8"), "minimal rewrote or removed ship-workflow.md").toBe(readFileSync(join(rendered, rel), "utf-8"));
+    expect(readFileSync(join(minimal, rel), "utf-8")).toMatch(/^generated-sha:/m);
+    const inMinimal = withStampedRule(minimal, rel);
+    const found = artifactIn(inMinimal, rel);
+    expect(found.map(f => f.owner)).toEqual(["consumer"]);
+    expect(found[0]!.message).toContain("no longer generates");
+    expect([...upstreamBodies(promptAudit(inMinimal)).values()].join("\n")).not.toContain("ship-workflow.md");
+    // The same bytes in the full render are rungate's: the profile, not the file, moved the owner.
+    expect(artifactIn(withStampedRule(rendered, rel), rel).map(f => f.owner)).toEqual(["harness"]);
+  });
+
+  test("with no specs/, a stamped specs-routing.md is the project's, with the delete note; with specs/ it is rungate's", () => {
+    const rel = ".claude/rules/specs-routing.md";
+    const noSpecs = withStampedRule(rendered, rel);
+    rmSync(join(noSpecs, "specs"), { recursive: true, force: true });
+    const found = artifactIn(noSpecs, rel);
+    expect(found.map(f => f.owner)).toEqual(["consumer"]);
+    expect(found[0]!.message).toContain("no longer generates");
+    expect(artifactIn(withStampedRule(rendered, rel), rel).map(f => f.owner)).toEqual(["harness"]);
+  });
+
+  test("every file the profile decides is one RULES_NOT_MINIMAL names, and each is in the full render", () => {
+    expect([...RULES_NOT_MINIMAL.keys()].sort()).toEqual(["harness-managed.md", "ship-workflow.md"]);
+    for (const r of RULES_NOT_MINIMAL.keys()) expect(existsSync(join(rendered, ".claude", "rules", r)), r).toBe(true);
+  });
+
+  test("with no recorded profile, the files the profile decides are UNMEASURED and drafted nowhere; the rest still read as before", () => {
+    const root = withStampedRule(rendered, ".claude/rules/ship-workflow.md");
+    writeFileSync(join(root, ".claude/rules/key-files.md"), stampProvenance(readFileSync(join(rendered, ".claude/rules/key-files.md"), "utf-8") + `\n${ARTIFACT}\n`));
+    rmSync(join(root, ".claude", "scaffold-profile.json"), { force: true });
+    const audit = promptAudit(root);
+    const line = audit.unmeasured.find(u => u.includes("scaffold-profile.json"));
+    expect(line, audit.unmeasured.join("\n")).toBeDefined();
+    expect(line).toStartWith("UNMEASURED:");
+    expect(line).toContain(".claude/rules/ship-workflow.md");
+    expect(line).toContain(".claude/rules/harness-managed.md");
+    const found = audit.findings.filter(f => f.file === ".claude/rules/ship-workflow.md" && f.lint === "template-artifact");
+    expect(found.map(f => f.owner)).toEqual(["consumer"]);
+    expect(found[0]!.message).toContain("UNMEASURED");
+    expect([...upstreamBodies(audit).values()].join("\n")).not.toContain("ship-workflow.md");
+    // A file both profiles write is decided without the record.
+    expect(audit.findings.filter(f => f.file === ".claude/rules/key-files.md" && f.lint === "template-artifact").map(f => f.owner)).toEqual(["harness"]);
+  });
+
+  test("on the default profile with a directory config, the owner the audit gives every rule and command file is the action scaffold --fix prints for it", () => {
+    const root = planted();
+    const at = (rel: string) => join(root, rel);
+    const read = (rel: string) => readFileSync(at(rel), "utf-8");
+    const unstamp = (rel: string) => writeFileSync(at(rel), read(rel).replace(/^generated-sha:.*\n/m, ""));
+    const append = (rel: string, text: string) => writeFileSync(at(rel), `${read(rel)}\n${text}\n`);
+    // Unstamped and identical to the generator's output: the scaffold adopts it.
+    unstamp(".claude/rules/docs-routing.md");
+    unstamp(".claude/commands/dry-run.md");
+    // Stamped, edited, restamped: rungate's.
+    append(".claude/rules/agent-principles.md", "A line rungate wrote.");
+    restamped(root, ".claude/rules/agent-principles.md");
+    // Stamped and edited since: preserved.
+    append(".claude/rules/commands-routing.md", "An edit the project made.");
+    append(".claude/commands/board.md", "An edit the project made.");
+    // Unstamped and edited: preserved.
+    unstamp(".claude/rules/key-files.md");
+    append(".claude/rules/key-files.md", "An edit the project made.");
+    // A `## Project-owned` section: rewritten outside it.
+    append(".claude/rules/ship-workflow.md", "## Project-owned\n\nOur own line.");
+    // Stamped under a name no scaffold writes, and hand-written: untouched.
+    writeFileSync(at(".claude/rules/old-rule.md"), stampProvenance("---\ndescription: a rule an older rungate generated\n---\n\nOld.\n"));
+    writeFileSync(at(".claude/rules/our-own.md"), "---\ndescription: our own rule\n---\n\nOurs.\n");
+
+    const files = [".claude/rules", ".claude/commands"].flatMap(d => readdirSync(at(d)).map(f => `${d}/${f}`)).sort();
+    const audited = Object.fromEntries(files.map(rel => [rel, auditOwner(root, rel, read(rel))]));
+
+    const stdout = scaffoldFix(root);
+    const printed: Record<string, "harness" | "consumer"> = Object.fromEntries(files.map(rel => [rel, "consumer" as const]));
+    for (const m of stdout.matchAll(/^\s*(GENERATED|UPDATED|PRESERVED): (\.claude\/(?:rules|commands)\/\S+)/gm)) {
+      printed[m[2]!] = m[1] === "PRESERVED" ? "consumer" : "harness";
+    }
+    expect(audited).toEqual(printed);
+    // Not vacuous: each planted state reads the way the scaffold decides it.
+    expect(audited[".claude/rules/docs-routing.md"]).toBe("harness");
+    expect(audited[".claude/commands/dry-run.md"]).toBe("harness");
+    expect(audited[".claude/rules/agent-principles.md"]).toBe("harness");
+    expect(audited[".claude/rules/ship-workflow.md"]).toBe("harness");
+    expect(audited[".claude/rules/commands-routing.md"]).toBe("consumer");
+    expect(audited[".claude/commands/board.md"]).toBe("consumer");
+    expect(audited[".claude/rules/key-files.md"]).toBe("consumer");
+    expect(audited[".claude/rules/old-rule.md"]).toBe("consumer");
+    expect(audited[".claude/rules/our-own.md"]).toBe("consumer");
+  }, 300_000);
+
+  test("a record that is there and cannot be read, or names no profile, is UNMEASURED with its reason, never read as absent or as full", () => {
+    const cases: Array<[string, (root: string) => void, RegExp]> = [
+      ["a directory", root => mkdirSync(join(root, PROFILE_RECORD_PATH)), /could not be read \(\.claude\/scaffold-profile\.json \(/],
+      ["a dangling link", root => symlinkSync("nowhere.json", join(root, PROFILE_RECORD_PATH)), /could not be read \(\.claude\/scaffold-profile\.json \(ENOENT\)\)/],
+      ["not JSON", root => writeFileSync(join(root, PROFILE_RECORD_PATH), "{ not json"), /could not be read \(not JSON/],
+      ["a profile this scaffold has not got", root => writeFileSync(join(root, PROFILE_RECORD_PATH), '{"profile": "minimial"}'), /names no profile among full, minimal/],
+    ];
+    for (const [what, plant, reason] of cases) {
+      const root = withStampedRule(rendered, ".claude/rules/ship-workflow.md");
+      rmSync(join(root, PROFILE_RECORD_PATH), { force: true });
+      plant(root);
+      const audit = promptAudit(root);
+      const line = audit.unmeasured.find(u => u.includes("whether a scaffold rewrites"));
+      expect(line, `${what}: ${audit.unmeasured.join("\n")}`).toMatch(reason);
+      expect(audit.findings.filter(f => f.file === ".claude/rules/ship-workflow.md" && f.lint === "template-artifact").map(f => f.owner), what).toEqual(["consumer"]);
+    }
+  });
+
+  test("a rungate config that cannot be read leaves every rule and command owner UNMEASURED, and the audit still runs", () => {
+    const root = withStampedRule(rendered, ".claude/rules/key-files.md");
+    const config = join(root, ".claude", "rungate", "config.json");
+    rmSync(config);
+    symlinkSync("nowhere.json", config);
+    const audit = promptAudit(root);
+    const line = audit.unmeasured.find(u => u.includes("whether a scaffold rewrites"));
+    expect(line, audit.unmeasured.join("\n")).toContain("the rungate config cannot be read (ENOENT)");
+    expect(line).toContain(".claude/commands/board.md");
+    const found = audit.findings.filter(f => f.file === ".claude/rules/key-files.md" && f.lint === "template-artifact");
+    expect(found.map(f => f.owner)).toEqual(["consumer"]);
+    expect(found[0]!.message).toContain("UNMEASURED");
+    // A malformed config is not an unreadable one: it still throws, from here as from every reader.
+    rmSync(config);
+    writeFileSync(config, "{ not json");
+    expect(() => projectGeneratedSet(root, { status: "recorded", profile: "full" })).toThrow(SyntaxError);
+  });
+
+  test("the line and the note name the files, and say none is drafted upstream", () => {
+    const set: GeneratedSet = { files: new Map(), undecided: f => f.endsWith("x.md"), why: "a reason" };
+    expect(undecidedLine(set, ["b/x.md", "a/x.md", "a/y.md"])).toBe("UNMEASURED: whether a scaffold rewrites a/x.md, b/x.md is not known (a reason). Their findings are listed as this project's, and none is drafted upstream.");
+    expect(undecidedLine(set, ["a/y.md"])).toBeNull();
+    expect(undecidedNote("a/x.md", set)).toContain("drafted nowhere");
+    expect(undecidedNote("a/y.md", set)).toBeNull();
+  });
+});
+
+/** Whose a rule or command file is to the audit: rungate's when any of its lines is. */
+function auditOwner(root: string, rel: string, text: string): "harness" | "consumer" {
+  const set = projectGeneratedSet(root, recordedProfile(readRenderedSurface(root)));
+  return lineOwners(rel, text, presenceRecorder().presence, undefined, set).includes("harness") ? "harness" : "consumer";
+}
+
+/** The full render's generated set, read as the audit reads it. */
+function fullSet(): GeneratedSet {
+  return projectGeneratedSet(rendered, recordedProfile(readRenderedSurface(rendered)));
+}
 
 /**
  * #2778: Claude Code loads the user-level `~/.claude` CLAUDE.md, agents,

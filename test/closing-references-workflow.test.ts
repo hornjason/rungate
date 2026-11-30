@@ -85,6 +85,15 @@ describe("SC-2743: scaffold emits closing-references.yml as an owned workflow", 
     expect(String(step?.run)).toContain("filesTotal: .files.totalCount");
   });
 
+  // SC-2827: who opened the pull request is the reading the update bot's
+  // exemption is decided from, so the query asks for GitHub's author node and
+  // the step forwards it as it came.
+  test("SC-2827: the query asks who opened the pull request, and the step forwards it", () => {
+    const step = (doc.jobs[CLOSING_REFERENCES_JOB].steps as any[]).find(s => s.env?.QUERY);
+    expect(String(step?.env?.QUERY)).toContain("number body author { login __typename }");
+    expect(String(step?.run)).toContain("{number, body, author, files:");
+  });
+
   test("this repository's copy is the generated one, untouched", () => {
     const row = workflowCensus(ROOT).files.find(f => f.name === CLOSING_REFERENCES_WORKFLOW_FILE);
     expect(row?.status, row?.detail).toBe("generated-and-unchanged");

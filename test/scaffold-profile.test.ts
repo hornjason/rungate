@@ -24,6 +24,9 @@ import {
   isRuleIncluded,
   isStepIncluded,
   parseProfile,
+  parseProfileRecord,
+  PROFILE_RECORD_PATH,
+  profileRecord,
   RULES_NOT_MINIMAL,
   SCAFFOLD_PROFILES,
   STEPS_NOT_MINIMAL,
@@ -186,5 +189,28 @@ describe("#449 PROFILE-5: the predicates agree with the maps", () => {
     // A step not in the map runs under both.
     expect(isStepIncluded("createGitHooks", "minimal")).toBe(true);
     expect(isRuleIncluded("key-files.md", "minimal")).toBe(true);
+  });
+});
+
+describe("#2860 PROFILE-6: the scaffold records the profile it ran with", () => {
+  // Both directions in one case, for PROFILE-1's reason: a record that named
+  // one profile whatever ran would pass a one-sided check.
+  test(".claude/scaffold-profile.json names full under full and minimal under minimal", () => {
+    const record = (root: string) => JSON.parse(readFileSync(join(root, ".claude", "scaffold-profile.json"), "utf-8"));
+    expect(record(full)).toEqual({ profile: "full" });
+    expect(record(minimal)).toEqual({ profile: "minimal" });
+    expect(PROFILE_RECORD_PATH).toBe(".claude/scaffold-profile.json");
+    expect(readFileSync(join(minimal, PROFILE_RECORD_PATH), "utf-8")).toBe(profileRecord("minimal"));
+  });
+
+  test("the record reads back as the profile that wrote it, for every profile", () => {
+    for (const p of SCAFFOLD_PROFILES) expect(parseProfileRecord(profileRecord(p))).toEqual({ status: "recorded", profile: p });
+  });
+
+  test("a record that does not parse, or names no profile, is unreadable with its reason, never full", () => {
+    expect(parseProfileRecord("{ not json")).toMatchObject({ status: "unreadable", reason: expect.stringContaining("not JSON") });
+    for (const text of ['{"profile": "minimial"}', '{"profile": ""}', "{}", "null", '"full"', '{"profile": ["full"]}']) {
+      expect(parseProfileRecord(text), text).toEqual({ status: "unreadable", reason: "it names no profile among full, minimal" });
+    }
   });
 });

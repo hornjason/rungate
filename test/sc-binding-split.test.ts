@@ -596,7 +596,14 @@ const UNCLAIMED_RATCHET = 150;
 // the CRC-E3 describe in test/risk-tier.test.ts names it, and eleven
 // mutations of `lib/risk-tier.ts` with membership predicted before each run
 // stand in for a matchable assertion (2026-11-30).
-const CLAIMED_UNBINDABLE = 225;
+// 226: SC-2827 (#3112) ticked by `sync-sc-status --only SC-2827` —
+// closing-references passes a dependency bump the update bot opened, a claim
+// about which pull requests a command lets through that no registered
+// pattern expresses; the SC-2827 describe in
+// test/audit-closing-references.test.ts names it, and twelve hand mutations
+// with membership predicted before each run stand in for a matchable
+// assertion (2026-11-30).
+const CLAIMED_UNBINDABLE = 226;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

@@ -55,7 +55,7 @@ import {
 } from "../validators/spec-validators";
 import { ensureConfigTrackable, reportIgnoredOwnedFiles } from "../config-trackable";
 import type { ProjectType } from "../generators/types";
-import { DEFAULT_PROFILE, isStepIncluded, type ScaffoldProfile } from "./profiles";
+import { DEFAULT_PROFILE, isStepIncluded, PROFILE_RECORD_PATH, profileRecord, type ScaffoldProfile } from "./profiles";
 import { deferUndeclaredSpecs } from "./spec-scope";
 import { OWNED_FILES } from "./owned-files";
 
@@ -279,6 +279,9 @@ What does this workflow produce?
   // Phase 3.5: steps that DESCRIBE the project run last, so they describe the tree this run left (#123).
   reportExternalAdoptionStep(projectPath, actions);
   refreshScopedRulesStep(projectPath, projectType, actions, profile);
+  // #2860: both profiles, beside the step whose rule set the profile decides,
+  // so a later reader (prompt-audit) knows which rules the next run writes.
+  regenerateOwned(join(projectPath, PROFILE_RECORD_PATH), profileRecord(profile), PROFILE_RECORD_PATH, actions, "regenerate");
   // #2597 / SC-2796: AFTER the scoped rules are refreshed, so it measures the
   // rules this run left, not the ones it found.
   reportInstructionSurfaceStep(projectPath, actions);
