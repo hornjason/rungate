@@ -633,12 +633,15 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
   });
 
   test("#1528: a round that does not fit even without its remedies is still refused", () => {
-    // Retried once, then the floor refuses as AC-L18's does: no loop.
-    const huge = "x".repeat(AI_REVIEW_LEDGER_MAX_BODY + 8_000);
-    const r = runPersist(bigRound(huge, huge));
+    // Stripped once, then the floor refuses as AC-L18's does: no loop. The
+    // remedy is one character: a second large field would put the finding
+    // over Linux's 128 KiB limit on one `--argjson` argument, and the entry
+    // would fail to assemble before the floor is reached (CI, round 3).
+    const r = runPersist(bigRound("r", "x".repeat(AI_REVIEW_LEDGER_MAX_BODY + 8_000)));
     expect(r.status, r.stderr).toBe(0);
     expect(r.method, "an over-limit body was sent to the API").toBe(null);
-    expect(r.stdout).toContain("NOT recorded");
+    // The floor's own words: other refusals also say "NOT recorded".
+    expect(r.stdout).toContain("this round's entry alone renders to");
   });
 
   /**
