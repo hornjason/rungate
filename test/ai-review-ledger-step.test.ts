@@ -538,6 +538,67 @@ describe("CRC-N3: the ledger keeps a finding's class size, and says when there w
   });
 });
 
+/**
+ * #1528: the ledger keeps a finding's remedy.
+ *
+ * The remedy is the text the reviewer says should replace the cited line.
+ * The negative control has to read it from a recorded round, so a projection
+ * that dropped it would make every remedy read as "none offered". The key is
+ * always written, `null` when the reviewer gave none, so "no remedy offered"
+ * (`null`) and "this ledger predates the field" (no key) stay two facts, as
+ * `population` does above.
+ */
+describe("#1528: the ledger keeps a finding's remedy, and says when there was none", () => {
+  // Code is what a remedy carries, so the fixture carries what breaks a shell
+  // or a jq string on the way: a newline, `$`, backticks, both quotes and a
+  // backslash.
+  const REMEDY = 'const REDIRECT = /^(?:\\d*|&)>>?(?:&\\d+)?(.*)$/;\n// `$HOME` "kept" \'as is\'';
+  const WITH_REMEDY = { findings: [{ ...ONE_FINDING.findings[0], remedy: REMEDY }] };
+  const PROJECTED = ", remedy: (.remedy // null)";
+
+  test("#1528: a remedy reaches the ledger byte for byte", () => {
+    const r = runPersist({ payload: WITH_REMEDY });
+    expect(r.status, r.stderr).toBe(0);
+    const recorded = r.rounds?.at(-1)?.findings?.[0];
+    expect(recorded?.remedy, "the remedy was dropped or changed on the way to the ledger").toBe(REMEDY);
+  });
+
+  test("#1528: a finding without one is written with remedy null — recorded, and empty", () => {
+    const r = runPersist({ payload: ONE_FINDING });
+    expect(r.status, r.stderr).toBe(0);
+    const recorded = r.rounds?.at(-1)?.findings?.[0] as Record<string, unknown>;
+    expect("remedy" in recorded, "an absent key reads as a ledger that predates the field").toBe(true);
+    expect(recorded.remedy).toBeNull();
+  });
+
+  test("#1528: the MUTANT — the remedy dropped from the projection — records none", () => {
+    const real = buildPersistScript();
+    expect(
+      real.split(PROJECTED).length - 1,
+      "the projection moved — this row mutates a string that is no longer there",
+    ).toBe(1);
+    const r = runPersist({ payload: WITH_REMEDY, script: real.replace(PROJECTED, "") });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds?.at(-1)?.findings?.[0]?.remedy).toBeUndefined();
+  });
+
+  test("#1528: a recorded blocking finding with no remedy still reads back BLOCKED", () => {
+    // Optional, so its absence is a reading ("no remedy offered") and never
+    // BLOCKING_FINDING_INCOMPLETE, which would make the round UNMEASURED.
+    const blocking = {
+      verdict: "BLOCK",
+      findings: [{ ...ONE_FINDING.findings[0], failure_scenario: "given x, returns y" }],
+    };
+    const r = runPersist({ list: [], payload: blocking });
+    expect(r.status, r.stderr).toBe(0);
+    const entry = r.rounds![0];
+    expect(entry.findings[0].remedy).toBeNull();
+    const reading = readAiReviewFindings(JSON.stringify({ verdict: entry.verdict, findings: entry.findings }));
+    expect(reading.unmeasuredReasons).toEqual([]);
+    expect(reading.outcome, reading.detail.join(" | ")).toBe("BLOCKED");
+  });
+});
+
 describe("AC-L0 (#1168): the rig delivers its own fixture unmangled", () => {
   /**
    * The premise every upsert row rests on, asserted rather than assumed.
@@ -580,6 +641,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
       // `population` and `populationSearch` are `null` for the same reason
       // (CRC-N3): written, and empty, so the class-size rate reads this
       // finding as one whose reviewer gave none rather than as not recorded.
+      // `remedy` too (#1528): written, and empty, is "no remedy offered".
       {
         severity: "high",
         file: "lib/a.ts",
@@ -588,6 +650,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
         failure_scenario: null,
         population: null,
         populationSearch: null,
+        remedy: null,
       },
     ]);
     expect(r.rounds![0].round).toBe(2);

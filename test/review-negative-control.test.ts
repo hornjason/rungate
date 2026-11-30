@@ -847,24 +847,29 @@ describe("#1169: a contradictory payload is scored, not discarded", () => {
 });
 
 describe("#1225: the harmful-change count, and why it is UNMEASURED here", () => {
-  test("the findings contract carries no applicable remedy, so no remedy can be run", () => {
+  test("the findings contract carries a remedy now, and nothing runs it yet", () => {
     // Anthropic's clean-PR instrument counts findings "that would have led
     // someone to make a harmful change". Deriving that mechanically needs a
     // remedy you can APPLY: write the suggestion over the clean candidate,
     // re-run the command table, and count the rows that flip. The reading is
     // then the diff's, not a judgement about tone.
     //
-    // `AI_REVIEW_FINDING_FIELDS` has no such field. A finding carries a
-    // severity, a file, a line, a summary and a failure scenario — all prose
-    // except the location. So the harmful-change count is UNMEASURED here,
-    // and `FIRED` (a blocking finding on code proved behaviour-identical to
-    // its baseline) is the strongest thing the payload can support. Saying
-    // the number is unmeasured is the honest version; printing a zero would
-    // be a sweep whose detector is blind, reported as a clean result.
+    // Until #1528 `AI_REVIEW_FINDING_FIELDS` had no such field: a severity, a
+    // file, a line, a summary and a failure scenario, all prose except the
+    // location. So the harmful-change count was UNMEASURED, and `FIRED` (a
+    // blocking finding on code proved behaviour-identical to its baseline) was
+    // the strongest thing the payload could support.
     //
-    // This is a tripwire, not a decoration. The day the contract grows a
-    // remedy field this goes red, and the fix is to build the counter rather
-    // than to widen the list.
+    // This is a tripwire, not a decoration. It went red the day the contract
+    // grew a remedy field, which was #1528's first pull request.
+    //
+    // `remedy` (#1528) was judged on 2026-11-30 and IS a remedy: optional
+    // replacement text for the cited line, which can be written over the
+    // candidate and re-run. That first pull request only asks for it and
+    // records it in the ledger. Nothing reads it yet: the control does not
+    // score it and no counter applies it, so the harmful-change count is
+    // still UNMEASURED, and the control's README still says so. Building the
+    // counter is the work this tripwire existed to demand; it is not done.
     //
     // It is deliberately wider than the thing it detects: it fires on ANY new
     // member, so somebody has to judge each one. `population` (#1651) was
@@ -885,6 +890,7 @@ describe("#1225: the harmful-change count, and why it is UNMEASURED here", () =>
       "line",
       "population",
       "populationSearch",
+      "remedy",
       "severity",
       "summary",
     ]);

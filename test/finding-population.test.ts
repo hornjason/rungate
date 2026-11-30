@@ -36,6 +36,7 @@ import { join } from "path";
 import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_OPTIONAL_FINDING_FIELDS,
+  buildReviewPrompt,
 } from "../lib/scaffold/ai-review-step";
 import {
   AI_REVIEW_BLOCKING_REQUIRED_FIELDS,
@@ -185,14 +186,32 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
   // that red is the derivation working. The fix subtracts a list declared
   // beside the contract rather than re-listing exclusions in the deriving
   // module, so these three cases hold the arrangement together.
-  test("FP-12: population and its search are optional, and nothing else became so", () => {
-    expect(AI_REVIEW_OPTIONAL_FINDING_FIELDS).toEqual([
+  // #1528 added `remedy` to the list: "no remedy offered" is its own reading,
+  // and a required remedy would make every finding without one incomplete.
+  test("FP-12: population, its search and the remedy are optional, and nothing else became so", () => {
+    // `toStrictEqual`: `toEqual` reads a trailing `undefined` as absent, so an
+    // undeclared member would pass it.
+    expect(AI_REVIEW_OPTIONAL_FINDING_FIELDS).toStrictEqual([
       AI_REVIEW_FINDING_FIELDS.population,
       AI_REVIEW_FINDING_FIELDS.populationSearch,
+      AI_REVIEW_FINDING_FIELDS.remedy,
     ]);
     expect(AI_REVIEW_BLOCKING_REQUIRED_FIELDS).not.toContain(
       AI_REVIEW_FINDING_FIELDS.population,
     );
+    expect(AI_REVIEW_BLOCKING_REQUIRED_FIELDS).not.toContain(AI_REVIEW_FINDING_FIELDS.remedy);
+  });
+
+  // FP-22 (#1528): the prompt's one sentence about which members may be left
+  // off names exactly the optional list. Spelled by hand it went stale the
+  // moment a member was added, and the reviewer would be told the new
+  // optional member is required.
+  test("FP-22: the prompt names exactly the optional members as the ones it does not require", () => {
+    const prompt = buildReviewPrompt().replace(/\s+/g, " ");
+    const sentence = /Every member name above except (.*?) is required on every finding\./.exec(prompt);
+    expect(sentence, "the prompt no longer says which members are optional").not.toBeNull();
+    const named = [...sentence![1].matchAll(/`([^`]+)`/g)].map(m => m[1]);
+    expect(named).toEqual([...AI_REVIEW_OPTIONAL_FINDING_FIELDS]);
   });
 
   // Every optional name must be a member of the contract. A typo here would

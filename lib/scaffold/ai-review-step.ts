@@ -4740,6 +4740,16 @@ export const AI_REVIEW_FINDING_FIELDS = {
    * `populationVerdict` in `lib/scaffold/ai-review-findings.ts` holds the decision.
    */
   populationSearch: "populationSearch",
+  /**
+   * #1528: the text that should replace the cited line, as the fixed code
+   * would read. Optional: "no remedy offered" is its own reading.
+   *
+   * A structured field, so the negative control can write it over the
+   * candidate and re-run, rather than search `summary`'s prose for the plant.
+   * This member only asks for it and records it in the ledger; nothing reads
+   * it yet.
+   */
+  remedy: "remedy",
 } as const;
 
 /**
@@ -4761,6 +4771,7 @@ export const AI_REVIEW_FINDING_FIELDS = {
 export const AI_REVIEW_OPTIONAL_FINDING_FIELDS: readonly string[] = [
   AI_REVIEW_FINDING_FIELDS.population,
   AI_REVIEW_FINDING_FIELDS.populationSearch,
+  AI_REVIEW_FINDING_FIELDS.remedy,
 ];
 
 /**
@@ -6595,6 +6606,12 @@ export function buildReviewPrompt(
   const blocking = AI_REVIEW_BLOCKING_SEVERITIES.join(", ");
   const passive = AI_REVIEW_PASSIVE_SEVERITIES.join(", ");
   const f = AI_REVIEW_FINDING_FIELDS;
+  // #1528: the members the prompt says may be left off, read from the one
+  // optional list, so a member added there is not told to the reviewer as
+  // required.
+  const optional = AI_REVIEW_OPTIONAL_FINDING_FIELDS.map(name => `\`${name}\``);
+  const optionalList =
+    optional.length > 1 ? `${optional.slice(0, -1).join(", ")} and ${optional.at(-1)}` : optional.join("");
 
   // REFUSE a partial record rather than interpolating `undefined` into a
   // path. An index signature does not model a missing key, so a caller that
@@ -6923,15 +6940,16 @@ The payload is a single JSON object shaped exactly like this:
       "${f.summary}": "one sentence stating the defect",
       "${f.failureScenario}": "concrete inputs or state, then the wrong output",
       "${f.population}": 1,
-      "${f.populationSearch}": ["literal text you searched the cited file for"]
+      "${f.populationSearch}": ["literal text you searched the cited file for"],
+      "${f.remedy}": "the code that replaces the cited line"
     }
   ],
   "${AI_REVIEW_VERDICT_KEY}": "${AI_REVIEW_VERDICTS.join(" or ")}",
   "${AI_REVIEW_SUMMARY_KEY}": "the number of findings above, as a numeral, then one plain sentence"
 }
 
-Every member name above except \`${f.population}\` and
-\`${f.populationSearch}\` is required on every finding. A finding missing \`${f.file}\` or \`${f.summary}\` reaches a
+Every member name above except ${optionalList} is
+required on every finding. A finding missing \`${f.file}\` or \`${f.summary}\` reaches a
 maintainer as an annotation naming no code and no defect, which is the same
 as not reporting it.
 
@@ -6958,6 +6976,11 @@ and found nothing else, and a maintainer who believes it stops looking. The non-
 \`"${f.population}": 9\` costs the same one slot as a finding carrying 1 —
 there is never a reason to split a class across findings or to hold
 instances back for a later round.
+
+\`${f.remedy}\` is optional too: the exact text that should replace the cited
+line, as the fixed code reads (several lines if the fix needs them). Code
+only; the reasoning belongs in \`${f.summary}\`. Leave it off when you cannot
+write the fix.
 
 On a finding whose severity BLOCKS, that requirement is now read back and
 enforced: a blocking finding missing any of \`${f.file}\`, \`${f.line}\`,
@@ -12256,6 +12279,7 @@ fi
 # the reviewer gave none. Projected away, every finding read as *not
 # recorded* to the class-size rate (31 of 31 on PRs 2400-2448); always
 # written, a missing key means only "this ledger predates the field".
+# \`${AI_REVIEW_FINDING_FIELDS.remedy}\` is kept the same way (#1528): \`null\` is "no remedy offered".
 findings="null"
 # The verdict word's own default, and it is \`null\` rather than an empty
 # string for the three-state reason \`turns\` states: a round that recorded
@@ -12266,7 +12290,7 @@ findings="null"
 # docstring rather than left for a reader to discover.
 verdict="null"
 if [ -n "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ] && [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" ]; then
-  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
+  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (.${AI_REVIEW_FINDING_FIELDS.remedy} // null)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
     # Record the TEXT at each cited line, out of the checkout this round
     # reviewed. A later round cannot obtain it: \`actions/checkout\` above runs
     # at \`fetch-depth: 1\`, so the commit a finding was raised against is not
