@@ -5,7 +5,11 @@
  * Written for the trial reviewer's post-step (#732 AC-1/AC-2). The trial was
  * deleted in #2627. ADR-025 retired CRC-M18 (#2651), and this script is kept
  * for CRC-M13: its tool-call census is what that criterion needs the required
- * reviewer to report. Nothing invokes it yet.
+ * reviewer to report. Its caller is the CLI: `rungate read-review-execution`
+ * dispatches here (`lib/cli-commands.ts`, #1663), and `package.json`'s `files`
+ * ships it, so a consumer's `bunx rungate@<pin>` can run it. The required
+ * reviewer's no-payload route does not call it yet; that waits on a release
+ * carrying this registration.
  * Every decision is `reviewExecutionReading`'s; this file reads argv, reads a
  * file, prints, and exits. There is exactly ONE `process.exit` with a non-zero
  * argument in it and that argument is `REVIEW_UNMEASURED_EXIT`, declared once

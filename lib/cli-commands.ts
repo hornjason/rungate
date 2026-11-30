@@ -565,6 +565,17 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate record-ai-review-unmeasured --repo <owner/name> " +
       "[--head-sha <sha> | --pr <n> | --limit <n>] [--write]",
   },
+  // #1663: published so the required reviewer, which runs in a consumer's
+  // repository through `bunx rungate@<pin>`, has a command to call on its
+  // no-payload route. A script outside this registry and `files` does not
+  // exist for that caller.
+  "read-review-execution": {
+    script: "scripts/read-review-execution.ts",
+    summary: "Read what an AI review run did — tool calls by name, reviews posted — and refuse on UNMEASURED",
+    usage:
+      "rungate read-review-execution --execution-file <path> --reviews-before <n> --reviews-after <n> " +
+      "--files-read <n> --files-seen <n>   (exit 1 and UNMEASURED naming why when a count or the file is missing)",
+  },
 };
 
 /** The commands the AGENTS.md generator may publish to a consumer. */
