@@ -257,5 +257,8 @@ describe("#3149: an ADR written from the template agrees", () => {
     expect(template).toMatch(/^## Criteria$/m);
     expect(template).toContain("- {criterion}: {criterion-text}");
     expect(template).toMatch(/\*\*Blocked by\*\*: another row's criterion id/);
+    // Review of #3167, round 2: the id names every row serving it, the row
+    // itself included, so the template says a row cannot name its own.
+    expect(template.replace(/\s+/g, " ")).toContain("a row cannot name its own criterion");
   });
 });

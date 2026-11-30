@@ -21,8 +21,9 @@
  * A quote is a list item `- <id>: <text>`, as the ADR template writes it, or
  * `- <id> (<where>): <text>`, as ADR-031 wrote its own. The lines after it
  * that continue it are the ones `parseCriteria` would join to a spec line.
- * Whitespace runs read as one space; nothing else is normalised, so a
- * backtick or a full stop the spec line lacks is a difference.
+ * Whitespace runs read as one space and both ends are trimmed; nothing else
+ * is normalised, so a backtick or a full stop the spec line lacks is a
+ * difference.
  */
 
 import { hasPlanTable, parseDecompositionPlan } from "./issue-decomposition";

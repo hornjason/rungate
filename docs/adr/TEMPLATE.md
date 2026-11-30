@@ -70,10 +70,12 @@ the whole plan if any row breaks a rule, so check each one:
 - **Milestone**: the exact title of a milestone that exists, or `—` for
   none.
 - **Blocked by**: another row's criterion id (`SC-<N>`, which means every
-  row serving it), `#<issue>`, or `—`. Another row's Outcome word for word
-  is still read, as older plans write it, but renaming that row then breaks
-  the edge. A cycle is refused, and so is an id no row serves or a
-  `#<issue>` this repository does not hold.
+  row serving it, that row included, so a row cannot name its own
+  criterion), `#<issue>`, or `—`. Another row's Outcome word for word is
+  still read: older plans write it, and it is how a row waits for another
+  serving the same criterion, though renaming that row then breaks the
+  edge. A cycle is refused, and so is an id no row serves or a `#<issue>`
+  this repository does not hold.
 - **Blocks** (optional sixth column): existing issues, `#<issue>` only, that
   wait on this row once it exists. To use it, add `| Blocks |` to the header;
   every row then has six cells. An unknown or closed issue is refused.
