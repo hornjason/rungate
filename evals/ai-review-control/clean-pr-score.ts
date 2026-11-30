@@ -40,9 +40,10 @@
  *   cited, never excluded;
  * - **the unread rule**, over every score in the history: a score citing an
  *   `UNMEASURED` draw, or excluding an *unread* one (`UNMEASURED` and banking
- *   no findings, so nothing can show it did not fire), is not compared, and the
- *   history reads UNMEASURED. Applied to the latest score only, an earlier
- *   score's measured subset set the floor a later one was held to (#3063, V4Qy).
+ *   no finding: absent, null or an empty list, so nothing can show it did not
+ *   fire), is not compared, and the history reads UNMEASURED. Applied to the
+ *   latest score only, an earlier score's measured subset set the floor a
+ *   later one was held to (#3063, V4Qy).
  *
  * ## Why per subject, and why a rate
  *
@@ -98,7 +99,7 @@ export interface CaseTally {
   quiet: number;
   fired: number;
   unmeasured: number;
-  /** Of the `unmeasured`, how many bank no findings, so nothing can show they did not fire. */
+  /** Of the `unmeasured`, how many bank no finding (absent, null or empty), so nothing can show they did not fire. */
   unread: number;
 }
 
@@ -176,7 +177,7 @@ const CLEAN_PR_SCORES_WHAT =
   "evals/ai-review-control/clean-pr-score.ts, and test/clean-pr-score.test.ts regenerates it in CI and fails when " +
   "this file differs by a byte, so never edit it by hand. Each entry is dated and named by the blocks it cites. " +
   "Each cited and excluded case carries its tally: draws, and how many scored QUIET, FIRED or UNMEASURED under the " +
-  "control's current rule, and how many of the UNMEASURED bank no findings (unread). `subjects` sums the cited " +
+  "control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited " +
   "tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above " +
   "the lowest rate an earlier entry measured for it, or when any entry cites an UNMEASURED draw or excludes an " +
   "unread one. This is not the criterion's own number: findings that would have led to a harmful change stay " +
@@ -232,7 +233,9 @@ type DrawOutcome = "QUIET" | "FIRED" | "UNMEASURED" | "UNREAD";
  * UNMEASURED, because a payload that could not be read is decided before any
  * scope (#1533), but one that banks findings is re-scored too, and refused if
  * they fire: otherwise the label alone would keep a FIRED out of the score
- * (security review of #3063). One that banks none is UNREAD.
+ * (security review of #3063). One that banks no finding, whether its
+ * findings are absent, null or an empty list, is UNREAD: an UNMEASURED draw
+ * with an empty list is no evidence of what the reviewer reported (#3110).
  */
 function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): DrawOutcome {
   const outcome = draw.scoreOutcome;
@@ -245,8 +248,8 @@ function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): Dr
   const inPayload = isObject(draw.payload);
   if (inPayload && "findings" in draw) refuse(`${where} carries findings in two places, \`findings\` and \`payload.findings\`.`);
   const findings = inPayload ? (draw.payload as Json).findings : draw.findings;
+  if (outcome === "UNMEASURED" && (!Array.isArray(findings) || findings.length === 0)) return "UNREAD";
   if (!Array.isArray(findings)) {
-    if (outcome === "UNMEASURED") return "UNREAD";
     refuse(`${where} is scored ${outcome} and banks no findings, so it cannot be re-scored.`);
   }
   const blocking: Json[] = [];
@@ -403,7 +406,7 @@ function unreadDraws(scores: CleanPrScore[]): string[] {
       if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
     }
     for (const e of score.excluded) {
-      if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no findings`);
+      if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no finding`);
     }
   }
   return out;

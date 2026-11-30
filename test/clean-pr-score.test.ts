@@ -355,6 +355,21 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
     expect(() => withLater(cited)).toThrow(`laterReadings/${SLR} draw 1 is labelled UNMEASURED and its findings fire`);
   });
 
+  // #3110 round 1 (hlbV, hldC): `findings: []` read as banked findings, so an
+  // excluded UNMEASURED draw that banked nothing escaped the unread rule.
+  test("an UNMEASURED draw banking an empty findings list is unread, as one banking null or none is", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]);
+    const plan: CleanPrPlannedScore = { ...citeAll("laterReadings", later), excluded: [{ block: "otherReadings", subject: SLR, why: "no verdict" }] };
+    for (const d of [{ scoreOutcome: "UNMEASURED", findings: [] }, { scoreOutcome: "UNMEASURED" }, unread]) {
+      const history = withLater(later, plan, { otherReadings: block("2026-11-29", [{ subject: SLR, draws: [d] }]) });
+      expect(history[1]!.excluded[0], JSON.stringify(d)).toMatchObject({ unmeasured: 1, unread: 1 });
+      expect(readCleanPrHistory(history), JSON.stringify(d)).toMatchObject({ verdict: "UNMEASURED", passed: false });
+    }
+    // A QUIET draw with an empty list is the reviewer reporting nothing: read, not unread.
+    const quietEmpty = block("2026-11-29", [{ subject: SLR, draws: [quiet] }]);
+    expect(withLater(later, plan, { otherReadings: quietEmpty })[1]!.excluded[0]).toMatchObject({ quiet: 1, unread: 0 });
+  });
+
   // Review of #3063, round 2: an exclusion was accounted for and never scored.
   test("a case holding a FIRED draw cannot be excluded; one on an unchanged line can", () => {
     const later = (d: Json) => block("2026-11-29", [{ subject: SLR, draws: [d, quiet] }, { subject: WSW, draws: n(2, quiet) }]);
