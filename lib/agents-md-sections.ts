@@ -48,6 +48,8 @@
  * names what it dropped is a refusal the caller can act on.
  */
 
+import { readFences } from "./markdown-fence";
+
 /**
  * ## One merge, two files (#655)
  *
@@ -152,13 +154,28 @@ export function readPreservedSection(
   spec: SectionSpec = HARD_CONSTRAINTS_SECTION,
 ): SectionReading | null {
   if (content === null) return null;
-  const open = spec.heading.exec(content);
-  if (open === null) return null;
+  // #3141: a `## ` line inside a fenced block is code, so it neither opens
+  // nor ends a section. The roles come from `readFences`, the one fence
+  // reader in lib/ (#2130). An unclosed fence protects nothing: past its
+  // opener every line reads as prose, so it cannot swallow the rest of the
+  // file into the section.
+  const all = content.split("\n");
+  const { roles, unclosedAt } = readFences(all);
+  const prose = (i: number) => roles[i] === "prose" || (unclosedAt !== null && i > unclosedAt);
 
-  const start = open.index;
-  const rest = content.slice(start + open[0].length);
-  const next = NEXT_H2.exec(rest);
-  const text = (next === null ? content.slice(start) : content.slice(start, start + open[0].length + next.index)).replace(/\s+$/, "");
+  let open = -1;
+  for (let i = 0; i < all.length && open < 0; i++) if (prose(i) && spec.heading.test(all[i]!)) open = i;
+  if (open < 0) return null;
+  let close = all.length;
+  for (let j = open + 1; j < all.length; j++) {
+    if (prose(j) && NEXT_H2.test(all[j]!)) {
+      close = j;
+      break;
+    }
+  }
+
+  const start = all.slice(0, open).reduce((n, l) => n + l.length + 1, 0);
+  const text = all.slice(open, close).join("\n").replace(/\s+$/, "");
 
   const lines = text.split("\n").map(l => l.trim()).filter(l => l !== "");
   // The heading alone is not a section. One line means nothing survived the

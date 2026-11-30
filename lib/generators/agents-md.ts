@@ -18,6 +18,8 @@ import { typecheckDecision } from "../typescript-project";
 import { localCalendarDay } from "../local-calendar-day";
 import { resolveShipPolicy, shipWorkflowRule } from "../ship-mode";
 import { CONSUMER_LABEL } from "../consumer-triage";
+import { readPreservedSection } from "../agents-md-sections";
+import { NON_GOALS_SECTION } from "../claude-md-contract";
 
 /**
  * The command a consumer files a rungate report with (#3062). The
@@ -263,6 +265,17 @@ bunx rungate --help
 Pin the version; newer releases rewrite generated files.
 rungate bugs: \`.claude/rules/reporting-upstream.md\`.`;
 
+  // #1657 / CRC-A3: non-goals are the one part of the four `CLAUDE.md` must
+  // state that nothing here can infer, so they are the project's to write and
+  // this generator's to keep. An existing `## Non-goals` section is carried
+  // forward verbatim and placed after the identity it qualifies; with none,
+  // nothing is written, because an invented non-goal is worse than a missing
+  // one and `lib/claude-md-contract.ts` names the gap either way.
+  const existingNonGoals = readPreservedSection(existsSync(join(scan.root, "AGENTS.md"))
+    ? readFileSync(join(scan.root, "AGENTS.md"), "utf-8")
+    : null, NON_GOALS_SECTION);
+  const nonGoalsSection = existingNonGoals === null ? "" : `\n${existingNonGoals.text}\n`;
+
   // Re-scaffolding used to strip AGENTS.md's frontmatter, because the
   // generator never emitted any. Carry the existing block forward so
   // doc-hygiene keeps working across re-scaffolds — and build the BODY
@@ -274,7 +287,7 @@ rungate bugs: \`.claude/rules/reporting-upstream.md\`.`;
 
 ${identity}${techLine}
 ${repoLine}
-
+${nonGoalsSection}
 ## Rules
 
 - Verify before asserting — try it first, report what actually happened
