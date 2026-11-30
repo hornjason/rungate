@@ -46,6 +46,7 @@
  * are the ones that generator already writes (`## Project Identity`,
  * `## Rules`, `## Hard Constraints`, `## Non-goals`) plus the criterion's own
  * word for each part, so a hand-written `CLAUDE.md` passes by saying it plainly.
+ * Non-goals count only as `## Non-goals`, the one level the generator carries.
  */
 import { existsSync, readFileSync, realpathSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
@@ -64,18 +65,6 @@ export const MAX_IMPORT_HOPS = 4;
 const NON_GOALS_NAME = "Non[- ]?goals";
 
 /**
- * Which heading names count for each part (case-insensitive, at any level).
- * A heading counts only with at least one line of text under it before the
- * next heading of the same or a higher level.
- */
-export const PART_HEADINGS: Readonly<Record<ContractPart, readonly string[]>> = {
-  stack: ["Stack", "Tech stack", "Tech"],
-  conventions: ["Conventions", "Rules", "Hard Constraints"],
-  goals: ["Goals", "Project Identity"],
-  "non-goals": [NON_GOALS_NAME],
-};
-
-/**
  * AGENTS.md's `## Non-goals` section, which the generator carries forward
  * on a re-scaffold the way `## Hard Constraints` is carried (#1657). The
  * anchors are unused there: the generator places the section itself.
@@ -84,6 +73,25 @@ export const NON_GOALS_SECTION: SectionSpec = {
   label: "## Non-goals",
   heading: new RegExp(`^##[ \\t]+${NON_GOALS_NAME}\\b[^\\n]*$`, "im"),
   anchors: [],
+};
+
+/** A heading line naming one of `names`, at any level, case-insensitive. */
+const anyLevel = (names: readonly string[]) => new RegExp(`^#{1,6}[ \\t]+(?:${names.join("|")})\\b`, "i");
+
+/**
+ * Which heading lines open each part. A heading counts only with at least one
+ * line of text under it before the next heading of the same or a higher level.
+ *
+ * Non-goals count at level 2 only, through `NON_GOALS_SECTION.heading` itself:
+ * that is the one level the generator carries forward, so a Non-goals section
+ * the contract passes is one a re-scaffold keeps (#3141 review, round 4). The
+ * other three parts are read at any level.
+ */
+export const PART_HEADING: Readonly<Record<ContractPart, RegExp>> = {
+  stack: anyLevel(["Stack", "Tech stack", "Tech"]),
+  conventions: anyLevel(["Conventions", "Rules", "Hard Constraints"]),
+  goals: anyLevel(["Goals", "Project Identity"]),
+  "non-goals": NON_GOALS_SECTION.heading,
 };
 
 /** The stack as the generator states it: `**Tech:** Bun, TypeScript`. */
@@ -169,18 +177,16 @@ function resolveImport(root: string, from: string, path: string): string | null 
   return real;
 }
 
-/** True when a heading named by one of `names` has text under it. */
-function statesSection(visible: string, names: readonly string[]): boolean {
+/** True when a heading line `heading` matches has text under it. */
+function statesSection(visible: string, heading: RegExp): boolean {
   const lines = visible.split("\n");
-  const named = new RegExp(`^(#{1,6})[ \\t]+(?:${names.join("|")})\\b`, "i");
   for (let i = 0; i < lines.length; i++) {
-    const m = named.exec(lines[i]!);
-    if (m === null) continue;
-    const level = m[1]!.length;
+    if (!heading.test(lines[i]!)) continue;
+    const level = /^#+/.exec(lines[i]!)![0].length;
     for (let j = i + 1; j < lines.length; j++) {
-      const heading = /^(#{1,6})[ \t]/.exec(lines[j]!);
-      if (heading !== null) {
-        if (heading[1]!.length <= level) break;
+      const next = /^(#{1,6})[ \t]/.exec(lines[j]!);
+      if (next !== null) {
+        if (next[1]!.length <= level) break;
         continue;
       }
       if (lines[j]!.trim() !== "") return true;
@@ -193,7 +199,7 @@ function statesSection(visible: string, names: readonly string[]): boolean {
 export function statedParts(visible: string): Set<ContractPart> {
   const stated = new Set<ContractPart>();
   for (const part of CONTRACT_PARTS) {
-    if (statesSection(visible, PART_HEADINGS[part])) stated.add(part);
+    if (statesSection(visible, PART_HEADING[part])) stated.add(part);
   }
   if (STACK_LABEL.test(visible)) stated.add("stack");
   return stated;

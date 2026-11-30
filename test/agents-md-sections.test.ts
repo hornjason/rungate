@@ -30,6 +30,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { preserveSections, readHardConstraints } from "../lib/agents-md-sections";
+import { NON_GOALS_SECTION } from "../lib/claude-md-contract";
+import { readPreservedSection } from "../lib/agents-md-sections";
 import { SCAFFOLD_REFUSE } from "../lib/scaffold/owned-files";
 import { decideOwnedWrite } from "../lib/scaffold/owned-files";
 import { regenerateOwned } from "../lib/scaffold/steps";
@@ -219,5 +221,36 @@ describe("#568: the one section the spec guarantees survives regeneration", () =
     const anchored = preserveSections(`# p\n\n${CONSTRAINTS}\n`, "# p\n\n## Rules\n\n- a\n\n## Commands\n\n- b\n");
     expect(anchored.content.indexOf("## Hard Constraints")).toBeLessThan(anchored.content.indexOf("## Rules"));
     expect(anchored.lost).toEqual([]);
+  });
+});
+
+/**
+ * Review of #3141, round 4: a `## ` line inside a fenced block is code, not
+ * a heading, so it neither opens nor ends a section. The reader is shared, so
+ * this holds for `## Hard Constraints` as well as `## Non-goals`.
+ */
+describe("#3141: a section is read through readFences", () => {
+  const FENCED = "```sh\n## run this\n- Not Y\n```";
+
+  test("#3141 AMS-F1: a `## ` line inside a closed fence does not end the section", () => {
+    const doc = `# p\n\n## Non-goals\n\n- Not X\n\n${FENCED}\n\n- Not Z\n\n## Rules\n\n- not mine\n`;
+    const read = readPreservedSection(doc, NON_GOALS_SECTION);
+    expect(read?.text).toBe(`## Non-goals\n\n- Not X\n\n${FENCED}\n\n- Not Z`);
+    const hc = readHardConstraints(doc.replace("## Non-goals", "## Hard Constraints"));
+    expect(hc?.lines, "Hard Constraints reads through the same reader").toContain("- Not Z");
+  });
+
+  test("#3141 AMS-F2: a heading inside a fence is not the section", () => {
+    const doc = `# p\n\n\`\`\`md\n## Non-goals\n- an example\n\`\`\`\n\n## Non-goals\n\n- the real one\n\n## Rules\n`;
+    const read = readPreservedSection(doc, NON_GOALS_SECTION);
+    expect(read?.text).toBe("## Non-goals\n\n- the real one");
+    expect(read?.start).toBe(doc.indexOf("## Non-goals\n\n- the real one"));
+  });
+
+  test("#3141 AMS-F3: an unclosed fence does not swallow the rest of the file", () => {
+    const doc = `# p\n\n## Non-goals\n\n- Not X\n\n\`\`\`sh\nno close\n\n## Rules\n\n- not mine\n`;
+    const read = readPreservedSection(doc, NON_GOALS_SECTION);
+    expect(read?.text, "the section ran past the next heading").not.toContain("not mine");
+    expect(read?.lines).toEqual(["## Non-goals", "- Not X", "```sh", "no close"]);
   });
 });

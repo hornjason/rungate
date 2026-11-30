@@ -192,6 +192,20 @@ describe("CRC-A3: the file is CLAUDE.md plus what it imports", () => {
   });
 });
 
+// Review of #3141, round 4: the generator carries `## Non-goals` and no other
+// level, so the contract counts that level only; a part it passes survives a
+// re-scaffold.
+describe("CRC-A3: non-goals count at the level the generator carries", () => {
+  test("CMC-21: a `### Non-goals` or `# Non-goals` section does not state non-goals; `## Non-goals` does", () => {
+    for (const heading of ["### Non-goals", "# Non-goals", "#### Non goals"]) {
+      const root = plant({ "CLAUDE.md": claudeMdWithout("non-goals") + `\n${heading}\n\n- Being a deploy tool.\n` });
+      expect(missingIn(root), heading).toEqual(["non-goals"]);
+    }
+    const root = plant({ "CLAUDE.md": claudeMdWithout("non-goals") + "\n## Non-Goals\n\n- Being a deploy tool.\n" });
+    expect(missingIn(root)).toEqual([]);
+  });
+});
+
 describe("CRC-A3: a file nobody could read is UNMEASURED", () => {
   test("CMC-16: no CLAUDE.md reads UNMEASURED, never as all four missing", () => {
     const reading = readClaudeMdContract(plant({ "AGENTS.md": claudeMdWithout(null) }));

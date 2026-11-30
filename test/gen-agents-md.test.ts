@@ -167,6 +167,14 @@ describe("#1657: the Non-goals section is the project's, and survives a re-scaff
     expect(generateAgentsMd(scan, "2026-11-30")).toBe(first);
   });
 
+  test("#1657 NG-6: a fenced `## ` line inside the section is carried with its fence, and the rules after it stay prose", () => {
+    const body = "# p\n\n## Non-goals\n\n- Not X\n\n```sh\n## run this\n- Not Y\n```\n\n## Rules\n\n- r\n";
+    const out = generateAgentsMd(withExisting(body), "2026-11-30");
+    expect(out).toContain("- Not Y");
+    const beforeRules = out.slice(0, out.indexOf("\n## Rules"));
+    expect(beforeRules.match(/^```/gm), "an odd number of fence lines leaves the rules inside a code block").toHaveLength(2);
+  });
+
   test("#1657 NG-5: beside Hard Constraints, each section appears once and Non-goals comes first", () => {
     const existing = `---\nowner: x\n---\n\n# p\n\n## Hard Constraints\n\n- keep port 7777\n\n${NON_GOALS}\n\n## Rules\n\n- r\n`;
     const scan = withExisting(null);
