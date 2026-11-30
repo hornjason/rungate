@@ -9,11 +9,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { join, sep } from "path";
 
 import {
   LOCAL_REVIEW_AT_CAP,
@@ -105,6 +107,38 @@ const alwaysNovel = (turn: number) => [
 let SANDBOX = "";
 const SCRIPTS: Record<string, string> = {};
 
+/**
+ * #3130 — the sandbox resolves this checkout's dependencies, and says so first.
+ *
+ * Every planted `lib/` imports `zod` through `lib/config-loader.ts`. With no
+ * `node_modules` above the sandbox, Bun 1.3.14 resolved it only through
+ * auto-install, and failed it with `ENOENT while resolving package 'zod'` after
+ * `test/scaffold-installable.test.ts` had run in the same `bun test` process:
+ * release.yml's order, not CI's shards. So the sandbox links this checkout's
+ * `node_modules`, once, above every planted copy, and before any case runs it
+ * must resolve `zod` with auto-install OFF, into that directory.
+ */
+const SANDBOX_DEPENDENCY = "zod";
+
+function expectSandboxResolves(sandbox: string) {
+  const probe = join(sandbox, "resolve-probe.ts");
+  writeFileSync(probe, `console.log(Bun.resolveSync(${JSON.stringify(SANDBOX_DEPENDENCY)}, import.meta.dir));\n`);
+  const r = spawnSync("bun", ["--no-install", probe], { encoding: "utf-8", env: { ...process.env } });
+  const said = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
+  expect(
+    r.status,
+    `the sandbox ${sandbox} cannot resolve '${SANDBOX_DEPENDENCY}' with auto-install off, so every case ` +
+      `below would fail on module resolution rather than on the merits. The copier must link this ` +
+      `checkout's node_modules into the sandbox (#3130).\n${said}`,
+  ).toBe(0);
+  const modules = realpathSync(join(REPO_ROOT, "node_modules"));
+  expect(
+    realpathSync((r.stdout ?? "").trim()).startsWith(modules + sep),
+    `'${SANDBOX_DEPENDENCY}' resolved to ${(r.stdout ?? "").trim()}, outside ${modules}, so the cases would ` +
+      `run against a copy this checkout's lockfile did not choose`,
+  ).toBe(true);
+}
+
 function plant(name: string, mutate: (lib: string) => string) {
   const dir = join(SANDBOX, name);
   cpSync(join(REPO_ROOT, "lib"), join(dir, "lib"), { recursive: true });
@@ -125,6 +159,10 @@ function plant(name: string, mutate: (lib: string) => string) {
 
 beforeAll(() => {
   SANDBOX = mkdtempSync(join(tmpdir(), "rg1421-"));
+  // One link above every planted copy carries the packages lib/ imports
+  // (#3130). rmSync below removes the link, not its target.
+  symlinkSync(join(REPO_ROOT, "node_modules"), join(SANDBOX, "node_modules"), "dir");
+  expectSandboxResolves(SANDBOX);
   plant("real", s => s);
   // Always another round. Names what the termination is caused by.
   plant("noexit", s =>

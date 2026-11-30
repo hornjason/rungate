@@ -1,7 +1,7 @@
 ---
 doc-type: guide
 status: active
-updated: 2026-11-14
+updated: 2026-11-30
 ---
 
 # Releasing rungate
@@ -65,6 +65,16 @@ npm view rungate version
 #    EXPECTED: test/distribution-standing.test.ts fails 2 cases ("no release
 #    tag for X.Y.Z"). They clear once the tag exists. ANY OTHER red: stop and
 #    fix it before tagging.
+
+# 4b. release.yml's own test command, once, in the worktree: plain `bun test`,
+#    not sharded. CI runs four shards, and each one runs its files in a
+#    different order and process from release.yml's single run. That
+#    difference alone stopped v0.8.50 (#3130): CI was green, and in the
+#    unsharded run one file's `bun install` broke a later file's sandbox. It
+#    took 17 minutes on the release runner. Start it only when no other
+#    session on this machine is running a suite. Expected red: step 4's two
+#    distribution-standing cases. ANY OTHER red: stop and fix it before tagging.
+(cd ~/Projects/rg-wt-rel-XYZ && <T> bun test)
 
 # 5. Commit, push the branch, tag THAT commit, push the tag
 ( set -euo pipefail
@@ -185,6 +195,7 @@ have nothing to do with the version. Two reddened the 2026-11-04 attempt:
 | `distribution-standing` | published half named the unpublished version | name what the registry serves |
 | `line-citation-ratchet` | the rendered `PROJECT-STATE.md` inherited a `path:NNN` citation from a session entry | drop the line number — the entry already named the symbol |
 | `stage-ladder` live plan row (v0.8.18, 2026-11-13) | the suite reads the **live board**. Criterion coverage was 47 of 49: #2047 had closed before its successors were placed in the engine milestone | fix the board, then cut the next version (0.8.19). Nothing in the tree was wrong, which is why step 2b runs this before the tag, in the release worktree |
+| `local-review-rounds` sandbox cases (v0.8.50, 2026-11-29) | the sandbox had no `node_modules`, so `zod` resolved only through Bun's auto-install. An earlier file's `bun install` without a lockfile left zod's manifest in the global cache, and auto-install then failed with `ENOENT while resolving package 'zod'`. In CI's shards that file never runs before these cases, so CI was green | the copier links the checkout's `node_modules` (#3130). Step 4b runs release.yml's unsharded order before the tag |
 
 Run these locally before tagging and the round trip is minutes rather than a
 failed job:
