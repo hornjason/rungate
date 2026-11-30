@@ -10,7 +10,9 @@
  *
  * Reads each pull request's AI-review ledger comment, and for every round it
  * holds that recorded `findings: null`, fetches that round's FULL job log and
- * asks `classifyUnmeasuredRound` which state it was in. Prints the split.
+ * asks `classifyUnmeasuredRound` which state it was in. For every round that
+ * recorded findings, it reads the same log for whether any reached the pull
+ * request (`classifyPostedRound`, #3131). Prints the split.
  * With `--write`, splices the readings back into the ledger comment.
  *
  * ## Why this is a script and not a step in the ai-review job
@@ -63,7 +65,9 @@ import { spawnSync } from "node:child_process";
 import {
   AI_REVIEW_JOB_LOG_READ,
   AI_REVIEW_JOB_LOG_UNREADABLE,
+  AI_REVIEW_LEDGER_POSTED_KEY,
   AI_REVIEW_UNMEASURED_NOT_RECORDED,
+  annotatePostedRounds,
   annotateUnmeasuredRounds,
   readRecordedUnmeasuredState,
   replaceLedgerJsonBlock,
@@ -313,21 +317,36 @@ export function main(argv: readonly string[]): number {
       ? doc
       : ((doc as Record<string, unknown>)[AI_REVIEW_LEDGER_ROUNDS_KEY] as unknown[]);
 
-    const out = annotateUnmeasuredRounds(rawRounds, round =>
-      fetchJobLog(parsed.repo, round.run, round.attempt),
-    );
-    for (const [state, n] of Object.entries(out.counts)) totals[state] = (totals[state] ?? 0) + n;
+    const fetchLog = (round: Record<string, unknown>) =>
+      fetchJobLog(parsed.repo, round.run, round.attempt);
+    const unmeasured = annotateUnmeasuredRounds(rawRounds, fetchLog);
+    // #3131 (CRC-M12): the rounds WITH findings, under their own key — whether
+    // any reached the pull request. The two passes read disjoint rounds, so a
+    // round costs at most one log fetch.
+    const out = annotatePostedRounds(unmeasured.rounds, fetchLog);
+    for (const [state, n] of Object.entries(unmeasured.counts)) totals[state] = (totals[state] ?? 0) + n;
+    for (const [state, n] of Object.entries(out.counts)) {
+      const k = `${AI_REVIEW_LEDGER_POSTED_KEY}: ${state}`;
+      totals[k] = (totals[k] ?? 0) + n;
+    }
+    const recorded = unmeasured.recorded + out.recorded;
 
     const already = rawRounds.filter(
-      r => readRecordedUnmeasuredState(r) !== AI_REVIEW_UNMEASURED_NOT_RECORDED,
+      r =>
+        readRecordedUnmeasuredState(r) !== AI_REVIEW_UNMEASURED_NOT_RECORDED ||
+        (typeof r === "object" && r !== null && Object.hasOwn(r, AI_REVIEW_LEDGER_POSTED_KEY)),
     ).length;
-    const split = Object.entries(out.counts).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
+    const split =
+      [
+        ...Object.entries(unmeasured.counts).map(([k, v]) => `${k} ${v}`),
+        ...Object.entries(out.counts).map(([k, v]) => `${AI_REVIEW_LEDGER_POSTED_KEY}: ${k} ${v}`),
+      ].join(", ") || "none";
     console.log(
-      `#${pr}: ${rawRounds.length} round(s), ${out.recorded} newly classified, ` +
+      `#${pr}: ${rawRounds.length} round(s), ${recorded} newly classified, ` +
         `${already} already recorded — ${split}`,
     );
 
-    if (!parsed.write || out.recorded === 0) continue;
+    if (!parsed.write || recorded === 0) continue;
 
     const nextDoc = Array.isArray(doc) ? out.rounds : { ...(doc as object), rounds: out.rounds };
     const nextBody = replaceLedgerJsonBlock(comment.body, nextDoc);
@@ -347,6 +366,27 @@ export function main(argv: readonly string[]): number {
     ) {
       console.error(`#${pr}: REFUSED to write — the rewritten body does not read back`);
       skipped++;
+      continue;
+    }
+
+    // READ AGAIN JUST BEFORE WRITING (PR #3164 round 2). The log fetches above
+    // take seconds, and a persist step that wrote a round meanwhile would be
+    // overwritten by this body, built from the earlier read. A ledger that
+    // moved is left alone: the run its persist step belongs to starts this
+    // recorder again when it finishes, and that run reads every round.
+    // An unreadable re-read is a refusal, as at the first read.
+    const again = ledgerComment(parsed.repo, pr);
+    if (again.status !== AI_REVIEW_LEDGER_READ) {
+      const why = "reason" in again ? ` — ${again.reason}` : "";
+      console.log(`#${pr}: ledger SKIPPED on the re-read before writing (${again.status})${why}`);
+      skipped++;
+      continue;
+    }
+    if (again.comment.id !== comment.id || again.comment.body !== comment.body) {
+      console.log(
+        `#${pr}: NOT written — the ledger changed while its logs were read, so this body is stale; ` +
+          "the next run reads it again",
+      );
       continue;
     }
 

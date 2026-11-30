@@ -600,14 +600,16 @@ check proving it can fail against this file and not against a fixture.
 Increment 1 of *The current loop* above. These four are a set: each one alone leaves the
 unreadable rate exactly where it is.
 
-- [ ] CRC-M12: **An unreadable round names its mode.** `no_payload` (the action ran and
-      wrote no findings file), `none_posted` (findings were written and none reached the
-      pull request) and `diff_truncated` (the reviewer was shown part of the change) are
+- [x] CRC-M12: **An unreadable round names its mode.** `no_payload` (the action ran and
+      wrote no findings file) and `none_posted` (findings were written and none reached the
+      pull request) are
       **distinct recorded outcomes**, not one bucket. A round recorded as merely
       "unmeasured" is the defect this criterion exists to remove: it is the state that
       reads as "nothing wrong" to every consumer of the number.
       needs: test
       placement: Phase 5
+      proved-by: test/ai-review-unmeasured-split.test.ts "CRC-M12 (#3131): the recorder writes none_posted beside no_payload, on different rounds"
+      fingerprint: 178ef7a2
 - [ ] CRC-M13: **Whether the reviewer READ anything is recorded, separately from whether
       it WROTE anything.** `lib/review-execution-reading.ts` already computes
       `toolCallsByName` and `NO_TOOL_CALLS`; it is wired into the advisory reviewer only,
@@ -1819,7 +1821,6 @@ instance of it.
 - **CRC-M6** One bucket of four is derived from evidence. The other three report UNMEASURED unless hand-declared, and `noiseRate` is `null`.
 - **CRC-M7** The control exists and counts `FIRED` on clean subjects. The criterion's own number — findings that *would have led to a harmful change* — is declared UNMEASURED by the control's README, because a finding carries no remedy anything can apply. A tripwire in `test/review-negative-control.test.ts` reds the day the contract grows one.
 - **CRC-M10** Nothing tracks revert or incident rates.
-- **CRC-M12** One bucket, not three. `lib/review-execution-reading.ts` already distinguishes `EXECUTION_FILE_ABSENT`, `NO_TOOL_CALLS`, `NO_REVIEW_POSTED`, `REVIEW_COUNT_UNAVAILABLE` and `DIFF_TRUNCATED` as reason codes, and `record-ai-review-unmeasured` (#1488) records a kind per round — but `no_payload`, the nothing-posted case and `DIFF_TRUNCATED` are not named failure modes in this spec, so nothing binds the recorded kinds to a criterion and the rate they roll up into is a single undifferentiated 45.8% — read 2026-10-28 with `bun evals/ai-review-control/run.ts rounds` over #1573–#1634, 48 pull requests and 203 rounds, the denominator being ROUNDS.
 - **CRC-M13** The census is computed and unreachable where it matters. `toolCallsByName` and `NO_TOOL_CALLS` were wired into the advisory reviewer only, the trial workflow .github/workflows/claude-review.yml, and that was deleted in #2627, so today they are wired into nothing. The required reviewer is generated and runs in consumer repositories through `bunx rungate@<pin>`, which ships no `scripts/` directory, so there is no command for it to call. Nothing anywhere reports whether a no-payload round read a single file.
 - **CRC-M14** No reading names its published version. CI pins `bunx rungate@<pin>`, so a merged `lib/` change is dormant until a release while a merged generated workflow is live on merge — two different latencies behind one number, and the stored readings record neither.
 - **CRC-M15** `lib/distribution-standing.ts` checks `standing.published` — the version a consumer can install — for membership in `[registry.latest, registry.previous]`, so one release of lag is permitted unconditionally, and checks `standing.tree` against `package.json`'s version only. Neither reads the published artefact. A tarball whose version is acceptable and whose contents differ from the tree passes, which is how an earlier increment stayed dormant behind a green check. Two earlier drafts of this bullet were wrong about which field is compared to what — the first said SIZE, the second named a field (`standing.taken`) the module does not have — both corrected on 2026-10-28 after the module was read, in review rounds 5 and 6. #1226 is adjacent and unassigned.
@@ -1836,6 +1837,8 @@ A criterion the audit counted as remaining and that no longer is. Kept as a
 section rather than deleted: the analysis is the record of what the item cost
 and why the shape it shipped in is the right one, and the six states above are
 states of an UNTICKED box, so a ticked one belongs in none of them.
+
+- **CRC-M12** — **shipped by the pull request that closes #3131**, and the open-item line is kept here as the record. It read: *One bucket, not three. `lib/review-execution-reading.ts` already distinguishes `EXECUTION_FILE_ABSENT`, `NO_TOOL_CALLS`, `NO_REVIEW_POSTED`, `REVIEW_COUNT_UNAVAILABLE` and `DIFF_TRUNCATED` as reason codes, and `record-ai-review-unmeasured` (#1488) records a kind per round — but `no_payload`, the nothing-posted case and `DIFF_TRUNCATED` are not named failure modes in this spec, so nothing binds the recorded kinds to a criterion and the rate they roll up into is a single undifferentiated 45.8% — read 2026-10-28 with `bun evals/ai-review-control/run.ts rounds` over #1573–#1634, 48 pull requests and 203 rounds, the denominator being ROUNDS.* What changed: Jason dropped `diff_truncated` from the criterion on 2026-11-30 (#1663), because its producer was deleted in #2651. `no_payload` was already recorded, under the ledger key `unmeasured`. `none_posted` is now recorded too, under its own key `posted`: `record-ai-review-unmeasured` reads the `ai-review-threads` summary line from the same full job log, for every round that recorded findings, and a round whose command posted nothing records `none_posted`. The summary line has one formatter, `threadsSummaryLine` in `lib/ai-review-unmeasured.ts`, which the command prints through and the recorder parses against. Nothing in the required reviewer produces `NO_REVIEW_POSTED`, so it is not the source.
 
 - **CRC-B9** — **shipped by the pull request that closes #1655**, and the open-item line is kept here as the record. It read: *No per-repo review depth. `ceremonyTier` LIGHT / STANDARD / THOROUGH is the harness gate ceremony, a different axis.* What shipped: `ci.reviewDepth` in `.claude/rungate/config.json` is `quick`, `standard` or `deep`, read by `reviewDepthConfig` in `lib/scaffold/ai-review-step.ts`. Depth moves the reviewer's turn budget and nothing else. Quick is three quarters of `AI_REVIEW_MAX_TURNS`: 60 turns, above the p95 of measured reviews. Deep doubles it, and Standard is the constant. The budget is a cap, so Quick and Standard differ only on a review that would run past 60 turns. The runs per round and the model stay ADR-025's decisions. An absent key reviews at Standard and the generated workflow says so; any other value is refused.
 

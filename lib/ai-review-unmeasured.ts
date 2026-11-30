@@ -283,6 +283,28 @@ export function annotateUnmeasuredRounds(
   rounds: readonly unknown[],
   evidenceFor: (round: Record<string, unknown>, index: number) => unknown,
 ): AnnotationReading {
+  return annotateRounds(rounds, evidenceFor, {
+    key: AI_REVIEW_LEDGER_UNMEASURED_KEY,
+    applies: roundIsUnmeasured,
+    recordedState: readRecordedUnmeasuredState,
+    classify: classifyUnmeasuredRound,
+  });
+}
+
+/** One pass of the recorder: which rounds it reads, under which key, by which rule. */
+interface AnnotationPass {
+  key: string;
+  applies: (round: Record<string, unknown>) => boolean;
+  /** The round's existing reading under `key`, or NOT_RECORDED when it has none. */
+  recordedState: (round: unknown) => string;
+  classify: (evidence: unknown) => string;
+}
+
+function annotateRounds(
+  rounds: readonly unknown[],
+  evidenceFor: (round: Record<string, unknown>, index: number) => unknown,
+  pass: AnnotationPass,
+): AnnotationReading {
   const out: unknown[] = [];
   const counts: Record<string, number> = {};
   let recorded = 0;
@@ -297,23 +319,220 @@ export function annotateUnmeasuredRounds(
       return;
     }
     const round = raw as Record<string, unknown>;
-    if (!roundIsUnmeasured(round)) {
+    if (!pass.applies(round)) {
       out.push(round);
       return;
     }
-    const existing = readRecordedUnmeasuredState(round);
+    const existing = pass.recordedState(round);
     if (existing !== AI_REVIEW_UNMEASURED_NOT_RECORDED) {
       counts[existing] = (counts[existing] ?? 0) + 1;
       out.push(round);
       return;
     }
-    const state = classifyUnmeasuredRound(evidenceFor(round, i));
+    const state = pass.classify(evidenceFor(round, i));
     counts[state] = (counts[state] ?? 0) + 1;
     recorded++;
-    out.push({ ...round, [AI_REVIEW_LEDGER_UNMEASURED_KEY]: state });
+    out.push({ ...round, [pass.key]: state });
   });
 
   return { rounds: out, recorded, counts };
+}
+
+/**
+ * The command whose summary line the posted reading is taken from. It is
+ * the published `ai-review-threads` (`scripts/ai-review-threads.ts`).
+ */
+const THREADS_COMMAND = "ai-review-threads";
+
+/** What one round of `ai-review-threads` says it did, in its last line. */
+export interface ThreadsSummary {
+  outcome: string;
+  attempted: number;
+  posted: number;
+  demoted: number;
+  pullComments: number;
+}
+
+/**
+ * The summary line `ai-review-threads` ends a posting round with (#3131).
+ *
+ * THE ONE FORMAT. The command prints it through this function and
+ * `readThreadsSummaries` parses it, so the producer and the reader share one
+ * module. It lives here, not in `lib/ai-review-threads.ts`, because this
+ * module may import nothing (header, AC-U7), and `scripts/ai-review-threads.ts`
+ * can import from here. A rewording without the pattern below turns the round
+ * trip in `test/ai-review-unmeasured-split.test.ts` red, rather than letting
+ * every round read as `unclassified`.
+ */
+export function threadsSummaryLine(s: ThreadsSummary): string {
+  return (
+    `${THREADS_COMMAND}: ${s.outcome} — attempted ${s.attempted}, posted ${s.posted}, ` +
+    `demoted ${s.demoted}, on the conversation ${s.pullComments}`
+  );
+}
+
+/**
+ * The threads step's `name:` in the generated workflow, which
+ * `gh run view --log` prints as the second tab-separated field of every line
+ * that step wrote (run 46481542812). Spelt here rather than imported from
+ * `lib/scaffold/ai-review-step.ts`'s `AI_REVIEW_THREADS_STEP_NAME`: both
+ * modules must stay import-free (header; that file's AC-S1), and
+ * `test/ai-review-unmeasured-split.test.ts` asserts the two are equal.
+ */
+export const AI_REVIEW_THREADS_LOG_STEP_NAME = "Post this round's findings onto the diff";
+
+/** The runner's timestamp that opens a log line's text: `2026-11-30T18:15:58.8702696Z `. */
+const LOG_LINE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z /;
+
+/** The summary line, whole: nothing before it and nothing after it. */
+const THREADS_SUMMARY_LINE = new RegExp(
+  `^${THREADS_COMMAND}: ([A-Z][A-Z_]*) — attempted (\\d+), posted (\\d+), ` +
+    `demoted (\\d+), on the conversation (\\d+)$`,
+);
+
+/**
+ * Every summary line the threads step printed in a full job log (PR #3164
+ * round 3). Other steps print model-written finding text into the same log,
+ * so a summary found anywhere in it can be forged. A line counts only when
+ * its layout is `job<TAB>step<TAB>timestamp text`, its step field is
+ * exactly the threads step's, and its text after the timestamp is exactly
+ * the summary. The caller decides what more than one means.
+ */
+export function readThreadsSummaries(text: string): ThreadsSummary[] {
+  const out: ThreadsSummary[] = [];
+  for (const line of text.split("\n")) {
+    const jobEnd = line.indexOf("\t");
+    if (jobEnd === -1) continue;
+    const stepEnd = line.indexOf("\t", jobEnd + 1);
+    if (stepEnd === -1) continue;
+    if (line.slice(jobEnd + 1, stepEnd) !== AI_REVIEW_THREADS_LOG_STEP_NAME) continue;
+    const rest = line.slice(stepEnd + 1);
+    const stamp = LOG_LINE_TIMESTAMP.exec(rest);
+    if (stamp === null) continue;
+    const m = THREADS_SUMMARY_LINE.exec(rest.slice(stamp[0].length));
+    if (m === null) continue;
+    out.push({
+      outcome: m[1],
+      attempted: Number(m[2]),
+      posted: Number(m[3]),
+      demoted: Number(m[4]),
+      pullComments: Number(m[5]),
+    });
+  }
+  return out;
+}
+
+/**
+ * The key the posted reading hangs off a ledger round under (#3131).
+ *
+ * Its own key, not `unmeasured`. A round with findings is measured: the
+ * adjudicator read them and `readLedger` says so, and AC-U5 keeps the
+ * `unmeasured` key off it. Whether any of those findings reached the pull
+ * request is a separate fact about the same round.
+ */
+export const AI_REVIEW_LEDGER_POSTED_KEY = "posted";
+
+/**
+ * CRC-M12's `none_posted`: findings were written and none reached the pull
+ * request. The command's `posted` count is zero, for one of two reasons: the
+ * API refused every comment it sent (FAILED, a fork's read-only token, a
+ * pending review), or the command had no usable reading to post from and sent
+ * nothing (its own UNMEASURED). Both fit the criterion's definition. The
+ * summary line carries no reason, so this reading cannot tell them apart.
+ */
+export const AI_REVIEW_POSTED_NONE = "none_posted";
+
+/**
+ * The command's `posted` count is above zero: at least one finding is on the
+ * pull request. Either the API accepted it this round, or it was already on
+ * the conversation from earlier and so was not sent again. The command counts
+ * that second case as posted, and the finding has reached the pull request.
+ */
+export const AI_REVIEW_POSTED_SOME = "posted";
+
+/**
+ * The command placed nothing, so nothing could fail to arrive. Its
+ * `NOTHING_TO_POST`: every finding was a repeat already on the pull request,
+ * or none could be anchored to a path in the diff. The summary line cannot
+ * tell those two apart, so neither is called `none_posted`.
+ */
+export const AI_REVIEW_POSTED_NOTHING_TO_POST = "nothing_to_post";
+
+/** `ai-review-threads`' outcome word for a round with nothing to place. */
+const THREADS_NOTHING_TO_POST = "NOTHING_TO_POST";
+
+/** The states the posted pass can WRITE. Unreadable and unclassified are shared with the unmeasured pass. */
+export type PostedState =
+  | typeof AI_REVIEW_POSTED_NONE
+  | typeof AI_REVIEW_POSTED_SOME
+  | typeof AI_REVIEW_POSTED_NOTHING_TO_POST
+  | typeof AI_REVIEW_UNMEASURED_LOG_UNREADABLE
+  | typeof AI_REVIEW_UNMEASURED_UNCLASSIFIED;
+
+const WRITABLE_POSTED_STATES: readonly string[] = [
+  AI_REVIEW_POSTED_NONE,
+  AI_REVIEW_POSTED_SOME,
+  AI_REVIEW_POSTED_NOTHING_TO_POST,
+  AI_REVIEW_UNMEASURED_LOG_UNREADABLE,
+  AI_REVIEW_UNMEASURED_UNCLASSIFIED,
+];
+
+/**
+ * Whether this round's findings reached the pull request, from the FULL job
+ * log. The same order as `classifyUnmeasuredRound`: an unreadable log is
+ * answered before anything is parsed, a log with no summary line is
+ * `unclassified`, and one whose threads step printed two is `log_unreadable`,
+ * never either reading.
+ */
+export function classifyPostedRound(reading: unknown): PostedState {
+  if (typeof reading !== "object" || reading === null || Array.isArray(reading)) {
+    return AI_REVIEW_UNMEASURED_UNCLASSIFIED;
+  }
+  const r = reading as Record<string, unknown>;
+  if (r.status === AI_REVIEW_JOB_LOG_UNREADABLE) return AI_REVIEW_UNMEASURED_LOG_UNREADABLE;
+  if (r.status !== AI_REVIEW_JOB_LOG_READ || typeof r.text !== "string") {
+    return AI_REVIEW_UNMEASURED_UNCLASSIFIED;
+  }
+  const summaries = readThreadsSummaries(r.text);
+  if (summaries.length === 0) return AI_REVIEW_UNMEASURED_UNCLASSIFIED;
+  // The command prints one summary. Two cannot both be true, and which one
+  // is real cannot be read from the log, so neither is taken.
+  if (summaries.length > 1) return AI_REVIEW_UNMEASURED_LOG_UNREADABLE;
+  const summary = summaries[0];
+  if (summary.posted > 0) return AI_REVIEW_POSTED_SOME;
+  if (summary.outcome === THREADS_NOTHING_TO_POST) return AI_REVIEW_POSTED_NOTHING_TO_POST;
+  return AI_REVIEW_POSTED_NONE;
+}
+
+/** A round's posted reading: NOT_RECORDED when absent, UNRECOGNISED outside the set. */
+function readRecordedPostedState(round: unknown): string {
+  const raw = (round as Record<string, unknown>)[AI_REVIEW_LEDGER_POSTED_KEY];
+  if (raw === undefined) return AI_REVIEW_UNMEASURED_NOT_RECORDED;
+  if (typeof raw === "string" && WRITABLE_POSTED_STATES.includes(raw)) return raw;
+  return AI_REVIEW_UNMEASURED_UNRECOGNISED;
+}
+
+/** A round whose payload carried at least one finding: the only kind that can fail to post. */
+function roundHasFindings(round: Record<string, unknown>): boolean {
+  return Array.isArray(round.findings) && round.findings.length > 0;
+}
+
+/**
+ * Add the posted reading to every round with findings that does not have one
+ * (#3131). The unmeasured pass's three rules hold here too: other rounds are
+ * untouched, a recorded round costs no fetch and is never reclassified, and
+ * `findings` is never rewritten.
+ */
+export function annotatePostedRounds(
+  rounds: readonly unknown[],
+  evidenceFor: (round: Record<string, unknown>, index: number) => unknown,
+): AnnotationReading {
+  return annotateRounds(rounds, evidenceFor, {
+    key: AI_REVIEW_LEDGER_POSTED_KEY,
+    applies: roundHasFindings,
+    recordedState: readRecordedPostedState,
+    classify: classifyPostedRound,
+  });
 }
 
 /** The fence the ledger's machine-readable half sits inside. */

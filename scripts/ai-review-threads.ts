@@ -55,6 +55,7 @@ import {
 import { carryKey } from "../lib/ai-review-rounds";
 import { productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { AI_REVIEW_THREADS_PATH_VAR } from "../lib/scaffold/ai-review-step";
+import { threadsSummaryLine } from "../lib/ai-review-unmeasured";
 
 const COMMAND = "ai-review-threads";
 
@@ -237,10 +238,9 @@ try {
 }
 const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment);
 for (const line of threadsDetailLines(result, COMMAND)) console.log(line);
-console.log(
-  `${COMMAND}: ${result.outcome} — attempted ${result.attempted}, posted ${result.posted}, ` +
-    `demoted ${result.demoted}, on the conversation ${result.pullComments}`,
-);
+// One format, shared with the recorder that reads it back out of the job log
+// (#3131, CRC-M12), so the two cannot drift apart.
+console.log(threadsSummaryLine(result));
 
 // The outcome reaches the run summary as an annotation only when it is worth
 // a reader's attention. A POSTED round already shows up as comments on the
