@@ -92,3 +92,40 @@ export function parseProfile(raw: string | null | undefined): ScaffoldProfile {
     `Invalid --profile value: ${raw}. Valid values: ${SCAFFOLD_PROFILES.join(", ")}`,
   );
 }
+
+/**
+ * Where the scaffold records the profile it ran with (#2860). A scaffold-owned
+ * file of its own: `minimal` writes no harness config to hold it, and a rule
+ * or AGENTS.md is loaded into every agent session, which a record is not for.
+ */
+export const PROFILE_RECORD_PATH = ".claude/scaffold-profile.json";
+
+/** The bytes both profiles write to {@link PROFILE_RECORD_PATH}. */
+export function profileRecord(profile: ScaffoldProfile): string {
+  return `${JSON.stringify({ profile }, null, 2)}\n`;
+}
+
+/** What a reader found at {@link PROFILE_RECORD_PATH}. Unreadable is never absent. */
+export type ProfileReading =
+  | { status: "recorded"; profile: ScaffoldProfile }
+  | { status: "absent" }
+  | { status: "unreadable"; reason: string };
+
+/**
+ * The profile a record's text names. A record that does not parse, or names
+ * no profile this scaffold has, is unreadable and says why: the reader that
+ * substituted `full` for it would be the Silent Default Substitution
+ * `parseProfile` refuses.
+ */
+export function parseProfileRecord(text: string): ProfileReading {
+  let value: unknown;
+  try {
+    value = (JSON.parse(text) as { profile?: unknown } | null)?.profile;
+  } catch (e) {
+    return { status: "unreadable", reason: `not JSON: ${(e as Error).message.split("\n")[0]}` };
+  }
+  if (typeof value === "string" && (SCAFFOLD_PROFILES as readonly string[]).includes(value)) {
+    return { status: "recorded", profile: value as ScaffoldProfile };
+  }
+  return { status: "unreadable", reason: `it names no profile among ${SCAFFOLD_PROFILES.join(", ")}` };
+}
