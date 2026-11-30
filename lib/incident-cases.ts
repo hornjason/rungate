@@ -1,0 +1,258 @@
+/**
+ * The incident case set (#1658): what it may be scored as, and which past
+ * incidents could become rows.
+ *
+ * `evals/incident-cases/cases.json` holds one row per incident: the pull
+ * request that caused it, what broke, where the bug lived, the pull request
+ * that fixed it forward or reverted it, and who confirmed it. Its README
+ * says what counts as an incident here and how a row gets confirmed.
+ *
+ * ## An empty set is UNMEASURED, never a pass
+ *
+ * Only a row a person confirmed may be scored. A set with none is
+ * `UNMEASURED` whether it holds zero rows or fifty, because scoring a
+ * reviewer against cases nobody has checked measures the agent that wrote
+ * them. A row with a missing or malformed field refuses the WHOLE set: a
+ * reading that silently drops a row is a smaller set that looks complete.
+ *
+ * ## The candidates are a population, not a list
+ *
+ * `incidentCandidates` turns what the candidate script read into rows a
+ * person could confirm, and says what was searched and how many of each
+ * kind were found. When nothing is found it answers `EMPTY` with the same
+ * counts, so an empty search can be told from one that never looked.
+ *
+ * Node built-ins only, and no relative imports: `lib/` is published, and the
+ * reader takes the root from its caller rather than finding one from this
+ * file's location.
+ */
+import { readFileSync } from "fs";
+import { join } from "path";
+
+/** Where the set lives, relative to a project root. */
+export const INCIDENT_CASES_PATH = "evals/incident-cases/cases.json";
+
+/** How an incident was undone. */
+export const FIX_KINDS = ["fix-forward", "revert"] as const;
+export type FixKind = (typeof FIX_KINDS)[number];
+
+export interface IncidentCase {
+  /** The pull request that introduced the defect. */
+  causedBy: number;
+  /** What broke, in a sentence. */
+  incident: string;
+  /** The files the bug lived in. */
+  where: string[];
+  /** The pull request that fixed it forward or reverted the cause. */
+  fixedBy: number;
+  fixKind: FixKind;
+  /** The person who confirmed the case. `null` until one has. */
+  confirmedBy: string | null;
+}
+
+export type IncidentCaseReading =
+  | { reading: "REFUSED"; problems: string[] }
+  /** Readable, and no row is confirmed: nothing may be scored yet. */
+  | { reading: "UNMEASURED"; rows: IncidentCase[]; confirmed: IncidentCase[] }
+  | { reading: "MEASURED"; rows: IncidentCase[]; confirmed: IncidentCase[] };
+
+const isPrNumber = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
+const isText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+/** Every problem with one row, by field. An empty list is a valid row. */
+function rowProblems(raw: unknown, at: number): string[] {
+  const name = `row ${at}`;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [`${name} is not an object`];
+  const r = raw as Record<string, unknown>;
+  const out: string[] = [];
+  if (!isPrNumber(r.causedBy)) out.push(`${name}: causedBy must be the number of the pull request that caused it`);
+  if (!isText(r.incident)) out.push(`${name}: incident must say what broke`);
+  if (!Array.isArray(r.where) || r.where.length === 0 || !r.where.every(isText)) {
+    out.push(`${name}: where must list the files the bug lived in`);
+  }
+  if (!isPrNumber(r.fixedBy)) out.push(`${name}: fixedBy must be the number of the fixing or reverting pull request`);
+  if (!FIX_KINDS.includes(r.fixKind as FixKind)) out.push(`${name}: fixKind must be one of ${FIX_KINDS.join(", ")}`);
+  // Present and null is a statement: nobody has confirmed it yet. Absent
+  // (undefined) is not, and neither is a blank, which names no person.
+  if (r.confirmedBy !== null && !isText(r.confirmedBy)) {
+    out.push(`${name}: confirmedBy must be the confirming person, or null until one has`);
+  }
+  return out;
+}
+
+/** Read the set from its text. */
+export function parseIncidentCases(text: string): IncidentCaseReading {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    return { reading: "REFUSED", problems: [`the case set is not JSON (${(e as Error).message})`] };
+  }
+  const cases = (parsed as { cases?: unknown } | null)?.cases;
+  if (!Array.isArray(cases)) {
+    return { reading: "REFUSED", problems: ["the case set has no `cases` array; an empty set is `{\"cases\": []}`"] };
+  }
+  const problems = cases.flatMap((c, i) => rowProblems(c, i + 1));
+  if (problems.length > 0) return { reading: "REFUSED", problems };
+  const rows = cases as IncidentCase[];
+  const confirmed = rows.filter(r => r.confirmedBy !== null);
+  return { reading: confirmed.length === 0 ? "UNMEASURED" : "MEASURED", rows, confirmed };
+}
+
+/** Read the set under a project root. An absent file is refused, not empty. */
+export function readIncidentCases(root: string): IncidentCaseReading {
+  let text: string;
+  try {
+    text = readFileSync(join(root, INCIDENT_CASES_PATH), "utf-8");
+  } catch (e) {
+    return { reading: "REFUSED", problems: [`${INCIDENT_CASES_PATH} could not be read (${(e as Error).message})`] };
+  }
+  return parseIncidentCases(text);
+}
+
+// ── Candidates ────────────────────────────────────────────────────────────
+
+/** One closed issue, as the candidate script reads it. */
+export interface TrackerIssue {
+  number: number;
+  title: string;
+  /** GitHub's stateReason; null for an issue closed before GitHub recorded one. */
+  stateReason: string | null;
+  closingPrs: { number: number; mergedAt: string | null }[];
+}
+
+/** Every closed issue carrying one label, and the total the tracker reported. */
+export interface LabelPopulation {
+  label: string;
+  totalCount: number;
+  issues: TrackerIssue[];
+}
+
+/** One commit on the ref, as `git log` printed it. */
+export interface Commit {
+  sha: string;
+  subject: string;
+}
+
+export interface CandidateInput {
+  /** The ref whose history was read. */
+  ref: string;
+  /** Every commit on it. Which are reverts is decided here, by {@link revertOf}. */
+  commits: Commit[];
+  labels: LabelPopulation[];
+  /** The rows already in the set, confirmed or not. */
+  set: IncidentCase[];
+}
+
+export interface IncidentCandidate {
+  /** `#<issue>` for a tracker issue, the short sha for a revert commit. */
+  source: string;
+  title: string;
+  fixKind: FixKind;
+  fixedBy: number[];
+  /**
+   * For a revert, the number in its quoted title when the title carries one.
+   * Otherwise, and for every fix-forward, null: a person names it.
+   */
+  causedBy: number | null;
+  inSet: boolean;
+}
+
+export type CandidateReading =
+  | { reading: "UNMEASURED"; why: string }
+  | { reading: "EMPTY" | "FOUND"; searched: string[]; candidates: IncidentCandidate[] };
+
+/**
+ * Whether a subject is a revert, and what it reverted. The one decider: git's
+ * own form, `Revert "<title>"`, is a revert, and nothing else is. An
+ * imperative subject such as `Revert the timeout to 30s` changes a setting
+ * and undoes no commit (round 1 of #3120).
+ *
+ * `Revert "<subject> (#12)" (#15)` is GitHub's revert pull request after a
+ * squash: 12 was reverted by 15. A local `git revert` has no trailing number.
+ * Nothing else may follow the closing quote, so `Revert "flag" removal (#30)`
+ * is not a revert (round 2 of #3120).
+ */
+export function revertOf(subject: string): { reverted: number | null; revertPr: number | null } | null {
+  const m = /^Revert "(.*)"(?: \(#(\d+)\))?$/.exec(subject);
+  if (m === null) return null;
+  const inner = [...m[1]!.matchAll(/\(#(\d+)\)/g)].pop();
+  return { reverted: inner ? Number(inner[1]) : null, revertPr: m[2] === undefined ? null : Number(m[2]) };
+}
+
+/** Closed as completed, or before GitHub recorded a reason. */
+const completed = (i: TrackerIssue) => i.stateReason === null || i.stateReason === "COMPLETED";
+
+export function incidentCandidates(input: CandidateInput): CandidateReading {
+  // A read shorter than the total the tracker reported is a page that was
+  // dropped, and a smaller population reads as a smaller answer.
+  for (const p of input.labels) {
+    if (p.issues.length !== p.totalCount) {
+      return {
+        reading: "UNMEASURED",
+        why: `the tracker reported ${p.totalCount} closed issues labelled ${p.label} and ${p.issues.length} were read`,
+      };
+    }
+  }
+  const fixedInSet = new Set(input.set.map(c => c.fixedBy));
+  // A revert with no pull request of its own has no fixing number to match,
+  // so a revert row whose cause is the commit it undid holds it instead
+  // (round 2 of #3120).
+  const revertedInSet = new Set(input.set.filter(c => c.fixKind === "revert").map(c => c.causedBy));
+  const candidates: IncidentCandidate[] = [];
+  const searched: string[] = [];
+
+  const reverts = input.commits.flatMap(c => {
+    const r = revertOf(c.subject);
+    return r === null ? [] : [{ c, r }];
+  });
+  searched.push(`${input.commits.length} commits on ${input.ref}: ${reverts.length} git revert, subject Revert "<title>"`);
+  for (const { c, r } of reverts) {
+    const fixedBy = r.revertPr === null ? [] : [r.revertPr];
+    candidates.push({
+      source: c.sha.slice(0, 7),
+      title: c.subject,
+      fixKind: "revert",
+      fixedBy,
+      causedBy: r.reverted,
+      inSet: fixedBy.some(n => fixedInSet.has(n)) || (r.reverted !== null && revertedInSet.has(r.reverted)),
+    });
+  }
+
+  const listed = new Set<number>();
+  for (const p of input.labels) {
+    let fixed = 0;
+    let notDone = 0;
+    let noPr = 0;
+    for (const i of p.issues) {
+      if (!completed(i)) {
+        notDone++;
+        continue;
+      }
+      const merged = i.closingPrs.filter(pr => pr.mergedAt !== null).map(pr => pr.number);
+      if (merged.length === 0) {
+        noPr++;
+        continue;
+      }
+      fixed++;
+      if (listed.has(i.number)) continue;
+      listed.add(i.number);
+      candidates.push({
+        source: `#${i.number}`,
+        title: i.title,
+        fixKind: "fix-forward",
+        fixedBy: merged,
+        causedBy: null,
+        inSet: merged.some(n => fixedInSet.has(n)),
+      });
+    }
+    searched.push(
+      `${p.totalCount} closed issues labelled ${p.label}: ${fixed} completed by a merged pull request, ` +
+        `${notDone} closed as not done, ${noPr} completed with no merged closing pull request`,
+    );
+  }
+
+  const inSet = candidates.filter(c => c.inSet).length;
+  searched.push(`${candidates.length} candidates: ${inSet} already in the case set, ${candidates.length - inSet} not`);
+  return { reading: candidates.length === 0 ? "EMPTY" : "FOUND", searched, candidates };
+}
