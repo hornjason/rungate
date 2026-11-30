@@ -34,7 +34,12 @@
  *     repository squashes with the messages as the body.
  *  3. **An ADR with a plan that still says `status: proposed`** (SC-2820,
  *     ADR-030 decision 1). Merged, its plan is never placed. The template is
- *     not an ADR, and an ADR the pull request deletes is not refused.
+ *     not an ADR, and an ADR the pull request deletes is not refused. **Or an
+ *     accepted one whose plan disagrees with itself or the specs** (#3149):
+ *     `adrPlanAgreementViolations` compares its Criteria quotes, its
+ *     Decomposition table and the spec lines under `specs/`. Only an ADR in
+ *     the changed-file list is read, so one past a list GitHub cut at 100 is
+ *     not.
  *  4. **No issue closed, or one that has not answered the criterion question**
  *     (ADR-013 step 4, #2061). Two pull requests owe none: one whose files are
  *     all session records, and a dependency bump the update bot opened whose
@@ -74,7 +79,9 @@ import {
   type PullRequestAuthor,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
-import { adrStatusRefusal, proposedWithPlan } from "../lib/issue-decomposition";
+import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
+import { specFilesIn } from "../lib/board-mirror";
+import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 
 /** The one exit code every refusal travels through. */
@@ -324,6 +331,38 @@ async function main(): Promise<void> {
         `set \`status: accepted\` in this pull request, and the owner merges it (ADR-030 decision 1). ` +
         `Any other status is not refused.`,
     );
+  }
+
+  // #3149: an accepted ADR's plan agrees with the criteria it quotes and with
+  // the spec lines they come from. A proposed one is refused above, and a
+  // superseded, deprecated or rejected plan is never placed, so neither is
+  // read. Refused whatever the switch says, like the refusal above: merged,
+  // the plan places rows its own text contradicts.
+  const accepted = [...changedAdrs]
+    .filter(p => p !== ADR_TEMPLATE_PATH)
+    .sort()
+    .map(p => ({ path: p, text: readFileSync(join(process.cwd(), p), "utf-8") }))
+    .filter(a => hasPlanTable(a.text) && matchAdrStatus(a.text, { status: s => s === "accepted", unmeasured: () => false }));
+  if (accepted.length > 0) {
+    const listed = specFilesIn(process.cwd());
+    if (listed.reading === "UNMEASURED") {
+      refuse(
+        `PR #${prNumber} changes ${accepted.map(a => `\`${a.path}\``).join(", ")}, an accepted ADR with a plan, and ` +
+          `the specs its criteria live in could not be listed (${listed.reasons.join("; ")}), so whether its ` +
+          `plan agrees with them was never read. UNMEASURED, not clean.`,
+      );
+    }
+    const specs = listed.paths.map(p => ({ path: p, text: readFileSync(join(process.cwd(), p), "utf-8") }));
+    const disagree = accepted
+      .map(a => ({ path: a.path, violations: adrPlanAgreementViolations(a.text, specs) }))
+      .filter(a => a.violations.length > 0);
+    if (disagree.length > 0) {
+      refuse(
+        `PR #${prNumber} changes an accepted ADR whose plan does not agree with itself or with the specs. ` +
+          disagree.map(a => `\`${a.path}\`: ${a.violations.join("; ")}.`).join(" ") +
+          ` Correct the ADR so its Criteria quotes, its Decomposition table and the spec lines agree (#3149).`,
+      );
+    }
   }
 
   // The body of every issue this pull request closes HERE, read off the same
