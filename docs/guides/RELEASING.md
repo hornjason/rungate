@@ -66,15 +66,26 @@ npm view rungate version
 #    tag for X.Y.Z"). They clear once the tag exists. ANY OTHER red: stop and
 #    fix it before tagging.
 
-# 4b. release.yml's own test command, once, in the worktree: plain `bun test`,
-#    not sharded. CI runs four shards, and each one runs its files in a
-#    different order and process from release.yml's single run. That
-#    difference alone stopped v0.8.50 (#3130): CI was green, and in the
-#    unsharded run one file's `bun install` broke a later file's sandbox. It
-#    took 17 minutes on the release runner. Start it only when no other
-#    session on this machine is running a suite. Expected red: step 4's two
-#    distribution-standing cases. ANY OTHER red: stop and fix it before tagging.
-(cd ~/Projects/rg-wt-rel-XYZ && <T> bun test)
+# 4b. release.yml's test command, once, in the worktree: plain `bun test`,
+#    not sharded, with HOME moved to an empty scratch dir. CI runs four
+#    shards, and each one runs its files in a different order and process
+#    from release.yml's single run. That difference alone stopped v0.8.50
+#    (#3130): CI was green, and in the unsharded run one file's `bun install`
+#    broke a later file's sandbox. It took 17 minutes on the release runner.
+#    Start it only when no other session on this machine is running a suite.
+#    The scratch HOME takes this Mac's user state away. It is not a copy of
+#    the runner's HOME: release.yml sets no HOME, so its run keeps the
+#    runner's own. With your own HOME, suites that read
+#    ~/.claude/settings.json or ~/.rungate went red on this Mac on a tree CI
+#    passed (#3153). Both `$(…)` run in your shell, so gh still reads its
+#    login from your HOME; only bun sees the scratch one.
+#    Those suites are a separate reading of this Mac, not a release gate: to
+#    take it, run test/hook-tree-divergence.test.ts,
+#    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts one at
+#    a time with your own HOME. Expected red: step 4's two
+#    distribution-standing cases. ANY OTHER red, including one that only the
+#    scratch HOME shows: stop and fix it before tagging.
+(cd ~/Projects/rg-wt-rel-XYZ && <T> HOME="$(mktemp -d)" bun test)
 
 # 5. Commit, push the branch, tag THAT commit, push the tag
 ( set -euo pipefail
