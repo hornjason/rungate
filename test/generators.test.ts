@@ -414,4 +414,23 @@ describe("checks-must-be-able-to-fail rule reaches every consumer project", () =
     expect(rule.content).toContain("61%");
     expect(rule.content).toContain("parseInt");
   });
+
+  test("#3150: is path-scoped to the files that hold checks, so a session that edits none does not load it", async () => {
+    // Unscoped, it loaded in every consumer session, including the ones that
+    // edit nothing. The first five globs are the ones #3150 names for this
+    // rule. The last three are claiming-sc-coverage.md's test-file globs from
+    // the same generator: DailyBriefDashboard keeps 16 tracked test files
+    // under src/ and dashboard/, which the first five never match.
+    const { rulePaths } = await import("../scripts/check-instruction-surface");
+    const globs = rulePaths((await load())!.content);
+    expect(globs).toEqual([
+      "test/**", "gates/**", "lib/**", "scripts/**", "hooks/**",
+      "tests/**", "**/*.test.*", "**/*.spec.*",
+    ]);
+    const loadsOn = (file: string) => globs.some(g => new Bun.Glob(g).match(file));
+    expect(loadsOn("src/pipeline/refresh.test.ts")).toBe(true);
+    expect(loadsOn("tests/e2e/board.spec.ts")).toBe(true);
+    expect(loadsOn("README.md")).toBe(false);
+    expect(loadsOn("src/pipeline/refresh.ts")).toBe(false);
+  });
 });

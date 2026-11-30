@@ -1,5 +1,7 @@
 ---
 description: A comment claims SC coverage only from a declaring position — a bare id mid-sentence is a citation
+paths:
+  - "test/**"
 doc-type: reference
 status: active
 owner: jason

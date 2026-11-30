@@ -616,10 +616,23 @@ because anything went wrong, but because nothing had ever looked.
 `,
   });
 
+  // #3150: path-scoped, so a session that edits no check does not load it.
+  // The first five globs are the ones the issue names; the last three are
+  // claiming-sc-coverage.md's test-file globs, for consumers whose tests sit
+  // beside their source rather than under test/.
   rules.push({
     filename: "checks-must-be-able-to-fail.md",
     content: `---
 description: A check is only worth what it fails on — prove a guard can go red before trusting it green
+paths:
+  - "test/**"
+  - "gates/**"
+  - "lib/**"
+  - "scripts/**"
+  - "hooks/**"
+  - "tests/**"
+  - "**/*.test.*"
+  - "**/*.spec.*"
 ---
 
 ## The rule

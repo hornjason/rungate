@@ -1,5 +1,11 @@
 ---
 description: A check is only worth what it fails on — prove a guard can go red before trusting it green
+paths:
+  - "test/**"
+  - "gates/**"
+  - "lib/**"
+  - "scripts/**"
+  - "hooks/**"
 doc-type: reference
 status: active
 owner: jason

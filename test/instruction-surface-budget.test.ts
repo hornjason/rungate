@@ -450,7 +450,9 @@ describe("SC-2446: this repository is inside its own budget", () => {
     expect(loaded.length, "too few files in the population — the walk is broken").toBeGreaterThan(8);
     expect(reading.totalBytes, "the total is implausibly small").toBeGreaterThan(20_000);
     expect(loaded.map(e => e.file)).toContain("CLAUDE.md");
-    expect(loaded.map(e => e.file)).toContain(".claude/rules/checks-must-be-able-to-fail.md");
+    // #3150 scoped checks-must-be-able-to-fail.md to the files it governs;
+    // parallel-sessions.md is the largest rule still loaded at launch.
+    expect(loaded.map(e => e.file)).toContain(".claude/rules/parallel-sessions.md");
   });
 
   test("SC-2447: the budget tracks the tree and cannot be inflated past it", () => {
@@ -496,6 +498,55 @@ describe("SC-2446: this repository is inside its own budget", () => {
     const emitted = JSON.parse(r.out);
     expect(emitted.totalBytes).toBe(measureSurface(REPO_ROOT).totalBytes);
     expect(emitted.concurrent.peakBytes).toBe(measureConcurrentLoad(REPO_ROOT).peakBytes);
+  });
+});
+
+// ── #3150: the edit-time rules load on demand ────────────────────────────
+
+/**
+ * The four rules a session needs only while it edits, and the globs #3150
+ * names for each. Written out rather than read back from the files, because
+ * a list derived from the thing it checks agrees with it by construction.
+ *
+ * In this repository all four are hand-authored: none carries a
+ * `generated-sha:` stamp, and `scaffold . --fix` preserves them, so their
+ * frontmatter is source here, not generated output.
+ */
+const EDIT_TIME_RULES: Record<string, string[]> = {
+  "self-referential-tests.md": ["test/**", "specs/**", "lib/**", "scripts/**", "docs/**", ".claude/rules/**"],
+  "checks-must-be-able-to-fail.md": ["test/**", "gates/**", "lib/**", "scripts/**", "hooks/**"],
+  "config-access.md": ["lib/**", "scripts/**", "workflows/**"],
+  "claiming-sc-coverage.md": ["test/**"],
+};
+
+describe("#3150: the four edit-time rules load only when a matching file is touched", () => {
+  const ruleText = (name: string) => readFileSync(join(REPO_ROOT, ".claude", "rules", name), "utf-8");
+
+  for (const [name, globs] of Object.entries(EDIT_TIME_RULES)) {
+    test(`${name} is scoped to exactly ${globs.join(", ")}`, () => {
+      expect(rulePaths(ruleText(name))).toEqual(globs);
+    });
+  }
+
+  test("none of the four is billed at launch", () => {
+    const entries = measureSurface(REPO_ROOT).entries;
+    for (const name of Object.keys(EDIT_TIME_RULES)) {
+      const entry = entries.find(e => e.file === `.claude/rules/${name}`);
+      expect(entry, `${name} is missing from the walk`).toBeDefined();
+      expect(entry!.excluded, `${name} still loads in every session`).not.toBeNull();
+    }
+  });
+
+  test("a file the scorecard asks about loads its rule, and an unrelated file loads none", () => {
+    // Matched with Bun.Glob, the matcher measureConcurrentLoad uses, over the
+    // globs as the rule files declare them.
+    const loadedOn = (file: string) =>
+      Object.keys(EDIT_TIME_RULES).filter(name => rulePaths(ruleText(name)).some(g => new Bun.Glob(g).match(file)));
+    expect(loadedOn("lib/config-loader.ts")).toContain("config-access.md");
+    expect(loadedOn("scripts/census-routing.ts")).toContain("self-referential-tests.md");
+    expect(loadedOn("test/rule-provenance.test.ts")).toContain("claiming-sc-coverage.md");
+    expect(loadedOn("package.json")).toEqual([]);
+    expect(loadedOn(".github/workflows/ci.yml")).toEqual([]);
   });
 });
 
