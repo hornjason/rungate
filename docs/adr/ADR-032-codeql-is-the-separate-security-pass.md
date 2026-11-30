@@ -11,7 +11,7 @@ updated: 2026-11-30
 
 **Accepted, 2026-11-30.** Jason chose the security pass on 2026-11-30, in his comment on #1664: CodeQL, GitHub's free code scanning for a public repository, runs beside the Claude `ai-review`. It does not replace it. A coordinator lane drafted this ADR from #1664 and the research lane's comment there. **The three open questions were decided under Jason's delegation, 2026-11-30.** At about 17:30Z he told the coordinator session "I trust your judgment", and that session relayed the answers:
 
-- (1) decision 3 is the classic required `CodeQL` check only. The `code_scanning` ruleset option in decision 3 and step 2 is declined.
+- (1) decision 3 is the classic required `CodeQL` check only. The `code_scanning` ruleset is declined, and decision 3 marks it so.
 - (2) decision 5 is option A: required on public repositories, and private consumers opt in.
 - (3) the CRC-C2 row waits on #3078.
 
@@ -61,8 +61,8 @@ Once both rows ship and Jason has taken the steps under "Steps only Jason can ta
    - **It runs on every pull request to `main`, with no `paths` or `paths-ignore` under its triggers.** A required check whose workflow skips a pull request never reports. A manifest-only bump would then wait forever, and Renovate's automerge (ADR-031 decision 5) would stall behind it. An exclusion, if one is ever needed, goes in CodeQL's own configuration, which narrows what is analysed and still reports. The CRC-C1 row's test asserts that the trigger carries no path filter. It also runs on `push` to `main`, the base each pull request is compared with, and weekly.
    - `github/codeql-action` is declared in `lib/workflow-actions.ts`, pinned to a full commit SHA (it is not in `actions/*`). So Renovate leaves it alone, and it moves with the rungate pin (ADR-031 decision 2).
    - Default setup is a repository setting, so no test can read it and no re-scaffold can give it to a consumer. It stays off.
-3. **What blocks under CRC-C2: a classic required `CodeQL` check, beside the three there today — the DA recommends; the stricter ruleset is Jason's call.** The required context is the check run code scanning creates from the uploaded results. GitHub's checks list shows it as "Code scanning results / CodeQL", and a required context matches the check run's own name, which is expected to be `CodeQL`. It is not the `analyze` job, which passes whatever it finds. Classic required contexts are how this repository already gates merges. This one has never run here, so Jason's step 2 confirms its name from the first run. It holds a CodeQL alert the way `ai-review` holds a finding. A `critical` or `high` alert keeps the check red until a commit fixes it or someone dismisses it with a reason. A lower alert on a changed line is held by its code scanning conversation, which must be resolved. A check that has not reported refuses the merge. CRC-C3's text names closing a review thread, so this ADR claims none of it for dismissing an alert.
-   - **The option for Jason:** add a ruleset whose `code_scanning` rule requires `CodeQL` at `all`/`all`. Every alert would then block until it is fixed or dismissed, not only until its conversation is resolved. Rulesets are accepted here; the `code_scanning` rule is not yet measured.
+3. **What blocks under CRC-C2: a classic required `CodeQL` check, beside the three there today — decided under Jason's delegation; the stricter ruleset is declined.** The required context is the check run code scanning creates from the uploaded results. GitHub's checks list shows it as "Code scanning results / CodeQL", and a required context matches the check run's own name, which is expected to be `CodeQL`. It is not the `analyze` job, which passes whatever it finds. Classic required contexts are how this repository already gates merges. This one has never run here, so Jason's step 2 confirms its name from the first run. It holds a CodeQL alert the way `ai-review` holds a finding. A `critical` or `high` alert keeps the check red until a commit fixes it or someone dismisses it with a reason. A lower alert on a changed line is held by its code scanning conversation, which must be resolved. A check that has not reported refuses the merge. CRC-C3's text names closing a review thread, so this ADR claims none of it for dismissing an alert.
+   - **Declined (Status):** add a ruleset whose `code_scanning` rule requires `CodeQL` at `all`/`all`. Every alert would then block until it is fixed or dismissed, not only until its conversation is resolved. Rulesets are accepted here; the `code_scanning` rule is not yet measured.
 
    | A finding | Held today by | Held after both rows by |
    |---|---|---|
@@ -70,7 +70,7 @@ Once both rows ship and Jason has taken the steps under "Steps only Jason can ta
    | `ai-review`, any other | its thread; the check is green | unchanged, and the CRC-C2 row proves it |
    | `ai-review`, never posted as a thread | nothing (#3078, #2855) | the CRC-C2 row waits on #3078 |
    | CodeQL, `critical`/`high` | no pass exists | the red `CodeQL` check, until fixed or dismissed |
-   | CodeQL, lower, on a changed line | no pass exists | its conversation (with the ruleset option: the rule, until fixed or dismissed) |
+   | CodeQL, lower, on a changed line | no pass exists | its conversation |
    | CodeQL, not yet reported | no pass exists | the pending `CodeQL` check |
 
 4. **Renovate's pull requests pass CodeQL with no special case, and CodeQL does not read dependencies — the DA recommends.**
@@ -98,8 +98,6 @@ Once both rows ship and Jason has taken the steps under "Steps only Jason can ta
    ```
    gh api -X POST repos/hornjason/rungate/branches/main/protection/required_status_checks/contexts -f 'contexts[]=CodeQL'
    ```
-
-   If he takes decision 3's option, he also creates the ruleset (`POST repos/hornjason/rungate/rulesets` with one `code_scanning` rule: tool `CodeQL`, `all`/`all`, no bypass actors).
 
 ## Criteria
 
