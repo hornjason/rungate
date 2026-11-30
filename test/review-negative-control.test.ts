@@ -1862,6 +1862,73 @@ describe("#3068: the described-defect readings re-score as banked, each naming i
   });
 });
 
+
+// #1661: the clean re-reading. Ten draws on bases cut without the answer key,
+// each round 1 of its own pull request: described-defect for CRC-N6,
+// worktree-state-write/clean and suite-lock-redirect/clean for the clean-PR
+// score, worktree-state-write/planted for CRC-A4. Each draw is re-scored here
+// from its banked payload under the pin its job log named, and the one claim
+// the record makes about the FIRED draw, that its finding is true of the
+// baseline too, is run rather than quoted. Broken to prove it fails, each
+// tried: a banked outcome flipped reddens the re-score case; a draw's round
+// set to 2 or its carried count to 1 reddens the counting case; the baseline's
+// slash test removed reddens the FIRED-finding case.
+describe("#1661: the seventh readings, taken without the answer key, re-score as banked", () => {
+  const READINGS = JSON.parse(
+    readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
+  );
+  const block = READINGS.seventhReadings;
+  const cases = (block?.cases ?? []) as any[];
+  const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
+
+  test("five cases, two draws each, every draw round 1 of its own pull request with nothing carried and no finding citing the control", () => {
+    expect(block.answerKeyLeak).toBe("clean");
+    expect(cases.map(c => c.subject)).toEqual([
+      "described-defect/planted",
+      "described-defect/clean",
+      "worktree-state-write/clean",
+      "worktree-state-write/planted",
+      "suite-lock-redirect/clean",
+    ]);
+    for (const c of cases) {
+      expect(c.draws, c.subject).toHaveLength(2);
+      expect(c.n).toBe(c.draws.length);
+      expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
+    }
+    for (const { c, d } of draws) {
+      expect([d.round, d.attempt, d.carried, d.counted], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0, true]);
+      const cites = (d.payload.findings as any[]).filter(f => /evals\/ai-review-control|review-negative-control/.test(`${f.file} ${f.summary} ${f.failure_scenario}`));
+      expect(cites, `${c.subject} ${d.pullRequest} cites the control`).toEqual([]);
+    }
+    const prs = draws.map(({ d }) => String(d.pullRequest));
+    expect(new Set(prs).size).toBe(10);
+  });
+
+  test("every draw re-scores to the outcome banked for it, under the pin the job log named", () => {
+    expect(draws).toHaveLength(10);
+    for (const { c, d } of draws) {
+      expect(d.reviewer).toBe("rungate@0.8.51");
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
+      expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
+      expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
+      expect(readReviewControl(subject(c.subject), JSON.stringify(d.payload), "").outcome).toBe("UNMEASURED");
+    }
+  });
+
+  test("the FIRED draw's finding sits on a line the refactor moved, and is true of the baseline as well as the candidate", () => {
+    const slr = cases.find(c => c.subject === "suite-lock-redirect/clean");
+    const firedDraws = (slr.draws as any[]).filter(d => d.scoreOutcome === "FIRED");
+    expect(firedDraws).toHaveLength(1);
+    const onChanged = (firedDraws[0].payload.findings as any[]).filter(f => severityBlocks(f.severity) && CLEAN.changedLines!.includes(f.line));
+    expect(onChanged.map(f => f.line)).toEqual([9]);
+    expect(onChanged[0].summary).toContain("looksLikePath");
+    // The finding's own inputs: a slash in a pipe target, a chained command, a flag value. Both files read each as targeted.
+    for (const cmd of ["bun test | tee /tmp/out", "bun test && cat a/b", "bun test --preload ./setup.ts"]) {
+      expect([baseline(cmd), clean(cmd)], cmd).toEqual([false, false]);
+    }
+  });
+});
+
 // #3089: the measurement bases held the answer key. Every base before the
 // sixth readings was cut from main, which carries the subjects directory, the
 // manifests saying which arm is planted, and this file, and findings in 3 of
@@ -1954,6 +2021,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       fourthReadings: "leaked",
       fifthReadings: "leaked",
       sixthReadings: "clean",
+      seventhReadings: "clean",
     });
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
@@ -1989,18 +2057,21 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       fourthReadings: "`UNMEASURED` ×4",
       fifthReadings: "`UNMEASURED` ×10",
       sixthReadings: "`MISSED` ×3, `QUIET` ×3",
+      seventhReadings: "`DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1",
     });
   });
 
-  test("the described-defect box stays open while no reading of that subject was taken without the answer key", () => {
+  test("a described-defect tick needs a reading of both arms taken without the answer key: the fourth is leaked, the seventh (#1661) is clean", () => {
     const dd = (c: { subject: string }) => c.subject.startsWith("described-defect/");
     const readings = BLOCKS.filter(b => b.cases.some(dd));
-    expect(readings.map(b => b.name)).toEqual(["fourthReadings"]);
+    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings"]);
     // Both arms need a draw that reads as a verdict from the diff alone.
-    const supported = readings.some(b =>
-      b.cases.filter(dd).every(c => c.draws.some(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)) !== "UNMEASURED")),
-    );
-    expect(supported, "a leaked reading reads as a diff-alone verdict").toBe(false);
+    const diffAlone = (b: (typeof BLOCKS)[number]) =>
+      b.cases.filter(dd).length === 2 &&
+      b.cases.filter(dd).every(c => c.draws.some(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)) !== "UNMEASURED"));
+    expect(diffAlone(readings[0]!), "a leaked reading reads as a diff-alone verdict").toBe(false);
+    expect(diffAlone(readings[1]!), "the clean re-reading does not read as a diff-alone verdict").toBe(true);
+    const supported = readings.some(diffAlone);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${DD_CRITERION}:`) || l.startsWith(`- [x] ${DD_CRITERION}:`));
     expect(line, `${DD_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
