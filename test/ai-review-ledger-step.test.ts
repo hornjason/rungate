@@ -66,6 +66,10 @@ import {
   buildPersistScript,
   AI_REVIEW_EXECUTION_LIST_VAR,
   AI_REVIEW_EVERY_RUN_LIST_VAR,
+  AI_REVIEW_LEDGER_VERSION_FIELD,
+  AI_REVIEW_LEDGER_VERSION_VAR,
+  AI_REVIEW_PERSIST_TITLE,
+  buildReviewRunStep,
 } from "../lib/scaffold/ai-review-step";
 // The reader, imported here on purpose. The recorder's whole job is to hand
 // `carryForward` something it can tell apart, and asserting the shape without
@@ -85,6 +89,7 @@ import {
   AI_REVIEW_TURNS_NOT_RECORDED,
   AI_REVIEW_TURNS_READ,
   AI_REVIEW_TURNS_UNREADABLE,
+  AI_REVIEW_LEDGER_VERSION_KEY,
   readLedger,
   readRoundTurns,
 } from "../lib/ai-review-rounds";
@@ -3826,5 +3831,79 @@ describe("AC-L30: the ledger body is collapsed, and still parses", () => {
     // broke extraction shows up here as an absent or empty reading.
     expect(r.sentRaw, "nothing was sent, so there is no body to parse").toBeTruthy();
     expect(r.rounds, "the collapsed body yielded no rounds — the <details> wrapper broke the fence extraction").toHaveLength(1);
+  });
+});
+
+/**
+ * #3133: each round names the published rungate version it ran under.
+ *
+ * The job runs `bunx rungate@<pin>`, so a merged change to `lib/` reaches the
+ * reviewer only at a release, while a merged workflow change is live at once.
+ * `merge` already says which workflow ran. This field says which published
+ * `lib/` ran with it, so a reading built from these rounds can be attributed to
+ * a configuration. The value is the pin the generator handed the job, the same
+ * one every `bunx rungate@<v>` in it names, bound through the step's env.
+ *
+ * Three states, like `turns`: no key is a round written before this field;
+ * `null` is a step that was handed no version (only a hand edit produces it);
+ * a string is the version.
+ */
+describe("#3133: a ledger round names the published version it ran under", () => {
+  test("the round records the version the step was handed, verbatim", () => {
+    const a = runPersist({ list: [], payload: { findings: [] }, env: { [AI_REVIEW_LEDGER_VERSION_VAR]: "9.9.9-probe" } });
+    const b = runPersist({ list: [], payload: { findings: [] }, env: { [AI_REVIEW_LEDGER_VERSION_VAR]: "1.2.3" } });
+    expect(a.status, a.stderr).toBe(0);
+    expect(b.status, b.stderr).toBe(0);
+    // Two versions, two values: a writer that spelled a literal fails one.
+    expect(a.rounds![0][AI_REVIEW_LEDGER_VERSION_FIELD]).toBe("9.9.9-probe");
+    expect(b.rounds![0][AI_REVIEW_LEDGER_VERSION_FIELD]).toBe("1.2.3");
+  });
+
+  test("a step handed no version records null and says so, never a plausible version", () => {
+    const r = runPersist({ list: [], payload: { findings: [] } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds![0]).toHaveProperty(AI_REVIEW_LEDGER_VERSION_FIELD);
+    expect(r.rounds![0][AI_REVIEW_LEDGER_VERSION_FIELD]).toBeNull();
+    expect(r.stdout).toContain(`::warning title=${AI_REVIEW_PERSIST_TITLE}::`);
+    expect(r.stdout).toContain(AI_REVIEW_LEDGER_VERSION_VAR);
+  });
+
+  test("an empty version is the same as none, not the empty string", () => {
+    const r = runPersist({ list: [], payload: { findings: [] }, env: { [AI_REVIEW_LEDGER_VERSION_VAR]: "" } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds![0][AI_REVIEW_LEDGER_VERSION_FIELD]).toBeNull();
+  });
+
+  test("the reader's key and the writer's field are one spelling", () => {
+    expect(AI_REVIEW_LEDGER_VERSION_FIELD).toBe(AI_REVIEW_LEDGER_VERSION_KEY);
+  });
+
+  test("the generated persist step binds the version the generator was handed", () => {
+    const job = buildReviewRunStep(
+      { config: null, reason: "fixture" } as unknown as Parameters<typeof buildReviewRunStep>[0],
+      {
+        checkout: "actions/checkout@x",
+        auth: "google-github-actions/auth@x",
+        review: "anthropics/claude-code-action@x",
+        setupBun: "oven-sh/setup-bun@x",
+        setupBunWith: "",
+        setupBunEnv: "",
+        uploadArtifact: "actions/upload-artifact@x",
+      },
+      "0.0.0-fixture",
+    );
+    const start = job.indexOf(`id: ${AI_REVIEW_PERSIST_STEP_ID}`);
+    expect(start, "the persist step is not in the generated job").toBeGreaterThan(-1);
+    const block = job.slice(start, job.indexOf("  run: |", start));
+    expect(block).toContain(`${AI_REVIEW_LEDGER_VERSION_VAR}: "0.0.0-fixture"`);
+  });
+
+  test("the committed workflow binds the one version every bunx rungate@<v> in it names", () => {
+    const yml = readFileSync(WORKFLOW, "utf8");
+    const pins = [...new Set([...yml.matchAll(/bunx rungate@([0-9][0-9A-Za-z.-]*)/g)].map(m => m[1]))];
+    expect(pins, "the committed review job names more than one pin, or none").toHaveLength(1);
+    const start = yml.indexOf(`id: ${AI_REVIEW_PERSIST_STEP_ID}`);
+    const block = yml.slice(start, yml.indexOf("run: |", start));
+    expect(block).toContain(`${AI_REVIEW_LEDGER_VERSION_VAR}: "${pins[0]}"`);
   });
 });

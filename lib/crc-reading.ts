@@ -51,6 +51,7 @@
 
 import {
   AI_REVIEW_LEDGER_READ,
+  AI_REVIEW_LEDGER_VERSION_KEY,
   AI_REVIEW_TRUNCATION_STATED,
   ledgerRawRounds,
   readLedger,
@@ -381,20 +382,59 @@ export const CRC_ROUND_MEASURED = "measured";
 export function splitRoundKinds(entries: readonly CrcEntry[]): CrcSplit {
   const kinds: Record<string, number> = {};
   let total = 0;
+  for (const { measured, raw } of countedRounds(entries)) {
+    total++;
+    const kind = measured ? CRC_ROUND_MEASURED : readRecordedUnmeasuredState(raw);
+    kinds[kind] = (kinds[kind] ?? 0) + 1;
+  }
+  return { total, kinds };
+}
+
+/**
+ * Every round a reading counts, with both views of it.
+ *
+ * ONE walk, shared by the split and the version tally (#3133), so the two
+ * cannot count different populations: a ledger that refuses, or whose two
+ * views disagree in length, is skipped by both or by neither.
+ */
+function* countedRounds(
+  entries: readonly CrcEntry[],
+): Generator<{ readonly measured: boolean; readonly raw: unknown }> {
   for (const entry of entries) {
     const reading = readLedger(entry.body);
     const raw = ledgerRawRounds(entry.body);
     if (reading.status !== AI_REVIEW_LEDGER_READ || raw === null) continue;
     if (raw.length !== reading.rounds.length) continue;
-    for (let i = 0; i < raw.length; i++) {
-      total++;
-      const kind = reading.rounds[i].measured
-        ? CRC_ROUND_MEASURED
-        : readRecordedUnmeasuredState(raw[i]);
-      kinds[kind] = (kinds[kind] ?? 0) + 1;
-    }
+    for (let i = 0; i < raw.length; i++) yield { measured: reading.rounds[i].measured, raw: raw[i] };
   }
-  return { total, kinds };
+}
+
+/**
+ * Rounds by the published rungate version they ran under (#3133).
+ *
+ * `recorded` is keyed by the version a round's own ledger entry names, the pin
+ * its review job ran (`bunx rungate@<v>`). `unrecorded` counts every round that
+ * names none: written before #3133, or by a step handed no version. The two
+ * always sum to the split's `total`.
+ */
+export interface CrcVersions {
+  readonly recorded: Readonly<Record<string, number>>;
+  readonly unrecorded: number;
+}
+
+/** Tally the rounds `splitRoundKinds` counts, by the version each names. */
+export function tallyVersions(entries: readonly CrcEntry[]): CrcVersions {
+  const recorded: Record<string, number> = {};
+  let unrecorded = 0;
+  for (const { raw } of countedRounds(entries)) {
+    const version =
+      raw !== null && typeof raw === "object"
+        ? (raw as Record<string, unknown>)[AI_REVIEW_LEDGER_VERSION_KEY]
+        : undefined;
+    if (typeof version === "string" && version !== "") recorded[version] = (recorded[version] ?? 0) + 1;
+    else unrecorded++;
+  }
+  return { recorded, unrecorded };
 }
 
 /** One dated reading, as it is stored and as the spec renders it. */
@@ -420,6 +460,11 @@ export interface CrcReadingRow {
   readonly split: CrcSplit;
   /** Pull requests whose every round was refused by the review system. */
   readonly zeroMeasured: readonly number[];
+  /**
+   * The split's rounds by published version (#3133). Absent on a row stored
+   * before the field existed, which renders exactly as it did.
+   */
+  readonly versions?: CrcVersions;
 }
 
 /** Take the whole reading. Premises are the caller's to check first. */
@@ -469,6 +514,7 @@ export function takeCrcReading(
     measuredOnlyEvictionUnknown: measuredOnlyEvictionUnknown.sort((a, b) => a - b),
     split: splitRoundKinds(entries),
     zeroMeasured: zeroMeasured.sort((a, b) => a - b),
+    versions: tallyVersions(entries),
   };
 }
 
@@ -514,6 +560,18 @@ export function renderCrcReading(row: CrcReadingRow): string[] {
     lines.push(`| \`${kind}\` | ${n} | ${pct(n, row.split.total)} |`);
   }
   lines.push("");
+  if (row.versions !== undefined) {
+    // #3133. Which published rungate each round ran under, so a range that
+    // crossed a release does not read as one configuration.
+    lines.push("| published version | rounds | share |", "|---|---|---|");
+    for (const [version, n] of Object.entries(row.versions.recorded).sort((x, y) => y[1] - x[1])) {
+      lines.push(`| \`${version}\` | ${n} | ${pct(n, row.split.total)} |`);
+    }
+    if (row.versions.unrecorded > 0) {
+      lines.push(`| not recorded | ${row.versions.unrecorded} | ${pct(row.versions.unrecorded, row.split.total)} |`);
+    }
+    lines.push("");
+  }
   const unknown = row.measuredOnlyEvictionUnknown;
   if (row.measuredOnlyEvicted > 0 || unknown.length > 0) {
     const stated =

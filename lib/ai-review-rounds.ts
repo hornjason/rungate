@@ -1009,6 +1009,19 @@ export const AI_REVIEW_LEDGER_TURNS_KEY = "turns";
 export const AI_REVIEW_LEDGER_MERGE_KEY = "merge";
 
 /**
+ * The key holding the published rungate version the round ran under (#3133).
+ *
+ * The job runs `bunx rungate@<pin>`, so `lib/` reaches the reviewer only at a
+ * release while the workflow is live on merge. `merge` attributes the workflow;
+ * this attributes the published `lib/` that ran with it. Three states: no key
+ * is a round written before #3133, `null` a step handed no version, a string
+ * the version. Declared in `lib/scaffold/ai-review-step.ts` as
+ * `AI_REVIEW_LEDGER_VERSION_FIELD` and bound by a test, not an import, for the
+ * reason `AI_REVIEW_LEDGER_VERDICT_KEY` gives.
+ */
+export const AI_REVIEW_LEDGER_VERSION_KEY = "version";
+
+/**
  * The key holding the verdict WORD the reviewer wrote beside its findings
  * (#1511).
  *
