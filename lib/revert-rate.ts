@@ -1,0 +1,276 @@
+/**
+ * Reverts per merge over a window, read off a ref's first-parent history
+ * (#1660, slice 2).
+ *
+ * The revert half of the guardrail the code-review convergence spec names in
+ * CRC-M10: if reverts rise while review rounds fall, human time was moved,
+ * not saved. The incident half waits on #1658's case set, so this module
+ * reads reverts only.
+ *
+ * ## The population
+ *
+ * A MERGE is one commit on `<ref>`'s first-parent line inside the window — a
+ * squash merge, a merge commit, or a direct push. Commits inside a merged
+ * branch are not read: they never landed on their own. The rate is reverts
+ * over merges, revert merges included in the denominator.
+ *
+ * The reading prints the git command it ran beside the rate, so a reader
+ * re-runs it and gets the same population. Zero reverts over N merges is a
+ * reading, and N is always printed so a zero cannot pass for "nothing was
+ * read". A window with no merges is UNMEASURED: a rate over nothing is not 0.
+ *
+ * ## The detector — `classifyRevert`, the one binding
+ *
+ * A merge is a REVERT when either:
+ *
+ * - its subject starts with `Revert "` — a PR titled the way GitHub's Revert
+ *   button titles it, which a squash merge keeps as the subject, or the
+ *   subject `git revert` writes by default; or
+ * - its message carries git's own line, `This reverts commit <sha>.`, naming
+ *   a commit that is an ANCESTOR of `<ref>` — it reverted something that
+ *   landed. This catches a `git revert` whose subject was rewritten, and
+ *   git's `Reapply "…"` (a revert of a revert).
+ *
+ * The ancestry test is what keeps the second rule honest. A squash merge
+ * pastes the branch's commit messages into its body, so a PR branch that
+ * reverted one of its OWN commits carries the line too, naming a commit that
+ * never reached `<ref>`. Measured on this repository's `main` on 2026-11-30:
+ * two squash merges carry the line (f2c362f75, 0b028f1bc) and neither
+ * reverted anything that landed. Those are listed in `notCounted`, not
+ * dropped silently.
+ *
+ * ## What this does NOT count
+ *
+ * - **A hand-titled revert with git's line removed** — `revert: back out X`
+ *   with no `This reverts commit` line. It undercounts, which is the
+ *   dangerous direction for a guardrail; it is asserted as a case in
+ *   `test/revert-rate.test.ts` rather than described here and left unread.
+ * - **A revert of a revert reads as a revert.** It reverted a change that
+ *   landed, so by this definition it is one.
+ *
+ * ## UNMEASURED, by name
+ *
+ * Not a repository, a shallow clone (a truncated history makes every count a
+ * floor), a log git could not read (an unknown ref), a window with no merges,
+ * and an ancestry that could not be read while a revert line needed it.
+ */
+import { spawnSync } from "child_process";
+
+export const NOT_A_GIT_REPOSITORY = "NOT_A_GIT_REPOSITORY";
+export const SHALLOW_HISTORY = "SHALLOW_HISTORY";
+export const GIT_LOG_FAILED = "GIT_LOG_FAILED";
+export const NO_MERGES_IN_WINDOW = "NO_MERGES_IN_WINDOW";
+export const ANCESTRY_UNREAD = "ANCESTRY_UNREAD";
+
+/**
+ * The `--format` the log runs with. `%x1f`/`%x1e` are git's own hex escapes,
+ * so the printed command is plain ASCII and re-runs as printed.
+ */
+export const LOG_FORMAT = "%H%x1f%cI%x1f%s%x1f%b%x1e";
+
+export interface RevertRateWindow {
+  /** The ref whose first-parent line is read. */
+  ref: string;
+  /** An ISO 8601 instant: the window's start. */
+  since: string;
+  /** An ISO 8601 instant: the window's end. Absent reads up to the ref's tip. */
+  until?: string;
+}
+
+export interface RevertMerge {
+  sha: string;
+  /** Committer date, strict ISO 8601. */
+  date: string;
+  subject: string;
+  via: "subject" | "trailer";
+  /** The landed commits its `This reverts commit` lines name. Empty for a subject-only revert. */
+  reverts: string[];
+}
+
+export interface NotCountedMerge {
+  sha: string;
+  subject: string;
+  /** The commits its `This reverts commit` lines name, none of which is an ancestor of the ref. */
+  names: string[];
+}
+
+export interface RevertRateReading {
+  reading: "MEASURED" | "UNMEASURED";
+  unmeasuredReasons: string[];
+  /** Every git command that produced this reading, in the order they ran. */
+  commands: string[];
+  window: RevertRateWindow;
+  /** First-parent commits in the window. `null` when the log was never read. */
+  merges: number | null;
+  reverts: RevertMerge[];
+  notCounted: NotCountedMerge[];
+  /** `reverts / merges`. `null` whenever the reading is UNMEASURED. */
+  rate: number | null;
+}
+
+export type RevertVerdict =
+  | { kind: "revert"; via: "subject" | "trailer"; reverts: string[] }
+  | { kind: "trailer-not-landed"; names: string[] }
+  | { kind: "not-a-revert" };
+
+const REVERT_SUBJECT = /^Revert "/;
+const REVERT_LINE = /This reverts commit ([0-9a-f]{40})/g;
+
+/** The shas a message's `This reverts commit <sha>` lines name, in order, deduplicated. */
+export function revertLines(message: string): string[] {
+  return [...new Set([...message.matchAll(REVERT_LINE)].map(m => m[1]!))];
+}
+
+/**
+ * THE detector. One binding, so there is one thing to mutate: a second place
+ * deciding "is this merge a revert" would survive any mutation of this one.
+ */
+export function classifyRevert(subject: string, body: string, landed: (sha: string) => boolean): RevertVerdict {
+  const names = revertLines(body);
+  const reverted = names.filter(landed);
+  if (REVERT_SUBJECT.test(subject)) return { kind: "revert", via: "subject", reverts: reverted };
+  if (reverted.length > 0) return { kind: "revert", via: "trailer", reverts: reverted };
+  if (names.length > 0) return { kind: "trailer-not-landed", names };
+  return { kind: "not-a-revert" };
+}
+
+/**
+ * The window start a person typed, as an ISO instant with no milliseconds,
+ * or `null` when it is not one. A bare `YYYY-MM-DD` is midnight UTC. Git's
+ * own relative forms (`30 days ago`) are refused: the printed command must
+ * name the instant it read, or re-running it reads a different window.
+ */
+export function windowStart(raw: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(raw)) return null;
+  const at = new Date(raw);
+  if (Number.isNaN(at.getTime())) return null;
+  return at.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** The instant `days` before `now`, in the same spelling as `windowStart`. */
+export function daysBefore(now: Date, days: number): string {
+  return new Date(now.getTime() - days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+export interface GitResult {
+  status: number;
+  out: string;
+  err: string;
+}
+export type GitRunner = (root: string, args: string[]) => GitResult;
+
+/** The real runner. Exported so a test can wrap it and fail one call. */
+export const runGit: GitRunner = (root, args) => {
+  const r = spawnSync("git", ["-C", root, ...args], {
+    timeout: 120_000,
+    maxBuffer: 256 * 1024 * 1024,
+    encoding: "utf-8",
+  });
+  if (r.error) return { status: -1, out: "", err: r.error.message };
+  return { status: r.status ?? -1, out: r.stdout ?? "", err: (r.stderr ?? "").trim() };
+};
+
+function shellWord(s: string): string {
+  return /^[\w./:=%@+,-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+function printed(root: string, args: string[]): string {
+  return ["git", "-C", root, ...args].map(shellWord).join(" ");
+}
+
+/** Read the revert rate of `window.ref` over the window. Never throws on a git failure. */
+export function readRevertRate(
+  root: string,
+  window: RevertRateWindow,
+  deps: { git?: GitRunner } = {},
+): RevertRateReading {
+  const git = deps.git ?? runGit;
+  const reasons: string[] = [];
+  const commands: string[] = [];
+  const reading = (merges: number | null, reverts: RevertMerge[], notCounted: NotCountedMerge[]): RevertRateReading => {
+    const measured = reasons.length === 0;
+    return {
+      reading: measured ? "MEASURED" : "UNMEASURED",
+      unmeasuredReasons: reasons,
+      commands,
+      window,
+      merges,
+      reverts,
+      notCounted,
+      rate: measured && merges ? reverts.length / merges : null,
+    };
+  };
+
+  const shallow = git(root, ["rev-parse", "--is-shallow-repository"]);
+  if (shallow.status !== 0) {
+    reasons.push(`${NOT_A_GIT_REPOSITORY}: ${root} — ${shallow.err || `git exited ${shallow.status}`}`);
+    return reading(null, [], []);
+  }
+  if (shallow.out.trim() === "true") {
+    reasons.push(
+      `${SHALLOW_HISTORY}: ${root} is a shallow clone, so every count would be a floor. ` +
+        "Fetch the full history (actions/checkout with fetch-depth: 0) and read again.",
+    );
+    return reading(null, [], []);
+  }
+
+  const logArgs = [
+    "log",
+    "--first-parent",
+    `--since=${window.since}`,
+    ...(window.until ? [`--until=${window.until}`] : []),
+    `--format=${LOG_FORMAT}`,
+    window.ref,
+    "--",
+  ];
+  commands.push(printed(root, logArgs));
+  const log = git(root, logArgs);
+  if (log.status !== 0) {
+    reasons.push(`${GIT_LOG_FAILED}: ${log.err || `git exited ${log.status}`}`);
+    return reading(null, [], []);
+  }
+
+  const merges = log.out
+    .split("\x1e")
+    .map(r => r.replace(/^\n/, ""))
+    .filter(r => r.length > 0)
+    .map(r => {
+      const [sha = "", date = "", subject = "", body = ""] = r.split("\x1f");
+      return { sha, date, subject, body };
+    });
+
+  if (merges.length === 0) {
+    reasons.push(`${NO_MERGES_IN_WINDOW}: no commit on ${window.ref}'s first-parent line in the window. A rate over nothing is not zero.`);
+    return reading(0, [], []);
+  }
+
+  // Ancestry is read only when a revert line needs it.
+  let landedSet: Set<string> | null = new Set();
+  if (merges.some(m => revertLines(m.body).length > 0)) {
+    const revListArgs = ["rev-list", window.ref, "--"];
+    commands.push(printed(root, revListArgs));
+    const revList = git(root, revListArgs);
+    if (revList.status === 0) {
+      landedSet = new Set(revList.out.split("\n").filter(Boolean));
+    } else {
+      landedSet = null;
+      reasons.push(
+        `${ANCESTRY_UNREAD}: ${revList.err || `git exited ${revList.status}`} — a "This reverts commit" ` +
+          "line cannot be told from a squashed branch's own revert without it",
+      );
+    }
+  }
+
+  const reverts: RevertMerge[] = [];
+  const notCounted: NotCountedMerge[] = [];
+  for (const m of merges) {
+    // Ancestry unread: only the subject rule can decide, so no line counts as landed.
+    const verdict = classifyRevert(m.subject, m.body, sha => landedSet?.has(sha) ?? false);
+    if (verdict.kind === "revert") {
+      reverts.push({ sha: m.sha, date: m.date, subject: m.subject, via: verdict.via, reverts: verdict.reverts });
+    } else if (verdict.kind === "trailer-not-landed" && landedSet) {
+      notCounted.push({ sha: m.sha, subject: m.subject, names: verdict.names });
+    }
+  }
+  return reading(merges.length, reverts, notCounted);
+}

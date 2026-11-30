@@ -49,6 +49,7 @@
     "scripts/ci-reading.ts",
     "scripts/unaccounted-work.ts",
     "scripts/intake.ts",
+    "scripts/revert-rate.ts",
     "scripts/board-intake-move.ts",
     "scripts/audit-closing-references.ts",
     "scripts/close-merged-references.ts",
