@@ -2011,6 +2011,14 @@ export const AI_REVIEW_LEDGER_SNAPSHOT_BASENAME = "ai-review-ledger-snapshot.txt
  * enough to write one" and nothing else — `THREADS_NOT_READ`. A fetch that
  * fails writes no file and the adjudicator says so by name (AC-4) rather
  * than suppressing nothing in silence.
+ *
+ * ## The replies are re-read before the adjudicator decides (#3030)
+ *
+ * Each entry also carries the thread's `id` and its `replies`, which CRC-N7
+ * and CRC-B8 read. `AI_REVIEW_REPLIES_STEP_ID` rewrites those replies just
+ * before the adjudicator, from a second read of the threads, and changes
+ * nothing else in the file, so the repeat decision still reads what the carry
+ * step read before the reviewer ran.
  */
 export const AI_REVIEW_THREADS_PATH_VAR = "AI_REVIEW_THREADS_PATH";
 
@@ -2147,6 +2155,47 @@ export const AI_REVIEW_CARRY_MAX_PAGES = 20;
 export const AI_REVIEW_CARRY_STEP_ID = "ai-review-carry";
 export const AI_REVIEW_CARRY_STEP_NAME =
   "Carry forward what earlier rounds raised and the code has not answered";
+
+/**
+ * #3030. The step that re-reads the review threads' REPLIES just before the
+ * adjudicator decides, and writes them into the thread list the carry step
+ * wrote.
+ *
+ * ## Why
+ *
+ * The carry step reads the threads when the job starts, seconds after the
+ * push, and the population rule (CRC-N7) and the answer rule (CRC-B8) decided
+ * from that read. An author pushes a fix and then replies, so the replies to
+ * round N landed after round N+1 had read the threads, and that round refused
+ * replies that were there (DDB #2511 run 46296678708; rungate #3022, #3026,
+ * #3072).
+ *
+ * ## Only the replies move
+ *
+ * The repeat decision reads each thread's body and resolution, and those must
+ * predate the reviewer (`AI_REVIEW_LEDGER_SNAPSHOT_PATH_VAR` says why). So
+ * this step leaves both, and the set of threads, as the carry step wrote
+ * them. It replaces each listed thread's `replies` with the replies the
+ * re-read holds for the same thread `id`, and adds no thread: a thread this
+ * round's poster opened is not in the carry step's list, so a class finding
+ * raised this round owes no population on this round.
+ *
+ * ## Position: after the poster, just before the adjudicator
+ *
+ * The poster reads the list for its own repeat gate, so it reads the carry
+ * step's list unchanged. Only the adjudicator reads the re-read replies.
+ *
+ * ## A refusal leaves the list as the carry step wrote it
+ *
+ * A re-read that fails writes nothing and warns under
+ * `AI_REVIEW_REPLIES_TITLE`, so the two rules read the replies as they stood
+ * when the job began, which is what they read before #3030. Every path exits
+ * 0, like the carry step's.
+ */
+export const AI_REVIEW_REPLIES_STEP_ID = "ai-review-replies";
+export const AI_REVIEW_REPLIES_STEP_NAME = "Re-read the review threads' replies just before the adjudicator decides";
+/** The warning a re-read that could not be taken is named under (#3030). */
+export const AI_REVIEW_REPLIES_TITLE = "AI review replies not re-read";
 
 /**
  * #1356. The list of paths this pull request changed, delivered the way the
@@ -5545,6 +5594,187 @@ fi
 }
 
 /**
+ * The review-thread fetch, as one bash function both readers of the thread
+ * list define: the carry step, before the reviewer (AC-1), and
+ * `AI_REVIEW_REPLIES_STEP_ID`, just before the adjudicator (#3030). One query
+ * and one reshape, so the two lists have one shape and a thread one `id`.
+ *
+ * `threads_fetch <path>` writes the list to `<path>` only when every page was
+ * read; every refusal calls `threads_unmeasured`, which each step defines
+ * with its own warning, and writes nothing.
+ */
+function threadsFetchFunction(): string {
+  return `threads_fetch() {
+  local threads_out="\$1"
+  if ! command -v jq >/dev/null 2>&1; then
+    threads_unmeasured "jq is not on this runner and the GraphQL response is JSON."
+    return 0
+  fi
+  if [ -z "\${${AI_REVIEW_LEDGER_TOKEN_VAR}:-}" ] || [ -z "\${${AI_REVIEW_LEDGER_REPO_VAR}:-}" ]; then
+    threads_unmeasured "the API token or the repository name is missing from this step's environment."
+    return 0
+  fi
+  graphql="\${${AI_REVIEW_GRAPHQL_VAR}:-https://api.github.com/graphql}"
+  owner="\${${AI_REVIEW_LEDGER_REPO_VAR}%%/*}"
+  name="\${${AI_REVIEW_LEDGER_REPO_VAR}#*/}"
+  # Ask for the SLASH, not for the halves. \`owner = name\` was true of a
+  # slashless string only by accident of the expansions, and it is equally
+  # true of kubernetes/kubernetes — which silently disabled suppression for
+  # every repository whose owner and name agree. AC-T2.
+  case "\${${AI_REVIEW_LEDGER_REPO_VAR}}" in
+    */*/*) repo_addressable=no ;;
+    */*) repo_addressable=yes ;;
+    *) repo_addressable=no ;;
+  esac
+  if [ "\${repo_addressable}" != "yes" ] || [ -z "\${owner}" ] || [ -z "\${name}" ]; then
+    threads_unmeasured "the repository name '\${${AI_REVIEW_LEDGER_REPO_VAR}}' is not owner/name, so the query could not be addressed."
+    return 0
+  fi
+
+  # The \`body\` taken is the thread's FIRST comment and only the first. The
+  # key marker is written by the poster; a later reply quoting it would make
+  # one thread answer a finding it is not about. The REPLIES are kept apart,
+  # with whether each came from a bot, for CRC-N7 (#1818): a class finding
+  # is answered by a person stating its population on the thread. Up to 50
+  # comments a thread; a reply past that is not read, and reads as unstated.
+  # Each thread's \`id\` is kept so \`${AI_REVIEW_REPLIES_STEP_ID}\` can give one
+  # thread its own later replies and no other's (#3030).
+  query='query(\$owner:String!,\$name:String!,\$number:Int!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){reviewThreads(first:100,after:\$cursor){pageInfo{hasNextPage endCursor}nodes{id isResolved comments(first:50){nodes{body author{__typename login}}}}}}}}'
+
+  threads_acc='[]'
+  threads_cursor=''
+  threads_page=1
+  while [ "\${threads_page}" -le ${AI_REVIEW_CARRY_MAX_PAGES} ]; do
+    if ! request=\$(jq -c -n --arg q "\${query}" --arg owner "\${owner}" --arg name "\${name}" \\
+      --argjson number "\${${AI_REVIEW_LEDGER_PR_VAR}}" --arg cursor "\${threads_cursor}" \\
+      '{query:\$q,variables:{owner:\$owner,name:\$name,number:\$number,cursor:(if \$cursor=="" then null else \$cursor end)}}'); then
+      threads_unmeasured "the GraphQL request body could not be built."
+      return 0
+    fi
+
+    # \`-f\` is not enough and the difference matters: GraphQL answers a bad
+    # credential, a missing scope and a deleted pull request with HTTP 200 and
+    # an \`errors\` array, so a curl that succeeded says nothing about whether
+    # the threads were read.
+    if ! response=\$(curl -sS -f -X POST \\
+      -H "Authorization: Bearer \${${AI_REVIEW_LEDGER_TOKEN_VAR}}" \\
+      -H "Content-Type: application/json" \\
+      -d "\${request}" "\${graphql}"); then
+      threads_unmeasured "the GraphQL query failed on page \${threads_page}."
+      return 0
+    fi
+    if printf '%s' "\${response}" | jq -e 'has("errors")' >/dev/null 2>&1; then
+      threads_unmeasured "GraphQL returned errors on page \${threads_page}: \$(printf '%s' "\${response}" | jq -r '[.errors[]?.message] | join("; ")')"
+      return 0
+    fi
+    if ! printf '%s' "\${response}" | jq -e '.data.repository.pullRequest.reviewThreads.nodes | type == "array"' >/dev/null 2>&1; then
+      threads_unmeasured "the GraphQL response held no review-thread list on page \${threads_page}."
+      return 0
+    fi
+
+    # A null node is kept as a null-valued entry rather than dropped here.
+    # The decision about what an unreadable thread means belongs to
+    # \`threadReading\`, which has a negative control; jq silently dropping it
+    # would be a second decider with none.
+    if ! threads_acc=\$(printf '%s' "\${response}" | jq -c --argjson acc "\${threads_acc}" \\
+      '\$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
+      threads_unmeasured "the review threads on page \${threads_page} could not be reshaped."
+      return 0
+    fi
+
+    # Establish the field IS a boolean before reading it as one. The test
+    # below is \`if ! <cmd>\`, which takes ANY non-zero exit, so every way of
+    # failing to produce \`true\` was one observable: \`hasNextPage: false\`
+    # (exit 1), an ABSENT \`pageInfo\` (also 1 — the path yields null), and a
+    # MALFORMED one (5) all wrote whatever had accumulated and returned
+    # success. A truncated thread list was therefore reported as a complete
+    # read, which is the collapse this module refuses everywhere else.
+    # Distinguishing the exit codes would not help; the type is the question.
+    # AC-T3.
+    if ! printf '%s' "\${response}" | jq -e '(.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage | type) == "boolean"' >/dev/null 2>&1; then
+      threads_unmeasured "the GraphQL response on page \${threads_page} carried no boolean pageInfo.hasNextPage, so the end of the list could not be established."
+      return 0
+    fi
+    if ! printf '%s' "\${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
+      printf '%s' "\${threads_acc}" > "\${threads_out}"
+      return 0
+    fi
+    if ! threads_cursor=\$(printf '%s' "\${response}" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor // ""'); then
+      threads_unmeasured "the cursor for page \$((threads_page + 1)) could not be read."
+      return 0
+    fi
+    if [ -z "\${threads_cursor}" ]; then
+      threads_unmeasured "GraphQL reported another page and gave no cursor to reach it."
+      return 0
+    fi
+    threads_page=\$((threads_page + 1))
+  done
+  threads_unmeasured "this pull request has more than ${AI_REVIEW_CARRY_MAX_PAGES} pages of review threads, so the list was not read to its end."
+}`;
+}
+
+/**
+ * #3030. The script of `AI_REVIEW_REPLIES_STEP_ID`: re-read the threads with
+ * the carry step's own fetch, then give each thread in the carry step's list
+ * the replies the re-read holds for its `id`. Nothing else in the list moves.
+ */
+export function buildRepliesScript(): string {
+  return `# Generated by rungate — lib/scaffold/ai-review-step.ts. Do not edit.
+#
+# Re-reads the review threads' replies just before the adjudicator decides
+# (#3030) and gives each thread in the carry step's list the replies it has
+# now. Bodies, resolution and the set of threads stay as the carry step read
+# them: the repeat decision reads those, and they must predate the reviewer.
+# Every path exits 0.
+set -uo pipefail
+
+${AI_REVIEW_ANNOTATION_ESCAPE}
+
+threads_unmeasured() {
+  echo "::warning title=${AI_REVIEW_REPLIES_TITLE}::\$(escape_annotation "the review threads' replies could not be re-read before the adjudicator decided, so a reply posted after this job started is not read: \$1")"
+}
+
+${threadsFetchFunction()}
+
+list="\${${AI_REVIEW_THREADS_PATH_VAR}:-}"
+# No list to refresh: the carry step could not read one, and the adjudicator
+# names that refusal. Writing a list here would turn it into a reading.
+if [ -z "\${list}" ] || [ ! -s "\${list}" ]; then
+  exit 0
+fi
+# No pull request, so no replies to re-read.
+if [ "\${${AI_REVIEW_EVENT_VAR}:-}" = merge_group ] || [ -z "\${${AI_REVIEW_LEDGER_PR_VAR}:-}" ]; then
+  exit 0
+fi
+
+late="\${list}.late"
+rm -f "\${late}"
+threads_fetch "\${late}"
+if [ ! -f "\${late}" ]; then
+  exit 0
+fi
+
+# By thread id, and only the replies. A listed thread the re-read does not
+# hold, or one with no id, keeps the replies the carry step read; a thread
+# only the re-read holds is not added.
+if ! refreshed=\$(jq -c --slurpfile late "\${late}" '
+  ([\$late[0][]? | select(type == "object" and (.id | type) == "string") | {key: .id, value: .replies}] | from_entries) as \$now
+  | map(if type == "object" and (.id | type) == "string" then (.id as \$id | if (\$now | has(\$id)) then .replies = \$now[\$id] else . end) else . end)
+' "\${list}"); then
+  threads_unmeasured "the re-read list could not be merged into the carry step's."
+  rm -f "\${late}"
+  exit 0
+fi
+rm -f "\${late}"
+if ! { printf '%s' "\${refreshed}" > "\${list}.new" && mv "\${list}.new" "\${list}"; }; then
+  threads_unmeasured "the re-read replies could not be written."
+  exit 0
+fi
+echo "ai-review replies: re-read just before the adjudicator decides"
+`;
+}
+
+/**
  * The walker (#1381). Reads the ledger an earlier round wrote and tells this
  * round's reviewer which of its findings the code has not answered.
  *
@@ -5775,110 +6005,7 @@ threads_unmeasured() {
   carry_note "the pull request's existing review threads could not be read, so a finding already raised may be raised again: \$1"
 }
 
-threads_fetch() {
-  if ! command -v jq >/dev/null 2>&1; then
-    threads_unmeasured "jq is not on this runner and the GraphQL response is JSON."
-    return 0
-  fi
-  if [ -z "\${${AI_REVIEW_LEDGER_TOKEN_VAR}:-}" ] || [ -z "\${${AI_REVIEW_LEDGER_REPO_VAR}:-}" ]; then
-    threads_unmeasured "the API token or the repository name is missing from this step's environment."
-    return 0
-  fi
-  graphql="\${${AI_REVIEW_GRAPHQL_VAR}:-https://api.github.com/graphql}"
-  owner="\${${AI_REVIEW_LEDGER_REPO_VAR}%%/*}"
-  name="\${${AI_REVIEW_LEDGER_REPO_VAR}#*/}"
-  # Ask for the SLASH, not for the halves. \`owner = name\` was true of a
-  # slashless string only by accident of the expansions, and it is equally
-  # true of kubernetes/kubernetes — which silently disabled suppression for
-  # every repository whose owner and name agree. AC-T2.
-  case "\${${AI_REVIEW_LEDGER_REPO_VAR}}" in
-    */*/*) repo_addressable=no ;;
-    */*) repo_addressable=yes ;;
-    *) repo_addressable=no ;;
-  esac
-  if [ "\${repo_addressable}" != "yes" ] || [ -z "\${owner}" ] || [ -z "\${name}" ]; then
-    threads_unmeasured "the repository name '\${${AI_REVIEW_LEDGER_REPO_VAR}}' is not owner/name, so the query could not be addressed."
-    return 0
-  fi
-
-  # The \`body\` taken is the thread's FIRST comment and only the first. The
-  # key marker is written by the poster; a later reply quoting it would make
-  # one thread answer a finding it is not about. The REPLIES are kept apart,
-  # with whether each came from a bot, for CRC-N7 (#1818): a class finding
-  # is answered by a person stating its population on the thread. Up to 50
-  # comments a thread; a reply past that is not read, and reads as unstated.
-  query='query(\$owner:String!,\$name:String!,\$number:Int!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){reviewThreads(first:100,after:\$cursor){pageInfo{hasNextPage endCursor}nodes{isResolved comments(first:50){nodes{body author{__typename login}}}}}}}}'
-
-  threads_acc='[]'
-  threads_cursor=''
-  threads_page=1
-  while [ "\${threads_page}" -le ${AI_REVIEW_CARRY_MAX_PAGES} ]; do
-    if ! request=\$(jq -c -n --arg q "\${query}" --arg owner "\${owner}" --arg name "\${name}" \\
-      --argjson number "\${${AI_REVIEW_LEDGER_PR_VAR}}" --arg cursor "\${threads_cursor}" \\
-      '{query:\$q,variables:{owner:\$owner,name:\$name,number:\$number,cursor:(if \$cursor=="" then null else \$cursor end)}}'); then
-      threads_unmeasured "the GraphQL request body could not be built."
-      return 0
-    fi
-
-    # \`-f\` is not enough and the difference matters: GraphQL answers a bad
-    # credential, a missing scope and a deleted pull request with HTTP 200 and
-    # an \`errors\` array, so a curl that succeeded says nothing about whether
-    # the threads were read.
-    if ! response=\$(curl -sS -f -X POST \\
-      -H "Authorization: Bearer \${${AI_REVIEW_LEDGER_TOKEN_VAR}}" \\
-      -H "Content-Type: application/json" \\
-      -d "\${request}" "\${graphql}"); then
-      threads_unmeasured "the GraphQL query failed on page \${threads_page}."
-      return 0
-    fi
-    if printf '%s' "\${response}" | jq -e 'has("errors")' >/dev/null 2>&1; then
-      threads_unmeasured "GraphQL returned errors on page \${threads_page}: \$(printf '%s' "\${response}" | jq -r '[.errors[]?.message] | join("; ")')"
-      return 0
-    fi
-    if ! printf '%s' "\${response}" | jq -e '.data.repository.pullRequest.reviewThreads.nodes | type == "array"' >/dev/null 2>&1; then
-      threads_unmeasured "the GraphQL response held no review-thread list on page \${threads_page}."
-      return 0
-    fi
-
-    # A null node is kept as a null-valued entry rather than dropped here.
-    # The decision about what an unreadable thread means belongs to
-    # \`threadReading\`, which has a negative control; jq silently dropping it
-    # would be a second decider with none.
-    if ! threads_acc=\$(printf '%s' "\${response}" | jq -c --argjson acc "\${threads_acc}" \\
-      '\$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
-      threads_unmeasured "the review threads on page \${threads_page} could not be reshaped."
-      return 0
-    fi
-
-    # Establish the field IS a boolean before reading it as one. The test
-    # below is \`if ! <cmd>\`, which takes ANY non-zero exit, so every way of
-    # failing to produce \`true\` was one observable: \`hasNextPage: false\`
-    # (exit 1), an ABSENT \`pageInfo\` (also 1 — the path yields null), and a
-    # MALFORMED one (5) all wrote whatever had accumulated and returned
-    # success. A truncated thread list was therefore reported as a complete
-    # read, which is the collapse this module refuses everywhere else.
-    # Distinguishing the exit codes would not help; the type is the question.
-    # AC-T3.
-    if ! printf '%s' "\${response}" | jq -e '(.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage | type) == "boolean"' >/dev/null 2>&1; then
-      threads_unmeasured "the GraphQL response on page \${threads_page} carried no boolean pageInfo.hasNextPage, so the end of the list could not be established."
-      return 0
-    fi
-    if ! printf '%s' "\${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
-      printf '%s' "\${threads_acc}" > "\${${AI_REVIEW_THREADS_PATH_VAR}}"
-      return 0
-    fi
-    if ! threads_cursor=\$(printf '%s' "\${response}" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor // ""'); then
-      threads_unmeasured "the cursor for page \$((threads_page + 1)) could not be read."
-      return 0
-    fi
-    if [ -z "\${threads_cursor}" ]; then
-      threads_unmeasured "GraphQL reported another page and gave no cursor to reach it."
-      return 0
-    fi
-    threads_page=\$((threads_page + 1))
-  done
-  threads_unmeasured "this pull request has more than ${AI_REVIEW_CARRY_MAX_PAGES} pages of review threads, so the list was not read to its end."
-}
+${threadsFetchFunction()}
 
 if [ -n "\${${AI_REVIEW_THREADS_PATH_VAR}:-}" ]; then
   if [ "\${${AI_REVIEW_EVENT_VAR}:-}" = merge_group ] || [ -z "\${${AI_REVIEW_LEDGER_PR_VAR}:-}" ]; then
@@ -5887,7 +6014,7 @@ if [ -n "\${${AI_REVIEW_THREADS_PATH_VAR}:-}" ]; then
     # which is true of an entry that has no pull request to have raised it on.
     printf '[]' > "\${${AI_REVIEW_THREADS_PATH_VAR}}"
   else
-    threads_fetch
+    threads_fetch "\${${AI_REVIEW_THREADS_PATH_VAR}}"
   fi
 fi
 
@@ -12840,9 +12967,10 @@ export function buildReviewRunStep(
     // there is one declaration of where that directory is.
     `    ${AI_REVIEW_CARRY_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_CARRY_BASENAME}`,
     // AC-1. The same directory and the same composition rule. This step
-    // is the WRITER of the thread list and the adjudicator below is its only
-    // reader; both compose the path from this one output, so they agree by
-    // construction rather than through a spelling either could edit alone.
+    // is the WRITER of the thread list (#3030: `AI_REVIEW_REPLIES_STEP_ID`
+    // later rewrites only its replies); every step composes the path from
+    // this one output, so they agree by construction rather than through a
+    // spelling one could edit alone.
     `    ${AI_REVIEW_THREADS_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_THREADS_BASENAME}`,
     // Taken from the event rather than built from the REST URL: on GitHub
     // Enterprise `/api/v3` and `/api/graphql` are not a suffix apart.
@@ -13307,6 +13435,23 @@ export function buildReviewRunStep(
     ...runBody(buildThreadsScript(version)),
   ];
 
+  // #3030. After the poster and just before the adjudicator: see
+  // `AI_REVIEW_REPLIES_STEP_ID`. The thread list's second writer, and it
+  // writes only replies, so it names the list the way the carry step does.
+  const replies = [
+    `- name: ${AI_REVIEW_REPLIES_STEP_NAME}`,
+    `  id: ${AI_REVIEW_REPLIES_STEP_ID}`,
+    `  env:`,
+    `    ${AI_REVIEW_LEDGER_PR_VAR}: \${{ github.event.pull_request.number }}`,
+    `    ${AI_REVIEW_LEDGER_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,
+    `    ${AI_REVIEW_LEDGER_REPO_VAR}: \${{ github.repository }}`,
+    `    ${AI_REVIEW_EVENT_VAR}: \${{ github.event_name }}`,
+    `    ${AI_REVIEW_GRAPHQL_VAR}: \${{ github.graphql_url }}`,
+    `    ${AI_REVIEW_THREADS_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_THREADS_BASENAME}`,
+    `  run: |`,
+    ...runBody(buildRepliesScript()),
+  ];
+
   // #1242. The consequence of a waiver, and LAST for that reason — see
   // `AI_REVIEW_DISARM_STEP_ID`. It carries no `if:`, like every other step in
   // this job: the waived marker is resolved inside `run:` so the step reports
@@ -13402,6 +13547,8 @@ export function buildReviewRunStep(
     // obvious ordering is not available.
     indented(stageExecution, indent) +
     indented(executionArtifact, indent) +
+    // #3030. Last before the report, so the replies it reads are the latest.
+    indented(replies, indent) +
     indented(report, indent) +
     indented(disarm, indent)
   );
