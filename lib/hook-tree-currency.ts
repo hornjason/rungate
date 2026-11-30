@@ -116,6 +116,8 @@ import {
   readEnvScopes,
   registeredTreeCensus,
 } from "./hook-target-tree";
+import { lstatSync } from "fs";
+import { resolve } from "path";
 import { readRegistrationScopes } from "./hook-scopes";
 import { gitIsolatedArgs, gitIsolatedEnv } from "./git-isolation";
 
@@ -628,6 +630,32 @@ function zPaths(stdout: string): string[] {
 /** The refspec the fetch names, so a remote whose configured one skips main still updates origin/main. */
 export const MAIN_REFSPEC = "+refs/heads/main:refs/remotes/origin/main";
 
+/** Markers under the git dir meaning an operation owns HEAD, even on a clean tree. */
+const IN_PROGRESS: ReadonlyArray<readonly [marker: string, op: string]> = [
+  ["rebase-merge", "rebase"],
+  ["rebase-apply", "rebase or am"],
+  ["BISECT_LOG", "bisect"],
+  ["MERGE_HEAD", "merge"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["sequencer", "cherry-pick or revert sequence"],
+];
+
+/**
+ * Whether a path is there at all. Absent (ENOENT, ENOTDIR) is `false`; any
+ * other error is `true`, so the caller asks about the path and holds when the
+ * answer cannot be read — an unreadable path is never treated as missing.
+ */
+function present(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
+}
+
 /**
  * Bring ONE repository folder to origin/main when it is safe, and say what
  * happened either way. Never throws for a git failure; every exit is a state.
@@ -701,6 +729,17 @@ function syncLocked(
   const commits = Number(count.stdout.trim());
   const base = { from, to, commits };
 
+  // A rebase stopped on a clean tree is HEAD detached on an ancestor — the
+  // shape of a parked snapshot. `--git-path` resolves each marker in this
+  // worktree's own git dir.
+  const markers = git(dir, ["rev-parse", ...IN_PROGRESS.flatMap(([m]) => ["--git-path", m])]);
+  const markerPaths = lines(markers.stdout);
+  if (markers.status !== 0 || markerPaths.length !== IN_PROGRESS.length) {
+    return at("unmeasured", "whether a git operation is in progress could not be read", base);
+  }
+  const busy = IN_PROGRESS.find((_, i) => present(resolve(dir, markerPaths[i]!)));
+  if (busy) return at("held", `${busy[1]} in progress`, base);
+
   // HEAD is not origin/main. Contains it (commits === 0): local commits on
   // top. Neither contains the other: diverged. Either way, not a fast-forward.
   if (commits === 0 || git(dir, ["merge-base", "--is-ancestor", from, to]).status !== 0) {
@@ -734,7 +773,9 @@ function syncLocked(
   }
 
   const abs = changed.map(p => `${dir}/${p}`);
-  const candidates = [...new Set([...abs, ...abs.map(p => p.slice(0, p.lastIndexOf("/")))])];
+  // Only what is there can carry a flag. A path the update creates is not
+  // locked, and `stat` on it is an error, not a reading that failed.
+  const candidates = [...new Set([...abs, ...abs.map(p => p.slice(0, p.lastIndexOf("/")))])].filter(present);
   const flags = deps.flags(candidates);
   if (flags === null) return at("held", "file locks could not be read, so the update's path was not checked", base);
   const locked = [...flags.entries()].filter(([, f]) => f.some(x => LOCK_FLAGS.has(x)));
@@ -744,9 +785,21 @@ function syncLocked(
       `Unlocking is Jason's call; nothing here changes a lock`, { ...base, paths: locked.map(([p]) => p) });
   }
 
-  // -z output is `path NUL attribute NUL value NUL`, so a value is every third field.
-  const attrs = git(dir, ["check-attr", "-z", "filter", "--", ...changed]);
+  // Attributes are read from the INCOMING tree, so a filter the update itself
+  // brings counts. git before 2.40 has no --source: then the current tree's
+  // attributes are read, and an update changing any .gitattributes holds,
+  // because its new rules went unread.
+  let attrs = git(dir, ["check-attr", "-z", `--source=${to}`, "filter", "--", ...changed]);
+  if (attrs.status !== 0) {
+    const rules = changed.filter(p => p === ".gitattributes" || p.endsWith("/.gitattributes"));
+    if (rules.length > 0) {
+      return at("held", `the update changes ${rules.length} .gitattributes file(s) and this git cannot read ` +
+        `attributes from the incoming tree`, { ...base, paths: rules });
+    }
+    attrs = git(dir, ["check-attr", "-z", "filter", "--", ...changed]);
+  }
   if (attrs.status !== 0) return at("unmeasured", "the update's paths could not be checked for filters", base);
+  // -z output is `path NUL attribute NUL value NUL`, so a value is every third field.
   const fields = attrs.stdout.split("\0");
   const filtered: string[] = [];
   for (let i = 0; i + 2 < fields.length; i += 3) {

@@ -872,6 +872,88 @@ describe("#3067: SessionStart fast-forwards a clean main folder", () => {
     expect(seen.filter(s => s.timeout === WRITE_TIMEOUT_MS)).toHaveLength(2);
   });
 
+  test("SY-22: a bisect in progress on a clean tree holds the sync — HEAD is not moved out from under it", () => {
+    const { work, oldHead } = moved("bisect");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    git(work, ["bisect", "start"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("held");
+    expect(r.reason).toContain("bisect in progress");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-23: a rebase stopped on a clean tree, HEAD on an ancestor of origin/main, holds the sync", () => {
+    const { work, oldHead } = moved("rebase");
+    // `break` stops the rebase at once: HEAD detached on the old head, the
+    // tree clean, `rebase-merge/` present — the shape a fast-forward would wreck.
+    execFileSync("git", ["-C", work, "rebase", "-i", "HEAD"], {
+      env: { ...process.env, GIT_SEQUENCE_EDITOR: "printf 'break\\n' >" },
+      stdio: "ignore",
+    });
+    expect(git(work, ["status", "--porcelain"])).toBe("");
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("held");
+    expect(r.reason).toContain("rebase in progress");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-24: a filter the update itself introduces is read from the INCOMING tree, and holds", () => {
+    const { work, oldHead } = movedWith(
+      "newfilter",
+      seed => writeFileSync(join(seed, "a.txt"), "a\n"),
+      seed => {
+        writeFileSync(join(seed, ".gitattributes"), "*.bin filter=x\n");
+        writeFileSync(join(seed, "data.bin"), "pointer text\n");
+      },
+    );
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("held");
+    expect(r.paths).toContain("data.bin");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-24b: on a git with no `check-attr --source`, an update that changes a .gitattributes holds", () => {
+    const { work, oldHead } = movedWith(
+      "oldgit",
+      seed => writeFileSync(join(seed, "a.txt"), "a\n"),
+      seed => {
+        writeFileSync(join(seed, ".gitattributes"), "*.bin filter=x\n");
+        writeFileSync(join(seed, "data.bin"), "pointer text\n");
+      },
+    );
+    // git before 2.40 rejects the option as unknown, exit 129.
+    const oldGit: GitRunner = (cwd, args) =>
+      args.some(a => a.startsWith("--source")) ? { status: 129, stdout: "" } : realGit(cwd, args);
+    const r = syncFolderToOriginMain(work, { git: oldGit, write: realGit, flags: noFlags });
+    expect(r.state, r.reason).toBe("held");
+    expect(r.paths).toEqual([".gitattributes"]);
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-25: an update that only adds a new directory is applied — a missing path is not a lock", () => {
+    const { work, origin } = movedWith(
+      "newdir",
+      seed => writeFileSync(join(seed, "a.txt"), "a\n"),
+      seed => { mkdirSync(join(seed, "tools", "new"), { recursive: true }); writeFileSync(join(seed, "tools", "new", "x.ts"), "x\n"); },
+    );
+    // A reader that, like `stat`, cannot read a path that is not there.
+    const strict: FileFlags = paths => (paths.every(p => existsSync(p)) ? new Map(paths.map(p => [p, []])) : null);
+    const r = syncFolderToOriginMain(work, deps(strict));
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+  });
+
+  test.skipIf(process.platform !== "darwin")("SY-25b: the same, through the real macOS stat reader", () => {
+    const { work, origin } = movedWith(
+      "newdir-real",
+      seed => writeFileSync(join(seed, "a.txt"), "a\n"),
+      seed => { mkdirSync(join(seed, "brand", "new"), { recursive: true }); writeFileSync(join(seed, "brand", "new", "y.md"), "y\n"); },
+    );
+    const r = syncFolderToOriginMain(work, deps(statFlagsReader(spawnSync)));
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+  });
+
   test("SY-21: the hook rebuilds the census AFTER the sync, so the readings see the updated tree", () => {
     const hook = readFileSync(join(REPO_ROOT, "hooks", "HookCurrency.hook.ts"), "utf-8");
     const sync = hook.indexOf("syncFolderToOriginMain(");
