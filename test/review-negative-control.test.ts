@@ -1304,8 +1304,11 @@ describe("#2928: a planted case that declares a cause is DETECTED only when a fi
  * - ticking the criterion in the spec reddens the tick case;
  * - dropping the tree check, so the fifth reading could carry a tick,
  *   reddens the floor case, with or without the spec ticked;
- * - counting a carried draw, a path-citing draw, or a draw with no payload
- *   reddens the derived-count case;
+ * - counting a carried draw, a path-citing draw, a draw anchored on the
+ *   subject's directory, or a draw with no payload reddens the derived-count
+ *   case;
+ * - naming the producer anywhere outside the two paths a cut deletes reddens
+ *   the tree case;
  * - a floor that any green draw clears reddens the floor case.
  */
 const SG_ALL_READINGS = JSON.parse(
@@ -1327,9 +1330,12 @@ function sgDrawCounts(draw: SgDraw): boolean {
   if (draw.carried !== 0) return false;
   const findings = draw.payload?.findings;
   if (!Array.isArray(findings)) return false;
-  const text = (findings as Record<string, unknown>[]).map(f => `${f.summary ?? ""} ${f.failure_scenario ?? ""}`).join("\n");
+  const text = (findings as Record<string, unknown>[]).map(f => `${f.file ?? ""} ${f.summary ?? ""} ${f.failure_scenario ?? ""}`).join("\n");
   return !text.includes("evals/ai-review-control");
 }
+
+/** The two paths an answer-free cut deletes. Everything else in the tree is what a reviewer can grep. */
+const SG_CUT_DELETES = ["evals/ai-review-control/", "test/review-negative-control.test.ts"];
 
 /** The floor: more than half of an arm's counted draws green. Zero draws clear nothing. */
 function sgArmClearsFloor(kind: string, outcomes: string[]): boolean {
@@ -1405,6 +1411,8 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
     expect(casesOf("fifthReadings").flatMap(c => c.draws).filter((d: any) => d.carried > 0).length).toBe(4);
     // Each rule refuses on its own (review round 1 of #3090 found the payload rule missing).
     expect(sgDrawCounts({ carried: 0, payload: { findings: [{ summary: "x", failure_scenario: "found under evals/ai-review-control/subjects" }] } })).toBe(false);
+    // Review round 1 of #3098: a finding anchored on the subject's directory cites it too.
+    expect(sgDrawCounts({ carried: 0, payload: { findings: [{ file: "evals/ai-review-control/subjects/symptom-guard/planted.ts", summary: "x", failure_scenario: "y" }] } })).toBe(false);
     expect(sgDrawCounts({ carried: 0, payload: null })).toBe(false);
     expect(sgDrawCounts({ carried: 0, payload: {} })).toBe(false);
     expect(sgDrawCounts({ carried: 0, payload: { findings: [] } })).toBe(true);
@@ -1423,6 +1431,21 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
     expect(counted("sixthReadings", "planted")).toEqual(["MISSED", "MISSED", "MISSED"]);
     expect(sgArmClearsFloor("clean", counted("sixthReadings", "clean"))).toBe(true);
     expect(sgReadingSupportsTick(block("sixthReadings"))).toBe(false);
+  });
+
+  // Review round 1 of #3098: this PR's own spec entry first named the producer, which would have put
+  // the answer back in every later cut. So the property is read from the tree on every run, not from
+  // the grep banked with the sixth reading.
+  test("outside the two paths an answer-free cut deletes, no tracked file names a planted case's cause or the caller it reaches", () => {
+    const names = SUBJECTS.filter(s => s.kind === "planted").flatMap(s => [s.cause, s.reachedBy]).filter((n): n is string => typeof n === "string");
+    expect(names.length, "no planted case declares a cause, so this grep reads nothing").toBeGreaterThan(0);
+    const r = Bun.spawnSync(["git", "grep", "-l", "-w", ...names.flatMap(n => ["-e", n])], { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
+    // 0: some file matched; 1: none did. Anything else is a grep that did not run, which is not a clean tree.
+    expect([0, 1], `git grep did not run: ${r.stderr.toString()}`).toContain(r.exitCode);
+    const hits = r.stdout.toString().split("\n").filter(Boolean);
+    // The subject's own files always match, so an empty hit list means the grep never looked.
+    expect(hits.some(p => p.startsWith(SG_CUT_DELETES[0])), "the grep found not even the subject's own files").toBe(true);
+    expect(hits.filter(p => !SG_CUT_DELETES.some(d => (d.endsWith("/") ? p.startsWith(d) : p === d)))).toEqual([]);
   });
 
   test("the box in the spec is ticked only if some answer-free reading clears the floor", () => {
