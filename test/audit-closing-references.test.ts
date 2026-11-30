@@ -1164,6 +1164,42 @@ describe("SC-2827: closing-references passes a dependency bump the update bot op
     }
   });
 
+  test("review of #3162: a bot bump whose file list GitHub cut short, or sent with no total, is UNMEASURED, never a bump", () => {
+    // GitHub's files(first: 100): the first 100 all qualify, and the 101st,
+    // never fetched, may be lib/x.ts. The exemption is a claim about EVERY file.
+    const hundred = Array.from({ length: 100 }, (_, i) => `pkg${i}/package.json`);
+    for (const [label, payload] of [
+      ["cut at 100 of 101", bump(hundred, RENOVATE, { filesTotal: 101 })],
+      [
+        "no filesTotal",
+        {
+          [RAW]: JSON.stringify({
+            number: 3112,
+            body: "Bump.\n",
+            closingIssuesReferences: [],
+            closingIssuesTotal: 0,
+            files: [{ path: "package.json" }],
+            commits: [],
+            commitsTotal: 0,
+            author: RENOVATE,
+          }),
+        },
+      ],
+    ] as const) {
+      const real = run(SCRIPT, payload, THIS_REPO, ON);
+      expect(real.code, `${label}: ${real.out}`).toBe(REFUSE_EXIT);
+      expect(real.err, label).toContain("UNMEASURED");
+      expect(real.err, label).toContain("whether every file it changes is a dependency manifest");
+      const mutant = run(buildMutant(), payload, THIS_REPO, ON);
+      expect(mutant.code, label).toBe(0);
+      expect(mutant.err, `${label}: the mutant reached the refusal`).toContain("whether every file it changes is a dependency manifest");
+    }
+    // The control: the same hundred files, every one fetched, is a bump.
+    const whole = run(SCRIPT, bump(hundred, RENOVATE, { filesTotal: 100 }), THIS_REPO, ON);
+    expect(whole.code, whole.err).toBe(0);
+    expect(whole.out).toContain(BUMP_OK);
+  });
+
   test("the exemption is step 4 only: the bot's bump carrying an inert reference is still refused", () => {
     const r = run(SCRIPT, bump(["package.json"], RENOVATE, { body: `${BACKTICKED}\n` }), THIS_REPO, ON);
     expect(r.code).toBe(REFUSE_EXIT);

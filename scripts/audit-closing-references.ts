@@ -379,6 +379,19 @@ async function main(): Promise<void> {
     }
     author = { login: a.login, __typename: a.__typename };
   }
+  // Review of #3162: the bot's exemption is a claim about EVERY changed file,
+  // so a list GitHub cut at 100, or one whose total was never sent, cannot
+  // grant it. UNMEASURED, as for the issues and the commits above.
+  if (isUpdateBotBump(changedPaths, author) && (typeof filesTotal !== "number" || filesTotal > changedPaths.length)) {
+    refuse(
+      `PR #${prNumber} is the update bot's (${UPDATE_BOT_LOGIN}) and ` +
+        (typeof filesTotal !== "number"
+          ? "the payload carries no filesTotal number"
+          : `changes ${filesTotal} file(s), and only ${changedPaths.length} were fetched`) +
+        `, so whether every file it changes is a dependency manifest or a file the scaffold owns ` +
+        `was never read. UNMEASURED, not clean.`,
+    );
+  }
 
   // The ids a criterion can be named by come from the checkout's specs/ — the
   // pull request's merge commit, so a criterion it adds counts. Taken only
