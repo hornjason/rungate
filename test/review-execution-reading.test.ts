@@ -43,8 +43,8 @@
  * which is the whole defect. Every case below that cares reads the exit code.
  */
 
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -52,6 +52,7 @@ import {
   reviewExecutionReading,
   reviewReadingReport,
 } from "../lib/review-execution-reading";
+import { CLI_COMMANDS, UNKNOWN_COMMAND_EXIT } from "../lib/cli-commands";
 
 const REPO = join(import.meta.dir, "..");
 const SCRIPT = join(REPO, "scripts", "read-review-execution.ts");
@@ -469,5 +470,139 @@ describe("CRC-M19: CRC-M18 is retired with its diff-budget script, and the censu
     const row = (label: string) => spec.split("\n").find(l => l.startsWith(`| **${label}`)) ?? "";
     expect(row("Not adopted — deliberate").split("|")[2]).toContain("CRC-M18");
     expect(row("Phase 5").split("|")[2]).not.toContain("CRC-M18");
+  });
+});
+
+/**
+ * #1663, slice 1: the reader is published as `rungate read-review-execution`.
+ *
+ * The required reviewer runs in consumer repositories through
+ * `bunx rungate@<pin>`, and an installed copy carries only what
+ * `package.json`'s `files` lists. Before this slice the script was in neither
+ * the registry nor `files`, and its docblock said nothing invokes it, so a
+ * consumer had no command to call: the reading existed only for somebody
+ * reading this repository's source. Wiring the reviewer's no-payload route to
+ * the command is a later slice, and it can call nothing until a release
+ * carries this one.
+ *
+ * Every dispatched case runs the real bin from a scratch cwd and asserts the
+ * reader's own output beside its exit, because the dispatcher has refusals of
+ * its own: an unregistered name exits `UNKNOWN_COMMAND_EXIT`, and a missing
+ * script exits `INCOMPLETE_INSTALL_EXIT`, which is 1 exactly as the reader's
+ * `REVIEW_UNMEASURED_EXIT` is. No exit code can tell that refusal from the
+ * reader's, so the refusing case asserts `NO_TOOL_CALLS` and the annotation,
+ * which only the reader prints.
+ *
+ * `package.json`'s `files` entry is asserted by the SC-809 sweep in
+ * `test/cli-contract.test.ts`, which covers every registered command; it is
+ * not restated here.
+ */
+describe("#1663: the reader is published as a CLI command", () => {
+  const BIN = join(REPO, "bin", "rungate.ts");
+  const fixtures = mkdtempSync(join(tmpdir(), "rg-1663-fixtures-"));
+  const readAndPosted = join(fixtures, "read-and-posted.json");
+  writeFileSync(readAndPosted, executionFile(["Read", "Grep", "mcp__github__submit_pending_pull_request_review"]));
+  const readNothing = join(fixtures, "read-nothing.json");
+  writeFileSync(readNothing, executionFile([]));
+  afterAll(() => rmSync(fixtures, { recursive: true, force: true }));
+
+  function dispatch(args: string[]) {
+    const scratch = mkdtempSync(join(tmpdir(), "rg-1663-cwd-"));
+    try {
+      const p = Bun.spawnSync(["bun", BIN, "read-review-execution", ...args], { cwd: scratch });
+      return {
+        code: p.exitCode,
+        out: new TextDecoder().decode(p.stdout),
+        err: new TextDecoder().decode(p.stderr),
+        wrote: readdirSync(scratch),
+      };
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+
+  test("it is registered, and dispatches to this script", () => {
+    expect(Object.keys(CLI_COMMANDS)).toContain("read-review-execution");
+    expect(CLI_COMMANDS["read-review-execution"]!.script).toBe("scripts/read-review-execution.ts");
+  });
+
+  test("its usage names every flag the script reads", () => {
+    const usage = CLI_COMMANDS["read-review-execution"]!.usage;
+    const read = [...readFileSync(SCRIPT, "utf8").matchAll(/(?:flag|count)\("([a-z-]+)"\)/g)].map(m => m[1]!);
+    expect(read.length, "the sweep found no flag reads in the script").toBeGreaterThanOrEqual(5);
+    for (const name of read) expect(usage, `usage omits --${name}`).toContain(`--${name}`);
+  });
+
+  /**
+   * Review of #3121, round 1: the usage said it exits 1 "when a count or the
+   * file is missing", and the reader also refuses on zero tool calls, no
+   * review added and no file read whole. So the usage names every reason the
+   * reading can refuse with, swept from the one decider's `add("…")` calls,
+   * and states the two caller contracts the reader cannot check itself.
+   */
+  test("its usage names every reason the reading can refuse with, and the caller's contracts", () => {
+    const usage = CLI_COMMANDS["read-review-execution"]!.usage;
+    const reasons = [...readFileSync(LIB, "utf8").matchAll(/add\(\s*"([A-Z_]+)"/g)].map(m => m[1]!);
+    expect(reasons.length, "the sweep found no refusal in the reading").toBeGreaterThanOrEqual(7);
+    for (const reason of reasons) expect(usage, `usage omits ${reason}`).toContain(reason);
+    expect(usage, "the counts must be the reviewer's own reviews").toContain("the reviewer's own reviews");
+    expect(usage, "the file counts have no producer, and the usage must say so").toContain("nothing produces the file counts");
+  });
+
+  test("through the bin, a run that read files and posted a review exits 0 and reports its census", () => {
+    const r = dispatch([
+      "--execution-file", readAndPosted, "--reviews-before", "0", "--reviews-after", "1",
+      "--files-read", "1", "--files-seen", "1",
+    ]);
+    expect(r.err).not.toContain("unknown command");
+    expect(r.out).toContain("MEASURED");
+    expect(r.out).not.toContain("UNMEASURED");
+    expect(r.out).toContain("Read×1");
+    expect(r.code).toBe(0);
+    expect(r.wrote, "the command wrote into the directory it was run from").toEqual([]);
+  });
+
+  test("through the bin, a run that read nothing refuses with the reader's own exit and names NO_TOOL_CALLS", () => {
+    const r = dispatch(["--execution-file", readNothing, "--reviews-before", "0", "--reviews-after", "0"]);
+    expect(r.out).toContain("NO_TOOL_CALLS");
+    expect(r.out).toContain("::error title=Claude review UNMEASURED::");
+    expect(r.code).toBe(REVIEW_UNMEASURED_EXIT);
+    expect(r.code).not.toBe(UNKNOWN_COMMAND_EXIT);
+  });
+
+  /**
+   * Review of #3121, round 1: a path that exists and cannot be read — a
+   * directory, or a file without read permission — threw out of
+   * `readFileSync`, so the published command died with a stack trace, no
+   * report and no annotation. It is EXECUTION_FILE_UNREADABLE, by name,
+   * never EXECUTION_FILE_ABSENT: the file is there.
+   */
+  test.each([
+    ["a directory", (p: string) => mkdirSync(p)],
+    ["a file it may not read", (p: string) => { writeFileSync(p, executionFile(["Read"])); chmodSync(p, 0o000); }],
+  ])("through the bin, an execution file that is %s is UNREADABLE by name, with the annotation", (_label, plant) => {
+    const target = join(mkdtempSync(join(tmpdir(), "rg-1663-unreadable-")), "execution.json");
+    plant(target);
+    try {
+      const r = dispatch([
+        "--execution-file", target, "--reviews-before", "0", "--reviews-after", "1",
+        "--files-read", "1", "--files-seen", "1",
+      ]);
+      expect(r.err).not.toContain("    at ");
+      expect(r.out).toContain("EXECUTION_FILE_UNREADABLE");
+      expect(r.out).not.toContain("EXECUTION_FILE_ABSENT");
+      expect(r.out).toContain(`could not read ${target}`);
+      expect(r.out).toContain("::error title=Claude review UNMEASURED::");
+      expect(r.code).toBe(REVIEW_UNMEASURED_EXIT);
+    } finally {
+      chmodSync(target, 0o700);
+      rmSync(join(target, ".."), { recursive: true, force: true });
+    }
+  });
+
+  test("the docblock names the command it is registered as, and no longer says nothing invokes it", () => {
+    const doc = readFileSync(SCRIPT, "utf8").split("*/")[0]!;
+    expect(doc).not.toContain("Nothing invokes it");
+    expect(doc).toContain("rungate read-review-execution");
   });
 });
