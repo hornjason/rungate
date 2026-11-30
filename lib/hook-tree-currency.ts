@@ -44,6 +44,11 @@
  * measured cost of the old rule was rungate's main folder 61 commits behind
  * and back to 5 behind within an hour of a hand update.
  *
+ * The sync is OPT-IN: it runs only when `RUNGATE_FOLDER_SYNC` is exactly
+ * `true` (`folderSyncEnabled`). Review round 4 of #3079 found another hold
+ * the list lacked, and the pre-committed answer was to stop repairing a list
+ * of probes and ship it off by default. Off, #1216's rule holds unchanged.
+ *
  * The reading itself does not fetch, and that has a consequence it must own:
  * the base is the TARGET directory's own `origin/main`, whose freshness
  * depends on when that tree last fetched. At SessionStart the sync has just
@@ -461,7 +466,8 @@ export interface RegistrationInput {
  * The census function both the sync and the readings call — at different
  * moments. The hook calls it for the sync's roots BEFORE the update and for
  * the readings AFTER it, so a hook tree the update itself registers is not
- * synced this session: the reading shows it BEHIND, and the next session's
+ * synced this session: the reading compares it with its own unfetched
+ * `origin/main`, which, if stale enough, reads `current`; the next session's
  * sync takes it. A disclosed limit (#3079 review), not the same census twice.
  */
 function censusOf(input: RegistrationInput): TargetTreeCensus {

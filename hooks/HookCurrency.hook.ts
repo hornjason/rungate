@@ -23,7 +23,7 @@
  * bytes it executes are on. Why a startup report, why this hook survives the
  * staleness it reports: `lib/hook-tree-currency.ts`.
  *
- * ## First, the folder sync (#3067)
+ * ## First, the folder sync (#3067) — opt-in, `RUNGATE_FOLDER_SYNC=true`
  *
  * Before both readings, the session's folder and each hook tree are
  * fast-forwarded to origin/main when that is safe, and the report says what
