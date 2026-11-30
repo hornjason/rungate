@@ -425,6 +425,15 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate intake [--project-root <dir>] [--source <id>] [--json]   " +
       "(advisory: an unreadable source prints UNMEASURED and exits 0; exit 2 on a bad argument)",
   },
+  // #1660: the revert half of CRC-M10's guardrail. Reads `git log`, so no
+  // `projectRootFlag`: it reads `process.cwd()`, which the child inherits.
+  "revert-rate": {
+    script: "scripts/revert-rate.ts",
+    summary: "Reverts per merge over a window, beside the git command",
+    usage:
+      "rungate revert-rate [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] [--ref <ref>] [--project-root <dir>] [--json]   " +
+      "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)",
+  },
   // Reads a `gh pr view`-shaped payload on stdin, which the dispatcher passes
   // through (`stdio: "inherit"`), or `--fixture` offline.
   "audit-closing-references": {
