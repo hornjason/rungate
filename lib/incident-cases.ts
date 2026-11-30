@@ -22,8 +22,9 @@
  * kind were found. When nothing is found it answers `EMPTY` with the same
  * counts, so an empty search can be told from one that never looked.
  *
- * No imports: `lib/` is published, and the reader takes the root from its
- * caller rather than finding one from this file's location.
+ * Node built-ins only, and no relative imports: `lib/` is published, and the
+ * reader takes the root from its caller rather than finding one from this
+ * file's location.
  */
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -149,7 +150,10 @@ export interface IncidentCandidate {
   title: string;
   fixKind: FixKind;
   fixedBy: number[];
-  /** Known for a revert (what it reverted); for a fix-forward a person names it. */
+  /**
+   * For a revert, the number in its quoted title when the title carries one.
+   * Otherwise, and for every fix-forward, null: a person names it.
+   */
   causedBy: number | null;
   inSet: boolean;
 }
@@ -166,13 +170,14 @@ export type CandidateReading =
  *
  * `Revert "<subject> (#12)" (#15)` is GitHub's revert pull request after a
  * squash: 12 was reverted by 15. A local `git revert` has no trailing number.
+ * Nothing else may follow the closing quote, so `Revert "flag" removal (#30)`
+ * is not a revert (round 2 of #3120).
  */
 export function revertOf(subject: string): { reverted: number | null; revertPr: number | null } | null {
-  const m = /^Revert "(.*)"(.*)$/.exec(subject);
+  const m = /^Revert "(.*)"(?: \(#(\d+)\))?$/.exec(subject);
   if (m === null) return null;
   const inner = [...m[1]!.matchAll(/\(#(\d+)\)/g)].pop();
-  const outer = /\(#(\d+)\)/.exec(m[2]!);
-  return { reverted: inner ? Number(inner[1]) : null, revertPr: outer ? Number(outer[1]) : null };
+  return { reverted: inner ? Number(inner[1]) : null, revertPr: m[2] === undefined ? null : Number(m[2]) };
 }
 
 /** Closed as completed, or before GitHub recorded a reason. */
@@ -190,6 +195,10 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
     }
   }
   const fixedInSet = new Set(input.set.map(c => c.fixedBy));
+  // A revert with no pull request of its own has no fixing number to match,
+  // so a revert row whose cause is the commit it undid holds it instead
+  // (round 2 of #3120).
+  const revertedInSet = new Set(input.set.filter(c => c.fixKind === "revert").map(c => c.causedBy));
   const candidates: IncidentCandidate[] = [];
   const searched: string[] = [];
 
@@ -206,7 +215,7 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
       fixKind: "revert",
       fixedBy,
       causedBy: r.reverted,
-      inSet: fixedBy.some(n => fixedInSet.has(n)),
+      inSet: fixedBy.some(n => fixedInSet.has(n)) || (r.reverted !== null && revertedInSet.has(r.reverted)),
     });
   }
 

@@ -252,6 +252,27 @@ describe("#1658: the candidate finder reports the population it searched", () =>
     ]);
     expect(r.searched.join("\n")).toContain("1 already in the case set, 1 not");
   });
+
+  test("a revert with no pull request of its own is in the set when a revert row names what it reverted", () => {
+    // Round 2 of #3120: `git revert` pushed with no squash suffix has no
+    // fixing number to match, so the row it matches is the one whose cause
+    // is the commit it undid.
+    const r = incidentCandidates(
+      input({
+        commits: [
+          { sha: "abc1234def", subject: 'Revert "Sweep the tree (#12)"' },
+          { sha: "bcd2345efa", subject: 'Revert "Read the board (#13)"' },
+        ],
+        set: [row({ causedBy: 12, fixedBy: 99, fixKind: "revert" }) as unknown as IncidentCase, row({ causedBy: 13, fixedBy: 98 }) as unknown as IncidentCase],
+      }),
+    );
+    if (r.reading === "UNMEASURED") throw new Error(r.why);
+    // 13's row is a fix-forward, so it does not hold the revert of 13.
+    expect(r.candidates.map(c => [c.source, c.inSet])).toEqual([
+      ["abc1234", true],
+      ["bcd2345", false],
+    ]);
+  });
 });
 
 describe("#1658: a revert subject names what it reverted", () => {
@@ -269,6 +290,14 @@ describe("#1658: a revert subject names what it reverted", () => {
   test("a subject that only mentions a revert is not one", () => {
     expect(revertOf("Do not revert the sweep (#20)")).toBeNull();
     expect(revertOf('Fix how Revert "Sweep the tree (#12)" is read (#20)')).toBeNull();
+  });
+  test("text after the quoted title, other than a squash suffix, is not git's form", () => {
+    // Round 2 of #3120: the closing quote was not anchored to the end.
+    expect(revertOf('Revert "sweep" default to 30s (#40)')).toBeNull();
+    expect(revertOf('Revert "feature" flag removal (#30)')).toBeNull();
+  });
+  test("a revert of a revert keeps its outer suffix", () => {
+    expect(revertOf('Revert "Revert "Sweep the tree (#12)" (#15)" (#16)')).toEqual({ reverted: 15, revertPr: 16 });
   });
 });
 

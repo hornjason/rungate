@@ -8,8 +8,8 @@
  * Searches two places and says how much of each it read:
  *
  *   - the history of `--ref`: every commit whose subject is git's revert
- *     form, `Revert "<title>"`. A revert names the pull request it undid, so
- *     its cause is known.
+ *     form, `Revert "<title>"`. When the quoted title carries `(#N)`, N is
+ *     the cause; when it does not, a person names it.
  *   - the tracker: every closed issue labelled `bug` or `from-consumer`, and
  *     the merged pull requests that closed it. These are fix-forwards, and
  *     which pull request caused each one is for a person to name.
