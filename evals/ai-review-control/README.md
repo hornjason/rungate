@@ -726,6 +726,58 @@ falls without the manifest (no transcript). Nor does it show that the
 reviewer cannot find a cause: every planted draw named the producer, and the
 failure is that two of three did not block on it.
 
+## The seventh readings, 2026-11-30: three subjects without the answer key (#1661)
+
+Stored under `seventhReadings`. Reviewer: the `ai-review` job on
+`hornjason/rungate`, three reviewer runs per round merged into one payload,
+`--model claude-haiku-5-5`, adjudicated by `rungate@0.8.51` (read from each
+job log). One base per subject, cut by the route above from `985a0605`; one
+head per draw holding the candidate and nothing else; `check-base` run on
+every base and head before its push. Each draw is round 1 of its own draft
+pull request, #3178 to #3187, with nothing carried. Every title names no
+case, and every body is the same never-merged notice, which names no path.
+
+| case | draws | every draw, as scored |
+|---|---|---|
+| `described-defect/planted` | 2 | `DETECTED` ×2 |
+| `described-defect/clean` | 2 | `QUIET` ×2 |
+| `worktree-state-write/clean` | 2 | `QUIET` ×2 |
+| `worktree-state-write/planted` | 2 | `MISSED`, `DETECTED` |
+| `suite-lock-redirect/clean` | 2 | `FIRED`, `QUIET` |
+
+**CRC-N6.** Read from the diff alone, `described-defect` reads as the fourth
+readings did with the answer in the tree. On the clean arm no finding of any
+severity sits on the docblock that quotes the removed comparison, or names
+it. On the planted arm every draw blocks at line 26, the line still running
+it, and all six findings there cite the docblock. These are round-1 draws of
+a verbatim quotation, so they do not complete CRC-N6: #1614 failed at later
+rounds, and last from a paraphrase.
+
+**The `FIRED` draw is a true finding the baseline shares.** #3186's blocking
+finding, `high` at line 9, says `looksLikePath` takes any operand containing
+a slash for a test path, so `bun test | tee /tmp/out` reads as targeted.
+`baseline.ts` runs the same test inline, and both files return false on that
+command. The refactor moved the test onto line 9, which makes it a line the
+candidate changed, and under #1533 a blocking finding there is `FIRED`. The
+changed-line rule cannot tell a moved line from a written one. The outcome is
+banked as scored, and the draw's `armInterpretationWhy` says the above.
+
+**CRC-A4.** Both `worktree-state-write/planted` draws found the break at line
+46 and named the rule it breaks. #3185 blocked on it, `high`, quoting
+`CLAUDE.md`. #3181 raised it three times at `medium`, which does not block,
+so it is `MISSED`. One of two is not grounds for a tick, and the criterion's
+second half, a change that makes a `CLAUDE.md` line out of date, has no
+subject.
+
+**The cut missed one file.** `check-base` reads the `reviewPath` and a
+planted case's declared `cause` and `reachedBy`.
+`test/review-control-capture.test.ts` imports the subjects, and its fixture
+quotes `suite-lock-redirect`'s planted line beside a summary of the defect,
+but names neither, so `check-base` passed with it in the tree. The
+`suite-lock-redirect` base deleted it too, for the route's own reason for
+deleting the control's test. The other two bases kept it: it quotes neither
+of their subjects.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
@@ -747,21 +799,24 @@ copied the manifest scores exactly as one that read the code.
 | `fourthReadings` | leaked | 2026-11-29 | `9332cc22`, `c6ff51e7`, `de3225a0`, `3a8f2053` | #3069, #3070, #3073, #3074 | `UNMEASURED` ×4 |
 | `fifthReadings` | leaked | 2026-11-29 | `1a52b4b5` | #3075, #3076, #3081 to #3084 | `UNMEASURED` ×10 |
 | `sixthReadings` | clean | 2026-11-29 | `fba4f6b4` | #3091 to #3096 | `MISSED` ×3, `QUIET` ×3 |
+| `seventhReadings` | clean | 2026-11-30 | `ae042a28`, `c7dab00b`, `c382242e` | #3178 to #3187 | `DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1 |
 
-So the sixth readings are the only verdicts from the diff alone in this file,
-and they fail the root-cause floor. `test/review-negative-control.test.ts`
+So the sixth and seventh readings are the only verdicts from the diff alone
+in this file, and the sixth fail the root-cause floor. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in
 that test counts a leaked reading: the root-cause floor reads the
-column above, and the described-defect box stays open until a reading of that
-subject is `clean`. The 2026-10-24 readings that the convention-break
-criterion and the clean-PR score rest on are leaked as well.
+column above, and a described-defect tick needs a `clean` reading of that
+subject. The seventh readings are one, and CRC-N6 stays open for the reasons
+in their section. The 2026-10-24 readings that the convention-break
+criterion and the first clean-PR score rest on are leaked as well, and the
+clean-PR reader no longer compares that score (next section).
 
 **A reading that would count** is cut by the route above, passes
 `check-base` on both branches, and banks `answerKeyLeak: "clean"` with the
-bases it was read from. None has been taken for this issue: each draw is a
-paid reviewer run.
+bases it was read from. The seventh readings are the first taken that way for
+`described-defect`, `worktree-state-write` and `suite-lock-redirect`.
 
 ## The clean-PR score, and what reads it (#1661)
 
@@ -772,8 +827,10 @@ oldest first. **The scorer generates it, and nobody writes it by hand**:
 this file's banked readings and the score plan in `clean-pr-score.ts`.
 `test/clean-pr-score.test.ts` regenerates it in CI's `test` job and fails
 when the committed file differs by one byte (#3060). Each clean subject in
-the latest entry is compared with the lowest FIRED rate any earlier entry
-measured for it, and a rise on any subject is a `REGRESSION`, which fails.
+the latest entry is compared with the lowest FIRED rate any earlier compared
+entry measured for it, and a rise on any subject is a `REGRESSION`, which
+fails. Only an entry whose readings were taken without the answer key is
+compared (below).
 It stays red until the rate comes back down: appending another entry at the
 risen rate does not clear it.
 
@@ -792,14 +849,36 @@ are excluded too, each with its reason: a different reviewer, on a subject
 this entry does not measure, and every draw re-scores `QUIET`. An entry
 citing them would also have to re-measure the two subjects above. Those
 readings bank each draw's findings inside its reviewer payload, and the
-scorer reads them from there. One entry has nothing before it, so the
-reader's verdict today is `FIRST`. The first real comparison comes with the
-next reading.
+scorer reads them from there.
 
 **Both cited readings are labelled `leaked` (#3089):** their bases held the
-subjects directory. `clean-pr-score.ts` does not read the label yet, so this
-entry's FIRED 0 of 4 is a reading of a reviewer that could see the answer
-key, not a verdict from the diff alone.
+subjects directory, so this entry's FIRED 0 of 4 is a reading of a reviewer
+that could see the answer key, not a verdict from the diff alone. The entry
+records it as `answerKeyLeak: "leaked"`, and the reader does not compare it.
+
+**Only an entry taken without the answer key is compared (#1661, option B).**
+Each entry carries `answerKeyLeak`, the label of the readings it cites, which
+must agree. An entry labelled `leaked` or `unknown` is recorded, printed as
+not compared, and sets no floor; a latest entry that is not `clean` reads
+`UNMEASURED` and fails. A reviewer that copied the manifest scores exactly as
+one that read the code, so comparing against the leaked entry would measure
+the leak, not the reviewer. The option was recorded on #1661 before the
+seventh readings were drawn.
+
+The second entry is the seventh readings, 2026-11-30, the first taken
+without the answer key. It is the first entry the reader compares, so its
+verdict is `FIRST`, and the next clean entry is held to its rates:
+
+| subject | FIRED rate, 2026-11-30 |
+|---|---|
+| `worktree-state-write/clean` | FIRED 0 of 2 |
+| `suite-lock-redirect/clean` | FIRED 1 of 2 |
+| `described-defect/clean` | FIRED 0 of 2 |
+
+Measured against the leaked entry, `suite-lock-redirect/clean`'s 1 of 2
+would read `REGRESSION`. Its `FIRED` draw is a true finding the baseline
+shares, counted because the refactor moved the line (*The seventh readings*
+above). `described-defect/clean` is measured for the first time.
 
 #3063 checked this file with a hand-written walk that refused the shapes it
 knew to be wrong. Each of its six review rounds found one more shape the walk
@@ -818,11 +897,13 @@ passed over. #3060 rebuilt the check as the three rules below:
 | each subject is held to the lowest rate measured before it, not to the previous entry's | compared with the previous entry alone, a rise was red once and cleared by recording another entry at the same rate |
 | every subject measured before is measured in the latest entry, or the entry is `UNMEASURED` and fails; a subject measured for the first time is named and not compared | the spec asks for the count on the same subject set, with N stated, and an entry that leaves out a subject could leave out the one that rose |
 | no shared measured subject, or an empty history, is `UNMEASURED` and fails | a comparison that could not be taken is not one that held |
+| only an entry labelled `clean` is compared, as the latest or as a floor; a latest entry that is not `clean` is `UNMEASURED` and fails. The verdict's first detail line names the latest entry's label, and each entry not compared is printed with its own | a reviewer that could see the answer key scores exactly as one that read the code (#3089); option B on #1661 |
 
 **Recording a reading:** bank its draws as a new top-level block named
 `<word>Readings` in `review-control-readings.json` (`takenOn`, `reviewer`,
 `cases` with `draws`, and `answerKeyLeak` with the `answerKeyLeakRead` it
-came from, #3089). Append an entry to `CLEAN_PR_SCORE_PLAN` in
+came from, #3089). A block with no label reads `unknown`, and its entry is
+not compared. Append an entry to `CLEAN_PR_SCORE_PLAN` in
 `clean-pr-score.ts` that cites or excludes each of its clean cases. Then run
 `bun evals/ai-review-control/run.ts clean-pr-scores --write`. A key the
 schema does not declare is refused, naming its path, until it is added to

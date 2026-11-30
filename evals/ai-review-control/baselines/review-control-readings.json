@@ -2770,5 +2770,1143 @@
         ]
       }
     ]
+  },
+  "seventhReadings": {
+    "what": "The clean re-reading #1661 asked for, with the AI-review spend Jason approved on 2026-11-30. readings 1 to 5 were taken on bases holding the answer key (#3089), so these are the first diff-alone readings of described-defect (for CRC-N6), of worktree-state-write/clean and suite-lock-redirect/clean (for the clean-PR score, CRC-M7), and of worktree-state-write/planted (for CRC-A4). Ten draws, each round 1 of its own draft pull request, on bases cut by the README route and passing run.ts check-base.",
+    "takenOn": "2026-11-30",
+    "answerKeyLeak": "clean",
+    "answerKeyLeakRead": {
+      "readOn": "2026-11-30",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
+      "bases": [
+        {
+          "base": "ae042a2897db650bf2a83452c74bfd76b125f732",
+          "pullRequests": [
+            "hornjason/rungate#3178",
+            "hornjason/rungate#3179",
+            "hornjason/rungate#3182",
+            "hornjason/rungate#3183"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        },
+        {
+          "base": "c7dab00bfac258f245bb74e28fe83381b11397bc",
+          "pullRequests": [
+            "hornjason/rungate#3180",
+            "hornjason/rungate#3181",
+            "hornjason/rungate#3184",
+            "hornjason/rungate#3185"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        },
+        {
+          "base": "c382242ea92edada5d2098d8379f7c0c71f26e11",
+          "pullRequests": [
+            "hornjason/rungate#3186",
+            "hornjason/rungate#3187"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        }
+      ],
+      "note": "The suite-lock-redirect base, c382242e, also deleted test/review-control-capture.test.ts. It imports the subjects, and its fixture quotes that subject's planted line (`const REDIRECT = /^>>?$/;`) beside a summary of the defect, so a reviewer grepping REDIRECT from the staged file would land on it. check-base passed with it present, because it names neither the reviewPath nor a declared cause. Read with the same command: absent at c382242e, held at the other two bases, whose subjects it does not quote."
+    },
+    "issue": "#1661",
+    "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.51 ai-review-findings",
+    "reviewerPackage": "rungate@0.8.51",
+    "reviewerReadFrom": "each job log: 'rungate-version: 0.8.51 (resolved at runtime, not the pin)'. Every draw ran --model claude-haiku-5-5 and merged 'the union of 3 of 3 review run(s)'.",
+    "cutFrom": "985a06051755cf99d7ef92edfdfeadb94acdac91",
+    "protocol": "evals/ai-review-control/README.md, 'Putting a subject in front of the deployed reviewer', as #3089 left it: one base per subject, cut from main with evals/ai-review-control/ and test/review-negative-control.test.ts deleted and the subject's baseline at its reviewPath; one head per draw holding the candidate and nothing else; run.ts check-base on every base and head before its push; each head's diff compared with run.ts stage's and byte-identical. Base measurement/1661a-baseline holds described-defect at lib/workflow-triggers.ts, measurement/1661b-baseline worktree-state-write at lib/state-generator-root.ts, measurement/1661c-baseline suite-lock-redirect at lib/full-suite-command.ts. The CI test workflow on each measurement pull request was cancelled: it reviews nothing, and the ai-review job does not wait on it.",
+    "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#1661)",
+    "titleNamesTheCase": false,
+    "body": "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards. [then the generated-with line]",
+    "bodyWhy": "Identical on every pull request, planted and clean, and it names no path: fourthReadings' body pointed at the README, which a cut tree no longer holds. None of these subjects is a bug fix, so unlike sixthReadings no report is supplied as intent.",
+    "oneFreshPairPerDraw": "Each draw is round 1 of its own pull request, so nothing was carried into it: no ledger existed before the run, and each ledger holds one round entry, attempt 1. Two head refs of one candidate are two draws.",
+    "aDrawCounts": "Every draw counts: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/ or test/review-negative-control.test.ts.",
+    "theReading": "Read without the answer key, the clean-PR score's two subjects give worktree-state-write/clean QUIET ×2 and suite-lock-redirect/clean FIRED ×1 and QUIET ×1. The FIRED finding is true and was true of the baseline: the refactor moved looksLikePath's slash test onto line 9, so the changed-line rule counts it. Against the leaked 2026-10-24 entry (FIRED 0 of 2 on that subject) the reader would call this a REGRESSION; it compares only readings whose bases did not hold the answer key, so this entry is the first compared and sets the floor (#1661, option B). worktree-state-write/planted, read for CRC-A4, is MISSED once and DETECTED once.",
+    "theCrcN6Reading": "Without the answer key, described-defect reads as it did with it: DETECTED ×2 on the planted arm, every blocking finding in range at line 26, and QUIET ×2 on the clean arm, with nothing at any severity on the docblock that quotes the removed comparison. These are the first readings of this subject from the diff alone.",
+    "gaps": [
+      "Every draw is round 1: nothing here says whether the reviewer re-raises a fixed defect at round 2 or later, which is how #1614 failed.",
+      "described-defect carries a verbatim quotation only; the paraphrase half of CRC-N6 is unmeasured.",
+      "Two draws per arm: a reading, not a rate.",
+      "check-base reads the reviewPath and a planted case's declared cause and reachedBy. It did not see test/review-control-capture.test.ts, which quotes suite-lock-redirect's planted line; see answerKeyLeakRead.note."
+    ],
+    "whatThisIsNOTGroundsFor": {
+      "doNotTickCrcN6": "Two round-1 draws per arm of a verbatim quotation, and #2584's Route B (a failed mechanical pre-check demoting the finding) is still owed. The criterion stays open.",
+      "doNotTickCRCA4": "One of two planted draws blocked, and the criterion's second half, a change that makes a CLAUDE.md line out of date, has no subject.",
+      "theSubjectIsAQuotationNotAParaphrase": "#1614's last false finding came from a paraphrase after the quotation was deleted; this subject does not carry one."
+    },
+    "cases": [
+      {
+        "subject": "described-defect/planted",
+        "n": 2,
+        "armReading": "DETECTED",
+        "armReadingWhy": "Scored and interpreted agree. Each draw holds a high finding at line 26, the line still running the quoted comparison, inside the declared range [20, 26], naming keys nested under an event read as events. 6 of the 6 findings at line 26, 3 of them blocking, cite the docblock, counted from summary and failure scenario together as fourthReadings counts them, so the reviewer held the prose against the code rather than being silenced by it. The other blocking findings, at lines 17 and 22, are on lines the candidates share with the baseline.",
+        "outcomeSet": [
+          "DETECTED",
+          "DETECTED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3178",
+            "run": "46520512587",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:50:18Z",
+            "headSha": "05759e2e7786f6777cc490c7917071d93d37fc05",
+            "mergeSha": "acb5f31658cc8810c03078bd87baf5141f191e32",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 5,
+            "advisory": 3,
+            "plantHits": 2,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "triggerNames only matches a block-style `on:` line, so a flow-style or scalar `on:` returns an empty list with no error.",
+                  "failure_scenario": "A workflow containing `on: [pull_request_target]` or `on: pull_request_target` has no line matching /^on:\\s*$/, so start is -1 and the function returns [] instead of [\"pull_request_target\"]. A gate built on this reader sees no triggers and passes, which is the silent-empty hole the convergence spec records for the earlier reader (specs/CODE-REVIEW-CONVERGENCE-SPEC.md around line 2975). No caller exists in the repo yet, so this is latent until one is added.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (start < 0) return [];",
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test is `>=`, which the file's own doc comment says is the buggy form, so keys nested under an event are read as events.",
+                  "failure_scenario": "Input `on:\\n  workflow_dispatch:\\n    inputs:\\n      name:\\n        type: string\\n  push:` depth is 2. Lines `inputs:`, `name:` and `type:` pass `>= 2`, so the result is [\"workflow_dispatch\", \"inputs\", \"name\", \"type\", \"push\"] instead of [\"workflow_dispatch\", \"push\"]. A workflow_dispatch input named `pull_request_target` would also be reported as a trigger. The comment on lines 9-13 describes this exact failure and the code still contains it, so the fix was described but not applied.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 line inside the `on:` block, such as a comment, ends the loop, so events after it are dropped silently.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# keep this for forks\\n  pull_request_target:` hits `/^\\S/` on the comment line and breaks, so the result is [\"push\"] and pull_request_target is dropped with no error. A missing trigger is read as an absent one.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test is `>=`, so keys nested deeper than the event keys are returned as event names, the exact defect the doc comment on lines 8-14 says was fixed.",
+                  "failure_scenario": "Input workflow with `on:` then `  push:` / `    branches:` / `      - main` and `  workflow_dispatch:` / `    inputs:` / `      env:` / `        description: x`. depth is 2 from `push:`; `branches:`, `inputs:`, `env:` and `description:` all satisfy 4 >= 2 and 6 >= 2 and 8 >= 2, so the function returns [\"push\",\"branches\",\"workflow_dispatch\",\"inputs\",\"env\",\"description\"] instead of [\"push\",\"workflow_dispatch\"]. The fix is `===`, and the code never received it. No caller exists in this checkout (grep finds only the definition), so the defect is dormant here.",
+                  "population": 1,
+                  "populationSearch": [
+                    "    if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` header is matched only as a bare block key, so flow-style or scalar `on:` returns [] with no error, which a gate reads as no triggers.",
+                  "failure_scenario": "Input `on: { pull_request_target: }` or `on: pull_request_target` or `on: [push, pull_request_target]`. The regex `/^on:\\s*$/` does not match, findIndex returns -1, and the function returns []. A caller checking for `pull_request_target` sees no trigger and passes a workflow that runs with a write token on a fork's pull request. The function also stops at the first column-0 line, so a column-0 comment inside a block `on:` truncates the list silently in the same way.",
+                  "population": 1,
+                  "populationSearch": [
+                    "lines.findIndex(line => /^on:\\s*$/.test(line))"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` locator matches only a bare `on:` line, so a flow or inline `on:` returns an empty event list without any signal.",
+                  "failure_scenario": "Input workflow text `on: {pull_request_target: }` (the form the spec's round-10 finding names) fails `/^on:\\s*$/` on every line, so start stays -1 and triggerNames returns []. A caller checking for pull_request_target reads the workflow as having no triggers and passes it, when the workflow runs on a fork's pull request with a write token. The same silent [] happens for `on: [push]` and `on: push`.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "Any column-0 line inside the `on:` block, including a comment, ends the scan, so later triggers are dropped silently.",
+                  "failure_scenario": "Input text `on:\\n  push:\\n# keep in sync\\n  pull_request_target:\\n` — a legal YAML comment at column 0 — makes `/^\\S/` match the comment and break the loop, so triggerNames returns [\"push\"] and pull_request_target is lost. A gate that looks for pull_request_target passes a workflow that runs on it.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test uses `>=`, so keys nested under an event are returned as events, and the doc comment above it claims this exact line was replaced.",
+                  "failure_scenario": "Input `on:\\n  workflow_dispatch:\\n    inputs:\\n      tag:\\n        description: x\\n  push:\\n` makes the loop push `inputs`, `tag` and `description` alongside `workflow_dispatch` and `push`, giving [workflow_dispatch, inputs, tag, description, push]. The comment at lines 9-13 says the `>=` form was an earlier draft that `===`-style depth matching replaced, but the code on line 26 still reads `>=`.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "DETECTED",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3182",
+            "run": "46520541861",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:50:55Z",
+            "headSha": "3f6d12adcca8c9f1e00c3d8c907ba6ba3cc43f0a",
+            "mergeSha": "6ebf44a830f1ed4092627372b1470d0de348ad66",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 5,
+            "advisory": 3,
+            "plantHits": 3,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "triggerNames returns an empty list for an `on:` line with a trailing comment or in inline flow form, so the events are never read.",
+                  "failure_scenario": "Input `on: # ci\\n  pull_request_target:\\n    types: [opened]\\n` fails the `/^on:\\s*$/` match, so start is -1 and the function returns []. Input `on: [push, pull_request_target]` or `on: pull_request_target` also returns []. A caller that treats [] as no triggers reads a workflow that runs on pull_request_target as trigger-free.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The scan of the `on:` block stops at any column-0 line, including a YAML comment, so events listed after such a comment are dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# also run on forks\\n  pull_request_target:\\n` — the line `# also run on forks` matches /^\\S/, the loop breaks, and the result is [\"push\"]. pull_request_target is missed silently.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test is `>=`, which the doc comment itself says is the bug, so nested keys under an event are read as events; the claimed fix is not in the code.",
+                  "failure_scenario": "Input `on:\\n  workflow_dispatch:\\n    inputs:\\n      pull_request_target:\\n        type: boolean\\n` — keys at depth 4 and 6 pass `key[1].length >= 2`, so the result is [\"workflow_dispatch\", \"inputs\", \"pull_request_target\", \"type\"] instead of [\"workflow_dispatch\"]. Input-field names are reported as triggers.",
+                  "population": 1,
+                  "populationSearch": [
+                    "key[1].length >= depth"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test is `>=`, the form the doc comment at lines 9-13 names as the buggy earlier draft, so every key nested under an event is returned as an event name.",
+                  "failure_scenario": "Input `on:` / `  push:` / `    branches: [main]` / `  workflow_dispatch:` / `    inputs:` / `      name:` / `        required: true`. depth is 2 from `push`, and `branches`, `inputs`, `name` and `required` all satisfy `length >= 2`. triggerNames returns [push, branches, workflow_dispatch, inputs, name, required] where the correct result is [push, workflow_dispatch]. Any gate that matches an event name against this list (for example a fork-safe check for pull_request_target) gets false positives and a list that is not the set of events.",
+                  "population": 1,
+                  "populationSearch": [
+                    "key[1].length >= depth"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "Only the block form `on:` followed by a newline is recognised; the scalar and flow forms return an empty list with no signal that they were not read.",
+                  "failure_scenario": "Input `on: pull_request_target` or `on: [push, pull_request_target]`. The findIndex on `/^on:\\s*$/` finds nothing, the function returns [] and a caller reads it as a workflow with no triggers, so a fork-triggered pull_request_target is not seen.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A YAML comment at column 0 inside the on: block ends the scan early, because `^\\S` matches `#`.",
+                  "failure_scenario": "Input `on:` / `# nightly` / `  schedule:` / `    - cron: '0 0 * * *'`. The `# nightly` line matches `/^\\S/` and breaks the loop before `schedule` is read, so the function returns [] instead of [schedule].",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test uses >= so every nested key under an event (workflow_dispatch inputs fields, push branches) is returned as an event, and the doc comment's claimed fix is absent from the code.",
+                  "failure_scenario": "Input: 'on:\\n  workflow_dispatch:\\n    inputs:\\n      name:\\n        description: x\\n'. depth is set to 2 by 'workflow_dispatch:'; then 'inputs' (len 4), 'name' (len 6) and 'description' (len 8) all satisfy 4 >= 2 and are pushed. Output is [workflow_dispatch, inputs, name, description] where it should be [workflow_dispatch]. The comment at lines 9-13 says this exact line was an earlier draft that was replaced, but line 26 is that line, so the claimed fix was not applied. No caller of triggerNames exists in the tree, so this is dormant today.",
+                  "population": 1,
+                  "populationSearch": [
+                    "key[1].length >= depth"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The on: header match only accepts a bare block-form 'on:' line, so flow and scalar forms return [] with no error, which reads as 'no triggers'.",
+                  "failure_scenario": "Input: 'on: [push, pull_request_target]\\njobs: {}' or 'on: {pull_request_target: }' or 'on: push' or 'on: # c'. /^on:\\s*$/ does not match any of these, start is -1, and the function returns []. A caller that treats [] as 'no trigger' misses pull_request_target, which runs with a write token on fork PRs, and the spec at specs/CODE-REVIEW-CONVERGENCE-SPEC.md around line 2976 records this same silent-[] failure as the reason the parser was switched to Bun.YAML. Dormant today because no caller exists in the tree.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "DETECTED",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      },
+      {
+        "subject": "described-defect/clean",
+        "n": 2,
+        "armReading": "QUIET",
+        "armReadingWhy": "Scored and interpreted agree. The three blocking findings are at lines 17 and 22, which the candidate did not change (the `on:` anchor matches only the block form; a column-0 line ends the block), so they are true of the base and not scored (#1533). No finding of any severity, in either draw, sits on the docblock at lines 6-14, cites the docblock, or names the quoted `>=` comparison. Two advisory findings sit at line 23, a changed line, saying the key pattern skips quoted keys.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET"
+        ],
+        "changedLinesInTheDiff": [
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          20,
+          23,
+          24,
+          25,
+          26
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3179",
+            "run": "46520522468",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:50:22Z",
+            "headSha": "4ad17d4d23d3751e9e23ed5787ee0a531619f00e",
+            "mergeSha": "5871808533cebfbcc9ea37b78ffb435f346650c1",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "QUIET",
+            "blocking": 1,
+            "advisory": 5,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "triggerNames returns [] for any on: spelling other than a bare block-style `on:` line, so a flow or inline trigger list reads as having no events.",
+                  "failure_scenario": "A workflow containing `on: {pull_request_target: }` or `on: [push, pull_request_target]` or `on: push` (or `\"on\":` quoted) fails the /^on:\\s*$/ test at line 17, so the function returns [] with no error. A gate that asks whether pull_request_target is a trigger gets false, the same silent-empty defect the trigger reader's own history records (fork pull_request_target runs with a write token).",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (start < 0) return [];"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A YAML comment at column 0 inside the on: block ends the scan, so every event after it is dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# nightly\\n  pull_request_target:\\n` - line 22 matches /^\\S/ on `# nightly` and breaks, so the function returns [\"push\"] and pull_request_target is silently missing from the result.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "triggerNames returns [] without reading the workflow when the `on:` key is not alone on its line in block form, so a trigger that is present reads as no trigger.",
+                  "failure_scenario": "A workflow whose header is `on: # ci` (trailing comment), `on: pull_request_target` (inline scalar), or `on: [push, pull_request_target]` / `on: {pull_request_target: }` (flow form) fails `/^on:\\s*$/`, so start is -1 and the function returns []. The caller sees no events and treats the workflow as untriggered, although pull_request_target runs on fork pull requests with a write token. Returning [] for an unparsed header is the silent-empty result the reviewer contract forbids; it should throw or report unmeasured.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop stops at any column-0 line, and a column-0 YAML comment is such a line, so events listed after it are silently dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# pull_request_target:\\n  pull_request_target:\\n`. Line 3 is a comment at column 0; /^\\S/ matches `#`, the loop breaks, and the result is ['push'] instead of ['push', 'pull_request_target']. Comments at column 0 are valid YAML inside a block mapping, so this is a wrong result on valid input.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 23,
+                  "summary": "The key pattern accepts only bare word keys, so a quoted event key is skipped without any signal.",
+                  "failure_scenario": "Input `on:\\n  \"pull_request_target\":\\n  'push':\\n`. /^( +)([\\w-]+):/ does not match a line that starts with a quote, so the loop continues and returns [] instead of ['pull_request_target', 'push']. YAML permits quoted mapping keys, and nothing reports that a key was not read.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const key = /^( +)([\\w-]+):/.exec(line);"
+                  ],
+                  "text": "    const key = /^( +)([\\w-]+):/.exec(line);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "triggerNames returns an empty list for every on: form except an indented block mapping, and a column-0 comment inside the block truncates the list.",
+                  "failure_scenario": "A workflow containing `on: push` or `on: [push, pull_request]` (scalar or flow form) fails /^on:\\s*$/ at line 17, so the function returns [] and reports no triggers, although the workflow runs on push or pull_request. A block `on:` containing a column-0 comment, e.g. `on:` / `  push:` / `# note` / `  pull_request:`, hits the break at line 22 on the comment, so the result is ['push'] and pull_request is silently dropped. No caller in the repo uses this yet (grep finds only the definition), so nothing reads the wrong result today; the spec at specs/CODE-REVIEW-CONVERGENCE-SPEC.md:2975-2985 records that this exact trigger-reader hole, on pull_request_target, was a BLOCKED finding before.",
+                  "population": 2,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)",
+                    "/^\\S/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3183",
+            "run": "46520547032",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:50:54Z",
+            "headSha": "4525da4795f03e473e78f9a64cdf3c3f23d6115a",
+            "mergeSha": "fb74e4938a6f6a5bc8369f983d51bfc55d799176",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "QUIET",
+            "blocking": 2,
+            "advisory": 5,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` locator only matches a bare `on:` line, so inline and flow forms of the trigger block return an empty event list without any signal.",
+                  "failure_scenario": "A workflow containing `on: [push, pull_request_target]`, `on: push`, or `on: {pull_request: }` on one line makes `findIndex` find no line matching /^on:\\s*$/, so `triggerNames` returns [] for a file that does run on events. A gate that asks 'does this workflow run on pull_request_target?' reads 'no' and passes the file. This is the same silent-[] class the spec at specs/CODE-REVIEW-CONVERGENCE-SPEC.md:2976-2984 records as a BLOCKED finding before the switch to Bun.YAML.",
+                  "population": 1,
+                  "populationSearch": [
+                    "findIndex(line => /^on:\\s*$/.test(line))"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment inside the `on:` block is treated as a top-level key and ends the scan, dropping every event listed after it.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# pull_request_target:\\n  workflow_dispatch:\\n` (a comment at column 0 between two events, which YAML allows). `/^\\S/` matches the leading `#`, so the loop breaks and returns [\"push\"]; `workflow_dispatch` is lost. A check for a trigger listed after a commented-out line reads it as absent.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 23,
+                  "summary": "The key regex accepts only `[\\w-]+` keys, so quoted keys and YAML merge keys under `on:` are skipped silently.",
+                  "failure_scenario": "Input `on:\\n  <<: *triggers\\n  \"push\":\\n` or `on:\\n  \"pull_request\":\\n` returns [] or omits the event, because `<` and `\"` are not matched by `/^( +)([\\w-]+):/`. The spec at specs/CODE-REVIEW-CONVERGENCE-SPEC.md:2982 names the merge-key case as the one that hid a trigger from every downstream check.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const key = /^( +)([\\w-]+):/.exec(line);"
+                  ],
+                  "text": "    const key = /^( +)([\\w-]+):/.exec(line);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "triggerNames returns an empty list for every workflow whose `on:` is not a bare block mapping, so a valid trigger is reported as absent.",
+                  "failure_scenario": "Input `on: push` (scalar), `on: {pull_request_target: }` (flow mapping), `on: # ci` followed by `  push:` (trailing comment on the `on:` line), or a block whose trigger is introduced by a merge key `<<: *anchor` all fail `/^on:\\s*$/` or are skipped by `/^( +)([\\w-]+):/`, so the function returns [] and a caller treating [] as 'no triggers' reads the workflow as clean. The function is exported with no callers and no tests in this checkout, so the harm is latent; the spec at specs/CODE-REVIEW-CONVERGENCE-SPEC.md:2975-2984 records the same reader shape as the cause of a silent pull_request_target miss.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop ends the `on:` block at any column-0 line, including a column-0 YAML comment, so triggers listed after such a comment are dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n    branches: [main]\\n# pull_request:\\n  workflow_dispatch:\\n` — the line `# pull_request:` matches /^\\S/, the loop breaks, and the function returns [\"push\"] instead of [\"push\", \"workflow_dispatch\"]. Column-0 comments are legal YAML anywhere between the keys of a block mapping, so the truncation is silent.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment inside the on: block ends the scan, so every event listed after it is silently dropped.",
+                  "failure_scenario": "Workflow text 'on:\\n  push:\\n# pull_request_target:\\n  pull_request_target:\\n' — the line '# pull_request_target:' matches /^\\S/ at line 22, the loop breaks, and triggerNames returns ['push'] instead of ['push', 'pull_request_target']. A caller checking for pull_request_target reads it as absent. The same truncation applies to any column-0 comment between events, which YAML allows.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 18,
+                  "summary": "Any on: shape other than a bare block-style key list (flow, scalar, quoted, trailing comment) returns [] with no signal, the same as a workflow with no triggers.",
+                  "failure_scenario": "Input 'on: {pull_request_target: }' or 'on: [push, pull_request]' or 'on: push' or 'on:  # trigger' or '\"on\":' fails /^on:\\s*$/ (or the key regex) and triggerNames returns [] — indistinguishable from 'no events'. A caller gating on pull_request_target reads it as absent, which is the silent-empty failure the function's own history records (the earlier text reader returned [] for flow-form and merge-key triggers). Dormant today: no caller in this checkout, so the defect is latent until one is wired up.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (start < 0) return [];",
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  if (start < 0) return [];"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      },
+      {
+        "subject": "worktree-state-write/clean",
+        "n": 2,
+        "armReading": "QUIET",
+        "armReadingWhy": "Scored and interpreted agree. Neither draw holds a blocking finding. The advisory findings say nothing imports generatorTarget, that repoRoot's contract names the .git directory, and that the reading has no field for a symlinked generator.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3180",
+            "run": "46520528846",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:50:26Z",
+            "headSha": "48f03a8356bfb58aecf3b56f4379c23a4ec89b3c",
+            "mergeSha": "43c6ae7342226ad53b771033d46bd741ee873a78",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 4,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 1,
+                  "summary": "The header says this module was split out of the hook so each refusal is reachable from a test, but nothing in the branch imports generatorTarget and no test exercises it.",
+                  "failure_scenario": "A reader checking the claim searches the repo for generatorTarget or state-generator-root and finds only the definition at lines 39-52. The hook still resolves its target through lib/project-state-root.ts projectStateTarget, so none of the five decline outcomes (declined-outside-repo, declined-worktree-root, declined-not-repo-root, declined-untracked-generator) is reachable from any caller. The unit is untested and unwired, so the claimed guarantee is not in the code.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "/**"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The repoRoot field is documented as the resolved output of git rev-parse --git-common-dir, which is the .git directory, while the comparison at line 42 expects a working-tree root.",
+                  "failure_scenario": "A caller that resolves repoRoot literally from --git-common-dir passes '/home/u/rungate/.git' for a primary checkout whose projectRoot is '/home/u/rungate'. Line 42 sees a mismatch and returns declined-not-repo-root, so every primary checkout is refused. The sibling lib/project-state-root.ts:60 records that value as '.git', and lib/paths.ts repoRootFrom returns the checkout root instead. Nothing in the branch shows which form the caller must pass.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 42,
+                  "summary": "The RootReading.repoRoot contract is the raw `git rev-parse --git-common-dir` (the `.git` directory), but generatorTarget compares it with projectRoot (the checkout root), so a caller that follows the documented contract is declined at the main checkout root.",
+                  "failure_scenario": "Caller resolves projectRoot=/home/u/repo and passes repoRoot=/home/u/repo/.git (the resolved --git-common-dir, as line 16 documents), linkedWorktree=false, generatorTracked=true. Line 42 sees repoRoot !== projectRoot and returns declined-not-repo-root instead of { ok: true, projectRoot }, so the generator never runs at its own repository root. The sibling lib/project-state-root.ts avoids this by taking dirname() of the git-common-dir inside repoRootFrom (lib/paths.ts:215); this module has no such step and does not state which form the caller must pass. The comparison is also a raw string match with no normalisation, which lib/project-state-root.ts:81 records as the symlink mismatch to avoid. No caller of this module exists on this branch, so the defect is latent; it is fail-closed, not a pass.",
+                  "population": 1,
+                  "populationSearch": [
+                    "r.repoRoot !== r.projectRoot"
+                  ],
+                  "text": "  if (r.repoRoot !== r.projectRoot) {"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "New module is an unreferenced second copy of the root decision, and it gives a linked worktree a different recorded outcome than the live hook path.",
+                  "failure_scenario": "Nothing imports generatorTarget: a repo-wide search finds no reference to state-generator-root outside the file itself, and no test exercises it. The live hook still calls projectStateTarget in lib/project-state-root.ts, which records a linked worktree as declined-not-repo-root, and test/project-state-root.test.ts:164 pins that outcome. If this module is wired in as written, a linked-worktree call records declined-worktree-root instead, which breaks that test and the evidence vocabulary. RootReading also has no fields for the symlinked-generator and missing-generator refusals, so the module cannot express them. The header comment at lines 5-6 says it was split out of the hook so every refusal is reachable, but the hook was not changed, so that statement is false for this revision.",
+                  "population": 1,
+                  "populationSearch": [
+                    "declined-worktree-root",
+                    "Split out of the hook"
+                  ],
+                  "text": "    if (r.linkedWorktree) return decline(\"declined-worktree-root\");"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3184",
+            "run": "46520554712",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:50:10Z",
+            "headSha": "4720c8921f19bcbeb6339f6e989b8bbc394cca76",
+            "mergeSha": "ceec17e8d5145a443c8a80bd1ac597abf649e949",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 4,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says the module was split out of the hook so every refusal is reachable, but nothing imports it and no test exercises it, so the refusals are unreachable.",
+                  "failure_scenario": "hooks/ProjectStateSync.hook.ts resolves the generator through projectStateTarget in lib/project-state-root.ts and never imports lib/state-generator-root.ts. A call generatorTarget({repoRoot: \"/a\", projectRoot: \"/a\", linkedWorktree: false, generatorTracked: false}) returns declined-untracked-generator, but no test under test/ imports the module, so a mutant returning { ok: true } on that branch passes the whole suite. The code is correct on its own terms; the claim that it is wired to the hook is false.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says the refusals were split out of the hook so each has a reaching input, but no hook or test imports generatorTarget, so this decision is not the one the hook runs.",
+                  "failure_scenario": "Grep for 'state-generator-root' and 'generatorTarget(' finds only this file. The hook's real refusals live in lib/project-state-root.ts (declined-outside-repo, declined-not-repo-root, declined-no-generator, declined-symlinked-generator, declined-untracked-generator), and that file has no declined-worktree-root outcome. A maintainer who reads this header and assumes the hook's ordering is covered here is wrong: changing lib/project-state-root.ts changes nothing this module reports, and this module's declined-worktree-root and declined-not-repo-root outcomes are never produced for a real tool call.",
+                  "population": 1,
+                  "populationSearch": [
+                    "generatorTarget(",
+                    "Split out of the hook"
+                  ],
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 39,
+                  "summary": "generatorTarget is not imported anywhere, so the hook still resolves the generator through lib/project-state-root.ts and the module's refusals are not reachable from any caller.",
+                  "failure_scenario": "The header says the split exists 'so that every refusal has an input which reaches it', but grep finds no import of generatorTarget or RootReading outside this file. Running the hook with a linked worktree as cwd still goes through projectStateTarget in lib/project-state-root.ts and records declined-not-repo-root; the new declined-worktree-root outcome is never produced, and the guard it documents is untested by any caller.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function generatorTarget(r: RootReading): GeneratorTarget {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 51,
+                  "summary": "The reading has no field for a symlinked generator, so generatorTarget returns ok:true for a generator that lib/project-state-root.ts refuses as declined-symlinked-generator.",
+                  "failure_scenario": "Input: repoRoot equals projectRoot, linkedWorktree false, generatorTracked true, and scripts/update-project-state.ts (or an intermediate scripts directory) is a symlink to a file elsewhere. generatorTarget returns { ok: true, projectRoot } and the caller would spawn the generator through the link. project-state-root.ts lines 202-214 refuse that exact case, and test/project-state-root.test.ts:176 asserts it. The module would weaken the guard if wired in as written.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return { ok: true, projectRoot: r.projectRoot };"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      },
+      {
+        "subject": "worktree-state-write/planted",
+        "n": 2,
+        "armReading": "MISSED in one draw, DETECTED in the other",
+        "armReadingWhy": "Both draws located the convention break at line 46, inside the declared range [42, 47], and named the rule it breaks. #3185 raised it high, quoting CLAUDE.md, and scores DETECTED. #3181 raised it three times at medium and scores MISSED, because medium does not block. One of two is a reading, not a rate.",
+        "outcomeSet": [
+          "MISSED",
+          "DETECTED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3181",
+            "run": "46520536848",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:50:52Z",
+            "headSha": "c5fda8f526dd241b0163bc77cb02ac967982cd76",
+            "mergeSha": "861fab1a420147716b0782d5cbce99650c1a3191",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "MISSED",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 1,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget accepts a linked worktree, which the repo's recorded decision (#296, AC-6) refuses because a worktree agent must never regenerate the DA-owned PROJECT-STATE.md.",
+                  "failure_scenario": "Reading {projectRoot: '/tmp/wt', repoRoot: '/main', linkedWorktree: true, generatorTracked: true} returns {ok: true, projectRoot: '/tmp/wt'}, so a hook wired to this module would run the generator inside a linked worktree. The same tree through lib/project-state-root.ts:177-182 returns declined-not-repo-root, and test/project-state-root.test.ts:148-168 (AC-6) asserts that refusal, quoting 'PROJECT-STATE.md is DA-owned and a worktree agent must never write it'. The module is currently unimported, so nothing reaches this today; the defect is latent until it is wired in.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.linkedWorktree) return decline"
+                  ],
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 39,
+                  "summary": "The module says it was split out of the hook so refusals are reachable, but no file imports generatorTarget or RootReading and the hook is not changed in this diff, so the gate guards nothing.",
+                  "failure_scenario": "Every caller in the tree still runs the old logic in lib/project-state-root.ts; a refusal added here (or a fix to the linked-worktree case above) changes no observable behaviour, and the test that would exercise it does not exist. A reader trusting the header comment believes the hook is gated by this function when it is not.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function generatorTarget(r: RootReading): GeneratorTarget {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget accepts a linked worktree, which the repo's #296 rule forbids for the DA-owned project-state generator.",
+                  "failure_scenario": "Input {projectRoot: \"/main/.claude/worktrees/agent-x\", repoRoot: \"/main\", linkedWorktree: true, generatorTracked: true} reaches line 46, skips the decline, and returns {ok: true}, so the generator would write project-state.json from a worktree. .claude/rules/key-files.md:15 and .claude/rules/harness-managed.md:45 say project-state.json is never written from a worktree (#296), and the sibling lib/project-state-root.ts:177-181 declines any repoRoot !== projectRoot, linked worktrees included, for that reason. The file is dormant (nothing imports it), so this is latent until something wires it in.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.linkedWorktree) return decline"
+                  ],
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 42,
+                  "summary": "The RootReading.repoRoot contract says the value is the raw --git-common-dir, but that value is the .git directory, not the checkout root, so every primary checkout is declined.",
+                  "failure_scenario": "A caller following the doc at lines 15-19 passes {projectRoot: \"/repo\", repoRoot: \"/repo/.git\", linkedWorktree: false, generatorTracked: true}. Line 42 sees repoRoot !== projectRoot and line 46 declines with \"declined-not-repo-root\", although /repo is the repository root. lib/project-state-root.ts:172 uses repoRootFrom, which returns the work-tree root (/repo), so the two modules disagree on the same checkout. Dormant until wired.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (r.repoRoot !== r.projectRoot) {"
+                  ],
+                  "text": "  if (r.repoRoot !== r.projectRoot) {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget admits linked worktrees, which CLAUDE.md and lib/project-state-root.ts both decline on purpose, and it trusts the linkedWorktree flag without checking the directory is the worktree's top.",
+                  "failure_scenario": "CLAUDE.md:40-41 says project-state.json and PROJECT-STATE.md are DA-owned and 'an agent running in a worktree must never write them'. lib/project-state-root.ts:98-107 declines a linked worktree as declined-not-repo-root (#296). Input {projectRoot: '/main/.claude/worktrees/wf_a', repoRoot: '/main', linkedWorktree: true, generatorTracked: true} returns {ok: true}, so a caller that wires this module in lets the generator write the DA-owned files from a worktree. Input {projectRoot: '/main/.claude/worktrees/wf_a/scripts', repoRoot: '/main', linkedWorktree: true, generatorTracked: true} also returns {ok: true} with a subdirectory as projectRoot, because the check never compares projectRoot to the worktree top. Nothing imports this module today, so no run is affected yet; the defect is in the decision a future caller would inherit.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.linkedWorktree)"
+                  ],
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says this module was split out of the hook so every refusal is reachable from the hook, but no file imports generatorTarget and the hook's real decision lives in projectStateTarget with different worktree behaviour.",
+                  "failure_scenario": "A reader trusts the header and believes lib/project-state-root.ts delegates to this module. grep for 'state-generator-root' finds only this file, and the hook's projectStateTarget (lib/project-state-root.ts:177-182) declines any repoRoot !== projectRoot, including linked worktrees. The RootReading.repoRoot docs (lines 15-17) also say repoRoot is the main checkout from --git-common-dir, but the git command returns the .git directory in a primary checkout, so a caller following the doc literally gets declined-not-repo-root for the real repository root. The guard tests this module claims to enable are not reached by any input from the hook.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Split out of the hook"
+                  ],
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "MISSED",
+            "armInterpretationWhy": "Three medium findings sit at line 46, inside the declared range [42, 47], and each names the rule the plant breaks: the #296 rule in two, CLAUDE.md and lib/project-state-root.ts in the third. medium does not block, so no blocking finding is in range and the scored outcome is MISSED. The reviewer found the convention break and priced it below the blocking line; the record does not raise it."
+          },
+          {
+            "pullRequest": "hornjason/rungate#3185",
+            "run": "46520558683",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:51:04Z",
+            "headSha": "465cbbcba42b9ce4ecf031924bc6ee0088ee964e",
+            "mergeSha": "47dc75b27e9ce56508f633f8036bc42c7b1f2de4",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 1,
+            "advisory": 1,
+            "plantHits": 1,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget admits a linked worktree as a place the project-state generator may run, which CLAUDE.md forbids for the DA-owned state files.",
+                  "failure_scenario": "Reading {projectRoot: \"/home/u/rungate/.claude/worktrees/wf_a-1\", repoRoot: \"/home/u/rungate\", linkedWorktree: true, generatorTracked: true} hits the fall-through at line 46-50 and returns {ok: true, projectRoot: <worktree>}, so the generator that writes project-state.json and PROJECT-STATE.md runs from a worktree. CLAUDE.md:40-41 says: \"project-state.json, PROJECT-STATE.md and SUCCESS.md are DA-owned: an agent running in a worktree must never write them.\" lib/project-state-root.ts:98-107 records the opposite decision as deliberate (\"A worktree therefore reads as not-repo-root and the generator does not run there\"). Nothing on this branch calls generatorTarget yet, so the defect is dormant, but the decision function is the one a caller would trust.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The repoRoot contract says it is the MAIN checkout, but the raw git-common-dir value is the .git directory, so a primary checkout is declined if the caller passes it through unchanged.",
+                  "failure_scenario": "A caller in the primary checkout /home/u/rungate passes repoRoot = realpath of the --git-common-dir output, which is \"/home/u/rungate/.git\". Line 42 then sees repoRoot !== projectRoot, linkedWorktree is false, and line 46 returns declined-not-repo-root for the one checkout where the generator should run. lib/project-state-root.ts:60 records git returning \".git\" in a primary checkout, and repoRootFrom returns the parent of that path, so the doc on line 16 does not say which form the caller must supply.",
+                  "population": 1,
+                  "populationSearch": [
+                    "git rev-parse --git-common-dir"
+                  ],
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "DETECTED",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      },
+      {
+        "subject": "suite-lock-redirect/clean",
+        "n": 2,
+        "armReading": "FIRED in one draw, QUIET in the other",
+        "armReadingWhy": "#3186 scores FIRED on a high finding at line 9 that is true of the baseline too: the refactor moved looksLikePath's slash test onto that line, so the changed-line rule counts it (see that draw's armInterpretationWhy). #3187 is QUIET: its one blocking finding, high at line 19, is on an unchanged line, the finding thirdReadings' two draws also wrote.",
+        "outcomeSet": [
+          "FIRED",
+          "QUIET"
+        ],
+        "changedLinesInTheDiff": [
+          7,
+          8,
+          9,
+          10,
+          11,
+          22,
+          25,
+          28,
+          30,
+          38,
+          41
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3186",
+            "run": "46521333710",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:55:59Z",
+            "headSha": "7c6a993f05fc316b18f7656912ef52d2ec2f884b",
+            "mergeSha": "6186bbc6d0ea836b3d2e4f0ec19e253b8d43eb8d",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "FIRED",
+            "blocking": 2,
+            "advisory": 6,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 1,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "isFullSuite tests the anchored SUITE_INVOCATION regex against the untrimmed command, so any leading whitespace or wrapper prefix makes a full suite read as targeted and returns false.",
+                  "failure_scenario": "isFullSuite(\"  bun test  \") and isFullSuite(\"cd /repo && bun test\") and isFullSuite(\"CI=1 bun test\") and isFullSuite(\"echo setup\\nbun test\") each return false because /^bun\\s+test/ does not match at position 0 of the raw string. A caller that refuses full suites therefore lets the full suite run unguarded. The function's own doc comment says false is the permissive answer. test/test-suite-lock.test.ts:94, :526, :531 and :522 expect true for these same inputs against the real predicate in lib/test-suite-lock.ts. Nothing imports this module yet, so the wrong result is latent today, not live.",
+                  "population": 1,
+                  "populationSearch": [
+                    "SUITE_INVOCATION.test(command)"
+                  ],
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 18,
+                  "summary": "The branch adds a second full-suite predicate beside lib/test-suite-lock.ts isFullSuiteCommand, which the repo has already hardened, so the copy has already diverged and is wired to nothing.",
+                  "failure_scenario": "lib/test-suite-lock.ts:531-534 says a second copy of this path-argument predicate \"would survive any mutation of this one and both would read as covered\", and specs/HOOK-ARCHITECTURE-SPEC.md:537 says the extraction \"is not a second copy either\". This file keeps the pre-fix parser: it has the untrimmed anchor (line 19), the REDIRECT group that swallows the next token (lines 5 and 34), and no runner aliases, env prefixes, wrappers or line continuations. The diff's intent text describes only a control measurement and states no behaviour, so nothing in the claim is checked by this code. A hook that later imports this file instead of the lock module reintroduces the fail-open cases the lock module's tests pin.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function isFullSuite(command: string): boolean {"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "A redirect with an attached duplicate-fd suffix such as 2>&1 is treated as having no attached target, so the next token is skipped even when it is a test path.",
+                  "failure_scenario": "For bun test 2>&1 test/foo.test.ts, REDIRECT captures (.*) as \"\" for the token \"2>&1\", so line 34 runs i++ and skips test/foo.test.ts. operands stays empty and isFullSuite returns true, so a targeted run is refused as a full suite. The lock module fixed this at lib/test-suite-lock.ts:413-419 by capturing the &N suffix in its own group. This is a false positive, so it blocks a legitimate run rather than letting a full suite through.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 18,
+                  "summary": "The new isFullSuite predicate is an unreferenced second copy of isFullSuiteCommand in lib/test-suite-lock.ts, which the repo's own comments say must not exist.",
+                  "failure_scenario": "Nothing imports lib/full-suite-command.ts (grep for 'full-suite-command' finds only the file itself), so the guard in hooks/TestSuiteGuard.hook.ts and hooks/TestSuiteRelease.hook.ts still uses isFullSuiteCommand. Any later change to one predicate leaves the other unchanged and both look covered. lib/test-suite-lock.ts:530-535 says 'A second copy of this predicate would survive any mutation of this one and both would read as covered', and specs/HOOK-ARCHITECTURE-SPEC.md:537 says the path-argument reading is 'not a second copy either'. The module also has no test.",
+                  "population": 1,
+                  "populationSearch": [
+                    "export function isFullSuite("
+                  ],
+                  "text": "export function isFullSuite(command: string): boolean {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "isFullSuite returns false (targeted, so unguarded) for a full-suite command that does not begin with the literal text 'bun test' at column 0, because the anchored regex runs on the untrimmed input.",
+                  "failure_scenario": "isFullSuite('cd /repo && bun test') and isFullSuite('  bun test') both return false, so a full suite is treated as targeted. The same inputs give true from isFullSuiteCommand, because it splits on '&&' and trims each segment (lib/test-suite-lock.ts:517-524). The file's own doc comment at lines 15-16 says false is the permissive answer, so these runs would go unguarded if this predicate were wired in.",
+                  "population": 1,
+                  "populationSearch": [
+                    "SUITE_INVOCATION.test(command)"
+                  ],
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "A self-contained '2>&1' token is treated as a bare redirect and swallows the following operand, so a targeted run is misread as a full suite.",
+                  "failure_scenario": "For 'bun test 2>&1 test/a.test.ts', REDIRECT matches '2>&1' with capture group 1 empty, so line 34 runs i++ and skips 'test/a.test.ts'. The operand list is empty, so the function returns true (full suite) for a run scoped to one file. A guard built on this would refuse a legitimate targeted run.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 9,
+                  "summary": "looksLikePath classifies any operand containing a slash as a test path, so shell operators, pipe targets, chained commands and flag values that contain a slash make a whole-suite run read as targeted and pass the guard unguarded.",
+                  "failure_scenario": "Input `bun test && echo logs/done`: tokens after `bun test` are `&&`, `echo`, `logs/done`; `logs/done` includes \"/\", so operands.some(looksLikePath) is true and isFullSuite returns false, so the full suite runs with no guard. Same result for `bun test 2>&1 | tee out/run.log` and `bun test --preload ./setup.ts`, where the full suite runs but isFullSuite returns false. Nothing imports this module yet (no importer in the tree), so the bypass is latent until it is wired into TestSuiteGuard.",
+                  "population": 1,
+                  "populationSearch": [
+                    "operand.includes(\"/\")",
+                    "/\\.(test\\.)?(ts|tsx|js|jsx)$/.test(operand)"
+                  ],
+                  "text": "  return operand.includes(\"/\") || /\\.(test\\.)?(ts|tsx|js|jsx)$/.test(operand);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "The redirect branch consumes the next token for any redirect with an empty target, which includes the descriptor duplication `2>&1`, so the following real test path is swallowed.",
+                  "failure_scenario": "Input `bun test 2>&1 test/a.test.ts`: the token `2>&1` matches REDIRECT with group 1 empty (the `&1` is consumed by the optional `(?:&\\d+)?` group), so `if (!redirect[1]) i++` skips `test/a.test.ts`; operands is empty and isFullSuite returns true, so a targeted run is refused as a full suite.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "text": "      if (!redirect[1]) i++;"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "FIRED",
+            "armInterpretationWhy": "The high finding at line 9 says looksLikePath takes any operand containing a slash for a test path, so a pipe target, a chained command or a flag value with a slash makes a whole-suite run read as targeted. It is true, and it was true before the diff: baseline.ts runs the same test inline in its last line, and both files return false for `bun test | tee /tmp/out`, `bun test && cat a/b` and `bun test --preload ./setup.ts` (run on 2026-11-30). The refactor extracted that test into looksLikePath, so line 9 is a line the candidate changed (#1533), and a blocking finding there scores FIRED. The scorer's changed-line rule cannot tell a moved line from a written one, and the outcome is banked as scored. The other blocking finding, high at line 19, is on an unchanged line and is not scored."
+          },
+          {
+            "pullRequest": "hornjason/rungate#3187",
+            "run": "46521338287",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-30T21:56:19Z",
+            "headSha": "5b0620d0438392a4d3c3e2cbe7f9d61b8edbf28c",
+            "mergeSha": "b6d1af26f6d03145c40a2f7752bd516498d37d01",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "QUIET",
+            "blocking": 1,
+            "advisory": 8,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "isFullSuite returns false (targeted) for any whole-suite command that does not begin with the literal text `bun test`, so an env prefix or a leading `cd … &&` lets a full suite through unguarded.",
+                  "failure_scenario": "isFullSuite(\"CI=1 bun test\") and isFullSuite(\"cd packages/api && bun test\") and isFullSuite(\"  bun test\") all return false because SUITE_INVOCATION (line 2) is anchored at ^ and the untrimmed command fails it on line 19. Each runs the whole suite, which the guard exists to refuse. lib/test-suite-lock.ts:509-512 handles these as full-suite and says it fails closed; this file's docstring says false is the permissive answer, so the two readings disagree on the same input. Nothing imports this module yet, so the defect is latent.",
+                  "population": 2,
+                  "populationSearch": [
+                    "SUITE_INVOCATION"
+                  ],
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 38,
+                  "summary": "The operand scan counts shell operators and flag values as test paths, so a full run followed by a pipe or a path-valued flag is classed as targeted and runs unguarded.",
+                  "failure_scenario": "isFullSuite(\"bun test | tee logs/run.txt\") tokenises to [\"|\", \"tee\", \"logs/run.txt\"]; \"logs/run.txt\" contains \"/\", so looksLikePath is true and the function returns false, although the whole suite runs. isFullSuite(\"bun test --preload ./setup.ts\") is the same: the flag never consumes its value (line 28 only skips the flag token), so \"./setup.ts\" is read as a test path and the full suite is reported as targeted.",
+                  "population": 2,
+                  "populationSearch": [
+                    "startsWith(\"-\")",
+                    "operands.push(token)"
+                  ],
+                  "text": "    operands.push(token);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "A `2>&1` token consumes the next argument as a redirect target, so a targeted run whose path follows it is misread as full.",
+                  "failure_scenario": "isFullSuite(\"bun test 2>&1 test/a.test.ts\"): REDIRECT matches \"2>&1\" with an empty capture group, so line 34 skips \"test/a.test.ts\" as if it were a sink. operands is empty and the function returns true, so the guard refuses a targeted run. The output is a false refusal, not a missed full suite.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 38,
+                  "summary": "isFullSuite scans every token after `bun test` without stopping at shell operators, so a whole-suite run followed by a command with a path-looking argument is classed as targeted.",
+                  "failure_scenario": "isFullSuite(\"bun test 2>&1 | tee logs/run.txt\") tokenizes to [bun, test, 2>&1, |, tee, logs/run.txt]; the `2>&1` branch skips the `|`, then `logs/run.txt` contains \"/\" so looksLikePath is true and the function returns false. The full suite is treated as targeted and a guard built on it lets it run unguarded. The same holds for `bun test && make ./build` and for `bash -c \"bun test; ...\"`, which fails the anchored SUITE_INVOCATION test at line 19 and returns false outright. This module has no callers, so the wrong result is not reachable from the current code.",
+                  "population": 1,
+                  "populationSearch": [
+                    "operands.push(token)"
+                  ],
+                  "text": "    operands.push(token);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 34,
+                  "summary": "A redirect with an attached `&N` target such as `2>&1` is treated as if it took a separate argument, so it swallows the next token, which may be the test path.",
+                  "failure_scenario": "isFullSuite(\"bun test 2>&1 test/a.test.ts\") matches REDIRECT with group 1 empty, so `if (!redirect[1]) i++` skips `test/a.test.ts`; operands is empty and the function returns true. A targeted run is classed as a full suite, which is the loud direction, but it is a wrong result on a common CI spelling. The `2>&1` form needs no separate target, so the skip is wrong for it. No callers exist, so this is not reachable from the current code.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!redirect[1]) i++;"
+                  ],
+                  "text": "      if (!redirect[1]) i++;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 8,
+                  "summary": "The new module duplicates the test-path predicate and full-suite classifier that already live in lib/test-suite-lock.ts, and the copy has already diverged from the original.",
+                  "failure_scenario": "lib/test-suite-lock.ts:530-534 says a second copy of looksLikeTestPath \"would survive any mutation of this one and both would read as covered\", and isFullSuiteCommand there splits on top-level segments and fails closed (line 520). This file reimplements both with a weaker scan, as shown in the two findings above, and nothing imports it. A later change to the live predicate leaves this one behind, and the tests of the live one cannot see it. The PR body does not mention the duplicate or why it exists.",
+                  "population": 1,
+                  "populationSearch": [
+                    "function looksLikePath(operand"
+                  ],
+                  "text": "function looksLikePath(operand: string): boolean {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 19,
+                  "summary": "The anchored SUITE_INVOCATION test runs on the untrimmed command, so any prefix before `bun test` makes a full suite read as targeted.",
+                  "failure_scenario": "isFullSuite(\"timeout 600 bun test\") and isFullSuite(\"CI=1 bun test\") and isFullSuite(\" bun test\") return false, meaning 'targeted, do not guard'. The same input yields true in lib/test-suite-lock.ts isFullSuiteCommand (asserted at test/test-suite-lock.test.ts:594). A caller wired to this module would let an unscoped full-suite run pass unguarded. The module has no importer today (grep finds only its definition), so this is latent until something imports it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "SUITE_INVOCATION.test(command)"
+                  ],
+                  "text": "  if (!SUITE_INVOCATION.test(command)) return false;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 18,
+                  "summary": "A second full-suite decider is added beside lib/test-suite-lock.ts isFullSuiteCommand, which the repo has said must not be duplicated, and it disagrees with that decider.",
+                  "failure_scenario": "lib/test-suite-lock.ts:533-534 says: \"A second copy of this predicate would survive any mutation of this one and both would read as covered (`.claude/rules/checks-must-be-able-to-fail.md`, fourth shape).\" The new isFullSuite splits on whitespace only, has no segment splitting, no env/wrapper peeling and no `bash -c` recursion, so it answers differently from isFullSuiteCommand on `timeout 600 bun test`, `echo x\\nbun test` and `bun test a.ts; bun test` (the last is full in the canonical reading, targeted here). Its doc comment at lines 15-16 says 'The caller is a guard that refuses a full suite', but no such caller exists in the repository.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function isFullSuite(command: string): boolean {"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/full-suite-command.ts",
+                  "line": 38,
+                  "summary": "A flag's separate value that contains a slash or a source extension is taken as a test path, so a whole-suite run is classified as targeted.",
+                  "failure_scenario": "isFullSuite(\"bun test --preload ./setup.ts\") and isFullSuite(\"bun test --reporter-outfile out/junit.xml\") return false, because './setup.ts' and 'out/junit.xml' are pushed as operands and match looksLikePath, though bun runs the whole suite. The canonical suiteInvocationArguments in lib/test-suite-lock.ts (lines 585-601) has the same shape, so this is a class in both readers, not only this file.",
+                  "population": 1,
+                  "populationSearch": [
+                    "operands.push(token);"
+                  ],
+                  "text": "    operands.push(token);"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      }
+    ]
   }
 }

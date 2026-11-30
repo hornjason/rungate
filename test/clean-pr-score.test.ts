@@ -18,6 +18,21 @@
  * and checked against a closed schema; every banked clean case, cited or
  * excluded, passes through one tally that the unread rule reads, for every
  * score in the history; and the score file is generated, never hand-written.
+ *
+ * #1661, option B: only a score whose readings were taken without the answer
+ * key (#3089, labelled `clean`) is compared. The 2026-10-24 score is labelled
+ * `leaked`, so it is recorded and sets no floor, and the 2026-11-30 score is
+ * FIRST. Measured against the leaked one instead, it would read REGRESSION on
+ * suite-lock-redirect/clean, and a case below says so.
+ *
+ * Broken to prove it fails, each tried: comparing every score whatever its
+ * label reddens the recorded-history, leaked-sets-no-floor and first-clean
+ * cases; dropping the latest-not-clean refusal reddens the latest-leaked case;
+ * dropping the label-agreement refusal reddens the one-reading case; reading
+ * an unlabelled block as clean reddens the unlabelled case; dropping the
+ * not-compared lines reddens the CLI case; dropping the label from the `what`
+ * reddens the byte-for-byte case, and the file case once the file is
+ * regenerated from that mutant.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
@@ -43,7 +58,7 @@ import {
   cleanArmOutcome,
   loadReviewControlSubjects,
 } from "../evals/ai-review-control/control";
-import { READINGS_REFUSED, parseStrictJson } from "../evals/ai-review-control/readings-schema";
+import { READINGS_REFUSED, parseStrictJson, type AnswerKeyLeak } from "../evals/ai-review-control/readings-schema";
 import { severityBlocks } from "../lib/scaffold/ai-review-findings";
 
 type Json = Record<string, unknown>;
@@ -72,6 +87,18 @@ const FIRST_READINGS: Json = Object.fromEntries(
   ),
 );
 
+/**
+ * The first score's readings with its cited blocks relabelled `clean`. The
+ * real ones are `leaked` (#3089), and a leaked score is never compared, so
+ * the synthetic comparisons below build on this copy to compare against a
+ * score the reader does compare. The real labels are read in their own cases.
+ */
+const FIRST_AS_CLEAN: Json = Object.fromEntries(
+  Object.entries(FIRST_READINGS).map(([key, v]) =>
+    FIRST.cites.some(c => c.block === key) ? [key, { ...(v as Json), answerKeyLeak: "clean" }] : [key, v],
+  ),
+);
+
 function subject(id: string) {
   return SUBJECTS.find(s => s.id === id)!;
 }
@@ -93,9 +120,9 @@ const quiet: Json = { scoreOutcome: "QUIET", findings: [] };
 const fired = (id: string): Json => ({ scoreOutcome: "FIRED", findings: [finding(id)] });
 const unread: Json = { scoreOutcome: "UNMEASURED", findings: null };
 
-/** A later readings block, in the banked file's own shape. */
-function block(takenOn: string, cases: Json[], reviewer = REVIEWER): Json {
-  return { takenOn, reviewer, cases };
+/** A later readings block, in the banked file's own shape: taken without the answer key unless `answerKeyLeak` says otherwise, or is null for none. */
+function block(takenOn: string, cases: Json[], reviewer = REVIEWER, answerKeyLeak: AnswerKeyLeak | null = "clean"): Json {
+  return answerKeyLeak === null ? { takenOn, reviewer, cases } : { takenOn, reviewer, answerKeyLeak, cases };
 }
 
 const citeAll = (name: string, b: Json): CleanPrPlannedScore => ({
@@ -103,9 +130,9 @@ const citeAll = (name: string, b: Json): CleanPrPlannedScore => ({
   excluded: [],
 });
 
-/** The first score plus a later one, built through the scorer from the readings text. */
+/** The first score, relabelled clean, plus a later one, built through the scorer from the readings text. */
 function withLater(extra: Json, later: CleanPrPlannedScore = citeAll("laterReadings", extra), more: Json = {}): CleanPrScore[] {
-  const readings = { ...FIRST_READINGS, laterReadings: extra, ...more };
+  const readings = { ...FIRST_AS_CLEAN, laterReadings: extra, ...more };
   return buildCleanPrHistory(JSON.stringify(readings, null, 2), [FIRST, later], SUBJECTS);
 }
 
@@ -113,11 +140,11 @@ function withLater(extra: Json, later: CleanPrPlannedScore = citeAll("laterReadi
  * A history of synthetic scores, one block per score, built through the
  * scorer. The root block banks nothing, so only these scores are in it.
  */
-function historyOf(...scores: { takenOn: string; draws: Record<string, Json[]> }[]): CleanPrScore[] {
+function historyOf(...scores: { takenOn: string; draws: Record<string, Json[]>; answerKeyLeak?: AnswerKeyLeak }[]): CleanPrScore[] {
   const readings: Json = { takenOn: "2026-10-01", reviewer: REVIEWER, cases: [] };
   const plan = scores.map((s, i) => {
     const name = `${"abcdefgh"[i]}Readings`;
-    readings[name] = block(s.takenOn, Object.entries(s.draws).map(([id, draws]) => ({ subject: id, draws })));
+    readings[name] = block(s.takenOn, Object.entries(s.draws).map(([id, draws]) => ({ subject: id, draws })), REVIEWER, s.answerKeyLeak ?? "clean");
     return citeAll(name, readings[name] as Json);
   });
   return buildCleanPrHistory(JSON.stringify(readings), plan, SUBJECTS);
@@ -137,19 +164,51 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
     expect(reading.passed, reading.detail.join("\n")).toBe(true);
   });
 
-  test("the first recorded score is the banked 2026-10-24 reading: FIRED 0 of 4 measured clean draws", () => {
+  test("the first recorded score is the banked 2026-10-24 reading: FIRED 0 of 4 measured clean draws, labelled leaked", () => {
     const [first] = readRecordedCleanPrScores();
     // Dated and named by the blocks it cites, not by a field anyone writes.
     expect(first?.takenOn).toBe(READINGS.takenOn as string);
     expect(first?.reviewer).toBe(READINGS.reviewer as string);
+    expect(first?.answerKeyLeak).toBe("leaked");
     expect(first?.subjects).toEqual([
       { subject: WSW, draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
       { subject: SLR, draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
     ]);
-    // One score has nothing to be compared against, and says so.
+    // Alone, it is a score that could see the answer key, and says so.
     const reading = readCleanPrHistory([first!]);
-    expect(reading.verdict).toBe("FIRST");
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain("cites readings labelled answer key leaked, so it is not compared");
     expect(reading.detail.join("\n")).toContain("FIRED 0 of 2");
+  });
+
+  // #1661, option B: the re-reading Jason approved on 2026-11-30, cut without the answer key.
+  test("the second recorded score is the 2026-11-30 reading without the answer key: FIRST, and it sets the floor", () => {
+    const history = readRecordedCleanPrScores();
+    expect(history).toHaveLength(2);
+    const second = history[1]!;
+    expect([second.takenOn, second.answerKeyLeak]).toEqual(["2026-11-30", "clean"]);
+    expect(second.subjects).toEqual([
+      { subject: WSW, draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
+      { subject: SLR, draws: 2, quiet: 1, fired: 1, unmeasured: 0 },
+      { subject: "described-defect/clean", draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
+    ]);
+    const reading = readCleanPrHistory(history);
+    expect([reading.verdict, reading.passed]).toEqual(["FIRST", true]);
+    const detail = reading.detail.join("\n");
+    expect(detail).toContain(`${SLR}: FIRED 1 of 2`);
+    expect(detail).toContain("not compared, answer key leaked: 2026-10-24");
+    // Compared against the leaked score, the same reading is a REGRESSION: that is the comparison option B refuses.
+    const asIfClean = history.map((s, i) => (i === 0 ? { ...s, answerKeyLeak: "clean" as const } : s));
+    const measuredAgainstTheLeak = readCleanPrHistory(asIfClean);
+    expect(measuredAgainstTheLeak.verdict).toBe("REGRESSION");
+    expect(measuredAgainstTheLeak.detail.join("\n")).toContain(`${SLR}: FIRED 0 of 2 → 1 of 2 — ROSE`);
+  });
+
+  test("the score file says which entries could see the answer key, in each entry and in its `what`", () => {
+    const committed = JSON.parse(COMMITTED) as { what: string; scores: Json[] };
+    expect(committed.scores.map(s => s.answerKeyLeak)).toEqual(["leaked", "clean"]);
+    expect(committed.what).toContain("only an entry labelled clean is compared");
+    expect(committed.what).toContain("answerKeyLeak");
   });
 
   test("the README states the recorded score the scorer computes", () => {
@@ -171,6 +230,11 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
     }
     expect(preExisting).toBeGreaterThan(0);
     expect(readme).toContain(`${preExisting} of the ${measured} carry a pre-existing blocking finding`);
+    // And the first score the reader compares, per subject, as the scorer prints it.
+    const second = readRecordedCleanPrScores()[1]!;
+    for (const s of second.subjects) {
+      expect(readme, `the README does not state ${s.subject}'s rate`).toContain(`| \`${s.subject}\` | FIRED ${s.fired} of ${s.quiet + s.fired} |`);
+    }
   });
 });
 
@@ -197,7 +261,9 @@ describe("#3060: the score file is the scorer's output, and CI compares it byte 
   test("`run.ts clean-pr-scores` checks the committed file and prints the verdict; it fails on a difference", () => {
     const r = spawnSync("bun", ["evals/ai-review-control/run.ts", "clean-pr-scores"], { cwd: REPO, encoding: "utf-8" });
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("the first recorded");
+    expect(r.stdout).toContain("answer key clean, the first entry that can be compared");
+    // The scorer's output names the score that could see the answer key, not only the file.
+    expect(r.stdout).toContain("not compared, answer key leaked: 2026-10-24");
   });
 });
 
@@ -321,6 +387,13 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
       ["fifthReadings", SG, 5, 5, 0, 0, 0],
       ["sixthReadings", SG, 3, 3, 0, 0, 0],
     ]);
+    const second = readRecordedCleanPrScores()[1]!;
+    expect(second.cites.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
+      ["seventhReadings", WSW, 2, 2, 0, 0, 0],
+      ["seventhReadings", SLR, 2, 1, 1, 0, 0],
+      ["seventhReadings", "described-defect/clean", 2, 2, 0, 0, 0],
+    ]);
+    expect(second.excluded).toEqual([]);
   });
 
   // #3063 rounds 3-6 (TUev part 1, TWkE, TWlr, TWnM, gm7d): an excluded case
@@ -485,6 +558,51 @@ describe("#1661: a deliberate regression makes the reader red", () => {
     const at = (takenOn: string, q: number, f: number) => ({ takenOn, draws: { [SLR]: [...n(q, quiet), ...n(f, fired(SLR))] } });
     expect(readCleanPrHistory(historyOf(at("2026-11-01", 1, 1), at("2026-11-02", 3, 1))).verdict).toBe("IMPROVED");
     expect(readCleanPrHistory(historyOf(at("2026-11-01", 3, 1), at("2026-11-02", 0, 2))).verdict).toBe("REGRESSION");
+  });
+});
+
+describe("#1661, option B: only a score taken without the answer key is compared", () => {
+  const at = (takenOn: string, q: number, f: number, answerKeyLeak: AnswerKeyLeak = "clean") =>
+    ({ takenOn, answerKeyLeak, draws: { [SLR]: [...n(q, quiet), ...n(f, fired(SLR))] } });
+
+  test("a leaked score sets no floor: clean 1 of 2, leaked 0 of 2, clean 1 of 2 HOLDS", () => {
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 1, 1), at("2026-11-02", 2, 0, "leaked"), at("2026-11-03", 1, 1)));
+    expect([reading.verdict, reading.passed], reading.detail.join("\n")).toEqual(["HELD", true]);
+    expect(reading.detail.join("\n")).toContain(`${SLR}: FIRED 1 of 2 → 1 of 2 (against the lowest rate before it, 2026-11-01)`);
+    expect(reading.detail.join("\n")).toContain(`not compared, answer key leaked: 2026-11-02 (${REVIEWER}), ${SLR} FIRED 0 of 2`);
+  });
+
+  test("the first clean score after leaked ones is FIRST, whatever the leaked ones measured", () => {
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 2, 0, "leaked"), at("2026-11-02", 2, 0, "unknown"), at("2026-11-03", 0, 2)));
+    expect([reading.verdict, reading.passed]).toEqual(["FIRST", true]);
+    expect(reading.detail.join("\n")).toContain("not compared, answer key unknown: 2026-11-02");
+  });
+
+  test("a latest score labelled leaked or unknown, or carrying no label, is UNMEASURED, and fails", () => {
+    const cases = [[SLR, n(2, quiet)], [WSW, n(2, quiet)]].map(([subject, draws]) => ({ subject, draws }));
+    for (const label of ["leaked", "unknown", null] as const) {
+      const reading = readCleanPrHistory(withLater(block("2026-11-29", cases, REVIEWER, label)));
+      expect([reading.verdict, reading.passed], String(label)).toEqual(["UNMEASURED", false]);
+      // A block with no label reads unknown, as diffAloneOutcome reads it.
+      expect(reading.detail.join("\n")).toContain(`cites readings labelled answer key ${label ?? "unknown"}, so it is not compared`);
+    }
+    // The same draws, taken without the answer key, compare and hold.
+    expect(readCleanPrHistory(withLater(block("2026-11-29", cases))).verdict).toBe("HELD");
+  });
+
+  // Review round 2 of #3189: the unread path printed no label, while the README said the verdict names them.
+  test("the unread path names the latest score's label and each score not compared, like every other path", () => {
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 2, 0, "leaked"), { takenOn: "2026-11-02", draws: { [SLR]: [quiet, unread] } }));
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail[0]).toBe("clean-PR score history to 2026-11-02 (answer key clean), not compared:");
+    expect(reading.detail.join("\n")).toContain(`not compared, answer key leaked: 2026-11-01 (${REVIEWER}), ${SLR} FIRED 0 of 2`);
+  });
+
+  test("a score is one reading: cited blocks with different labels are refused", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }]);
+    const other = { otherReadings: block("2026-11-29", [{ subject: WSW, draws: n(2, quiet) }], REVIEWER, "leaked") };
+    const plan: CleanPrPlannedScore = { cites: [{ block: "laterReadings", subject: SLR }, { block: "otherReadings", subject: WSW }], excluded: [] };
+    expect(() => withLater(later, plan, other)).toThrow("cites laterReadings, answer key clean, and otherReadings, answer key leaked");
   });
 });
 
