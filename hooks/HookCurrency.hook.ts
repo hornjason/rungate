@@ -42,9 +42,10 @@ import { join } from 'path';
 import { tryLoadRungateConfig } from '../lib/config-loader';
 import { repoRootFrom } from '../lib/paths';
 import {
-  FETCH_TIMEOUT_MS, type RegistrationInput, currencyReportLines, readRegistrationCurrency,
+  WRITE_TIMEOUT_MS, type RegistrationInput, currencyReportLines, readRegistrationCurrency,
   registeredHookDirs, spawnGitRunner, statFlagsReader, syncFolderToOriginMain, syncReportLines, syncRoots,
 } from '../lib/hook-tree-currency';
+import { acquireSyncLock } from '../lib/folder-sync-lock';
 import { liveClaimReport } from '../lib/hook-scopes';
 import {
   readHookCurrency,
@@ -81,32 +82,28 @@ if (!existsSync(join(PROJECT_ROOT, '.git')) && !existsSync(join(PROJECT_ROOT, '.
 // unsupervised ones, and git executes its own config. See the module.
 const git = spawnGitRunner(spawnSync);
 const hooksDir = join(PROJECT_ROOT, 'hooks');
-let input: (RegistrationInput & { registry: unknown[] }) | null = null;
-let inputError: unknown = null;
-try {
-  if (existsSync(hooksDir)) {
-    const config = tryLoadRungateConfig(PROJECT_ROOT) as { hooks?: unknown[] } | null;
-    const registry = config?.hooks ?? [];
-    input = {
-      repoRoot: PROJECT_ROOT,
-      home: homedir(),
-      // Named at the call site, not defaulted inside the module — its header says why.
-      base: 'origin/main',
-      readFile: (p: string) => (existsSync(p) ? readFileSync(p, 'utf-8') : null),
-      ownedHooks: readdirSync(hooksDir).filter(n => n.endsWith('.hook.ts')).map(n => n.replace(/\.hook\.ts$/, '')),
-      registryCommands: registry.map(h => String((h as { command?: string })?.command ?? h)),
-      registry,
-      git,
-    };
-  }
-} catch (e) {
-  inputError = e;
+/** The census input, read from disk — once for the sync's roots, again after it. */
+function registrationInput(): (RegistrationInput & { registry: unknown[] }) | null {
+  if (!existsSync(hooksDir)) return null;
+  const registry = (tryLoadRungateConfig(PROJECT_ROOT!) as { hooks?: unknown[] } | null)?.hooks ?? [];
+  return {
+    repoRoot: PROJECT_ROOT!,
+    home: homedir(),
+    // Named at the call site, not defaulted inside the module — its header says why.
+    base: 'origin/main',
+    readFile: (p: string) => (existsSync(p) ? readFileSync(p, 'utf-8') : null),
+    ownedHooks: readdirSync(hooksDir).filter(n => n.endsWith('.hook.ts')).map(n => n.replace(/\.hook\.ts$/, '')),
+    registryCommands: registry.map(h => String((h as { command?: string })?.command ?? h)),
+    registry,
+    git,
+  };
 }
 
 // ── First: the folder sync (#3067), before the readings, so they read what is now on disk.
 try {
-  const deps = { git, fetch: spawnGitRunner(spawnSync, FETCH_TIMEOUT_MS), flags: statFlagsReader(spawnSync) };
-  const roots = syncRoots(PROJECT_ROOT, input ? registeredHookDirs(input) : [], git);
+  const deps = { git, write: spawnGitRunner(spawnSync, WRITE_TIMEOUT_MS), flags: statFlagsReader(spawnSync), lock: acquireSyncLock };
+  const before = registrationInput();
+  const roots = syncRoots(PROJECT_ROOT, before ? registeredHookDirs(before) : [], git);
   for (const line of syncReportLines(roots.map(r => syncFolderToOriginMain(r, deps)))) report(line);
 } catch (e) {
   report(`Folder sync UNMEASURED: ${e instanceof Error ? e.message : String(e)}`);
@@ -130,9 +127,10 @@ try {
 }
 
 // ── Second reading: how old are the hooks a session actually executes (#1216).
-// Its own `try`: one reading throwing must not take the other's with it.
+// Its own `try`: one reading throwing must not take the other's with it. The
+// census is rebuilt here, after the sync, so a hook the update added is read.
 try {
-  if (inputError !== null) throw inputError;
+  const input = registrationInput();
   if (input) {
     // #1986 first, and it catches its own failure: a git error below cannot silence it.
     for (const line of liveClaimReport(input)) report(line);

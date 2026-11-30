@@ -518,8 +518,13 @@ export function currencyReportLines(r: RegistrationCurrency): string[] {
 
 // ── #3067: fast-forward a clean main folder to origin/main ───────────────
 
-/** The one network call gets a longer budget than a local query. */
-export const FETCH_TIMEOUT_MS = 20_000;
+/**
+ * The budget for the two WRITE calls, fetch and merge — never the 5 s read
+ * budget. A merge killed mid-checkout leaves a partly written tree; the
+ * reading after it says FAILED, but the cheaper fix is not to kill it. A
+ * SessionStart command hook gets 600 s by default, so 60 s each fits.
+ */
+export const WRITE_TIMEOUT_MS = 60_000;
 
 /**
  * Keys pinned at command scope on the two WRITE calls, `fetch` and `merge`,
@@ -587,7 +592,12 @@ export function statFlagsReader(spawn: SpawnGit, platform: string = process.plat
   };
 }
 
-export type SyncState = "updated" | "current" | "held" | "skipped" | "unmeasured";
+/**
+ * `held` means nothing was written. `failed` means the merge started and the
+ * tree is not where it was, nor at origin/main — a state a person must look
+ * at, and never reported as a clean hold.
+ */
+export type SyncState = "updated" | "current" | "held" | "skipped" | "unmeasured" | "failed";
 
 export interface FolderSync {
   dir: string;
@@ -610,19 +620,33 @@ function lines(stdout: string): string[] {
   return stdout.split("\n").filter(l => l.trim() !== "");
 }
 
+/** `-z` output: paths exactly as on disk, never C-quoted (non-ASCII, newlines). */
+function zPaths(stdout: string): string[] {
+  return stdout.split("\0").filter(p => p !== "");
+}
+
+/** The refspec the fetch names, so a remote whose configured one skips main still updates origin/main. */
+export const MAIN_REFSPEC = "+refs/heads/main:refs/remotes/origin/main";
+
 /**
  * Bring ONE repository folder to origin/main when it is safe, and say what
  * happened either way. Never throws for a git failure; every exit is a state.
  *
  * Safe means all of: HEAD on `main` or detached on an ancestor of
- * `origin/main`; no tracked edits (mode-only changes excepted); no `uchg` or
- * `schg` file or directory in the update's path; no path the update touches
- * carrying a `filter` attribute (LFS and friends cannot run in an isolated
- * checkout, and would write pointer files). Anything else holds, naming why.
+ * `origin/main`; no tracked edits (mode-only changes excepted); no untracked
+ * or ignored file at a path the update adds (a fast-forward overwrites an
+ * ignored one); no `uchg` or `schg` file or directory in the update's path,
+ * renamed sources included; no path the update touches carrying a `filter`
+ * attribute (LFS and friends cannot run in an isolated checkout, and would
+ * write pointer files). Anything else holds, naming why. A merge that starts
+ * and does not finish is `failed`, never `held`.
+ *
+ * `lock`, when given, serialises the two SessionStart registrations of
+ * HookCurrency on one repository: a folder another sync holds is skipped.
  */
 export function syncFolderToOriginMain(
   dir: string,
-  deps: { git: GitRunner; fetch: GitRunner; flags: FileFlags },
+  deps: { git: GitRunner; write: GitRunner; flags: FileFlags; lock?: (dir: string) => (() => void) | null },
 ): FolderSync {
   const { git } = deps;
   const at = (state: SyncState, reason: string, extra: Partial<FolderSync> = {}): FolderSync => ({
@@ -640,7 +664,26 @@ export function syncFolderToOriginMain(
     return at("skipped", `HEAD is on ${onBranch}, not ${MAIN}`, { from });
   }
 
-  const fetched = deps.fetch(dir, write(["fetch", "--quiet", "--no-tags", "origin", MAIN]));
+  const release = deps.lock ? deps.lock(dir) : () => {};
+  if (release === null) return at("skipped", "another session is syncing this folder now", { from });
+  try {
+    return syncLocked(dir, deps, from, onBranch, at, write);
+  } finally {
+    release();
+  }
+}
+
+/** The part of the sync that runs holding the folder's lock. */
+function syncLocked(
+  dir: string,
+  deps: { git: GitRunner; write: GitRunner; flags: FileFlags },
+  from: string,
+  onBranch: string | null,
+  at: (state: SyncState, reason: string, extra?: Partial<FolderSync>) => FolderSync,
+  write: (args: string[]) => string[],
+): FolderSync {
+  const { git } = deps;
+  const fetched = deps.write(dir, write(["fetch", "--quiet", "--no-tags", "origin", MAIN_REFSPEC]));
   if (fetched.status !== 0) {
     return at("unmeasured", `fetching origin ${MAIN} failed (exit ${fetched.status}), so nothing was compared or moved`, { from });
   }
@@ -649,18 +692,20 @@ export function syncFolderToOriginMain(
     return at("unmeasured", `${ORIGIN_MAIN} does not resolve after the fetch`, { from });
   }
   const to = tip.stdout.trim();
+  if (to === from) return at("current", `at ${ORIGIN_MAIN}`, { from, to, commits: 0 });
 
   const count = git(dir, ["rev-list", "--count", `${from}..${to}`]);
   if (count.status !== 0 || !/^\d+$/.test(count.stdout.trim())) {
     return at("unmeasured", `the commit count between HEAD and ${ORIGIN_MAIN} could not be read`, { from, to });
   }
   const commits = Number(count.stdout.trim());
-  if (commits === 0) return at("current", `contains every commit on ${ORIGIN_MAIN}`, { from, to, commits });
   const base = { from, to, commits };
 
-  if (git(dir, ["merge-base", "--is-ancestor", from, to]).status !== 0) {
+  // HEAD is not origin/main. Contains it (commits === 0): local commits on
+  // top. Neither contains the other: diverged. Either way, not a fast-forward.
+  if (commits === 0 || git(dir, ["merge-base", "--is-ancestor", from, to]).status !== 0) {
     return at("held", onBranch
-      ? `${MAIN} has commits ${ORIGIN_MAIN} does not, so it cannot be fast-forwarded`
+      ? `${MAIN} has local commits ${ORIGIN_MAIN} does not, so it cannot be fast-forwarded`
       : `HEAD is detached on a commit that is not on ${ORIGIN_MAIN}, so it is not a parked snapshot`, base);
   }
 
@@ -669,9 +714,25 @@ export function syncFolderToOriginMain(
   const edited = lines(status.stdout).map(l => l.slice(3));
   if (edited.length > 0) return at("held", `${edited.length} tracked file(s) are edited`, { ...base, paths: edited });
 
-  const diff = git(dir, ["diff", "--name-only", from, to]);
-  if (diff.status !== 0) return at("unmeasured", "the paths the update would touch could not be listed", base);
-  const changed = lines(diff.stdout);
+  // -z: exact names, never C-quoted. --no-renames: a rename lists its source
+  // too, so a locked file the update moves away is checked.
+  const diff = git(dir, ["diff", "-z", "--name-only", "--no-renames", from, to]);
+  const addedRead = git(dir, ["diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", from, to]);
+  if (diff.status !== 0 || addedRead.status !== 0) return at("unmeasured", "the paths the update would touch could not be listed", base);
+  const changed = zPaths(diff.stdout);
+  const added = zPaths(addedRead.stdout);
+
+  // `ls-files --others` with no exclude option lists ignored files too.
+  if (added.length > 0) {
+    const others = git(dir, ["ls-files", "-z", "--others", "--", ...added]);
+    if (others.status !== 0) return at("unmeasured", "untracked files at the update's new paths could not be listed", base);
+    const inTheWay = zPaths(others.stdout);
+    if (inTheWay.length > 0) {
+      return at("held", `${inTheWay.length} untracked or ignored file(s) sit at paths the update adds, ` +
+        `and a fast-forward would overwrite them`, { ...base, paths: inTheWay });
+    }
+  }
+
   const abs = changed.map(p => `${dir}/${p}`);
   const candidates = [...new Set([...abs, ...abs.map(p => p.slice(0, p.lastIndexOf("/")))])];
   const flags = deps.flags(candidates);
@@ -683,19 +744,32 @@ export function syncFolderToOriginMain(
       `Unlocking is Jason's call; nothing here changes a lock`, { ...base, paths: locked.map(([p]) => p) });
   }
 
-  const attrs = git(dir, ["check-attr", "filter", "--", ...changed]);
+  // -z output is `path NUL attribute NUL value NUL`, so a value is every third field.
+  const attrs = git(dir, ["check-attr", "-z", "filter", "--", ...changed]);
   if (attrs.status !== 0) return at("unmeasured", "the update's paths could not be checked for filters", base);
-  const filtered = lines(attrs.stdout).filter(l => !/: filter: (unspecified|unset)$/.test(l)).map(l => l.split(": filter: ")[0]!);
+  const fields = attrs.stdout.split("\0");
+  const filtered: string[] = [];
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    if (fields[i + 2] !== "unspecified" && fields[i + 2] !== "unset") filtered.push(fields[i]!);
+  }
   if (filtered.length > 0) {
     return at("held", `${filtered.length} path(s) the update touches use a git filter (LFS or similar), ` +
       `which an isolated update cannot run`, { ...base, paths: filtered });
   }
 
-  const merged = git(dir, write(["merge", "--ff-only", "--quiet", to]));
+  const merged = deps.write(dir, write(["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", to]));
   const after = git(dir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).stdout.trim();
   if (merged.status !== 0 || after !== to) {
-    return at(after === from ? "held" : "unmeasured",
-      `git merge --ff-only exited ${merged.status} and HEAD is ${short(after || "unknown")}`, base);
+    // Nothing written is a hold. HEAD elsewhere, a tracked file changed, or a
+    // file now at a path the update adds (none was there: checked above) is a
+    // checkout that started and did not finish.
+    const dirty = git(dir, ["-c", "core.fileMode=false", "status", "--porcelain", "--untracked-files=no"]);
+    const leftovers = added.length > 0 ? zPaths(git(dir, ["ls-files", "-z", "--others", "--", ...added]).stdout) : [];
+    const untouched = after === from && dirty.status === 0 && lines(dirty.stdout).length === 0 && leftovers.length === 0;
+    return at(untouched ? "held" : "failed", untouched
+      ? `git merge --ff-only exited ${merged.status} and wrote nothing`
+      : `git merge --ff-only exited ${merged.status} part-way: HEAD is ${short(after || "unknown")} and the tree is ` +
+        `partly written — look at it by hand`, { ...base, paths: [...lines(dirty.stdout).map(l => l.slice(3)), ...leftovers] });
   }
   const hookLog = git(dir, ["log", "--format=%h %s", `${from}..${to}`, "--", "hooks/"]);
   return at("updated", `fast-forwarded to ${ORIGIN_MAIN}`, { ...base, hookCommits: lines(hookLog.stdout) });
@@ -736,6 +810,9 @@ export function syncReportLines(results: FolderSync[]): string[] {
       out.push(`Folder sync: ${r.dir} NOT updated, ${r.commits} behind ${ORIGIN_MAIN} — ${r.reason}`);
       for (const p of r.paths.slice(0, PATHS_SHOWN)) out.push(`  ${p}`);
       if (r.paths.length > PATHS_SHOWN) out.push(`  … and ${r.paths.length - PATHS_SHOWN} more`);
+    } else if (r.state === "failed") {
+      out.push(`Folder sync FAILED: ${r.dir} — ${r.reason}`);
+      for (const p of r.paths.slice(0, PATHS_SHOWN)) out.push(`  ${p}`);
     } else {
       out.push(`Folder sync UNMEASURED: ${r.dir} — ${r.reason}`);
     }
