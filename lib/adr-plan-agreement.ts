@@ -19,9 +19,10 @@
  * - a tabled criterion id the Criteria section does not quote.
  *
  * A quote is a list item `- <id>: <text>`, as the ADR template writes it, or
- * `- <id> (<where>): <text>`, as ADR-031 wrote its own; an indented line
- * after it continues it. Whitespace runs read as one space; nothing else is
- * normalised, so a backtick or a full stop the spec line lacks is a difference.
+ * `- <id> (<where>): <text>`, as ADR-031 wrote its own. The lines after it
+ * that continue it are the ones `parseCriteria` would join to a spec line.
+ * Whitespace runs read as one space; nothing else is normalised, so a
+ * backtick or a full stop the spec line lacks is a difference.
  */
 
 import { hasPlanTable, parseDecompositionPlan } from "./issue-decomposition";
@@ -46,14 +47,18 @@ function quotesIn(adr: string): { id: string; text: string; line: number }[] | n
   const lines = adr.split("\n");
   const start = lines.findIndex(l => QUOTE_SECTION.test(l));
   if (start === -1) return null;
+  let end = start + 1;
+  while (end < lines.length && !/^#{1,2} /.test(lines[end]!)) end++;
   const quotes: { id: string; text: string; line: number }[] = [];
-  for (let i = start + 1; i < lines.length && !/^#{1,2} /.test(lines[i]!); i++) {
+  for (let i = start + 1; i < end; i++) {
     const m = QUOTE.exec(lines[i]!);
     if (!m) continue;
-    const line = i + 1;
-    let text = m[2]!;
-    while (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1]!) && !/^\s*- /.test(lines[i + 1]!)) text += ` ${lines[++i]!}`;
-    quotes.push({ id: m[1]!, text: squash(text), line });
+    // Read with the spec's own reader, as a criterion line, so the lines that
+    // continue a quote are exactly the ones that continue the spec line it
+    // copies: an indented sub-bullet joins both (review of #3167), and an
+    // annotation such as `needs:` joins neither.
+    const [read] = parseCriteria([`- [ ] ${m[1]}: ${m[2]}`, ...lines.slice(i + 1, end)].join("\n"));
+    quotes.push({ id: m[1]!, text: squash(read!.text), line: i + 1 });
   }
   return quotes;
 }

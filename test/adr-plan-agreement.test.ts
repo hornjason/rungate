@@ -46,6 +46,11 @@ const SPECS: readonly SpecDocument[] = [
       "      needs: test",
       "      placement: Phase 6",
       "- [ ] CRC-C7: A criterion no row of the fixture plan serves.",
+      // Review of #3167: specs/AGENT-BRIEF-TEMPLATE-SPEC.md states two criteria
+      // whose indented sub-bullets `parseCriteria` joins into their text.
+      "- [ ] CRC-C8: A criterion stated in two parts:",
+      "  - its first part",
+      "  - and its second part",
       "",
     ].join("\n"),
   },
@@ -181,6 +186,14 @@ describe("#3149: an ADR's table, quotes and spec lines agree", () => {
       row("CRC-C1", C1_OUTCOME, "—"),
       row("CRC-C2", C2_OUTCOME, "CRC-C1"),
     ]);
+    expect(adrPlanAgreementViolations(text, SPECS)).toEqual([]);
+  });
+
+  test("a quote of a criterion whose spec line carries indented sub-bullets agrees when copied whole (review of #3167)", () => {
+    const text = adr(
+      [...QUOTES, "- CRC-C8: A criterion stated in two parts:", "  - its first part", "  - and its second part"],
+      [row("CRC-C1", C1_OUTCOME, "—"), row("CRC-C8", "CRC-C8: A criterion stated in two parts", "—")],
+    );
     expect(adrPlanAgreementViolations(text, SPECS)).toEqual([]);
   });
 
