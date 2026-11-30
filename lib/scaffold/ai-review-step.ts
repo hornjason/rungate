@@ -4598,6 +4598,24 @@ export const AI_REVIEW_LEDGER_MERGE_FIELD = "merge";
 export const AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD = "remedies_dropped";
 
 /**
+ * The published rungate version this round ran under (#3133).
+ *
+ * The job runs `bunx rungate@<pin>`, so a merged change to `lib/` reaches the
+ * reviewer only at a release, while a merged workflow change is live at once.
+ * `merge` says which workflow ran; this says which published `lib/` ran with
+ * it. The value is the pin `buildReviewRunStep` was handed, the same one every
+ * `bunx rungate@<v>` in the job names, bound into the step's env as
+ * `AI_REVIEW_LEDGER_VERSION_VAR`: an exact pin is what `bunx` resolves, and the
+ * step records it from the workflow that ran rather than from a later read of
+ * a file at some other commit.
+ *
+ * Three states, like `AI_REVIEW_LEDGER_TURNS_FIELD`: no key is a round written
+ * before #3133; `null` is a step handed no version, which only a hand edit
+ * produces, and it says so; a string is the version, carried verbatim.
+ */
+export const AI_REVIEW_LEDGER_VERSION_FIELD = "version";
+
+/**
  * The execution file's key holding the number of turns the action spent.
  *
  * The same key `buildReviewRunScript`'s turn-cap check reads — quoted from
@@ -4660,6 +4678,8 @@ export const AI_REVIEW_LEDGER_TOKEN_VAR = "AI_REVIEW_LEDGER_TOKEN";
 export const AI_REVIEW_LEDGER_REPO_VAR = "AI_REVIEW_LEDGER_REPO";
 export const AI_REVIEW_LEDGER_API_VAR = "AI_REVIEW_LEDGER_API";
 export const AI_REVIEW_LEDGER_SHA_VAR = "AI_REVIEW_LEDGER_SHA";
+/** The published version the job runs, for `AI_REVIEW_LEDGER_VERSION_FIELD` (#3133). */
+export const AI_REVIEW_LEDGER_VERSION_VAR = "AI_REVIEW_LEDGER_VERSION";
 
 /**
  * How many 100-comment pages the ledger read will walk before giving up.
@@ -12454,6 +12474,13 @@ elif [ "\${turns_max}" -ge 0 ]; then
   turns="\${turns_max}"
 fi
 
+# #3133. The published rungate version this round ran under: the pin every
+# \`bunx rungate@<v>\` in this job names, bound into this step's env by the
+# generator. Empty is a hand edit, recorded as null rather than as a version.
+if [ -z "\${${AI_REVIEW_LEDGER_VERSION_VAR}:-}" ]; then
+  ledger_note "this step was handed no published rungate version (${AI_REVIEW_LEDGER_VERSION_VAR} is unset or empty), so this round records '${AI_REVIEW_LEDGER_VERSION_FIELD}: null'. The generated step always sets it; a hand edit removed it."
+fi
+
 # #1528: the findings go in on stdin (\`input\`), never as an argument: with
 # remedies they can pass Linux's 128 KiB limit on one argument, and an empty
 # stdin makes \`input\` fail rather than assemble an entry with no findings.
@@ -12464,10 +12491,11 @@ if ! entry=\$(printf '%s\\n' "\${findings}" | jq -nc \\
   --arg run "\${GITHUB_RUN_ID:-}" \\
   --arg attempt "\${GITHUB_RUN_ATTEMPT:-}" \\
   --arg identity '${AI_REVIEW_LEDGER_IDENTITY_V1}' \\
+  --arg version "\${${AI_REVIEW_LEDGER_VERSION_VAR}:-}" \\
   --argjson round "\${round}" \\
   --argjson turns "\${turns}" \\
   --argjson verdict "\${verdict}" \\
-  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
+  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, ${AI_REVIEW_LEDGER_VERSION_FIELD}:(if \$version == "" then null else \$version end), round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
   ledger_note "this round's entry could not be assembled, so nothing was recorded."
   exit 0
 fi
@@ -13518,6 +13546,9 @@ export function buildReviewRunStep(
     // second `github.event_name` test, so there is one decider.
     `    ${AI_REVIEW_LEDGER_PR_VAR}: \${{ github.event.pull_request.number }}`,
     `    ${AI_REVIEW_LEDGER_SHA_VAR}: \${{ github.event.pull_request.head.sha }}`,
+    // #3133. The pin this job's `bunx rungate@<v>` calls name, so each round
+    // records the published version it ran under. Quoted: a YAML scalar.
+    `    ${AI_REVIEW_LEDGER_VERSION_VAR}: ${JSON.stringify(version)}`,
     // #1380. The action's execution file, so the recorder can read
     // `num_turns`. #826 is why this is restated and not inherited: a step's
     // `env:` does not carry to a later step, and the findings path was

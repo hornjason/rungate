@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 import {
   AI_REVIEW_LEDGER_COMMENT_MARKER,
+  AI_REVIEW_LEDGER_VERSION_KEY,
   ledgerRawRounds,
   readLedger,
   AI_REVIEW_LEDGER_READ,
@@ -34,6 +35,7 @@ import {
   scoreColumn,
   splitRoundKinds,
   takeCrcReading,
+  tallyVersions,
   type CrcEntry,
 } from "../lib/crc-reading.ts";
 
@@ -1213,5 +1215,72 @@ describe("allRoundsFor delegates rather than restating", () => {
     expect((only as { truncation: { status: string } }).truncation.status).toBe(
       "AI_REVIEW_TRUNCATION_UNKNOWN",
     );
+  });
+});
+
+/**
+ * #3133: a reading names the published versions its rounds ran under.
+ *
+ * Each ledger round written since #3133 carries `version`, the pin its review
+ * job ran (`bunx rungate@<v>`). The row tallies the rounds by that version and
+ * counts every round without one apart, so a reading over a range that crossed
+ * a release says how its rounds split instead of reading as one configuration.
+ */
+describe("#3133: a reading tallies its rounds by the published version they ran under", () => {
+  const v = (round: number, version: unknown) => ({ ...measured(round), [AI_REVIEW_LEDGER_VERSION_KEY]: version });
+
+  test("rounds are counted per recorded version, and the rest apart", () => {
+    const entries = [
+      entry({ number: 10, body: ledgerBody([v(1, "0.8.48"), v(2, "0.8.49")]) }),
+      entry({ number: 11, body: ledgerBody([v(1, "0.8.49"), measured(2), v(3, null), unmeasured(4, "no_payload")]) }),
+    ];
+    const t = tallyVersions(entries);
+    expect(t.recorded).toEqual({ "0.8.48": 1, "0.8.49": 2 });
+    // No key (written before #3133), null (a step handed none): neither names one.
+    expect(t.unrecorded).toBe(3);
+  });
+
+  test("the tally counts exactly the rounds the split counts", () => {
+    const entries = [
+      entry({ number: 10, body: ledgerBody([v(1, "0.8.49"), unmeasured(2, "declined")]) }),
+      entry({ number: 11, body: "not a ledger" }),
+      entry({ number: 12, body: null }),
+      entry({ number: 13, body: ledgerBody([measured(1), v(2, "0.8.49")]) }),
+    ];
+    const t = tallyVersions(entries);
+    const named = Object.values(t.recorded).reduce((a, b) => a + b, 0);
+    expect(named + t.unrecorded).toBe(splitRoundKinds(entries).total);
+    expect(named + t.unrecorded).toBe(4);
+  });
+
+  test("a version that is not a non-empty string is not a version", () => {
+    const t = tallyVersions([
+      entry({ number: 10, body: ledgerBody([v(1, ""), v(2, 49), v(3, { v: "0.8.49" })]) }),
+    ]);
+    expect(t.recorded).toEqual({});
+    expect(t.unrecorded).toBe(3);
+  });
+
+  test("the reading carries the tally, and the render names each version", () => {
+    const row = takeCrcReading(
+      [entry({ number: 10, body: ledgerBody([v(1, "0.8.49"), v(2, "0.8.49"), measured(3)]) })],
+      10,
+      10,
+      "2026-11-30",
+    );
+    expect(row.versions).toEqual({ recorded: { "0.8.49": 2 }, unrecorded: 1 });
+    const text = renderCrcReading(row).join("\n");
+    expect(text).toContain("| `0.8.49` | 2 | 66.7% |");
+    expect(text).toContain("| not recorded | 1 | 33.3% |");
+  });
+
+  // Byte-for-byte is the spec-parity suite's to prove: it compares the spec's
+  // block to a render of the last stored row, which predates the field.
+  test("a stored row taken before #3133 renders no version table", () => {
+    const row = takeCrcReading([entry({ number: 10, body: ledgerBody([measured(1)]) })], 10, 10, "2026-11-30");
+    const { versions: _dropped, ...before } = row;
+    const text = renderCrcReading(before).join("\n");
+    expect(text).not.toContain("published version");
+    expect(text).not.toContain("not recorded");
   });
 });
