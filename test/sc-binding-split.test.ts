@@ -590,7 +590,13 @@ const UNCLAIMED_RATCHET = 150;
 // table, a reading of a generated workflow step that no registered pattern
 // expresses; the CRC-B15 describes in test/ai-review-plan-evidence.test.ts
 // name it (2026-11-29).
-const CLAIMED_UNBINDABLE = 224;
+// 225: CRC-E3 (#1662) ticked by `sync-sc-status --only CRC-E3` — a second
+// classifier asks for a person on a change its tier calls LOW, a claim about
+// what a classifier DOES to an input that no registered pattern expresses;
+// the CRC-E3 describe in test/risk-tier.test.ts names it, and eleven
+// mutations of `lib/risk-tier.ts` with membership predicted before each run
+// stand in for a matchable assertion (2026-11-30).
+const CLAIMED_UNBINDABLE = 225;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

@@ -1,11 +1,13 @@
 /**
- * Covers CRC-E1, CRC-E2, CRC-E4 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md).
+ * Covers CRC-E1, CRC-E2, CRC-E3, CRC-E4 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md).
  *
  * What was broken to prove these can fail, with predicted membership, is in
- * the pull request for #1437. The single decision site the battery mutates is
- * `alwaysHighReason` in `lib/risk-tier.ts`; `E4-9` asserts it is the only one,
- * so a later branch cannot inline a second prefix comparison and go green
- * while witnessing nothing (`.claude/rules/checks-must-be-able-to-fail.md`).
+ * the pull requests for #1437 (E1, E2, E4) and #1662 (E3). The decision sites
+ * the batteries mutate are `alwaysHighReason` (the tier's floor) and
+ * `secondOpinionReason` (the second classifier) in `lib/risk-tier.ts`; `E4-9`
+ * asserts they are the only places a prefix is compared, so a later branch
+ * cannot inline another comparison and go green while witnessing nothing
+ * (`.claude/rules/checks-must-be-able-to-fail.md`).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -18,6 +20,8 @@ import {
   RISK_TIERS,
   alwaysHighReason,
   classifyChange,
+  secondOpinion,
+  secondOpinionReason,
 } from "../lib/risk-tier";
 import { normaliseRepoPath, underPrefix } from "../lib/repo-path";
 import { structuralCut } from "../lib/source-slice";
@@ -186,6 +190,28 @@ describe("CRC-E4: any CI workflow file, and any owner path, always needs a human
     }
   });
 
+  test("E4-8d: a list field that is not a list is refused, never thrown", () => {
+    // A JSON config can write one path where a list belongs. Both entry
+    // points must hand that back as UNMEASURED, the reading the module
+    // promises for anything it cannot read, and not throw a TypeError.
+    for (const changedFiles of ["package.json", 42, {}, true]) {
+      const change = { changedFiles, linesChanged: 1 } as never;
+      const r = classifyChange(change);
+      expect(r.tier, JSON.stringify(changedFiles)).toBeNull();
+      expect(r.refusals, JSON.stringify(changedFiles)).toEqual(["CHANGED_FILES_UNREADABLE"]);
+      expect(secondOpinion(change), JSON.stringify(changedFiles)).toBeNull();
+    }
+    for (const sensitivePaths of ["billing/", 42, null, {}]) {
+      const change = { changedFiles: ["package.json"], linesChanged: 1, sensitivePaths } as never;
+      const r = classifyChange(change);
+      expect(r.tier, JSON.stringify(sensitivePaths)).toBeNull();
+      expect(r.refusals, JSON.stringify(sensitivePaths)).toEqual(["SENSITIVE_PATH_UNREADABLE"]);
+      expect(secondOpinion(change), JSON.stringify(sensitivePaths)).toBeNull();
+    }
+    // The control: an ABSENT sensitive-path list is no list, not a bad one.
+    expect(classifyChange({ changedFiles: ["lib/a.ts"], linesChanged: 1 }).tier).toBe("low");
+  });
+
   test("E4-8c: a readable prefix still works, with or without a trailing slash", () => {
     // The control. Without it, "refuse every configured prefix" passes E4-8b.
     for (const good of ["billing", "billing/", "billing//"]) {
@@ -201,23 +227,205 @@ describe("CRC-E4: any CI workflow file, and any owner path, always needs a human
     expect(classifyChange({ ...SMALL, sensitivePaths: [] }).tier).toBe("low");
   });
 
-  test("E4-9: alwaysHighReason is the ONLY place a prefix is compared", () => {
+  test("E4-9: alwaysHighReason and secondOpinionReason are the ONLY places a prefix is compared", () => {
     const source = readFileSync(RISK_TIER_SOURCE, "utf-8");
     const code = source.replace(/\/\*\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
     expect(code).toContain("underPrefix");
-    // One call site inside alwaysHighReason per loop, and nowhere else.
-    const block = structuralCut(code, "export function alwaysHighReason", {
-      balanced: "{",
-    });
-    const inBlock = (block.match(/underPrefix\(/g) ?? []).length;
-    const inFile = (code.match(/underPrefix\(/g) ?? []).length;
-    expect(inBlock).toBeGreaterThan(0);
+    // Each decision site compares in its own block, and nowhere else does.
+    // The second site cannot stand in for the first: E3-6 shows it never
+    // sets a tier, so a mutant of alwaysHighReason still reds every E4 case.
+    const calls = (s: string) => (s.match(/underPrefix\(/g) ?? []).length;
+    const floor = calls(
+      structuralCut(code, "export function alwaysHighReason", { balanced: "{" }),
+    );
+    const second = calls(
+      structuralCut(code, "export function secondOpinionReason", { balanced: "{" }),
+    );
+    expect(floor).toBeGreaterThan(0);
+    expect(second).toBeGreaterThan(0);
     expect(
-      inFile,
-      "a second prefix comparison outside alwaysHighReason bypasses the " +
-        "mutation that proves CRC-E4 can fail — route it through " +
-        "alwaysHighReason instead",
-    ).toBe(inBlock);
+      calls(code),
+      "a prefix comparison outside alwaysHighReason and secondOpinionReason " +
+        "bypasses the mutations that prove CRC-E4 and CRC-E3 can fail — route " +
+        "it through one of them instead",
+    ).toBe(floor + second);
+    // A count of one spelling is narrower than what it detects: a prefix
+    // compared with `startsWith` passes the count above. So the other common
+    // spellings of a prefix comparison are refused anywhere in the file,
+    // and `underPrefix` is the only one left.
+    const otherSpellings: [string, RegExp][] = [
+      ["startsWith", /\.startsWith\(/],
+      ["indexOf", /\.indexOf\(/],
+      ["substring / substr", /\.substr(?:ing)?\(/],
+      ["a slice compared", /\.slice\(0,[^)]*\)\s*[!=]==/],
+      ["an anchored regex test", /\/\^[^/\n]*\/[a-z]*\.test\(/],
+      ["an anchored regex match", /\.match\(\/\^/],
+    ];
+    for (const [name, spelling] of otherSpellings) {
+      expect(
+        spelling.test(code),
+        `lib/risk-tier.ts compares a prefix with ${name}, outside the two ` +
+          "decision sites — use underPrefix inside one of them instead",
+      ).toBe(false);
+    }
+  });
+});
+
+describe("CRC-E3: a second classifier asks for a person even when the tier says no", () => {
+  // The issue's own test of this: a second classifier that agrees with the
+  // tier on every input is one classifier, and no behavioural test can tell
+  // which of them is live. So E3-1 and E3-2 are cases where the tier says
+  // nobody and the second classifier asks, and E3-3 is the other direction.
+
+  test("E3-1: a one-line dependency change is LOW by tier, and the second classifier asks", () => {
+    for (const file of [
+      "package.json",
+      "bun.lock",
+      "bun.lockb",
+      "package-lock.json",
+      "yarn.lock",
+      "pnpm-lock.yaml",
+      "packages/web/package.json",
+      "PACKAGE.JSON",
+    ]) {
+      const r = classifyChange({ changedFiles: [file], linesChanged: 1 });
+      // The tier is the first classifier's verdict, and it is untouched.
+      expect(r.tier, file).toBe("low");
+      expect(r.reasons, file).toEqual(["NO_ESCALATION"]);
+      // The second classifier disagrees, and its answer is what a caller reads.
+      expect(r.secondOpinion?.asksForPerson, file).toBe(true);
+      expect(r.secondOpinion?.reasons, file).toEqual(["DEPENDENCY_MANIFEST"]);
+      expect(r.humansRequired, file).toBe(1);
+      // The detail must not tell a reader to arm auto-merge beside a count of
+      // one person: the reading would contradict itself.
+      expect(r.detail.join("\n"), file).not.toContain(RISK_TIERS.low.meaning);
+    }
+  });
+
+  test("E3-2: a one-line change to what agents load is LOW by tier, and the second classifier asks", () => {
+    for (const file of [
+      "CLAUDE.md",
+      "AGENTS.md",
+      "docs/CLAUDE.md",
+      ".claude/settings.json",
+      ".claude/rules/config-access.md",
+      "./.claude/agents/x.md",
+    ]) {
+      const r = classifyChange({ changedFiles: [file], linesChanged: 1 });
+      expect(r.tier, file).toBe("low");
+      expect(r.secondOpinion?.asksForPerson, file).toBe(true);
+      expect(r.secondOpinion?.reasons, file).toEqual(["AGENT_INSTRUCTIONS"]);
+      expect(r.humansRequired, file).toBe(1);
+    }
+  });
+
+  test("E3-3: the other direction — the tier escalates where the second classifier does not ask", () => {
+    // E3-1 and E3-2 show it asks where the tier does not; this shows the tier
+    // escalates where it does not ask. A second classifier computed from the
+    // tier fails one direction or the other, so these are two deciders.
+    const manyFiles = Array.from({ length: LOW_MAX_FILES + 1 }, (_, i) => `lib/f${i}.ts`);
+    const medium = classifyChange({ changedFiles: manyFiles, linesChanged: 1 });
+    expect(medium.tier).toBe("medium");
+    expect(medium.secondOpinion?.asksForPerson).toBe(false);
+    expect(medium.secondOpinion?.reasons).toEqual([]);
+    const high = classifyChange({ changedFiles: [".github/workflows/ci.yml"], linesChanged: 1 });
+    expect(high.tier).toBe("high");
+    expect(high.secondOpinion?.asksForPerson).toBe(false);
+    // And on an ordinary small change they agree that nobody is needed.
+    const low = classifyChange(SMALL);
+    expect(low.tier).toBe("low");
+    expect(low.secondOpinion?.asksForPerson).toBe(false);
+    expect(low.humansRequired).toBe(0);
+    // The control for E3-1's detail assertion: with nobody asked for, the
+    // tier's own sentence is still printed.
+    expect(low.detail.join("\n")).toContain(RISK_TIERS.low.meaning);
+  });
+
+  test("E3-4: a near-miss name or directory does not ask", () => {
+    // The control. Without it, "always ask" passes E3-1 and E3-2.
+    for (const file of [
+      "package.json.bak",
+      "lib/package-json.ts",
+      "docs/claude.md.txt",
+      "lib/agents.ts",
+      ".claude-plugin/plugin.json",
+      "docs/.claude/notes.md",
+      "lib/bun.lock.ts",
+    ]) {
+      const r = classifyChange({ changedFiles: [file], linesChanged: 1 });
+      expect(r.tier, file).toBe("low");
+      expect(r.secondOpinion?.asksForPerson, file).toBe(false);
+      expect(r.humansRequired, file).toBe(0);
+    }
+  });
+
+  test("E3-5: the second classifier only adds a person — it never lowers a tier's count", () => {
+    const high = classifyChange({
+      changedFiles: [".github/workflows/ci.yml", "package.json"],
+      linesChanged: 1,
+    });
+    expect(high.tier).toBe("high");
+    expect(high.secondOpinion?.asksForPerson).toBe(true);
+    expect(high.humansRequired).toBe(2);
+    const medium = classifyChange({ changedFiles: ["package.json"] });
+    expect(medium.tier).toBe("medium");
+    expect(medium.secondOpinion?.asksForPerson).toBe(true);
+    expect(medium.humansRequired).toBe(1);
+  });
+
+  test("E3-6: the second classifier never sets a tier, so it cannot stand in for CRC-E4's floor", () => {
+    for (const file of ["package.json", "CLAUDE.md", ".claude/settings.json"]) {
+      expect(secondOpinionReason(file), file).not.toBeNull();
+      expect(alwaysHighReason(file), file).toBeNull();
+    }
+    // And it does not read a workflow file as one of its own, so a mutant
+    // of alwaysHighReason has nothing here to hold its cases up.
+    expect(secondOpinionReason(".github/workflows/ci.yml")).toBeNull();
+  });
+
+  test("E3-7: it reads the change alone, and a change it cannot read gets no answer", () => {
+    // CRC-E2 holds for the second classifier too: it takes the same input,
+    // and an identity passed beside the change changes nothing.
+    const withIdentity = {
+      changedFiles: ["package.json"],
+      linesChanged: 1,
+      author: "jhorn",
+      trusted: true,
+    } as never;
+    expect(secondOpinion(withIdentity)).toEqual(
+      secondOpinion({ changedFiles: ["package.json"], linesChanged: 1 }),
+    );
+    // UNMEASURED is not "no": an unreadable list is null, never asksForPerson false.
+    for (const changedFiles of [null, [], ["package.json", 42]]) {
+      expect(secondOpinion({ changedFiles }), JSON.stringify(changedFiles)).toBeNull();
+      expect(classifyChange({ changedFiles }).secondOpinion).toBeNull();
+    }
+  });
+
+  test("E3-8: the two entry points refuse exactly the same changes", () => {
+    // One change, one reading: `secondOpinion` answers where `classifyChange`
+    // measures and refuses where it refuses, including a configured
+    // sensitive path the classifier cannot read.
+    const cases = [
+      { changedFiles: null },
+      { changedFiles: [] },
+      { changedFiles: ["package.json", 42] },
+      { changedFiles: ["package.json"], linesChanged: 1, sensitivePaths: ["billing/**"] },
+      { changedFiles: ["lib/a.ts"], linesChanged: 1, sensitivePaths: ["a b"] },
+      { changedFiles: ["package.json"], linesChanged: 1, sensitivePaths: ["billing"] },
+      { changedFiles: ["lib/a.ts"], linesChanged: 1 },
+      { changedFiles: ["package.json"] },
+    ];
+    let refused = 0;
+    for (const change of cases) {
+      const reading = classifyChange(change as never);
+      const second = secondOpinion(change as never);
+      if (reading.tier === null) refused++;
+      expect(second === null, JSON.stringify(change)).toBe(reading.tier === null);
+      expect(reading.secondOpinion, JSON.stringify(change)).toEqual(second);
+    }
+    // Both halves of the partition are populated, or the loop proves nothing.
+    expect(refused).toBe(5);
   });
 });
 
@@ -327,5 +535,16 @@ describe("lib/repo-path.ts — the one spelling both callers compare in", () => 
     // layer up, never an escalation reason here.
     expect(alwaysHighReason(42)).toBeNull();
     expect(alwaysHighReason("lib/my file.ts", ["lib"])).toBeNull();
+  });
+
+  test("RP-4b: alwaysHighReason will not read a string as a list of one-letter prefixes", () => {
+    // Iterating "billing" yields "b", "i", ... and "b" is a prefix of "b/x.ts",
+    // so a string here would report OWNER_SENSITIVE_PATH for a path nobody
+    // listed. It has no refusal to return, so it throws; classifyChange
+    // refuses the same input first (E4-8d) and never reaches it.
+    expect(() => alwaysHighReason("b/x.ts", "billing" as never)).toThrow(TypeError);
+    // The control: the same prefix in a list is read as one prefix.
+    expect(alwaysHighReason("b/x.ts", ["billing"])).toBeNull();
+    expect(alwaysHighReason("billing/x.ts", ["billing"])).toBe("OWNER_SENSITIVE_PATH");
   });
 });

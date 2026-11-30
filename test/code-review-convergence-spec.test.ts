@@ -184,8 +184,8 @@ function readingDefects(body: string): string[] {
  *
  * Three quantities, still worth keeping apart:
  *   - **bullets** — lines beginning `- **CRC-…`
- *   - **leading ids** — ids in the bold lead of a bullet. One bullet leads
- *     with TWO (`**CRC-E3, CRC-E9**`), so this exceeds the bullet count.
+ *   - **leading ids** — ids in the bold lead of a bullet. A bullet may lead
+ *     with more than one, so this can exceed the bullet count.
  *   - **mentioned ids** — every id anywhere in the section, including ones
  *     only named inside another bullet's prose.
  */
