@@ -51,7 +51,7 @@
  */
 
 import { describe, expect, test, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, copyFileSync, mkdirSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
@@ -69,9 +69,9 @@ import {
   main,
   readAiReviewFindings,
 } from "../lib/scaffold/ai-review-findings";
+import { writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 
 const MODULE = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-findings.ts");
-const DEPENDENCY = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
 
 let SCRATCH: string;
 
@@ -434,7 +434,7 @@ describe("AD-8: the advisory notice is escaped at the single emission site", () 
 // The seventh shape. A mutant that failed to load reports zero findings and
 // reads identically to a guard behaving differently, so the battery asserts
 // the edit landed in the copy before any row above is believed. The copy
-// carries `ai-review-step.ts` too, because the module imports it and a
+// carries `ai-review-step.ts` and every sibling it imports (#3191), because a
 // relative specifier resolves to nothing in a scratch directory.
 
 interface Mutant {
@@ -467,22 +467,30 @@ const MUTANTS: Mutant[] = [
 
 describe("AD-9: every mutant in the battery applied to the copy", () => {
   test("AD-9: each mutation changes the source and the mutant loads", async () => {
-    const src = readFileSync(MODULE, "utf-8");
     const unapplied: string[] = [];
     const unloadable: string[] = [];
 
     for (const m of MUTANTS) {
-      const mutated = m.apply(src);
-      if (mutated === src) {
-        unapplied.push(m.id);
+      let entry: string;
+      try {
+        // Refuses a mutation that matches no file of the closure, or more
+        // than one; the mutants are of the reader, so it must land there.
+        const copy = writeMutantClosure({
+          entry: "ai-review-findings.ts",
+          dir: join(SCRATCH, `mutant-${m.id.split(" ")[0]}`),
+          mutate: m.apply,
+        });
+        if (copy.mutated !== "ai-review-findings.ts") {
+          unapplied.push(`${m.id}: landed in ${copy.mutated}`);
+          continue;
+        }
+        entry = copy.entry;
+      } catch (err) {
+        unapplied.push(`${m.id}: ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
-      const dir = join(SCRATCH, `mutant-${m.id.split(" ")[0]}`);
-      mkdirSync(dir, { recursive: true });
-      copyFileSync(DEPENDENCY, join(dir, "ai-review-step.ts"));
-      writeFileSync(join(dir, "ai-review-findings.ts"), mutated);
       try {
-        const mod = await import(join(dir, "ai-review-findings.ts"));
+        const mod = await import(entry);
         if (typeof mod.advisoryNotice !== "function") unloadable.push(m.id);
       } catch {
         unloadable.push(m.id);
@@ -491,7 +499,8 @@ describe("AD-9: every mutant in the battery applied to the copy", () => {
 
     expect(
       unapplied,
-      "a mutation whose replace() matched nothing is a row that cannot come back red. " +
+      "a mutation whose replace() matched nothing, or matched outside the reader, is a row " +
+        "that cannot come back red. " +
         "Re-spell it against the current source rather than deleting it.",
     ).toEqual([]);
     expect(

@@ -5,6 +5,7 @@ import { join } from "path";
 
 import { AI_REVIEW_REQUIRED_EXIT, buildReviewPrompt } from "../lib/scaffold/ai-review-step";
 import { stripJsComments } from "../lib/strip-js-comments";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 import type { AiReviewUnmeasuredReason } from "../lib/scaffold/ai-review-findings";
 import {
   AI_REVIEW_BLOCKING_REQUIRED_FIELDS,
@@ -53,15 +54,16 @@ const MODULE_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-fi
 const source = readFileSync(MODULE_PATH, "utf-8");
 
 /**
- * The contract's declaring module — `ai-review-step.ts`, beside the prompt.
+ * The contract's declaring module — `ai-review-step.ts`, beside the prompt,
+ * with every sibling it imports (#3191), so the contract is still scanned
+ * once it moves into a sibling.
  *
  * AC-8a's claim is "one declaration, one spelling", and the population it has
  * to hold over is BOTH modules. Scanning only the reader would let the key be
  * re-typed in the writer, which is the two-contracts state the criterion is
  * about, pointing the other way. The pair is scanned as one document.
  */
-const CONTRACT_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
-const contractSource = readFileSync(CONTRACT_PATH, "utf-8");
+const contractSource = closureText();
 const bothSources = `${contractSource}\n${source}`;
 
 let SCRATCH = "";
@@ -133,12 +135,13 @@ describe("AC-8a: the findings key is declared once and spelled once", () => {
   });
 
   test("AC-8a: the reader re-exports the contract rather than restating it", () => {
-    // The direction is forced: ai-review-step.ts carries no relative imports,
-    // because test/ai-review-scaffold.test.ts runs a mutant copy of it from a
-    // temp directory. So the contract cannot live in the reader.
+    // The direction is forced: ai-review-step.ts imports nothing (AC-6b in
+    // test/ai-review-scaffold.test.ts), and the reader imports it, so the
+    // contract cannot live in the reader.
     expect(
       stripJsComments(contractSource),
-      "the contract module imports the reader — the mutant copy will not resolve",
+      "the contract module has a relative import; it imports nothing (AC-6b), and importing the " +
+        "reader would also put the two in one import cycle",
     ).not.toMatch(/from\s+["']\.\//);
     expect(stripJsComments(source)).toMatch(
       /import\s*\{[^}]*AI_REVIEW_FINDINGS_KEY[^}]*\}\s*from\s*["']\.\/ai-review-step["']/s,
