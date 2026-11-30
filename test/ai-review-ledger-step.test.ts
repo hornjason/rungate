@@ -46,6 +46,7 @@ import {
   AI_REVIEW_GIT_ISOLATED,
   AI_REVIEW_LEDGER_API_VAR,
   AI_REVIEW_LEDGER_MERGE_FIELD,
+  AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD,
   AI_REVIEW_LEDGER_TURNS_FIELD,
   AI_REVIEW_LEDGER_IDENTITY_V1,
   AI_REVIEW_LEDGER_BOT_LOGIN,
@@ -538,6 +539,216 @@ describe("CRC-N3: the ledger keeps a finding's class size, and says when there w
   });
 });
 
+/**
+ * #1528: the ledger keeps a finding's remedy.
+ *
+ * The remedy is the text the reviewer says should replace the cited line.
+ * The negative control has to read it from a recorded round, so a projection
+ * that dropped it would make every remedy read as "none offered". The key is
+ * always written, `null` when the reviewer gave none, so "no remedy offered"
+ * (`null`) and "this ledger predates the field" (no key) stay two facts, as
+ * `population` does above.
+ */
+describe("#1528: the ledger keeps a finding's remedy, and says when there was none", () => {
+  // Code is what a remedy carries, so the fixture carries what breaks a shell
+  // or a jq string on the way: a newline, `$`, backticks, both quotes and a
+  // backslash.
+  const REMEDY = 'const REDIRECT = /^(?:\\d*|&)>>?(?:&\\d+)?(.*)$/;\n// `$HOME` "kept" \'as is\'';
+  const WITH_REMEDY = { findings: [{ ...ONE_FINDING.findings[0], remedy: REMEDY }] };
+  const PROJECTED = ', remedy: (if has("remedy") then .remedy else null end)';
+
+  test("#1528: a remedy reaches the ledger byte for byte", () => {
+    const r = runPersist({ payload: WITH_REMEDY });
+    expect(r.status, r.stderr).toBe(0);
+    const recorded = r.rounds?.at(-1)?.findings?.[0];
+    expect(recorded?.remedy, "the remedy was dropped or changed on the way to the ledger").toBe(REMEDY);
+  });
+
+  test("#1528: a finding without one is written with remedy null — recorded, and empty", () => {
+    const r = runPersist({ payload: ONE_FINDING });
+    expect(r.status, r.stderr).toBe(0);
+    const recorded = r.rounds?.at(-1)?.findings?.[0] as Record<string, unknown>;
+    expect("remedy" in recorded, "an absent key reads as a ledger that predates the field").toBe(true);
+    expect(recorded.remedy).toBeNull();
+  });
+
+  test("#1528: the MUTANT — the remedy dropped from the projection — records none", () => {
+    const real = buildPersistScript();
+    expect(
+      real.split(PROJECTED).length - 1,
+      "the projection moved — this row mutates a string that is no longer there",
+    ).toBe(1);
+    const r = runPersist({ payload: WITH_REMEDY, script: real.replace(PROJECTED, "") });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds?.at(-1)?.findings?.[0]?.remedy).toBeUndefined();
+  });
+
+  test("#1528: a false remedy is recorded as false, not as no remedy offered", () => {
+    // `.remedy // null` read `false` as absent. A value the reviewer wrote is
+    // recorded as written, so a later reader can call it malformed.
+    const r = runPersist({ payload: { findings: [{ ...ONE_FINDING.findings[0], remedy: false }] } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds?.at(-1)?.findings?.[0]?.remedy).toBe(false);
+  });
+
+  /**
+   * A remedy is code and the prompt allows several lines, so remedies alone
+   * can push one round past the comment limit. Main's projection carried no
+   * remedy, so that round fitted there; refusing it here would lose a round
+   * main records. So at the floor the round is retried ONCE with its
+   * remedies removed, and the entry says they were.
+   */
+  const prior = [{ at: "2026-11-30T00:00:00Z", sha: "cafe", run: "old-0", attempt: "1", round: 1, findings: [] }];
+  function bigRound(remedy: string, scenario = "given x, returns y") {
+    return {
+      list: [botComment(5, windowBody(prior, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))],
+      files: { "lib/a.ts": "one\ntwo\nthree\n" },
+      payload: {
+        verdict: "BLOCK",
+        findings: [{ severity: "high", file: "lib/a.ts", line: 2, summary: "s", failure_scenario: scenario, remedy }],
+      },
+    };
+  }
+
+  test("#1528: a round too big only because of its remedies is recorded without them, and says so", () => {
+    const r = runPersist(bigRound("x".repeat(AI_REVIEW_LEDGER_MAX_BODY + 8_000)));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout, "the round was refused although it fits without its remedies").not.toContain("NOT recorded");
+    expect(r.method).toBe("PATCH");
+    expect(r.doc.rounds).toHaveLength(2);
+    const entry = r.doc.rounds[1];
+    expect(entry[AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD]).toBe(true);
+    // Removed whole, never shortened, and the rest of the finding is intact.
+    expect("remedy" in entry.findings[0]).toBe(false);
+    expect(entry.findings[0].failure_scenario).toBe("given x, returns y");
+    expect(r.stdout, "dropping the remedies was silent").toContain("recorded without its remedies");
+  });
+
+  test("#1528 CONTROL: a round that fits keeps its remedies and carries no marker", () => {
+    const r = runPersist(bigRound("x".repeat(4_000)));
+    expect(r.status, r.stderr).toBe(0);
+    const entry = r.doc.rounds[1];
+    expect(entry.findings[0].remedy).toBe("x".repeat(4_000));
+    expect(AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD in entry).toBe(false);
+  });
+
+  test("#1528: a round that does not fit even without its remedies is still refused", () => {
+    // Stripped once, then the floor refuses as AC-L18's does: no loop. The
+    // remedy is one character: a second large field would put the finding
+    // over Linux's 128 KiB limit on one `--argjson` argument, and the entry
+    // would fail to assemble before the floor is reached (CI, round 3).
+    const r = runPersist(bigRound("r", "x".repeat(AI_REVIEW_LEDGER_MAX_BODY + 8_000)));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.method, "an over-limit body was sent to the API").toBe(null);
+    // The floor's own words: other refusals also say "NOT recorded".
+    expect(r.stdout).toContain("this round's entry alone renders to");
+  });
+
+  /**
+   * Round 2 of review: remedies go before history. Eleven fat prior rounds sit
+   * just under the limit, so this round's remedy is what pushes the body over.
+   * Main's projection carried no remedy and keeps all twelve rounds; evicting
+   * an older round instead would stop carrying whatever only it recorded.
+   * Twelve is the count cap, so a single needless eviction step is visible.
+   */
+  function nearFullWindow(remedy: string | undefined, priorRemedy: string | undefined) {
+    const rounds = Array.from({ length: AI_REVIEW_LEDGER_MAX_ROUNDS - 1 }, (_, i) => ({
+      at: "2026-11-30T00:00:00Z",
+      sha: "cafe",
+      run: `old-${i}`,
+      attempt: "1",
+      round: i + 1,
+      verdict: "BLOCK",
+      findings: [
+        {
+          severity: "high",
+          file: "lib/a.ts",
+          line: 2,
+          summary: `old finding ${i}`,
+          failure_scenario: `${i}`.padEnd(5_000, "x"),
+          ...(i === AI_REVIEW_LEDGER_MAX_ROUNDS - 2 && priorRemedy !== undefined ? { remedy: priorRemedy } : {}),
+        },
+      ],
+    }));
+    const finding: Record<string, unknown> = { severity: "high", file: "lib/a.ts", line: 2, summary: "s", failure_scenario: "given x, returns y" };
+    if (remedy !== undefined) finding.remedy = remedy;
+    return {
+      list: [botComment(5, windowBody(rounds, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))],
+      files: { "lib/a.ts": "one\ntwo\nthree\n" },
+      payload: { verdict: "BLOCK", findings: [finding] },
+    };
+  }
+
+  test("#1528 CONTROL: the near-full window without remedies keeps every round", () => {
+    // The premise of the next case: the remedies are the only thing over.
+    const r = runPersist(nearFullWindow(undefined, undefined));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.doc.rounds).toHaveLength(AI_REVIEW_LEDGER_MAX_ROUNDS);
+    expect(r.stdout).not.toContain("dropped to make this round fit");
+  });
+
+  test("#1528: remedies are removed from every round before any older round is evicted", () => {
+    const r = runPersist(nearFullWindow("y".repeat(8_000), "z".repeat(1_000)));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.doc.rounds, "an older round was evicted to keep a remedy").toHaveLength(AI_REVIEW_LEDGER_MAX_ROUNDS);
+    expect(r.stdout).not.toContain("dropped to make this round fit");
+    const marked = r.doc.rounds.map((e: Record<string, unknown>) => e[AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD] === true);
+    // This round and the one prior round that carried a remedy; no other.
+    expect(marked).toEqual([...Array(AI_REVIEW_LEDGER_MAX_ROUNDS - 2).fill(false), true, true]);
+    for (const e of r.doc.rounds) expect("remedy" in e.findings[0]).toBe(false);
+    // Removed whole: every other field of every round is untouched.
+    expect(r.doc.rounds[0].findings[0].failure_scenario).toBe("0".padEnd(5_000, "x"));
+    expect(r.stdout, "dropping the remedies was silent").toContain("recorded without its remedies");
+  });
+
+  /**
+   * Round 4 of review: Linux refuses any one argument over 128 KiB
+   * (MAX_ARG_STRLEN), and macOS has no such limit. Main's projection carried
+   * no remedy, so its findings stayed small; here remedies can carry the
+   * findings past it. So no findings, entry or ledger body crosses argv: jq
+   * reads them from stdin. Measured on Linux before the change: this
+   * fixture recorded nothing ("this round's entry could not be assembled").
+   */
+  test("#1528: a round whose remedies total over 128 KiB is still recorded", () => {
+    const findings = Array.from({ length: 12 }, (_, i) => ({
+      severity: "high",
+      file: "lib/a.ts",
+      line: 2,
+      summary: `F${i}`,
+      failure_scenario: "f",
+      remedy: `${i}`.padEnd(11_000, "y"),
+    }));
+    const r = runPersist({ list: [], files: { "lib/a.ts": "one\ntwo\nthree\n" }, payload: { verdict: "BLOCK", findings } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain("could not be assembled");
+    expect(r.method).toBe("POST");
+    expect(r.rounds?.at(-1)?.findings).toHaveLength(12);
+  });
+
+  test("#1528: no findings, entry or ledger body is passed to jq as an argument", () => {
+    // The structural half, which macOS can witness: every such value goes in
+    // on stdin. A `--argjson` naming one of them is the Linux refusal above.
+    const argv = buildPersistScript().match(/--argjson\s+\w+\s+"\$\{(?:entry|findings|parsed|prior|all)\}"/g) ?? [];
+    expect(argv).toEqual([]);
+  });
+
+  test("#1528: a recorded blocking finding with no remedy still reads back BLOCKED", () => {
+    // Optional, so its absence is a reading ("no remedy offered") and never
+    // BLOCKING_FINDING_INCOMPLETE, which would make the round UNMEASURED.
+    const blocking = {
+      verdict: "BLOCK",
+      findings: [{ ...ONE_FINDING.findings[0], failure_scenario: "given x, returns y" }],
+    };
+    const r = runPersist({ list: [], payload: blocking });
+    expect(r.status, r.stderr).toBe(0);
+    const entry = r.rounds![0];
+    expect(entry.findings[0].remedy).toBeNull();
+    const reading = readAiReviewFindings(JSON.stringify({ verdict: entry.verdict, findings: entry.findings }));
+    expect(reading.unmeasuredReasons).toEqual([]);
+    expect(reading.outcome, reading.detail.join(" | ")).toBe("BLOCKED");
+  });
+});
+
 describe("AC-L0 (#1168): the rig delivers its own fixture unmangled", () => {
   /**
    * The premise every upsert row rests on, asserted rather than assumed.
@@ -580,6 +791,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
       // `population` and `populationSearch` are `null` for the same reason
       // (CRC-N3): written, and empty, so the class-size rate reads this
       // finding as one whose reviewer gave none rather than as not recorded.
+      // `remedy` too (#1528): written, and empty, is "no remedy offered".
       {
         severity: "high",
         file: "lib/a.ts",
@@ -588,6 +800,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
         failure_scenario: null,
         population: null,
         populationSearch: null,
+        remedy: null,
       },
     ]);
     expect(r.rounds![0].round).toBe(2);

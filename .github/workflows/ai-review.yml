@@ -1,4 +1,4 @@
-# generated-sha: 3257aa73489e830d
+# generated-sha: 4b5c48de8abdffbe
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1768,15 +1768,16 @@ jobs:
                   "summary": "one sentence stating the defect",
                   "failure_scenario": "concrete inputs or state, then the wrong output",
                   "population": 1,
-                  "populationSearch": ["literal text you searched the cited file for"]
+                  "populationSearch": ["literal text you searched the cited file for"],
+                  "remedy": "the code that replaces the cited line"
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population` and
-            `populationSearch` is required on every finding. A finding missing `file` or `summary` reaches a
+            Every member name above except `population`, `populationSearch` and `remedy` is
+            required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
 
@@ -1803,6 +1804,11 @@ jobs:
             `"population": 9` costs the same one slot as a finding carrying 1 —
             there is never a reason to split a class across findings or to hold
             instances back for a later round.
+
+            `remedy` is optional too: the exact text that should replace the cited
+            line, as the fixed code reads (several lines if the fix needs them). Code
+            only; the reasoning belongs in `summary`. Leave it off when you cannot
+            write the fix.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
@@ -2527,15 +2533,16 @@ jobs:
                   "summary": "one sentence stating the defect",
                   "failure_scenario": "concrete inputs or state, then the wrong output",
                   "population": 1,
-                  "populationSearch": ["literal text you searched the cited file for"]
+                  "populationSearch": ["literal text you searched the cited file for"],
+                  "remedy": "the code that replaces the cited line"
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population` and
-            `populationSearch` is required on every finding. A finding missing `file` or `summary` reaches a
+            Every member name above except `population`, `populationSearch` and `remedy` is
+            required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
 
@@ -2562,6 +2569,11 @@ jobs:
             `"population": 9` costs the same one slot as a finding carrying 1 —
             there is never a reason to split a class across findings or to hold
             instances back for a later round.
+
+            `remedy` is optional too: the exact text that should replace the cited
+            line, as the fixed code reads (several lines if the fix needs them). Code
+            only; the reasoning belongs in `summary`. Leave it off when you cannot
+            write the fix.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
@@ -3286,15 +3298,16 @@ jobs:
                   "summary": "one sentence stating the defect",
                   "failure_scenario": "concrete inputs or state, then the wrong output",
                   "population": 1,
-                  "populationSearch": ["literal text you searched the cited file for"]
+                  "populationSearch": ["literal text you searched the cited file for"],
+                  "remedy": "the code that replaces the cited line"
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population` and
-            `populationSearch` is required on every finding. A finding missing `file` or `summary` reaches a
+            Every member name above except `population`, `populationSearch` and `remedy` is
+            required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
 
@@ -3321,6 +3334,11 @@ jobs:
             `"population": 9` costs the same one slot as a finding carrying 1 —
             there is never a reason to split a class across findings or to hold
             instances back for a later round.
+
+            `remedy` is optional too: the exact text that should replace the cited
+            line, as the fixed code reads (several lines if the fix needs them). Code
+            only; the reasoning belongs in `summary`. Leave it off when you cannot
+            write the fix.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
@@ -3898,7 +3916,7 @@ jobs:
           findings="null"
           verdict="null"
           if [ -n "${AI_REVIEW_FINDINGS_PATH:-}" ] && [ -s "${AI_REVIEW_FINDINGS_PATH}" ]; then
-            if parsed=$(jq -c 'if (.findings | type) == "array" then [ .findings[] | {severity, file, line, summary, failure_scenario, population: (.population // null), populationSearch: (.populationSearch // null)} ] else error("findings is not a list") end' "${AI_REVIEW_FINDINGS_PATH}" 2>/dev/null); then
+            if parsed=$(jq -c 'if (.findings | type) == "array" then [ .findings[] | {severity, file, line, summary, failure_scenario, population: (.population // null), populationSearch: (.populationSearch // null), remedy: (if has("remedy") then .remedy else null end)} ] else error("findings is not a list") end' "${AI_REVIEW_FINDINGS_PATH}" 2>/dev/null); then
               if texts=$(mktemp); then
                 printf '%s' "${parsed}" | jq -c '.[]' | while IFS= read -r row; do
                   rf=$(printf '%s' "${row}" | jq -r '.file // ""') || true
@@ -3914,7 +3932,7 @@ jobs:
                     printf '%s\n' '{}'
                   fi
                 done > "${texts}"
-                if annotated=$(jq -sc --argjson base "${parsed}" '[range(0; ($base|length)) as $i | $base[$i] + (.[$i] // {})]' "${texts}" 2>/dev/null); then
+                if annotated=$(printf '%s' "${parsed}" | jq -c --slurpfile t "${texts}" '. as $base | [range(0; ($base|length)) as $i | $base[$i] + ($t[$i] // {})]' 2>/dev/null); then
                   parsed="${annotated}"
                 fi
                 rm -f "${texts}"
@@ -3967,7 +3985,7 @@ jobs:
             turns="${turns_max}"
           fi
 
-          if ! entry=$(jq -nc \
+          if ! entry=$(printf '%s\n' "${findings}" | jq -nc \
             --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg sha "${AI_REVIEW_LEDGER_SHA:-}" \
             --arg merge "${GITHUB_SHA:-}" \
@@ -3977,8 +3995,7 @@ jobs:
             --argjson round "${round}" \
             --argjson turns "${turns}" \
             --argjson verdict "${verdict}" \
-            --argjson findings "${findings}" \
-            '{at:$at, sha:$sha, merge:$merge, run:$run, attempt:$attempt, identity:$identity, round:$round, turns:$turns, verdict:$verdict, findings:$findings}'); then
+            'input as $findings | {at:$at, sha:$sha, merge:$merge, run:$run, attempt:$attempt, identity:$identity, round:$round, turns:$turns, verdict:$verdict, findings:$findings}'); then
             ledger_note "this round's entry could not be assembled, so nothing was recorded."
             exit 0
           fi
@@ -4070,9 +4087,11 @@ jobs:
 
           keep=12
           over_body=no
+          remedies_dropped=no
           while : ; do
-          if ! combined=$(printf '%s' "${prior}" | jq -r --argjson e "${entry}" --argjson keep "${keep}" --argjson pt "${prior_truncated_json}" '
-              (. + [$e]) as $g
+          if ! combined=$(printf '%s\n%s\n' "${prior}" "${entry}" | jq -r --argjson keep "${keep}" --argjson pt "${prior_truncated_json}" '
+              input as $e
+              | (. + [$e]) as $g
               | (([($g | length) - $keep, 0] | max)) as $d
               | ($d | tostring)
                 + " " + (if $pt == null then "-" else (($pt + $d) | tostring) end)
@@ -4145,6 +4164,18 @@ jobs:
           if [ "${body_bytes}" -le 65536 ]; then
             break
           fi
+          if [ "${remedies_dropped}" = no ]; then
+            remedies_dropped=none
+            if any=$(printf '%s\n%s\n' "${prior}" "${entry}" | jq -c 'input as $e | [(.[]?, $e) | objects | .findings[]? | objects | select(.remedy != null)] | length > 0') \
+              && [ "${any}" = true ] \
+              && stripped_prior=$(printf '%s' "${prior}" | jq -c 'map(if type == "object" and ([.findings[]? | objects | select(.remedy != null)] | length) > 0 then (.findings |= map(if type == "object" then del(.remedy) else . end)) + {remedies_dropped: true} else . end)') \
+              && stripped_entry=$(printf '%s' "${entry}" | jq -c 'if type == "object" and ([.findings[]? | objects | select(.remedy != null)] | length) > 0 then (.findings |= map(if type == "object" then del(.remedy) else . end)) + {remedies_dropped: true} else . end'); then
+              prior="${stripped_prior}"
+              entry="${stripped_entry}"
+              remedies_dropped=yes
+              continue
+            fi
+          fi
           if [ "${keep}" -le 1 ]; then
             ledger_note "this round's entry alone renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, so it was NOT recorded and the existing ledger is unchanged. Every round of this pull request will fail the same way until the reviewer writes a smaller payload. Nothing was shortened to make it fit: a failure_scenario cut down reads as a complete one, and a reader cannot tell those apart."
             rm -f "${body_file}"
@@ -4153,6 +4184,9 @@ jobs:
           over_body=yes
           keep=$((keep - 1))
           done
+          if [ "${remedies_dropped}" = yes ]; then
+            ledger_note "the ledger did not fit GitHub's 65536 character comment limit with its findings' remedy text, so this round was recorded without its remedies, and so was every earlier round that carried one, each marked remedies_dropped: true, before any round was evicted. Each remedy was removed whole; none was shortened."
+          fi
 
           case "${dropped}" in
             0) ;;
