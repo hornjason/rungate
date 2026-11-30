@@ -44,7 +44,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -533,6 +533,22 @@ describe("#1663: the reader is published as a CLI command", () => {
     for (const name of read) expect(usage, `usage omits --${name}`).toContain(`--${name}`);
   });
 
+  /**
+   * Review of #3121, round 1: the usage said it exits 1 "when a count or the
+   * file is missing", and the reader also refuses on zero tool calls, no
+   * review added and no file read whole. So the usage names every reason the
+   * reading can refuse with, swept from the one decider's `add("…")` calls,
+   * and states the two caller contracts the reader cannot check itself.
+   */
+  test("its usage names every reason the reading can refuse with, and the caller's contracts", () => {
+    const usage = CLI_COMMANDS["read-review-execution"]!.usage;
+    const reasons = [...readFileSync(LIB, "utf8").matchAll(/add\(\s*"([A-Z_]+)"/g)].map(m => m[1]!);
+    expect(reasons.length, "the sweep found no refusal in the reading").toBeGreaterThanOrEqual(7);
+    for (const reason of reasons) expect(usage, `usage omits ${reason}`).toContain(reason);
+    expect(usage, "the counts must be the reviewer's own reviews").toContain("the reviewer's own reviews");
+    expect(usage, "the file counts have no producer, and the usage must say so").toContain("nothing produces the file counts");
+  });
+
   test("through the bin, a run that read files and posted a review exits 0 and reports its census", () => {
     const r = dispatch([
       "--execution-file", readAndPosted, "--reviews-before", "0", "--reviews-after", "1",
@@ -552,6 +568,36 @@ describe("#1663: the reader is published as a CLI command", () => {
     expect(r.out).toContain("::error title=Claude review UNMEASURED::");
     expect(r.code).toBe(REVIEW_UNMEASURED_EXIT);
     expect(r.code).not.toBe(UNKNOWN_COMMAND_EXIT);
+  });
+
+  /**
+   * Review of #3121, round 1: a path that exists and cannot be read — a
+   * directory, or a file without read permission — threw out of
+   * `readFileSync`, so the published command died with a stack trace, no
+   * report and no annotation. It is EXECUTION_FILE_UNREADABLE, by name,
+   * never EXECUTION_FILE_ABSENT: the file is there.
+   */
+  test.each([
+    ["a directory", (p: string) => mkdirSync(p)],
+    ["a file it may not read", (p: string) => { writeFileSync(p, executionFile(["Read"])); chmodSync(p, 0o000); }],
+  ])("through the bin, an execution file that is %s is UNREADABLE by name, with the annotation", (_label, plant) => {
+    const target = join(mkdtempSync(join(tmpdir(), "rg-1663-unreadable-")), "execution.json");
+    plant(target);
+    try {
+      const r = dispatch([
+        "--execution-file", target, "--reviews-before", "0", "--reviews-after", "1",
+        "--files-read", "1", "--files-seen", "1",
+      ]);
+      expect(r.err).not.toContain("    at ");
+      expect(r.out).toContain("EXECUTION_FILE_UNREADABLE");
+      expect(r.out).not.toContain("EXECUTION_FILE_ABSENT");
+      expect(r.out).toContain(`could not read ${target}`);
+      expect(r.out).toContain("::error title=Claude review UNMEASURED::");
+      expect(r.code).toBe(REVIEW_UNMEASURED_EXIT);
+    } finally {
+      chmodSync(target, 0o700);
+      rmSync(join(target, ".."), { recursive: true, force: true });
+    }
   });
 
   test("the docblock names the command it is registered as, and no longer says nothing invokes it", () => {

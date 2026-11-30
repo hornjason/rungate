@@ -34,6 +34,12 @@
  * a total would have read `1` for every run after that including one that
  * posted nothing.
  *
+ * Both counts must be the reviewer's own reviews on the pull request, not all
+ * of them. Two integers carry no author, so a human review submitted while the
+ * agent runs would otherwise read as this run's review (review of #3121). The
+ * caller is the only party that can filter by author, and the usage
+ * `rungate read-review-execution --help` prints says so.
+ *
  * Either count absent, non-numeric, or the string `unknown` means the caller
  * could not count: that is `REVIEW_COUNT_UNAVAILABLE`, not zero. An absent
  * count and a count of zero are different states and only one of them is a
@@ -53,8 +59,22 @@ function flag(name: string): string | undefined {
 }
 
 const executionFile = flag("execution-file");
-const executionFileRaw =
-  executionFile && existsSync(executionFile) ? readFileSync(executionFile, "utf8") : null;
+// A path that exists and cannot be read — a directory, a file without read
+// permission — is UNREADABLE, never ABSENT: the file is there. The empty
+// string is the bytes that were read, which the reading refuses by name, and
+// the IO error is printed with the report so the annotation says why (review
+// of #3121). Without the catch, the throw escaped as a stack trace with no
+// report and no annotation.
+let executionFileRaw: string | null = null;
+let readError: string | null = null;
+if (executionFile && existsSync(executionFile)) {
+  try {
+    executionFileRaw = readFileSync(executionFile, "utf8");
+  } catch (err) {
+    executionFileRaw = "";
+    readError = `could not read ${executionFile}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`;
+  }
+}
 
 const count = (name: string): number | null => {
   const raw = flag(name);
@@ -73,7 +93,7 @@ const reading = reviewExecutionReading({
   diffScope: filesRead === null || filesSeen === null ? null : { filesRead, filesSeen },
 });
 
-const report = reviewReadingReport(reading);
+const report = reviewReadingReport(reading) + (readError ? `\n  (${readError})` : "");
 console.log(report);
 
 if (reading.reading === "UNMEASURED") {

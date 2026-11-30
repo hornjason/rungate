@@ -565,16 +565,21 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate record-ai-review-unmeasured --repo <owner/name> " +
       "[--head-sha <sha> | --pr <n> | --limit <n>] [--write]",
   },
-  // #1663: published so the required reviewer, which runs in a consumer's
-  // repository through `bunx rungate@<pin>`, has a command to call on its
-  // no-payload route. A script outside this registry and `files` does not
-  // exist for that caller.
+  // #1663: published so that the required reviewer, which runs in a
+  // consumer's repository through `bunx rungate@<pin>`, CAN call it from its
+  // no-payload route once a release carries it. Nothing calls it yet: wiring
+  // that route is a later slice of the issue. A script outside this registry
+  // and `files` does not exist for that caller.
   "read-review-execution": {
     script: "scripts/read-review-execution.ts",
     summary: "Read what an AI review run did — tool calls by name, reviews posted — and refuse on UNMEASURED",
     usage:
       "rungate read-review-execution --execution-file <path> --reviews-before <n> --reviews-after <n> " +
-      "--files-read <n> --files-seen <n>   (exit 1 and UNMEASURED naming why when a count or the file is missing)",
+      "--files-read <n> --files-seen <n>   (both review counts are the reviewer's own reviews on the pull " +
+      "request, not all reviews; nothing produces the file counts any more, and without them the reading " +
+      "is DIFF_SCOPE_UNAVAILABLE; exit 1 on any UNMEASURED reading, naming its reason: EXECUTION_FILE_ABSENT, " +
+      "EXECUTION_FILE_UNREADABLE, NO_TOOL_CALLS, NO_REVIEW_POSTED, REVIEW_COUNT_UNAVAILABLE, DIFF_TRUNCATED, " +
+      "DIFF_SCOPE_UNAVAILABLE)",
   },
 };
 
