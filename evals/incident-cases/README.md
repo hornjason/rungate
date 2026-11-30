@@ -1,0 +1,85 @@
+---
+doc-type: reference
+status: active
+owner: jason
+updated: 2026-11-30
+---
+
+# Incident case set (#1658)
+
+Every number this repository has about reviewer quality comes from the
+synthetic control in `evals/ai-review-control/`. That control measures
+whether a planted defect is found. This set measures something else: whether
+the defects that actually reached `main` would have been found. Scoring the
+reviewer against it is #1659.
+
+## What counts as an incident
+
+A defect that a merged pull request put on `main` and that was found after
+the merge. It ends one of two ways:
+
+- **revert**: a later pull request undid the one that caused it.
+- **fix-forward**: a later pull request fixed it in place.
+
+A defect that no pull request introduced, such as one present since the
+first commit, is not a case: there is no change a reviewer could have read.
+
+## A row
+
+`cases.json` holds `{"cases": [...]}`, one object per incident:
+
+| Field | What it holds |
+|---|---|
+| `causedBy` | the number of the pull request that introduced the defect |
+| `incident` | what broke, in a sentence |
+| `where` | the files the bug lived in, as a list |
+| `fixedBy` | the number of the pull request that fixed it forward or reverted the cause |
+| `fixKind` | `fix-forward` or `revert` |
+| `confirmedBy` | the person who confirmed the case, or `null` until one has |
+
+`lib/incident-cases.ts` reads the set. A row with a missing or malformed
+field refuses the whole set, naming the row and the field. A set with no
+confirmed row reads **UNMEASURED**, whether it holds zero rows or fifty. It
+never reads as an empty pass.
+
+## How a case gets confirmed
+
+Only a person who knows the code confirms a case: they check that the
+defect is real, that `causedBy` introduced it, and that `where` is where it
+lived, then put their name in `confirmedBy`. An agent never fills in
+`confirmedBy`, including for a row it wrote. An agent confirming its own
+cases satisfies the letter of the criterion and removes its point.
+
+## Finding candidates
+
+```bash
+bun scripts/incident-candidates.ts
+```
+
+It searches the history of `origin/main` for commits whose subject starts
+with `Revert`, and the tracker for closed `bug` and `from-consumer` issues
+closed by a merged pull request. It prints how many of each it read, then
+one line per candidate, marked `in set` or `missing`. When it finds nothing
+it prints `EMPTY` beside those counts, which is a reading and not a pass. A
+source it could not read makes the run **UNMEASURED**, and then it lists
+nothing.
+
+A candidate is not a case. The script cannot know which pull request caused
+a fix-forward. A person names it, and many closed bugs are older design gaps
+rather than defects a pull request introduced.
+
+## Every new incident adds a row
+
+The standing rule is `.claude/rules/incident-cases.md`: the pull request
+that reverts or fixes forward an incident adds its row here, with
+`confirmedBy: null`.
+
+## Where the set stands
+
+On 2026-11-30 the set holds no rows, so it reads UNMEASURED. The first run
+of the candidate script read 2,219 commits on `origin/main`, 0 of them
+reverts; 129 closed `bug` issues, 99 of them closed by a merged pull
+request; and 16 closed `from-consumer` issues, all 16 closed by one. That
+is 115 candidates, every one a fix-forward whose cause no one has named
+yet. A row is added when a person names the cause and confirms it. No row
+here was written on an agent's judgement alone.

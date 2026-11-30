@@ -1,0 +1,192 @@
+/**
+ * List the past incidents a person could turn into rows of the incident case
+ * set (#1658).
+ *
+ * Usage:
+ *   bun scripts/incident-candidates.ts [--repo owner/name] [--ref origin/main] [--project-root <dir>]
+ *
+ * Searches two places and says how much of each it read:
+ *
+ *   - the history of `--ref`: every commit whose subject starts with
+ *     `Revert`. A revert names the pull request it undid, so its cause is
+ *     known.
+ *   - the tracker: every closed issue labelled `bug` or `from-consumer`, and
+ *     the merged pull requests that closed it. These are fix-forwards, and
+ *     which pull request caused each one is for a person to name.
+ *
+ * Each candidate is marked when its fixing pull request is already a row of
+ * `evals/incident-cases/cases.json`, so a run after an incident shows the
+ * rows the set is missing.
+ *
+ * **An empty result is a reading, not a pass.** It prints `EMPTY` beside
+ * every population searched and its count. A source that cannot be read, a
+ * shallow clone, a tracker read shorter than the total it reported, or a case
+ * set that does not parse is `UNMEASURED`: nothing is listed and it exits
+ * {@link REFUSAL_EXIT}. Writes nothing.
+ *
+ * The repository is `--repo`, then `GITHUB_REPOSITORY`, then the origin
+ * remote. GitHub is read with `gh`, with `GH_TOKEN` removed.
+ */
+import { resolve } from "path";
+
+import { nextCursor } from "../lib/graphql-cursor";
+import {
+  incidentCandidates,
+  readIncidentCases,
+  type Commit,
+  type LabelPopulation,
+  type TrackerIssue,
+} from "../lib/incident-cases";
+import { ghWithoutGhToken, type GraphQlExec } from "../lib/live-issues";
+import { resolveRepo } from "./status-view";
+
+/** The labels whose closed issues are candidates. */
+export const LABELS = ["bug", "from-consumer"] as const;
+
+/** A reading that could not be taken, or a run asked for wrongly. */
+export const REFUSAL_EXIT = 2;
+
+/** What the script reads. Injected so a test never shells out to GitHub. */
+export interface CandidateSources {
+  closedIssues: (repo: string, label: string) => Promise<LabelPopulation>;
+  /** Every commit on `ref`. Throws on a history it cannot read whole. */
+  history: (root: string, ref: string) => Promise<Commit[]>;
+}
+
+const CLOSED_BY_LABEL_QUERY = `query($owner: String!, $name: String!, $label: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(labels: [$label], states: CLOSED, first: 100, after: $after) {
+      totalCount
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title stateReason
+        closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { number mergedAt } }
+      }
+    }
+  }
+}`;
+
+interface ClosedPage {
+  totalCount: number;
+  pageInfo: unknown;
+  nodes: {
+    number: number;
+    title: string;
+    stateReason: string | null;
+    closedByPullRequestsReferences: { nodes: { number: number; mergedAt: string | null }[] } | null;
+  }[];
+}
+
+/** Every closed issue with `label`, paged to the end. Throws on a page it cannot follow. */
+export async function readClosedLabel(repo: string, label: string, exec: GraphQlExec = ghWithoutGhToken): Promise<LabelPopulation> {
+  const [owner, name] = repo.split("/");
+  const issues: TrackerIssue[] = [];
+  let totalCount = 0;
+  let after: string | null = null;
+  for (;;) {
+    const raw = exec([
+      "api",
+      "graphql",
+      "-f",
+      `query=${CLOSED_BY_LABEL_QUERY}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      "-f",
+      `label=${label}`,
+      ...(after === null ? [] : ["-f", `after=${after}`]),
+    ]);
+    const page = (JSON.parse(raw) as { data: { repository: { issues: ClosedPage } } }).data.repository.issues;
+    totalCount = page.totalCount;
+    for (const n of page.nodes) {
+      issues.push({
+        number: n.number,
+        title: n.title,
+        stateReason: n.stateReason,
+        closingPrs: (n.closedByPullRequestsReferences?.nodes ?? []).map(p => ({ number: p.number, mergedAt: p.mergedAt })),
+      });
+    }
+    const next = nextCursor(page.pageInfo);
+    if (next.kind === "done") return { label, totalCount, issues };
+    if (next.kind === "unreadable") throw new Error(`closed issues labelled ${label}: ${next.why}`);
+    after = next.cursor;
+  }
+}
+
+function git(root: string, args: string[]): string {
+  const p = Bun.spawnSync(["git", "-C", root, ...args]);
+  if (p.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${new TextDecoder().decode(p.stderr).trim().slice(0, 300)}`);
+  return new TextDecoder().decode(p.stdout);
+}
+
+export const LIVE_SOURCES: CandidateSources = {
+  closedIssues: async (repo, label) => readClosedLabel(repo, label),
+  history: async (root, ref) => {
+    // A shallow clone holds a slice of the history, and a slice with no
+    // revert in it reads exactly like a history with none.
+    if (git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true") {
+      throw new Error(`${root} is a shallow clone, so the history of ${ref} is incomplete`);
+    }
+    return git(root, ["log", "--format=%H%x09%s", "--end-of-options", ref, "--"])
+      .split("\n")
+      .filter(l => l !== "")
+      .map(l => ({ sha: l.slice(0, l.indexOf("\t")), subject: l.slice(l.indexOf("\t") + 1) }));
+  },
+};
+
+function flag(argv: string[], name: string): string | null {
+  const i = argv.indexOf(name);
+  return i === -1 ? null : (argv[i + 1] ?? "");
+}
+
+function refuse(why: string): number {
+  console.error(`incident-candidates: UNMEASURED — ${why}. Nothing is listed.`);
+  return REFUSAL_EXIT;
+}
+
+export async function main(
+  argv: string[],
+  root = process.cwd(),
+  sources: CandidateSources = LIVE_SOURCES,
+  env: Record<string, string | undefined> = process.env,
+): Promise<number> {
+  const rootFlag = flag(argv, "--project-root");
+  if (rootFlag === "") return refuse("--project-root needs a directory after it");
+  const projectRoot = rootFlag === null ? root : resolve(rootFlag);
+  const ref = flag(argv, "--ref") ?? "origin/main";
+  if (ref === "") return refuse("--ref needs a ref after it");
+  const repo = resolveRepo(argv, env, projectRoot);
+  if (repo === null || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {
+    return refuse(`no repository to read: name it with --repo owner/name, not ${JSON.stringify(repo ?? "nothing")}`);
+  }
+
+  const set = readIncidentCases(projectRoot);
+  if (set.reading === "REFUSED") return refuse(`the case set could not be read (${set.problems.join("; ")})`);
+
+  let commits: Commit[];
+  const labels: LabelPopulation[] = [];
+  try {
+    commits = await sources.history(projectRoot, ref);
+    for (const label of LABELS) labels.push(await sources.closedIssues(repo, label));
+  } catch (e) {
+    return refuse(`a source could not be read (${(e as Error).message})`);
+  }
+
+  const r = incidentCandidates({ ref, commits, labels, set: set.rows });
+  if (r.reading === "UNMEASURED") return refuse(r.why);
+
+  console.log(`incident-candidates: ${r.reading} — searched ${repo}:`);
+  for (const s of r.searched) console.log(`  ${s}`);
+  for (const c of r.candidates) {
+    const fix = c.fixedBy.length === 0 ? "no pull request" : c.fixedBy.map(n => `#${n}`).join(", ");
+    const cause = c.causedBy === null ? "cause: a person names it" : `cause: #${c.causedBy}`;
+    console.log(`${c.inSet ? "in set " : "missing"}  ${c.source}  ${c.fixKind} by ${fix}; ${cause} — ${c.title}`);
+  }
+  if (r.reading === "EMPTY") {
+    console.log("incident-candidates: EMPTY is a reading of the populations above, not a pass. A person can still add a case by hand.");
+  }
+  return 0;
+}
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));
