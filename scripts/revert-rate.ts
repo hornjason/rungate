@@ -72,11 +72,11 @@ export function main(argv: readonly string[], now: Date = new Date()): number {
   }
 
   const since = values["--since"] === undefined ? daysBefore(now, DEFAULT_WINDOW_DAYS) : windowStart(values["--since"]);
-  if (since === null) return refuse(`--since ${JSON.stringify(values["--since"])} is not a YYYY-MM-DD date or an ISO instant.`);
+  if (since === null) return refuse(`--since ${JSON.stringify(values["--since"])} is not a YYYY-MM-DD date or an ISO instant with Z or an offset.`);
   let until: string | undefined;
   if (values["--until"] !== undefined) {
     const u = windowStart(values["--until"]);
-    if (u === null) return refuse(`--until ${JSON.stringify(values["--until"])} is not a YYYY-MM-DD date or an ISO instant.`);
+    if (u === null) return refuse(`--until ${JSON.stringify(values["--until"])} is not a YYYY-MM-DD date or an ISO instant with Z or an offset.`);
     until = u;
   }
 

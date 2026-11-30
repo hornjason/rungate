@@ -250,6 +250,24 @@ describe("#1660 revert rate: the population is printed with the rate", () => {
     expect(r.rate).toBeNull();
   }, CASE_TIMEOUT);
 
+  test("RR-24: a revert PR merged with a merge commit is read by its title, the body's first line", () => {
+    // Review round 1 on #3123: GitHub's merge commit subject is
+    // "Merge pull request #N from owner/branch" and the PR title is the body's
+    // first line, so the title rule never saw a merge-commit revert.
+    const dir = repo("merge-commit-revert");
+    const landed = commit(dir, "Add cache (#6)", jan(2));
+    git(dir, ["checkout", "-q", "-b", "revert-cache"]);
+    git(dir, ["revert", "--no-edit", landed], jan(3));
+    git(dir, ["checkout", "-q", "main"]);
+    git(dir, ["merge", "-q", "--no-ff", "-m", "Merge pull request #7 from org/revert-cache", "-m", 'Revert "Add cache (#6)"', "revert-cache"], jan(4));
+    const merge = git(dir, ["rev-parse", "HEAD"]);
+
+    const r = readRevertRate(dir, WHOLE);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.merges).toBe(2);
+    expect(r.reverts.map(x => [x.sha, x.via])).toEqual([[merge, "subject"]]);
+  }, CASE_TIMEOUT);
+
   test("RR-10: a merge commit is one merge, and a revert inside its branch is not read", () => {
     const dir = repo("first-parent");
     commit(dir, "Base (#1)", jan(2));
@@ -289,6 +307,23 @@ describe("#1660 revert rate: the one detector", () => {
     });
   });
 
+  test("RR-23: a Revert-titled merge whose every revert line names a commit that never landed is listed, not counted", () => {
+    // Review round 1 on #3123: the title rule used to win over the lines, so a
+    // squashed branch that reverted its own WIP under a `Revert "…"` title
+    // counted as a revert of nothing.
+    const NEVER = "c".repeat(40);
+    expect(classifyRevert('Revert "wip: tick" (#3)', `* Revert "wip: tick"\n\nThis reverts commit ${NEVER}.`, landed)).toEqual({
+      kind: "trailer-not-landed",
+      names: [NEVER],
+    });
+    // The control: the same title with a line that DID land is still a revert by its title.
+    expect(classifyRevert('Revert "the change" (#3)', `This reverts commit ${LANDED}.`, landed)).toEqual({
+      kind: "revert",
+      via: "subject",
+      reverts: [LANDED],
+    });
+  });
+
   test("RR-13: a subject that mentions a revert mid-sentence is not one", () => {
     // The phrase is there, mid-subject; only a subject that OPENS with it is one.
     expect(classifyRevert('Explain when to Revert "risky" changes (#9)', "", landed)).toEqual({ kind: "not-a-revert" });
@@ -298,6 +333,23 @@ describe("#1660 revert rate: the one detector", () => {
 // ── The window ──────────────────────────────────────────────────
 
 describe("#1660 revert rate: the window start", () => {
+  // Review round 1 on #3123: both shapes used to pass the shape check and
+  // reach Date, which reads a zoneless time in the process zone and rolls an
+  // impossible day into the next month.
+  test("RR-21: a date-time with no zone is refused; one with a zone or offset is kept", () => {
+    expect(windowStart("2026-10-31T00:00:00")).toBeNull();
+    expect(windowStart("2026-10-31T00:00")).toBeNull();
+    expect(windowStart("2026-10-31T00:00:00+02:00")).toBe("2026-10-30T22:00:00Z");
+    expect(windowStart("2026-10-31T09:30Z")).toBe("2026-10-31T09:30:00Z");
+  });
+
+  test("RR-22: a day or hour the calendar does not have is refused, not rolled over", () => {
+    expect(windowStart("2026-02-30")).toBeNull();
+    expect(windowStart("2026-04-31T00:00:00Z")).toBeNull();
+    expect(windowStart("2026-10-31T24:00Z")).toBeNull();
+    expect(windowStart("2028-02-29")).toBe("2028-02-29T00:00:00Z");
+  });
+
   test("RR-14: a date is midnight UTC, an instant is kept, and anything else is refused", () => {
     expect(windowStart("2026-10-31")).toBe("2026-10-31T00:00:00Z");
     expect(windowStart("2026-10-31T14:03:12.345Z")).toBe("2026-10-31T14:03:12Z");

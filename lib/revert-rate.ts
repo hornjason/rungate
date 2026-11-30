@@ -21,23 +21,26 @@
  *
  * ## The detector — `classifyRevert`, the one binding
  *
- * A merge is a REVERT when either:
+ * A merge's TITLE is its subject, except for a GitHub merge commit, whose
+ * subject is `Merge pull request #N from owner/branch` and whose PR title is
+ * the body's first line.
  *
- * - its subject starts with `Revert "` — a PR titled the way GitHub's Revert
- *   button titles it, which a squash merge keeps as the subject, or the
- *   subject `git revert` writes by default; or
- * - its message carries git's own line, `This reverts commit <sha>.`, naming
- *   a commit that is an ANCESTOR of `<ref>` — it reverted something that
- *   landed. This catches a `git revert` whose subject was rewritten, and
- *   git's `Reapply "…"` (a revert of a revert).
+ * A merge whose `This reverts commit <sha>.` lines (git's own line) ALL name
+ * commits that are not ancestors of `<ref>` is NOT a revert, whatever its
+ * title: it reverted nothing that landed. A squash merge pastes the branch's
+ * commit messages into its body, so a PR branch that reverted one of its OWN
+ * commits carries the line too. Measured on this repository's `main` on
+ * 2026-11-30: two squash merges carry the line (f2c362f75, 0b028f1bc) and
+ * neither reverted anything that landed. Those are listed in `notCounted`,
+ * not dropped silently.
  *
- * The ancestry test is what keeps the second rule honest. A squash merge
- * pastes the branch's commit messages into its body, so a PR branch that
- * reverted one of its OWN commits carries the line too, naming a commit that
- * never reached `<ref>`. Measured on this repository's `main` on 2026-11-30:
- * two squash merges carry the line (f2c362f75, 0b028f1bc) and neither
- * reverted anything that landed. Those are listed in `notCounted`, not
- * dropped silently.
+ * Otherwise a merge is a REVERT when either:
+ *
+ * - its title starts with `Revert "` — a PR titled the way GitHub's Revert
+ *   button titles it, or the subject `git revert` writes by default; or
+ * - one of its lines names a commit that is an ANCESTOR of `<ref>` — it
+ *   reverted something that landed. This catches a `git revert` whose
+ *   subject was rewritten, and git's `Reapply "…"` (a revert of a revert).
  *
  * ## What this does NOT count
  *
@@ -115,6 +118,13 @@ export type RevertVerdict =
 
 const REVERT_SUBJECT = /^Revert "/;
 const REVERT_LINE = /This reverts commit ([0-9a-f]{40})/g;
+const GITHUB_MERGE_SUBJECT = /^Merge pull request #\d+ from \S+$/;
+
+/** A merge's title: its subject, or for a GitHub merge commit the body's first non-blank line. */
+export function titleOf(subject: string, body: string): string {
+  if (!GITHUB_MERGE_SUBJECT.test(subject)) return subject;
+  return body.split("\n").find(l => l.trim() !== "")?.trim() ?? "";
+}
 
 /** The shas a message's `This reverts commit <sha>` lines name, in order, deduplicated. */
 export function revertLines(message: string): string[] {
@@ -128,21 +138,32 @@ export function revertLines(message: string): string[] {
 export function classifyRevert(subject: string, body: string, landed: (sha: string) => boolean): RevertVerdict {
   const names = revertLines(body);
   const reverted = names.filter(landed);
-  if (REVERT_SUBJECT.test(subject)) return { kind: "revert", via: "subject", reverts: reverted };
+  if (names.length > 0 && reverted.length === 0) return { kind: "trailer-not-landed", names };
+  if (REVERT_SUBJECT.test(titleOf(subject, body))) return { kind: "revert", via: "subject", reverts: reverted };
   if (reverted.length > 0) return { kind: "revert", via: "trailer", reverts: reverted };
-  if (names.length > 0) return { kind: "trailer-not-landed", names };
   return { kind: "not-a-revert" };
 }
 
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ZONED_INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
 /**
  * The window start a person typed, as an ISO instant with no milliseconds,
- * or `null` when it is not one. A bare `YYYY-MM-DD` is midnight UTC. Git's
- * own relative forms (`30 days ago`) are refused: the printed command must
- * name the instant it read, or re-running it reads a different window.
+ * or `null` when it is not one. A bare `YYYY-MM-DD` is midnight UTC; a
+ * date-time must carry `Z` or an offset. Refused: git's relative forms
+ * (`30 days ago`), a zoneless date-time (Date reads it in the process zone,
+ * so one typed value names different instants on different machines), and
+ * a day or hour the calendar does not have (Date rolls `2026-02-30` into
+ * March). The printed command must name the instant it read.
  */
 export function windowStart(raw: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(raw)) return null;
-  const at = new Date(raw);
+  const m = DATE_ONLY.exec(raw) ?? ZONED_INSTANT.exec(raw);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return null;
+  const at = new Date(DATE_ONLY.test(raw) ? `${raw}T00:00:00Z` : raw);
   if (Number.isNaN(at.getTime())) return null;
   return at.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
@@ -264,7 +285,7 @@ export function readRevertRate(
   const reverts: RevertMerge[] = [];
   const notCounted: NotCountedMerge[] = [];
   for (const m of merges) {
-    // Ancestry unread: only the subject rule can decide, so no line counts as landed.
+    // Ancestry unread: no line counts as landed, so only a merge with no line is decided.
     const verdict = classifyRevert(m.subject, m.body, sha => landedSet?.has(sha) ?? false);
     if (verdict.kind === "revert") {
       reverts.push({ sha: m.sha, date: m.date, subject: m.subject, via: verdict.via, reverts: verdict.reverts });
