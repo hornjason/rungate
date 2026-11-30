@@ -623,8 +623,8 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: the prose around the table cann
   // One was attempted and withdrawn: "every criterion a phase section names
   // is in that phase's row". It cannot be written against this document,
   // because the claim/citation distinction here is not structural. Phase 0's
-  // prose says *"the same 'needs a second person' constraint CRC-E5 and
-  // CRC-E7 carry"* and *"two further criteria — CRC-E6 and CRC-M9 —"*; both
+  // prose says *"the same 'needs a second person' constraint CRC-E5
+  // and CRC-E7 carry"* and *"two further criteria — CRC-E6 and CRC-M9 —"*; both
   // are citations, both are correct, and neither is distinguishable by shape
   // from a placement claim. The attempted case reported all four as defects.
   // A guard that reddens correct prose is deleted by the third person it

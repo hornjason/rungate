@@ -205,7 +205,7 @@ describe("lib/spec-placement: the table parses, and parses only the table", () =
 });
 
 describe("lib/spec-placement: what the reading refuses", () => {
-  test("unplaced: dropping CRC-A3 from the table names it, and restoring it clears", () => {
+  test("unplaced: dropping a criterion from the table names it, and restoring it clears", () => {
     const bad = placementReading(plant({ rows: [["**Phase 1**", "CRC-A1, CRC-A2"]] }));
     expect(bad.unplaced).toEqual(["CRC-A3"]);
     expect(placementReading(plant({})).unplaced).toEqual([]);
@@ -728,7 +728,7 @@ describe("scripts/plan-spec --write: nothing reaches GitHub on an unsound table"
     expect(code).toBe(REFUSAL_EXIT);
   });
 
-  test("the control: the same table with CRC-A3 placed DOES write", async () => {
+  test("the control: the same table with every criterion placed DOES write", async () => {
     // Without this the case above passes against a command that never writes
     // at all — a plant the parser rejects outright looks identical to a
     // refusal that worked.
@@ -879,7 +879,7 @@ describe("lib/spec-placement: coverage is a NAME match, and the boundary is load
     "Conv",
   ).actions;
 
-  test("CRC-M1 is not named by an issue that only mentions CRC-M15", () => {
+  test("an id is not named by an issue that only mentions a longer id it prefixes", () => {
     const [m] = uncoveredByMilestone(actions, [{ number: 1, text: "fix CRC-M15 at last" }]);
     expect(m.covered).toEqual(["CRC-M15"]);
     expect(m.uncovered).toEqual(["CRC-M1"]);
