@@ -1,6 +1,6 @@
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
-generated-sha: 89760694ab7a8892
+generated-sha: 8923b3e318115fcf
 ---
 
 ## Command Routing
@@ -40,6 +40,7 @@ Generated from the CLI's command registry. Run one as
 | `board-intake-move` | Move a board item to a column, verified in the item and in the board's search index |
 | `unaccounted-work` | Undone work declared in prose that no open issue covers |
 | `intake` | Run each intake source and print its reading, MEASURED or UNMEASURED |
+| `revert-rate` | Reverts per merge over a window, beside the git command |
 | `audit-closing-references` | Refuse a pull request whose closing reference GitHub will not act on, or that closes no issue |
 | `close-merged-references` | Close the issues a pull request merged by automation declares |
 | `criterion-successor` | File a successor for each criterion a closed issue leaves owed by nobody |

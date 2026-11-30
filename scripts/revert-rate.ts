@@ -46,10 +46,14 @@ function render(r: RevertRateReading): string {
   for (const v of r.reverts) lines.push(`revert (${v.via}): ${v.sha.slice(0, 9)} ${v.date} ${v.subject}`);
   if (r.notCounted.length > 0) {
     lines.push(
-      `not counted: ${r.notCounted.length} merge(s) carry "This reverts commit" naming a commit that never landed on ` +
-        `${r.window.ref} (a squashed branch reverting its own work):`,
+      `not counted: ${r.notCounted.length} merge(s) whose "This reverts commit" lines all name a commit that had not ` +
+        `landed on ${r.window.ref} before them (a branch reverting its own work):`,
     );
     for (const n of r.notCounted) lines.push(`  ${n.sha.slice(0, 9)} ${n.subject}`);
+  }
+  if (r.undecided.length > 0) {
+    lines.push(`undecided: ${r.undecided.length} merge(s) carry "This reverts commit" and the ancestry that decides it was not read:`);
+    for (const n of r.undecided) lines.push(`  ${n.sha.slice(0, 9)} ${n.subject}`);
   }
   return lines.join("\n");
 }

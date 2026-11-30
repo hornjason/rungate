@@ -30,6 +30,7 @@ import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import {
   ANCESTRY_UNREAD,
+  BRANCH_FORMAT,
   GIT_LOG_FAILED,
   LOG_FORMAT,
   NOT_A_GIT_REPOSITORY,
@@ -233,10 +234,13 @@ describe("#1660 revert rate: the population is printed with the rate", () => {
     expect(r.commands[0]).toContain("--since=2026-01-15T00:00:00Z --until=2026-01-25T00:00:00Z");
   }, CASE_TIMEOUT);
 
-  test("RR-20: a log that read but an ancestry that did not is UNMEASURED, keeping the reverts its subjects showed", () => {
+  test("RR-20: a log that read but an ancestry that did not is UNMEASURED; merges with a line are listed as undecided", () => {
     const dir = repo("ancestry-unread");
     commit(dir, 'Revert "x" (#1)', jan(2));
-    commit(dir, `Back out y\n\nThis reverts commit ${"b".repeat(40)}.`, jan(3));
+    const trailerOnly = commit(dir, `Back out y\n\nThis reverts commit ${"b".repeat(40)}.`, jan(3));
+    // Review round 2 on #3123: a Revert title WITH a line used to vanish from
+    // both lists when the ancestry that decides the line could not be read.
+    const titled = commit(dir, `Revert "z" (#3)\n\nThis reverts commit ${"d".repeat(40)}.`, jan(4));
 
     // The real runner for every call but the one that decides "landed".
     const r = readRevertRate(dir, WHOLE, {
@@ -245,8 +249,10 @@ describe("#1660 revert rate: the population is printed with the rate", () => {
     expect(r.reading).toBe("UNMEASURED");
     expect(r.unmeasuredReasons.join(" ")).toContain(ANCESTRY_UNREAD);
     expect(r.unmeasuredReasons.join(" ")).toContain("simulated");
-    expect(r.merges).toBe(2);
+    expect(r.merges).toBe(3);
     expect(r.reverts.map(x => x.via)).toEqual(["subject"]);
+    expect(r.undecided.map(x => x.sha)).toEqual([titled, trailerOnly]);
+    expect(r.notCounted).toEqual([]);
     expect(r.rate).toBeNull();
   }, CASE_TIMEOUT);
 
@@ -268,7 +274,27 @@ describe("#1660 revert rate: the population is printed with the rate", () => {
     expect(r.reverts.map(x => [x.sha, x.via])).toEqual([[merge, "subject"]]);
   }, CASE_TIMEOUT);
 
-  test("RR-10: a merge commit is one merge, and a revert inside its branch is not read", () => {
+  test("RR-25: a revert landed by a plain `git merge` is read from the branch the merge brought in", () => {
+    // Review round 2 on #3123: "Merge branch 'revert-foo'" with an empty body
+    // read as not a revert, silently, because the branch was never read.
+    const dir = repo("local-merge-revert");
+    const foo = commit(dir, "Foo (#3)", jan(2));
+    git(dir, ["checkout", "-q", "-b", "revert-foo"]);
+    git(dir, ["revert", "--no-edit", foo], jan(3));
+    const reverting = git(dir, ["rev-parse", "HEAD"]);
+    git(dir, ["checkout", "-q", "main"]);
+    git(dir, ["merge", "-q", "--no-ff", "-m", "Merge branch 'revert-foo'", "revert-foo"], jan(4));
+    const merge = git(dir, ["rev-parse", "HEAD"]);
+
+    const r = readRevertRate(dir, WHOLE);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.merges).toBe(2);
+    expect(r.reverts.map(x => [x.sha, x.via, x.reverts])).toEqual([[merge, "trailer", [foo]]]);
+    // `^` is quoted: zsh's extended glob reads a bare one as negation.
+    expect(r.commands[1]).toBe(`git -C ${dir} log --format=${BRANCH_FORMAT} '^${foo}' ${reverting} --`);
+  }, CASE_TIMEOUT);
+
+  test("RR-10: a merge commit is one merge, and its branch reverting its own commit is not a revert", () => {
     const dir = repo("first-parent");
     commit(dir, "Base (#1)", jan(2));
     git(dir, ["checkout", "-q", "-b", "feature"]);
@@ -277,11 +303,15 @@ describe("#1660 revert rate: the population is printed with the rate", () => {
     commit(dir, "the real change", jan(5));
     git(dir, ["checkout", "-q", "main"]);
     git(dir, ["merge", "-q", "--no-ff", "-m", "Merge pull request #2 from fixture/feature", "feature"], jan(6));
+    const merge = git(dir, ["rev-parse", "HEAD"]);
 
     const r = readRevertRate(dir, WHOLE);
     expect(r.reading).toBe("MEASURED");
     expect(r.merges).toBe(2);
     expect(r.reverts).toEqual([]);
+    // The branch IS read (round 2), and its revert names a commit this merge
+    // itself brought in — it never landed before the merge, so it is listed.
+    expect(r.notCounted.map(x => [x.sha, x.names])).toEqual([[merge, [wip]]]);
   }, CASE_TIMEOUT);
 });
 

@@ -11,8 +11,10 @@
  *
  * A MERGE is one commit on `<ref>`'s first-parent line inside the window — a
  * squash merge, a merge commit, or a direct push. Commits inside a merged
- * branch are not read: they never landed on their own. The rate is reverts
- * over merges, revert merges included in the denominator.
+ * branch are not merges: they never landed on their own. A merge commit's
+ * branch IS read, though — the commits it brought in (`^<first parent>
+ * <other parents>`) — because a revert landed by `git merge` lives there. The
+ * rate is reverts over merges, revert merges included in the denominator.
  *
  * The reading prints the git command it ran beside the rate, so a reader
  * re-runs it and gets the same population. Zero reverts over N merges is a
@@ -25,22 +27,27 @@
  * subject is `Merge pull request #N from owner/branch` and whose PR title is
  * the body's first line.
  *
- * A merge whose `This reverts commit <sha>.` lines (git's own line) ALL name
- * commits that are not ancestors of `<ref>` is NOT a revert, whatever its
- * title: it reverted nothing that landed. A squash merge pastes the branch's
- * commit messages into its body, so a PR branch that reverted one of its OWN
- * commits carries the line too. Measured on this repository's `main` on
- * 2026-11-30: two squash merges carry the line (f2c362f75, 0b028f1bc) and
- * neither reverted anything that landed. Those are listed in `notCounted`,
- * not dropped silently.
+ * A merge's LINES are git's own `This reverts commit <sha>.` lines in its
+ * message and, for a merge commit, in the commits its branch brought in. A
+ * line's commit LANDED when it is an ancestor of `<ref>` and not one of the
+ * commits this merge itself brought in.
+ *
+ * A merge whose lines ALL name commits that never landed is NOT a revert,
+ * whatever its title: it reverted nothing that landed. A squash merge pastes
+ * the branch's commit messages into its body, so a PR branch that reverted
+ * one of its OWN commits carries the line too. Measured on this repository's
+ * `main` on 2026-11-30: two squash merges carry the line (f2c362f75,
+ * 0b028f1bc) and neither reverted anything that landed. Those are listed in
+ * `notCounted`, not dropped silently. When the ancestry cannot be read, a
+ * merge with lines is listed in `undecided` instead.
  *
  * Otherwise a merge is a REVERT when either:
  *
  * - its title starts with `Revert "` — a PR titled the way GitHub's Revert
  *   button titles it, or the subject `git revert` writes by default; or
- * - one of its lines names a commit that is an ANCESTOR of `<ref>` — it
- *   reverted something that landed. This catches a `git revert` whose
- *   subject was rewritten, and git's `Reapply "…"` (a revert of a revert).
+ * - one of its lines names a commit that landed. This catches a `git
+ *   revert` whose subject was rewritten, git's `Reapply "…"` (a revert of a
+ *   revert), and a revert branch landed by `git merge`.
  *
  * ## What this does NOT count
  *
@@ -50,6 +57,10 @@
  *   `test/revert-rate.test.ts` rather than described here and left unread.
  * - **A revert of a revert reads as a revert.** It reverted a change that
  *   landed, so by this definition it is one.
+ * - **A revert of a commit that never reached `<ref>` itself** — a stale
+ *   branch reverting the pre-squash commit of work that landed as a squash.
+ *   To this detector it is the same shape as a branch reverting its own WIP,
+ *   so it is listed in `notCounted`, with its subject, rather than counted.
  *
  * ## UNMEASURED, by name
  *
@@ -69,7 +80,10 @@ export const ANCESTRY_UNREAD = "ANCESTRY_UNREAD";
  * The `--format` the log runs with. `%x1f`/`%x1e` are git's own hex escapes,
  * so the printed command is plain ASCII and re-runs as printed.
  */
-export const LOG_FORMAT = "%H%x1f%cI%x1f%s%x1f%b%x1e";
+export const LOG_FORMAT = "%H%x1f%P%x1f%cI%x1f%s%x1f%b%x1e";
+
+/** The `--format` a merge commit's branch is read with: each commit's sha and whole message. */
+export const BRANCH_FORMAT = "%H%x1f%B%x1e";
 
 export interface RevertRateWindow {
   /** The ref whose first-parent line is read. */
@@ -107,6 +121,8 @@ export interface RevertRateReading {
   merges: number | null;
   reverts: RevertMerge[];
   notCounted: NotCountedMerge[];
+  /** Merges carrying revert lines while the ancestry that decides them could not be read. */
+  undecided: NotCountedMerge[];
   /** `reverts / merges`. `null` whenever the reading is UNMEASURED. */
   rate: number | null;
 }
@@ -134,9 +150,16 @@ export function revertLines(message: string): string[] {
 /**
  * THE detector. One binding, so there is one thing to mutate: a second place
  * deciding "is this merge a revert" would survive any mutation of this one.
+ * `introduced` is the messages of the commits a merge commit's branch brought
+ * in, read for lines only; the title comes from `subject` and `body`.
  */
-export function classifyRevert(subject: string, body: string, landed: (sha: string) => boolean): RevertVerdict {
-  const names = revertLines(body);
+export function classifyRevert(
+  subject: string,
+  body: string,
+  landed: (sha: string) => boolean,
+  introduced = "",
+): RevertVerdict {
+  const names = revertLines(`${body}\n${introduced}`);
   const reverted = names.filter(landed);
   if (names.length > 0 && reverted.length === 0) return { kind: "trailer-not-landed", names };
   if (REVERT_SUBJECT.test(titleOf(subject, body))) return { kind: "revert", via: "subject", reverts: reverted };
@@ -208,7 +231,12 @@ export function readRevertRate(
   const git = deps.git ?? runGit;
   const reasons: string[] = [];
   const commands: string[] = [];
-  const reading = (merges: number | null, reverts: RevertMerge[], notCounted: NotCountedMerge[]): RevertRateReading => {
+  const reading = (
+    merges: number | null,
+    reverts: RevertMerge[],
+    notCounted: NotCountedMerge[],
+    undecided: NotCountedMerge[] = [],
+  ): RevertRateReading => {
     const measured = reasons.length === 0;
     return {
       reading: measured ? "MEASURED" : "UNMEASURED",
@@ -218,6 +246,7 @@ export function readRevertRate(
       merges,
       reverts,
       notCounted,
+      undecided,
       rate: measured && merges ? reverts.length / merges : null,
     };
   };
@@ -256,8 +285,8 @@ export function readRevertRate(
     .map(r => r.replace(/^\n/, ""))
     .filter(r => r.length > 0)
     .map(r => {
-      const [sha = "", date = "", subject = "", body = ""] = r.split("\x1f");
-      return { sha, date, subject, body };
+      const [sha = "", parents = "", date = "", subject = "", body = ""] = r.split("\x1f");
+      return { sha, parents: parents.split(" ").filter(Boolean), date, subject, body, introduced: "", brought: new Set<string>() };
     });
 
   if (merges.length === 0) {
@@ -265,9 +294,27 @@ export function readRevertRate(
     return reading(0, [], []);
   }
 
+  // A merge commit's branch: the commits it brought in, read for revert lines.
+  for (const m of merges) {
+    if (m.parents.length < 2) continue;
+    const branchArgs = ["log", `--format=${BRANCH_FORMAT}`, `^${m.parents[0]}`, ...m.parents.slice(1), "--"];
+    commands.push(printed(root, branchArgs));
+    const branch = git(root, branchArgs);
+    if (branch.status !== 0) {
+      reasons.push(`${GIT_LOG_FAILED}: the branch merged by ${m.sha} — ${branch.err || `git exited ${branch.status}`}`);
+      continue;
+    }
+    for (const rec of branch.out.split("\x1e")) {
+      const [sha = "", message = ""] = rec.replace(/^\n/, "").split("\x1f");
+      if (!sha) continue;
+      m.brought.add(sha);
+      m.introduced += `${message}\n`;
+    }
+  }
+
   // Ancestry is read only when a revert line needs it.
   let landedSet: Set<string> | null = new Set();
-  if (merges.some(m => revertLines(m.body).length > 0)) {
+  if (merges.some(m => revertLines(`${m.body}\n${m.introduced}`).length > 0)) {
     const revListArgs = ["rev-list", window.ref, "--"];
     commands.push(printed(root, revListArgs));
     const revList = git(root, revListArgs);
@@ -284,14 +331,16 @@ export function readRevertRate(
 
   const reverts: RevertMerge[] = [];
   const notCounted: NotCountedMerge[] = [];
+  const undecided: NotCountedMerge[] = [];
   for (const m of merges) {
-    // Ancestry unread: no line counts as landed, so only a merge with no line is decided.
-    const verdict = classifyRevert(m.subject, m.body, sha => landedSet?.has(sha) ?? false);
+    // Ancestry unread: no line counts as landed, so a merge with a line goes to `undecided`.
+    const landed = (sha: string) => (landedSet?.has(sha) ?? false) && !m.brought.has(sha);
+    const verdict = classifyRevert(m.subject, m.body, landed, m.introduced);
     if (verdict.kind === "revert") {
       reverts.push({ sha: m.sha, date: m.date, subject: m.subject, via: verdict.via, reverts: verdict.reverts });
-    } else if (verdict.kind === "trailer-not-landed" && landedSet) {
-      notCounted.push({ sha: m.sha, subject: m.subject, names: verdict.names });
+    } else if (verdict.kind === "trailer-not-landed") {
+      (landedSet ? notCounted : undecided).push({ sha: m.sha, subject: m.subject, names: verdict.names });
     }
   }
-  return reading(merges.length, reverts, notCounted);
+  return reading(merges.length, reverts, notCounted, undecided);
 }
