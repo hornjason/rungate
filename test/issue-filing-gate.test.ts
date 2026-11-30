@@ -1999,8 +1999,15 @@ describe("#1261 removing the wiring is the defect, and these rows see it", () =>
 
     const differs: string[] = [];
     for (const row of rows) {
-      const real = runHook(HOOK, row.cmd);
-      const mutant = runHook(mutantHook, row.cmd);
+      // One checkout per row, and the mutant runs in the REAL hook's (#3087).
+      // The mutant replaces the hook's only read of the working directory, so
+      // a checkout of its own fed none of its assertions. Measured at 1-min
+      // load 13-18: the 8 checkouts were 2.5 s of the case's 4.1 s, the 8
+      // hook spawns 1.5 s. Same directory, same command: only the wiring
+      // differs.
+      const cwd = freshRun();
+      const real = runHook(HOOK, row.cmd, {}, cwd);
+      const mutant = runHook(mutantHook, row.cmd, {}, cwd);
       expect(real.blocked, `real hook on ${row.name}`).toBe(row.realBlocked);
       // A mutant that failed to load exits non-zero and prints nothing, which
       // on this channel reads exactly like an allow. Assert it ran.
@@ -2010,7 +2017,10 @@ describe("#1261 removing the wiring is the defect, and these rows see it", () =>
     }
 
     expect(differs).toEqual(["duplicate", "dropped-category"]);
-  });
+    // 4 checkouts and 8 hook spawns is the work the assertions need (#3087).
+    // It ran 2.8-4.7 s at 1-min load 7-10 and 4.8-5.6 s at load 13-19, at or
+    // past bun's 5 s default. 15 s is 2.7x the slowest of those runs.
+  }, 15_000);
 });
 
 /**
