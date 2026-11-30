@@ -299,9 +299,11 @@ describe("SC-893 of GITHUB-API-MIGRATION-SPEC.md: gh never reaches a subprocess"
  * The reading is the script's own legs, composed in its order: the unticked
  * criteria, the test claims the credit rule accepts, the conformity engine
  * over the unclaimed rest, then the drifted and stale ones removed. It does
- * NOT run the claiming test files, which the script does. CI runs every test
- * file anyway, so on a green tree a claimed criterion's test passes and the
- * two readings are the same set; a red claiming test is red on its own.
+ * NOT run the claiming test files, which the script does, so the two
+ * readings part in one place: a claim whose test fails is in this reading
+ * and not in the script's. CI runs every test file, so that tree is red on
+ * its own, and the failure message says to fix the test first. "a claim
+ * whose test fails is the one place the two readings part" below asserts it.
  * "the reading agrees with the script's own dry run" below holds the
  * composition to the script on a fixture, so a leg the script gains or this
  * drops shows up as a disagreement rather than as a quieter number.
@@ -380,7 +382,9 @@ const BARE_SYNC_BANKED: readonly string[] = [
 ];
 
 const REMEDY_UNBANKED =
-  "a bare `bun scripts/sync-sc-status.ts --dry-run` would tick these. If the criterion is met, tick it " +
+  "a bare `bun scripts/sync-sc-status.ts --dry-run` would tick these once their claiming tests pass. This " +
+  "reading runs no test and the script skips a claim whose test fails, so if a claiming test is red, fix " +
+  "that first. If the criterion is met, tick it " +
   "with `--only <ID>` in a pull request that names the test proving it. If the mention is not a claim, " +
   "move it out of the declaring position (.claude/rules/claiming-sc-coverage.md; #3144 did five). " +
   "Adding it to BARE_SYNC_BANKED banks a drift nobody resolved.";
@@ -393,8 +397,9 @@ describe("#3165: a bare sync-sc-status dry run flips nothing beyond what is bank
   const treeFlips = () => (reading ??= bareSyncFlips(REPO));
 
   test("the reading is non-empty, so the two cases below are not vacuous", () => {
-    // If this ever reaches zero, the bank comes out and the check becomes
-    // "flips nothing", which is what #3165 asked for.
+    // Red at zero, on purpose. When the bank empties, delete this case and the
+    // bank, and assert the reading is [] instead: the zero-flip check #3165
+    // asked for.
     expect(treeFlips().length, "nothing was read at all").toBeGreaterThan(0);
   });
 
@@ -468,21 +473,41 @@ describe("#3165: a bare sync-sc-status dry run flips nothing beyond what is bank
       // from the script it stands in for.
       const root = plant(CLAIMED_TEST);
       try {
-        const script = join(REPO, "scripts", "sync-sc-status.ts");
-        const r = spawnSync("bun", [script, "--dry-run", "--project-root", root], {
-          cwd: root, encoding: "utf-8", timeout: 120_000,
-        });
-        const out = r.stdout + r.stderr;
-        expect(r.status, out).toBe(0);
-        const scripted = [...out.matchAll(/^Would flip \d+ SCs in (\S+): (.+)$/gm)]
-          .flatMap(m => m[2].split(", ").map(id => scopedKey(m[1], id)))
-          .sort();
-        expect(scripted, out).toEqual(["DEMO-SPEC.md::SC-9365", "DEMO-SPEC.md::SC-9366"]);
+        const scripted = scriptedFlips(root);
+        expect(scripted).toEqual(["DEMO-SPEC.md::SC-9365", "DEMO-SPEC.md::SC-9366"]);
         expect(bareSyncFlips(root)).toEqual(scripted);
         expect(readFileSync(join(root, "specs", "DEMO-SPEC.md"), "utf-8"), "a dry run wrote the spec").toBe(SPEC);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
     });
+
+    test("a claim whose test fails is the one place the two readings part, and the remedy says so", () => {
+      // Review of #3175. The script runs each claiming file and skips a claim
+      // whose test fails; this reading runs nothing. That tree is red in CI on
+      // its own, but the failure message must not tell its author to tick.
+      const root = plant('import { test, expect } from "bun:test";\ntest("SC-9365: the demo works", () => expect(1).toBe(2));\n');
+      try {
+        const scripted = scriptedFlips(root);
+        expect(scripted).toEqual(["DEMO-SPEC.md::SC-9366"]);
+        expect(bareSyncFlips(root).filter(k => !scripted.includes(k))).toEqual(["DEMO-SPEC.md::SC-9365"]);
+        expect(REMEDY_UNBANKED).toContain("the script skips a claim whose test fails");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    /** What the script's own dry run says it would flip, read from what it prints. */
+    function scriptedFlips(root: string): string[] {
+      const script = join(REPO, "scripts", "sync-sc-status.ts");
+      const r = spawnSync("bun", [script, "--dry-run", "--project-root", root], {
+        cwd: root, encoding: "utf-8", timeout: 120_000,
+      });
+      const out = r.stdout + r.stderr;
+      expect(r.status, out).toBe(0);
+      return [...out.matchAll(/^Would flip \d+ SCs in (\S+): (.+)$/gm)]
+        .flatMap(m => m[2].split(", ").map(id => scopedKey(m[1], id)))
+        .sort();
+    }
   });
 });
