@@ -84,6 +84,7 @@ import { bodySha, declaredSha, ruleBody } from "../lib/rule-provenance";
 import { generateAgentsMdContent } from "../lib/scaffold/steps";
 import { RULES_NOT_MINIMAL } from "../lib/scaffold/profiles";
 import { tryLoadRungateConfig } from "../lib/config-loader";
+import { structuralCut } from "../lib/source-slice";
 
 const REPO = join(import.meta.dir, "..");
 
@@ -517,5 +518,59 @@ describe("#2930: the generated ship rule names the ship-issue skill, and says wh
     const reason = RULES_NOT_MINIMAL.get("ship-workflow.md");
     expect(reason).toContain('Skill("ship-issue")');
     expect(reason).not.toMatch(OLD_CALL);
+  });
+});
+
+/**
+ * #1656: direct mode is the lane this project ships on, so the work loop's two
+ * pre-PR steps are stated here too. The targeted-test step says to paste the
+ * command and its verbatim output into the PR body, and before the PR opens a
+ * subagent that did not write the change reads the diff with only the issue
+ * beside it. This is the instruction, not an observed run, so neither of the
+ * two criteria the issue names is ticked by it.
+ *
+ * Each step is cut out of "What to do instead" before anything is read off
+ * it, so a phrase elsewhere in the rule cannot satisfy a case. Step 6 keeps
+ * its number: the #925 cut above and two documents outside this file name it.
+ */
+describe("#1656: the direct rule shows the test output and has the diff reviewed before the PR opens", () => {
+  const direct = ruleFor(DIRECT);
+  const steps = structuralCut(direct, "## What to do instead", { endAnchor: "\n## " });
+  // Whitespace folded after the cut: a re-wrapped line is the same instruction.
+  const fold = (text: string) => text.replace(/\s+/g, " ");
+  const testStep = fold(structuralCut(steps, "4. **Run targeted tests**", { endAnchor: "\n5. " }));
+  const reviewStep = fold(structuralCut(steps, "\n5. ", { endAnchor: "\n6. " }));
+
+  test("the targeted-test step says to paste the command and its verbatim output into the PR body", () => {
+    expect(testStep).toContain("verbatim output");
+    expect(testStep).toContain("PR body");
+  });
+
+  test("a fresh-context subagent reviews the diff, given only the diff and the issue, before the PR is opened", () => {
+    expect(reviewStep).toContain("fresh-context subagent");
+    expect(reviewStep).toContain("`git diff origin/main...`");
+    expect(reviewStep).toContain("only the diff and the issue");
+    expect(reviewStep).toContain("findings in the PR body");
+    const review = reviewStep.indexOf("fresh-context subagent");
+    const open = reviewStep.indexOf("open the PR");
+    expect(open, "step 5 no longer says to open the PR").toBeGreaterThan(-1);
+    expect(open, "the review must come before the PR opens").toBeGreaterThan(review);
+  });
+
+  // Review round 1 of #3124: the diff reads committed work only, so the step
+  // commits first; and a fix made after the review re-runs step 4, so the
+  // pasted output is from the tree that ships.
+  test("the review step commits before the diff is read, and a fix after it re-runs step 4", () => {
+    const commit = reviewStep.indexOf("commit");
+    expect(commit, "step 5 does not say to commit").toBeGreaterThan(-1);
+    expect(commit, "the commit must come before the review").toBeLessThan(reviewStep.indexOf("fresh-context subagent"));
+    expect(reviewStep).toContain("re-run step 4");
+  });
+
+  test("the close step keeps its number, and the harness rule carries none of this", () => {
+    expect(steps).toContain("\n6. **Let the PR close the issue");
+    const harness = ruleFor(null);
+    expect(harness).not.toContain("fresh-context subagent");
+    expect(harness).not.toContain("verbatim output");
   });
 });

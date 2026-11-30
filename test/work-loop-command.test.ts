@@ -19,6 +19,7 @@ import { join } from "path";
 import { bunxInvocations, CLI_COMMANDS } from "../lib/cli-commands";
 import { ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, DRY_RUN_COMMAND_PATH, processFiles, WORK_LOOP_COMMAND_PATH } from "../lib/scaffold/process-files";
 import { runScaffoldWriteSteps, writeProcessFiles } from "../lib/scaffold/write-steps";
+import { structuralCut } from "../lib/source-slice";
 import { testCommandDecision } from "../lib/test-command";
 
 const ROOT = join(import.meta.dir, "..");
@@ -194,5 +195,67 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * #1656: between "I think this is done" and "a PR exists", the agent shows what
+ * it ran, and a reviewer with no memory of writing the change reads the diff.
+ * The test step keeps the command and its verbatim output for the body, a new
+ * step before `gh pr create` has a fresh-context subagent review the diff, and
+ * the body carries both. Instructions only: a pasted block shows the block
+ * exists, not that the command ran, so neither criterion the issue names is
+ * ticked by this file.
+ *
+ * Every case cuts its step out first, from its own heading to the next step's
+ * number, so a phrase in another step cannot satisfy it.
+ */
+describe("#1656: the work loop shows the test output and has the diff reviewed before the pull request opens", () => {
+  const declared = "vitest run --reporter=dot";
+  const command = processFiles(false, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+  // Whitespace folded after the cut: a re-wrapped line is the same instruction.
+  const step = (heading: string, next: number) =>
+    structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
+
+  test("the test step keeps the project's own test command and its verbatim output for the pull request", () => {
+    const testStep = step("4. **Test first:**", 5);
+    expect(testStep).toContain("`" + declared + "`");
+    expect(testStep).toContain("verbatim output");
+    expect(testStep).toContain("pull request body");
+  });
+
+  test("a fresh-context review of the diff is its own step, after the tests and before gh pr create", () => {
+    const review = step("5. **Fresh-context review:**", 6);
+    expect(review).toContain("`git diff origin/HEAD...`");
+    expect(review).toContain("only that diff and the issue");
+    const at = ["4. **Test first:**", "5. **Fresh-context review:**", "gh pr create"].map(m => command.indexOf(m));
+    expect(at.filter(i => i < 0), "a step is missing").toEqual([]);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  // Review round 1 of #3124: `git diff origin/HEAD...` reads committed work
+  // only, and step 4 committed only the failing test, so the reviewer could be
+  // handed a diff without the change. And a fix made after the review left the
+  // kept output describing an earlier tree.
+  test("the change is committed before the review reads the diff, and a fix after it re-runs the tests", () => {
+    const testStep = step("4. **Test first:**", 5);
+    const passes = testStep.indexOf("until it passes");
+    expect(passes, "step 4 no longer says until it passes").toBeGreaterThan(-1);
+    expect(testStep.slice(passes)).toContain("commit it");
+    const review = step("5. **Fresh-context review:**", 6);
+    expect(review).toContain("committed work only");
+    expect(review).toContain("run `" + declared + "` again");
+  });
+
+  test("the pull request body carries both: the command with its verbatim output, and the review's findings", () => {
+    const pr = step("6. **Pull request:**", 7);
+    expect(pr).toContain("`Fixes #<N>`");
+    expect(pr).toContain("verbatim output");
+    expect(pr).toContain("the review's findings");
+  });
+
+  test("after the renumbering, the wait step still sends a red check back to the pinned merge", () => {
+    expect(command).toContain("\n7. **Merge pinned:**");
+    expect(step("8. **Wait for it:**", 9)).toContain("pin again from step 7");
   });
 });
