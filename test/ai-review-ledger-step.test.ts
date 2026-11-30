@@ -641,6 +641,63 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
     expect(r.stdout).toContain("NOT recorded");
   });
 
+  /**
+   * Round 2 of review: remedies go before history. Eleven fat prior rounds sit
+   * just under the limit, so this round's remedy is what pushes the body over.
+   * Main's projection carried no remedy and keeps all twelve rounds; evicting
+   * an older round instead would stop carrying whatever only it recorded.
+   * Twelve is the count cap, so a single needless eviction step is visible.
+   */
+  function nearFullWindow(remedy: string | undefined, priorRemedy: string | undefined) {
+    const rounds = Array.from({ length: AI_REVIEW_LEDGER_MAX_ROUNDS - 1 }, (_, i) => ({
+      at: "2026-11-30T00:00:00Z",
+      sha: "cafe",
+      run: `old-${i}`,
+      attempt: "1",
+      round: i + 1,
+      verdict: "BLOCK",
+      findings: [
+        {
+          severity: "high",
+          file: "lib/a.ts",
+          line: 2,
+          summary: `old finding ${i}`,
+          failure_scenario: `${i}`.padEnd(5_000, "x"),
+          ...(i === AI_REVIEW_LEDGER_MAX_ROUNDS - 2 && priorRemedy !== undefined ? { remedy: priorRemedy } : {}),
+        },
+      ],
+    }));
+    const finding: Record<string, unknown> = { severity: "high", file: "lib/a.ts", line: 2, summary: "s", failure_scenario: "given x, returns y" };
+    if (remedy !== undefined) finding.remedy = remedy;
+    return {
+      list: [botComment(5, windowBody(rounds, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))],
+      files: { "lib/a.ts": "one\ntwo\nthree\n" },
+      payload: { verdict: "BLOCK", findings: [finding] },
+    };
+  }
+
+  test("#1528 CONTROL: the near-full window without remedies keeps every round", () => {
+    // The premise of the next case: the remedies are the only thing over.
+    const r = runPersist(nearFullWindow(undefined, undefined));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.doc.rounds).toHaveLength(AI_REVIEW_LEDGER_MAX_ROUNDS);
+    expect(r.stdout).not.toContain("dropped to make this round fit");
+  });
+
+  test("#1528: remedies are removed from every round before any older round is evicted", () => {
+    const r = runPersist(nearFullWindow("y".repeat(8_000), "z".repeat(1_000)));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.doc.rounds, "an older round was evicted to keep a remedy").toHaveLength(AI_REVIEW_LEDGER_MAX_ROUNDS);
+    expect(r.stdout).not.toContain("dropped to make this round fit");
+    const marked = r.doc.rounds.map((e: Record<string, unknown>) => e[AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD] === true);
+    // This round and the one prior round that carried a remedy; no other.
+    expect(marked).toEqual([...Array(AI_REVIEW_LEDGER_MAX_ROUNDS - 2).fill(false), true, true]);
+    for (const e of r.doc.rounds) expect("remedy" in e.findings[0]).toBe(false);
+    // Removed whole: every other field of every round is untouched.
+    expect(r.doc.rounds[0].findings[0].failure_scenario).toBe("0".padEnd(5_000, "x"));
+    expect(r.stdout, "dropping the remedies was silent").toContain("recorded without its remedies");
+  });
+
   test("#1528: a recorded blocking finding with no remedy still reads back BLOCKED", () => {
     // Optional, so its absence is a reading ("no remedy offered") and never
     // BLOCKING_FINDING_INCOMPLETE, which would make the round UNMEASURED.
