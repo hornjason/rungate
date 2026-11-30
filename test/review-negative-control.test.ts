@@ -1888,8 +1888,8 @@ function leakRepo(files: Record<string, string>): string {
     if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
   };
   git("init", "--quiet");
-  git("config", "user.email", "control@test");
-  git("config", "user.name", "Review control");
+  git("-C", dir, "config", "user.email", "control@test");
+  git("-C", dir, "config", "user.name", "Review control");
   for (const [path, text] of Object.entries(files)) {
     Bun.spawnSync(["mkdir", "-p", join(dir, path, "..")]);
     writeFileSync(join(dir, path), text);
