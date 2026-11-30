@@ -94,8 +94,14 @@ const CHECKED_SC_BASELINE = 261;
  * that sum, the margin #1718, #2045 and #2495 chose.
  * Ticking CRC-B10 (#2647), proved by `test/ai-review-model-alias.test.ts`,
  * then took the live count to 362, inside the same bound.
+ *
+ * 380 -> 400 on 2026-11-29 (#2924). Honest ticks since brought the live count
+ * to 380, and ticking CRC-B15, proved by `test/ai-review-plan-evidence.test.ts`
+ * and `test/ai-review-changed-files-step.test.ts`, took it to 381. The split's
+ * halves sum to 374 (150 + 224). 400 is 19 above the live 381 and 26 above
+ * that sum, the margin #1718, #2045 and #2495 chose.
  */
-const UNMATCHED_BACKSTOP = 380;
+const UNMATCHED_BACKSTOP = 400;
 function specFiles(): string[] {
   return readdirSync(SPECS_DIR).filter(f => f.endsWith(".md"));
 }

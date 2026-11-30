@@ -585,7 +585,12 @@ const UNCLAIMED_RATCHET = 150;
 // by its old name in either form, a reading of the whole tree that no
 // registered pattern expresses; test/ship-skill-name.test.ts names it
 // (2026-11-28).
-const CLAIMED_UNBINDABLE = 223;
+// 224: CRC-B15 (#2924) ticked by `sync-sc-status --only CRC-B15` — the review
+// job writes the plan-issues dry run for a changed ADR with a Decomposition
+// table, a reading of a generated workflow step that no registered pattern
+// expresses; the CRC-B15 describes in test/ai-review-plan-evidence.test.ts
+// name it (2026-11-29).
+const CLAIMED_UNBINDABLE = 224;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
