@@ -399,7 +399,7 @@ export const AI_REVIEW_FINDINGS_ADJUDICATED = true;
 /**
  * The npm package the generated job fetches the adjudicator from (#1013).
  *
- * The job runs `bunx <package>@<generating version> <command> <payload>` and
+ * The job runs `bunx <package>@<version> <command> <payload>` and
  * nothing else. Three routes to running the reader were measured on #1013 and
  * this is the only one that is not a security regression:
  *
@@ -414,8 +414,10 @@ export const AI_REVIEW_FINDINGS_ADJUDICATED = true;
  *   `node_modules` into the workspace, and names its version in the generated
  *   file, so it cannot drift without the file changing.
  *
- * The version is the GENERATING version, passed in rather than read here —
- * this module has no relative imports (see `AiReviewActionRefs`). A tree whose
+ * The version is passed in rather than read here — this module has no
+ * relative imports (see `AiReviewActionRefs`). It is the one `ci.reviewPin`
+ * declares (#1665, `reviewPinConfig`), or with no key the GENERATING version,
+ * which is the case the rest of this paragraph describes. A tree whose
  * version is not yet on the registry emits a command that cannot resolve, and
  * that is the same correct-but-not-yet-resolvable output `harnessDevDepRange`
  * in `lib/scaffold/steps.ts` has emitted since #364. It is not silent: a
@@ -2322,7 +2324,8 @@ export const AI_REVIEW_LINE_COUNTS_TITLE = "AI review line counts";
  *
  * `bunx rungate@<generating version>`, the pin `adr-accepted.yml` runs
  * `plan-issues --decompose --write` with, so the evidence is the parse that
- * merge would use. From a fresh empty directory (`AI_REVIEW_FRESH_CWD`), never
+ * merge would use. A `ci.reviewPin` (#1665) moves this command and not
+ * adr-accepted's, so under a pin the two parse with different releases. From a fresh empty directory (`AI_REVIEW_FRESH_CWD`), never
  * the checkout or the findings directory, for the reason that constant gives;
  * `--project-root` names the checkout instead, so the plan's label and the
  * criterion ids it checks are the repository's. `GITHUB_TOKEN`, because
@@ -8209,10 +8212,11 @@ ${roundTranscriptsShell("round_execs", "    ")}
     # rather than assumed: \`main\` at the \`v0.8.2\` tag reads \`argv[0]\` and
     # nothing else, so a second positional is a no-op on the adjudicator npm
     # serves today. A consumer gets the scope reading when it re-scaffolds
-    # onto a release that carries it — the generated step runs
-    # \`bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@<generating version>\`, so the
-    # workflow and its adjudicator always come from the SAME release and
-    # cannot skew apart.
+    # onto a release that carries it — with no ci.reviewPin the generated step
+    # runs \`bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@<generating version>\`, so the
+    # workflow and its adjudicator come from the SAME release. A pin (#1665)
+    # can put an older adjudicator under a newer workflow, by the consumer's
+    # choice; docs/guides/AI-REVIEW-ROLLBACK.md says what to check first.
     #
     # It is quoted and unconditional. An empty value is \`NOT_SUPPLIED\` in
     # the reader, which is exactly the state before this step existed — so a
