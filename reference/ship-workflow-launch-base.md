@@ -9,8 +9,11 @@ updated: 2026-11-30
 # Ship workflow — check the launch base first (harness mode)
 
 Moved verbatim from `.claude/rules/ship-workflow.md` (#3145), which loads on
-every turn and keeps a one-line pointer here. "Here" in the first sentence
-below meant that file. Read this before a `Skill("ship-issue")` run.
+every turn and keeps a one-line pointer here. Two phrases below still read
+from that file: "here" in the first sentence is that file, and "the mode
+above" is its mode section at the top (today `## Direct-ship mode`), which is
+generated from `ship` in `.claude/rungate/config.json`. Read that section for
+whether the harness is in use. Read this before a `Skill("ship-issue")` run.
 
 ## Project-owned: when the harness IS in use, check the launch base first
 
