@@ -27,11 +27,16 @@
  * Decided per line, from what the scaffold writes:
  *
  * - `AGENTS.md`: rungate's, except under `## Hard Constraints`.
- * - A rule or command: rungate's, except under `## Project-owned`, exactly
- *   when the project's next scaffold rewrites it (#2860). That is
- *   `decideRuleWrite`, the scaffold's own decider, asked over the project's
- *   own generated set (`projectGeneratedSet`): the rules `scanProject` and
- *   the recorded profile give, and the process commands. A stamped file the
+ * - A rule or command: rungate's, except under `## Project-owned`, when
+ *   `decideRuleWrite`, the scaffold's own decider, would rewrite it against
+ *   the project's own generated set (`projectGeneratedSet`): the rules
+ *   `scanProject` and the recorded profile give, and the process commands
+ *   (#2860). The rules' text is `scanProject`'s, not the scaffold's inline
+ *   scan in `lib/scaffold/steps.ts`, and the two differ in one place measured
+ *   (review of #3135): under the legacy `.claude/rungate.json`, key-files.md's
+ *   config row. There an unstamped key-files.md identical to the scaffold's
+ *   output reads as the project's, as it did before #2860, while the scaffold
+ *   adopts it. A stamped file the
  *   set does not hold is the project's: no scaffold rewrites it, and its
  *   findings say to delete it (`orphanNote`). A preserved file with no stamp,
  *   a pre-stamp scaffold's output included, is the project's; its findings
@@ -139,7 +144,9 @@ const ruleOrCommand = (file: string): boolean => file.startsWith(".claude/rules/
 
 /**
  * The project's own generated set: the scaffold's rules over `scanProject`
- * of this tree, kept by the recorded profile, and its process commands. A
+ * of this tree (whose text differs from the scaffold's own scan only in
+ * key-files.md under the legacy config; see the module doc), kept by the
+ * recorded profile, and its process commands. A
  * rule written only when the tree has what it routes (`specs-routing.md`
  * needs specs) is in it exactly when this tree has that. With no profile
  * read, a rule every profile writes is in it, and one only some write is

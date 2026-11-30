@@ -423,8 +423,8 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
 });
 
 /**
- * #2860: the audit's owner for every rule and command file is the decision
- * the project's own next scaffold makes. The scaffold records the profile it
+ * #2860: the audit's owner for a rule or command file is `decideRuleWrite`'s
+ * decision over the project's own generated set. The scaffold records the profile it
  * ran with in `.claude/scaffold-profile.json`, the audit builds the project's
  * generated set from `scanProject` and that profile, and it asks
  * `decideRuleWrite` of each file. With no profile recorded, the files the
@@ -499,7 +499,7 @@ describe("#2860: the audit reads a rule's owner from the project's own generated
     expect(audit.findings.filter(f => f.file === ".claude/rules/key-files.md" && f.lint === "template-artifact").map(f => f.owner)).toEqual(["harness"]);
   });
 
-  test("on the default profile, the owner the audit gives every rule and command file is the action scaffold --fix prints for it", () => {
+  test("on the default profile with a directory config, the owner the audit gives every rule and command file is the action scaffold --fix prints for it", () => {
     const root = planted();
     const at = (rel: string) => join(root, rel);
     const read = (rel: string) => readFileSync(at(rel), "utf-8");
