@@ -48,6 +48,13 @@ If you skip any step, the session is invalid.
   findings as prose and let the DA write it. See #296.
 - **SCs without tests are wishes** — add the test in the same session you add the SC.
 
+## Non-goals
+
+- Shipping fast for its own sake: the product is a report you can trust, not the automation (SUCCESS.md).
+- Treating a green suite, a passing gate or a merged PR as success on its own (SUCCESS.md, "What is not success").
+- Using a spec as the to-do list: work comes off the tracker (AGENTS.md, rule 1).
+- Treating local hooks as a security boundary: they guard against accidents, and CI decides merges (ADR-027).
+
 ## Project-Specific References
 
 - Council synthesis output: `~/.rungate/{slug}/council-synthesis.json`
