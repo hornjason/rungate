@@ -24,8 +24,9 @@
  * state to `distributionViolations`. No production code calls it. The pin
  * does not read it and still has no tolerance: `test/publish-window.test.ts`
  * asserts that no workflow names this module, no command a workflow pins
- * imports it, and nothing outside `test/` calls `publishState`. What keeps the merge block from
- * recurring is the release order in `docs/guides/RELEASING.md`: tag a
+ * imports it, and nothing outside `test/` calls `publishState`. What keeps
+ * the merge block from recurring is the release order in
+ * `docs/guides/RELEASING.md`: tag a
  * release-branch commit, publish, and only then merge, so `main` never
  * carries a pin to a version npm does not serve. Measured for #1226 on
  * 2026-11-30: all 36 versions from 0.8.8 to 0.8.49 were on npm before they
@@ -159,8 +160,10 @@ export function registryHasTreeVersion(s: PublishState): boolean {
  * The count starts at `latest`, not at the newest entry. A version published
  * after `latest` under another dist-tag is not one a consumer had before it,
  * and taking the second-newest by time returned `latest` itself in that case
- * (#3108 review). When `latest` has no usable publish time, the newest entry
- * is the anchor, as before.
+ * (#3108 review). When `latest` has no usable publish time, nothing says what
+ * came before it, so the answer is `null`, not a guess: anchoring at the
+ * newest entry instead could name a release published after `latest`, and
+ * the standing line would then be allowed to name it.
  */
 export function previousPublished(p: Packument): string | null {
   const dated = p.versions
@@ -169,7 +172,8 @@ export function previousPublished(p: Packument): string | null {
     .filter(x => !Number.isNaN(x.t))
     .sort((a, b) => b.t - a.t);
   const at = dated.findIndex(x => x.v === p.latest);
-  return dated[(at === -1 ? 0 : at) + 1]?.v ?? null;
+  if (at === -1) return null;
+  return dated[at + 1]?.v ?? null;
 }
 
 /**
@@ -215,8 +219,16 @@ export async function readPackument(
  * version can never be a release tag, so refusing it costs nothing and closes
  * the door on `--all`, `HEAD`, `""` and anything else that would be read as
  * something other than a name.
+ *
+ * Written so that no input can be split more than one way. The earlier form,
+ * `(?:[-+][0-9A-Za-z.-]+)*`, put `-` in both the delimiter and the class, so
+ * a run of hyphens followed by a non-version character backtracked through
+ * every grouping before refusing: about 480 ms per call on bun 1.3.14 at 60
+ * hyphens (#3108 review). This form accepts exactly the same strings. A group
+ * opened by `-` always merged into the one before it, so only `+` can open a
+ * second group. The two forms agreed on 200,000 random tails.
  */
-const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/;
+const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+(?:\+[0-9A-Za-z.-]+)*)?$/;
 
 /**
  * When `v<version>` was tagged **on the remote**, or `null`.

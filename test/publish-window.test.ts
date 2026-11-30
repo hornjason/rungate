@@ -39,6 +39,7 @@ import {
   previousPublished,
   publishState,
   readPackument,
+  releaseTagTime,
   type Packument,
 } from "../lib/publish-window";
 
@@ -243,6 +244,25 @@ describe("#1237 the release immediately before the current one", () => {
     expect(previousPublished(p)).toBe("0.8.0");
   });
 
+  test("when `latest` has no publish time, the previous release is unknown, not guessed", () => {
+    // #3108 review, round 2. 0.8.1 has no time, so it is not in the dated
+    // list at all; anchoring at the newest entry instead returned 0.8.2, a
+    // release published AFTER `latest` under another dist-tag, which would
+    // let the standing line name a version no default install gets.
+    const p: Packument = {
+      latest: "0.8.1",
+      versions: ["0.8.0", "0.8.1", "0.8.2", "0.8.3"],
+      time: {
+        created: "2026-09-19T18:59:54.974Z",
+        modified: "2026-10-25T00:00:00.000Z",
+        "0.8.0": "2026-10-22T15:15:23.092Z",
+        "0.8.2": "2026-10-24T00:00:00.000Z",
+        "0.8.3": "2026-10-25T00:00:00.000Z",
+      },
+    };
+    expect(previousPublished(p)).toBeNull();
+  });
+
   test("a version with no time entry is not ordered ahead of one that has", () => {
     const p: Packument = {
       latest: "0.8.1",
@@ -250,6 +270,18 @@ describe("#1237 the release immediately before the current one", () => {
       time: { ...REGISTRY.time },
     };
     expect(previousPublished(p)).toBe("0.8.0");
+  });
+});
+
+describe("#3108 the version check refuses a crafted string in linear time", () => {
+  test("a run of hyphens ending in a non-version character is refused at once", () => {
+    // #3108 review, round 2: `[-+]` and the class both held `-`, so a run of
+    // hyphens could be split many ways before the match failed. Measured on
+    // bun 1.3.14 with 60 hyphens: about 480 ms per call, then a refusal.
+    const crafted = `0.0.0-${"-".repeat(60)}!`;
+    const started = performance.now();
+    expect(releaseTagTime(import.meta.dir, crafted)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });
 
@@ -389,30 +421,31 @@ describe("#1226 the adjudicator pin does not read the publish window", () => {
     }
   });
 
-  /** Every non-test source that calls `publishState(`, other than its definition. */
+  /**
+   * Every file outside `test/` that calls `publishState(`, other than its
+   * definition. The whole tree is walked, not a list of directories: round 2
+   * of the #3108 review showed a caller under `evals/` or at the root passing
+   * a six-directory scan. Markdown is skipped, because prose quoting a call
+   * is not a call.
+   */
   function publishStateCallers(root: string): string[] {
     const out: string[] = [];
     const walk = (rel: string): void => {
-      const abs = join(root, rel);
-      if (!existsSync(abs)) return;
-      for (const name of readdirSync(abs)) {
-        const child = join(rel, name);
-        if (name === "node_modules" || name.startsWith(".")) continue;
+      for (const name of readdirSync(join(root, rel))) {
+        const child = rel === "" ? name : join(rel, name);
+        if (name === "node_modules" || child === ".git" || child === "test") continue;
         if (statSync(join(root, child)).isDirectory()) walk(child);
-        else if (/\.(ts|js)$/.test(name) && !/\.test\.ts$/.test(name)) {
+        else if (!name.endsWith(".md")) {
           const text = readFileSync(join(root, child), "utf-8").replace(/export function publishState\(/g, "");
           if (/\bpublishState\(/.test(text)) out.push(child);
         }
       }
     };
-    for (const d of PRODUCTION_DIRS) walk(d);
+    walk("");
     return out.sort();
   }
 
-  /** Where a production caller could live. `test/` is left out on purpose. */
-  const PRODUCTION_DIRS = ["lib", "scripts", "gates", "bin", "hooks", "workflows"];
-
-  test("publishState has no caller outside the tests, which is what the two comments say", () => {
+  test("publishState has no caller outside test/, which is what the two comments say", () => {
     // The `RegistryReading` comment and this module's header say the
     // classification is computed only under `bun test`, by
     // test/distribution-standing.test.ts, and handed to distributionViolations.
@@ -429,7 +462,22 @@ describe("#1226 the adjudicator pin does not read the publish window", () => {
       writeFileSync(join(dir, "lib", "publish-window.ts"), "export function publishState(r) { return r; }\n");
       writeFileSync(join(dir, "lib", "gate.ts"), "const s = publishState(reading);\n");
       writeFileSync(join(dir, "test", "x.test.ts"), "publishState(reading);\n");
-      expect(publishStateCallers(dir)).toEqual([join("lib", "gate.ts")]);
+      writeFileSync(join(dir, "test", "helper.ts"), "publishState(reading);\n");
+      mkdirSync(join(dir, "evals", "control"), { recursive: true });
+      writeFileSync(join(dir, "evals", "control", "run.ts"), "publishState({ treeVersion });\n");
+      writeFileSync(join(dir, "tool.ts"), "publishState(r);\n");
+      mkdirSync(join(dir, ".claude", "hooks"), { recursive: true });
+      writeFileSync(join(dir, ".claude", "hooks", "h.ts"), "publishState(r);\n");
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      writeFileSync(join(dir, "docs", "note.md"), "Call `publishState(r)` to classify.\n");
+      mkdirSync(join(dir, "lib", "node_modules", "dep"), { recursive: true });
+      writeFileSync(join(dir, "lib", "node_modules", "dep", "i.js"), "publishState(r);\n");
+      expect(publishStateCallers(dir)).toEqual([
+        join(".claude", "hooks", "h.ts"),
+        join("evals", "control", "run.ts"),
+        join("lib", "gate.ts"),
+        "tool.ts",
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
