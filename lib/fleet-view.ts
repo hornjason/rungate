@@ -219,6 +219,16 @@ export function rollupOf(checkRuns: readonly any[], status?: { state?: string; t
   return "success";
 }
 
+/**
+ * A pull request's CI from its two reads, `null` for a read that failed.
+ * Either one missing is `unmeasured`: the other read alone can be green while
+ * the missing one holds the failure.
+ */
+export function ciFrom(runs: { total_count?: number; check_runs?: any[] } | null, status: { state?: string; total_count?: number } | null): string | undefined {
+  if (runs === null || status === null) return "unmeasured";
+  return rollupOf(runs.check_runs ?? [], status);
+}
+
 /** The REST payloads `trackerFrom` joins. Each list is every page of its endpoint, flattened. */
 export interface RestPayloads {
   /** `GET repos/{repo}/issues?state=open`, pull requests included as the endpoint returns them. */
@@ -314,10 +324,11 @@ export async function fleetView(r: FleetReaders, now: number, liveMs = LIVE_MS):
   for (const s of sessions) {
     const id = s.sessionId;
     const tail = id ? await r.transcript(id) : { cwd: undefined, heard: new Map() };
-    const dir = tail.cwd ?? s.cwd;
-    const repo = dir ? r.repoOf(dir) : undefined;
     const branch = s.cwd ? r.branchOf(s.cwd) : undefined;
     const fromBranch = branch ? issueFromBranch(branch) ?? undefined : undefined;
+    // A branch-named issue belongs to the launch checkout's repository, wherever the transcript moved since.
+    const dir = fromBranch !== undefined ? s.cwd : tail.cwd ?? s.cwd;
+    const repo = dir ? r.repoOf(dir) : undefined;
     const fromName = issueInName(s.name ?? "");
     let helpers: SessionInput["helpers"] = [];
     let unmeasured: string | undefined;
@@ -593,8 +604,7 @@ async function liveTracker(repo: string, dirs: string[], wanted: Set<number>, li
         read(gh(`repos/${repo}/commits/${sha}/check-runs?per_page=100`, false), null),
         read(gh(`repos/${repo}/commits/${sha}/status`, false), null),
       ]);
-      if (runs === null && status === null) return;
-      ci.set(p.number, rollupOf(runs?.check_runs ?? [], status ?? undefined));
+      ci.set(p.number, ciFrom(runs, status));
     }),
   );
   const t = trackerFrom(repo, { openIssues, pulls, board, fetched, ci }, wanted);

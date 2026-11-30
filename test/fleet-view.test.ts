@@ -26,6 +26,7 @@ import {
   heardIn,
   parseAgents,
   renderFleet,
+  ciFrom,
   rollupOf,
   trackerFrom,
   type FleetReaders,
@@ -133,6 +134,19 @@ describe("#3055: how a row names its issue", () => {
     expect(bg.issue).toBe(4400);
     expect(bg.issueVia).toBe("branch");
     expect(bg.work).toMatchObject({ number: 4400, lane: "Backlog" });
+  });
+
+  test("a session's branch-named issue is read in its launch checkout's repository, not the one its transcript moved into", async () => {
+    // #3190 review: bg-9999 launched in /work/wt-4400 (acme/widgets, rg/4400-...) and its transcript ends in an acme/other checkout.
+    const moved = readers({
+      transcript: async id => (id.startsWith("cccccccc") ? { cwd: "/elsewhere/other", heard: new Map() } : id.startsWith("aaaaaaaa") ? heardIn(COORD_1_TRANSCRIPT) : { heard: new Map() }),
+      repoOf: dir => (dir.startsWith("/work/") ? REPO : dir.startsWith("/elsewhere/") ? "acme/other" : undefined),
+    });
+    const view = await fleetView(moved, NOW);
+    const bg = view.sessions[2]!;
+    expect(bg).toMatchObject({ repo: REPO, issue: 4400, issueVia: "branch", work: { number: 4400, lane: "Backlog" } });
+    expect(view.flags).toContain("widgets#4400 bg-9999 (session), board says Backlog");
+    expect(view.flags.some(f => f.startsWith("other#4400"))).toBe(false);
   });
 
   test("a session is not credited with the branch of the worktree its transcript moved into", async () => {
@@ -295,6 +309,16 @@ describe("#3055: the REST join", () => {
   test("closing words are GitHub's keywords before a bare #N", () => {
     expect(closesIn("Fixes #12, closes #13 and resolved: #14")).toEqual([12, 13, 14]);
     expect(closesIn("see #15; fixes acme/other#16; prefix #17")).toEqual([]);
+  });
+
+  test("CI whose check runs or statuses could not be read is unmeasured, never the other read's verdict", () => {
+    // #3190 review: a failed check-runs read beside a green combined status read as CI success.
+    const green = { state: "success", total_count: 1 };
+    const runs = { total_count: 1, check_runs: [{ status: "completed", conclusion: "success" }] };
+    expect(ciFrom(null, green)).toBe("unmeasured");
+    expect(ciFrom(runs, null)).toBe("unmeasured");
+    expect(ciFrom(runs, green)).toBe("success");
+    expect(ciFrom({ total_count: 1, check_runs: [{ status: "completed", conclusion: "failure" }] }, green)).toBe("failure");
   });
 
   test("the CI rollup: any failure fails, then anything unfinished is pending", () => {
