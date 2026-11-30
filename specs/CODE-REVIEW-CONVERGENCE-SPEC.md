@@ -2072,8 +2072,9 @@ CRC-B8 (every finding answered — CRC-C3 from Phase 0 is half of it), CRC-A8
 CRC-M6 (four outcome buckets; one of four is evidence-derived today),
 CRC-M10 (revert and incident rates), CRC-M1/M3/M4/M5 (an incident case set
 and a daily rescore), CRC-M7 (a finding carries no remedy, so the control's
-own number is UNMEASURED), CRC-E3 and CRC-E9 (a second classifier, and a
-ledger that carries a tier to loosen against).
+own number is UNMEASURED), CRC-E9 (a ledger that carries a tier to loosen
+against). CRC-E3, the second classifier placed here beside it, shipped with
+#1662.
 
 **Five more belong here and were unplaced until 2026-10-28.** CRC-M2 (the
 case set's cases are expert-confirmed — a human act, but one this repository

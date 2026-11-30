@@ -253,6 +253,16 @@ export function alwaysHighReason(
   path: unknown,
   sensitivePaths: readonly string[] = [],
 ): RiskReason | null {
+  // A string here would be iterated letter by letter, and "b" from "billing"
+  // is a prefix of "b/x.ts". There is no refusal to return from this function,
+  // so it throws; `admit` refuses the same input before `classifyChange` gets
+  // here.
+  if (!Array.isArray(sensitivePaths)) {
+    throw new TypeError(
+      "alwaysHighReason: sensitivePaths must be a list of directories; " +
+        "classifyChange refuses anything else as SENSITIVE_PATH_UNREADABLE",
+    );
+  }
   for (const prefix of ALWAYS_HIGH_PREFIXES) {
     if (underPrefix(path, prefix)) return "CI_WORKFLOW_FILE";
   }
@@ -336,10 +346,12 @@ function admit(change: ChangeUnderReview): Admission {
     refused: unmeasured(refusals, detail),
   });
 
-  if (changedFiles === null) {
+  // Not only `null`: a config or caller can hand over one path where a list
+  // belongs, and reading it as a list would throw, not refuse.
+  if (changedFiles === null || !Array.isArray(changedFiles)) {
     return refuse(["CHANGED_FILES_UNREADABLE"], [
-      "The changed-file list could not be read. A change whose extent is " +
-        "unknown is UNMEASURED, never low risk.",
+      "The changed-file list could not be read as a list. A change whose " +
+        "extent is unknown is UNMEASURED, never low risk.",
     ]);
   }
   if (changedFiles.length === 0) {
@@ -347,6 +359,14 @@ function admit(change: ChangeUnderReview): Admission {
       "The changed-file list was read and is empty. Either the change " +
         "touches nothing, or the list was produced wrongly; those are " +
         "different facts and neither is low risk.",
+    ]);
+  }
+
+  if (!Array.isArray(sensitivePaths)) {
+    return refuse(["SENSITIVE_PATH_UNREADABLE"], [
+      `The configured sensitive paths are not a list: ` +
+        `${JSON.stringify(sensitivePaths)}. Write them as a list of ` +
+        `directories, even when there is one.`,
     ]);
   }
 

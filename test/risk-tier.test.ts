@@ -190,6 +190,28 @@ describe("CRC-E4: any CI workflow file, and any owner path, always needs a human
     }
   });
 
+  test("E4-8d: a list field that is not a list is refused, never thrown", () => {
+    // A JSON config can write one path where a list belongs. Both entry
+    // points must hand that back as UNMEASURED, the reading the module
+    // promises for anything it cannot read, and not throw a TypeError.
+    for (const changedFiles of ["package.json", 42, {}, true]) {
+      const change = { changedFiles, linesChanged: 1 } as never;
+      const r = classifyChange(change);
+      expect(r.tier, JSON.stringify(changedFiles)).toBeNull();
+      expect(r.refusals, JSON.stringify(changedFiles)).toEqual(["CHANGED_FILES_UNREADABLE"]);
+      expect(secondOpinion(change), JSON.stringify(changedFiles)).toBeNull();
+    }
+    for (const sensitivePaths of ["billing/", 42, null, {}]) {
+      const change = { changedFiles: ["package.json"], linesChanged: 1, sensitivePaths } as never;
+      const r = classifyChange(change);
+      expect(r.tier, JSON.stringify(sensitivePaths)).toBeNull();
+      expect(r.refusals, JSON.stringify(sensitivePaths)).toEqual(["SENSITIVE_PATH_UNREADABLE"]);
+      expect(secondOpinion(change), JSON.stringify(sensitivePaths)).toBeNull();
+    }
+    // The control: an ABSENT sensitive-path list is no list, not a bad one.
+    expect(classifyChange({ changedFiles: ["lib/a.ts"], linesChanged: 1 }).tier).toBe("low");
+  });
+
   test("E4-8c: a readable prefix still works, with or without a trailing slash", () => {
     // The control. Without it, "refuse every configured prefix" passes E4-8b.
     for (const good of ["billing", "billing/", "billing//"]) {
@@ -513,5 +535,16 @@ describe("lib/repo-path.ts — the one spelling both callers compare in", () => 
     // layer up, never an escalation reason here.
     expect(alwaysHighReason(42)).toBeNull();
     expect(alwaysHighReason("lib/my file.ts", ["lib"])).toBeNull();
+  });
+
+  test("RP-4b: alwaysHighReason will not read a string as a list of one-letter prefixes", () => {
+    // Iterating "billing" yields "b", "i", ... and "b" is a prefix of "b/x.ts",
+    // so a string here would report OWNER_SENSITIVE_PATH for a path nobody
+    // listed. It has no refusal to return, so it throws; classifyChange
+    // refuses the same input first (E4-8d) and never reaches it.
+    expect(() => alwaysHighReason("b/x.ts", "billing" as never)).toThrow(TypeError);
+    // The control: the same prefix in a list is read as one prefix.
+    expect(alwaysHighReason("b/x.ts", ["billing"])).toBeNull();
+    expect(alwaysHighReason("billing/x.ts", ["billing"])).toBe("OWNER_SENSITIVE_PATH");
   });
 });
