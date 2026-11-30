@@ -730,10 +730,12 @@ failure is that two of three did not block on it.
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
 of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
-`leaked` when any base held `evals/ai-review-control/subjects/`, `clean` when
-every base was read and none did, `unknown` when none was read. Read on
-2026-11-30 with `gh api` from each pull request's recorded base, so none is
-`unknown`. A reading that is not `clean` is `UNMEASURED` as a verdict from the
+`leaked` when any base held `evals/ai-review-control/subjects/` or
+`test/review-negative-control.test.ts`, the two paths `check-base` refuses;
+`clean` when every base was read for both and held neither; `unknown` when
+none was read. Read on 2026-11-30 with `gh api` from each pull request's
+recorded base, so none is `unknown`. Every base before the sixth readings'
+held both; `fba4f6b4` held neither. A reading that is not `clean` is `UNMEASURED` as a verdict from the
 diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
 copied the manifest scores exactly as one that read the code.
 

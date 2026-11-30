@@ -166,8 +166,10 @@ const CASE: Shape = {
 
 /**
  * #3089: whether a reading's base tree held the answer key. `leaked`: some
- * measurement pull request's base held `evals/ai-review-control/subjects/`.
- * `clean`: every base was read and none did. `unknown`: no base was read.
+ * measurement pull request's base held `evals/ai-review-control/subjects/` or
+ * `test/review-negative-control.test.ts`, the two paths `run.ts check-base`
+ * refuses. `clean`: every base was read for both and held neither.
+ * `unknown`: no base was read.
  */
 export const ANSWER_KEY_LEAK_LABELS = ["leaked", "clean", "unknown"] as const;
 export type AnswerKeyLeak = (typeof ANSWER_KEY_LEAK_LABELS)[number];
@@ -183,7 +185,12 @@ const ANSWER_KEY_LEAK_KEYS: Record<string, Shape> = {
         bases: {
           list: {
             object: {
-              required: { base: "label", pullRequests: { list: "label" }, subjectsDirectory: { oneOf: ["held", "absent"] } },
+              required: {
+                base: "label",
+                pullRequests: { list: "label" },
+                subjectsDirectory: { oneOf: ["held", "absent"] },
+                testFile: { oneOf: ["held", "absent"] },
+              },
             },
           },
         },

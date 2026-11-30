@@ -1915,8 +1915,9 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
   const SG_NAMES = answerNames(SUBJECTS, SG);
 
   /** What the base trees read say: leaked if any held the subjects directory, clean if each was read and none did, unknown if none was read. */
-  const fromBases = (bases: { subjectsDirectory: string }[]) =>
-    bases.length === 0 ? "unknown" : bases.some(b => b.subjectsDirectory === "held") ? "leaked" : "clean";
+  // Review round 2 of #3152: over both answer-key paths, as check-base refuses them, not the subjects directory alone.
+  const fromBases = (bases: { subjectsDirectory: string; testFile: string }[]) =>
+    bases.length === 0 ? "unknown" : bases.some(b => b.subjectsDirectory === "held" || b.testFile === "held") ? "leaked" : "clean";
 
   /** Every pull request number a block's protocol, cases or draws name. */
   function namedPullRequests(block: any): number[] {
@@ -1951,7 +1952,15 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
       expect(read, `${b.name} carries a label and not the base trees it was read from`).toBeDefined();
+      for (const base of read.bases) {
+        expect([base.subjectsDirectory, base.testFile], `${b.name} base ${base.base}: both answer-key paths are read`).toEqual([
+          expect.stringMatching(/^(held|absent)$/),
+          expect.stringMatching(/^(held|absent)$/),
+        ]);
+      }
       expect(b.answerKeyLeak, `${b.name}'s label is not what its base trees say`).toBe(fromBases(read.bases));
+      // The reviewer's case: the subjects directory cut, the test file kept, is still a leak.
+      expect(fromBases([{ subjectsDirectory: "absent", testFile: "held" }])).toBe("leaked");
       const listed = new Set(read.bases.flatMap((x: { pullRequests: string[] }) => namedPullRequests({ cases: x.pullRequests.map(pullRequest => ({ pullRequest })) })));
       const named = namedPullRequests(raw(b.name));
       expect(named.length, `${b.name} names no pull request, so nothing ties its label to a tree`).toBeGreaterThan(0);
