@@ -26,17 +26,35 @@
  * dormant until the next publish. Worse here, because a published package
  * carries a version number and a working tree carries nothing at all.
  *
- * ## This is a READING. It does not move anything
+ * ## The READING does not move anything — and #3067's one exception
  *
- * No `fetch`, no `merge`, no write of any kind. Silently updating a directory
- * somebody is executing from is worse than saying it is old: the operator
- * loses the one moment where they could have noticed, and a hook changing
- * under a running session is a failure mode nobody is looking for. Every git
- * invocation below is a query.
+ * `directoryCurrency` and everything it calls make no `fetch`, no `merge`, no
+ * write of any kind: every git invocation in the reading is a query. That was
+ * #1216's argument — silently updating a directory somebody executes from
+ * costs the operator the moment they could have noticed.
  *
- * Not fetching has a consequence the reading must own: the base is the
- * TARGET directory's own `origin/main`, whose freshness depends on when that
- * tree last fetched. A tree that has never fetched can read `current` against
+ * #3067 (Jason, 2026-11-29) answers that argument instead of overriding it:
+ * `syncFolderToOriginMain` fast-forwards ONE shape — HEAD on `main` or parked
+ * on a snapshot of `origin/main`, no git operation in progress, no tracked
+ * edits, no locked file and no filtered file in the update's path — and it is
+ * NOT silent. It reports
+ * `updated <old>..<new> (N commits)` and every merged commit that touched
+ * `hooks/`, so the moment of noticing moves to the line that says what
+ * changed. Every other shape is reported and left exactly as it was. The
+ * measured cost of the old rule was rungate's main folder 61 commits behind
+ * and back to 5 behind within an hour of a hand update.
+ *
+ * The sync is OPT-IN: it runs only when `RUNGATE_FOLDER_SYNC` is exactly
+ * `true` (`folderSyncEnabled`). Review round 4 of #3079 found another hold
+ * the list lacked, and the pre-committed answer was to stop repairing a list
+ * of probes and ship it off by default. Off, #1216's rule holds unchanged.
+ *
+ * The reading itself does not fetch, and that has a consequence it must own:
+ * the base is the TARGET directory's own `origin/main`, whose freshness
+ * depends on when that tree last fetched. At SessionStart the sync has just
+ * fetched every repository it was handed, so those rows read a fresh base; a
+ * tree it was not handed — not a git repository, or registered by the update
+ * itself (see `censusOf`) — reads whatever its last fetch left. A tree that has never fetched can read `current` against
  * a remote-tracking ref that is itself months old. That is why every line
  * names the base SHA — two directories reporting different `origin/main`
  * SHAs is visible at a glance, and a reader who wants certainty can fetch by
@@ -107,6 +125,8 @@ import {
   readEnvScopes,
   registeredTreeCensus,
 } from "./hook-target-tree";
+import { lstatSync } from "fs";
+import { resolve } from "path";
 import { readRegistrationScopes } from "./hook-scopes";
 import { gitIsolatedArgs, gitIsolatedEnv } from "./git-isolation";
 
@@ -432,7 +452,7 @@ export function registrationCurrency(
  * know (`.claude/rules/config-access.md`: a built-in substituted silently is
  * the anti-pattern).
  */
-export function readRegistrationCurrency(input: {
+export interface RegistrationInput {
   repoRoot: string;
   home: string;
   base: string;
@@ -440,14 +460,35 @@ export function readRegistrationCurrency(input: {
   ownedHooks: string[];
   registryCommands: string[];
   git: GitRunner;
-}): RegistrationCurrency {
-  const census = registeredTreeCensus(
+}
+
+/**
+ * The census function both the sync and the readings call — at different
+ * moments. The hook calls it for the sync's roots BEFORE the update and for
+ * the readings AFTER it, so a hook tree the update itself registers is not
+ * synced this session: the reading compares it with its own unfetched
+ * `origin/main`, which, if stale enough, reads `current`; the next session's
+ * sync takes it. A disclosed limit (#3079 review), not the same census twice.
+ */
+function censusOf(input: RegistrationInput): TargetTreeCensus {
+  return registeredTreeCensus(
     input.ownedHooks,
     readRegistrationScopes(input.repoRoot, input.home, input.readFile, input.registryCommands),
     readEnvScopes(input.repoRoot, input.home, input.readFile),
     input.repoRoot,
   );
-  return registrationCurrency(census, input.base, input.git);
+}
+
+export function readRegistrationCurrency(input: RegistrationInput): RegistrationCurrency {
+  return registrationCurrency(censusOf(input), input.base, input.git);
+}
+
+/** Every directory a resolved registration executes from (#3067's hook trees). */
+export function registeredHookDirs(input: RegistrationInput): string[] {
+  const c = censusOf(input);
+  return [...c.inRepo, ...c.foreign]
+    .filter(r => r.resolved !== null)
+    .map(r => r.resolved!.slice(0, r.resolved!.lastIndexOf("/")));
 }
 
 /**
@@ -491,4 +532,374 @@ export function currencyReportLines(r: RegistrationCurrency): string[] {
   }
 
   return lines;
+}
+
+// ── #3067: fast-forward a clean main folder to origin/main ───────────────
+
+/**
+ * The budget for the two WRITE calls, fetch and merge — never the 5 s read
+ * budget. A merge killed mid-checkout leaves a partly written tree; the
+ * reading after it says FAILED, but the cheaper fix is not to kill it. A
+ * SessionStart command hook gets 600 s by default, so 60 s each fits.
+ */
+export const WRITE_TIMEOUT_MS = 60_000;
+
+/**
+ * Keys pinned at command scope on the two WRITE calls, `fetch` and `merge`,
+ * on top of the isolation every call carries (`gitIsolatedArgs`).
+ *
+ * The isolation was written for queries. A fetch and a checkout reach config a
+ * query never does, and several of those keys execute: a credential helper,
+ * `core.sshCommand`, a remote's `uploadpack`, and an `ext::` transport behind
+ * an `insteadOf`. Each is pinned to a value this module chose, so a folder's
+ * own `.git/config` cannot run anything through the update.
+ *
+ * - `credential.helper` is reset (an empty value clears the list) and then
+ *   set to `gh auth git-credential`. The isolation drops `~/.gitconfig` and
+ *   with it the user's helper: measured on 2026-11-29, an isolated fetch of a
+ *   private HTTPS consumer fails with "could not read Username", and succeeds
+ *   with this helper. Without `gh`, a private remote reports UNMEASURED.
+ * - `core.fileMode=false`: an executable-bit change is not an edit (#3067),
+ *   neither for the status check nor for the merge that follows it.
+ */
+export const SYNC_WRITE_CONFIG: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ["credential.helper", ""],
+  ["credential.helper", "!gh auth git-credential"],
+  ["core.sshCommand", "ssh"],
+  ["protocol.ext.allow", "never"],
+  ["remote.origin.uploadpack", "git-upload-pack"],
+  ["core.fileMode", "false"],
+] as const);
+
+/** BSD file flags that make a path unwritable: user- and system-immutable. */
+const LOCK_FLAGS = new Set(["uchg", "schg"]);
+
+/**
+ * Read BSD file flags for absolute paths: path → flags (empty = none).
+ * `null` means the reading could not be taken, and the caller holds.
+ */
+export type FileFlags = (paths: string[]) => Map<string, string[]> | null;
+
+/**
+ * The production flag reader. macOS only: `uchg` is a BSD flag, and on Linux
+ * there is no such flag to find, so the reader returns an empty map — git's
+ * own refusal is what a Linux immutable file would produce, and that is
+ * reported as a refused fast-forward. Only reads: `chflags` appears nowhere in
+ * this module, because changing a lock is Jason's call.
+ */
+export function statFlagsReader(spawn: SpawnGit, platform: string = process.platform): FileFlags {
+  return paths => {
+    if (platform !== "darwin" || paths.length === 0) return new Map();
+    const r = spawn("stat", ["-f", "%Sf\t%N", ...paths], {
+      encoding: "utf-8",
+      env: process.env,
+      timeout: GIT_TIMEOUT_MS,
+    });
+    // A path that does not exist yet is an error line and a non-zero exit;
+    // the paths that do exist are still printed. No output at all is a
+    // reading that was not taken.
+    if (r.status === null || (r.stdout ?? "") === "") return r.status === 0 ? new Map() : null;
+    const out = new Map<string, string[]>();
+    for (const line of (r.stdout ?? "").split("\n")) {
+      const tab = line.indexOf("\t");
+      if (tab === -1) continue;
+      const flags = line.slice(0, tab);
+      out.set(line.slice(tab + 1), flags === "-" ? [] : flags.split(","));
+    }
+    return out;
+  };
+}
+
+/**
+ * `held` means nothing was written. `failed` means the merge started and the
+ * tree is not where it was, nor at origin/main — a state a person must look
+ * at, and never reported as a clean hold.
+ */
+export type SyncState = "updated" | "current" | "held" | "skipped" | "unmeasured" | "failed";
+
+export interface FolderSync {
+  dir: string;
+  state: SyncState;
+  from: string | null;
+  to: string | null;
+  /** Commits on origin/main that HEAD lacked — brought in, or that would have been. */
+  commits: number | null;
+  /** `<sha> <subject>` of each merged commit that touched `hooks/`. */
+  hookCommits: string[];
+  /** The files that held the update, when files are the reason. */
+  paths: string[];
+  reason: string;
+}
+
+const MAIN = "main";
+const ORIGIN_MAIN = "origin/main";
+
+function lines(stdout: string): string[] {
+  return stdout.split("\n").filter(l => l.trim() !== "");
+}
+
+/** `-z` output: paths exactly as on disk, never C-quoted (non-ASCII, newlines). */
+function zPaths(stdout: string): string[] {
+  return stdout.split("\0").filter(p => p !== "");
+}
+
+/** The switch for the folder sync. Off unless set (#3079 review round 4). */
+export const FOLDER_SYNC_ENV = "RUNGATE_FOLDER_SYNC";
+
+/**
+ * Whether the SessionStart folder sync runs: only when the variable is exactly
+ * the string `true` — not `TRUE`, not `1`, not a prefix. A loose reading of a
+ * switch that moves checkouts turns it on by accident; the convention is
+ * `RUNGATE_REQUIRE_AI_REVIEW`'s (`.claude/rules/config-access.md`). Off,
+ * HookCurrency is #1216's report-only reading, unchanged.
+ */
+export function folderSyncEnabled(env: NodeJS.ProcessEnv): boolean {
+  return env[FOLDER_SYNC_ENV] === "true";
+}
+
+/** The refspec the fetch names, so a remote whose configured one skips main still updates origin/main. */
+export const MAIN_REFSPEC = "+refs/heads/main:refs/remotes/origin/main";
+
+/** Markers under the git dir meaning an operation owns HEAD, even on a clean tree. */
+const IN_PROGRESS: ReadonlyArray<readonly [marker: string, op: string]> = [
+  ["rebase-merge", "rebase"],
+  ["rebase-apply", "rebase or am"],
+  ["BISECT_LOG", "bisect"],
+  ["MERGE_HEAD", "merge"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["sequencer", "cherry-pick or revert sequence"],
+];
+
+/**
+ * Whether a path is there at all. Absent (ENOENT, ENOTDIR) is `false`; any
+ * other error is `true`, so the caller asks about the path and holds when the
+ * answer cannot be read — an unreadable path is never treated as missing.
+ */
+function present(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
+}
+
+/**
+ * Bring ONE repository folder to origin/main when it is safe, and say what
+ * happened either way. Never throws for a git failure; every exit is a state.
+ *
+ * Safe means all of: HEAD on `main` or detached on an ancestor of
+ * `origin/main`; no rebase, am, bisect, merge, cherry-pick or revert in
+ * progress; no tracked edits (mode-only changes excepted); no untracked
+ * or ignored file at a path the update adds (a fast-forward overwrites an
+ * ignored one); no `uchg` or `schg` file or directory in the update's path,
+ * renamed sources included; no path the update touches carrying a `filter`
+ * attribute in the INCOMING tree (LFS and friends cannot run in an isolated
+ * checkout, and would write pointer files). Anything else holds, naming why.
+ * A merge that starts and does not finish is `failed`, never `held`.
+ *
+ * `lock`, when given, serialises the two SessionStart registrations of
+ * HookCurrency on one repository: a folder another sync holds is skipped.
+ */
+export function syncFolderToOriginMain(
+  dir: string,
+  deps: { git: GitRunner; write: GitRunner; flags: FileFlags; lock?: (dir: string) => (() => void) | null },
+): FolderSync {
+  const { git } = deps;
+  const at = (state: SyncState, reason: string, extra: Partial<FolderSync> = {}): FolderSync => ({
+    dir, state, from: null, to: null, commits: null, hookCommits: [], paths: [], reason, ...extra,
+  });
+  const write = (args: string[]) => [...SYNC_WRITE_CONFIG.flatMap(([k, v]) => ["-c", `${k}=${v}`]), ...args];
+
+  const head = git(dir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  if (head.status !== 0 || head.stdout.trim() === "") return at("unmeasured", "it has no HEAD commit");
+  const from = head.stdout.trim();
+
+  const branch = git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  const onBranch = branch.status === 0 ? branch.stdout.trim() : null;
+  if (onBranch !== null && onBranch !== MAIN) {
+    return at("skipped", `HEAD is on ${onBranch}, not ${MAIN}`, { from });
+  }
+
+  const release = deps.lock ? deps.lock(dir) : () => {};
+  if (release === null) return at("skipped", "another session is syncing this folder now", { from });
+  try {
+    return syncLocked(dir, deps, from, onBranch, at, write);
+  } finally {
+    release();
+  }
+}
+
+/** The part of the sync that runs holding the folder's lock. */
+function syncLocked(
+  dir: string,
+  deps: { git: GitRunner; write: GitRunner; flags: FileFlags },
+  from: string,
+  onBranch: string | null,
+  at: (state: SyncState, reason: string, extra?: Partial<FolderSync>) => FolderSync,
+  write: (args: string[]) => string[],
+): FolderSync {
+  const { git } = deps;
+  const fetched = deps.write(dir, write(["fetch", "--quiet", "--no-tags", "origin", MAIN_REFSPEC]));
+  if (fetched.status !== 0) {
+    return at("unmeasured", `fetching origin ${MAIN} failed (exit ${fetched.status}), so nothing was compared or moved`, { from });
+  }
+  const tip = git(dir, ["rev-parse", "--verify", "--quiet", `${ORIGIN_MAIN}^{commit}`]);
+  if (tip.status !== 0 || tip.stdout.trim() === "") {
+    return at("unmeasured", `${ORIGIN_MAIN} does not resolve after the fetch`, { from });
+  }
+  const to = tip.stdout.trim();
+  if (to === from) return at("current", `at ${ORIGIN_MAIN}`, { from, to, commits: 0 });
+
+  const count = git(dir, ["rev-list", "--count", `${from}..${to}`]);
+  if (count.status !== 0 || !/^\d+$/.test(count.stdout.trim())) {
+    return at("unmeasured", `the commit count between HEAD and ${ORIGIN_MAIN} could not be read`, { from, to });
+  }
+  const commits = Number(count.stdout.trim());
+  const base = { from, to, commits };
+
+  // A rebase stopped on a clean tree is HEAD detached on an ancestor — the
+  // shape of a parked snapshot. `--git-path` resolves each marker in this
+  // worktree's own git dir.
+  const markers = git(dir, ["rev-parse", ...IN_PROGRESS.flatMap(([m]) => ["--git-path", m])]);
+  const markerPaths = lines(markers.stdout);
+  if (markers.status !== 0 || markerPaths.length !== IN_PROGRESS.length) {
+    return at("unmeasured", "whether a git operation is in progress could not be read", base);
+  }
+  const busy = IN_PROGRESS.find((_, i) => present(resolve(dir, markerPaths[i]!)));
+  if (busy) return at("held", `${busy[1]} in progress`, base);
+
+  // HEAD is not origin/main. Contains it (commits === 0): local commits on
+  // top. Neither contains the other: diverged. Either way, not a fast-forward.
+  if (commits === 0 || git(dir, ["merge-base", "--is-ancestor", from, to]).status !== 0) {
+    return at("held", onBranch
+      ? `${MAIN} has local commits ${ORIGIN_MAIN} does not, so it cannot be fast-forwarded`
+      : `HEAD is detached on a commit that is not on ${ORIGIN_MAIN}, so it is not a parked snapshot`, base);
+  }
+
+  const status = git(dir, ["-c", "core.fileMode=false", "status", "--porcelain", "--untracked-files=no"]);
+  if (status.status !== 0) return at("unmeasured", "its working-tree status could not be read", base);
+  const edited = lines(status.stdout).map(l => l.slice(3));
+  if (edited.length > 0) return at("held", `${edited.length} tracked file(s) are edited`, { ...base, paths: edited });
+
+  // -z: exact names, never C-quoted. --no-renames: a rename lists its source
+  // too, so a locked file the update moves away is checked.
+  const diff = git(dir, ["diff", "-z", "--name-only", "--no-renames", from, to]);
+  const addedRead = git(dir, ["diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", from, to]);
+  if (diff.status !== 0 || addedRead.status !== 0) return at("unmeasured", "the paths the update would touch could not be listed", base);
+  const changed = zPaths(diff.stdout);
+  const added = zPaths(addedRead.stdout);
+
+  // `ls-files --others` with no exclude option lists ignored files too.
+  if (added.length > 0) {
+    const others = git(dir, ["ls-files", "-z", "--others", "--", ...added]);
+    if (others.status !== 0) return at("unmeasured", "untracked files at the update's new paths could not be listed", base);
+    const inTheWay = zPaths(others.stdout);
+    if (inTheWay.length > 0) {
+      return at("held", `${inTheWay.length} untracked or ignored file(s) sit at paths the update adds, ` +
+        `and a fast-forward would overwrite them`, { ...base, paths: inTheWay });
+    }
+  }
+
+  const abs = changed.map(p => `${dir}/${p}`);
+  // Only what is there can carry a flag. A path the update creates is not
+  // locked, and `stat` on it is an error, not a reading that failed.
+  const candidates = [...new Set([...abs, ...abs.map(p => p.slice(0, p.lastIndexOf("/")))])].filter(present);
+  const flags = deps.flags(candidates);
+  if (flags === null) return at("held", "file locks could not be read, so the update's path was not checked", base);
+  const locked = [...flags.entries()].filter(([, f]) => f.some(x => LOCK_FLAGS.has(x)));
+  if (locked.length > 0) {
+    const kinds = [...new Set(locked.flatMap(([, f]) => f.filter(x => LOCK_FLAGS.has(x))))].join(", ");
+    return at("held", `${locked.length} path(s) the update would touch are locked (${kinds}). ` +
+      `Unlocking is Jason's call; nothing here changes a lock`, { ...base, paths: locked.map(([p]) => p) });
+  }
+
+  // Attributes are read from the INCOMING tree, so a filter the update itself
+  // brings counts. git before 2.40 has no --source: then the current tree's
+  // attributes are read, and an update changing any .gitattributes holds,
+  // because its new rules went unread.
+  let attrs = git(dir, ["check-attr", "-z", `--source=${to}`, "filter", "--", ...changed]);
+  if (attrs.status !== 0) {
+    const rules = changed.filter(p => p === ".gitattributes" || p.endsWith("/.gitattributes"));
+    if (rules.length > 0) {
+      return at("held", `the update changes ${rules.length} .gitattributes file(s) and this git cannot read ` +
+        `attributes from the incoming tree`, { ...base, paths: rules });
+    }
+    attrs = git(dir, ["check-attr", "-z", "filter", "--", ...changed]);
+  }
+  if (attrs.status !== 0) return at("unmeasured", "the update's paths could not be checked for filters", base);
+  // -z output is `path NUL attribute NUL value NUL`, so a value is every third field.
+  const fields = attrs.stdout.split("\0");
+  const filtered: string[] = [];
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    if (fields[i + 2] !== "unspecified" && fields[i + 2] !== "unset") filtered.push(fields[i]!);
+  }
+  if (filtered.length > 0) {
+    return at("held", `${filtered.length} path(s) the update touches use a git filter (LFS or similar), ` +
+      `which an isolated update cannot run`, { ...base, paths: filtered });
+  }
+
+  const merged = deps.write(dir, write(["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", to]));
+  const after = git(dir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).stdout.trim();
+  if (merged.status !== 0 || after !== to) {
+    // Nothing written is a hold. HEAD elsewhere, a tracked file changed, or a
+    // file now at a path the update adds (none was there: checked above) is a
+    // checkout that started and did not finish.
+    const dirty = git(dir, ["-c", "core.fileMode=false", "status", "--porcelain", "--untracked-files=no"]);
+    const leftovers = added.length > 0 ? zPaths(git(dir, ["ls-files", "-z", "--others", "--", ...added]).stdout) : [];
+    const untouched = after === from && dirty.status === 0 && lines(dirty.stdout).length === 0 && leftovers.length === 0;
+    return at(untouched ? "held" : "failed", untouched
+      ? `git merge --ff-only exited ${merged.status} and wrote nothing`
+      : `git merge --ff-only exited ${merged.status} part-way: HEAD is ${short(after || "unknown")} and the tree is ` +
+        `partly written — look at it by hand`, { ...base, paths: [...lines(dirty.stdout).map(l => l.slice(3)), ...leftovers] });
+  }
+  const hookLog = git(dir, ["log", "--format=%h %s", `${from}..${to}`, "--", "hooks/"]);
+  return at("updated", `fast-forwarded to ${ORIGIN_MAIN}`, { ...base, hookCommits: lines(hookLog.stdout) });
+}
+
+/**
+ * The repositories to sync: the session's folder first, then each hook
+ * tree's, once per repository however many registrations point into it.
+ */
+export function syncRoots(projectRoot: string, hookDirs: string[], git: GitRunner): string[] {
+  const roots: string[] = [];
+  for (const d of [projectRoot, ...hookDirs]) {
+    const top = git(d, ["rev-parse", "--show-toplevel"]);
+    const root = top.stdout.trim();
+    if (top.status === 0 && root !== "" && !roots.includes(root)) roots.push(root);
+  }
+  return roots;
+}
+
+/** How many held paths are named before the rest are counted. */
+const PATHS_SHOWN = 10;
+
+/** One line per folder, plus the hook commits or the held paths under it. */
+export function syncReportLines(results: FolderSync[]): string[] {
+  const out: string[] = [];
+  for (const r of results) {
+    if (r.state === "updated") {
+      // "hooks not run": every call carries `core.hooksPath=/dev/null` (the
+      // isolation), so a repo's post-merge steps — an install, a build — are
+      // deliberately skipped. Said here so nobody assumes they ran.
+      out.push(`Folder sync: ${r.dir} updated ${short(r.from!)}..${short(r.to!)} (${r.commits} commits); hooks not run`);
+      for (const c of r.hookCommits) out.push(`  hooks/ changed by ${c}`);
+    } else if (r.state === "current") {
+      out.push(`Folder sync: ${r.dir} current with ${ORIGIN_MAIN} (${short(r.to ?? r.from ?? "")})`);
+    } else if (r.state === "skipped") {
+      out.push(`Folder sync: ${r.dir} left alone — ${r.reason}`);
+    } else if (r.state === "held") {
+      out.push(`Folder sync: ${r.dir} NOT updated, ${r.commits} behind ${ORIGIN_MAIN} — ${r.reason}`);
+      for (const p of r.paths.slice(0, PATHS_SHOWN)) out.push(`  ${p}`);
+      if (r.paths.length > PATHS_SHOWN) out.push(`  … and ${r.paths.length - PATHS_SHOWN} more`);
+    } else if (r.state === "failed") {
+      out.push(`Folder sync FAILED: ${r.dir} — ${r.reason}`);
+      for (const p of r.paths.slice(0, PATHS_SHOWN)) out.push(`  ${p}`);
+    } else {
+      out.push(`Folder sync UNMEASURED: ${r.dir} — ${r.reason}`);
+    }
+  }
+  return out;
 }

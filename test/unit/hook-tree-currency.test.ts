@@ -1,9 +1,12 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "child_process";
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -16,10 +19,22 @@ import {
   type SpawnGit,
   currencyReportLines,
   directoryCurrency,
+  folderSyncEnabled,
   registrationCurrency,
   spawnGitRunner,
+  type FileFlags,
+  FOLDER_SYNC_ENV,
+  GIT_TIMEOUT_MS,
+  SYNC_WRITE_CONFIG,
+  WRITE_TIMEOUT_MS,
+  statFlagsReader,
+  syncFolderToOriginMain,
+  syncReportLines,
+  syncRoots,
 } from "../../lib/hook-tree-currency";
 import { GIT_ISOLATION_CONFIG, GIT_ISOLATION_ENV } from "../../lib/git-isolation";
+import { structuralCut } from "../../lib/source-slice";
+import { SYNC_LOCK_STALE_MS, acquireSyncLock } from "../../lib/folder-sync-lock";
 import type { TargetTreeCensus, TargetReading } from "../../lib/hook-target-tree";
 import { liveRegistrationCurrency } from "../helpers/user-settings";
 
@@ -363,8 +378,15 @@ describe("#1216: the mechanism has a production caller", () => {
     ).toBe(0);
   });
 
-  test("HC-16: it never fetches, merges or writes — every git call is a query", () => {
-    const src = readFileSync(join(REPO_ROOT, "lib", "hook-tree-currency.ts"), "utf-8");
+  test("HC-16: the READING never fetches, merges or writes — every git call in it is a query", () => {
+    // Scoped to `directoryCurrency` since #3067: the module now also holds
+    // `syncFolderToOriginMain`, whose two writes are pinned by SY-10. The
+    // reading itself stays query-only, and this cut is where that is asserted.
+    const src = structuralCut(
+      readFileSync(join(REPO_ROOT, "lib", "hook-tree-currency.ts"), "utf-8"),
+      "export function directoryCurrency(",
+      { endAnchor: "\n}" },
+    );
     const calls = [...src.matchAll(/git\(\s*dir\s*,\s*\[([^\]]*)\]/g)].map(m =>
       m[1]!.split(",")[0]!.trim().replace(/['"]/g, ""),
     );
@@ -516,6 +538,523 @@ describe("#1216: the mechanism has a production caller", () => {
       } else {
         expect(d.detail.length, `${d.dir} is ${d.state} with no reason given`).toBeGreaterThan(20);
       }
+    }
+  });
+});
+
+/**
+ * #3067 — SessionStart brings a clean main folder, and each hook tree, to
+ * origin/main, and says what changed.
+ *
+ * Reverses #1216's "report, never repair" for exactly one shape, Jason's call
+ * of 2026-11-29: HEAD on `main`, or parked on a snapshot of `origin/main`, with
+ * no tracked edits and no locked file in the update's path. Everything else is
+ * a report that touches nothing. Real git throughout: the fixture is an origin
+ * that moved two commits — one touching `hooks/` — past a clone.
+ */
+describe("#3067: SessionStart fast-forwards a clean main folder", () => {
+  // Each case builds an origin and two clones with real git — ~15 processes —
+  // and measured past bun's 5 s default on a loaded machine (SY-7, 6.0 s).
+  setDefaultTimeout(30_000);
+  const noFlags: FileFlags = () => new Map();
+  const deps = (flags: FileFlags = noFlags) => ({ git: realGit, write: realGit, flags });
+  const HOOK_FILE = join("hooks", "X.hook.ts");
+
+  /** origin moves 2 commits past `work`; the first touches hooks/. */
+  function moved(name: string): { work: string; origin: string; oldHead: string } {
+    const root = join(FIX, `sync-${name}`);
+    const origin = join(root, "origin.git");
+    const seed = join(root, "seed");
+    const work = join(root, "work");
+    mkdirSync(root, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    execFileSync("git", ["clone", "-q", origin, seed], { stdio: "ignore" });
+    mkdirSync(join(seed, "hooks"), { recursive: true });
+    writeFileSync(join(seed, HOOK_FILE), "v1\n");
+    commit(seed, "a.txt");
+    git(seed, ["push", "-q", "origin", "HEAD:main"]);
+    execFileSync("git", ["clone", "-q", origin, work], { stdio: "ignore" });
+    writeFileSync(join(seed, HOOK_FILE), "v2\n");
+    git(seed, ["add", "-A"]);
+    git(seed, ["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "fix the X hook"]);
+    commit(seed, "b.txt");
+    git(seed, ["push", "-q", "origin", "HEAD:main"]);
+    return { work, origin, oldHead: git(work, ["rev-parse", "HEAD"]) };
+  }
+  const head = (dir: string) => git(dir, ["rev-parse", "HEAD"]);
+  const tip = (origin: string) => git(origin, ["rev-parse", "main"]);
+
+  test("SY-1: a clean parked snapshot is fast-forwarded, and the hooks/ commit is named", () => {
+    const { work, origin, oldHead } = moved("parked");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+    expect(r.from).toBe(oldHead);
+    expect(r.commits).toBe(2);
+    expect(r.hookCommits.map(c => c.replace(/^\S+ /, ""))).toEqual(["fix the X hook"]);
+    const lines = syncReportLines([r]);
+    expect(lines[0]).toContain(`updated ${oldHead.slice(0, 8)}..${tip(origin).slice(0, 8)} (2 commits)`);
+    expect(lines.join("\n")).toContain("fix the X hook");
+  });
+
+  test("SY-2: HEAD on main, clean and behind, is fast-forwarded and stays on main", () => {
+    const { work, origin } = moved("onmain");
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+    expect(git(work, ["symbolic-ref", "--short", "HEAD"])).toBe("main");
+  });
+
+  test("SY-3: a tracked edit is reported, named, and HEAD does not move", () => {
+    const { work, oldHead } = moved("edited");
+    writeFileSync(join(work, "a.txt"), "hand edit\n");
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("held");
+    expect(r.paths).toContain("a.txt");
+    expect(head(work)).toBe(oldHead);
+    expect(readFileSync(join(work, "a.txt"), "utf-8")).toBe("hand edit\n");
+  });
+
+  test("SY-4: a locked file in the update's path is reported, and nothing moves", () => {
+    const { work, oldHead } = moved("locked");
+    const asked: string[] = [];
+    const flags: FileFlags = paths => {
+      asked.push(...paths);
+      return new Map(paths.filter(p => p.endsWith(HOOK_FILE)).map(p => [p, ["uchg"]]));
+    };
+    const r = syncFolderToOriginMain(work, deps(flags));
+    expect(asked.some(p => p.endsWith(HOOK_FILE)), "the lock reader was never asked").toBe(true);
+    expect(r.state).toBe("held");
+    expect(r.paths.some(p => p.endsWith(HOOK_FILE))).toBe(true);
+    expect(r.reason).toContain("uchg");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test.skipIf(process.platform !== "darwin")("SY-4b: a REAL uchg lock is read, reported, and left locked", () => {
+    const { work, oldHead } = moved("realock");
+    const locked = join(work, HOOK_FILE);
+    execFileSync("chflags", ["uchg", locked]);
+    try {
+      const r = syncFolderToOriginMain(work, deps(statFlagsReader(spawnSync)));
+      expect(r.state).toBe("held");
+      expect(r.reason, "held by git's refusal, not by the lock check").toContain("locked");
+      expect(head(work)).toBe(oldHead);
+      expect(execFileSync("stat", ["-f", "%Sf", locked], { encoding: "utf-8" }).trim()).toContain("uchg");
+      // Nothing was attempted. Without the lock check git's own merge also
+      // refuses the locked file, HEAD stays, and the files written before it
+      // stay written: a half-updated tree that the assertions above miss.
+      expect(git(work, ["status", "--porcelain", "--untracked-files=all"])).toBe("");
+    } finally {
+      execFileSync("chflags", ["nouchg", locked]); // the test's own fixture, so the temp dir can be removed
+    }
+  });
+
+  test("SY-5: a feature branch is left alone", () => {
+    const { work, oldHead } = moved("branch");
+    git(work, ["checkout", "-q", "-b", "rg/1-feature"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("skipped");
+    expect(r.reason).toContain("rg/1-feature");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-6: a mode-only change is not an edit — the folder is still fast-forwarded", () => {
+    const { work, origin } = moved("modeonly");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    chmodSync(join(work, "a.txt"), 0o755);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+  });
+
+  test("SY-7: main with local commits is reported, not merged", () => {
+    const { work, oldHead } = moved("diverged");
+    commit(work, "local.txt");
+    const local = head(work);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("held");
+    expect(head(work)).toBe(local);
+    expect(local).not.toBe(oldHead);
+  });
+
+  test("SY-8: an already-current folder says so in one line", () => {
+    const { work } = moved("current");
+    git(work, ["pull", "-q", "--ff-only", "origin", "main"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("current");
+    expect(syncReportLines([r])).toHaveLength(1);
+  });
+
+  test("SY-9: one sync per repository, however many registrations point into it", () => {
+    const { work } = moved("roots");
+    expect(syncRoots(work, [join(work, "hooks"), join(work, "hooks"), "/nonexistent/hooks"], realGit)).toEqual([
+      realpathSync(work),
+    ]);
+  });
+
+  /** An executable that writes `marker` when git runs it. */
+  function markerScript(dir: string, name: string, marker: string): string {
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, name);
+    writeFileSync(path, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+    return path;
+  }
+
+  test("SY-11: a repo's own post-merge hook does not run — not even via its own core.hooksPath", () => {
+    const { work, oldHead } = moved("posthook");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const marker = join(FIX, "sync-posthook-ran");
+    const hooks = join(FIX, "sync-posthook-dir");
+    markerScript(hooks, "post-merge", marker);
+    markerScript(join(work, ".git", "hooks"), "post-merge", marker);
+    git(work, ["config", "core.hooksPath", hooks]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(existsSync(marker), "the repo's post-merge hook ran during the sync").toBe(false);
+    expect(syncReportLines([r])[0]).toContain("hooks not run");
+    // The control: the same merge, unisolated, DOES run it — so the fixture is live.
+    git(work, ["checkout", "-q", "--detach", oldHead]);
+    git(work, ["merge", "--ff-only", "-q", "origin/main"]);
+    expect(existsSync(marker), "the fixture's hook never fires, so the case above proves nothing").toBe(true);
+  });
+
+  test("SY-12: a repo-configured core.fsmonitor command does not run during the status read", () => {
+    const { work } = moved("fsmonitor");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const marker = join(FIX, "sync-fsmonitor-ran");
+    git(work, ["config", "core.fsmonitor", markerScript(join(FIX, "sync-fsmonitor-dir"), "monitor", marker)]);
+    writeFileSync(join(work, "a.txt"), "hand edit\n"); // held at the status read, after it has run
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state).toBe("held");
+    expect(existsSync(marker), "the repo's fsmonitor command ran during the sync").toBe(false);
+    // The control: an unisolated status runs it.
+    execFileSync("git", ["-C", work, "status", "--porcelain"], { encoding: "utf-8" });
+    expect(existsSync(marker), "the fixture's fsmonitor never fires, so the case above proves nothing").toBe(true);
+  });
+
+  /** Like `moved`, with the seed's first commit and the update supplied. */
+  function movedWith(name: string, initial: (seed: string) => void, update: (seed: string) => void) {
+    const root = join(FIX, `syncw-${name}`);
+    const origin = join(root, "origin.git");
+    const seed = join(root, "seed");
+    const work = join(root, "work");
+    mkdirSync(root, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    execFileSync("git", ["clone", "-q", origin, seed], { stdio: "ignore" });
+    const ci = (msg: string) => {
+      git(seed, ["add", "-A"]);
+      git(seed, ["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", msg]);
+      git(seed, ["push", "-q", "origin", "HEAD:main"]);
+    };
+    initial(seed);
+    ci("initial");
+    execFileSync("git", ["clone", "-q", origin, work], { stdio: "ignore" });
+    update(seed);
+    ci("update");
+    return { work, origin, oldHead: git(work, ["rev-parse", "HEAD"]) };
+  }
+  const lockedBy = (suffix: string): FileFlags => paths =>
+    new Map(paths.filter(p => p.endsWith(suffix)).map(p => [p, ["uchg"]]));
+
+  test("SY-13: an ignored file at a path the update adds holds the sync, and the file survives", () => {
+    const { work, oldHead } = moved("ignored");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    writeFileSync(join(work, ".git", "info", "exclude"), "b.txt\n");
+    writeFileSync(join(work, "b.txt"), "precious, and ignored\n");
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("held");
+    expect(r.reason).toContain("untracked");
+    expect(r.paths).toContain("b.txt");
+    expect(head(work)).toBe(oldHead);
+    expect(readFileSync(join(work, "b.txt"), "utf-8")).toBe("precious, and ignored\n");
+  });
+
+  test("SY-14: a locked file with a non-ASCII name is still seen (paths are read with -z)", () => {
+    const { work, oldHead } = movedWith(
+      "nonascii",
+      seed => { mkdirSync(join(seed, "notes"), { recursive: true }); writeFileSync(join(seed, "notes", "é.txt"), "v1\n"); },
+      seed => writeFileSync(join(seed, "notes", "é.txt"), "v2\n"),
+    );
+    const r = syncFolderToOriginMain(work, deps(lockedBy("notes/é.txt")));
+    expect(r.state, r.reason).toBe("held");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-15: renaming a locked file is seen — the source is listed too (--no-renames)", () => {
+    const { work, oldHead } = movedWith(
+      "rename",
+      seed => writeFileSync(join(seed, "locked.txt"), "a body long enough to be detected as the same file\n"),
+      seed => git(seed, ["mv", "locked.txt", "moved.txt"]),
+    );
+    const r = syncFolderToOriginMain(work, deps(lockedBy("/locked.txt")));
+    expect(r.state, r.reason).toBe("held");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-16: a merge cut off mid-checkout is FAILED, never a clean hold", () => {
+    const { work } = moved("interrupted");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    // The merge "dies" after writing one of the files the update adds.
+    const dying: GitRunner = (dir, args) => {
+      if (args.includes("merge")) {
+        writeFileSync(join(dir, "b.txt"), "half written");
+        return { status: 1, stdout: "" };
+      }
+      return realGit(dir, args);
+    };
+    const r = syncFolderToOriginMain(work, { git: realGit, write: dying, flags: noFlags });
+    expect(r.state, r.reason).toBe("failed");
+    expect(syncReportLines([r])[0]).toContain("FAILED");
+    // The control: a merge that refuses and writes nothing is a hold.
+    const { work: work2 } = moved("refused");
+    git(work2, ["checkout", "-q", "--detach", "HEAD"]);
+    const refusing: GitRunner = (dir, args) => (args.includes("merge") ? { status: 1, stdout: "" } : realGit(dir, args));
+    expect(syncFolderToOriginMain(work2, { git: realGit, write: refusing, flags: noFlags }).state).toBe("held");
+  });
+
+  test("SY-17: main with local commits, and nothing new upstream, is NOT updated — not current", () => {
+    const { work } = moved("ahead");
+    git(work, ["pull", "-q", "--ff-only", "origin", "main"]);
+    commit(work, "local-only.txt");
+    const local = head(work);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("held");
+    expect(r.reason).toContain("local commits");
+    expect(head(work)).toBe(local);
+  });
+
+  test("SY-18: the fetch names its refspec, so a remote whose configured refspec skips main still updates", () => {
+    const { work, origin } = moved("refspec");
+    git(work, ["config", "remote.origin.fetch", "+refs/heads/nothing:refs/remotes/origin/nothing"]);
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+  });
+
+  test("SY-19: a folder another session is syncing is skipped, and the lock is per repository", () => {
+    const { work, oldHead } = moved("locked-run");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const r = syncFolderToOriginMain(work, { ...deps(), lock: () => null });
+    expect(r.state).toBe("skipped");
+    expect(r.reason).toContain("another session");
+    expect(head(work)).toBe(oldHead);
+    // The real lock: one holder at a time, released after use, a stale one taken over.
+    const dir = mkdtempSync(join(tmpdir(), "sync-lock-"));
+    const release = acquireSyncLock(work, dir);
+    expect(release).not.toBeNull();
+    expect(acquireSyncLock(work, dir)).toBeNull();
+    expect(acquireSyncLock(`${work}-other`, dir)).not.toBeNull();
+    release!();
+    const again = acquireSyncLock(work, dir);
+    expect(again).not.toBeNull();
+    expect(acquireSyncLock(work, dir, Date.now() + SYNC_LOCK_STALE_MS + 1_000)).not.toBeNull();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("SY-20: reads keep the 5 s budget; fetch and merge get the write budget", () => {
+    const { work } = moved("budget");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const seen: { args: string[]; timeout: number }[] = [];
+    const recorder: SpawnGit = (cmd, args, opts) => {
+      seen.push({ args, timeout: opts.timeout });
+      return spawnSync(cmd, args, opts) as ReturnType<SpawnGit>;
+    };
+    const r = syncFolderToOriginMain(work, {
+      git: spawnGitRunner(recorder),
+      write: spawnGitRunner(recorder, WRITE_TIMEOUT_MS),
+      flags: noFlags,
+    });
+    expect(r.state, r.reason).toBe("updated");
+    for (const s of seen) {
+      const isWrite = s.args.includes("fetch") || s.args.includes("merge");
+      expect(s.timeout, s.args.join(" ")).toBe(isWrite ? WRITE_TIMEOUT_MS : GIT_TIMEOUT_MS);
+    }
+    expect(seen.filter(s => s.timeout === WRITE_TIMEOUT_MS)).toHaveLength(2);
+  });
+
+  test("SY-22: a bisect in progress on a clean tree holds the sync — HEAD is not moved out from under it", () => {
+    const { work, oldHead } = moved("bisect");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    git(work, ["bisect", "start"]);
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("held");
+    expect(r.reason).toContain("bisect in progress");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-23: a rebase stopped on a clean tree, HEAD on an ancestor of origin/main, holds the sync", () => {
+    const { work, oldHead } = moved("rebase");
+    // `break` stops the rebase at once: HEAD detached on the old head, the
+    // tree clean, `rebase-merge/` present — the shape a fast-forward would wreck.
+    execFileSync("git", ["-C", work, "rebase", "-i", "HEAD"], {
+      env: { ...process.env, GIT_SEQUENCE_EDITOR: "printf 'break\\n' >" },
+      stdio: "ignore",
+    });
+    expect(git(work, ["status", "--porcelain"])).toBe("");
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("held");
+    expect(r.reason).toContain("rebase in progress");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-24: a filter the update itself introduces is read from the INCOMING tree, and holds", () => {
+    const { work, oldHead } = movedWith(
+      "newfilter",
+      seed => writeFileSync(join(seed, "a.txt"), "a\n"),
+      seed => {
+        writeFileSync(join(seed, ".gitattributes"), "*.bin filter=x\n");
+        writeFileSync(join(seed, "data.bin"), "pointer text\n");
+      },
+    );
+    const r = syncFolderToOriginMain(work, deps());
+    expect(r.state, r.reason).toBe("held");
+    expect(r.paths).toContain("data.bin");
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-24b: on a git with no `check-attr --source`, an update that changes a .gitattributes holds", () => {
+    const { work, oldHead } = movedWith(
+      "oldgit",
+      seed => writeFileSync(join(seed, "a.txt"), "a\n"),
+      seed => {
+        writeFileSync(join(seed, ".gitattributes"), "*.bin filter=x\n");
+        writeFileSync(join(seed, "data.bin"), "pointer text\n");
+      },
+    );
+    // git before 2.40 rejects the option as unknown, exit 129.
+    const oldGit: GitRunner = (cwd, args) =>
+      args.some(a => a.startsWith("--source")) ? { status: 129, stdout: "" } : realGit(cwd, args);
+    const r = syncFolderToOriginMain(work, { git: oldGit, write: realGit, flags: noFlags });
+    expect(r.state, r.reason).toBe("held");
+    expect(r.paths).toEqual([".gitattributes"]);
+    expect(head(work)).toBe(oldHead);
+  });
+
+  test("SY-25: an update that only adds a new directory is applied — a missing path is not a lock", () => {
+    const { work, origin } = movedWith(
+      "newdir",
+      seed => writeFileSync(join(seed, "a.txt"), "a\n"),
+      seed => { mkdirSync(join(seed, "tools", "new"), { recursive: true }); writeFileSync(join(seed, "tools", "new", "x.ts"), "x\n"); },
+    );
+    // A reader that, like `stat`, cannot read a path that is not there.
+    const strict: FileFlags = paths => (paths.every(p => existsSync(p)) ? new Map(paths.map(p => [p, []])) : null);
+    const r = syncFolderToOriginMain(work, deps(strict));
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+  });
+
+  // root reads through a mode-000 directory, so the case cannot be built there.
+  test.skipIf(process.getuid?.() === 0)("SY-25c: a path that cannot be examined is asked about, never dropped as missing", () => {
+    const { work } = movedWith(
+      "eacces",
+      seed => { mkdirSync(join(seed, "sub")); writeFileSync(join(seed, "sub", "x.txt"), "1\n"); },
+      seed => writeFileSync(join(seed, "sub", "x.txt"), "2\n"),
+    );
+    const asked: string[] = [];
+    chmodSync(join(work, "sub"), 0o000);
+    try {
+      const r = syncFolderToOriginMain(work, deps(paths => { asked.push(...paths); return null; }));
+      expect(r.reason).toContain("file locks could not be read");
+    } finally {
+      chmodSync(join(work, "sub"), 0o755);
+    }
+    expect(asked).toContain(join(work, "sub", "x.txt"));
+  });
+
+  test.skipIf(process.platform !== "darwin")("SY-25b: the same, through the real macOS stat reader", () => {
+    const { work, origin } = movedWith(
+      "newdir-real",
+      seed => writeFileSync(join(seed, "a.txt"), "a\n"),
+      seed => { mkdirSync(join(seed, "brand", "new"), { recursive: true }); writeFileSync(join(seed, "brand", "new", "y.md"), "y\n"); },
+    );
+    const r = syncFolderToOriginMain(work, deps(statFlagsReader(spawnSync)));
+    expect(r.state, r.reason).toBe("updated");
+    expect(head(work)).toBe(tip(origin));
+  });
+
+  // #3079 round 4 took the pre-committed fallback: the sync is opt-in.
+  test('SY-26: the sync is on only when RUNGATE_FOLDER_SYNC is exactly "true"', () => {
+    expect(FOLDER_SYNC_ENV).toBe("RUNGATE_FOLDER_SYNC");
+    expect(folderSyncEnabled({})).toBe(false);
+    for (const v of ["", "TRUE", "True", "1", "yes", "on", "true ", " true", "false"]) {
+      expect(folderSyncEnabled({ [FOLDER_SYNC_ENV]: v }), `value ${JSON.stringify(v)}`).toBe(false);
+    }
+    expect(folderSyncEnabled({ [FOLDER_SYNC_ENV]: "true" })).toBe(true);
+  });
+
+  /** The real hook, run as a session runs it, with no folder of this machine's reachable. */
+  function runHook(cwd: string, sync: string | undefined): { code: number | null; out: string } {
+    const home = mkdtempSync(join(tmpdir(), "hc-sync-home-"));
+    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: process.env.TMPDIR };
+    if (sync !== undefined) env[FOLDER_SYNC_ENV] = sync;
+    try {
+      const r = spawnSync("bun", [join(REPO_ROOT, "hooks", "HookCurrency.hook.ts")], {
+        cwd, encoding: "utf-8", env, timeout: 60_000,
+      });
+      return { code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  test("SY-27: the real hook fetches and merges nothing unless the switch is on, and syncs when it is", () => {
+    for (const value of [undefined, "TRUE", "1"]) {
+      const { work, oldHead } = moved(`optin-off-${value ?? "unset"}`);
+      const tracking = git(work, ["rev-parse", "refs/remotes/origin/main"]);
+      const r = runHook(work, value);
+      const label = `RUNGATE_FOLDER_SYNC=${value ?? "(unset)"}`;
+      // The hook ran past the sync block to the first reading.
+      expect(r.code, label).toBe(0);
+      expect(r.out, label).toMatch(/hook currency|installed hook|argument error/i);
+      expect(r.out, label).not.toContain("Folder sync");
+      expect(head(work), `${label}: merged`).toBe(oldHead);
+      expect(git(work, ["rev-parse", "refs/remotes/origin/main"]), `${label}: fetched`).toBe(tracking);
+    }
+    const { work, origin, oldHead } = moved("optin-on");
+    const r = runHook(work, "true");
+    expect(r.out).toContain(`updated ${oldHead.slice(0, 8)}..${tip(origin).slice(0, 8)} (2 commits)`);
+    expect(head(work)).toBe(tip(origin));
+  }, 120_000);
+
+  test("SY-21: the hook rebuilds the census AFTER the sync, so the readings see the updated tree", () => {
+    const hook = readFileSync(join(REPO_ROOT, "hooks", "HookCurrency.hook.ts"), "utf-8");
+    const sync = hook.indexOf("syncFolderToOriginMain(");
+    const rebuilt = hook.indexOf("registrationInput()", sync);
+    const reading = hook.indexOf("readRegistrationCurrency(", sync);
+    expect(sync, "the hook no longer syncs").toBeGreaterThan(-1);
+    expect(rebuilt, "the readings reuse the census taken before the sync").toBeGreaterThan(sync);
+    expect(reading).toBeGreaterThan(rebuilt);
+  });
+
+  test("SY-10: the only writes are fetch and merge, each isolated and carrying the write overrides", () => {
+    const { work } = moved("recorded");
+    git(work, ["checkout", "-q", "--detach", "HEAD"]);
+    const seen: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
+    const recorder: SpawnGit = (cmd, args, opts) => {
+      seen.push({ args, env: opts.env });
+      return spawnSync(cmd, args, opts) as ReturnType<SpawnGit>;
+    };
+    const runner = spawnGitRunner(recorder);
+    expect(syncFolderToOriginMain(work, { git: runner, write: runner, flags: noFlags }).state).toBe("updated");
+    const QUERIES = ["rev-parse", "rev-list", "status", "symbolic-ref", "merge-base", "diff", "log", "check-attr", "ls-files"];
+    const sub = (args: string[]) =>
+      args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c" && args[i - 1] !== "-C")!;
+    const writes = seen.filter(s => !QUERIES.includes(sub(s.args)));
+    expect(writes.map(s => sub(s.args)).sort()).toEqual(["fetch", "merge"]);
+    // EVERY call, queries included, carries the isolation: `status` honours a
+    // repo-configured fsmonitor exactly as `merge` honours its hooksPath.
+    expect(seen.length).toBeGreaterThan(writes.length);
+    for (const s of seen) {
+      const argv = s.args.join(" ");
+      for (const [k, v] of GIT_ISOLATION_CONFIG) expect(argv, `${sub(s.args)} lacks ${k}`).toContain(`-c ${k}=${v}`);
+    }
+    for (const w of writes) {
+      const argv = w.args.join(" ");
+      for (const [k, v] of SYNC_WRITE_CONFIG) expect(argv, `${sub(w.args)} lacks ${k}`).toContain(`-c ${k}=${v}`);
+      for (const [k, v] of GIT_ISOLATION_CONFIG) expect(argv).toContain(`-c ${k}=${v}`);
+      for (const [k, v] of Object.entries(GIT_ISOLATION_ENV)) expect(w.env[k]).toBe(v);
     }
   });
 });
