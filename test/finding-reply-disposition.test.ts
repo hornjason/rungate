@@ -1,0 +1,121 @@
+/**
+ * #3137 — what a person did with a review finding, read from their reply.
+ *
+ * The four buckets are Anthropic's: they fixed it, said it was wrong, said the
+ * behaviour was intentional, or decided it didn't matter. Three of the four are
+ * things a person SAYS, so the only evidence is the reply, and the reply is
+ * read by its first word and nothing else. Every case below either names a
+ * reply that must land in a bucket or one that must not.
+ *
+ * The replies are copied from real threads on this repository's merged pull
+ * requests (2026-11-30), so the UNDECLARED cases are what people here really
+ * write, not invented edge cases.
+ */
+import { describe, expect, test } from "bun:test";
+
+import {
+  REPLY_CONVENTION,
+  replyDisposition,
+  threadDisposition,
+  type ReplyDisposition,
+} from "../lib/finding-reply-disposition";
+
+const BOT = "github-actions";
+const PERSON = "hornjason";
+
+describe("#3137: the first word of a reply names its bucket", () => {
+  test.each([
+    ["Fixed in 6b9e70c41. `machine` now counts a hand-rolled script only in a document.", "fixed"],
+    ["Wrong: `parse()` refuses an empty body at line 40, so the null cannot arrive here.", "wrong"],
+    ["Intentional. The default is documented in the README's config table.", "intentional"],
+    ["Unimportant: a typo in a comment nobody reads, and the file is deleted next week.", "didnt-matter"],
+  ] as const)("%s → %s", (body, bucket) => {
+    expect(replyDisposition(body)).toBe(bucket);
+  });
+
+  test("case and markdown emphasis around the word do not change it", () => {
+    expect(replyDisposition("fixed in abc")).toBe("fixed");
+    expect(replyDisposition("**Wrong** — the guard is three lines up")).toBe("wrong");
+    expect(replyDisposition("_Intentional_: see the ADR")).toBe("intentional");
+    expect(replyDisposition("  UNIMPORTANT.")).toBe("didnt-matter");
+  });
+
+  test("a reply whose first word names no bucket is UNDECLARED", () => {
+    // All five open real replies on this repo's threads.
+    for (const body of [
+      "Declined: older behaviour, outside #3027's two items.",
+      "Valid, fixed in a80ed9e19.",
+      "Not reachable: the caller filters nulls first.",
+      "population: 3 sites, 3 defective — search: `grep -n resolve(`",
+      "Agreed on the diagnosis, and declined here (round 4, AGENTS.md rule 5).",
+    ]) {
+      expect(replyDisposition(body), body).toBe("UNDECLARED");
+    }
+  });
+
+  test("only the first word counts: a bucket word later in the reply is not a declaration", () => {
+    // "Valid, fixed in" says a fix happened, and still does not open with the
+    // word. Reading past the first word is where a classifier starts reading
+    // discussion as a disposition; "this is not wrong" would land in WRONG.
+    expect(replyDisposition("Valid, fixed in a80ed9e19.")).toBe("UNDECLARED");
+    expect(replyDisposition("This is not wrong.")).toBe("UNDECLARED");
+  });
+
+  test("a word that only starts with a bucket word is not that word", () => {
+    expect(replyDisposition("Fixedly the same as main.")).toBe("UNDECLARED");
+    expect(replyDisposition("Wrongly flagged, maybe.")).toBe("UNDECLARED");
+    expect(replyDisposition("Intentionally left as is.")).toBe("UNDECLARED");
+  });
+
+  test("an empty reply is UNDECLARED, not a bucket", () => {
+    expect(replyDisposition("")).toBe("UNDECLARED");
+    expect(replyDisposition("   \n ")).toBe("UNDECLARED");
+  });
+});
+
+describe("#3137: which reply decides a thread", () => {
+  const reply = (body: string, author: string | null = PERSON) => ({ author, body });
+
+  test("a thread nobody but its opener replied to is UNANSWERED, not UNDECLARED", () => {
+    expect(threadDisposition(BOT, [])).toBe("UNANSWERED");
+  });
+
+  test("the opener answering itself is not a person replying", () => {
+    expect(threadDisposition(BOT, [reply("Fixed in abc.", BOT)])).toBe("UNANSWERED");
+  });
+
+  test("a blank reply is not a reply", () => {
+    expect(threadDisposition(BOT, [reply("  ")])).toBe("UNANSWERED");
+  });
+
+  test("replies that all name no bucket make the thread UNDECLARED", () => {
+    expect(threadDisposition(BOT, [reply("Declined at round 3."), reply("population: 1 sites, 1 defective")])).toBe(
+      "UNDECLARED",
+    );
+  });
+
+  test("the latest reply that names a bucket decides, so a changed mind is read", () => {
+    expect(threadDisposition(BOT, [reply("Wrong: the guard is above."), reply("Fixed in def after all.")])).toBe("fixed");
+  });
+
+  test("a later reply that names no bucket does not erase an earlier one", () => {
+    // The population line lanes post after a fix is the real instance.
+    expect(threadDisposition(BOT, [reply("Fixed in fb098d3."), reply("population: 1 sites, 1 defective")])).toBe(
+      "fixed",
+    );
+  });
+
+  test("a bucket word from the opener does not decide over a person's undeclared reply", () => {
+    expect(threadDisposition(BOT, [reply("Declined."), reply("Wrong, said the bot.", BOT)])).toBe("UNDECLARED");
+  });
+});
+
+describe("#3137: the convention a thread states is the one the decider reads", () => {
+  test("every word the convention names decides a different bucket, and every bucket has one", () => {
+    const words = [...REPLY_CONVENTION.matchAll(/\*\*([A-Za-z]+)\*\*/g)].map(m => m[1]!);
+    const buckets = words.map(w => replyDisposition(`${w}: because.`));
+    expect(words.length, "the convention names no word in bold").toBeGreaterThan(0);
+    const all: ReplyDisposition[] = ["fixed", "wrong", "intentional", "didnt-matter"];
+    expect([...buckets].sort()).toEqual([...all].sort());
+  });
+});

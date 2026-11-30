@@ -24,6 +24,7 @@
  * two that only a live fork or a line outside a hunk would otherwise produce.
  */
 import type { ThreadReading } from "./ai-review-rounds";
+import { REPLY_CONVENTION } from "./finding-reply-disposition";
 import { nextCursor } from "./graphql-cursor";
 import { escapeAnnotation, reviewThreadPlan, threadKeyFrom } from "./scaffold/ai-review-findings";
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "./scaffold/ai-review-findings";
@@ -122,10 +123,11 @@ const THREAD_SECTION_RULE = "\n\n---\n\n";
 export const THREAD_BODY_BUDGET = 60_000;
 
 /**
- * The line a thread holding several findings ends with (#2874 review). One
+ * The note a thread holding several findings carries (#2874 review). One
  * resolution answers every finding in it — that is the point of sharing — so
- * the thread says so where the person resolving it reads. Last, after every
- * key marker, so the first line is still the first finding's summary. It
+ * the thread says so where the person resolving it reads. After every key
+ * marker, so the first line is still the first finding's summary, and followed
+ * only by the reply convention every thread ends with (#3137). It
  * names no count: identical copies are shown once, so a count of findings and
  * a count of what is shown can differ (#2874 review).
  */
@@ -179,10 +181,14 @@ function threadsPerAnchor(requests: readonly AiReviewThreadRequest[]): {
     else entry.sections.push({ body: request.body, findings: 1 });
   }
 
-  const length = (chunk: readonly Section[]): number =>
-    chunk.reduce((n, s) => n + s.body.length, 0) + THREAD_SECTION_RULE.length * Math.max(0, chunk.length - 1);
+  // #3137: every thread ends with the reply convention, after the shared note
+  // when there is one. The budget is measured on the body as posted, trailer
+  // included, so the trailer cannot carry a thread past GitHub's limit.
+  const render = (chunk: readonly Section[]): string =>
+    [...chunk.map(s => s.body), ...(chunk.length < 2 ? [] : [SHARED_THREAD_NOTE])].join(THREAD_SECTION_RULE) +
+    `\n\n${REPLY_CONVENTION}`;
   const threadOf = (request: AiReviewThreadRequest, chunk: readonly Section[]): AnchoredThread => ({
-    request: { ...request, body: [...chunk.map(s => s.body), ...(chunk.length < 2 ? [] : [SHARED_THREAD_NOTE])].join(THREAD_SECTION_RULE) },
+    request: { ...request, body: render(chunk) },
     findings: chunk.reduce((n, s) => n + s.findings, 0),
     sections: chunk.map(s => s.body),
   });
@@ -192,7 +198,7 @@ function threadsPerAnchor(requests: readonly AiReviewThreadRequest[]): {
     const before = threads.length;
     let chunk: Section[] = [];
     for (const section of sections) {
-      if (chunk.length > 0 && length([...chunk, section]) > THREAD_BODY_BUDGET) {
+      if (chunk.length > 0 && render([...chunk, section]).length > THREAD_BODY_BUDGET) {
         threads.push(threadOf(request, chunk));
         chunk = [];
       }
