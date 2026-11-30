@@ -10,6 +10,12 @@
  *   bun evals/ai-review-control/run.ts stage suite-lock-redirect/planted /tmp/subj
  *   bun evals/ai-review-control/run.ts score suite-lock-redirect/planted \
  *       /tmp/findings.json --reviewer rungate@0.8.0
+ *   bun evals/ai-review-control/run.ts clean-pr-scores [--write]
+ *
+ * `clean-pr-scores` generates the clean-PR score from the banked readings
+ * (#3060): with `--write` it writes `baselines/clean-pr-scores.json`, and
+ * without it, it refuses when the committed file is not what it generates.
+ * Either way it prints the history's verdict and exits non-zero when it is red.
  *
  * `stage` builds a one-commit git repository holding the BASELINE at the
  * subject's review path, then writes the candidate over it and leaves it
@@ -40,6 +46,15 @@ import {
   type ReviewControlSubject,
 } from "./control";
 import { captureRoundPayload } from "./capture";
+import {
+  CLEAN_PR_SCORES_PATH,
+  CLEAN_PR_SCORE_PLAN,
+  REVIEW_CONTROL_READINGS_PATH,
+  buildCleanPrHistory,
+  checkCommittedCleanPrScores,
+  readCleanPrHistory,
+  renderCleanPrScores,
+} from "./clean-pr-score";
 import { readLedger, ledgerUnreadable } from "../../lib/ai-review-rounds";
 import {
   formatRoundsToPass,
@@ -160,12 +175,36 @@ export function main(argv: string[]): number {
     return rounds(rest[0]);
   }
 
+  if (command === "clean-pr-scores") {
+    return cleanPrScores(subjects, rest.includes("--write"));
+  }
+
   process.stderr.write(
     "usage: run.ts list | stage <id> <dir> | score <id> <payload> --reviewer <id>" +
       " | capture <ledger.json> --round <n> [--draw <k>] --out <payload.json>" +
-      " | rounds <pull-requests.json>\n",
+      " | rounds <pull-requests.json> | clean-pr-scores [--write]\n",
   );
   return REFUSED;
+}
+
+/**
+ * Generate the clean-PR score from the banked readings and the plan. `--write`
+ * writes the file; without it, a committed file that differs is refused.
+ */
+function cleanPrScores(subjects: ReviewControlSubject[], write: boolean): number {
+  let history;
+  try {
+    history = buildCleanPrHistory(readFileSync(REVIEW_CONTROL_READINGS_PATH, "utf-8"), CLEAN_PR_SCORE_PLAN, subjects);
+    const text = renderCleanPrScores(history);
+    if (write) writeFileSync(CLEAN_PR_SCORES_PATH, text);
+    else checkCommittedCleanPrScores(readFileSync(CLEAN_PR_SCORES_PATH, "utf-8"), text);
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    return REFUSED;
+  }
+  const reading = readCleanPrHistory(history);
+  process.stdout.write(`${reading.verdict}\n${reading.detail.join("\n")}\n`);
+  return reading.passed ? 0 : REFUSED;
 }
 
 /** `--name value`, or `null` when the flag is absent or carries no value. */

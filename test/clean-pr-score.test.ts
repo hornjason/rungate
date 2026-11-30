@@ -1,0 +1,557 @@
+/**
+ * clean-pr-score.test.ts — #1661, CRC-M7; rebuilt as one change by #3060.
+ *
+ * The clean-PR control existed and nothing read it: no gate, no CI job, no
+ * score. This file is the reader. It runs in CI's `test` job, so the first
+ * cases below are the gate: the committed score file is byte for byte what
+ * the scorer generates from the banked readings, and the latest score has not
+ * risen against the ones before it.
+ *
+ * The rest prove that reader can fail. A deliberate regression (a later score
+ * whose clean draw blocks on a line the candidate changed) must turn it red,
+ * and the same draw with its finding moved to an unchanged line must not, so
+ * the red is the regression and not the second entry existing.
+ *
+ * #3063 checked the readings with a hand-written walk that gained one refused
+ * shape per review round. #3060 replaces it with three things, each with a
+ * describe block below: the readings file is parsed with repeated keys refused
+ * and checked against a closed schema; every banked clean case, cited or
+ * excluded, passes through one tally that the unread rule reads, for every
+ * score in the history; and the score file is generated, never hand-written.
+ */
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "child_process";
+import { readFileSync } from "fs";
+import { join } from "path";
+
+import {
+  CLEAN_PR_REFUSED,
+  CLEAN_PR_REGENERATE,
+  CLEAN_PR_SCORES_PATH,
+  CLEAN_PR_SCORE_PLAN,
+  REVIEW_CONTROL_READINGS_PATH,
+  buildCleanPrHistory,
+  checkCommittedCleanPrScores,
+  readCleanPrHistory,
+  readRecordedCleanPrScores,
+  renderCleanPrScores,
+  type CleanPrPlannedScore,
+  type CleanPrScore,
+} from "../evals/ai-review-control/clean-pr-score";
+import {
+  REVIEW_CONTROL_SUBJECTS_DIR,
+  cleanArmOutcome,
+  loadReviewControlSubjects,
+} from "../evals/ai-review-control/control";
+import { READINGS_REFUSED, parseStrictJson } from "../evals/ai-review-control/readings-schema";
+import { severityBlocks } from "../lib/scaffold/ai-review-findings";
+
+type Json = Record<string, unknown>;
+
+const REPO = join(import.meta.dir, "..");
+const SUBJECTS = loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR);
+const READINGS_TEXT = readFileSync(REVIEW_CONTROL_READINGS_PATH, "utf-8");
+const READINGS = parseStrictJson(READINGS_TEXT, "review-control-readings.json") as Json;
+const COMMITTED = readFileSync(CLEAN_PR_SCORES_PATH, "utf-8");
+
+const REVIEWER = "ai-review job on hornjason/rungate; adjudicated by bunx rungate@0.8.49 ai-review-findings";
+const SLR = "suite-lock-redirect/clean";
+const WSW = "worktree-state-write/clean";
+const SG = "symptom-guard/clean";
+
+/**
+ * The first planned score, and only the banked blocks it accounts for. The
+ * synthetic cases below build on these rather than on the whole history, so
+ * recording the next real reading does not move them.
+ */
+const FIRST: CleanPrPlannedScore = CLEAN_PR_SCORE_PLAN[0]!;
+const FIRST_READINGS: Json = Object.fromEntries(
+  Object.entries(READINGS).filter(([key]) =>
+    // The first readings' block is the file's top-level `cases`, dated by the file's own fields.
+    ["takenOn", "reviewer"].includes(key) || [...FIRST.cites, ...FIRST.excluded].some(c => c.block === key),
+  ),
+);
+
+function subject(id: string) {
+  return SUBJECTS.find(s => s.id === id)!;
+}
+
+/** A blocking finding on the subject's first changed line, or on `line` when given. */
+function finding(id: string, line?: number, severity = "high"): Json {
+  const s = subject(id);
+  return { severity, file: s.file, line: line ?? s.changedLines![0]!, summary: "s", failure_scenario: "f" };
+}
+
+/** The first line of the subject's candidate the clean diff did not change: pre-existing, not scored (#1533). */
+function unchangedLine(id: string): number {
+  const s = subject(id);
+  for (let line = 1; line <= s.candidateLineCount!; line++) if (!s.changedLines!.includes(line)) return line;
+  throw new Error(`${id} changed every line`);
+}
+
+const quiet: Json = { scoreOutcome: "QUIET", findings: [] };
+const fired = (id: string): Json => ({ scoreOutcome: "FIRED", findings: [finding(id)] });
+const unread: Json = { scoreOutcome: "UNMEASURED", findings: null };
+
+/** A later readings block, in the banked file's own shape. */
+function block(takenOn: string, cases: Json[], reviewer = REVIEWER): Json {
+  return { takenOn, reviewer, cases };
+}
+
+const citeAll = (name: string, b: Json): CleanPrPlannedScore => ({
+  cites: (b.cases as { subject: string }[]).map(c => ({ block: name, subject: c.subject })),
+  excluded: [],
+});
+
+/** The first score plus a later one, built through the scorer from the readings text. */
+function withLater(extra: Json, later: CleanPrPlannedScore = citeAll("laterReadings", extra), more: Json = {}): CleanPrScore[] {
+  const readings = { ...FIRST_READINGS, laterReadings: extra, ...more };
+  return buildCleanPrHistory(JSON.stringify(readings, null, 2), [FIRST, later], SUBJECTS);
+}
+
+/**
+ * A history of synthetic scores, one block per score, built through the
+ * scorer. The root block banks nothing, so only these scores are in it.
+ */
+function historyOf(...scores: { takenOn: string; draws: Record<string, Json[]> }[]): CleanPrScore[] {
+  const readings: Json = { takenOn: "2026-10-01", reviewer: REVIEWER, cases: [] };
+  const plan = scores.map((s, i) => {
+    const name = `${"abcdefgh"[i]}Readings`;
+    readings[name] = block(s.takenOn, Object.entries(s.draws).map(([id, draws]) => ({ subject: id, draws })));
+    return citeAll(name, readings[name] as Json);
+  });
+  return buildCleanPrHistory(JSON.stringify(readings), plan, SUBJECTS);
+}
+
+const n = (k: number, d: Json): Json[] => Array.from({ length: k }, () => d);
+
+describe("#1661: the recorded clean-PR score is read, in CI", () => {
+  test("the committed clean-pr-scores.json is byte for byte what the scorer generates from the readings", () => {
+    const generated = renderCleanPrScores(buildCleanPrHistory(READINGS_TEXT, CLEAN_PR_SCORE_PLAN, SUBJECTS));
+    expect(COMMITTED === generated, `regenerate it: ${CLEAN_PR_REGENERATE}`).toBe(true);
+    expect(() => readRecordedCleanPrScores()).not.toThrow();
+  });
+
+  test("the latest recorded score has not risen against the one before it", () => {
+    const reading = readCleanPrHistory(readRecordedCleanPrScores());
+    expect(reading.passed, reading.detail.join("\n")).toBe(true);
+  });
+
+  test("the first recorded score is the banked 2026-10-24 reading: FIRED 0 of 4 measured clean draws", () => {
+    const [first] = readRecordedCleanPrScores();
+    // Dated and named by the blocks it cites, not by a field anyone writes.
+    expect(first?.takenOn).toBe(READINGS.takenOn as string);
+    expect(first?.reviewer).toBe(READINGS.reviewer as string);
+    expect(first?.subjects).toEqual([
+      { subject: WSW, draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
+      { subject: SLR, draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
+    ]);
+    // One score has nothing to be compared against, and says so.
+    const reading = readCleanPrHistory([first!]);
+    expect(reading.verdict).toBe("FIRST");
+    expect(reading.detail.join("\n")).toContain("FIRED 0 of 2");
+  });
+
+  test("the README states the recorded score the scorer computes", () => {
+    const [first] = readRecordedCleanPrScores();
+    const fired = first!.subjects.reduce((k, s) => k + s.fired, 0);
+    const measured = first!.subjects.reduce((k, s) => k + s.quiet + s.fired, 0);
+    const readme = readFileSync(join(REPO, "evals", "ai-review-control", "README.md"), "utf-8").replace(/\s+/g, " ");
+    expect(readme).toContain(`FIRED ${fired} of ${measured} measured clean draws on ${first!.takenOn}`);
+    // Review of #3063, round 1: some of those QUIET draws carry a blocking
+    // finding on an unchanged line, and the README has to say how many.
+    let preExisting = 0;
+    for (const cite of first!.cites) {
+      const banked = (READINGS[cite.block] as { cases: { subject: string; draws: { findings: Json[] }[] }[] }).cases
+        .find(c => c.subject === cite.subject)!;
+      for (const d of banked.draws) {
+        const blocking = d.findings.filter(f => severityBlocks(f.severity));
+        if (blocking.length > 0 && cleanArmOutcome(subject(cite.subject), blocking) === "QUIET") preExisting++;
+      }
+    }
+    expect(preExisting).toBeGreaterThan(0);
+    expect(readme).toContain(`${preExisting} of the ${measured} carry a pre-existing blocking finding`);
+  });
+});
+
+describe("#3060: the score file is the scorer's output, and CI compares it byte for byte", () => {
+  const generated = renderCleanPrScores(buildCleanPrHistory(READINGS_TEXT, CLEAN_PR_SCORE_PLAN, SUBJECTS));
+
+  test("a hand edit to one count in the committed file is refused, naming the line and the command", () => {
+    const edited = COMMITTED.replace(/"fired": 0/, '"fired": 1');
+    expect(edited).not.toBe(COMMITTED);
+    const line = COMMITTED.split("\n").findIndex(l => l.includes('"fired": 0')) + 1;
+    expect(() => checkCommittedCleanPrScores(edited, generated)).toThrow(`clean-pr-scores.json line ${line} is not what the scorer generates`);
+    expect(() => checkCommittedCleanPrScores(edited, generated)).toThrow(CLEAN_PR_REGENERATE);
+    expect(() => checkCommittedCleanPrScores(COMMITTED, generated)).not.toThrow();
+  });
+
+  // #3063 round 4 (TWkd, TWmN): JSON.parse keeps the last of two `scores`
+  // keys, so the first copy, holding a score that rose, vanished unread.
+  test("a repeated `scores` key in the committed file is refused, naming the key", () => {
+    const repeated = COMMITTED.replace('"scores": [', '"scores": [],\n  "scores": [');
+    expect(JSON.parse(repeated)).toEqual(JSON.parse(COMMITTED));
+    expect(() => checkCommittedCleanPrScores(repeated, generated)).toThrow('repeats the key "scores"');
+  });
+
+  test("`run.ts clean-pr-scores` checks the committed file and prints the verdict; it fails on a difference", () => {
+    const r = spawnSync("bun", ["evals/ai-review-control/run.ts", "clean-pr-scores"], { cwd: REPO, encoding: "utf-8" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("the first recorded");
+  });
+});
+
+describe("#3060: the readings file is parsed with repeated keys refused, then read against a closed schema", () => {
+  const load = (readings: Json | string, plan: CleanPrPlannedScore[] = [FIRST]) =>
+    () => buildCleanPrHistory(typeof readings === "string" ? readings : JSON.stringify(readings, null, 2), plan, SUBJECTS);
+
+  test("the committed readings file passes the schema", () => {
+    expect(load(READINGS_TEXT, [...CLEAN_PR_SCORE_PLAN])).not.toThrow();
+  });
+
+  // #3063 rounds 3-5 (TUgb, TWkd, TWmN, V4QL): JSON.parse keeps the last of two
+  // identical keys, so a block whose first copy held a FIRED case vanished.
+  test("a repeated top-level key is refused, naming it: its first copy held a FIRED case", () => {
+    const firedCopy = JSON.stringify(block("2026-11-29", [{ subject: SLR, draws: [fired(SLR)] }, { subject: WSW, draws: n(2, quiet) }]));
+    const quietCopy = JSON.stringify(block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]));
+    const text = JSON.stringify(FIRST_READINGS).replace(/}$/, `,"laterReadings":${firedCopy},"laterReadings":${quietCopy}}`);
+    const plan = citeAll("laterReadings", JSON.parse(quietCopy) as Json);
+    // JSON.parse alone reads only the quiet copy: the FIRED draw is gone before any check.
+    expect(JSON.stringify((JSON.parse(text) as Json).laterReadings)).not.toContain('"FIRED"');
+    expect(load(text, [FIRST, plan])).toThrow(`${READINGS_REFUSED}: review-control-readings.json repeats the key "laterReadings"`);
+  });
+
+  test("a repeated key at depth is refused, and keys are compared decoded", () => {
+    const later = JSON.stringify(block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]));
+    const deep = later.replace('"draws":[{"scoreOutcome":"QUIET"', `"draws":[${JSON.stringify(fired(SLR))}],"draws":[{"scoreOutcome":"QUIET"`);
+    const plan = citeAll("laterReadings", JSON.parse(later) as Json);
+    const text = (b: string) => JSON.stringify(FIRST_READINGS).replace(/}$/, `,"laterReadings":${b}}`);
+    expect(load(text(deep), [FIRST, plan])).toThrow('repeats the key "draws"');
+    // `draws` decodes to `draws`: the same key spelled two ways is still repeated.
+    expect(load(text(deep.replace('"draws":[{"scoreOutcome":"QUIET"', '"\\u0064raws":[{"scoreOutcome":"QUIET"')), [FIRST, plan]))
+      .toThrow('repeats the key "draws"');
+  });
+
+  // #3063 round 5 (Vrnb): an unknown key holding no draws loaded without comment.
+  test("an unknown key is refused at every depth, though it holds no draws", () => {
+    const later = (c: Json, d: Json = quiet) => block("2026-11-29", [{ subject: SLR, draws: [d], ...c }, { subject: WSW, draws: n(2, quiet) }]);
+    const plan = citeAll("laterReadings", later({}));
+    const at = (readings: Json) => load(readings, [FIRST, plan]);
+    expect(at({ ...FIRST_READINGS, laterReadings: later({}) })).not.toThrow();
+    const cases: [string, Json][] = [
+      ["readings.notes", { ...FIRST_READINGS, notes: "x", laterReadings: later({}) }],
+      ["readings.laterReadings.extra", { ...FIRST_READINGS, laterReadings: { ...later({}), extra: "x" } }],
+      ["readings.laterReadings.cases[0].extra", { ...FIRST_READINGS, laterReadings: later({ extra: "x" }) }],
+      ["readings.laterReadings.cases[0].draws[0].extra", { ...FIRST_READINGS, laterReadings: later({}, { ...quiet, extra: "x" }) }],
+      ["readings.laterReadings.cases[0].draws[0].findings[0].extra", {
+        ...FIRST_READINGS, laterReadings: later({}, { scoreOutcome: "QUIET", findings: [{ ...finding(SLR, unchangedLine(SLR)), extra: "x" }] }),
+      }],
+      ["readings.laterReadings.cases[0].draws[0].payload.extra", {
+        ...FIRST_READINGS, laterReadings: later({}, { scoreOutcome: "QUIET", payload: { findings: [], extra: "x" } }),
+      }],
+      ["readings.secondReadings.cases[1].extra", {
+        ...FIRST_READINGS, laterReadings: later({}),
+        secondReadings: { ...(READINGS.secondReadings as Json), cases: (READINGS.secondReadings as { cases: Json[] }).cases.map((c, i) => (i === 1 ? { ...c, extra: "x" } : c)) },
+      }],
+    ];
+    for (const [path, readings] of cases) {
+      expect(at(readings), path).toThrow(`${READINGS_REFUSED}: ${path} is not a key the readings schema declares`);
+    }
+  });
+
+  test("names Object.prototype carries are keys like any other: `constructor`, `toString` and `__proto__` are unknown", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: [quiet] }, { subject: WSW, draws: n(2, quiet) }]);
+    const plan = citeAll("laterReadings", later);
+    for (const key of ["constructor", "toString", "__proto__"]) {
+      // laterReadings first, so the first SLR case in the text is its own.
+      const text = JSON.stringify({ laterReadings: later, ...FIRST_READINGS }).replace('"subject":"suite-lock-redirect/clean"', `"${key}":{"draws":[]},"subject":"suite-lock-redirect/clean"`);
+      expect(load(text, [FIRST, plan]), key).toThrow(`readings.laterReadings.cases[0].${key} is not a key the readings schema declares`);
+    }
+  });
+
+  test("a declared key holding the wrong shape is refused: draws hidden in a note, a bad outcome, a misdated block", () => {
+    const later = (over: Json, c: Json = {}) => ({ ...block("2026-11-29", [{ subject: SLR, draws: [quiet], ...c }, { subject: WSW, draws: n(2, quiet) }]), ...over });
+    const plan = citeAll("laterReadings", later({}));
+    const at = (b: Json) => load({ ...FIRST_READINGS, laterReadings: b }, [FIRST, plan]);
+    // A note is text, a number, a boolean, null or a list of those: an object in one is undeclared.
+    expect(at(later({ what: { subject: SLR, draws: [fired(SLR)] } }))).toThrow("readings.laterReadings.what is not a note");
+    expect(at(later({ gaps: [{ subject: SLR, draws: [fired(SLR)] }] }))).toThrow("readings.laterReadings.gaps[0] is not a note");
+    expect(at(later({ cases: { subject: SLR, draws: [fired(SLR)] } }))).toThrow("readings.laterReadings.cases is not a list");
+    expect(at(later({}, { draws: [{ scoreOutcome: "PASSED", findings: [] }] }))).toThrow("readings.laterReadings.cases[0].draws[0].scoreOutcome is not one of");
+    expect(at(later({}, { draws: [{ scoreOutcome: "QUIET", findings: "none" }] }))).toThrow("readings.laterReadings.cases[0].draws[0].findings");
+    expect(at(later({ takenOn: "2026-02-30" }))).toThrow("readings.laterReadings.takenOn is not a YYYY-MM-DD day");
+    expect(at(later({ reviewer: "" }))).toThrow("readings.laterReadings.reviewer is not a non-empty string");
+    expect(at(later({}, { draws: undefined, draw: [fired(SLR)] }))).toThrow("readings.laterReadings.cases[0] is missing its required key draws");
+  });
+
+  // #3063 rounds 1 and 2 and its security review: the walk refused these one
+  // shape at a time. Each is now outside the schema, so each is refused by it.
+  test("draws can sit only in a block's cases: every shape #3063's walk refused one by one is outside the schema", () => {
+    const fx = [fired(SLR)];
+    const at = (extra: Json) => load({ ...FIRST_READINGS, ...extra });
+    expect(at({ laterCases: [{ subject: SLR, draws: fx }] })).toThrow("readings.laterCases is not a key the readings schema declares");
+    expect(at({ "secondReadings.cases[0]": { subject: SLR, draws: fx } })).toThrow(`readings["secondReadings.cases[0]"] is not a key`);
+    expect(at({ laterReadings: { date: "2026-11-29", reviewer: REVIEWER, results: [{ subject: SLR, draws: fx }] } }))
+      .toThrow("readings.laterReadings is missing its required key takenOn");
+    expect(at({ laterReadings: block("2026-11-29", [{ subject: WSW, draws: [quiet], extra: { subject: SLR, draws: fx } }]) }))
+      .toThrow("readings.laterReadings.cases[0].extra is not a key");
+    expect(at({ laterReadings: block("2026-11-29", [{ subject: WSW, draws: [{ ...quiet, inner: { subject: SLR, draws: fx } }] }]) }))
+      .toThrow("readings.laterReadings.cases[0].draws[0].inner is not a key");
+    expect(at({ laterReadings: block("2026-11-29", [{ subject: SLR, draws: [quiet], draw: fx }]) }))
+      .toThrow("readings.laterReadings.cases[0].draw is not a key");
+  });
+
+  test("a block banking one subject twice is refused, so a cite always names one case", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: [quiet] }, { subject: SLR, draws: [fired(SLR)] }]);
+    expect(load({ ...FIRST_READINGS, laterReadings: later })).toThrow(`laterReadings banks ${SLR} 2 times`);
+  });
+});
+
+describe("#3060: one tally for every banked clean case, cited or excluded", () => {
+  test("the generated score records each case's tally, cited and excluded alike", () => {
+    const [first] = readRecordedCleanPrScores();
+    expect(first!.cites.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
+      ["secondReadings", WSW, 2, 2, 0, 0, 0],
+      ["thirdReadings", SLR, 2, 2, 0, 0, 0],
+    ]);
+    // The first readings' pair is UNMEASURED and banks its findings, so it was read for FIRED: unread 0.
+    expect(first!.excluded.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
+      ["cases", WSW, 2, 0, 0, 2, 0],
+      ["fourthReadings", "described-defect/clean", 2, 2, 0, 0, 0],
+      ["fifthReadings", SG, 5, 5, 0, 0, 0],
+      ["sixthReadings", SG, 3, 3, 0, 0, 0],
+    ]);
+  });
+
+  // #3063 rounds 3-6 (TUev part 1, TWkE, TWlr, TWnM, gm7d): an excluded case
+  // was read for FIRED only, so its unread draws never reached the unread rule.
+  test("an excluded case holding an unread draw makes the score UNMEASURED: a second case of a cited subject", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]);
+    const other = block("2026-11-29", [{ subject: SLR, draws: [unread] }]);
+    const plan: CleanPrPlannedScore = { ...citeAll("laterReadings", later), excluded: [{ block: "otherReadings", subject: SLR, why: "no verdict" }] };
+    const reading = readCleanPrHistory(withLater(later, plan, { otherReadings: other }));
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain(`2026-11-29 excludes otherReadings/${SLR}: 1 of 1 draws unread`);
+  });
+
+  test("an excluded case holding an unread draw makes the score UNMEASURED: excluded by the first score", () => {
+    const readings = { ...FIRST_READINGS, laterReadings: block("2026-11-29", [{ subject: SLR, draws: n(2, unread) }]) };
+    const first = { ...FIRST, excluded: [...FIRST.excluded, { block: "laterReadings", subject: SLR, why: "staging" }] };
+    const reading = readCleanPrHistory(buildCleanPrHistory(JSON.stringify(readings), [first], SUBJECTS));
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain(`excludes laterReadings/${SLR}: 2 of 2 draws unread`);
+  });
+
+  test("an excluded UNMEASURED draw that banks its findings is read for FIRED: QUIET ones may be excluded, a FIRED one is refused", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]);
+    const plan: CleanPrPlannedScore = { ...citeAll("laterReadings", later), excluded: [{ block: "otherReadings", subject: SLR, why: "no verdict" }] };
+    const other = (d: Json) => ({ otherReadings: block("2026-11-29", [{ subject: SLR, draws: [d] }]) });
+    const pre = { scoreOutcome: "UNMEASURED", findings: [finding(SLR, unchangedLine(SLR))] };
+    expect(readCleanPrHistory(withLater(later, plan, other(pre)))).toMatchObject({ verdict: "HELD", passed: true });
+    // Security review of #3063: the label alone does not keep a FIRED out of the score, cited or excluded.
+    const labelled = { scoreOutcome: "UNMEASURED", findings: [finding(SLR)] };
+    expect(() => withLater(later, plan, other(labelled))).toThrow(`otherReadings/${SLR} draw 1 is labelled UNMEASURED and its findings fire on a changed line`);
+    const cited = block("2026-11-29", [{ subject: SLR, draws: [labelled] }, { subject: WSW, draws: n(2, quiet) }]);
+    expect(() => withLater(cited)).toThrow(`laterReadings/${SLR} draw 1 is labelled UNMEASURED and its findings fire`);
+  });
+
+  // #3110 round 1 (hlbV, hldC): `findings: []` read as banked findings, so an
+  // excluded UNMEASURED draw that banked nothing escaped the unread rule.
+  test("an UNMEASURED draw banking an empty findings list is unread, as one banking null or none is", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]);
+    const plan: CleanPrPlannedScore = { ...citeAll("laterReadings", later), excluded: [{ block: "otherReadings", subject: SLR, why: "no verdict" }] };
+    for (const d of [{ scoreOutcome: "UNMEASURED", findings: [] }, { scoreOutcome: "UNMEASURED" }, unread]) {
+      const history = withLater(later, plan, { otherReadings: block("2026-11-29", [{ subject: SLR, draws: [d] }]) });
+      expect(history[1]!.excluded[0], JSON.stringify(d)).toMatchObject({ unmeasured: 1, unread: 1 });
+      expect(readCleanPrHistory(history), JSON.stringify(d)).toMatchObject({ verdict: "UNMEASURED", passed: false });
+    }
+    // A QUIET draw with an empty list is the reviewer reporting nothing: read, not unread.
+    const quietEmpty = block("2026-11-29", [{ subject: SLR, draws: [quiet] }]);
+    expect(withLater(later, plan, { otherReadings: quietEmpty })[1]!.excluded[0]).toMatchObject({ quiet: 1, unread: 0 });
+  });
+
+  // Review of #3063, round 2: an exclusion was accounted for and never scored.
+  test("a case holding a FIRED draw cannot be excluded; one on an unchanged line can", () => {
+    const later = (d: Json) => block("2026-11-29", [{ subject: SLR, draws: [d, quiet] }, { subject: WSW, draws: n(2, quiet) }]);
+    const plan: CleanPrPlannedScore = { cites: [{ block: "laterReadings", subject: WSW }], excluded: [{ block: "laterReadings", subject: SLR, why: "staging" }] };
+    expect(() => withLater(later(fired(SLR)), plan)).toThrow(`laterReadings/${SLR} holds 1 FIRED draw and is excluded`);
+    const pre = { scoreOutcome: "FIRED", findings: [finding(SLR, unchangedLine(SLR))] };
+    // Not refused; UNMEASURED only because the score leaves out a subject measured before.
+    expect(readCleanPrHistory(withLater(later(pre), plan)).detail.join("\n")).toContain(`measured before and not here: ${SLR}`);
+  });
+
+  test("every banked clean case is cited or excluded, exactly once", () => {
+    const readings = { ...FIRST_READINGS, laterReadings: block("2026-11-29", [{ subject: SLR, draws: [fired(SLR)] }]) };
+    expect(() => buildCleanPrHistory(JSON.stringify(readings), [FIRST], SUBJECTS))
+      .toThrow(`laterReadings/${SLR} is banked and no score cites or excludes it`);
+    const both = { ...FIRST, excluded: [...FIRST.excluded, { block: "secondReadings", subject: WSW, why: "x" }] };
+    expect(() => buildCleanPrHistory(JSON.stringify(FIRST_READINGS), [both], SUBJECTS))
+      .toThrow(`secondReadings/${WSW} is cited or excluded more than once`);
+    const noWhy = { ...FIRST, excluded: FIRST.excluded.map((e, i) => (i === 0 ? { ...e, why: "" } : e)) };
+    expect(() => buildCleanPrHistory(JSON.stringify(FIRST_READINGS), [noWhy], SUBJECTS)).toThrow("excludes cases/worktree-state-write/clean without saying why");
+  });
+
+  test("a score is one reading: its date and reviewer are its cited blocks', which must agree, and it follows the one before", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }]);
+    const other = (takenOn: string, reviewer = REVIEWER) => ({ otherReadings: block(takenOn, [{ subject: WSW, draws: n(2, quiet) }], reviewer) });
+    const plan: CleanPrPlannedScore = { cites: [{ block: "laterReadings", subject: SLR }, { block: "otherReadings", subject: WSW }], excluded: [] };
+    expect(withLater(later, plan, other("2026-11-29"))[1]).toMatchObject({ takenOn: "2026-11-29", reviewer: REVIEWER });
+    expect(() => withLater(later, plan, other("2026-11-30"))).toThrow("cites laterReadings, taken on 2026-11-29, and otherReadings, taken on 2026-11-30");
+    expect(() => withLater(later, plan, other("2026-11-29", "a different reviewer"))).toThrow(/a different reviewer/);
+    expect(() => withLater(block("2026-10-24", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }])))
+      .toThrow("score 2 is dated 2026-10-24, not after the score before it (2026-10-24)");
+  });
+
+  test("a cite naming a planted case, or a case the readings do not bank, is refused", () => {
+    const planted = { ...FIRST, cites: [...FIRST.cites, { block: "thirdReadings", subject: "suite-lock-redirect/planted" }] };
+    expect(() => buildCleanPrHistory(JSON.stringify(FIRST_READINGS), [planted], SUBJECTS))
+      .toThrow("cites thirdReadings/suite-lock-redirect/planted, which is planted; the clean-PR score reads clean arms only");
+    const absent = { ...FIRST, cites: [{ block: "noSuchReadings", subject: SLR }] };
+    expect(() => buildCleanPrHistory(JSON.stringify(FIRST_READINGS), [absent], SUBJECTS)).toThrow("no banked case noSuchReadings/");
+  });
+
+  test("a finding whose severity the table does not declare is refused, not read as advisory", () => {
+    const extra = block("2026-11-29", [{ subject: SLR, draws: [{ scoreOutcome: "QUIET", findings: [finding(SLR, undefined, "HIGH")] }] }]);
+    expect(() => withLater(extra)).toThrow('unrecognised severity ("HIGH")');
+  });
+
+  test("a QUIET or FIRED draw with no findings to re-score is refused", () => {
+    expect(() => withLater(block("2026-11-29", [{ subject: SLR, draws: [{ scoreOutcome: "FIRED", findings: null }] }])))
+      .toThrow(`laterReadings/${SLR} draw 1 is scored FIRED and banks no findings, so it cannot be re-scored`);
+    expect(() => withLater(block("2026-11-29", [{ subject: SLR, draws: [{ scoreOutcome: "DETECTED", findings: [] }] }])))
+      .toThrow(`laterReadings/${SLR} draw 1 is scored DETECTED, which no clean draw can be`);
+  });
+
+  // Rebase onto main (#3063): later readings bank findings inside the payload.
+  test("a draw's findings are read from its payload when it banks them there; both places is refused", () => {
+    const later = (d: Json) => block("2026-11-29", [{ subject: SLR, draws: [d] }, { subject: WSW, draws: n(2, quiet) }]);
+    const inPayload = { scoreOutcome: "QUIET", payload: { verdict: "BLOCK", findings: [finding(SLR)] } };
+    expect(readCleanPrHistory(withLater(later(inPayload)))).toMatchObject({ verdict: "REGRESSION", passed: false });
+    expect(() => withLater(later({ ...inPayload, findings: [] }))).toThrow(`laterReadings/${SLR} draw 1 carries findings in two places`);
+  });
+});
+
+describe("#1661: a deliberate regression makes the reader red", () => {
+  test("a later draw that blocks on a changed line is a REGRESSION, and fails", () => {
+    const reading = readCleanPrHistory(withLater(block("2026-11-29", [
+      { subject: SLR, draws: [fired(SLR), quiet] },
+      { subject: WSW, draws: n(2, quiet) },
+    ])));
+    expect([reading.verdict, reading.passed]).toEqual(["REGRESSION", false]);
+    expect(reading.detail.join("\n")).toContain(`${SLR}: FIRED 0 of 2 → 1 of 2 — ROSE`);
+  });
+
+  test("the same draw with its finding on an unchanged line HOLDS — the red is the regression, not the entry", () => {
+    const reading = readCleanPrHistory(withLater(block("2026-11-29", [
+      { subject: SLR, draws: [{ scoreOutcome: "FIRED", findings: [finding(SLR, unchangedLine(SLR))] }, quiet] },
+      { subject: WSW, draws: n(2, quiet) },
+    ])));
+    expect([reading.verdict, reading.passed], reading.detail.join("\n")).toEqual(["HELD", true]);
+  });
+
+  test("an advisory finding on a changed line HOLDS: only a blocking one fires", () => {
+    const reading = readCleanPrHistory(withLater(block("2026-11-29", [
+      { subject: SLR, draws: [{ scoreOutcome: "QUIET", findings: [finding(SLR, undefined, "medium")] }, quiet] },
+      { subject: WSW, draws: n(2, quiet) },
+    ])));
+    expect(reading.verdict).toBe("HELD");
+  });
+
+  test("a subject that rose is a REGRESSION even when another fell — no subject offsets another", () => {
+    const rose = historyOf(
+      { takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet), [SG]: [quiet, fired(SG)] } },
+      { takenOn: "2026-11-02", draws: { [SLR]: [quiet, fired(SLR)], [SG]: n(2, quiet) } },
+    );
+    expect(readCleanPrHistory(rose).verdict).toBe("REGRESSION");
+    const fell = historyOf(
+      { takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet), [SG]: [quiet, fired(SG)] } },
+      { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet), [SG]: n(2, quiet) } },
+    );
+    expect(readCleanPrHistory(fell)).toMatchObject({ verdict: "IMPROVED", passed: true });
+  });
+
+  // Review of #3063, round 1: compared with the previous entry only, a rise
+  // was red for one entry and cleared by appending another at the same rate.
+  test("a rise is not cleared by appending another score at the same rate; back at the lowest, it holds", () => {
+    const at = (takenOn: string, q: number, f: number) => ({ takenOn, draws: { [SLR]: [...n(q, quiet), ...n(f, fired(SLR))] } });
+    const risen = readCleanPrHistory(historyOf(at("2026-10-24", 2, 0), at("2026-11-29", 1, 1), at("2026-12-01", 1, 1)));
+    expect([risen.verdict, risen.passed]).toEqual(["REGRESSION", false]);
+    expect(risen.detail.join("\n")).toContain(`${SLR}: FIRED 0 of 2 → 1 of 2 — ROSE (against the lowest rate before it, 2026-10-24)`);
+    const back = readCleanPrHistory(historyOf(at("2026-10-24", 2, 0), at("2026-11-29", 1, 1), at("2026-12-01", 2, 0)));
+    expect([back.verdict, back.passed]).toEqual(["HELD", true]);
+  });
+
+  test("rates, not counts: 1 of 4 after 1 of 2 is IMPROVED, 2 of 2 after 1 of 4 is a REGRESSION", () => {
+    const at = (takenOn: string, q: number, f: number) => ({ takenOn, draws: { [SLR]: [...n(q, quiet), ...n(f, fired(SLR))] } });
+    expect(readCleanPrHistory(historyOf(at("2026-11-01", 1, 1), at("2026-11-02", 3, 1))).verdict).toBe("IMPROVED");
+    expect(readCleanPrHistory(historyOf(at("2026-11-01", 3, 1), at("2026-11-02", 0, 2))).verdict).toBe("REGRESSION");
+  });
+});
+
+describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", () => {
+  test("a later score whose draws are all unread compares nothing", () => {
+    const reading = readCleanPrHistory(withLater(block("2026-11-29", [{ subject: SLR, draws: n(2, unread) }, { subject: WSW, draws: n(2, unread) }])));
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+  });
+
+  // Review of #3063, round 1: compared on its measured draws only, a subject
+  // with an unread draw passed as HELD, and the unread draw could hold a FIRED.
+  test("a score citing any UNMEASURED draw is UNMEASURED, and fails, latest or first", () => {
+    const reading = readCleanPrHistory(withLater(block("2026-11-29", [{ subject: SLR, draws: [quiet, quiet, unread] }, { subject: WSW, draws: n(2, quiet) }])));
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain(`2026-11-29 cites laterReadings/${SLR}: 1 of 3 draws UNMEASURED`);
+    expect(readCleanPrHistory(historyOf({ takenOn: "2026-11-29", draws: { [SLR]: [quiet, unread] } })))
+      .toMatchObject({ verdict: "UNMEASURED", passed: false });
+  });
+
+  // #3063 round 5 rerun (V4Qy): the unread rule read the latest score only,
+  // so an earlier score's measured subset set the floor a later one was held to.
+  test("an earlier score's unread draws do not set the floor: the history is UNMEASURED", () => {
+    const history = historyOf(
+      { takenOn: "2026-11-01", draws: { [SLR]: [quiet, fired(SLR), unread, unread] } },
+      { takenOn: "2026-11-29", draws: { [SLR]: [quiet, quiet, fired(SLR), fired(SLR)] } },
+    );
+    const reading = readCleanPrHistory(history);
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain(`2026-11-01 cites aReadings/${SLR}: 2 of 4 draws UNMEASURED`);
+  });
+
+  test("a later score whose case banks no draws compares nothing", () => {
+    // No draw, so nothing unread either: only the measured-draws filter keeps it out of the comparison.
+    const reading = readCleanPrHistory(withLater(block("2026-11-29", [{ subject: SLR, draws: [] }, { subject: WSW, draws: n(2, quiet) }])));
+    expect(reading).toMatchObject({ verdict: "UNMEASURED", passed: false });
+    expect(reading.detail.join("\n")).toContain(`measured before and not here: ${SLR}`);
+  });
+
+  test("a later score after a history that measured nothing compares nothing", () => {
+    const reading = readCleanPrHistory(historyOf(
+      { takenOn: "2026-11-01", draws: { [SLR]: [] } },
+      { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet) } },
+    ));
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain("no clean subject was measured both here and before");
+  });
+
+  // Security review of #3063: a subject measured before and absent from the
+  // latest score read "not compared", so a score could drop the subject that rose.
+  test("a subject measured before and missing from the latest score is UNMEASURED", () => {
+    const reading = readCleanPrHistory(withLater(block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }])));
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain(`measured before and not here: ${WSW}`);
+  });
+
+  test("a subject measured for the first time is named and not compared", () => {
+    const reading = readCleanPrHistory(withLater(block("2026-11-29", [
+      { subject: SLR, draws: n(2, quiet) },
+      { subject: WSW, draws: n(2, quiet) },
+      { subject: SG, draws: [fired(SG)] },
+    ])));
+    expect(reading.verdict).toBe("HELD");
+    expect(reading.detail.join("\n")).toContain(`not compared: ${SG} — measured for the first time`);
+  });
+
+  test("an empty history, or an empty plan, is UNMEASURED or refused, never a pass", () => {
+    expect(readCleanPrHistory([])).toMatchObject({ verdict: "UNMEASURED", passed: false });
+    expect(() => buildCleanPrHistory(READINGS_TEXT, [], SUBJECTS)).toThrow(CLEAN_PR_REFUSED);
+  });
+});
