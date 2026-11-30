@@ -29,6 +29,11 @@
  * is a release that was triggered and did not land.
  */
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join, relative, resolve } from "path";
+import { CLI_COMMANDS } from "../lib/cli-commands";
+import { relativeImports } from "../lib/package-closure";
 import {
   PUBLISH_WINDOW_MS,
   previousPublished,
@@ -254,5 +259,120 @@ describe("#1237 the registry read is real and refuses rather than falling back",
     );
     expect(p.versions).toContain(p.latest!);
     expect(p.time[p.latest!]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+});
+
+/**
+ * #1226: no workflow reads this classification, so the adjudicator pin has
+ * no publish-pending tolerance. The release order keeps the window off `main`.
+ *
+ * `lib/distribution-standing.ts` once said `RegistryReading.state` was "the
+ * same classification `.github/workflows/ai-review.yml`'s pin reads". It was
+ * not: no workflow names this module, and no command a workflow pins imports
+ * it. The comment is corrected, and these cases make the corrected claim an
+ * assertion, so wiring the classification into a pinned command turns this
+ * red and sends whoever did it to the two comments that describe it.
+ *
+ * Held fixed: only `bunx rungate@<v> <command>` pins and text that names the
+ * module are read. A workflow that runs `bun test`, or a script by path, is
+ * not walked; `ci.yml` and `release.yml` run `test/distribution-standing.test.ts`
+ * that way, and that is the one reader the comments name.
+ */
+describe("#1226 the adjudicator pin does not read the publish window", () => {
+  const ROOT = join(import.meta.dir, "..");
+  const WORKFLOWS = join(ROOT, ".github", "workflows");
+  const TARGET = join(ROOT, "lib", "publish-window.ts");
+
+  /** Text a workflow would have to contain to call this module directly. */
+  const NAMES_THE_MODULE = /publish-window|publishState|PUBLISH_PENDING|releaseTagTime/;
+
+  /** `bunx rungate@<version> <command>`: the command each pin runs. */
+  function pinnedCommands(yaml: string): string[] {
+    const out = new Set<string>();
+    for (const m of yaml.matchAll(/bunx rungate@\d[^\s'"]*\s+([a-z][a-z0-9-]*)/g)) out.add(m[1]!);
+    return [...out].sort();
+  }
+
+  function workflowFiles(dir: string): string[] {
+    return readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).sort();
+  }
+
+  function workflowsNamingTheModule(dir: string): string[] {
+    return workflowFiles(dir).filter(f => NAMES_THE_MODULE.test(readFileSync(join(dir, f), "utf-8")));
+  }
+
+  /** The relative-import chain from `entry` to `target`, or `null` when there is none. */
+  function importChain(entry: string, target: string): string[] | null {
+    const resolveSpec = (from: string, spec: string): string | null => {
+      const base = resolve(dirname(from), spec);
+      for (const c of [base, `${base}.ts`, join(base, "index.ts")]) {
+        if (existsSync(c) && statSync(c).isFile()) return c;
+      }
+      return null;
+    };
+    const seen = new Set<string>([entry]);
+    const queue: string[][] = [[entry]];
+    while (queue.length > 0) {
+      const chain = queue.shift()!;
+      const at = chain[chain.length - 1]!;
+      if (at === target) return chain;
+      for (const spec of relativeImports(readFileSync(at, "utf-8"))) {
+        const next = resolveSpec(at, spec);
+        if (next === null || seen.has(next)) continue;
+        seen.add(next);
+        queue.push([...chain, next]);
+      }
+    }
+    return null;
+  }
+
+  test("no workflow file names the module, and the scan read every workflow", () => {
+    const files = workflowFiles(WORKFLOWS);
+    expect(files, "the scan found almost no workflows, so it read nothing").toContain("ai-review.yml");
+    expect(files.length).toBeGreaterThan(10);
+    expect(workflowsNamingTheModule(WORKFLOWS)).toEqual([]);
+  });
+
+  test("no command a workflow pins reaches lib/publish-window.ts through its imports", () => {
+    const commands = new Set<string>();
+    for (const f of workflowFiles(WORKFLOWS)) {
+      for (const c of pinnedCommands(readFileSync(join(WORKFLOWS, f), "utf-8"))) commands.add(c);
+    }
+    // The adjudicator is the pin #1226 is about; it must be in the population.
+    expect([...commands]).toContain("ai-review-findings");
+    const unregistered = [...commands].filter(c => CLI_COMMANDS[c] === undefined);
+    expect(unregistered, "a pinned command the registry does not know cannot be walked").toEqual([]);
+    const reached = [...commands]
+      .map(c => ({ c, chain: importChain(join(ROOT, CLI_COMMANDS[c]!.script), TARGET) }))
+      .filter(r => r.chain !== null)
+      .map(r => `${r.c}: ${r.chain!.map(p => relative(ROOT, p)).join(" -> ")}`);
+    expect(reached).toEqual([]);
+  });
+
+  test("planted control: both scans find a reader when there is one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "publish-window-reader-"));
+    try {
+      writeFileSync(join(dir, "clean.yml"), "run: bunx rungate@1.2.3 board-id\n");
+      writeFileSync(join(dir, "reader.yml"), "run: bun -e 'import { publishState } from \"./x\"'\n");
+      expect(workflowsNamingTheModule(dir)).toEqual(["reader.yml"]);
+      expect(pinnedCommands("a: bunx rungate@1.2.3 board-id\nb: bunx rungate@1.2.3 ai-review-findings \"$P\"\n")).toEqual([
+        "ai-review-findings",
+        "board-id",
+      ]);
+
+      const target = join(dir, "publish-window.ts");
+      writeFileSync(join(dir, "entry.ts"), 'import { mid } from "./mid";\nexport const e = mid;\n');
+      writeFileSync(join(dir, "mid.ts"), 'import type { PublishState } from "./publish-window";\nexport const mid = 1;\n');
+      writeFileSync(target, "export type PublishState = string;\n");
+      writeFileSync(join(dir, "alone.ts"), "export const alone = 1;\n");
+      expect(importChain(join(dir, "entry.ts"), target)?.map(p => p.slice(dir.length + 1))).toEqual([
+        "entry.ts",
+        "mid.ts",
+        "publish-window.ts",
+      ]);
+      expect(importChain(join(dir, "alone.ts"), target)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

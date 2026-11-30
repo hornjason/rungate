@@ -170,10 +170,22 @@ export function distributionViolations(
 /**
  * The registry side of the comparison, taken once by the caller.
  *
- * `state` comes from `publishState` in `lib/publish-window.ts` and is the
- * same classification `.github/workflows/ai-review.yml`'s pin reads, so the
- * two checks cannot disagree about which state a release is in — only about
- * what to do with it. Before #1226 they disagreed about both.
+ * `state` comes from `publishState` in `lib/publish-window.ts`, and this
+ * module is its only reader. The adjudicator pin in
+ * `.github/workflows/ai-review.yml` does NOT read it: the pin runs
+ * `bunx rungate@<package.json version>`, which resolves or fails closed
+ * (#1180), with no publish-pending tolerance. An earlier revision of this
+ * comment said the pin read the same classification. Nothing ever wired that
+ * up, and `test/publish-window.test.ts` now asserts that no workflow names
+ * the module and no pinned command imports it.
+ *
+ * The window the pin would need a tolerance for is kept off `main` by order,
+ * not by this check: `docs/guides/RELEASING.md` tags a release-branch commit,
+ * publishes, and only then merges the release pull request. Measured for
+ * #1226 on 2026-11-30: all 36 versions from 0.8.8 to 0.8.49 were on npm
+ * before they reached `main`, the closest by 30 seconds (0.8.14), and 0.8.50's
+ * failed publish stayed on its branch. That order is procedure; no code
+ * enforces it.
  */
 export interface RegistryReading {
   state: PublishState;

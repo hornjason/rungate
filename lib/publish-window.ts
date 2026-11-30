@@ -16,12 +16,19 @@
  *   the failure were the only ones forbidden to fix it. Twice on 2026-10-22:
  *   `b7281397` and `803e1e66`, each a one-line hand edit over a red `main`.
  * - the adjudicator pin in `.github/workflows/ai-review.yml` has no tolerance
- *   at all, so the pre-publish window turns a required check into a repo-wide
- *   merge block.
+ *   at all. When #1221 merged a version bump before its publish, that window
+ *   turned a required check into a repo-wide merge block (#1226).
  *
- * This module is the one place that classifies the reading, so the two checks
- * can disagree about what to DO with a state without disagreeing about which
- * state it is.
+ * This module classifies the reading, and `distributionViolations` is its only
+ * reader. The pin does not read it and still has no tolerance:
+ * `test/publish-window.test.ts` asserts that no workflow names this module and
+ * no command a workflow pins imports it. What keeps the merge block from
+ * recurring is the release order in `docs/guides/RELEASING.md`: tag a
+ * release-branch commit, publish, and only then merge, so `main` never
+ * carries a pin to a version npm does not serve. Measured for #1226 on
+ * 2026-11-30: all 36 versions from 0.8.8 to 0.8.49 were on npm before they
+ * reached `main`, the closest by 30 seconds (0.8.14). That order is
+ * procedure; no code enforces it.
  *
  * ## A tolerance is not an off switch
  *
