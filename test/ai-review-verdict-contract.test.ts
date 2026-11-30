@@ -127,6 +127,7 @@ import {
   type ReviewDepthDecision,
 } from "../lib/scaffold/ai-review-step";
 import { loadRungateConfig } from "../lib/config-loader";
+import { writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 
 const ROOT = join(import.meta.dir, "..");
 const COMMITTED = join(ROOT, ".github", "workflows", AI_REVIEW_WORKFLOW_FILE);
@@ -755,24 +756,15 @@ describe("AC-5 (#675): the VERDICT STEP's refusal is routed through the exit con
   let mutantScript = "";
 
   beforeAll(async () => {
-    // The module is import-free by design, so the mutant runs from a temp
-    // directory. A later relative import would make it die on module
-    // resolution, and a mutant that never loaded reads as one that refused.
-    const source = readFileSync(join(ROOT, "lib", "scaffold", "ai-review-step.ts"), "utf-8");
-    const mutated = source.replace(
-      /AI_REVIEW_REQUIRED_EXIT\s*=\s*1\b/,
-      "AI_REVIEW_REQUIRED_EXIT = 0",
-    );
-    if (mutated === source) {
-      throw new Error(
-        "could not build the mutant: no `AI_REVIEW_REQUIRED_EXIT = 1` in " +
-          "lib/scaffold/ai-review-step.ts",
-      );
-    }
-    const dir = mkdtempSync(join(tmpdir(), "ai-review-675-mutant-"));
-    const path = join(dir, "ai-review-step.ts");
-    writeFileSync(path, mutated);
-    const mod = (await import(path)) as {
+    // The mutant runs from a temp directory, so the copy carries the module's
+    // sibling imports (#3191). A mutant that never loaded reads as one that
+    // refused. The copier refuses when the constant is assigned in no file
+    // of the closure, or in more than one.
+    const copy = writeMutantClosure({
+      prefix: "ai-review-675-mutant-",
+      mutate: (s) => s.replace(/AI_REVIEW_REQUIRED_EXIT\s*=\s*1\b/, "AI_REVIEW_REQUIRED_EXIT = 0"),
+    });
+    const mod = (await import(copy.entry)) as {
       buildReviewRunScript: (v: string, d: ReviewDepthDecision) => string;
       reviewDepthConfig: (ci: unknown) => ReviewDepthDecision;
       stripScriptComments: (script: string) => string;
@@ -781,7 +773,7 @@ describe("AC-5 (#675): the VERDICT STEP's refusal is routed through the exit con
     mutantScript = mod.stripScriptComments(
       mod.buildReviewRunScript(shippedVersion(), mod.reviewDepthConfig(loadRungateConfig(ROOT).ci)),
     );
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(copy.dir, { recursive: true, force: true });
   });
 
   test("AC-5e: the instrument — the mutant is a mutation of the step that SHIPS", () => {

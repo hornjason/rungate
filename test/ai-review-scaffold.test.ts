@@ -15,6 +15,7 @@ import {
   buildAuthDetectStep,
   vertexCiConfig,
 } from "../lib/scaffold/ai-review-step";
+import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 
 /**
  * Covers AC-1, AC-5, AC-6, AC-6b (#630 — the ai-review auth-detect step).
@@ -36,8 +37,11 @@ import {
  * against the mutant.
  */
 
-const SOURCE_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
-const source = readFileSync(SOURCE_PATH, "utf-8");
+/**
+ * The module's text, with every sibling it imports (#3191): a scanner over the
+ * entry file alone stops seeing code that moves into a sibling.
+ */
+const source = closureText();
 
 /**
  * The secrets whose VALUES still reach the runner.
@@ -131,28 +135,23 @@ function runScript(script: string, env: Record<string, string>): Run {
 // ── The mutant ───────────────────────────────────────────────────────────
 //
 // A copy of the module with `AI_REVIEW_REQUIRED_EXIT` set to 0, written to a
-// temp directory OUTSIDE the repo and imported from there. Running it from
-// there is what proves the module has no relative imports: a later
-// `from "../config-loader"` would make the mutant die on module resolution,
-// and an import that throws reads as "the mutation was rejected on the merits"
-// when in fact the mutant never ran.
+// temp directory OUTSIDE the repo and imported from there. The copy carries
+// the module's sibling imports (#3191); any other relative import, such as a
+// later `from "../config-loader"`, makes the copier throw rather than the
+// mutant die on module resolution, which would read as "the mutation was
+// rejected on the merits" when in fact the mutant never ran.
 
 let mutantScript = "";
 
 beforeAll(async () => {
-  const mutated = source.replace(/AI_REVIEW_REQUIRED_EXIT\s*=\s*1\b/, "AI_REVIEW_REQUIRED_EXIT = 0");
-  if (mutated === source) {
-    throw new Error(
-      "could not build the mutant: no `AI_REVIEW_REQUIRED_EXIT = 1` in " +
-        "lib/scaffold/ai-review-step.ts",
-    );
-  }
-  const dir = mkdtempSync(join(tmpdir(), "ai-review-mutant-"));
-  const path = join(dir, "ai-review-step.ts");
-  writeFileSync(path, mutated);
-  const mod = (await import(path)) as { buildAuthDetectScript: (v: unknown) => string };
+  // Refuses when the constant is assigned in no file of the closure, or in
+  // more than one.
+  const copy = writeMutantClosure({
+    mutate: s => s.replace(/AI_REVIEW_REQUIRED_EXIT\s*=\s*1\b/, "AI_REVIEW_REQUIRED_EXIT = 0"),
+  });
+  const mod = (await import(copy.entry)) as { buildAuthDetectScript: (v: unknown) => string };
   mutantScript = mod.buildAuthDetectScript(NO_VERTEX);
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(copy.dir, { recursive: true, force: true });
 });
 
 // ── AC-6b: one exit constant, and nothing bypasses it ────────────────────
@@ -194,7 +193,11 @@ describe("AC-6b: the non-zero exit is routed through one exported constant", () 
 
   test("AC-6b: the module has no relative imports", () => {
     const rel = source.match(/from\s+["']\.{1,2}\//g) || [];
-    expect(rel, "a relative import would make the mutant fail to resolve").toEqual([]);
+    expect(
+      rel,
+      "ai-review-step.ts imports nothing. The mutant copier carries sibling imports, so admitting " +
+        "one is a deliberate change to this assertion; any other relative import makes the copier refuse",
+    ).toEqual([]);
   });
 });
 

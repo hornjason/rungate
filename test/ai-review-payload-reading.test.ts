@@ -41,7 +41,7 @@
  * to a pinned upstream dependency rather than to this job.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -58,6 +58,7 @@ import {
   buildAuthDetectScript,
   buildReviewRunScript,
 } from "../lib/scaffold/ai-review-step";
+import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 import { stubBunxAbsent } from "./helpers/stub-bunx";
 
 /**
@@ -69,8 +70,8 @@ import { stubBunxAbsent } from "./helpers/stub-bunx";
 const FIXTURE_VERSION = "0.0.0-fixture";
 
 
-const SOURCE_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
-const source = readFileSync(SOURCE_PATH, "utf-8");
+/** The module's text with every sibling it imports (#3191), so the count below sees moved code. */
+const source = closureText();
 
 /** The sentence that was false on run 39465155816. */
 const COMPLETION_CLAIM = "wrote a findings payload";
@@ -308,13 +309,11 @@ describe("AC-5: the pre-#816 script is shown reporting the false sentence", () =
     if (count !== 1) {
       throw new Error(
         `could not build the mutant: the payload reading appears ${count} ` +
-          `times in lib/scaffold/ai-review-step.ts`,
+          `times in lib/scaffold/ai-review-step.ts and its sibling imports`,
       );
     }
-    const dir = scratchDir();
-    const path = join(dir, "ai-review-step.ts");
-    writeFileSync(path, source.replace(needle, 'if true; then #'));
-    const mutant = (await import(path)) as { buildReviewRunScript: (version: string) => string };
+    const copy = writeMutantClosure({ dir: scratchDir(), mutate: s => s.replace(needle, 'if true; then #') });
+    const mutant = (await import(copy.entry)) as { buildReviewRunScript: (version: string) => string };
 
     const real = run({ payload: null, outcome: "success" });
     const pre = run({ payload: null, outcome: "success", script: mutant.buildReviewRunScript(FIXTURE_VERSION) });

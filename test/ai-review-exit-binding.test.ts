@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
 import { AI_REVIEW_REQUIRED_EXIT } from "../lib/scaffold/ai-review-step";
 import { stripJsComments } from "../lib/strip-js-comments";
+import { writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 
 /**
  * Covers AC-8e (#631 — every refusal exits through one imported constant).
@@ -30,10 +31,8 @@ import { stripJsComments } from "../lib/strip-js-comments";
 
 const LIB = join(import.meta.dir, "..", "lib", "scaffold");
 const FINDINGS_PATH = join(LIB, "ai-review-findings.ts");
-const STEP_PATH = join(LIB, "ai-review-step.ts");
 
 const findingsSource = readFileSync(FINDINGS_PATH, "utf-8");
-const stepSource = readFileSync(STEP_PATH, "utf-8");
 
 let SCRATCH = "";
 /** The zeroed-constant copy of the module, importable from outside the repo. */
@@ -42,22 +41,14 @@ let MUTANT = "";
 beforeAll(() => {
   SCRATCH = mkdtempSync(join(tmpdir(), "ai-review-exit-"));
 
-  const mutatedStep = stepSource.replace(
-    /AI_REVIEW_REQUIRED_EXIT\s*=\s*1\b/,
-    "AI_REVIEW_REQUIRED_EXIT = 0",
-  );
-  if (mutatedStep === stepSource) {
-    throw new Error(
-      "could not build the mutant: no `AI_REVIEW_REQUIRED_EXIT = 1` in " +
-        "lib/scaffold/ai-review-step.ts",
-    );
-  }
-
-  const dir = join(SCRATCH, "mutant");
-  spawnSync("mkdir", ["-p", dir]);
-  writeFileSync(join(dir, "ai-review-step.ts"), mutatedStep);
-  copyFileSync(FINDINGS_PATH, join(dir, "ai-review-findings.ts"));
-  MUTANT = join(dir, "ai-review-findings.ts");
+  // The module and everything it reaches through sibling imports (#3191),
+  // with the constant zeroed in the one file that assigns it. The copier
+  // refuses when no file of the closure assigns it, or more than one does.
+  MUTANT = writeMutantClosure({
+    entry: "ai-review-findings.ts",
+    dir: join(SCRATCH, "mutant"),
+    mutate: s => s.replace(/AI_REVIEW_REQUIRED_EXIT\s*=\s*1\b/, "AI_REVIEW_REQUIRED_EXIT = 0"),
+  }).entry;
 });
 
 afterAll(() => {
@@ -155,8 +146,8 @@ describe("AC-8e: every refusal exits through the imported constant", () => {
     );
     expect(
       [...new Set(rel)],
-      "a second relative import would make the mutant die on module resolution, " +
-        "and an import that throws reads as a refusal",
+      "a second relative import changes what the mutant copy must carry: the copier carries a " +
+        "sibling and refuses any other relative import, so change this list deliberately",
     ).toEqual(["./ai-review-step"]);
   });
 
