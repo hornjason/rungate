@@ -213,7 +213,9 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
 describe("#1656: the work loop shows the test output and has the diff reviewed before the pull request opens", () => {
   const declared = "vitest run --reporter=dot";
   const command = processFiles(false, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-  const step = (heading: string, next: number) => structuralCut(command, heading, { endAnchor: `\n${next}. ` });
+  // Whitespace folded after the cut: a re-wrapped line is the same instruction.
+  const step = (heading: string, next: number) =>
+    structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
 
   test("the test step keeps the project's own test command and its verbatim output for the pull request", () => {
     const testStep = step("4. **Test first:**", 5);
@@ -229,6 +231,20 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     const at = ["4. **Test first:**", "5. **Fresh-context review:**", "gh pr create"].map(m => command.indexOf(m));
     expect(at.filter(i => i < 0), "a step is missing").toEqual([]);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  // Review round 1 of #3124: `git diff origin/HEAD...` reads committed work
+  // only, and step 4 committed only the failing test, so the reviewer could be
+  // handed a diff without the change. And a fix made after the review left the
+  // kept output describing an earlier tree.
+  test("the change is committed before the review reads the diff, and a fix after it re-runs the tests", () => {
+    const testStep = step("4. **Test first:**", 5);
+    const passes = testStep.indexOf("until it passes");
+    expect(passes, "step 4 no longer says until it passes").toBeGreaterThan(-1);
+    expect(testStep.slice(passes)).toContain("commit it");
+    const review = step("5. **Fresh-context review:**", 6);
+    expect(review).toContain("committed work only");
+    expect(review).toContain("run `" + declared + "` again");
   });
 
   test("the pull request body carries both: the command with its verbatim output, and the review's findings", () => {

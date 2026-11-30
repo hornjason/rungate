@@ -1,6 +1,6 @@
 ---
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
-generated-sha: 50e664890ef8f221
+generated-sha: 4ed856db67640fac
 ---
 
 ## Direct-ship mode, since 2026-10-19
@@ -30,10 +30,11 @@ and the reason above are the answer.
 4. **Run targeted tests**, not the whole suite — name the files your change
    touches. Paste the command and its verbatim output into the PR body; "tests
    pass" in prose is not evidence.
-5. **Before the PR opens, have a fresh-context subagent review
+5. **Before the PR opens, commit, then have a fresh-context subagent review
    `git diff origin/main...`**, given only the diff and the issue, and put
-   its findings in the PR body. Then open the PR and enable auto-merge. Review
-   continues there, where it is durable and where CI already runs.
+   its findings in the PR body; if you fix any, re-run step 4. Then open the
+   PR and enable auto-merge. Review continues there, where it is durable and
+   where CI already runs.
 6. **Let the PR close the issue. Do not run `gh issue close` yourself.** Put
    `Fixes #<N>` in the PR BODY, naming the issue you claimed in step 1, and
    the merge closes it. A hand-typed close is attributed to nobody, so

@@ -536,8 +536,10 @@ describe("#2930: the generated ship rule names the ship-issue skill, and says wh
 describe("#1656: the direct rule shows the test output and has the diff reviewed before the PR opens", () => {
   const direct = ruleFor(DIRECT);
   const steps = structuralCut(direct, "## What to do instead", { endAnchor: "\n## " });
-  const testStep = structuralCut(steps, "4. **Run targeted tests**", { endAnchor: "\n5. " });
-  const reviewStep = structuralCut(steps, "\n5. ", { endAnchor: "\n6. " });
+  // Whitespace folded after the cut: a re-wrapped line is the same instruction.
+  const fold = (text: string) => text.replace(/\s+/g, " ");
+  const testStep = fold(structuralCut(steps, "4. **Run targeted tests**", { endAnchor: "\n5. " }));
+  const reviewStep = fold(structuralCut(steps, "\n5. ", { endAnchor: "\n6. " }));
 
   test("the targeted-test step says to paste the command and its verbatim output into the PR body", () => {
     expect(testStep).toContain("verbatim output");
@@ -553,6 +555,16 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
     const open = reviewStep.indexOf("open the PR");
     expect(open, "step 5 no longer says to open the PR").toBeGreaterThan(-1);
     expect(open, "the review must come before the PR opens").toBeGreaterThan(review);
+  });
+
+  // Review round 1 of #3124: the diff reads committed work only, so the step
+  // commits first; and a fix made after the review re-runs step 4, so the
+  // pasted output is from the tree that ships.
+  test("the review step commits before the diff is read, and a fix after it re-runs step 4", () => {
+    const commit = reviewStep.indexOf("commit");
+    expect(commit, "step 5 does not say to commit").toBeGreaterThan(-1);
+    expect(commit, "the commit must come before the review").toBeLessThan(reviewStep.indexOf("fresh-context subagent"));
+    expect(reviewStep).toContain("re-run step 4");
   });
 
   test("the close step keeps its number, and the harness rule carries none of this", () => {

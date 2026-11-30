@@ -33,15 +33,17 @@ remote.
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
    run {{TEST_COMMAND}}, and see it fail for the right reason. Commit it.
-   Then make the change and run {{TEST_COMMAND}} until it passes. Keep that
-   command and its verbatim output for the pull request body: "the tests
-   pass" is a claim, and the output is the evidence. This is
+   Then make the change and run {{TEST_COMMAND}} until it passes, and
+   commit it. Keep that command and its verbatim output for the pull request
+   body: "the tests pass" is a claim, and the output is the evidence. This is
    the command CI runs (`dev.testCmd` in the rungate config, or what scaffold
    found in the project); if it is wrong, set `dev.testCmd` and re-scaffold.
 5. **Fresh-context review:** before the pull request opens, have a subagent
-   that did not write the change review `git diff origin/HEAD...`, given
-   only that diff and the issue, not your notes or reasoning. Fix what it
-   finds that is real, and keep its findings for the body.
+   that did not write the change review `git diff origin/HEAD...` (committed
+   work only), given only that diff and the issue, not your notes or
+   reasoning. Fix what it finds that is real, commit, and
+   run {{TEST_COMMAND}} again, so the body shows the last run's output.
+   Keep its findings for the body.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
