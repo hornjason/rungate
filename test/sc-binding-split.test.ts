@@ -603,7 +603,11 @@ const UNCLAIMED_RATCHET = 150;
 // test/audit-closing-references.test.ts names it, and twelve hand mutations
 // with membership predicted before each run stand in for a matchable
 // assertion (2026-11-30).
-const CLAIMED_UNBINDABLE = 226;
+// 227: CRC-A3 (#1657) ticked by `sync-sc-status --only CRC-A3` — CLAUDE.md,
+// read through its imports, states stack, conventions, goals and non-goals,
+// a reading of instruction files that no registered pattern expresses; the
+// CRC-A3 describes in test/claude-md-contract.test.ts name it (2026-11-30).
+const CLAIMED_UNBINDABLE = 227;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

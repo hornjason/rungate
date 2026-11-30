@@ -1,0 +1,226 @@
+/**
+ * What `CLAUDE.md` must state, read the way Claude Code loads it (#1657, CRC-A3).
+ *
+ * CRC-A3 asks that `CLAUDE.md` state four things: the stack, the
+ * conventions, the goals and the non-goals. `scripts/check-instruction-surface.ts`
+ * already holds the file under a byte budget. Before this module nothing
+ * asked whether the four were there.
+ *
+ * ## The file is CLAUDE.md plus everything it imports
+ *
+ * A consumer's `CLAUDE.md` is the bridge `createClaudeMdBridge` writes
+ * (`lib/scaffold/steps.ts`): a heading and `@AGENTS.md`, nothing else. Read
+ * alone it states none of the four, and every consumer would read as empty.
+ * So the contract reads what Claude Code loads: `CLAUDE.md`, then each file
+ * it imports, recursively. The import rules followed here are the ones the
+ * Claude Code memory documentation states (code.claude.com/docs/en/memory,
+ * "Import additional files", read 2026-11-30):
+ *
+ *   - `@path` imports a file. A relative path resolves against the file that
+ *     holds the import, not the working directory.
+ *   - Imports nest to a maximum depth of four hops.
+ *   - Markdown code spans and fenced code blocks are skipped.
+ *   - A backslash before a space keeps the space in the path. A quoted path
+ *     is not imported at all.
+ *
+ * The same page says block-level HTML comments are stripped before the file
+ * enters context, so a section whose only content is a comment states nothing
+ * and is read as absent here.
+ *
+ * ## What this does not follow
+ *
+ * An import that resolves outside the repository (a home-directory file, or a
+ * `../` path above the root) is not read. Claude Code loads one only after the
+ * user approves external imports, and its content is not the repository's.
+ * An import naming a file that does not exist loads nothing and is skipped.
+ *
+ * ## The vocabulary is the generator's headings
+ *
+ * Each part is a heading with something under it, or for the stack the
+ * `**Tech:**` label line `lib/generators/agents-md.ts` writes. The headings
+ * are the ones that generator already writes (`## Project Identity`,
+ * `## Rules`, `## Hard Constraints`, `## Non-goals`) plus the criterion's own
+ * word for each part, so a hand-written `CLAUDE.md` passes by saying it plainly.
+ */
+import { existsSync, readFileSync, realpathSync } from "fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import type { SectionSpec } from "./agents-md-sections";
+
+export type ContractPart = "stack" | "conventions" | "goals" | "non-goals";
+
+/** The four parts, in the order the criterion names them. */
+export const CONTRACT_PARTS: readonly ContractPart[] = ["stack", "conventions", "goals", "non-goals"];
+
+/** Claude Code's documented import depth: CLAUDE.md -> one hop -> ... -> four hops. */
+export const MAX_IMPORT_HOPS = 4;
+
+/** The heading text that names non-goals, shared by the contract and the generator. */
+const NON_GOALS_NAME = "Non[- ]?goals";
+
+/**
+ * Which heading names count for each part (case-insensitive, at any level).
+ * A heading counts only with at least one line of text under it before the
+ * next heading of the same or a higher level.
+ */
+export const PART_HEADINGS: Readonly<Record<ContractPart, readonly string[]>> = {
+  stack: ["Stack", "Tech stack", "Tech"],
+  conventions: ["Conventions", "Rules", "Hard Constraints"],
+  goals: ["Goals", "Project Identity"],
+  "non-goals": [NON_GOALS_NAME],
+};
+
+/**
+ * AGENTS.md's `## Non-goals` section, which the generator carries forward
+ * on a re-scaffold the way `## Hard Constraints` is carried (#1657). The
+ * anchors are unused there: the generator places the section itself.
+ */
+export const NON_GOALS_SECTION: SectionSpec = {
+  label: "## Non-goals",
+  heading: new RegExp(`^##[ \\t]+${NON_GOALS_NAME}\\b[^\\n]*$`, "im"),
+  anchors: [],
+};
+
+/** The stack as the generator states it: `**Tech:** Bun, TypeScript`. */
+const STACK_LABEL = /^[ \t]*(?:[-*+][ \t]+)?\*\*(?:tech(?:[ \t]+stack)?|stack)[ \t]*:?\*\*[ \t]*:?[ \t]*\S/im;
+
+export type ContractReading =
+  | {
+      status: "measured";
+      /** Every file read, relative to the root, CLAUDE.md first. */
+      read: string[];
+      /** The parts nothing read states, in `CONTRACT_PARTS` order. */
+      missing: ContractPart[];
+    }
+  | { status: "unmeasured"; reason: string };
+
+/**
+ * The text Claude Code would see, with code and block comments removed.
+ *
+ * Fenced blocks go first, then code spans, then HTML comments, so a comment
+ * marker shown inside code is not read as a comment and a backticked
+ * `@path` is not read as an import.
+ */
+export function visibleText(markdown: string): string {
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split("\n")) {
+    const open = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence !== null) {
+      if (open !== null && open[1]![0] === fence[0] && open[1]!.length >= fence.length) fence = null;
+      out.push("");
+      continue;
+    }
+    if (open !== null) {
+      fence = open[1]!;
+      out.push("");
+      continue;
+    }
+    out.push(line.replace(/(`+)[\s\S]*?\1/g, ""));
+  }
+  return out.join("\n").replace(/<!--[\s\S]*?-->/g, "");
+}
+
+/** The `@path` imports in a file's visible text, in order, unresolved. */
+export function importPaths(visible: string): string[] {
+  const paths: string[] = [];
+  for (const m of visible.matchAll(/(?:^|[ \t])@((?:\\ |[^\s])+)/gm)) {
+    const raw = m[1]!;
+    if (raw.startsWith('"') || raw.startsWith("'")) continue;
+    paths.push(raw.replace(/\\ /g, " "));
+  }
+  return paths;
+}
+
+/** Resolve an import against the file that holds it, or null when it leaves the root or names nothing. */
+function resolveImport(root: string, from: string, path: string): string | null {
+  if (path.startsWith("~")) return null;
+  const target = isAbsolute(path) ? path : resolve(dirname(from), path);
+  if (!existsSync(target)) return null;
+  let real: string;
+  try {
+    real = realpathSync(target);
+  } catch {
+    return null;
+  }
+  const rel = relative(root, real);
+  if (rel === "" || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel)) return null;
+  return real;
+}
+
+/** True when a heading named by one of `names` has text under it. */
+function statesSection(visible: string, names: readonly string[]): boolean {
+  const lines = visible.split("\n");
+  const named = new RegExp(`^(#{1,6})[ \\t]+(?:${names.join("|")})\\b`, "i");
+  for (let i = 0; i < lines.length; i++) {
+    const m = named.exec(lines[i]!);
+    if (m === null) continue;
+    const level = m[1]!.length;
+    for (let j = i + 1; j < lines.length; j++) {
+      const heading = /^(#{1,6})[ \t]/.exec(lines[j]!);
+      if (heading !== null) {
+        if (heading[1]!.length <= level) break;
+        continue;
+      }
+      if (lines[j]!.trim() !== "") return true;
+    }
+  }
+  return false;
+}
+
+/** Which of the four parts a body of visible text states. */
+export function statedParts(visible: string): Set<ContractPart> {
+  const stated = new Set<ContractPart>();
+  for (const part of CONTRACT_PARTS) {
+    if (statesSection(visible, PART_HEADINGS[part])) stated.add(part);
+  }
+  if (STACK_LABEL.test(visible)) stated.add("stack");
+  return stated;
+}
+
+/**
+ * Read `CLAUDE.md` and every file it imports under `root`, and name the
+ * parts none of them states.
+ *
+ * An absent or unreadable `CLAUDE.md` is UNMEASURED, never "all four
+ * missing": a file nobody could read has not been shown to lack anything.
+ */
+export function readClaudeMdContract(root: string): ContractReading {
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(root);
+  } catch (e) {
+    return { status: "unmeasured", reason: `the root ${root} could not be read: ${(e as Error).message}` };
+  }
+  const entry = join(realRoot, "CLAUDE.md");
+  if (!existsSync(entry)) {
+    return { status: "unmeasured", reason: `no CLAUDE.md under ${root}` };
+  }
+
+  const read: string[] = [];
+  const seen = new Set<string>();
+  const texts: string[] = [];
+  const queue: Array<{ file: string; hops: number }> = [{ file: realpathSync(entry), hops: 0 }];
+  while (queue.length > 0) {
+    const { file, hops } = queue.shift()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let text: string;
+    try {
+      text = readFileSync(file, "utf-8");
+    } catch (e) {
+      if (hops === 0) return { status: "unmeasured", reason: `CLAUDE.md could not be read: ${(e as Error).message}` };
+      continue;
+    }
+    read.push(relative(realRoot, file));
+    const visible = visibleText(text);
+    texts.push(visible);
+    if (hops >= MAX_IMPORT_HOPS) continue;
+    for (const path of importPaths(visible)) {
+      const target = resolveImport(realRoot, file, path);
+      if (target !== null && !seen.has(target)) queue.push({ file: target, hops: hops + 1 });
+    }
+  }
+
+  const stated = statedParts(texts.join("\n\n"));
+  return { status: "measured", read, missing: CONTRACT_PARTS.filter(p => !stated.has(p)) };
+}

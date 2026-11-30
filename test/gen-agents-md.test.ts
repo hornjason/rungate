@@ -2,7 +2,7 @@
  * Generator unit test: agents-md
  * AC-4: Tests generators with mock ProjectScan data
  */
-import { test, expect, describe } from "bun:test";
+import { afterAll, test, expect, describe } from "bun:test";
 import { generateAgentsMd, generateScopedRules, UPSTREAM_FILING_COMMAND } from "../lib/generators/agents-md";
 import { criterionAnswer, NAMES_NONE } from "../lib/board-mirror";
 import { mockProjectScan, type ProjectScan } from "../lib/generators/types";
@@ -18,6 +18,9 @@ import {
   namedClaim,
 } from "../lib/issue-filing-gate";
 import { join } from "path";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { preserveSections } from "../lib/agents-md-sections";
 
 describe("generateAgentsMd with mock ProjectScan", () => {
   test("returns string containing project name and identity", () => {
@@ -118,6 +121,62 @@ describe("generateAgentsMd with mock ProjectScan", () => {
     });
     const result = generateAgentsMd(scan);
     expect(result).toContain("npm test");
+  });
+});
+
+/**
+ * #1657 / CRC-A3: non-goals are the one part of the four that nothing can
+ * infer, so the project writes them under `## Non-goals` and the generator
+ * keeps them. It never writes one of its own.
+ */
+describe("#1657: the Non-goals section is the project's, and survives a re-scaffold", () => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const NON_GOALS = "## Non-goals\n\n- Shipping fast for its own sake.\n- A spec as the to-do list.";
+  const withExisting = (body: string | null) => {
+    const root = mkdtempSync(join(tmpdir(), "agents-md-non-goals-"));
+    roots.push(root);
+    if (body !== null) writeFileSync(join(root, "AGENTS.md"), `---\nowner: x\n---\n\n${body}`);
+    return mockProjectScan({ root, identity: "The identity line.", techStack: ["Bun"] });
+  };
+
+  test("#1657 NG-1: an existing section is carried forward verbatim, after the identity and before the rules", () => {
+    const out = generateAgentsMd(withExisting(`# p\n\n## Rules\n\n- old\n\n${NON_GOALS}\n\n## Commands\n`), "2026-11-30");
+    expect(out).toContain(`**Tech:** Bun\n<!-- TODO: Add repo URL`);
+    const at = out.indexOf(NON_GOALS);
+    expect(at, "the section was not carried forward verbatim").toBeGreaterThan(out.indexOf("The identity line."));
+    expect(at).toBeLessThan(out.indexOf("## Rules"));
+    expect(out.match(/^## Non-goals/gm)).toHaveLength(1);
+  });
+
+  test("#1657 NG-2: with no section on disk, none is written", () => {
+    expect(generateAgentsMd(withExisting(null), "2026-11-30")).not.toMatch(/non-goals/i);
+    expect(generateAgentsMd(withExisting("# p\n\n## Rules\n\n- r\n"), "2026-11-30")).not.toMatch(/non-goals/i);
+  });
+
+  test("#1657 NG-3: a bare heading is not carried, so an emptied section does not come back as an empty one", () => {
+    expect(generateAgentsMd(withExisting("# p\n\n## Non-goals\n\n## Rules\n"), "2026-11-30")).not.toMatch(/non-goals/i);
+  });
+
+  test("#1657 NG-4: the output is a fixed point of its own generator", () => {
+    const first = generateAgentsMd(withExisting(`# p\n\n${NON_GOALS}\n`), "2026-11-30");
+    const scan = withExisting(null);
+    writeFileSync(join(scan.root, "AGENTS.md"), first);
+    expect(generateAgentsMd(scan, "2026-11-30")).toBe(first);
+  });
+
+  test("#1657 NG-5: beside Hard Constraints, each section appears once and Non-goals comes first", () => {
+    const existing = `---\nowner: x\n---\n\n# p\n\n## Hard Constraints\n\n- keep port 7777\n\n${NON_GOALS}\n\n## Rules\n\n- r\n`;
+    const scan = withExisting(null);
+    writeFileSync(join(scan.root, "AGENTS.md"), existing);
+    const merged = preserveSections(existing, generateAgentsMd(scan, "2026-11-30"));
+    expect(merged.lost).toEqual([]);
+    expect(merged.content.match(/^## Non-goals/gm)).toHaveLength(1);
+    expect(merged.content.match(/^## Hard Constraints/gm)).toHaveLength(1);
+    expect(merged.content.indexOf("## Non-goals")).toBeLessThan(merged.content.indexOf("## Hard Constraints"));
+    expect(merged.content.indexOf("- keep port 7777")).toBeLessThan(merged.content.indexOf("## Rules"));
   });
 });
 
