@@ -48,6 +48,12 @@
  *  5. **A closed issue naming a criterion this tree leaves unticked**, unless
  *     the description says `does not complete <id>` (#2005).
  *
+ * And one reading that never refuses (#3193, ADR-033 decision 2), taken after
+ * refusals 1 to 3 and before 4 and 5, so a run refused earlier prints none: a
+ * body that does not show the checkout's test command with its output gets a
+ * warning annotation under `PRE_PR_EVIDENCE_PREFIX`, from
+ * `prePrEvidenceViolations`. The exit code is the same with or without it.
+ *
  * A payload missing a field any of these reads is UNMEASURED and refused.
  *
  * It does NOT refuse a pull request that merely mentions an issue without
@@ -83,6 +89,8 @@ import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
 import { specFilesIn } from "../lib/board-mirror";
 import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
+import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
+import { testCommandDecision } from "../lib/test-command";
 
 /** The one exit code every refusal travels through. */
 export const REFUSE_EXIT = 1;
@@ -450,6 +458,25 @@ async function main(): Promise<void> {
       );
     }
     criteria = read;
+  }
+
+  // ADR-033 decisions 1 to 3 (#3193): the body shows the checkout's test
+  // command with its output. Annotated and never refused (decision 2), so
+  // nothing here reaches `refuse`: a config that cannot be read is reported
+  // UNMEASURED by name, not thrown, which would turn this required check red.
+  const evidenceWarning = (message: string) =>
+    console.log(`::warning title=Pre-PR evidence (not enforced)::${message.replace(/\n/g, "%0A")}`);
+  let testCommand: string | null = null;
+  try {
+    testCommand = testCommandDecision(process.cwd()).command;
+  } catch (e) {
+    evidenceWarning(
+      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the test command could not be read from ${process.cwd()} ` +
+        `(${(e as Error).message}), so whether this body shows its output was never read.`,
+    );
+  }
+  if (testCommand !== null) {
+    for (const v of prePrEvidenceViolations({ body: pr.body, changedPaths, author, testCommand })) evidenceWarning(v);
   }
 
   const runId = process.env.GITHUB_RUN_ID;

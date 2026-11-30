@@ -23,6 +23,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { specCriteriaIn } from "../lib/board-mirror";
 import { closingCriteria } from "../lib/closing-reference-audit";
+import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
 const LIB_DIR = join(import.meta.dir, "..", "lib");
@@ -1272,5 +1273,75 @@ describe("SC-2827: closing-references passes a dependency bump the update bot op
       expect(r.err, JSON.stringify(author)).toContain("UNMEASURED");
       expect(r.err, JSON.stringify(author)).toContain("author");
     }
+  });
+});
+
+/**
+ * #3193, ADR-033 decisions 1 to 3: closing-references reads the body for the
+ * project's test command with its output, and names it when it is missing.
+ * Decision 2: it annotates and never refuses, so every case below asserts the
+ * exit code beside the annotation. What counts as the artefact is
+ * `test/pre-pr-evidence.test.ts`'s; these cases are about the wiring: the
+ * warning's fixed prefix, the command read from the checkout, and the exit.
+ */
+describe("#3193: a body that shows no test output is annotated, never refused", () => {
+  const WARNING = `::warning title=Pre-PR evidence (not enforced)::${PRE_PR_EVIDENCE_PREFIX}`;
+  const FENCE = "```";
+  const SHOWN = `Fixes #9\n\n${FENCE}\n$ bun test test/x.test.ts\n 3 pass\n${FENCE}\n`;
+  const pr = (body: string, files: unknown[] = CODE, refs: unknown[] = [closes(9)]) =>
+    JSON.stringify({ number: 3193, body, closingIssuesReferences: refs, files });
+  const warnings = (out: string) => out.split("\n").filter(l => l.startsWith(WARNING));
+
+  test("a pull request that closes its issue and shows no output passes with the switch on, under one warning", () => {
+    const r = run(SCRIPT, pr("Fixes #9\n\nAll tests pass.\n"), THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("closing references OK");
+    expect(warnings(r.out), r.out).toHaveLength(1);
+    expect(warnings(r.out)[0]).toContain("`bun test`");
+  });
+
+  test("the same pull request showing the command and its output carries no such warning", () => {
+    const r = run(SCRIPT, pr(SHOWN), THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
+  });
+
+  test("a refusal elsewhere is unchanged: the warning is printed and the refusal still exits", () => {
+    const r = run(SCRIPT, pr("Some change.\n", CODE, []), THIS_REPO, ON);
+    expect(r.code).toBe(REFUSE_EXIT);
+    expect(warnings(r.out), r.out).toHaveLength(1);
+  });
+
+  test("the command is the checkout's own: a project whose test script is another command must show that one", () => {
+    const root = checkout({});
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "npm test" } }));
+    const bun = run(SCRIPT, pr(SHOWN), THIS_REPO, ON, root);
+    expect(bun.code, bun.err).toBe(0);
+    expect(warnings(bun.out), bun.out).toHaveLength(1);
+    expect(warnings(bun.out)[0]).toContain("`npm test`");
+    const npm = run(SCRIPT, pr(SHOWN.replace("bun test", "npm test")), THIS_REPO, ON, root);
+    expect(npm.code, npm.err).toBe(0);
+    expect(npm.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
+  });
+
+  test("a session record and a pull request changing only docs/adr/ carry no warning", () => {
+    const record = run(SCRIPT, pr("State update.\n", [{ path: "project-state.json" }], []), THIS_REPO, ON);
+    expect(record.code, record.err).toBe(0);
+    expect(record.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
+    const root = checkout({ "README.md": "# Decisions\n" });
+    const adr = run(SCRIPT, pr("Fixes #9\n", [{ path: "docs/adr/README.md", changeType: "MODIFIED" }]), THIS_REPO, ON, root);
+    expect(adr.code, adr.err).toBe(0);
+    expect(adr.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
+  });
+
+  test("a config the checkout cannot read is an UNMEASURED warning, not a crash and not a refusal", () => {
+    const root = checkout({});
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
+    const r = run(SCRIPT, pr("Fixes #9\n"), THIS_REPO, ON, root);
+    expect(r.code, r.err).toBe(0);
+    expect(warnings(r.out), r.out).toHaveLength(1);
+    expect(warnings(r.out)[0]).toContain("UNMEASURED");
+    expect(r.out).toContain("closing references OK");
   });
 });
