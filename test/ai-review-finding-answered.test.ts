@@ -160,12 +160,13 @@ describe("#2832: the adjudicator refuses while a finding is unanswered", () => {
    * requires an advisory finding to be answered, which this rule now
    * contradicts for every finding placed on the diff.
    */
-  test("FA-13: the advisory notice says a posted finding must be answered, and which findings are not posted", () => {
+  test("FA-13: the advisory notice says a posted finding must be answered, and where a finding off the diff goes", () => {
     const notice = advisoryNotice(readAiReviewFindings(JSON.stringify({ findings: [FINDING], verdict: "PASS" })));
     expect(notice).not.toBeNull();
     expect(notice).not.toContain("nothing in this pipeline requires it to be fixed");
     expect(notice).toContain("the next round refuses while a finding thread has no reply from a person");
-    expect(notice).toContain("is not posted");
+    // #2855: a finding off the diff is placed, not left unposted.
+    expect(notice).toContain("goes on the first file it changes");
   });
 
   test("FA-8: a clean payload refuses while an earlier finding has no reply, and names it", () => {

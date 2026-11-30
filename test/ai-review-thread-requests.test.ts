@@ -116,12 +116,19 @@ describe("reviewThreadRequests", () => {
    * with the demotion about a single finding.
    */
 
-  test("a finding whose file left the diff is not requested, even when it does not block", () => {
+  test("a finding whose file left the diff is not requested at its path, even when it does not block", () => {
     // `unlocatableReported` is null — the adjudicator never classified this
     // one, because it does not block. The scope reading is the only thing
     // that can answer, and it is the input the subtraction cannot see.
+    // #2855: it is placed at file level on the first changed file instead,
+    // so it is still a thread — never sent to `src/c.ts`, which #1740 shows
+    // GitHub refuses at the line and at the file.
     const out = reviewThreadRequests(scoped([located, floating], ["src/a.ts"], null));
-    expect(out.map((r) => r.path)).toEqual(["src/a.ts"]);
+    expect(out.map((r) => [r.path, r.line])).toEqual([
+      ["src/a.ts", 12],
+      ["src/a.ts", null],
+    ]);
+    expect(out[1]!.body).toContain("`src/c.ts:3`, which this pull request does not change");
   });
 
   test("CONTROL: the same finding IS requested when its path is in the diff", () => {
@@ -140,14 +147,17 @@ describe("reviewThreadRequests", () => {
     expect(out.map((r) => r.path)).toEqual(["src/a.ts", "src/c.ts"]);
   });
 
-  test("the two skips are not one decider — each has an input the other cannot answer", () => {
+  test("the two off-diff readings are not one decider — each has an input the other cannot answer", () => {
     // They would be the fourth shape in checks-must-be-able-to-fail.md if
     // either were reachable only through the other. Each row below is
-    // killed by exactly one of them, which is what makes both live.
+    // killed by exactly one of them, which is what makes both live: without
+    // it, the finding is requested at its own path, `src/c.ts`.
     //
-    //   scope MEASURED + unlocatable null  → only the scope check skips
-    //   scope absent   + unlocatable set   → only the subtraction skips
-    expect(reviewThreadRequests(scoped([floating], ["src/a.ts"], null))).toEqual([]);
+    //   scope MEASURED + unlocatable null  → only the scope check sees it;
+    //                                        placed on the first changed file
+    //   scope absent   + unlocatable set   → only the subtraction sees it;
+    //                                        no changed file known, so unplaced
+    expect(reviewThreadRequests(scoped([floating], ["src/a.ts"], null)).map((r) => r.path)).toEqual(["src/a.ts"]);
     expect(reviewThreadRequests(reading([floating], [floating]))).toEqual([]);
   });
 
@@ -178,7 +188,15 @@ describe("reviewThreadRequests", () => {
   });
 
   test("a finding naming no file is not guessed at", () => {
+    // With no changed file known there is nowhere to place it: it is left
+    // out, and `reviewThreadPlan` names it for the poster (#2855).
     const out = reviewThreadRequests(reading([{ summary: "something, somewhere" }]));
     expect(out).toEqual([]);
+  });
+
+  test("a finding naming no file is placed on the first changed file, never on a guessed one (#2855)", () => {
+    const out = reviewThreadRequests(scoped([{ summary: "something, somewhere" }], ["src/a.ts"]));
+    expect(out.map((r) => [r.path, r.line])).toEqual([["src/a.ts", null]]);
+    expect(out[0]!.body).toContain("names no file this review could place");
   });
 });

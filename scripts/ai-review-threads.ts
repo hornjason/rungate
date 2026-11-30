@@ -8,7 +8,8 @@
  *
  * Optional: `--changed-files <path>` — the pull request's changed-path list,
  * one per line. Supplying it is what lets a finding naming a file this pull
- * request does not touch be held back rather than sent and refused.
+ * request does not touch be placed on the first changed file rather than
+ * sent to its own path and refused (#2855).
  *
  * ## Why this is a separate command from `ai-review-findings`
  *

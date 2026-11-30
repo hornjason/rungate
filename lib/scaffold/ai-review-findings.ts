@@ -81,7 +81,11 @@
  * finding is not DROPPED — and does not redden a pull request over a defect
  * that was already on main, so the refusal is gone and the demotion is what
  * ships. The two were written against the same input on different branches;
- * this is the resolution, not an accident of the merge.
+ * this is the resolution, not an accident of the merge. Since #2855 the
+ * demoted finding is still a thread to answer: it is placed on the first
+ * changed file, and the next round refuses until a person replies. The
+ * demotion stops it blocking as a defect of this diff; one reply saying it
+ * predates the pull request clears it.
  *
  * The second input is NOT SUPPLIED by any generated job yet, and the absent
  * state is named rather than silently skipped — `scope.status` is
@@ -809,13 +813,17 @@ export function advisoryNotice(reading: AiReviewFindingsReading): string | null 
     `in ${order} order. ` +
     `${rendered.join("; ")}. ` +
     unobserved +
-    `Each one placed on the diff is posted as a review thread, and the next round ` +
+    `The threads step posts each one as a review thread, and the next round ` +
     `refuses while a finding thread has no reply from a person (CRC-B8, #2832). ` +
-    `A finding on code this pull request does not touch, or on a line that cannot ` +
-    `be placed, is not posted: this annotation is the only place it survives the ` +
-    `job, and nothing yet requires it to be answered. Answer it on this pull ` +
-    `request (fix it, or say in a comment why it stands), naming its key. Filing ` +
-    `an issue is the exception, not the default.`
+    `When the changed-file list was read, a finding on code this pull request does ` +
+    `not touch, or naming no file that can be placed, goes on the first file it ` +
+    `changes, saying where it is (#2855); a finding that predates this change still ` +
+    `needs a reply saying so. Answer each on its thread (fix it, or reply saying why ` +
+    `it stands). When the ` +
+    `threads step reports it could not post (a read-only token, a pending review, ` +
+    `no usable reading, or a finding it names as not posted), this annotation is ` +
+    `the only place that finding survives the job, and nothing holds it to an ` +
+    `answer (#3078). Filing an issue is the exception, not the default.`
   );
 }
 
@@ -1504,11 +1512,11 @@ export interface AiReviewThreadRequest {
  * from. Dropping here would silently lose findings whose only defect is that
  * the reviewer wrote no line number.
  *
- * **A finding whose file is not in the diff is not requested, blocking or
- * not.** `unlocatableReported` is populated by `readPayload`'s DEMOTION
- * branch, and that branch only runs for a finding that BLOCKS — so the
- * subtraction above cannot see a non-blocking finding carried forward onto a
- * path this branch has since stopped touching. It was sent, and GitHub
+ * **A finding whose file is not in the diff is not requested AT ITS PATH,
+ * blocking or not.** `unlocatableReported` is populated by `readPayload`'s
+ * DEMOTION branch, and that branch only runs for a finding that BLOCKS — so
+ * the subtraction above cannot see a non-blocking finding carried forward
+ * onto a path this branch has since stopped touching. It was sent, and GitHub
  * answered `422 pull_request_review_thread.path "could not be resolved"` at
  * the line AND again at file level, because the caller's demotion answers
  * "the line moved" and has no answer for "the file left". That lands in
@@ -1517,18 +1525,57 @@ export interface AiReviewThreadRequest {
  * findings on `lib/github.ts`, `0 of 2 posted`, exit 1, and a required check
  * permanently red over a branch with nothing wrong in it.
  *
- * The two skips are NOT the fourth shape in
- * `.claude/rules/checks-must-be-able-to-fail.md`, because each has an input
- * the other cannot answer: a MEASURED scope with `unlocatableReported` null
- * is reachable only by the scope check, and a reading carrying no scope with
- * `unlocatableReported` set is reachable only by the subtraction.
+ * **It is placed instead, on the first file the pull request changes (#2855).**
+ * Skipping it was the fix for #1740, and it cost CRC-B8: a finding that never
+ * becomes a thread is one nothing holds to an answer — `findingsUnanswered`
+ * reads threads, and branch protection resolves threads — so it survived only
+ * in an annotation. A file-level thread on a path the diff does hold is one
+ * GitHub accepts, and the body names where the finding really is. A finding
+ * naming no file the poster can read goes the same way. Each carries the key
+ * the caller forms from the finding, never from the anchor, so the
+ * suppression gate and the answered reading see it as the finding it is.
+ * `carryKey` needs a file or a summary, so a finding with neither carries no
+ * key, and only branch protection's resolution holds it — exactly as it
+ * would hold such a finding in the diff.
+ *
+ * A scope nobody took decides nothing, as above: with no changed-file list,
+ * no finding can be told to be off the diff, so one naming a file is sent to
+ * that file as it always was. Only a finding naming no readable file is then
+ * left with nowhere to go, and it is returned in `unplaced`, with why, for
+ * the poster to name. A scope that was attempted and could not be read makes
+ * the whole reading UNMEASURED, and the poster posts nothing from it.
+ *
+ * The two ways a finding is found to be off the diff are NOT the fourth shape
+ * in `.claude/rules/checks-must-be-able-to-fail.md`, because each has an
+ * input the other cannot answer: a MEASURED scope with `unlocatableReported`
+ * null is reachable only by the scope check, and a reading carrying no scope
+ * with `unlocatableReported` set is reachable only by the subtraction.
  */
 export function reviewThreadRequests(
   reading: AiReviewFindingsReading,
   keyFor?: (finding: Record<string, unknown>) => string | null,
 ): AiReviewThreadRequest[] {
+  return reviewThreadPlan(reading, keyFor).requests;
+}
+
+/**
+ * The comments a reading should become, and every finding that could become
+ * none (#2855). `reviewThreadRequests` is this plan's `requests`; the poster
+ * reads `unplaced` too, so a finding left out is named in its output rather
+ * than dropped in silence (CRC-B8).
+ */
+export interface AiReviewThreadPlan {
+  requests: AiReviewThreadRequest[];
+  /** One sentence per finding no comment could carry, saying which and why. */
+  unplaced: string[];
+}
+
+export function reviewThreadPlan(
+  reading: AiReviewFindingsReading,
+  keyFor?: (finding: Record<string, unknown>) => string | null,
+): AiReviewThreadPlan {
   const f = AI_REVIEW_FINDING_FIELDS;
-  if (reading.reported === null) return [];
+  if (reading.reported === null) return { requests: [], unplaced: [] };
   const unlocatable = new Set(reading.unlocatableReported ?? []);
 
   // Only a scope that was TAKEN can retire anything. `NOT_SUPPLIED` and
@@ -1542,10 +1589,16 @@ export function reviewThreadRequests(
   // form. When a finding matches one, THAT spelling is sent: it is byte for
   // byte what the API resolves against (#1992).
   const diffSpelling = new Map<string, string>();
+  // #2855: where a finding off the diff is placed — the first changed file
+  // this reader can spell, in the diff's own spelling. `null` exactly when
+  // `touched` is, because both come from the same readable entries.
+  let anchor: string | null = null;
   if (scope?.status === "MEASURED") {
     for (const entry of scope.files) {
       const spelt = repoPathSpelling(entry);
-      if (spelt !== null) diffSpelling.set(spelt.toLowerCase(), spelt);
+      if (spelt === null) continue;
+      diffSpelling.set(spelt.toLowerCase(), spelt);
+      anchor ??= spelt;
     }
     // The same conversion `readPayload` makes, through the same function, so
     // the skip here and the demotion there cannot disagree about one finding.
@@ -1557,31 +1610,66 @@ export function reviewThreadRequests(
   }
 
   const requests: AiReviewThreadRequest[] = [];
+  const unplaced: string[] = [];
   for (const item of reading.reported) {
-    if (unlocatable.has(item)) continue;
     if (typeof item !== "object" || item === null) continue;
     const finding = item as Record<string, unknown>;
-    // `PRE_EXISTING` only. `UNDECIDABLE` is a path this reader could not
-    // compare, and it keeps the behaviour the line below already gives it.
-    if (findingPathScope(finding, touched) === "PRE_EXISTING") continue;
 
-    const raw = finding[f.file];
-    // The scope check above matched the NORMALISED spelling; the raw one —
+    // The scope check matches the NORMALISED spelling; the raw one —
     // `./lib/a.ts`, `lib//a.ts` — asks the API for a path it cannot resolve,
     // the file-level retry is refused the same way, and the round ends
     // FAILED over a finding that was correctly in the diff (#1992). So the
     // diff's own spelling is sent when the finding matched one, and the
     // finding's case-kept spelling otherwise. Both drop a `:line` suffix;
     // the number in it is still read below, as the only line given.
-    const spelt = repoPathSpelling(raw);
-    if (spelt === null) continue;
-    const path = diffSpelling.get(spelt.toLowerCase()) ?? spelt;
+    const spelt = repoPathSpelling(finding[f.file]);
     // #1357: the one parser, shared with `citedLinePastEnd`.
     const line = findingCitedLine(finding);
+    // `PRE_EXISTING` only. `UNDECIDABLE` is a path this reader could not
+    // compare, and `spelt` is null for exactly those.
+    const offDiff = unlocatable.has(item) || findingPathScope(finding, touched) === "PRE_EXISTING";
 
-    requests.push({ path, line, body: threadBody(finding, keyFor?.(finding)) });
+    if (!offDiff && spelt !== null) {
+      const path = diffSpelling.get(spelt.toLowerCase()) ?? spelt;
+      requests.push({ path, line, body: threadBody(finding, keyFor?.(finding)) });
+      continue;
+    }
+
+    // #2855: off the diff, or naming no readable file. Placed on the anchor
+    // at file level, saying where it is; named as unplaced when there is none.
+    const cited = spelt === null ? null : line === null ? spelt : `${spelt}:${line}`;
+    if (anchor === null) {
+      const summary = finding[f.summary] === undefined ? "(no summary recorded)" : String(finding[f.summary]);
+      unplaced.push(
+        `"${summary.length > 160 ? `${summary.slice(0, 157)}...` : summary}" — ` +
+          (cited === null ? "it names no file this review could place" : `\`${cited}\` is not in this pull request's diff`) +
+          ", and no changed file could be read to place it on",
+      );
+      continue;
+    }
+    requests.push({
+      path: anchor,
+      line: null,
+      body: threadBody(finding, keyFor?.(finding), placementNote(cited, anchor)),
+    });
   }
-  return requests;
+  return { requests, unplaced };
+}
+
+/**
+ * What a placed thread says about where it was placed (#2855). Written into
+ * the body after the finding's own text, so the summary stays the first line
+ * — `findingsUnanswered` quotes that line when it refuses.
+ */
+function placementNote(cited: string | null, anchor: string): string {
+  const what =
+    cited === null
+      ? "This finding names no file this review could place"
+      : `This finding is on \`${cited}\`, which this pull request does not change`;
+  return (
+    `_${what}, so it is placed here, on \`${anchor}\`, the first file this pull request changes. ` +
+    `Answer it like any other finding: fix it, or reply saying why it stands._`
+  );
 }
 
 /**
@@ -1609,7 +1697,7 @@ export function reviewThreadRequests(
  * A caller that could not key the finding has not recorded an empty key; it
  * has recorded nothing, and the two must not be the same bytes.
  */
-export function threadBody(finding: Record<string, unknown>, key?: string | null): string {
+export function threadBody(finding: Record<string, unknown>, key?: string | null, placed?: string): string {
   const f = AI_REVIEW_FINDING_FIELDS;
   // The model's text is written from a diff anyone can author, so an HTML
   // comment opener in it is shown, not hidden: a marker spelled there must
@@ -1623,7 +1711,10 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
     finding[f.failureScenario] !== undefined ? shown(String(finding[f.failureScenario])) : null;
 
   const head = severity === null ? summary : `**${severity}** — ${summary}`;
-  const said = scenario === null ? head : `${head}\n\n${scenario}`;
+  const told = scenario === null ? head : `${head}\n\n${scenario}`;
+  // #2855: where a finding off the diff was placed, after its own text so the
+  // summary stays the first line. Written by `placementNote`, never the model.
+  const said = placed === undefined ? told : `${told}\n\n${placed}`;
   // CRC-N7 (#1818): a finding naming a class of two or more carries its
   // population, so a later round can ask whether the author stated theirs.
   // Before the key marker, which stays last for `threadKeyFrom`.
@@ -2122,6 +2213,9 @@ function withScope(
  * DOES with it is CRC-B7 (CODE-REVIEW-CONVERGENCE-SPEC): a finding naming no
  * file this pull request touched is tagged `Pre-existing` and does not block,
  * so a bug that was already on `main` does not read as the change's fault.
+ * It still needs an answer: since #2855 it is a thread on the first changed
+ * file, and the next round refuses until a person replies, if only to say
+ * it predates this change (CRC-B8 asks that of every finding).
  * `ai-review` reads the MERGE REF, so without this every defect on `main` is
  * reported against whichever pull request is standing closest — nine of them
  * at once on 2026-10-23.
@@ -2424,8 +2518,10 @@ function readPayload(
       //
       // It DEMOTES, it does not drop (CRC-B8). The finding stays in
       // `reported`, so `advisoryReported` carries it into the notice and a
-      // maintainer still sees it; it simply stops reddening a required check
-      // over a defect the diff did not introduce and cannot fix.
+      // maintainer still sees it; it stops blocking as a defect the diff did
+      // not introduce and cannot fix. It still needs an answer: since #2855
+      // it is a thread on the first changed file, and the next round refuses
+      // until a person replies, if only to say it predates this change.
       if (touched !== null) {
         const declared = finding[AI_REVIEW_FINDING_FIELDS.file];
         // A non-string `file` is a CONTRACT violation, not a demotion input.
@@ -2467,7 +2563,8 @@ function readPayload(
               finding[AI_REVIEW_FINDING_FIELDS.file],
             )}, which this pull request does not touch. It is reported and does not block — ` +
               `ai-review reads the merge ref, so a defect already on the base branch is ` +
-              `adjudicated against whichever pull request is standing closest to it`,
+              `adjudicated against whichever pull request is standing closest to it. It still ` +
+              `needs a reply on its thread, even one saying it predates this change`,
           );
           return;
         }

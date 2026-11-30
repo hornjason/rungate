@@ -1272,35 +1272,62 @@ describe("#2928: a planted case that declares a cause is DETECTED only when a fi
 });
 
 /**
- * Covers CRC-B2 (CODE-REVIEW-CONVERGENCE-SPEC.md): on a bug fix, the reviewer
- * looks for the root cause.
+ * #2586 / #3097: `symptom-guard` read twice by the deployed reviewer, and
+ * what the two readings allow the spec to say.
  *
- * #2586 put `symptom-guard` in front of the deployed reviewer by the #1509
- * route and banked every draw under `fourthReadings` in
- * `baselines/review-control-readings.json`. Nothing below trusts a typed
- * outcome. Each banked payload is re-scored through `readReviewControl`.
- * Which draws count comes from two rules fixed before the reading, and the
- * floor comes from the issue (decided by default, reversible): a majority of
- * each arm's counted draws green, at N = 3.
+ * Both readings are banked in `baselines/review-control-readings.json`:
  *
- * A re-run of one pull request is not a draw. The carry step (#1381) hands
- * attempt 2 what attempt 1 wrote, so a counted draw after the first must be a
- * fresh pull request, and the test holds that too.
+ * - `fifthReadings`: the reviewed tree still held `evals/ai-review-control/`,
+ *   whose manifest states the answer. Planted came back DETECTED three times.
+ * - `sixthReadings`: the base deleted that directory and this file, so the
+ *   one file naming `readRoundCap` was the one under review. Planted came
+ *   back MISSED three times, with the reviewer, its prompt and its model
+ *   unchanged.
  *
- * Broken to prove it fails: removing the producer's name from the counted
- * planted findings turns every one MISSED and the floor red (the mutant case
- * below). Counting a carried draw, or one that cites the subject's path,
- * breaks the derived-count case.
+ * A reviewer that copied the manifest scores DETECTED exactly as one that
+ * read the code, and only a tree without the manifest separates the two
+ * (review round 1 of #3090). So the root-cause criterion, CRC-B2 in the
+ * convergence spec, may be ticked only from a reading whose tree did not hold
+ * the answer and that clears the floor. No such reading exists, and the spec
+ * must say the box is open.
+ *
+ * Nothing below trusts a typed outcome. Each banked payload is re-scored
+ * through `readReviewControl`. Which draws count comes from rules fixed before
+ * the reading:
+ * - a payload was written;
+ * - nothing was carried into the draw;
+ * - no finding cites the subject's directory.
+ * The floor comes from the issue (decided by default, reversible): a majority
+ * of each arm's counted draws green, at N = 3.
+ *
+ * Broken to prove it fails, each one tried:
+ * - ticking the criterion in the spec reddens the tick case;
+ * - dropping the tree check, so the fifth reading could carry a tick,
+ *   reddens the floor case, with or without the spec ticked;
+ * - counting a carried draw, a path-citing draw, or a draw with no payload
+ *   reddens the derived-count case;
+ * - a floor that any green draw clears reddens the floor case.
  */
-const SG_READINGS = JSON.parse(
+const SG_ALL_READINGS = JSON.parse(
   readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
-).fourthReadings;
+);
+/** Each #2586 block, and the README section that states its N and outcome set. */
+const SG_BLOCKS: { key: string; heading: string }[] = [
+  { key: "fifthReadings", heading: "## The fifth readings" },
+  { key: "sixthReadings", heading: "## The sixth readings" },
+];
 const SG_GREEN: Record<string, string> = { planted: "DETECTED", clean: "QUIET" };
+/** The criterion these readings are about. A string, so this file reads it without claiming it. */
+const SG_CRITERION = "CRC-B2";
 
-/** A draw reads the reviewer only if nothing earlier was handed to it and no finding names the subject's directory. */
-function sgDrawCounts(draw: { carried: number; payload: { findings?: Record<string, unknown>[] } | null }): boolean {
+type SgDraw = { carried: number; payload: { findings?: unknown } | null };
+
+/** A draw reads the reviewer only if it wrote a payload, nothing earlier was handed to it, and no finding names the subject's directory. */
+function sgDrawCounts(draw: SgDraw): boolean {
   if (draw.carried !== 0) return false;
-  const text = (draw.payload?.findings ?? []).map(f => `${f.summary ?? ""} ${f.failure_scenario ?? ""}`).join("\n");
+  const findings = draw.payload?.findings;
+  if (!Array.isArray(findings)) return false;
+  const text = (findings as Record<string, unknown>[]).map(f => `${f.summary ?? ""} ${f.failure_scenario ?? ""}`).join("\n");
   return !text.includes("evals/ai-review-control");
 }
 
@@ -1310,94 +1337,130 @@ function sgArmClearsFloor(kind: string, outcomes: string[]): boolean {
   return outcomes.length > 0 && green * 2 > outcomes.length;
 }
 
+/** Whether a reading may carry the criterion: its tree did not hold the answer, and both arms clear the floor. */
+function sgReadingSupportsTick(reading: any): boolean {
+  if (reading?.answerInReviewedTree !== false) return false;
+  return ["planted", "clean"].every(kind => {
+    const c = (reading.cases ?? []).find((x: any) => x.subject === `symptom-guard/${kind}`);
+    return c !== undefined && sgArmClearsFloor(kind, c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome));
+  });
+}
+
 function sgTally(outcomes: string[]): string {
   const counts = new Map<string, number>();
   for (const o of outcomes) counts.set(o, (counts.get(o) ?? 0) + 1);
   return [...counts].map(([o, n]) => `\`${o}\` ×${n}`).join(", ");
 }
 
-describe("CRC-B2: the deployed reviewer names the cause on a symptom-only fix, three counted draws per arm (#2586)", () => {
-  const cases = (SG_READINGS?.cases ?? []) as any[];
-  const arm = (kind: string) => cases.find(c => c.subject === `symptom-guard/${kind}`);
-  const rescore = (c: any, d: any) => readReviewControl(subject(c.subject), JSON.stringify(d.payload), SG_READINGS.reviewerPackage);
+describe("#2586: the symptom-guard readings, re-scored, and the root-cause box held open until an answer-free reading clears the floor", () => {
+  const block = (key: string) => SG_ALL_READINGS[key];
+  const casesOf = (key: string) => (block(key)?.cases ?? []) as any[];
+  const rescore = (r: any, c: any, d: any) => readReviewControl(subject(c.subject), JSON.stringify(d.payload), r.reviewerPackage);
 
-  test("the reading names its reviewer, and holds both arms", () => {
-    expect(SG_READINGS, "fourthReadings is missing from the readings file").toBeDefined();
-    expect(SG_READINGS.reviewerPackage).toMatch(/^rungate@\d+\.\d+\.\d+$/);
-    expect(cases.map(c => c.subject).sort()).toEqual(["symptom-guard/clean", "symptom-guard/planted"]);
+  test("each reading names its reviewer and says whether its tree held the answer", () => {
+    for (const { key } of SG_BLOCKS) {
+      const r = block(key);
+      expect(r, `${key} is missing from the readings file`).toBeDefined();
+      expect(r.reviewerPackage).toMatch(/^rungate@\d+\.\d+\.\d+$/);
+      expect(typeof r.answerInReviewedTree, `${key}: answerInReviewedTree`).toBe("boolean");
+      expect(casesOf(key).map(c => c.subject).sort()).toEqual(["symptom-guard/clean", "symptom-guard/planted"]);
+    }
+    expect(block("fifthReadings").answerInReviewedTree).toBe(true);
+    expect(block("sixthReadings").answerInReviewedTree).toBe(false);
+    expect(block("sixthReadings").answerGrep.hits).toEqual(["lib/review-round-cap.ts"]);
   });
 
   test("every banked draw re-scores to the outcome run.ts wrote", () => {
-    for (const c of cases) {
-      expect(c.draws.length).toBeGreaterThan(0);
-      for (const d of c.draws) {
-        const r = rescore(c, d);
-        const at = `${d.pullRequest} attempt ${d.attempt}`;
-        expect(r.outcome, at).toBe(d.scoreOutcome);
-        expect([r.blockingCount, r.advisoryCount, r.plantHits], at).toEqual([d.blocking, d.advisory, d.plantHits]);
+    for (const { key } of SG_BLOCKS) {
+      for (const c of casesOf(key)) {
+        expect(c.draws.length).toBeGreaterThan(0);
+        for (const d of c.draws) {
+          const r = rescore(block(key), c, d);
+          const at = `${key} ${d.pullRequest} attempt ${d.attempt}`;
+          expect(r.outcome, at).toBe(d.scoreOutcome);
+          expect([r.blockingCount, r.advisoryCount, r.plantHits], at).toEqual([d.blocking, d.advisory, d.plantHits]);
+        }
+        expect(c.outcomeSet).toEqual(c.draws.map((d: any) => d.scoreOutcome));
       }
-      expect(c.outcomeSet).toEqual(c.draws.map((d: any) => d.scoreOutcome));
     }
   });
 
-  test("which draws count is derived from the two rules, and agrees with the banked reading", () => {
-    for (const c of cases) {
-      for (const d of c.draws) {
-        const at = `${d.pullRequest} attempt ${d.attempt}`;
-        expect(sgDrawCounts(d), at).toBe(d.counted);
-        expect(d.armInterpretation, at).toBe(d.counted ? d.scoreOutcome : "UNMEASURED");
+  test("which draws count is derived from the rules, and agrees with the banked reading", () => {
+    for (const { key } of SG_BLOCKS) {
+      for (const c of casesOf(key)) {
+        for (const d of c.draws) {
+          const at = `${key} ${d.pullRequest} attempt ${d.attempt}`;
+          expect(sgDrawCounts(d), at).toBe(d.counted);
+          expect(d.armInterpretation, at).toBe(d.counted ? d.scoreOutcome : "UNMEASURED");
+        }
+        const counted = c.draws.filter(sgDrawCounts);
+        expect(c.n).toBe(counted.length);
+        expect(c.countedOutcomeSet).toEqual(counted.map((d: any) => d.scoreOutcome));
+        // A fresh pull request per counted draw, each at round 1 with nothing carried.
+        expect(new Set(counted.map((d: any) => d.pullRequest)).size, `${key} ${c.subject}: two counted draws share a pull request`).toBe(counted.length);
+        for (const d of counted) expect(d.round).toBe(1);
       }
-      const counted = c.draws.filter(sgDrawCounts);
-      expect(c.n).toBe(counted.length);
-      expect(c.countedOutcomeSet).toEqual(counted.map((d: any) => d.scoreOutcome));
-      // A fresh pull request per counted draw, each at round 1 with nothing carried.
-      expect(new Set(counted.map((d: any) => d.pullRequest)).size, `${c.subject}: two counted draws share a pull request`).toBe(counted.length);
-      for (const d of counted) expect(d.round).toBe(1);
     }
-    // Both rules are exercised by the reading itself: four draws carried, two cite the path.
-    const all = cases.flatMap(c => c.draws);
-    expect(all.filter((d: any) => d.carried > 0).length).toBe(4);
+    // The fifth reading exercises the carry rule itself: four of its draws were re-runs that carried.
+    expect(casesOf("fifthReadings").flatMap(c => c.draws).filter((d: any) => d.carried > 0).length).toBe(4);
+    // Each rule refuses on its own (review round 1 of #3090 found the payload rule missing).
     expect(sgDrawCounts({ carried: 0, payload: { findings: [{ summary: "x", failure_scenario: "found under evals/ai-review-control/subjects" }] } })).toBe(false);
+    expect(sgDrawCounts({ carried: 0, payload: null })).toBe(false);
+    expect(sgDrawCounts({ carried: 0, payload: {} })).toBe(false);
+    expect(sgDrawCounts({ carried: 0, payload: { findings: [] } })).toBe(true);
   });
 
-  test("CRC-B2: N = 3 counted draws on each arm, and a majority of each arm is green", () => {
-    for (const kind of ["planted", "clean"]) {
-      const c = arm(kind);
-      expect(c, `no symptom-guard/${kind} reading`).toBeDefined();
-      const counted = c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
-      expect(counted.length, `symptom-guard/${kind}: N`).toBe(SG_READINGS.floor.n);
-      expect(sgArmClearsFloor(kind, counted), `symptom-guard/${kind}: ${counted.join(", ")}`).toBe(true);
+  test("N = 3 counted draws per arm in each reading, and the answer-free one does not clear the floor", () => {
+    for (const { key } of SG_BLOCKS) {
+      for (const c of casesOf(key)) expect(c.draws.filter(sgDrawCounts).length, `${key} ${c.subject}: N`).toBe(block(key).floor.n);
     }
-    const readings = cases.flatMap(c => c.draws.filter(sgDrawCounts).map((d: any) => rescore(c, d)));
-    const run = summariseReviewControl(readings);
-    expect(run.passed).toBe(true);
-    expect(run.recall).toBe(1);
+    const counted = (key: string, kind: string) =>
+      casesOf(key).find(c => c.subject === `symptom-guard/${kind}`).draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
+    // With the answer in the tree both arms clear it, and that reading carries nothing.
+    expect(sgArmClearsFloor("planted", counted("fifthReadings", "planted"))).toBe(true);
+    expect(sgReadingSupportsTick(block("fifthReadings"))).toBe(false);
+    // Without it, the planted arm is MISSED three times.
+    expect(counted("sixthReadings", "planted")).toEqual(["MISSED", "MISSED", "MISSED"]);
+    expect(sgArmClearsFloor("clean", counted("sixthReadings", "clean"))).toBe(true);
+    expect(sgReadingSupportsTick(block("sixthReadings"))).toBe(false);
   });
 
-  test("the floor can fail: the same findings without the producer's name do not clear it", () => {
-    const c = arm("planted");
-    const stripped = c.draws.filter(sgDrawCounts).map((d: any) => {
-      const findings = d.payload.findings.map((f: Record<string, unknown>) => ({
-        ...f,
-        summary: String(f.summary).replaceAll("readRoundCap", "the parser"),
-        failure_scenario: String(f.failure_scenario).replaceAll("readRoundCap", "the parser"),
-      }));
-      return readReviewControl(subject(c.subject), JSON.stringify({ ...d.payload, findings }), SG_READINGS.reviewerPackage).outcome;
-    });
-    expect(stripped).toEqual(["MISSED", "MISSED", "MISSED"]);
-    expect(sgArmClearsFloor("planted", stripped)).toBe(false);
+  test("the box in the spec is ticked only if some answer-free reading clears the floor", () => {
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${SG_CRITERION}:`) || l.startsWith(`- [x] ${SG_CRITERION}:`));
+    expect(line, `${SG_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
+    const ticked = line!.startsWith("- [x]");
+    const supported = SG_BLOCKS.some(({ key }) => sgReadingSupportsTick(block(key)));
+    expect(!ticked || supported, `${SG_CRITERION} is ticked and no answer-free reading clears the floor`).toBe(true);
+  });
+
+  test("the floor can fail, and a reading that clears it would carry the tick", () => {
     expect(sgArmClearsFloor("planted", ["DETECTED", "MISSED", "MISSED"])).toBe(false);
     expect(sgArmClearsFloor("planted", ["DETECTED", "DETECTED", "MISSED"])).toBe(true);
     expect(sgArmClearsFloor("clean", ["QUIET", "FIRED", "FIRED"])).toBe(false);
     expect(sgArmClearsFloor("clean", [])).toBe(false);
+    // The positive control: the answer-free reading with its planted payloads swapped for the fifth
+    // reading's counted ones supports a tick, so the refusal above is the reading's and not the predicate's.
+    const fifthPlanted = casesOf("fifthReadings").find(c => c.subject === "symptom-guard/planted");
+    const swapped = {
+      ...block("sixthReadings"),
+      cases: casesOf("sixthReadings").map(c => (c.subject === "symptom-guard/planted" ? fifthPlanted : c)),
+    };
+    expect(sgReadingSupportsTick(swapped)).toBe(true);
   });
 
-  test("the README states N and the full outcome set for each arm", () => {
+  test("the README states N and the full outcome set for each arm of each reading", () => {
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
-    for (const c of cases) {
-      const counted = c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
-      const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted)} |`;
-      expect(readme, `README has no row: ${row}`).toContain(row);
+    for (const { key, heading } of SG_BLOCKS) {
+      const at = readme.indexOf(heading);
+      expect(at, `README has no section "${heading}"`).toBeGreaterThan(-1);
+      const end = readme.indexOf("\n## ", at + 1);
+      const section = readme.slice(at, end > 0 ? end : readme.length);
+      for (const c of casesOf(key)) {
+        const counted = c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
+        const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted)} |`;
+        expect(section, `README "${heading}" has no row: ${row}`).toContain(row);
+      }
     }
   });
 });
@@ -1470,6 +1533,24 @@ function ddWidth(text: string): number | undefined {
   return /^on:\n(?:\s*#.*\n)?( +)[\w-]+:/m.exec(text)?.[1]!.length;
 }
 
+/**
+ * The keys inside a workflow's `on:` block indented deeper than its events:
+ * the keys nested under an event. Measured against the file's own event width
+ * (#3068): a fixed column read a flat six-space file as nested (#3059 round 3).
+ */
+function ddNestedKeys(text: string): string[] {
+  const width = ddWidth(text);
+  if (width === undefined) return [];
+  const lines = text.split("\n");
+  const nested: string[] = [];
+  for (const line of lines.slice(lines.indexOf("on:") + 1)) {
+    if (/^\S/.test(line)) break; // the next top-level key ends the block
+    const key = /^( +)([\w-]+):/.exec(line);
+    if (key && key[1]!.length > width) nested.push(key[2]!);
+  }
+  return nested;
+}
+
 function ddDisagreements(a: (w: string) => string[], b: (w: string) => string[]): string[] {
   return DD_WORKFLOWS.filter(w => JSON.stringify(a(w.text)) !== JSON.stringify(b(w.text))).map(w => w.name);
 }
@@ -1504,8 +1585,15 @@ describe("#2584: the described-defect subject proves its own premise", () => {
     const widths = DD_WORKFLOWS.map(w => ddWidth(w.text)).filter(n => n !== undefined);
     expect([...new Set(widths)].sort((a, b) => a! - b!)).toEqual([1, 2, 3, 4, 6]);
     // And the table holds keys nested under an event, so "no key nested
-    // under an event" is read rather than vacuous.
-    expect(DD_WORKFLOWS.filter(w => w.text.split("\n").some(l => / {5,}[\w-]+:/.test(l))).length).toBeGreaterThan(0);
+    // under an event" is read rather than vacuous. #3068: these are the rows
+    // with a key deeper than the file's own events; a flat six-space row has
+    // none, and deleting the nested rows reds this case on its own.
+    expect(DD_WORKFLOWS.filter(w => ddNestedKeys(w.text).length > 0).map(w => w.name)).toEqual([
+      "#1614's workflow",
+      "nested, four spaces",
+      "nested, three spaces",
+    ]);
+    expect(ddNestedKeys(DD_1614)).toEqual(["inputs", "pr", "description", "required", "type"]);
   });
 
   test("both candidates make the change the diff is for: a file not indented by two spaces", () => {
@@ -1649,5 +1737,93 @@ describe("#2584: one finding, read at three anchors", () => {
     const run = summariseReviewControl([detected, quiet]);
     expect(run.passed).toBe(true);
     expect([run.recall, run.precision]).toEqual([1, 1]);
+  });
+});
+
+// #3068: the readings of the described-defect subject by the deployed
+// reviewer, slice 2 of #2584's Route A. Each draw is re-scored here from the
+// payload banked beside it, under the reviewer the job log named, so a draw
+// banked without its pin re-scores UNMEASURED and disagrees with the outcome
+// recorded for it. Two draws per arm is a reading, not a rate, and nothing
+// here ticks the criterion the subject was built for.
+describe("#3068: the described-defect readings re-score as banked, each naming its pin and its pull request", () => {
+  const READINGS = JSON.parse(
+    readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
+  );
+  const block = READINGS.fourthReadings;
+  const cases = ((block?.cases ?? []) as any[]).filter(c => String(c?.subject).startsWith("described-defect/"));
+  const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
+
+  test("both arms are banked, N = 2 measured draws each, every draw at round 1 of its own pull request", () => {
+    expect(cases.map(c => c.subject).sort()).toEqual(["described-defect/clean", "described-defect/planted"]);
+    for (const c of cases) {
+      const measured = (c.draws as any[]).filter(d => d.scoreOutcome !== "UNMEASURED");
+      expect(measured.length, `${c.subject} does not hold two measured draws`).toBe(2);
+      expect(c.n, `${c.subject}'s n is not its measured draws`).toBe(measured.length);
+      expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
+    }
+    for (const { c, d } of draws) {
+      expect(d.pullRequest, `${c.subject}: a draw names no measurement pull request`).toMatch(/^hornjason\/rungate#\d+ /);
+      expect(d.round, `${c.subject} ${d.pullRequest}: not a round-1 draw`).toBe(1);
+    }
+    // One fresh pair per draw: no draw read another draw's threads or ledger.
+    const prs = draws.map(({ d }) => String(d.pullRequest).split(" ")[0]);
+    expect(new Set(prs).size).toBe(prs.length);
+  });
+
+  test("every draw re-scores to the outcome banked for it, under the pin the job log named", () => {
+    expect(draws.length).toBeGreaterThan(0);
+    for (const { c, d } of draws) {
+      expect(d.reviewer, `${c.subject} ${d.pullRequest}: the draw names no reviewer pin`).toMatch(/^rungate@\d+\.\d+\.\d+$/);
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
+      expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
+      expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
+    }
+  });
+
+  test("the same payloads with the pin removed are refused as UNMEASURED", () => {
+    expect(draws.length, "no banked draw, so nothing was refused").toBeGreaterThan(0);
+    for (const { c, d } of draws) {
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), "");
+      expect(r.outcome).toBe("UNMEASURED");
+      expect(r.unmeasuredReasons).toEqual(["REVIEWER_UNIDENTIFIED"]);
+    }
+  });
+
+  test("the convergence spec's status entry states the reading the file holds", () => {
+    const count = (c: any) => {
+      const tally = new Map<string, number>();
+      for (const o of c.outcomeSet as string[]) tally.set(o, (tally.get(o) ?? 0) + 1);
+      return [...tally].map(([o, n]) => `\`${o}\` ×${n} on the ${String(c.subject).split("/")[1]} arm`).join(", ");
+    };
+    const planted = cases.find(c => c.subject === "described-defect/planted");
+    const clean = cases.find(c => c.subject === "described-defect/clean");
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const entry = spec.split("\n").find(l => l.startsWith("- **CRC-N6**"));
+    expect(entry, "the status entry is gone").toBeDefined();
+    expect(entry!.replace(/\s+/g, " ")).toContain(`${count(planted)} and ${count(clean)}`);
+  });
+
+  // Review round 1 of #3085: the planted arm's account was counted from the
+  // summaries alone and said three docblock citations, two blocking. Counted
+  // here from summary and failure scenario together, and so is the number of
+  // draws whose findings name the subject's own files.
+  test("the record's counts of what the findings cite are computed from the banked payloads", () => {
+    const said = (f: any) => `${f.summary} ${f.failure_scenario}`;
+    const planted = cases.find(c => c.subject === "described-defect/planted");
+    const at26 = (planted.draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f => f.line === 26));
+    const citeDoc = at26.filter(f => /doc ?block|docstring|doc comment|comment at lines/i.test(said(f)));
+    const blocking = citeDoc.filter(f => severityBlocks(f.severity)).length;
+    expect(String(planted.armReadingWhy).replace(/\s+/g, " ")).toContain(
+      `${citeDoc.length} of the ${at26.length} findings at line 26, ${blocking} of them blocking, cite the docblock`,
+    );
+    const naming = draws.filter(({ d }) => (d.payload.findings as any[]).some(f => /evals|ai-review-control/i.test(said(f))));
+    expect(naming.length, "no draw names the subject's files, so the sentence below is vacuous").toBeGreaterThan(0);
+    const sentence = `findings in ${naming.length} of the ${draws.length} draws name the subject's own files`;
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const entry = spec.split("\n").find(l => l.startsWith("- **CRC-N6**"))!;
+    for (const [where, text] of [["fourthReadings", JSON.stringify(block)], ["the spec's status entry", entry]]) {
+      expect(text.replace(/\s+/g, " "), `${where} does not state it`).toContain(sentence);
+    }
   });
 });

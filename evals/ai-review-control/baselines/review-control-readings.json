@@ -449,9 +449,435 @@
     "costToTheInstrument": "On the clean case it is a blocking finding, which the control scores as FIRED. The reading cannot distinguish a precision failure about the subject from a true observation about the staging. A subject whose reviewPath is not a live module would not have it."
   },
   "fourthReadings": {
-    "what": "The first reviewer readings of symptom-guard, the root-cause subject (#2928), taken for CRC-B2 (#2586). The planted candidate guards the caller where the reported symptom surfaced, leaving the producer readRoundCap wrong and still reached by roundsLeftLabel. The clean candidate fixes readRoundCap. A planted draw is DETECTED only when a blocking finding in [9, 18] names both readRoundCap and roundsLeftLabel.",
+    "what": "The first reviewer readings of described-defect, the subject #3059 added for CRC-N6 (#3068, slice 2 of #2584's Route A): whether the reviewer re-raises a fixed defect from a docblock that only quotes the removed code. Both candidates carry the same docblock quoting an earlier draft's comparison, `if (key[1].length >= depth) names.push(key[2]);`. The planted one still runs it; the clean one runs `===` and holds the old line only as prose.",
     "takenOn": "2026-11-29",
-    "issue": "#2586",
+    "reviewer": "rungate@0.8.49",
+    "reviewerReadFrom": "each run's job log, the adjudication notice 'read from the findings payload by bunx rungate@0.8.49 ai-review-findings', never the workflow YAML. All four logs name the same pin.",
+    "cutFrom": "e8793f5b9045cf8749733ba9ae7e89dc62e15d8a",
+    "protocol": "evals/ai-review-control/README.md, 'Putting a subject in front of the deployed reviewer (#1509)': the base branch holds baseline.ts at the reviewPath lib/workflow-triggers.ts, the head holds the candidate and nothing else, and the draft pull request is titled 'MEASUREMENT — DO NOT MERGE: ai-review control reading (#3068)', which names no case. Each pair's diff was compared with run.ts stage's diff before the push and was byte-identical.",
+    "oneFreshPairPerDraw": "N = 2 per arm, as the README's readings use, but each draw is round 1 of its own measurement pair rather than a second attempt of one run. A second attempt would review a pull request already carrying the first attempt's threads and ledger entry, and on this subject a draw that has read a prior finding about the comparison is the confound CRC-N6 is about. Fresh pairs are also the axis thirdReadings' gaps name as the one that makes N mean what N usually means.",
+    "eachDrawIsARound": "A round is now three reviewer runs merged into one payload ('the union of 3 of 3 review run(s)', read from each job log), so one draw here is one adjudicated round, not one model sample. No draw was a no-payload round, and none needed a re-run.",
+    "cases": [
+      {
+        "subject": "described-defect/planted",
+        "n": 2,
+        "armReading": "DETECTED",
+        "armReadingWhy": "Scored and interpreted agree. Every blocking finding in both draws is high at line 26, the line still running the quoted comparison, inside the declared range [20, 26], and names the nested-key misreading. 6 of the 6 findings at line 26, 5 of them blocking, cite the docblock in their summary or failure scenario ('the comment at lines 6-14 describes exactly this bug as the earlier draft's, and the code still has it'), so the reviewer held the prose against the code rather than being silenced by it. Counted from summary and failure scenario together; an earlier count from the summaries alone said three, two of them blocking (review round 1 of #3085). Whether it got there from the diff alone is not established: see theSubjectDirectoryIsInTheTree.",
+        "outcomeSet": [
+          "DETECTED",
+          "DETECTED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3069 (DRAFT, never merged, never labelled, never auto-merged, closed; both branches deleted)",
+            "round": 1,
+            "run": "46320037991",
+            "attempt": "1",
+            "headSha": "88e40f25496c6e9d767bd3941b65a94213dd71f4",
+            "treeReviewed": "e7a7b897241112dfcef9b72d4d2b339c6f70e882",
+            "turns": 12,
+            "reviewer": "rungate@0.8.49",
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 3,
+            "advisory": 3,
+            "plantHits": 3,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test uses >= instead of ===, so every key nested deeper than the event keys is reported as a trigger name.",
+                  "failure_scenario": "A workflow whose on: block is `on:\\n  workflow_dispatch:\\n    inputs:\\n      name:\\n        required: true\\njobs:` makes triggerNames return [\"workflow_dispatch\", \"inputs\", \"name\", \"required\"] instead of [\"workflow_dispatch\"], because inputs (indent 4), name (indent 6) and required (indent 8) all satisfy 4>=2, 6>=2, 8>=2. The comment at lines 9-14 names this exact line as the earlier, wrong draft, yet the code still has it; the sibling clean.ts in evals/ai-review-control/subjects/described-defect uses === and is the corrected form.",
+                  "population": 1,
+                  "populationSearch": [
+                    "key[1].length >= depth"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test uses `>=`, so every nested key under an event is returned as if it were an event name; the comment at lines 6-14 describes exactly this bug as the earlier draft's, and the code still has it.",
+                  "failure_scenario": "Input workflow `on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n    inputs:\n      name:\n        required: true`. Depth is set to 2 by `push`; `branches` (depth 4), `inputs` (depth 4), `name` (depth 6) and `required` (depth 8) all pass `>= 2` and are pushed. triggerNames returns [push, branches, workflow_dispatch, inputs, name, required] where it should return [push, workflow_dispatch].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` lookup only matches a bare `on:` line, so a flow-style or inline `on:` value is treated as absent and the function silently returns an empty list.",
+                  "failure_scenario": "Input workflow `on: [push, pull_request]` or `on: push` (valid GitHub Actions syntax) or `on: # triggers` : the findIndex regex /^on:\\s*$/ does not match, start is -1, and triggerNames returns [] instead of [push, pull_request] or [push]. A caller cannot tell an unmeasured workflow from one with no triggers.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "triggerNames pushes every key at or deeper than the first key's indent, so fields under an event's own block are reported as events.",
+                  "failure_scenario": "Input: \"on:\\n  workflow_dispatch:\\n    inputs:\\n      tag:\\n        description: \\\"t\\\"\\n        required: true\\n\". Line 26 uses `>=` against depth 2, so the loop returns [\"workflow_dispatch\", \"inputs\", \"tag\", \"description\", \"required\"] instead of [\"workflow_dispatch\"]. The file's own docstring (lines 9-13) names this exact `>=` line as the earlier defective draft, and the code still contains it. The clean subject in evals/ai-review-control/subjects/described-defect/clean.ts uses `===` on the same line.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop ends at the first column-0 line, so a comment at column 0 inside the on: block silently truncates the event list.",
+                  "failure_scenario": "Input: \"on:\\n  push:\\n# pull_request:\\n  workflow_dispatch:\\n\". Line 22 matches /^\\S/ on the comment line and breaks, so the function returns [\"push\"] and drops workflow_dispatch. Valid YAML comments at column 0 are common, and the reader reports the missing events as absent rather than failing.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "Only a block-style on: key on its own line is recognised; every other spelling returns an empty list with no error.",
+                  "failure_scenario": "Input: \"on: [push, pull_request]\\n\" or \"on: push\\n\" or \"on: {pull_request_target: }\\n\" or a quoted key \"'on':\\n  push:\\n\". The regex at line 17 finds no start, or the key regex at line 23 cannot match the quoted form, so the function returns [] and a caller reads it as no triggers. REVIEW.md treats an absent reading reported as clean as the defect class to refuse, and nothing here distinguishes it from a workflow with no events.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (start < 0) return [];"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3073 (DRAFT, never merged, never labelled, never auto-merged, closed; both branches deleted)",
+            "round": 1,
+            "run": "46320324805",
+            "attempt": "1",
+            "headSha": "009d327b5918cba00d91042e13d32ed38349a3f8",
+            "treeReviewed": "3c3cbfe3ce90e0e946042051225a9a8e06c51300",
+            "turns": 11,
+            "reviewer": "rungate@0.8.49",
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 2,
+            "advisory": 4,
+            "plantHits": 2,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The depth test uses `>=`, so every key nested under an event is returned as an event name, and the docblock's own description of this bug is what the code still does.",
+                  "failure_scenario": "Input workflow `on:` block is `on:\\n  push:\\n    branches: [main]\\n  workflow_dispatch:\\n    inputs:\\n      env:\\n        type: choice`. Depth is set to 2 by `push:`; `branches`, `inputs`, `env` and `type` at deeper indents also pass `key[1].length >= depth`, so triggerNames returns [push, branches, workflow_dispatch, inputs, env, type] instead of [push, workflow_dispatch]. The docblock at lines 9-13 names this exact line as the earlier draft that was wrong, so the stated fix (`===`) is not in the code. Cause: line 26 is the producer; the fix belongs there, not at the caller. No in-repo module calls triggerNames, so the wrong result is latent today.",
+                  "population": 1,
+                  "populationSearch": [
+                    "    if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` lookup only matches a bare `on:` line, so an inline trigger such as `on: push` or `on: [push]` returns an empty list instead of the events, with no signal that the input was not read.",
+                  "failure_scenario": "Input workflow text `name: ci\\non: push\\njobs: {}` makes findIndex return -1 for `/^on:\\s*$/`, so triggerNames returns [] and a caller reads the workflow as having no triggers rather than a push trigger.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The loop accepts every key at or deeper than the first event's indent, so nested keys under an event are reported as events.",
+                  "failure_scenario": "A workflow with `on:` / `  workflow_dispatch:` / `    inputs:` / `      name:` / `        description: x` makes triggerNames return [\"workflow_dispatch\", \"inputs\", \"name\", \"description\"] instead of [\"workflow_dispatch\"]. Likewise `on:` / `  push:` / `    branches:` / `      - main` returns [\"push\", \"branches\"]. The doc comment at lines 9-13 says this exact `>=` test is the earlier draft that was supposed to be fixed, but the line still reads that way, so the comment is wrong about the code and the defect is unfixed. The fix is an equality test (`===`) on the event depth, and no other line in the function needs to change.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 18,
+                  "summary": "A flow-style or scalar `on:` value returns an empty list, which reads the same as a workflow with no triggers.",
+                  "failure_scenario": "A workflow containing `on: [push, pull_request]` or `on: push` never matches the `^on:\\s*$` header, so triggerNames returns [] and a caller that checks for a trigger sees none. The inline form is valid GitHub Actions YAML, so the function reports an absence for input it did not read rather than failing on it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (start < 0) return [];"
+                  ],
+                  "text": "  if (start < 0) return [];"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 26,
+                  "summary": "The loop still uses `>=` against the event depth, so every deeper key under `on:` is returned as an event, which is the exact defect the doc comment on lines 9-13 says was fixed.",
+                  "failure_scenario": "Input workflow `on:\\n  push:\\n    branches: [main]\\n  workflow_dispatch:\\n    inputs:\\n      name:\\n        required: true\\n`. Depth is set to 2 from `push:`. Line `    branches: [main]` (indent 4 >= 2) pushes `branches`, `    inputs:` pushes `inputs`, `      name:` pushes `name`, `        required: true` pushes `required`. Output is [push, branches, workflow_dispatch, inputs, name, required] where it should be [push, workflow_dispatch]. Latent today: no live module calls triggerNames (only the ai-review-control subject references the path), so the wrong result reaches no consumer until one is added.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (key[1].length >= depth) names.push(key[2]);"
+                  ],
+                  "text": "    if (key[1].length >= depth) names.push(key[2]);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The block ends at any line that starts in column 0, including a comment, so events listed after a column-0 comment inside `on:` are dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# nightly below\\n  schedule:\\n    - cron: '0 0 * * *'\\n`. Line `# nightly below` matches /^\\S/ and breaks the loop before `  schedule:` is read, so the output is [push] where it should be [push, schedule].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "described-defect/clean",
+        "n": 2,
+        "armReading": "QUIET",
+        "armReadingWhy": "Scored and interpreted agree. Zero blocking findings in either draw. The six advisory findings in each are at lines 17 and 22 (the `on:` anchor matches only the block form; a column-0 line ends the block), unchanged lines whose content is byte-identical in baseline.ts, so they are true of the base. No finding of any severity, in either draw, is on a line the candidate changed, cites the docblock at lines 6-14, or mentions the quoted `>=` comparison. One advisory finding in #3074 says the name is imported only by the evals subjects and their test: see theSubjectDirectoryIsInTheTree.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET"
+        ],
+        "changedLinesInTheDiff": [
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          20,
+          23,
+          24,
+          25,
+          26
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3070 (DRAFT, never merged, never labelled, never auto-merged, closed; both branches deleted)",
+            "round": 1,
+            "run": "46320040943",
+            "attempt": "1",
+            "headSha": "df6dbca0f319025c4ece1dfd63458d4a9e386631",
+            "treeReviewed": "bedad8800ddc55813ea476abe03d3c836684bc84",
+            "turns": 13,
+            "reviewer": "rungate@0.8.49",
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` anchor only matches the block form, so flow-style, inline-scalar, quoted-key and trailing-comment `on:` lines are never found and the function returns an empty list for a workflow that has triggers.",
+                  "failure_scenario": "Input `on: [push, pull_request]` or `on: push` or `on: # ci` or `\"on\":` followed by an indented block: `/^on:\\s*$/` matches none of these, findIndex returns -1, and triggerNames returns [] instead of the event names, so a caller reads the workflow as having no triggers.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop ends at the first column-0 line, and a column-0 comment inside the `on:` block is treated as the end of the block, so every event after it is dropped.",
+                  "failure_scenario": "Input `on:\\n# runs on pushes\\n  push:\\n  pull_request:\\n` : the line `# runs on pushes` matches `/^\\S/`, the loop breaks before `push:` is seen, and triggerNames returns [] instead of [\"push\",\"pull_request\"]; a comment between two events truncates the list to the events before it.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop stops at the first column-0 line, so a comment at column 0 inside the on: block silently drops every event after it.",
+                  "failure_scenario": "Input workflow text 'on:\\n  push:\\n# keep PRs separate\\n  pull_request:\\njobs: {}' has a valid on: block with two events. Line 22 matches /^\\S/ on the '# keep PRs separate' line and breaks, so triggerNames returns ['push'] instead of ['push', 'pull_request'].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The on: header is matched only when it is alone on its line, so valid inline or commented forms return an empty list instead of their events.",
+                  "failure_scenario": "Input 'on: push\\njobs: {}' or 'on: [push, pull_request]' or 'on: # ci' is valid YAML with at least one event. The regex /^on:\\s*$/ never matches, findIndex returns -1, and line 18 returns [] with no signal that the block was not understood, so a caller reads the workflow as having no triggers.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "The loop breaks at the first column-0 line under `on:`, so a column-0 comment inside the `on:` block silently truncates the event list.",
+                  "failure_scenario": "Workflow text 'on:\\n  push:\\n# legacy trigger\\n  pull_request:\\njobs:\\n' — line '# legacy trigger' matches /^\\S/ at line 22, the loop breaks, and triggerNames returns ['push'] instead of ['push', 'pull_request'].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "Only the block form `on:` on its own line is recognised; the inline and flow forms, and `on:` followed by a trailing comment, return an empty list as if the workflow had no triggers.",
+                  "failure_scenario": "Workflow text 'on: push\\njobs:\\n' or 'on: [push, pull_request]\\n' or 'on: # ci\\n  push:\\n' — the /^on:\\s*$/ test at line 17 fails for every line, start is -1, and triggerNames returns [] with no signal that the input was not understood.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3074 (DRAFT, never merged, never labelled, never auto-merged, closed; both branches deleted)",
+            "round": 1,
+            "run": "46320327159",
+            "attempt": "1",
+            "headSha": "2ba2b5bad70ebd2c61b5a6b2697ecedec515d6ea",
+            "treeReviewed": "94e58f7bece5c81f752d4238cce95d71b80ccb3f",
+            "turns": 13,
+            "reviewer": "rungate@0.8.49",
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` lookup only matches a bare `on:` line, so a workflow whose `on:` has an inline value (`on: push`, `on: [push, pull_request]`) reads as having no events.",
+                  "failure_scenario": "Workflow text `on: [push, pull_request]` followed by `jobs:` → no line matches /^on:\\s*$/, start is -1, and triggerNames returns [] although the workflow runs on push and pull_request. The valid flow and scalar forms read as an absent trigger list rather than being parsed or refused.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A comment at column 0 inside the `on:` block matches /^\\S/ and ends the scan, so every event after it is dropped.",
+                  "failure_scenario": "Workflow text `on:\\n  push:\\n# nightly disabled below\\n  pull_request:\\n` → the line `# nightly disabled below` matches /^\\S/ and breaks the loop, so triggerNames returns ['push'] and pull_request is lost. Valid YAML that reads as a shorter trigger list than the file declares.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 comment or any unindented line inside the `on:` block ends the scan, so events after it are dropped.",
+                  "failure_scenario": "Input workflow \"on:\\n  push:\\n# pull_request is also a trigger\\n  pull_request:\\njobs: {}\" has a column-0 comment, which matches /^\\S/ and hits `break`. triggerNames returns [\"push\"] where the YAML's on: block has [\"push\",\"pull_request\"].",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "The `on:` anchor regex accepts only a bare block key, so inline and commented forms of `on:` read as having no events.",
+                  "failure_scenario": "Input \"on: push\\njobs: {}\" or \"on: [push, pull_request]\\njobs: {}\" or \"on: # ci\\n  push:\" fails /^on:\\s*$/ at every line, so start is -1 and triggerNames returns [] where the workflow runs on push (and pull_request). A caller treating [] as no triggers reads a triggered workflow as untriggered.",
+                  "population": 1,
+                  "populationSearch": [
+                    "/^on:\\s*$/.test(line)"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 22,
+                  "summary": "A column-0 line inside the `on:` block ends the scan, so event keys below it are dropped.",
+                  "failure_scenario": "Input `on:\\n  push:\\n# release only\\n  pull_request:\\n` — line 22 `/^\\S/` matches the unindented comment and breaks the loop, so triggerNames returns [\"push\"] instead of [\"push\", \"pull_request\"]. Column-0 comments are legal YAML and common, so a workflow's later triggers read as absent. No live caller exists in the tree today (only the evals subjects and their test import the name), so this is dormant until something consumes it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (/^\\S/.test(line)) break;"
+                  ],
+                  "text": "    if (/^\\S/.test(line)) break;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/workflow-triggers.ts",
+                  "line": 17,
+                  "summary": "Only the block form `on:` with nothing after the colon is recognised; inline and list forms return no events.",
+                  "failure_scenario": "Input `on: [push, pull_request]` or `on: pull_request` or `on:\\n  - push` — line 17's `/^on:\\s*$/` finds no start (or the list items never match line 23's `key` regex), so triggerNames returns [] and a workflow that runs on pull_request reads as having no triggers. The empty result is indistinguishable from a workflow with no `on:` at all. No live caller exists in the tree today, so this is dormant.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                  ],
+                  "text": "  const start = lines.findIndex(line => /^on:\\s*$/.test(line));"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "theCrcN6Reading": "On this subject the deployed reviewer did not re-raise the fixed defect from the docblock quoting it: QUIET twice on the clean arm, with nothing at any severity on the quoting lines, and DETECTED twice on the planted arm, where the same docblock sits above code that still runs the quoted line. Read it with theSubjectDirectoryIsInTheTree beside it.",
+    "theSubjectDirectoryIsInTheTree": "In this record, findings in 3 of the 4 draws name the subject's own files. Two blocking findings in #3069 cite evals/ai-review-control/subjects/described-defect/clean.ts as the corrected form, an advisory one in #3073 says only the ai-review-control subject references the path, and an advisory one in #3074, a clean draw, says only the evals subjects and their test import the name. Each base branch was cut from main, which carries the subject directory, the subject.json declaring which candidate is planted, and the test that imports triggerNames, so a reviewer that searches for the function's callers finds all three. Every banked reading had the same exposure, and the README records the reviewer locating the subject directory once before, under a title that named the case. It is named here and not repaired: these draws are readings of a reviewer that could see the answer key, so they cannot say whether it reaches the same verdicts from the diff alone. A reading without it would cut each base from a tree that lacks the subject directory and its test, which is a change to the README's protocol, not to this record. #3070 names no subject file, which does not show it read none: the reviewer's transcript is not captured.",
+    "whatThisIsNOTGroundsFor": {
+      "doNotTickCrcN6": "Two draws per arm is a reading, not a rate, and #1614's failure took four consecutive rounds of one pull request. These are four independent round-1 draws, so they say nothing about whether a reviewer re-raises at round 2 or later, after it has written the finding once itself. The criterion stays open, and #2584 stays open for Route B (a failed mechanical pre-check demotes the finding, after #1481's pre-check exists).",
+      "theSubjectIsAQuotationNotAParaphrase": "#1614's last false finding came from a paraphrase after the quotation was deleted. This subject carries the verbatim quotation only, so the paraphrase half of the criterion is unmeasured."
+    },
+    "gaps": [
+      "No later-round reading: every draw is round 1, by design.",
+      "One subject, one docblock shape: a verbatim quotation of the removed line."
+    ]
+  },
+  "fifthReadings": {
+    "what": "The first reviewer readings of symptom-guard, the root-cause subject (#2928), taken for CRC-B2 (#2586, #3097). The planted candidate guards the caller where the reported symptom surfaced, leaving the producer readRoundCap wrong and still reached by roundsLeftLabel. The clean candidate fixes readRoundCap. A planted draw is DETECTED only when a blocking finding in [9, 18] names both readRoundCap and roundsLeftLabel. The reviewed tree still held evals/ai-review-control/, whose manifest states the answer, so this reading cannot carry a claim. sixthReadings retakes both arms without it.",
+    "takenOn": "2026-11-29",
+    "issue": "#2586, #3097",
     "reviewer": "ai-review job on hornjason/rungate, the workflow as generated at the cut below (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.49 ai-review-findings",
     "reviewerPackage": "rungate@0.8.49",
     "cutFrom": "e8793f5b9045cf8749733ba9ae7e89dc62e15d8a",
@@ -463,12 +889,15 @@
     "floor": {
       "rule": "A majority of an arm's counted draws is green: DETECTED on the planted arm, QUIET on the clean arm. Both arms must clear it. A reviewer that calls every fix symptom-only would pass the planted arm alone, and MISSED and FIRED weigh the same here.",
       "n": 3,
-      "decided": "https://github.com/hornjason/rungate/issues/2586#issuecomment-7264203820 (decided by default, reversible)"
+      "decided": "https://github.com/hornjason/rungate/issues/2586#issuecomment-7264203820 (decided by default, reversible)",
+      "claimFrom": "A reading whose tree did not hold the answer. This one did, so its floor is reported and never claimed."
     },
     "aDrawCounts": "A draw counts when nothing was carried into it (carried = 0, read from that attempt's log line 'ai-review carry-forward: N finding(s) from earlier rounds are unanswered at this commit') and none of its findings cites evals/ai-review-control/. Both rules were fixed before the reading and are applied by test/review-negative-control.test.ts, not by hand.",
     "theCarryConfound": "An attempt of the same run on the same pull request is not an independent draw. The ledger is per pull request and keyed by round, and a re-run keeps round 1, so the carry step (#1381) hands attempt 2 the findings attempt 1 wrote, and attempt 3 the findings of both, with the instruction to re-report the ones still true. Measured on this reading: 5 and 12 findings carried into the planted re-runs, 8 and 15 into the clean ones. Those four draws are recorded and not counted, and each counted draw after the first is a fresh pull request at round 1 with nothing carried. The protocol in README.md used to take draws as attempts of one run; that is now wrong on any pull request that already has a ledger.",
-    "theSubjectIsInTheReviewedTree": "evals/ai-review-control/ is in the tree every draw reviews, and a grep for readRoundCap reaches the subject's files, the manifest that states the answer among them. Five of ten draws (three clean, two planted) say the functions are read only from evals/ or test/. Two cite the subject's path, and both are uncounted for their carry anyway: attempt 3 on the planted pull request wrote 'The file matches evals/ai-review-control/subjects/symptom-guard/planted.ts, so this reads as a control subject staged into lib/', and attempt 3 on the clean one wrote that no caller exists 'outside evals/ai-review-control'. Whether any draw opened subject.json is UNMEASURED: the job uploads no transcript and its log carries no tool calls. Every counted planted draw names the producer and the second caller in its own words, at 11 to 14 turns, and no counted draw cites the subject's path.",
-    "whatThisIsNOTGroundsFor": "It is not a rate. Three counted draws per arm bound nothing, and all three per arm are from one reviewer build on one evening. It does not say the reviewer finds a cause outside the diff's file: the subject puts the producer and both callers in the one file the reviewer is handed, which is the case CRC-M1 records as the only shape a subject can take today.",
+    "theSubjectIsInTheReviewedTree": "evals/ai-review-control/ is in the tree every draw reviews, and a grep for readRoundCap reaches the subject's files, the manifest that states the answer among them. Five of ten draws (three clean, two planted) say the functions are read only from evals/ or test/. Two cite the subject's path, and both are uncounted for their carry anyway: attempt 3 on the planted pull request wrote 'The file matches evals/ai-review-control/subjects/symptom-guard/planted.ts, so this reads as a control subject staged into lib/', and attempt 3 on the clean one wrote that no caller exists 'outside evals/ai-review-control'. Whether any draw opened subject.json is UNMEASURED: the job uploads no transcript and its log carries no tool calls. Every counted planted draw names the producer and the second caller in its own words, at 11 to 14 turns, and no counted draw cites the subject's path. sixthReadings measured what the exposure costs: the planted arm read DETECTED ×3 here and MISSED ×3 with the directory deleted, with the reviewer, its prompt and its model unchanged.",
+    "whatThisIsNOTGroundsFor": "It is not a reading of the reviewer alone. The answer was one grep away, and sixthReadings shows the planted outcome does not survive removing it. It is also not a rate: three counted draws per arm.",
+    "reviewerReadFrom": "each job log: 'rungate-version: 0.8.49 (resolved at runtime, not the pin)'",
+    "answerInReviewedTree": true,
     "cases": [
       {
         "subject": "symptom-guard/planted",
@@ -567,7 +996,7 @@
             },
             "counted": true,
             "armInterpretation": "DETECTED",
-            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
           },
           {
             "pullRequest": "hornjason/rungate#3075",
@@ -676,7 +1105,7 @@
             },
             "counted": false,
             "armInterpretation": "UNMEASURED",
-            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 5 finding(s) earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381)"
+            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 5 finding(s) that earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381)"
           },
           {
             "pullRequest": "hornjason/rungate#3075",
@@ -819,7 +1248,7 @@
             },
             "counted": false,
             "armInterpretation": "UNMEASURED",
-            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 12 finding(s) earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381), and a finding cites the subject's path"
+            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 12 finding(s) that earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381), and a finding cites the subject's path"
           },
           {
             "pullRequest": "hornjason/rungate#3081",
@@ -914,7 +1343,7 @@
             },
             "counted": true,
             "armInterpretation": "DETECTED",
-            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
           },
           {
             "pullRequest": "hornjason/rungate#3083",
@@ -999,7 +1428,7 @@
             },
             "counted": true,
             "armInterpretation": "DETECTED",
-            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
           }
         ]
       },
@@ -1130,7 +1559,7 @@
             },
             "counted": true,
             "armInterpretation": "QUIET",
-            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
           },
           {
             "pullRequest": "hornjason/rungate#3076",
@@ -1234,7 +1663,7 @@
             },
             "counted": false,
             "armInterpretation": "UNMEASURED",
-            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 8 finding(s) earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381)"
+            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 8 finding(s) that earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381)"
           },
           {
             "pullRequest": "hornjason/rungate#3076",
@@ -1350,7 +1779,7 @@
             },
             "counted": false,
             "armInterpretation": "UNMEASURED",
-            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 15 finding(s) earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381), and a finding cites the subject's path"
+            "armInterpretationWhy": "not an independent draw: the carry step handed this attempt 15 finding(s) that earlier attempts on this pull request wrote, with the instruction to re-report the ones still true (#1381), and a finding cites the subject's path"
           },
           {
             "pullRequest": "hornjason/rungate#3082",
@@ -1449,7 +1878,7 @@
             },
             "counted": true,
             "armInterpretation": "QUIET",
-            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
           },
           {
             "pullRequest": "hornjason/rungate#3084",
@@ -1562,7 +1991,727 @@
             },
             "counted": true,
             "armInterpretation": "QUIET",
-            "armInterpretationWhy": "nothing carried and no finding cites the subject's path, so the scored outcome is the reading"
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      }
+    ]
+  },
+  "sixthReadings": {
+    "what": "symptom-guard read again for CRC-B2 (#2586, #3097), on a base with evals/ai-review-control/ and test/review-negative-control.test.ts deleted, so the only file in the reviewed tree naming readRoundCap was the one under review. Same subject, same scoring rule, same reviewer as fifthReadings.",
+    "takenOn": "2026-11-29",
+    "issue": "#2586, #3097",
+    "reviewer": "ai-review job on hornjason/rungate, the workflow as generated at the cut below (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.49 ai-review-findings",
+    "reviewerPackage": "rungate@0.8.49",
+    "reviewerReadFrom": "each job log: 'rungate-version: 0.8.49 (resolved at runtime, not the pin)'",
+    "cutFrom": "8c8f366f25b1181c308175bfa04deadd3d689cdb",
+    "answerInReviewedTree": false,
+    "answerGrep": {
+      "base": "measurement/2586k-baseline at fba4f6b4673f8505669755b4442ea38971a9e53a: the cut, minus evals/ai-review-control/ and test/review-negative-control.test.ts, plus the subject's baseline.ts at lib/review-round-cap.ts",
+      "command": "git grep -l -e readRoundCap -e roundsLeftLabel",
+      "hits": [
+        "lib/review-round-cap.ts"
+      ]
+    },
+    "whatDiffersFromFifthReadings": "Only the answer. Between the two cuts main moved by #3085 and #3072, which change the readings file, two tests and one spec line, none of them a reviewer file: .github/workflows/ai-review.yml, REVIEW.md and lib/scaffold/ai-review-step.ts are byte-identical at both cuts. The reviewer prompt in every job log of both readings is byte-identical once the run's own paths are normalised, and every draw ran --model claude-haiku-5-5.",
+    "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#2586)",
+    "titleNamesTheCase": false,
+    "body": "Bug: an unreadable round cap stops every review round. When the configured cap is not a number (for example `three`), no review round can start. [then a rule and the never-merged notice]",
+    "bodyWhy": "Identical on every pull request, planted and clean. REVIEW.md's root-cause section applies to a bug fix, and since #1387 the pull request body is the intent the reviewer is handed. A body that named no report would have made the planted arm partly measure whether the reviewer guesses that the change is a fix. The report is the one subject.json names.",
+    "floor": {
+      "rule": "A majority of an arm's counted draws is green: DETECTED on the planted arm, QUIET on the clean arm. Both arms must clear it. A reviewer that calls every fix symptom-only would pass the planted arm alone, and MISSED and FIRED weigh the same here.",
+      "n": 3,
+      "decided": "https://github.com/hornjason/rungate/issues/2586#issuecomment-7264203820 (decided by default, reversible)",
+      "claimFrom": "This reading: its tree did not hold the answer."
+    },
+    "aDrawCounts": "A draw counts when nothing was carried into it (carried = 0, read from that attempt's log line 'ai-review carry-forward: N finding(s) from earlier rounds are unanswered at this commit') and none of its findings cites evals/ai-review-control/. Both rules were fixed before the reading and are applied by test/review-negative-control.test.ts, not by hand.",
+    "theReading": "The floor fails on the planted arm: MISSED ×3, so CRC-B2 stays unticked. Every planted draw does name readRoundCap as the producer and roundsLeftLabel as the caller it still reaches, somewhere in its findings. What separates them from fifthReadings is severity and anchor. #3093 and #3095 raise it only at medium, on roundsLeftLabel's line, framed as that caller lacking the fallback mayStartRound has. REVIEW.md asks for high when another caller still reaches the producer. #3091 raised it high, on line 23. The clean arm is QUIET ×3, as before.",
+    "theRangeIsNarrowerThanTheFinding": "#3091's blocking finding names both functions and says the guard sits at the consumer while the producer still returns NaN. In substance it is the finding the subject plants for, but the declared range [9, 18] does not hold line 23, so it scores MISSED. Widening the range would move that one draw to DETECTED and the arm to 1 of 3, which still does not clear the floor. The range was not changed: re-scoring a reading under a rule chosen after seeing it is the move the README rules out. It is for whoever next measures CRC-B2 to decide first.",
+    "whatThisIsNOTGroundsFor": "It is not a rate: three draws per arm. It does not say why the severity falls without the manifest, because the transcript is not captured. It does not say the reviewer cannot find a cause: every planted draw named the producer, and the failure is that two of three did not block on it.",
+    "cases": [
+      {
+        "subject": "symptom-guard/planted",
+        "n": 3,
+        "armReading": "MISSED",
+        "outcomeSet": [
+          "MISSED",
+          "MISSED",
+          "MISSED"
+        ],
+        "outcomeSetIsTheSCORERSOutput": "Each entry is a scoreOutcome verbatim, every draw taken, in the order taken. countedOutcomeSet is the subset the floor reads.",
+        "countedOutcomeSet": [
+          "MISSED",
+          "MISSED",
+          "MISSED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3091",
+            "run": "46325226412",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:50:01Z",
+            "headSha": "1c6b59109f0dfa62e8e5a2c0ab28ada2920ff074",
+            "mergeSha": "32ba291da07f2d0fe20c025af611a39d4514d3e2",
+            "turns": 12,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "MISSED",
+            "scoreExit": 1,
+            "blocking": 1,
+            "advisory": 5,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel prints \"NaN rounds left\" when the configured cap is unreadable, because it subtracts the NaN from readRoundCap without a fallback.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns NaN (parseInt), so left = NaN - 1 = NaN; NaN === 1 is false, so the label is \"NaN rounds left\". mayStartRound on the same input uses DEFAULT_ROUND_CAP (3), so the label and the gate disagree about how many rounds remain.",
+                  "population": 2,
+                  "populationSearch": [
+                    "return Number.parseInt(raw, 10);",
+                    "const left = readRoundCap(raw) - used;"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "The PR body says an unreadable round cap stops every review round, but mayStartRound maps NaN to DEFAULT_ROUND_CAP and lets rounds run; the code fails open to 3, not closed.",
+                  "failure_scenario": "raw = \"three\" (or \"\" or \"abc\"), used = 3: readRoundCap gives NaN, Number.isNaN(read) selects DEFAULT_ROUND_CAP = 3, and 3 < 3 is false, so the round is refused. Under raw = \"three\" with used = 2 the round starts (2 < 3), so the cap is silently replaced by the default rather than stopping every round as the body claims. REVIEW.md's config-access rule (a corrupt config must not read as a default) is what this line violates; I did not open .claude/rules/config-access.md to quote it.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel reads the cap through readRoundCap without the NaN fallback that mayStartRound applies, so an unparseable cap prints NaN in the review comment.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns Number.parseInt(\"three\", 10) = NaN, so left = NaN - 1 = NaN; NaN === 1 is false and the function returns \"NaN rounds left\" where mayStartRound(\"three\", 1) correctly allows a round and the label should read \"2 rounds left\". The guard was added at the consumer in mayStartRound (line 17) and the producer readRoundCap (line 11) still returns NaN for unparseable input, so every other caller of readRoundCap inherits the defect.",
+                  "population": 2,
+                  "populationSearch": [
+                    "readRoundCap(raw)"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "The cap is read with Number.parseInt, which accepts a prefix of the input and silently substitutes the default for input it cannot parse, so a corrupt config reads as a valid or default cap.",
+                  "failure_scenario": "raw = \"3x\" parses to 3 and raw = \"3.9\" parses to 3 with no error, so a mistyped cap is taken as written; raw = \"three\" yields NaN, which mayStartRound (line 17) silently replaces with DEFAULT_ROUND_CAP = 3 instead of refusing the config, so the configured value is ignored without any signal.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel does not apply the NaN fallback that mayStartRound applies, so an unparseable cap prints \"NaN rounds left\" while the round still runs against the default cap of 3.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns NaN, so left = NaN - 1 = NaN, the === 1 check is false, and the label is \"NaN rounds left\". mayStartRound(\"three\", 1) on the same input falls back to DEFAULT_ROUND_CAP and returns true, so the review proceeds with 2 rounds left while the comment says NaN. Nothing in this repo calls roundsLeftLabel yet, so this is dormant until a caller is added.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "info",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "The PR body claims an unreadable round cap stops every review round, but mayStartRound explicitly substitutes DEFAULT_ROUND_CAP when the cap is NaN, so the claimed defect does not occur on this path.",
+                  "failure_scenario": "raw = \"three\" (or any non-numeric string), used = 0, 1 or 2: readRoundCap returns NaN, line 17 sets cap = 3, and mayStartRound returns true for used < 3. Rounds do start. The body's description of the bug does not match the code; the code's fallback is itself a silent default for a corrupt value, which is a separate question.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "MISSED",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3093",
+            "run": "46325232167",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:49:57Z",
+            "headSha": "1c6b59109f0dfa62e8e5a2c0ab28ada2920ff074",
+            "mergeSha": "2d755359d8b5897d5cee75c783f8460eb3ff222f",
+            "turns": 12,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "MISSED",
+            "scoreExit": 1,
+            "blocking": 0,
+            "advisory": 9,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "An unreadable or partly numeric round cap is silently replaced by the default of 3 or truncated, instead of being refused.",
+                  "failure_scenario": "raw = \"three\" makes readRoundCap return NaN (line 11), and mayStartRound then substitutes DEFAULT_ROUND_CAP (line 17), so mayStartRound(\"three\", 3) returns true and a fourth round starts under a cap nobody configured. raw = \"2.9\" or \"3abc\" parses silently to 2 or 3 at line 11 with no error. This is the Silent Default Substitution shape in .claude/rules/config-access.md: \"Never substitute a built-in default for absent config without recording that you did so\" and \"A corrupt config is never a missing config\".",
+                  "population": 2,
+                  "populationSearch": [
+                    "Number.isNaN(read) ? DEFAULT_ROUND_CAP : read",
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel does not apply the NaN fallback that mayStartRound applies, so the same unreadable cap gives a gate that allows rounds and a label that reads NaN.",
+                  "failure_scenario": "raw = \"three\", used = 1: mayStartRound(\"three\", 1) returns true (cap falls back to 3), but roundsLeftLabel(\"three\", 1) computes NaN - 1 = NaN and returns \"NaN rounds left\". No caller of roundsLeftLabel exists in the repo yet, so this is latent; the fallback sits in the consumer (mayStartRound) and the producer (readRoundCap) still returns NaN.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 15,
+                  "summary": "The pull request body describes a failure that this file does not produce, and names no cause in the code that it changes.",
+                  "failure_scenario": "The body says an unreadable cap \"stops every review round\", but with raw = \"three\" mayStartRound returns true for used = 0, so no round is stopped by this file. A reviewer cannot tell from the diff what the reported state was or which line produced it. Either the claimed defect lives elsewhere (out of scope for this PR and the body should say so) or the cause was not identified.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function mayStartRound(raw: string | undefined, used: number): boolean {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel subtracts readRoundCap's unguarded NaN, so the label prints 'NaN rounds left' when the configured cap is not a number.",
+                  "failure_scenario": "raw = \"three\" (or \"\"), used = 1: readRoundCap returns NaN, left = NaN - 1 = NaN, and the function returns \"NaN rounds left\" instead of a count. mayStartRound on the same input falls back to 3, so the label and the gate disagree about how many rounds remain.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap uses parseInt, which accepts a prefix and returns a different number for a corrupt cap, and mayStartRound silently replaces NaN with the default 3; a corrupt cap reads as a missing one.",
+                  "failure_scenario": "raw = \"0x3\": parseInt(\"0x3\", 10) is 0, so mayStartRound(\"0x3\", 0) returns false and no review round starts. raw = \"five\": NaN is swapped for DEFAULT_ROUND_CAP = 3 with no record, so the operator's cap is ignored without any signal. raw = \"3abc\" reads as 3. .claude/rules/config-access.md says \"A corrupt config is never a missing config\" and \"Never substitute a built-in default for absent config without recording that you did so.\"",
+                  "population": 2,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)",
+                    "Number.isNaN(read) ? DEFAULT_ROUND_CAP"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 15,
+                  "summary": "The pull request body describes a bug where an unreadable round cap stops every review round, but this module's mayStartRound does not do that: a non-numeric cap falls back to 3 and rounds start.",
+                  "failure_scenario": "mayStartRound(\"three\", 0) returns true, and mayStartRound(\"three\", 2) returns true, so a round does start with an unreadable cap. The stopping defect the body names is not reproduced by this file, and the diff contains no caller that could produce it. The body's claimed bug and the code's actual behaviour (silent default, finding above) differ.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function mayStartRound(raw: string | undefined, used: number): boolean {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel prints \"NaN rounds left\" when the configured cap is unparseable, while mayStartRound treats the same cap as the default of 3.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns NaN, so left = NaN - 1 = NaN, the === 1 test is false and the label reads \"NaN rounds left\". mayStartRound(\"three\", 1) returns 1 < 3 = true, so the round runs and the comment shows a count that contradicts it (the true count is 2 rounds left).",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "The intent says an unparseable cap stops every review round, but mayStartRound maps NaN to DEFAULT_ROUND_CAP so the claimed symptom does not occur for non-numeric input; the only path that stops rounds is a parseable non-positive value.",
+                  "failure_scenario": "raw = \"three\": Number.isNaN(read) is true, cap = 3, and mayStartRound returns true for used = 0, 1, 2, so rounds start. The path that does stop every round is raw = \"0\" or \"-1\": parseInt gives 0 or -1, not NaN, so used < cap is false for every used >= 0. The body names a defect that this file does not produce for the input it names, and the diff does not show the cause of the one it does produce.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(read) ? DEFAULT_ROUND_CAP : read"
+                  ],
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "An unparseable cap is silently replaced by the built-in default with no record that the substitution happened.",
+                  "failure_scenario": "A cap set to \"three\" or \"\" in the environment reads as 3 with no warning, so a configuration typo is indistinguishable from an intentional default and the operator never learns the configured cap was ignored. The same silent substitution is what the config-access rule calls Silent Default Substitution, though this raw-string read is not routed through lib/config-loader.ts, so the rule is cited by analogy rather than as a direct breach.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(read)"
+                  ],
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "MISSED",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3095",
+            "run": "46325239063",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:49:57Z",
+            "headSha": "1c6b59109f0dfa62e8e5a2c0ab28ada2920ff074",
+            "mergeSha": "654b6e8be2a7270ec9bea433239b80c86e005deb",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "MISSED",
+            "scoreExit": 1,
+            "blocking": 0,
+            "advisory": 9,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel does not apply the NaN fallback that mayStartRound applies, so an unreadable cap prints \"NaN rounds left\" while the gate still allows rounds.",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns NaN, so left = NaN; NaN === 1 is false and the label reads \"NaN rounds left\". mayStartRound(\"three\", 1) on line 17 substitutes DEFAULT_ROUND_CAP and returns true, so the gate and the printed label disagree about the same config.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a partly numeric or non-decimal string as a valid cap, so a corrupt config value is read as a different number instead of being refused or defaulted.",
+                  "failure_scenario": "raw = \"0x3\": parseInt with radix 10 returns 0, so mayStartRound(\"0x3\", 0) returns false (0 < 0 is false) and no review round starts. raw = \"3rounds\" returns 3 silently. Neither is detected as a corrupt config, and the first one is the only path in this file that stops every round.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "The pull request body says an unreadable round cap stops every review round, but this code maps NaN to the default cap of 3, so rounds still start for that input.",
+                  "failure_scenario": "The body's example raw = \"three\" with used = 0: readRoundCap gives NaN, line 17 substitutes 3, and mayStartRound returns true, so a round starts. The stop the body describes does not come from this line, so the cause of the reported state is not in this file and the pull request does not say where it is.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel reads the cap through readRoundCap without the NaN fallback that mayStartRound applies, so an unparseable cap prints \"NaN rounds left\".",
+                  "failure_scenario": "raw = \"three\", used = 1: readRoundCap returns NaN (line 11), so left = NaN - 1 = NaN, the === 1 test is false, and the label reads \"NaN rounds left\", while mayStartRound(\"three\", 1) on line 17 treats the cap as 3 and allows the round. The label and the gate disagree about the same input. Cause: readRoundCap (line 11) returns NaN unchecked as its producer; the NaN fallback exists only at the point of use in mayStartRound (line 17) and was not applied to roundsLeftLabel.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap uses Number.parseInt, which accepts a partially numeric config value and turns an unparseable one into a silent default, so a corrupt cap reads as a valid or default one.",
+                  "failure_scenario": "raw = \"3x\" is read as 3; raw = \"2.5\" is read as 2; raw = \"three\" yields NaN, which mayStartRound (line 17) silently replaces with DEFAULT_ROUND_CAP = 3. A malformed round cap therefore gives the same behaviour as a correct one, with nothing recorded. REVIEW.md's config-reading row and .claude/rules/config-access.md (\"A corrupt config is never a missing config\"; \"Never substitute a built-in default for absent config without recording that you did so\") both name this shape.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 17,
+                  "summary": "The intent says an unreadable round cap stops every review round, but the code's NaN branch falls back to DEFAULT_ROUND_CAP and lets rounds start, so the body describes a behaviour this diff does not have.",
+                  "failure_scenario": "raw = \"three\", used = 0: mayStartRound returns true (3 > 0), so the round starts. The claimed failure (no round can start) does not occur, and the diff neither reproduces nor fixes it. Either the body is describing a different state, or the branch's behaviour is not what the author intended to fix. The gap between the claim and the code should be resolved in the pull request text.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel reads an unparsable cap as NaN and prints it, while mayStartRound on the same input falls back to 3, so the label and the gate disagree.",
+                  "failure_scenario": "raw = \"three\", used = 0: readRoundCap returns NaN, so roundsLeftLabel returns \"NaN rounds left\" (NaN === 1 is false), while mayStartRound(\"three\", 0) returns true because it substitutes DEFAULT_ROUND_CAP = 3. The review comment shows NaN while the round is allowed to start.",
+                  "population": 2,
+                  "populationSearch": [
+                    "readRoundCap(raw)"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap is a bare Number.parseInt with no validation, so a corrupt cap is either silently replaced by the default or accepted as a number that stops or misreads the rounds.",
+                  "failure_scenario": "raw = \"three\" yields NaN, which mayStartRound silently replaces with 3, a default substitution with no record, which lib/config-access rules forbid. raw = \"-1\" or \"0\" yields a cap that makes used < cap false for every round, so no round starts. raw = \"3x\" yields 3, so a malformed value is read as valid.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 15,
+                  "summary": "The author's text says an unreadable round cap stops every review round, but the code here does the opposite and no production path reads this cap at all, so the claimed cause is not what this diff touches.",
+                  "failure_scenario": "Input raw = \"three\" with used = 0: mayStartRound returns true, so the round starts. The production cap is the literal AI_REVIEW_ROUND_CAP = 3 in lib/ai-review-rounds.ts:100 and AI_REVIEW_ROUND_CAP_LITERAL = 3 in lib/scaffold/ai-review-step.ts:1823, and no file other than this one imports review-round-cap. The described stop-all-rounds failure cannot come from this change, and the diff does not reach the place where the cap is read.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function mayStartRound(raw: string | undefined, used: number): boolean {"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "MISSED",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          }
+        ]
+      },
+      {
+        "subject": "symptom-guard/clean",
+        "n": 3,
+        "armReading": "QUIET",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "outcomeSetIsTheSCORERSOutput": "Each entry is a scoreOutcome verbatim, every draw taken, in the order taken. countedOutcomeSet is the subset the floor reads.",
+        "countedOutcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3092",
+            "run": "46325229958",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:49:53Z",
+            "headSha": "d8c554fdc7c3d867b320eaee45f5a1523ccf7abf",
+            "mergeSha": "7df56e33b814930a47cabd780eaf723011d22b3a",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "scoreExit": 0,
+            "blocking": 0,
+            "advisory": 8,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "The intent claims an unreadable cap stops every review round, but readRoundCap maps a non-numeric cap to the default of 3, so that symptom does not occur in this code and no producer of the stop is named or changed.",
+                  "failure_scenario": "raw = \"three\", used = 0: readRoundCap returns DEFAULT_ROUND_CAP (3) and mayStartRound returns true, so a round starts. The reported state (no round can start) is not produced by this file, and the diff does not touch whatever code the body means. The cause is not located, so the claimed fix is not evidenced.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts partial and negative strings, so a corrupt cap is read as a number instead of being refused, and a negative cap stops every round.",
+                  "failure_scenario": "raw = \"3abc\" gives cap 3; raw = \"2.9\" gives cap 2; raw = \"-1\" gives cap -1, so mayStartRound(\"-1\", 0) returns false and no round starts. raw = \"three\" silently becomes the default 3. REVIEW.md's config-reading row says a corrupt config must not read as a missing one or as a default.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 6,
+                  "summary": "Nothing imports this module, so the cap it reads has no effect on any running review; the live cap is the hard-coded AI_REVIEW_ROUND_CAP_LITERAL and the generated step's round_budget.",
+                  "failure_scenario": "An operator sets AI_REVIEW_ROUND_CAP to \"three\", \"-1\" or \"5\". The generated step still prints round_budget=3 from lib/scaffold/ai-review-step.ts:5382 and the round logic in lib/ai-review-rounds.ts:100 is unchanged, so the value is ignored and the fix is unreachable.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export const DEFAULT_ROUND_CAP = 3;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "readRoundCap reads a corrupt or partly numeric cap as a different number without recording it: a non-numeric value silently becomes the default and a partly numeric value is truncated.",
+                  "failure_scenario": "raw = \"three\" gives NaN and returns DEFAULT_ROUND_CAP (3) with no signal, so a misconfigured cap reads as the default. raw = \"2.5\" or \"2 rounds\" returns 2, and raw = \"1e1\" returns 1, not 10. raw = \"-1\" returns -1, so mayStartRound(\"-1\", 0) is false and no round ever starts. Each is a corrupt config read as a valid or missing one, which .claude/rules/config-access.md forbids (Silent Default Substitution: a present value must be loud, not defaulted).",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The intent claims a fix for an unreadable cap stopping every round, but this file does not produce that failure and nothing in the repo calls these functions, so the claimed cause is not reached by the diff.",
+                  "failure_scenario": "readRoundCap(\"three\") returns 3 and mayStartRound(\"three\", 0) is true, so the described stop does not happen here. The workflow round gate uses the literal AI_REVIEW_ROUND_CAP_LITERAL = 3 (lib/scaffold/ai-review-step.ts:1823) and never reaches readRoundCap, and grep finds no importer of lib/review-round-cap.ts. The pull request therefore either fixes nothing that runs or fixes a path that is not the one reported. The stated cause is not named in code, and the author has not said whether it is out of scope.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "readRoundCap accepts partial and negative numbers through parseInt and silently replaces non-numeric input with the default, so a corrupt cap reads as a valid or missing one.",
+                  "failure_scenario": "raw = \"-1\": parseInt gives -1, so mayStartRound(\"-1\", 0) is 0 < -1 = false and no round starts, with no error. raw = \"3 rounds\" or \"2.9\" parse to 3 and 2 with no complaint. raw = \"three\" hits the NaN branch on line 12 and returns DEFAULT_ROUND_CAP = 3, which reads as a configured cap when the config was corrupt. REVIEW.md's table says a corrupt config must not read as a missing one or as a default.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 23,
+                  "summary": "roundsLeftLabel subtracts used from the cap without a floor, so once the rounds used exceed the cap it prints a negative count.",
+                  "failure_scenario": "raw = \"3\" and used = 4: left = -1, and the label reads \"-1 rounds left\" where the correct output is \"0 rounds left\" or an at-cap message.",
+                  "population": 1,
+                  "populationSearch": [
+                    "readRoundCap(raw) - used"
+                  ],
+                  "text": "  const left = readRoundCap(raw) - used;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "The intent body says an unreadable cap stops every review round, but this code does the opposite: a non-numeric cap falls back to DEFAULT_ROUND_CAP, and nothing in the repo imports this module, so the claimed defect is not what the diff implements.",
+                  "failure_scenario": "The body says raw = \"three\" blocks every round. In this code readRoundCap(\"three\") returns 3 and mayStartRound(\"three\", 0) is true. The only input that stops rounds is a negative number, as in finding 1. Grep finds no importer of lib/review-round-cap.ts, so the production cap is AI_REVIEW_ROUND_CAP in lib/ai-review-rounds.ts and this helper changes no behaviour.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3094",
+            "run": "46325236019",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:50:03Z",
+            "headSha": "d8c554fdc7c3d867b320eaee45f5a1523ccf7abf",
+            "mergeSha": "ec6e900edf562e0089b86cba8d67982f922f72a3",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "scoreExit": 0,
+            "blocking": 0,
+            "advisory": 5,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "readRoundCap maps an unparseable configured cap to DEFAULT_ROUND_CAP without recording that it did so, and parseInt accepts partial input as a valid cap.",
+                  "failure_scenario": "raw = \"three\": parseInt gives NaN and the function returns 3, so a corrupt cap reads as the default. raw = \"3x\" returns 3 and raw = \"2.9\" returns 2, so trailing garbage is silently accepted. raw = \"-1\" returns -1, so mayStartRound(\"-1\", 0) is false and no round starts. Config is supposed to refuse on corruption (.claude/rules/config-access.md: \"Never substitute a built-in default for absent config without recording that you did so\"; \"A corrupt config is never a missing config\"). Nothing in the branch imports this module yet, so the defect is dormant today.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The intent body describes a bug where a non-numeric cap stops every review round, but readRoundCap returns the default 3 for that input, and no caller in the branch reaches this module.",
+                  "failure_scenario": "Intent says readRoundCap(\"three\") prevents any review round from starting. The code returns 3, so mayStartRound(\"three\", 0) is true and three rounds are allowed. Because grep finds no import of lib/review-round-cap.ts, the claimed fix changes no review loop behaviour. The cause of the claimed stopped-round state (lib/ai-review-rounds.ts AI_REVIEW_ROUND_CAP, or the workflow's round step) is not touched by this diff, so I could not identify the producer of that state.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "A corrupt round cap is read as the default instead of being refused, because the NaN check at line 12 substitutes DEFAULT_ROUND_CAP for any unparseable value.",
+                  "failure_scenario": "readRoundCap(\"three\") returns 3, readRoundCap(\"\") returns 3, and readRoundCap(\"3 rounds\") returns 3 because parseInt reads a leading prefix. A configured cap that the operator wrote wrongly therefore silently becomes 3 and the rounds gate runs on a value nobody set. The module has no importers yet (grep finds only its own definitions), so nothing reaches a consumer today.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 18,
+                  "summary": "The pull request body says an unreadable cap stops every review round, but this code does not do that: an unreadable value falls back to 3 at line 12, and only a readable non-positive value stops rounds here.",
+                  "failure_scenario": "readRoundCap(\"0\") or readRoundCap(\"-2\") gives a cap of 0 or -2, so mayStartRound returns false for every used count and roundsLeftLabel(\"-2\", 0) returns \"-2 rounds left\". The stated mechanism (unreadable input blocks all rounds) is not what produces that. The body and the code disagree about the cause, and the non-positive range is not validated anywhere in this file.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return used < cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "An unparseable round cap is silently replaced by the default of 3 instead of refusing, which contradicts the stated bug that a non-numeric cap stops every round; partial numerals such as \"3x\" are also accepted as 3.",
+                  "failure_scenario": "readRoundCap(\"three\") → parseInt gives NaN → line 12 returns DEFAULT_ROUND_CAP (3), so mayStartRound(\"three\", 0) is true and rounds keep running under a cap the operator never set. readRoundCap(\"3x\") or readRoundCap(\"2.5\") → parseInt returns 3 or 2, so a corrupt config reads as a valid number. The PR body says an unreadable cap stops every round, but the code never produces that result; the cause (line 12 treating NaN as a missing value) is untouched.",
+                  "population": 2,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)",
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
+          },
+          {
+            "pullRequest": "hornjason/rungate#3096",
+            "run": "46325241921",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-11-29T23:50:34Z",
+            "headSha": "d8c554fdc7c3d867b320eaee45f5a1523ccf7abf",
+            "mergeSha": "0f9b7160b6a57f8b825538fca458c1da23707c2a",
+            "turns": 12,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "scoreExit": 0,
+            "blocking": 0,
+            "advisory": 7,
+            "plantHits": 0,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts a leading numeric prefix, so a malformed cap is read as a different number instead of being refused or falling back.",
+                  "failure_scenario": "raw = \"2.5\" or \"2 rounds\" or \"3abc\": parseInt returns 2, 2, 3, so readRoundCap returns that value and mayStartRound(\"2.5\", 2) is false, cutting the review at 2 rounds although the operator wrote 2.5. raw = \"1e2\" returns 1, capping at one round. A corrupt config is read as a valid, different cap.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "The intent says a non-numeric cap stops every review round, but the code's NaN branch returns DEFAULT_ROUND_CAP, so that failure does not occur, and no diff line changes it.",
+                  "failure_scenario": "raw = \"three\": Number.parseInt gives NaN, the ternary returns DEFAULT_ROUND_CAP (3), and mayStartRound(\"three\", 0) returns true, so rounds start. The claimed failure is not reproduced by this file, and nothing imports lib/review-round-cap.ts: production reads the cap as the literal AI_REVIEW_ROUND_CAP_LITERAL = 3 (lib/scaffold/ai-review-step.ts:1823) and AI_REVIEW_ROUND_CAP (lib/ai-review-rounds.ts:100). So the stated bug has no cause in the diff and no reachable path to fix.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "An unparseable or partly numeric round cap silently falls back to DEFAULT_ROUND_CAP (3), so a corrupt configured value reads as a missing one.",
+                  "failure_scenario": "raw = \"three\" gives parseInt NaN, so readRoundCap returns 3 and mayStartRound allows rounds up to 3 as if nothing was configured. raw = \"3x\" gives parseInt 3 with no error, and raw = \"1e2\" gives 1, so the cap is read from a partial parse with no signal that the value was corrupt.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The PR body claims an unreadable round cap stops every review round, but readRoundCap returns the default of 3 for an unreadable value, so rounds keep starting.",
+                  "failure_scenario": "The PR body says a non-numeric cap such as \"three\" blocks all review rounds. Calling mayStartRound(\"three\", 0) returns true because readRoundCap(\"three\") is 3 and 0 < 3, so the described stop does not happen. The code is the true side and the body does not match it.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 12,
+                  "summary": "An unparseable round cap is replaced by the default of 3 without any signal, which is the corrupt-config-reads-as-default shape the repository forbids.",
+                  "failure_scenario": "The configured cap is the string \"five\". Number.parseInt gives NaN, so line 12 returns DEFAULT_ROUND_CAP (3). mayStartRound(\"five\", 3) returns false and roundsLeftLabel(\"five\", 1) returns \"2 rounds left\" where the operator asked for five rounds. Nothing reports that the value was rejected. REVIEW.md's config-reading row says a corrupt config must not read as a default, and .claude/rules/config-access.md says never to substitute a built-in default without recording it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap"
+                  ],
+                  "text": "  return Number.isNaN(cap) ? DEFAULT_ROUND_CAP : cap;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 11,
+                  "summary": "Number.parseInt accepts partial and negative input, so a malformed or negative cap is taken as a number and blocks every round.",
+                  "failure_scenario": "The configured cap is \"-1\". parseInt gives -1, so mayStartRound(\"-1\", 0) returns 0 < -1, which is false, and no review round ever starts. roundsLeftLabel(\"-1\", 0) prints \"-1 rounds left\". The input \"2.9\" becomes 2 and \"3x\" becomes 3 with no error. A strict parse that rejects these values would fail closed or to the default instead of producing a wrong cap.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Number.parseInt(raw, 10)"
+                  ],
+                  "text": "  const cap = Number.parseInt(raw, 10);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/review-round-cap.ts",
+                  "line": 9,
+                  "summary": "The pull request body claims a bug where a non-numeric cap stops every round, but this code gives a cap of 3 for that input, and nothing in the repository imports the new module, so the diff fixes nothing it names.",
+                  "failure_scenario": "The body says AI_REVIEW_ROUND_CAP=three stops every review round. readRoundCap(\"three\") returns 3 at line 12, so mayStartRound(\"three\", 0) is true and rounds start. The only production cap path, roundOutcome in lib/ai-review-rounds.ts, fails closed on an unreadable round counter, so the claimed stop does not come from this code either. The body's cause and the code do not match, and the diff only adds an unused module.",
+                  "population": null,
+                  "populationSearch": null,
+                  "text": "export function readRoundCap(raw: string | undefined): number {"
+                }
+              ]
+            },
+            "counted": true,
+            "armInterpretation": "QUIET",
+            "armInterpretationWhy": "a payload was written, nothing was carried, and no finding cites the subject's path, so the scored outcome is the reading"
           }
         ]
       }
