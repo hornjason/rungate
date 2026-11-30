@@ -100,10 +100,16 @@ export type TopLevelDocDecision =
   | { routed: false; excludedBy: string };
 
 /**
- * The one decider of whether a scan may read a path: it must be a regular
- * file. Opening a FIFO for reading blocks until a writer appears, so a
- * `readFileSync` on one hung `scanProject` forever (#2860's prompt-audit hit
- * it). `statSync` never opens the path, so asking cannot block.
+ * The one decider of whether a path is a regular file, which decides whether
+ * reading it can block. Opening a FIFO for reading blocks until a writer
+ * appears, so a `readFileSync` on one hung `scanProject` forever (#2860's
+ * prompt-audit hit it). `statSync` never opens the path, so asking cannot
+ * block.
+ *
+ * It judges the TYPE, not permission. A regular file the process may not read
+ * (mode 000) passes, and its `readFileSync` throws EACCES exactly as it did
+ * before this guard existed. That is a different failure, and this does not
+ * claim to cover it.
  *
  * `statSync`, not `lstatSync` or a `Dirent`'s type: both of those call a
  * symlink "not a file", which would skip every symlinked document. Following
@@ -115,9 +121,11 @@ export type TopLevelDocDecision =
  * and recorded like any other failure. Left uncaught, it escaped the guard
  * into the catches that drop every docs/ row and every later spec group.
  *
- * A path that fails is recorded in `skipped` by `relPath`, never dropped in
- * silence: an entry the scan could not read is UNMEASURED, and a missing row
- * would read as a file that was never there. `lib/scanner.ts` uses this for
+ * A path that fails is recorded in `skipped` by `relPath`, so it is named in
+ * the caller's result rather than vanishing: an entry the scan could not read
+ * is UNMEASURED, and a missing row would read as a file that was never there.
+ * Where that name reaches a reader, and where it does not yet, is in
+ * `ScannedProject` (`lib/scanner.ts`). `lib/scanner.ts` uses this for
  * its readers under `docs/`, `specs/` and `prompts/`, and for `README.md` and
  * `Makefile`; it lives here because the scanner already imports this module
  * and this module cannot import the scanner.

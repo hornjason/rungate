@@ -40,12 +40,24 @@ import type {
 export type { ProjectType } from "./generators/types";
 
 /**
- * What `scanProject` returns: the scan, plus every path it found and did not
- * read because the path is not a regular file (a FIFO, a socket, a directory
- * named `*.md`, a dangling link), project-relative. A FIFO hung the scan
- * forever before this; skipping it in silence would make an unread file look
- * like an absent one, so it is named here instead (`regularOrSkipped` in
- * `lib/doc-routing.ts` decides and records).
+ * What `scanProject` returns: the scan, plus each path a GUARDED reader found
+ * and did not read because it is not a regular file (a FIFO, a socket, a
+ * directory named `*.md`, a dangling or looping link), project-relative. A
+ * FIFO hung the scan forever before this. `regularOrSkipped` in
+ * `lib/doc-routing.ts` decides and records.
+ *
+ * The guarded readers are `docs/*.md`, `specs/*.md`, `specs/<sub>/*.md`,
+ * `specs/<sub>/INDEX.md`, `prompts/*.md`, `README.md` and `Makefile`. NOT
+ * guarded: the three `src/` readers and every `package.json` read, here and in
+ * the modules this scan calls. `lib/project-state-derivation.ts` opens every
+ * text-like file under `src/`, `lib/` and the rest of its search directories,
+ * so a FIFO in any of those still hangs the scan.
+ *
+ * This field is where a skipped path is named, and the only place: no
+ * generator reads it yet, so nothing in AGENTS.md or a rule file shows it. A
+ * routing row is deliberately not the channel, because a row tells an agent to
+ * open the path, and opening a FIFO is the hang. Reporting it from the
+ * scaffold belongs to `lib/scaffold/steps.ts`, which this change does not touch.
  */
 export type ScannedProject = ProjectScan & { skippedNonRegular: string[] };
 
@@ -696,8 +708,9 @@ export function scanProject(root: string): ScannedProject {
   const harness = loadHarnessConfig(root);
   const categories = buildCategories();
   const { deps, devDeps } = countDeps(root);
-  // Every reader below that meets a path which is not a regular file names it
-  // here instead of reading it (`regularOrSkipped`).
+  // The guarded readers below name a non-regular path here instead of reading
+  // it (`regularOrSkipped`). Which readers are guarded, and which are not
+  // (`src/`, `package.json`): `ScannedProject`.
   const skipped: string[] = [];
 
   const harnessTemplatesDir = (() => {
