@@ -27,7 +27,8 @@ import { CONSUMER_LABEL } from "../consumer-triage";
  * It carries `CONSUMER_LABEL`, the label the board reads to hold a report as
  * awaiting triage: `consumerIntake` collects labelled reports, and
  * `criteria-named` does not count them short for their first two days
- * (SC-2795). A report needs no criterion line, and it must not say it serves
+ * (SC-2795). The label is needed, not enough: an intake the snapshot could
+ * not read graces nobody, so the rule says "only", never "gives". A report needs no criterion line, and it must not say it serves
  * none, because #1940 makes a decline the router's outcome, never the filer's.
  */
 export const UPSTREAM_FILING_COMMAND = `gh issue create --repo hornjason/rungate \\
@@ -844,8 +845,8 @@ to tell your user. It is not a reason to send it anyway.
 
 ## The label is \`${CONSUMER_LABEL}\`, and it is not \`external-audit\`
 
-The label is what holds the report as awaiting rungate's triage. rungate's
-board gives a labelled report two days before it counts as naming no
+The label is what holds the report as awaiting rungate's triage: only a
+labelled report gets two days before rungate's board counts it as naming no
 criterion. Without the label it counts at once.
 
 \`external-audit\` means *rungate audited something else*. A consumer report

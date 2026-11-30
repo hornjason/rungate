@@ -477,8 +477,9 @@ export function runningVersion(packageRoot: string = PACKAGE_ROOT): string {
  *
  * Each draft opens with the rule's own filing command (#3062), in an HTML
  * comment GitHub does not render. That command carries the label the board
- * reads to hold a report as awaiting triage, so a filed draft is not counted
- * as naming no criterion in its first two days (SC-2795). The opening names no
+ * reads to hold a report as awaiting triage. Without it a filed draft is
+ * counted as naming no criterion at once; with it, for two days, it is not,
+ * whenever the board can read its consumer intake (SC-2795). The opening names no
  * path or function, so the duplicate test finds no key in it to pair drafts on.
  */
 export function upstreamBodies(audit: PromptAudit, version: string = runningVersion()): Map<string, string> {

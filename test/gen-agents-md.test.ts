@@ -471,6 +471,15 @@ describe("#3062: the template files with the label that holds a report as awaiti
     expect(prose, "the rule no longer says what the label does for the report").toContain(
       "The label is what holds the report as awaiting rungate's triage",
     );
+    // Review of #3109: the grace needs the label, and the label alone does not
+    // promise it. A board that cannot read its consumer intake graces nobody
+    // (SC-2795), so the rule may say "only", never "gives".
+    expect(prose, "the rule no longer says the label is needed for the two days").toContain(
+      "only a labelled report gets two days before rungate's board counts it as naming no criterion",
+    );
+    expect(prose, "the rule promises the grace to every labelled report, and an unread intake graces none").not.toMatch(
+      /gives a labelled report two days/,
+    );
     const example = [...rule().matchAll(/^```markdown\n([\s\S]*?)^```$/gm)].map(m => m[1])[0]!;
     expect(example.includes(NAMES_NONE), "the example tells a consumer to decline a criterion (#1940)").toBe(false);
     const filed = example.replace(/<N>/g, "1").replace(/<[^>\n]+>/g, "`lib/generators/agents-md.ts` measured twice");
