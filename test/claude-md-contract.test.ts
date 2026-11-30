@@ -208,7 +208,7 @@ describe("CRC-A3: this repository's CLAUDE.md", () => {
     expect(
       reading.missing,
       `CLAUDE.md and what it imports do not state: ${reading.missing.join(", ")}. ` +
-        "Non-goals go in AGENTS.md under `## Non-goals`, which a re-scaffold carries forward.",
+        "Add the missing part under its heading in CLAUDE.md, or in AGENTS.md, where a re-scaffold carries `## Non-goals` forward.",
     ).toEqual([]);
   });
 });
