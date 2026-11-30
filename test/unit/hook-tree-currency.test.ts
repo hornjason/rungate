@@ -943,6 +943,24 @@ describe("#3067: SessionStart fast-forwards a clean main folder", () => {
     expect(head(work)).toBe(tip(origin));
   });
 
+  // root reads through a mode-000 directory, so the case cannot be built there.
+  test.skipIf(process.getuid?.() === 0)("SY-25c: a path that cannot be examined is asked about, never dropped as missing", () => {
+    const { work } = movedWith(
+      "eacces",
+      seed => { mkdirSync(join(seed, "sub")); writeFileSync(join(seed, "sub", "x.txt"), "1\n"); },
+      seed => writeFileSync(join(seed, "sub", "x.txt"), "2\n"),
+    );
+    const asked: string[] = [];
+    chmodSync(join(work, "sub"), 0o000);
+    try {
+      const r = syncFolderToOriginMain(work, deps(paths => { asked.push(...paths); return null; }));
+      expect(r.reason).toContain("file locks could not be read");
+    } finally {
+      chmodSync(join(work, "sub"), 0o755);
+    }
+    expect(asked).toContain(join(work, "sub", "x.txt"));
+  });
+
   test.skipIf(process.platform !== "darwin")("SY-25b: the same, through the real macOS stat reader", () => {
     const { work, origin } = movedWith(
       "newdir-real",

@@ -28,9 +28,11 @@
  * Before both readings, the session's folder and each hook tree are
  * fast-forwarded to origin/main when that is safe, and the report says what
  * changed — `updated <old>..<new> (N commits)` and every merged commit that
- * touched `hooks/`. Tracked edits, a branch other than main, a locked or
- * filtered file in the path: reported, never touched. What "safe" means, and
- * why the write calls carry their own overrides: `syncFolderToOriginMain`.
+ * touched `hooks/`. Tracked edits, a branch other than main, a git operation
+ * in progress, a locked or filtered file in the path: reported, never touched.
+ * What "safe" means, and why the write calls carry their own overrides:
+ * `syncFolderToOriginMain`. The roots come from the census read BEFORE the
+ * update, so a tree the update itself registers is synced next session.
  * The reading stays query-only — `test/unit/hook-tree-currency.test.ts` HC-16;
  * the writes are exactly fetch and merge — SY-10.
  */

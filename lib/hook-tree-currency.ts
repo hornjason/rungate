@@ -35,17 +35,21 @@
  *
  * #3067 (Jason, 2026-11-29) answers that argument instead of overriding it:
  * `syncFolderToOriginMain` fast-forwards ONE shape — HEAD on `main` or parked
- * on a snapshot of `origin/main`, no tracked edits, no locked file and no
- * filtered file in the update's path — and it is NOT silent. It reports
+ * on a snapshot of `origin/main`, no git operation in progress, no tracked
+ * edits, no locked file and no filtered file in the update's path — and it is
+ * NOT silent. It reports
  * `updated <old>..<new> (N commits)` and every merged commit that touched
  * `hooks/`, so the moment of noticing moves to the line that says what
  * changed. Every other shape is reported and left exactly as it was. The
  * measured cost of the old rule was rungate's main folder 61 commits behind
  * and back to 5 behind within an hour of a hand update.
  *
- * Not fetching has a consequence the reading must own: the base is the
- * TARGET directory's own `origin/main`, whose freshness depends on when that
- * tree last fetched. A tree that has never fetched can read `current` against
+ * The reading itself does not fetch, and that has a consequence it must own:
+ * the base is the TARGET directory's own `origin/main`, whose freshness
+ * depends on when that tree last fetched. At SessionStart the sync has just
+ * fetched every repository it was handed, so those rows read a fresh base; a
+ * tree it was not handed — not a git repository, or registered by the update
+ * itself (see `censusOf`) — reads whatever its last fetch left. A tree that has never fetched can read `current` against
  * a remote-tracking ref that is itself months old. That is why every line
  * names the base SHA — two directories reporting different `origin/main`
  * SHAs is visible at a glance, and a reader who wants certainty can fetch by
@@ -453,7 +457,13 @@ export interface RegistrationInput {
   git: GitRunner;
 }
 
-/** The one census both the reading and the sync take their directories from. */
+/**
+ * The census function both the sync and the readings call — at different
+ * moments. The hook calls it for the sync's roots BEFORE the update and for
+ * the readings AFTER it, so a hook tree the update itself registers is not
+ * synced this session: the reading shows it BEHIND, and the next session's
+ * sync takes it. A disclosed limit (#3079 review), not the same census twice.
+ */
 function censusOf(input: RegistrationInput): TargetTreeCensus {
   return registeredTreeCensus(
     input.ownedHooks,
@@ -661,13 +671,14 @@ function present(path: string): boolean {
  * happened either way. Never throws for a git failure; every exit is a state.
  *
  * Safe means all of: HEAD on `main` or detached on an ancestor of
- * `origin/main`; no tracked edits (mode-only changes excepted); no untracked
+ * `origin/main`; no rebase, am, bisect, merge, cherry-pick or revert in
+ * progress; no tracked edits (mode-only changes excepted); no untracked
  * or ignored file at a path the update adds (a fast-forward overwrites an
  * ignored one); no `uchg` or `schg` file or directory in the update's path,
  * renamed sources included; no path the update touches carrying a `filter`
- * attribute (LFS and friends cannot run in an isolated checkout, and would
- * write pointer files). Anything else holds, naming why. A merge that starts
- * and does not finish is `failed`, never `held`.
+ * attribute in the INCOMING tree (LFS and friends cannot run in an isolated
+ * checkout, and would write pointer files). Anything else holds, naming why.
+ * A merge that starts and does not finish is `failed`, never `held`.
  *
  * `lock`, when given, serialises the two SessionStart registrations of
  * HookCurrency on one repository: a folder another sync holds is skipped.
