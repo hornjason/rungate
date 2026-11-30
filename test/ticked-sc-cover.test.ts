@@ -382,12 +382,13 @@ const BARE_SYNC_BANKED: readonly string[] = [
 ];
 
 const REMEDY_UNBANKED =
-  "a bare `bun scripts/sync-sc-status.ts --dry-run` would tick these once their claiming tests pass. This " +
-  "reading runs no test and the script skips a claim whose test fails, so if a claiming test is red, fix " +
-  "that first. If the criterion is met, tick it " +
-  "with `--only <ID>` in a pull request that names the test proving it. If the mention is not a claim, " +
-  "move it out of the declaring position (.claude/rules/claiming-sc-coverage.md; #3144 did five). " +
-  "Adding it to BARE_SYNC_BANKED banks a drift nobody resolved.";
+  "a bare `bun scripts/sync-sc-status.ts --dry-run` would tick these. Each is either claimed by a test, or " +
+  "claimed by no test and passed by the conformity engine. A claimed one ticks only once its test passes: " +
+  "this reading runs no test and the script skips a claim whose test fails, so if a claiming test is red, " +
+  "fix that first. If the criterion is met, tick it with `--only <ID>` in a pull request that names what " +
+  "proves it. If a test's mention is not a claim, move it out of the declaring position " +
+  "(.claude/rules/claiming-sc-coverage.md; #3144 did five). If no test claims it and it is not met, the " +
+  "conformity pattern that passes it is the defect. Adding it to BARE_SYNC_BANKED banks a drift nobody resolved.";
 const REMEDY_SLACK =
   "the tree no longer flips these, because each was ticked or its claim went away. Delete them from " +
   "BARE_SYNC_BANKED in the same change, or the bank would let them return unnoticed.";
@@ -441,9 +442,11 @@ describe("#3165: a bare sync-sc-status dry run flips nothing beyond what is bank
     test("a test title gaining a criterion id in a declaring position turns the check red", () => {
       const root = plant(UNCLAIMED_TEST);
       try {
-        // Before: only the conformity pass, and it is banked.
+        // Before: only the conformity pass, and it is banked. No test names
+        // it, so the remedy has to say what to do about a flip like this one.
         const banked = ["DEMO-SPEC.md::SC-9366"];
         expect(bareSyncFlips(root)).toEqual(banked);
+        expect(REMEDY_UNBANKED).toContain("claimed by no test and passed by the conformity engine");
         expect(bareSyncBankViolations(bareSyncFlips(root), banked)).toEqual({ unbanked: [], slack: [] });
 
         // After: the title names the id, and nothing ticked it.
