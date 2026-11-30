@@ -60,7 +60,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 
 import { BRIEF_CONSTRAINTS_SECTION, HARD_CONSTRAINTS_SECTION, readPreservedSection, type SectionSpec } from "./agents-md-sections";
-import { generateScopedRules } from "./generators/agents-md";
+import { generateScopedRules, UPSTREAM_FILING_COMMAND } from "./generators/agents-md";
 import type { ProjectScan } from "./generators/types";
 import { readFences } from "./markdown-fence";
 import { declaredSha, generatedVersionSteps, stampCovers } from "./rule-provenance";
@@ -474,6 +474,12 @@ export function runningVersion(packageRoot: string = PACKAGE_ROOT): string {
  * the shape `.claude/rules/reporting-upstream.md` asks for. The claim line is
  * left for the consumer: it names a claim in THEIR SUCCESS.md, which only
  * they can choose.
+ *
+ * Each draft opens with the rule's own filing command (#3062), in an HTML
+ * comment GitHub does not render. That command carries the label the board
+ * reads to hold a report as awaiting triage, so a filed draft is not counted
+ * as naming no criterion in its first two days (SC-2795). The opening names no
+ * path or function, so the duplicate test finds no key in it to pair drafts on.
  */
 export function upstreamBodies(audit: PromptAudit, version: string = runningVersion()): Map<string, string> {
   const byLint = new Map<string, AuditFinding[]>();
@@ -482,6 +488,9 @@ export function upstreamBodies(audit: PromptAudit, version: string = runningVers
   for (const [lint, fs] of byLint) {
     const files = [...new Set(fs.map(f => f.file))];
     out.set(lint, [
+      "<!-- File this with the command below, once your user has read it and said yes. Its label is what holds the report as awaiting rungate's triage:",
+      UPSTREAM_FILING_COMMAND,
+      "-->",
       "Claim <N>: <the claim in this project's SUCCESS.md that this stops from holding; fill this in before filing>",
       "Cannot be a comment: out-of-pr-diff",
       "",

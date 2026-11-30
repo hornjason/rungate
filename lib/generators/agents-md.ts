@@ -17,6 +17,23 @@ import { isHarnessItself } from "../harness-identity";
 import { typecheckDecision } from "../typescript-project";
 import { localCalendarDay } from "../local-calendar-day";
 import { resolveShipPolicy, shipWorkflowRule } from "../ship-mode";
+import { CONSUMER_LABEL } from "../consumer-triage";
+
+/**
+ * The command a consumer files a rungate report with (#3062). The
+ * reporting-upstream rule prints it, and every `rungate prompt-audit` draft
+ * opens with it, so the two cannot drift.
+ *
+ * It carries `CONSUMER_LABEL`, the label the board reads to hold a report as
+ * awaiting triage: `consumerIntake` collects labelled reports, and
+ * `criteria-named` does not count them short for their first two days
+ * (SC-2795). A report needs no criterion line, and it must not say it serves
+ * none, because #1940 makes a decline the router's outcome, never the filer's.
+ */
+export const UPSTREAM_FILING_COMMAND = `gh issue create --repo hornjason/rungate \\
+  --label ${CONSUMER_LABEL} \\
+  --title "<the symptom, not the fix>" \\
+  --body-file <a file you wrote FIRST, in a separate command>`;
 
 /**
  * Build the AGENTS.md frontmatter block.
@@ -802,10 +819,7 @@ File it on **hornjason/rungate**, not here, and not as a code comment that
 nobody upstream reads.
 
 \`\`\`bash
-gh issue create --repo hornjason/rungate \\
-  --label from-consumer \\
-  --title "<the symptom, not the fix>" \\
-  --body-file <a file you wrote FIRST, in a separate command>
+${UPSTREAM_FILING_COMMAND}
 \`\`\`
 
 ## Show the body to your user before you send it
@@ -828,13 +842,17 @@ nothing else:
 If you cannot describe the problem without one of those, that is the thing
 to tell your user. It is not a reason to send it anyway.
 
-## The label is \`from-consumer\`, and it is not \`external-audit\`
+## The label is \`${CONSUMER_LABEL}\`, and it is not \`external-audit\`
+
+The label is what holds the report as awaiting rungate's triage. rungate's
+board gives a labelled report two days before it counts as naming no
+criterion. Without the label it counts at once.
 
 \`external-audit\` means *rungate audited something else*. A consumer report
 is the opposite direction, and conflating them is how a report from a real
 user lands in a queue nobody triages as user feedback.
 
-If \`from-consumer\` does not exist on the repository, say so in the body
+If \`${CONSUMER_LABEL}\` does not exist on the repository, say so in the body
 rather than substituting the nearest label. A label chosen because it was
 available is a routing decision nobody made.
 

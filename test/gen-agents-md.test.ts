@@ -3,7 +3,8 @@
  * AC-4: Tests generators with mock ProjectScan data
  */
 import { test, expect, describe } from "bun:test";
-import { generateAgentsMd, generateScopedRules } from "../lib/generators/agents-md";
+import { generateAgentsMd, generateScopedRules, UPSTREAM_FILING_COMMAND } from "../lib/generators/agents-md";
+import { criterionAnswer, NAMES_NONE } from "../lib/board-mirror";
 import { mockProjectScan, type ProjectScan } from "../lib/generators/types";
 import { isRuleIncluded } from "../lib/scaffold/profiles";
 import { commentClaimForm, titleCall } from "../lib/sc-claim-forms";
@@ -432,5 +433,51 @@ describe("#2318: the rule's command passes the filing gate as written", () => {
     expect(harness, "rungate has no upstream, so its own AGENTS.md should not point at one").not.toContain(
       ".claude/rules/reporting-upstream.md",
     );
+  });
+});
+
+/**
+ * #3062: the label is what holds a consumer's report as awaiting rungate's
+ * triage, so each producer of a report writes it from one source.
+ *
+ * `CONSUMER_LABEL` (lib/consumer-triage.ts) is that source. The board reads it
+ * through the snapshot's `consumerIntake`, which is SC-2795's two-day grace
+ * (test/board-snapshot.test.ts). The template and every prompt-audit draft
+ * write it through `UPSTREAM_FILING_COMMAND`
+ * (test/prompt-audit-command.test.ts). Each case pins the literal
+ * `from-consumer`, the label hornjason/rungate carries. A producer that spells
+ * its own copy survives a mutant of the constant, so this goes red under the
+ * mutant only while the producer reads the constant.
+ *
+ * The example names no criterion and does not say it serves none. #1940 makes
+ * a decline the router's outcome, never the filer's (#3064 was closed on it).
+ */
+describe("#3062: the template files with the label that holds a report as awaiting triage", () => {
+  const rule = () =>
+    generateScopedRules(mockProjectScan({ name: "consumer" })).find(r => r.filename === "reporting-upstream.md")!.content;
+
+  test("#3062: the rule's one filing command is UPSTREAM_FILING_COMMAND, and it carries `--label from-consumer`", () => {
+    const bash = [...rule().matchAll(/^```bash\n([\s\S]*?)^```$/gm)].map(m => m[1]);
+    expect(bash, "the rule's filing command is not the exported one, so the drafts can drift from it").toEqual([
+      `${UPSTREAM_FILING_COMMAND}\n`,
+    ]);
+    expect(UPSTREAM_FILING_COMMAND, "the filing command no longer sets the label the board's grace reads").toContain(
+      "--label from-consumer \\\n",
+    );
+  });
+
+  test("#3062: the prose says the label holds the report as awaiting triage, and the example declines nothing", () => {
+    const prose = rule().replace(/\s+/g, " ");
+    expect(prose, "the rule no longer says what the label does for the report").toContain(
+      "The label is what holds the report as awaiting rungate's triage",
+    );
+    const example = [...rule().matchAll(/^```markdown\n([\s\S]*?)^```$/gm)].map(m => m[1])[0]!;
+    expect(example.includes(NAMES_NONE), "the example tells a consumer to decline a criterion (#1940)").toBe(false);
+    const filed = example.replace(/<N>/g, "1").replace(/<[^>\n]+>/g, "`lib/generators/agents-md.ts` measured twice");
+    expect(criterionAnswer({ title: "the symptom", body: filed }, ["SC-9012"])).toEqual({
+      names: [],
+      servesNone: false,
+      answered: false,
+    });
   });
 });

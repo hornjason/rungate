@@ -2421,6 +2421,36 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       expect([reading.status, reading.why]).toEqual(["met", "2 of 2"]);
     });
   });
+
+  /**
+   * #3062: a consumer's report reads as awaiting triage through its label.
+   * `readConsumerIntake` puts an issue in `consumerIntake` by `CONSUMER_LABEL`,
+   * and `criteria-named` graces what that intake holds for two days (SC-2795).
+   *
+   * The literal `from-consumer` is pinned: it is the label hornjason/rungate
+   * carries and the one the template and the prompt-audit drafts write
+   * (test/gen-agents-md.test.ts, test/prompt-audit-command.test.ts). A mutant
+   * of the constant drops this issue from the intake, so it reads short.
+   */
+  test("#3062: a nameless report labelled `from-consumer` is graced through the intake, and the same report unlabelled is short", async () => {
+    await withSpecsDir(async (dir, at) => {
+      writeBoardConfig(dir, BOARD);
+      const anHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const report = (labels: string[]) =>
+        iss({ number: 60, labels, createdAt: anHourAgo, title: "the symptom", body: "`lib/generators/agents-md.ts` measured twice" });
+      const read = async (labels: string[]) => {
+        const { gh } = spy(CONFORMANT_LIVE, { issues: [...namingIssues, report(labels)], comments: {} });
+        const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
+        return takeReadings(readSnapshotText(JSON.stringify(snap)).board).find(r => r.name === "criteria-named")!;
+      };
+
+      const labelled = await read(["from-consumer"]);
+      expect([labelled.status, labelled.why, labelled.graced]).toEqual(["met", "3 of 3", ["#60"]]);
+      const unlabelled = await read([]);
+      expect([unlabelled.status, unlabelled.why, unlabelled.graced]).toEqual(["short", "2 of 3 — 1 short", []]);
+      expect(unlabelled.offenders.join("\n")).toContain("#60");
+    });
+  });
 });
 
 /**
