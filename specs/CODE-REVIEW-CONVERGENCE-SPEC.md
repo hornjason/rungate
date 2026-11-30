@@ -1599,17 +1599,18 @@ the problem these mechanisms cannot reach.
 
 ### Cannot be meaningful in this deployment
 
-Four criteria that would measure a constant here. They are not debt, and
+Three criteria that would measure a constant here. They are not debt, and
 leaving them in the remainder overstated it — but each says what would make
-it meaningful again, because three of the four turn on headcount and the
-fourth turns on a setting, and both can change.
+it meaningful again, because two of the three turn on headcount and the
+third turns on a setting, and both can change. A fourth, CRC-F2, left this
+table on 2026-11-30 when the reason it gave turned out to be false; its
+bullet in the remainder says why.
 
 | Criterion | Why it is a constant here | What would make it meaningful |
 |---|---|---|
 | CRC-M9 — human-time metrics | Approvals per pull request is **0 by configuration**, not by behaviour: branch protection declares no `required_pull_request_reviews`. Median and p95 of a constant are the constant. | Requiring any human approval at all. This is a setting, not headcount — see the blocked row below. |
 | CRC-E5 — only trusted authors get the lighter paths | One human, one account. Every author is the trusted author, so the partition has one side. | A second author. |
 | CRC-E7 — whoever prompted the change counts as a reviewer | The prompter and the only possible reviewer are the same person, so the rule either waives review entirely or does nothing. | A second person. |
-| CRC-F2 — new behaviour ships to internal users first | There is one user, and this repository's only consumer of its own scaffold is itself. "Internal first" and "everyone" name the same set. | A second consumer, or an external one. |
 
 ### Blocked on an owner decision, not on engineering
 
@@ -1806,7 +1807,8 @@ instance of it.
 - **CRC-B8** Partly, since #2832 and #2855. Every finding is posted as a review thread (#1162), and the next round refuses while a finding thread has no reply from a person, so a posted finding can no longer be resolved in silence. A finding on code the pull request does not touch, or naming no file the poster can place, used to be skipped. Since #2855 it is a file-level thread on the pull request's first changed file, saying where it really is, so the same reading holds it. It is left out only when no changed file could be read, and then the threads step names it. Two gaps keep the criterion unticked. No later round reads the last round's threads, so they can be resolved without a reply and merged (#3077, a gate change that needs an ADR). And a round that cannot put a finding in a thread (a pending-review lock, a fork's read-only token, or the conversation fallback when GitHub refuses the path) leaves it held to nothing (#3078). A duplicate or a dropped-category filing is refused at the chokepoint; ALLOW is still the default for a novel finding.
 - **CRC-E9** `lib/risk-tier.ts` now exists, so the tiers have something to loosen — which is why this was sequenced after #1437 rather than built with it. It needs a recorded outcome per tier to loosen against, and the ledger does not carry a tier yet. `LOW_MAX_FILES` and `LOW_MAX_LINES` are therefore declared strict and not evidence-based, and that is stated at the constants rather than left to be discovered. CRC-E3 shared this bullet until #1662 built its second classifier, `secondOpinion` in the same file.
 - **CRC-E6** Branch protection declares no required reviews, so no approval counts toward anything and the criterion is vacuous rather than satisfied.
-- **CRC-F3** No one-step rollback, and none exercised.
+- **CRC-F2** Moved here from *Cannot be meaningful in this deployment* on 2026-11-30 (Jason's decision on #1665). Its row there said this repository was the only consumer of its own scaffold. That was false: DailyBriefDashboard consumes it too (CRC-B14 cites its run 45858831620), so "internal first" and "everyone" are different sets. Since #1665, `ci.reviewPin` lets a consumer hold the review job's rungate commands at a version while this repository moves first. A consumer that sets no pin still moves when it re-scaffolds, so internal-first is opt-in rather than the default, and the pin does not hold the workflow text, which carries the reviewer's prompt and model.
+- **CRC-F3** Since #1665 one step exists for the review job's rungate commands: set `ci.reviewPin` to the previous release and re-scaffold (`docs/guides/AI-REVIEW-ROLLBACK.md`). It does not roll back the workflow text. Its drill ran on a laptop, and no review run on GitHub has used a pin, so it is not yet exercised.
 - **CRC-F4** No incident review asks which layer should have caught it.
 - **CRC-F5** No circuit breaker. The source admits this as a gap on their side too.
 - **CRC-M1** Two subject directories since #1507, holding two authored plants of different kinds — a behavioural defect and a convention break — and three clean variants. Still not a case set drawn from past incident-causing pull requests, and every subject is a single file. #2928's `symptom-guard` staged `CRC-B2`'s symptom-only fix by putting the producer and both callers in one file. A fix whose producer sits in a different file from the guard still has no shape to be staged in.
