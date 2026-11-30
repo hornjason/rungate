@@ -3,7 +3,7 @@ argument-hint: "[issue number]"
 description: Work one issue from the Ready lane to a merged pull request — claim it, branch off the default branch, test first, open a pull request that closes it, and merge pinned to its head
 doc-type: reference
 status: active
-updated: 2026-11-19
+updated: 2026-11-30
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -33,22 +33,29 @@ remote.
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
    run {{TEST_COMMAND}}, and see it fail for the right reason. Commit it.
-   Then make the change and run {{TEST_COMMAND}} until it passes. This is
+   Then make the change and run {{TEST_COMMAND}} until it passes. Keep that
+   command and its verbatim output for the pull request body: "the tests
+   pass" is a claim, and the output is the evidence. This is
    the command CI runs (`dev.testCmd` in the rungate config, or what scaffold
    found in the project); if it is wrong, set `dev.testCmd` and re-scaffold.
-5. **Pull request:** push the branch, then
+5. **Fresh-context review:** before the pull request opens, have a subagent
+   that did not write the change review `git diff origin/HEAD...`, given
+   only that diff and the issue, not your notes or reasoning. Fix what it
+   finds that is real, and keep its findings for the body.
+6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
-   `Fixes #<N>` on its own line, and what you broke to see the test fail.
-6. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR>`
+   `Fixes #<N>` on its own line, what you broke to see the test fail, the
+   test command with its verbatim output, and the review's findings.
+7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
    A review thread blocks the merge: push the fix, arm again, then reply and
    resolve.
-7. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
+8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `gh pr checks <PR> --watch --fail-fast` waits, and the first red check
-   ends the wait: fix it, push, and pin again from step 6. Go on only once
+   ends the wait: fix it, push, and pin again from step 7. Go on only once
    `gh pr view <PR> --json state` says `MERGED`.
-8. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR> --after-merge`.
+9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR> --after-merge`.
    Only when it passes, remove the worktree with `git worktree remove ../<worktree>`.
 
 ## Done means
