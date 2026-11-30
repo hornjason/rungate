@@ -595,6 +595,45 @@ describe("scanProject reads only regular files: a FIFO is skipped and named, nev
     expect(scan.specs.map(s => s.file)).toEqual(["OK-SPEC.md"]);
   });
 
+  // `statSync` throws ELOOP on a link to itself instead of returning nothing.
+  // Unless the guard catches it, the throw escapes the guard: out of
+  // `scanProject` for specs/*.md, and into the catches that drop every docs/
+  // row and every spec group after the one that threw. On main, `ccc/` kept its
+  // row here, because the member read sat inside a try (review of #3104).
+  test("a symlink loop is skipped and named, and the documents and spec groups beside it survive", () => {
+    put("package.json", JSON.stringify({ name: "fifo-proj" }));
+    put("docs/ok.md", "---\ngoverns: when the ok doc applies\n---\n");
+    symlinkSync(join(root, "docs/loop.md"), join(root, "docs/loop.md"));
+    put("specs/OK-SPEC.md", "---\ngoverns: what the ok spec governs\ntestable: true\n---\n");
+    symlinkSync(join(root, "specs/loop.md"), join(root, "specs/loop.md"));
+    mkdirSync(join(root, "specs/bbb"));
+    symlinkSync(join(root, "specs/bbb/loop.md"), join(root, "specs/bbb/loop.md"));
+    put("specs/ccc/c.md", "---\ntestable: true\n---\n");
+
+    const scan = scanProject(root);
+
+    expect([...scan.skippedNonRegular].sort()).toEqual(["docs/loop.md", "specs/bbb/loop.md", "specs/loop.md"]);
+    expect(scan.docRouting).toContainEqual({ need: "when the ok doc applies", file: "docs/ok.md" });
+    expect(scan.specs.map(s => s.file)).toEqual(["OK-SPEC.md", "ccc/ (1 specs)"]);
+  });
+
+  // `existsSync` follows links, so it calls a dangling one absent, and a reader
+  // gated on it passed over that path without naming it. An ABSENT name is
+  // still not named: every other case's exact skipped list holds that.
+  test("a dangling link at README.md, Makefile or specs/<sub>/INDEX.md is named, not passed over as absent", () => {
+    put("package.json", JSON.stringify({ name: "fifo-proj", description: "the package description" }));
+    symlinkSync(join(root, "nowhere-readme"), join(root, "README.md"));
+    symlinkSync(join(root, "nowhere-makefile"), join(root, "Makefile"));
+    put("specs/sub/a.md", "---\ntestable: true\n---\n");
+    symlinkSync(join(root, "nowhere-index"), join(root, "specs/sub/INDEX.md"));
+
+    const scan = scanProject(root);
+
+    expect([...scan.skippedNonRegular].sort()).toEqual(["Makefile", "README.md", "specs/sub/INDEX.md"]);
+    expect(scan.identity).toBe("the package description");
+    expect(scan.specs).toEqual([{ file: "sub/ (1 specs)", governs: "sub (1 specs)", testable: "true" }]);
+  });
+
   // Not `src/`: `lib/project-state-derivation.ts` opens every text-like file
   // under it (and under lib/, scripts/, bin/ and the rest of its SEARCH_DIRS),
   // so a FIFO there still hangs the scan in that module, before the scanner's

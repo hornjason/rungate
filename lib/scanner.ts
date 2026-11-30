@@ -19,7 +19,7 @@ import { resolveConfig } from "./config-loader";
 // instead of drifting apart (#380).
 import { isHarnessItself } from "./harness-identity";
 import { isSpecFile } from "./spec-listing";
-import { regularOrSkipped, scanDocsDirectory } from "./doc-routing";
+import { hasEntry, regularOrSkipped, scanDocsDirectory } from "./doc-routing";
 import { agentTestCommand, testCommandDecision } from "./test-command";
 import { projectStateDerivation, projectStateKeyFileRows } from "./project-state-derivation";
 import type {
@@ -182,7 +182,7 @@ export function scanSpecs(root: string, skipped: string[] = []): SpecEntry[] {
       if (subFiles.length > 0) {
         const indexPath = join(subPath, "INDEX.md");
         let groupGoverns = `${sub} (${subFiles.length} specs)`;
-        if (existsSync(indexPath) && regularOrSkipped(indexPath, `specs/${sub}/INDEX.md`, skipped)) {
+        if (hasEntry(indexPath) && regularOrSkipped(indexPath, `specs/${sub}/INDEX.md`, skipped)) {
           const indexContent = readFileSync(indexPath, "utf-8");
           const fmMatch = indexContent.match(/^---\n([\s\S]*?)\n---/);
           if (fmMatch) {
@@ -392,7 +392,7 @@ function scanDocRouting(root: string, categories: Category[], skipped: string[])
 function detectIdentity(root: string, pkgDesc: string, type: ProjectType, skipped: string[]): string {
   // Read README.md first paragraph
   const readmePath = join(root, "README.md");
-  if (existsSync(readmePath) && regularOrSkipped(readmePath, "README.md", skipped)) {
+  if (hasEntry(readmePath) && regularOrSkipped(readmePath, "README.md", skipped)) {
     try {
       let readme = readFileSync(readmePath, "utf-8");
       // Normalize CRLF to LF for consistent parsing
@@ -441,7 +441,7 @@ function detectRepoUrl(root: string): string {
 
 function scanMakeTargets(root: string, skipped: string[]): string {
   const makefile = join(root, "Makefile");
-  if (!existsSync(makefile)) return "";
+  if (!hasEntry(makefile)) return "";
   if (!regularOrSkipped(makefile, "Makefile", skipped)) return "";
 
   try {

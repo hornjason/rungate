@@ -56,7 +56,7 @@
  * make it dead code that no mutation could distinguish from live code.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { parseFrontmatter } from "./frontmatter";
 
@@ -108,8 +108,12 @@ export type TopLevelDocDecision =
  * `statSync`, not `lstatSync` or a `Dirent`'s type: both of those call a
  * symlink "not a file", which would skip every symlinked document. Following
  * the link judges what a read would actually open, so a link to a FIFO is
- * skipped and a link to a document is read. A path that no longer resolves (a
- * dangling link) is not a regular file either.
+ * skipped and a link to a document is read. A path that does not resolve is
+ * not a regular file either: a dangling link (ENOENT), a link to itself
+ * (ELOOP), a path the process may not traverse (EACCES). `statSync` returns
+ * nothing for the first and THROWS for the others, so the throw is caught here
+ * and recorded like any other failure. Left uncaught, it escaped the guard
+ * into the catches that drop every docs/ row and every later spec group.
  *
  * A path that fails is recorded in `skipped` by `relPath`, never dropped in
  * silence: an entry the scan could not read is UNMEASURED, and a missing row
@@ -119,9 +123,34 @@ export type TopLevelDocDecision =
  * and this module cannot import the scanner.
  */
 export function regularOrSkipped(absPath: string, relPath: string, skipped: string[]): boolean {
-  if (statSync(absPath, { throwIfNoEntry: false })?.isFile() === true) return true;
+  let regular = false;
+  try {
+    regular = statSync(absPath, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    // ELOOP, EACCES and the like: not readable as a file, so named below.
+  }
+  if (regular) return true;
   skipped.push(relPath);
   return false;
+}
+
+/**
+ * Whether anything sits at `absPath`, a dangling link included. A reader of a
+ * fixed name (`README.md`, `Makefile`, `specs/<sub>/INDEX.md`) asks this
+ * before `regularOrSkipped`. `existsSync` follows links, so it calls a dangling
+ * link absent, and a reader gated on it passed over that path without naming
+ * it. An absent name is not a skipped file, so it is still not named.
+ *
+ * `lstatSync` throws only when a parent directory cannot be traversed. The
+ * scanner has just listed or opened that parent, so the catch should never
+ * run; if it does, it answers "present" and `regularOrSkipped` names the path.
+ */
+export function hasEntry(absPath: string): boolean {
+  try {
+    return lstatSync(absPath, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return true;
+  }
 }
 
 /** `MAC-MINI-DEMO-SETUP.md` → `mac mini demo setup`. */
