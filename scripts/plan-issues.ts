@@ -640,13 +640,21 @@ async function decompose(
   ];
   let live;
   try {
-    live = {
-      openTitles: await api.openTitles(repo),
-      closedTitles: await api.closedTitles(repo),
-      milestones: await api.milestones(repo),
-      statedCriteria,
-      namedIssues: named.length > 0 ? await api.issueStates(repo, named) : new Map<number, "open" | "closed">(),
-    };
+    // #3160: the open titles are read before AND after the other reads, and
+    // a title open in either reading is open. The closed read is the slow one
+    // (31 pages here, against one page of open issues). On 2026-11-30 the
+    // open titles were read only first, and criterion-successor filed #3156
+    // and #3157 during the closed read, so this run filed #3158 and #3159
+    // with the same titles 14 seconds later: the second reading sees an issue
+    // filed during the reads. Read only last, a row's issue that closed
+    // during the closed read, after its page was walked, would be in neither
+    // reading and filed again (review of #3166): the first reading keeps it.
+    const openFirst = await api.openTitles(repo);
+    const closedTitles = await api.closedTitles(repo);
+    const milestones = await api.milestones(repo);
+    const namedIssues = named.length > 0 ? await api.issueStates(repo, named) : new Map<number, "open" | "closed">();
+    const openTitles = new Map([...openFirst, ...(await api.openTitles(repo))]);
+    live = { openTitles, closedTitles, milestones, statedCriteria, namedIssues };
   } catch (e) {
     return refuse(
       `UNMEASURED — could not read the tracker, so the plan was not applied:`,
