@@ -8,8 +8,12 @@
  * reviewer to report. Its caller is the CLI: `rungate read-review-execution`
  * dispatches here (`lib/cli-commands.ts`, #1663), and `package.json`'s `files`
  * ships it, so a consumer's `bunx rungate@<pin>` can run it. The required
- * reviewer's no-payload route does not call it yet; that waits on a release
- * carrying this registration.
+ * reviewer's report step calls it on both no-payload routes, once per review
+ * run, with `--execution-file` only (`report_reading` in
+ * `lib/scaffold/ai-review-step.ts`, #3132). It prints the report and never
+ * reads the exit code. That reviewer posts no GitHub review and has no gather
+ * step, so each of those readings also carries REVIEW_COUNT_UNAVAILABLE and
+ * DIFF_SCOPE_UNAVAILABLE. Neither bears on the tool-call census.
  * Every decision is `reviewExecutionReading`'s; this file reads argv, reads a
  * file, prints, and exits. There is exactly ONE `process.exit` with a non-zero
  * argument in it and that argument is `REVIEW_UNMEASURED_EXIT`, declared once

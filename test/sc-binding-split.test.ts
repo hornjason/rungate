@@ -612,7 +612,12 @@ const UNCLAIMED_RATCHET = 150;
 // ledger, a reading of a recorder's output that no registered pattern
 // expresses; the CRC-M12 describes in test/ai-review-unmeasured-split.test.ts
 // name it (2026-11-30).
-const CLAIMED_UNBINDABLE = 228;
+// 229: CRC-M13 (#3132) ticked by `sync-sc-status --only CRC-M13` — the
+// generated report step prints the published reader's tool-call census on the
+// no-payload routes, a reading of a generated script's annotations that no
+// registered pattern expresses; the CRC-M13 describes in
+// test/ai-review-reviewer-read-census.test.ts name it (2026-11-30).
+const CLAIMED_UNBINDABLE = 229;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

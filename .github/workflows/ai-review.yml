@@ -1,4 +1,4 @@
-# generated-sha: c5ba913ce25f1a11
+# generated-sha: ba0b1b17150090de
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -4570,6 +4570,7 @@ jobs:
           AI_REVIEW_THREADS_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-threads.json
           AI_REVIEW_EXECUTION_FILE: ${{ steps.ai-review-merge.outputs.execution_file }}
           AI_REVIEW_EXECUTION_LIST: ${{ steps.ai-review-merge.outputs.execution_list }}
+          AI_REVIEW_EVERY_RUN_LIST: ${{ steps.ai-review-merge.outputs.every_run_list }}
           AI_REVIEW_INTENT_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-intent.txt
           AI_REVIEW_INTENT_STATE: ${{ steps.ai-review-rounds.outputs.intent }}
           RUNGATE_REQUIRE_AI_REVIEW: ${{ vars.RUNGATE_REQUIRE_AI_REVIEW }}
@@ -4620,6 +4621,28 @@ jobs:
               echo "::error title=AI review waiver NOT DISARMED::This pull request carries the 'ai-review-override' label and the waiver would apply. The 'waived' marker was written to GITHUB_OUTPUT and is not there when read back, so the 'ai-review-disarm' step will not see it and auto-merge would stay armed on a review nobody read (#1242). Refusing. This check is UNMEASURED, not a passing review." >&2
               exit 1
             fi
+          }
+
+          report_reading() {
+            reading_files=("${AI_REVIEW_EXECUTION_FILE:-}")
+            if [ -n "${AI_REVIEW_EVERY_RUN_LIST:-}" ]; then
+              reading_files=("")
+              if [ -f "${AI_REVIEW_EVERY_RUN_LIST}" ]; then
+                reading_files_listed=()
+                while IFS= read -r reading_files_line || [ -n "${reading_files_line}" ]; do reading_files_listed+=("${reading_files_line}"); done < "${AI_REVIEW_EVERY_RUN_LIST}"
+                if [ "${#reading_files_listed[@]}" -gt 0 ]; then reading_files=("${reading_files_listed[@]}"); fi
+              fi
+            fi
+            local reading_k=0 reading_f reading_out reading_code
+            for reading_f in "${reading_files[@]}"; do
+              reading_k=$((reading_k + 1))
+              reading_code=0
+              reading_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.51 read-review-execution --execution-file "${reading_f}" | sed '/^::/d')" || reading_code=$?
+              if [ -z "${reading_out}" ]; then
+                reading_out="the reader printed nothing, so no census was taken; any error it gave is in this step's log"
+              fi
+              echo "::notice title=AI review reading::$(escape_annotation "run ${reading_k} of ${#reading_files[@]} (reader exit ${reading_code}): ${reading_out}")"
+            done
           }
 
           if [ "${AI_REVIEW_EVENT:-}" = merge_group ]; then
@@ -4758,6 +4781,7 @@ jobs:
             fi
 
             echo "::warning title=AI review UNMEASURED::$(escape_annotation "${route}")"
+            report_reading
 
             if [ "${AI_REVIEW_OVERRIDE:-}" = "true" ]; then
               echo "::warning title=AI review WAIVED::This pull request carries the 'ai-review-override' label, so the refusal above is WAIVED and this check passes having measured nothing. The reviewer wrote no findings payload; no AI review was read on this pull request and this is not one. A human applied the label and the pull request's timeline records which account and when. This waiver is STANDING: it survives every later push to this pull request, so the diff that finally merges may be much larger than the one that was waived — this annotation re-appears on every run while the label is on, and that is the only notice you get. Remove the label to put the refusal back on the next push, or now: this workflow subscribes to the 'unlabeled' activity type, so removing it re-runs the check."
@@ -4784,6 +4808,9 @@ jobs:
           fi
 
           echo "::warning title=AI review UNMEASURED::$(escape_annotation "${route}")"
+          if [ ! -s "${AI_REVIEW_FINDINGS_PATH:-}" ]; then
+            report_reading
+          fi
 
           if [ "${AI_REVIEW_OVERRIDE:-}" = "true" ]; then
             if [ ! -s "${AI_REVIEW_FINDINGS_PATH:-}" ]; then
