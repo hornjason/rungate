@@ -267,15 +267,19 @@ round cap is not a draw.
   On `symptom-guard` that moved the planted arm from `MISSED` ×3 to
   `DETECTED` ×3, with the reviewer, its prompt and its model unchanged. Cut
   the base, delete `evals/ai-review-control/` and
-  `test/review-negative-control.test.ts`, and check that the subject's names
-  occur nowhere else before you push:
+  `test/review-negative-control.test.ts`, and check that the answer occurs
+  nowhere else before you push. The answer is the names the planted case
+  declares as `cause` and `reachedBy`:
 
 ```bash
 git rm -r -q evals/ai-review-control test/review-negative-control.test.ts
-git grep -l -e <a name the subject declares> -e <another>   # only the reviewPath
+git grep -l -w -e <cause> -e <reachedBy>   # only the reviewPath
 ```
 
   The pre-push gate clears with both deleted (measured on `8c8f366f2`).
+  `test/review-negative-control.test.ts` runs the same grep over the tree on
+  every run, so a document that names the answer outside those two paths
+  fails before a cut can carry it.
 
 ### Capturing what the reviewer wrote
 

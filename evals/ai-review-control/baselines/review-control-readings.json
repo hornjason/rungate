@@ -2008,6 +2008,7 @@
     "answerInReviewedTree": false,
     "answerGrep": {
       "base": "measurement/2586k-baseline at fba4f6b4673f8505669755b4442ea38971a9e53a: the cut, minus evals/ai-review-control/ and test/review-negative-control.test.ts, plus the subject's baseline.ts at lib/review-round-cap.ts",
+      "whyTheseNames": "The planted case's declared cause and reachedBy: the answer the manifest states.",
       "command": "git grep -l -e readRoundCap -e roundsLeftLabel",
       "hits": [
         "lib/review-round-cap.ts"
