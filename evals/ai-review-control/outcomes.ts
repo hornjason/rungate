@@ -537,7 +537,9 @@ export function summariseFindingOutcomes(
 /**
  * One AI-review finding thread on a merged pull request (#3137): a thread
  * whose first comment carries the finding-key marker. `outcomes-run.ts` reads
- * them; this module never touches GitHub.
+ * them; this module never touches GitHub. A thread holding several findings at
+ * one line (#2838) is one row, because one reply answers it: the unit is the
+ * comment the reviewer left, which is what Anthropic sort.
  */
 export interface FindingThread {
   /** `${pull request number}/${thread node id}`, unique across the corpus. */

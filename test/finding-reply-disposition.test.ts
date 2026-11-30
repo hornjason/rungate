@@ -67,6 +67,13 @@ describe("#3137: the first word of a reply names its bucket", () => {
     expect(replyDisposition("Intentionally left as is.")).toBe("UNDECLARED");
   });
 
+  test("review of #3138: a first word that names an inherited object key is UNDECLARED, not a bucket", () => {
+    // "constructor" is the one all-letter, lower-case key every plain object
+    // inherits, so it is the word a prototype lookup would answer.
+    expect(replyDisposition("Constructor already validates this input.")).toBe("UNDECLARED");
+    expect(threadDisposition(BOT, [{ author: PERSON, body: "Constructor is never null here." }])).toBe("UNDECLARED");
+  });
+
   test("an empty reply is UNDECLARED, not a bucket", () => {
     expect(replyDisposition("")).toBe("UNDECLARED");
     expect(replyDisposition("   \n ")).toBe("UNDECLARED");

@@ -69,10 +69,14 @@ export const REPLY_CONVENTION =
  */
 const FIRST_WORD = /^[\s*_]*([A-Za-z]+)/;
 
-/** The bucket a reply's first word names, or UNDECLARED. */
+/**
+ * The bucket a reply's first word names, or UNDECLARED. An own-key lookup:
+ * "constructor" is a key every plain object inherits, and a reply opening with
+ * it is not a bucket (review of #3138).
+ */
 export function replyDisposition(body: string): ReplyDisposition | typeof UNDECLARED {
   const word = FIRST_WORD.exec(body)?.[1]?.toLowerCase();
-  return (word === undefined ? undefined : BUCKET_WORDS[word]) ?? UNDECLARED;
+  return word !== undefined && Object.hasOwn(BUCKET_WORDS, word) ? BUCKET_WORDS[word]! : UNDECLARED;
 }
 
 /** One comment after a thread's first, as GitHub returns it. */

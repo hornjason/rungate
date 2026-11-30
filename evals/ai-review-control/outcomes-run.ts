@@ -89,8 +89,11 @@
  * (`lib/finding-reply-disposition.ts`). The output prints the four buckets,
  * UNDECLARED (a reply naming no bucket) and UNANSWERED (no reply), which add up
  * to the population. It is UNPLANTED, and says so. A thread with more comments
- * than one page, or a pull request with more threads than one page, is not
- * silently cut: each is counted and named, outside the population.
+ * than one page, a pull request with more threads than one page, and a pull
+ * request GitHub returned as a null node are not silently cut: each is counted
+ * and named, outside the population. The unit is the thread, the comment the
+ * reviewer left: a thread holding several findings at one line (#2838) is
+ * answered once and counted once.
  */
 import { spawnSync } from "child_process";
 import { existsSync, readFileSync } from "fs";
@@ -288,8 +291,10 @@ function idRange(findings: readonly ReviewFinding[]): string {
 /** What `threadCorpus` read, and what it could not. */
 export interface ThreadCorpus {
   threads: FindingThread[];
-  /** Merged pull requests read. */
+  /** Merged pull requests read, a null node among them. */
   pulls: number;
+  /** Null pull request nodes: counted in `pulls`, since each may hide finding threads, and named apart. */
+  unreadPulls: number;
   /** Of those, how many carry at least one finding thread, read or not. */
   pullsWithThreads: number;
   /** Pull requests whose thread list ran past one page, or whose page could not say. */
@@ -312,17 +317,30 @@ function nodesOf(conn: unknown): unknown[] {
 /**
  * The finding threads in GraphQL's answer for merged pull requests.
  *
- * Exported so a recorded answer can drive it. A null node is skipped: the
- * connection returns one for an entry the token cannot see, and it names no
- * finding. A thread whose first comment carries no finding-key marker is a
- * person's thread, not a finding.
+ * Exported so a recorded answer can drive it. A null THREAD node is skipped,
+ * as `threadReading` skips one: it names no finding. A null PULL REQUEST node
+ * may hide finding threads, so it stays in `pulls` and is counted in
+ * `unreadPulls` (review of #3138). A thread whose first comment carries no
+ * finding-key marker is a person's thread, not a finding. A thread holding
+ * several findings at one line (#2838) is one row: one reply answers it, and
+ * the unit is the comment the reviewer left.
  */
 export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
-  const corpus: ThreadCorpus = { threads: [], pulls: 0, pullsWithThreads: 0, truncatedPulls: [], unreadThreads: [] };
+  const corpus: ThreadCorpus = {
+    threads: [],
+    pulls: 0,
+    unreadPulls: 0,
+    pullsWithThreads: 0,
+    truncatedPulls: [],
+    unreadThreads: [],
+  };
   for (const raw of pulls) {
-    if (raw === null || typeof raw !== "object") continue;
-    const pr = raw as { number?: unknown; reviewThreads?: unknown };
     corpus.pulls += 1;
+    if (raw === null || typeof raw !== "object") {
+      corpus.unreadPulls += 1;
+      continue;
+    }
+    const pr = raw as { number?: unknown; reviewThreads?: unknown };
     if (!lastPage(pr.reviewThreads)) corpus.truncatedPulls.push(Number(pr.number));
     let findings = 0;
     for (const t of nodesOf(pr.reviewThreads)) {
@@ -410,10 +428,12 @@ function mainThreads(repo: string, json: boolean): number {
     `not read: ${corpus.unreadThreads.length} finding thread(s) with more comments than one page` +
     (corpus.unreadThreads.length === 0 ? "" : ` (${corpus.unreadThreads.join(", ")})`) +
     `; ${corpus.truncatedPulls.length} pull request(s) with more threads than one page` +
-    (corpus.truncatedPulls.length === 0 ? "" : ` (#${corpus.truncatedPulls.join(", #")})`);
+    (corpus.truncatedPulls.length === 0 ? "" : ` (#${corpus.truncatedPulls.join(", #")})`) +
+    `; ${corpus.unreadPulls} pull request(s) GitHub returned as a null node`;
 
   if (json) {
-    process.stdout.write(`${JSON.stringify({ ...run_, unreadThreads: corpus.unreadThreads, truncatedPulls: corpus.truncatedPulls }, null, 2)}\n`);
+    const unread = { unreadThreads: corpus.unreadThreads, truncatedPulls: corpus.truncatedPulls, unreadPulls: corpus.unreadPulls };
+    process.stdout.write(`${JSON.stringify({ ...run_, ...unread }, null, 2)}\n`);
   } else {
     process.stdout.write(`population: ${s.population}\n  ${s.filter}\n\n`);
     for (const [k, v, what] of [

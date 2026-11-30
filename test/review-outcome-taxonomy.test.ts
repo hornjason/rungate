@@ -839,10 +839,18 @@ describe("#3137: the merged pull requests' finding threads, read off GitHub's an
     expect(corpus.pulls).toBe(3);
   });
 
-  test("a null node is skipped rather than crashing the reading", () => {
-    const corpus = threadCorpus([null, pull(15, [null, threadNode("T5", [null, comment("x")])])]);
+  test("a null thread node is skipped rather than crashing the reading", () => {
+    const corpus = threadCorpus([pull(15, [null, threadNode("T5", [null, comment("x")])])]);
     expect(corpus.threads).toEqual([]);
     expect(corpus.pulls).toBe(1);
+  });
+
+  test("review of #3138: a null pull request node is counted as read-and-unreadable, never dropped from the denominator", () => {
+    // A null pull request may hide finding threads, so it stays in `pulls`
+    // and is counted apart, where the not-read line names it.
+    const corpus = threadCorpus([null, pull(16, [])]);
+    expect(corpus.pulls).toBe(2);
+    expect(corpus.unreadPulls).toBe(1);
   });
 
   test("end to end: GitHub's answer, read and bucketed", () => {
@@ -855,5 +863,13 @@ describe("#3137: the merged pull requests' finding threads, read off GitHub's an
     ]);
     const run = readThreadOutcomes(corpus.threads, "fixture");
     expect([run.summary.fixed, run.summary.didntMatter, run.unanswered]).toEqual([1, 1, 1]);
+  });
+
+  test("review of #3138: a reply opening with 'Constructor' stays UNDECLARED through to the summary", () => {
+    const corpus = threadCorpus([
+      pull(21, [threadNode("D", [comment(MARKED, "github-actions"), comment("Constructor already validates this input.")])]),
+    ]);
+    const run = readThreadOutcomes(corpus.threads, "fixture");
+    expect([run.undeclared, run.summary.didntMatter, run.summary.declaredCoverage]).toEqual([1, 0, 0]);
   });
 });
