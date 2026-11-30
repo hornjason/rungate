@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-29",
+  "updated": "2026-11-30",
   "priorities": [
     "AN ASSIGNMENT IS A DECLARATION; A PUSHED BRANCH OR AN OPEN PR IS EVIDENCE. Jason's call, 2026-11-09, after he asked how we know an assigned, unblocked issue is actually being worked. MEASURED THAT DAY: six issues were assigned to `hornjason` and ZERO had an open pull request — #1717, #1764, #1885, #1921, #1168 had no pushed work at all, and #1931's only work was commit `3bd05a14` sitting unpushed in a local worktree, invisible to every GitHub reading. WHY THE EXISTING MACHINERY COULD NOT SEE IT, and both halves are working as designed: `whyNotReady` in `lib/board-ready-fanout.ts` returns `somebody has claimed it` for an open, unblocked, ASSIGNED issue, so an assignment removes an issue from the Ready pool; and `scripts/board-status-sweep.ts` releases a claim only after `STALE_CLAIM_DAYS = 7` of silence AND no open PR. The sweep ran six times on 2026-11-09, all success, and correctly left all six alone, because every one of them read 0 to 2 days idle. THE CLOCK IS `updatedAt`, WHICH A COMMENT BUMPS. So writing status notes about an issue is indistinguishable from working it, and a session that claims an issue and then discusses it holds that claim forever. ACTIONS TAKEN 2026-11-09: `rg/1931-census-dirs` pushed so #1931 is visible; the other five claims released with `--remove-assignee`. DO NOT RE-CLAIM AN ISSUE YOU ARE NOT ABOUT TO PUSH A BRANCH FOR. The two fixes this implies are NOT yet built: (1) one function returning WORKING / PARKED / INVISIBLE from PR and branch rather than from the assignee field, read by both the lane-health check and the stale sweep so there is ONE decider; (2) stage item D4, which names unpushed local work in every run.",
     "THE BOARD IS REAL WHERE THE PIPELINE RAN, AND ONLY THERE. Correction of my own framing, 2026-11-09, after Jason challenged it. The CLI did fill this board: `plan-spec` wrote the milestones from the spec's Phase placement table, `plan-issues --decompose` created the issues, `plan-deps` wrote the blocked-by edges. Verified on 2026-11-09 by reading the cards: #1717 carries milestone `Pipeline Phase 6` and names SC-2615, SC-2616 and SC-2617; #1722 carries `Pipeline Phase 9` and names SC-2625. Against that, #1934 and #1935 — both filed by hand on 2026-11-09 — carry NO milestone and name NO criterion. THAT IS THE WHOLE OF WHAT IS UNREAL, and it is already measured rather than argued: board-conformance on 2026-11-09 read spec-placement SHORT at 87 of 1815 and criteria-named SHORT at 41 of 70. MAKING IT REAL IS E1 AND E2, not new tooling: for every testable spec, either plan it through the pipeline or declare it UNPLANNED, and give every open issue a criterion or a declaration that it serves none. Do NOT decompose all 1815 criteria into issues — the UNPLANNED declaration is the intended answer for a spec nobody is shipping. Separately and much smaller: `scripts/work-status.ts` prints the Ready lane with no sort, so two cards appear in array order. The ORDER IS REAL where it is decided — the promoter sorts by phase then age — so this is a display gap, not a board gap, and I overstated it before checking.",
@@ -242,6 +242,18 @@
     }
   ],
   "sessions": [
+    {
+      "date": "2026-11-30 session 113 (parallel lanes: wave 3, overnight)",
+      "items": [
+        "MERGED: every pull request in prs_merged. The lists cover 2026-11-30T00:02:00Z onward, which is when session 112's lists were taken; anything earlier is in session 112. The loop's own merge was checked with verify-merge-ref --after-merge and its worktree removed.",
+        "FILING CEILING IS THE BOTTLENECK: all 36 slots were used at 2026-11-30 03:04Z. The count is per launch directory (the finding ledger's run field), so every session filing from the primary checkout shares it. Three issue bodies are drafted for the slots that free from 14:10Z: the release sandbox fix, a scanProject FIFO fix, and CRC-B4's mechanical pre-check. CRC-E9 needed no hand filing: PR #3103 said it did not complete CRC-E9, and on merge the criterion-successor bot filed #3105, which does not count against the cap.",
+        "DECIDED BY JASON (AskUserQuestion): the reproducer prompt locked at its 2026-09-19 copy was unlocked, synced to main and locked again. #3063 and #3064 kept re-raising findings the lanes had already declined by fixture (main and PR read the same). The ai-review-override label waives only a review that could not run, not one that ran and blocked, and main enforces protection on admins. So Jason chose to re-scope: both PRs are closed, and fresh lanes rebuild each as the complete change the review kept asking for, still closing #3060 and #3062.",
+        "DECIDED BY DEFAULT and recorded on each issue: #1662 builds CRC-E3 only, and CRC-E9 moves to its own issue blocked by #1660, which supplies the outcome record (PR #3103). #2860's hang is a pre-existing scanProject defect: a FIFO under docs/ or specs/ blocks a read forever. It is fixed separately (PR #3104), and #2860 lands after it. #3008 stays parked, per #1481's record that CRC-B4 must not be built as three model verifiers. The pre-check records a finding that names an absent identifier as NAMED_ABSENT, not REFUTED.",
+        "REVIEW CONVERGENCE: a round-3 decline pushes nothing, so a red ai-review check stays red and auto-merge never fires. The lane brief now reruns the review once after declines, and reports instead of rerunning again. The thread helper now replies before the push and resolves after it, as the brief's order requires.",
+        "COORDINATOR STALLS: a question to Jason blocks the coordinator's turn, so lanes finish their step and wait. Questions at about 01:05Z and 03:40Z blocked for about 2h and 9h; the session entry fell overdue and new review rounds went unrouted. Proposed: during an AFK loop, park decisions with a note and ask only when Jason is active.",
+        "SECURITY (automated review of local commits): a bare Write lets one verifier reach another's ballot, and deny globs have a parser differential. Both were on #3008's unpushed local commits only. They are recorded in the CRC-B4 pre-check draft for whoever revives #3008. Main's credential deny already uses the double-slash absolute form."
+      ]
+    },
     {
       "date": "2026-11-29 session 112 (parallel lanes: wave 3, evening)",
       "items": [
@@ -1446,74 +1458,28 @@
     }
   ],
   "session": {
-    "number": 112,
-    "date": "2026-11-29",
-    "suite": "Release 0.8.50 was tagged at 2026-11-29 23:18Z, after ADR-029 step 1 was done, and failed at bun test in release.yml: test/local-review-rounds.test.ts copies lib/ into a /tmp sandbox that cannot resolve zod, while CI's sharded run passes. Nothing was published, so npm serves 0.8.49. The re-cut is 0.8.51, after the sandbox fix; the plan is on #3066.",
-    "summary": "Wave 3 of the parallel lanes (#3005), run with the coordinator as exception handler: lanes own every review round, deciding round 3 and later by running main and the PR on the reviewer's own fixture. The workflow-size blocker on Convergence Phase 2 was removed, Phase 2's PR got its first AI review, and the first CRC-N6 readings were taken and found to leak the answer key.",
+    "number": 113,
+    "date": "2026-11-30",
+    "suite": "Release 0.8.51 waits on the fix for test/local-review-rounds.test.ts's /tmp sandbox, which cannot resolve zod under release.yml. That fix's issue is first in the filing queue: the filing gate's 24-hour ceiling of 36 (ADR-020) was full from 2026-11-30 03:04Z, and its first slot frees at 14:10Z. As of 12:40Z npm serves 0.8.49.",
+    "summary": "Night shift of the parallel lanes (#3005). Lanes owned every review round and decided rounds 3 to 5 by fixture. The filing ceiling, shared by every session filing from the primary checkout, became the bottleneck: three drafted issues wait for slots. Two coordinator questions to Jason blocked the loop for about 2h and 9h.",
     "issues_created": [
-      3036,
-      3039,
-      3041,
-      3042,
-      3043,
-      3044,
-      3047,
-      3050,
-      3051,
-      3053,
-      3055,
-      3057,
-      3058,
-      3060,
-      3062,
-      3065,
-      3066,
-      3067,
-      3068,
-      3071,
-      3077,
-      3078,
-      3080,
-      3086,
-      3087,
-      3089,
-      3097
+      3099,
+      3102,
+      3105
     ],
     "issues_closed": [
-      2855,
-      2927,
-      2939,
-      2974,
-      3014,
-      3019,
-      3027,
-      3029,
-      3032,
-      3036,
-      3039,
-      3041,
-      3047,
-      3058,
-      3065,
-      3068
+      1662,
+      2924,
+      3053,
+      3097,
+      3099
     ],
     "prs_merged": [
-      2943,
-      3033,
-      3034,
-      3037,
-      3038,
-      3040,
-      3045,
-      3046,
-      3048,
-      3049,
-      3052,
-      3054,
-      3059,
-      3072,
-      3085,
-      3088
+      3031,
+      3061,
+      3098,
+      3100,
+      3103
     ]
   },
   "stages": [
