@@ -45,12 +45,13 @@ export const CLOSING_REFERENCES_COMMAND = "audit-closing-references";
  * decided from, and the list of ADRs the pull request changes (SC-2820), so
  * each file carries its `changeType`: a deleted ADR is not read. `totalCount`
  * travels with the files, the issues and the commits so the command can
- * refuse a list that was cut short.
+ * refuse a list that was cut short. `author` is who opened the pull request,
+ * the one reading a dependency bump's exemption is decided from (SC-2827).
  */
 const QUERY_LINES = [
   "query($owner: String!, $name: String!, $number: Int!) {",
   "repository(owner: $owner, name: $name) { pullRequest(number: $number) {",
-  "number body",
+  "number body author { login __typename }",
   "files(first: 100) { totalCount nodes { path changeType } }",
   "closingIssuesReferences(first: 100) { totalCount",
   "nodes { number title body repository { name owner { login } } } }",
@@ -83,7 +84,7 @@ fi
 # whether an issue is linked. --repo because a bare number is not an identity.
 gh api graphql -f query="$QUERY" \\
   -f owner="\${GITHUB_REPOSITORY%/*}" -f name="\${GITHUB_REPOSITORY#*/}" -F number="$number" \\
-  --jq '.data.repository.pullRequest | {number, body, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \\
+  --jq '.data.repository.pullRequest | {number, body, author, files: .files.nodes, filesTotal: .files.totalCount, closingIssuesReferences: .closingIssuesReferences.nodes, closingIssuesTotal: .closingIssuesReferences.totalCount, commits: [.commits.nodes[].commit | {sha: .oid, message}], commitsTotal: .commits.totalCount}' \\
   | bunx rungate@${version} ${CLOSING_REFERENCES_COMMAND} --repo "$GITHUB_REPOSITORY"
 `;
 }

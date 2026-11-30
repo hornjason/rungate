@@ -53,9 +53,11 @@
  */
 
 import { NAMES_NONE, answerableIds, criterionAnswer, specCriteriaIn } from "./board-mirror";
+import { UPDATE_BOT_LOGIN } from "./github";
 import { idBoundedPattern } from "./sc-ids";
 import { declaredClosingIn } from "./local-work";
 import { fencedBlocks } from "./markdown-fence";
+import { ownedFileFor } from "./scaffold/owned-files";
 
 /**
  * The issues a pull request closes **in this repository**, from `gh`'s shape.
@@ -230,6 +232,56 @@ export function isSessionRecordOnly(paths: readonly string[]): boolean {
   return paths.length > 0 && paths.every(p => SESSION_RECORD_FILES.includes(p));
 }
 
+/**
+ * The dependency manifests a bump may change, by file name in any directory
+ * (ADR-031 decision 3), plus any file whose name starts with `Dockerfile`.
+ * In any directory because Renovate's managers match there: a consumer's
+ * `dashboard/package.json` and `dashboard/bun.lock` move in the same bump.
+ */
+export const DEPENDENCY_MANIFESTS: readonly string[] = ["package.json", "bun.lock", ".bun-version"];
+
+export function isDependencyManifest(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return DEPENDENCY_MANIFESTS.includes(name) || name.startsWith("Dockerfile");
+}
+
+/**
+ * Who opened the pull request, as GitHub's GraphQL `author` node gives it:
+ * `null` for a deleted account. A bot's login there carries no `[bot]`.
+ */
+export interface PullRequestAuthor {
+  readonly login: string;
+  readonly __typename: string;
+}
+
+/**
+ * Did the update bot open it? Read from the author node only: account type
+ * `Bot` and the login, both. Never a title, label or branch name, which
+ * anyone opening a pull request writes.
+ */
+export function updateBotAuthored(author: PullRequestAuthor | null): boolean {
+  return author !== null && author.__typename === "Bot" && `${author.login}[bot]` === UPDATE_BOT_LOGIN;
+}
+
+/**
+ * SC-2827: a pull request the update bot opened, every changed file a
+ * dependency manifest or a file the scaffold owns (`ownedFileFor`, the one
+ * matcher for `OWNED_FILES`). The diff decides, as for the session record:
+ * one other file and it owes a closing reference again. No files is `false`.
+ */
+export function isUpdateBotBump(paths: readonly string[], author: PullRequestAuthor | null): boolean {
+  return (
+    updateBotAuthored(author) &&
+    paths.length > 0 &&
+    paths.every(p => isDependencyManifest(p) || ownedFileFor(p) !== null)
+  );
+}
+
+/** Does this pull request owe no closing reference? The two exemptions, decided in one place. */
+export function owesNoClosingReference(paths: readonly string[], author: PullRequestAuthor | null): boolean {
+  return isSessionRecordOnly(paths) || isUpdateBotBump(paths, author);
+}
+
 /** An issue this pull request closes, as the workflow's one query returns it. */
 export interface ClosedIssue {
   readonly title: string;
@@ -318,6 +370,7 @@ export type ClosingRequirementFailure =
  */
 export function closingRequirement(
   changedPaths: readonly string[],
+  author: PullRequestAuthor | null,
   linkedIssues: ReadonlyMap<number, ClosedIssue>,
   criteria: ClosingCriteria,
   prBody: string,
@@ -325,7 +378,7 @@ export function closingRequirement(
   repoNameWithOwner: string,
   rerun: string,
 ): ClosingRequirementFailure | null {
-  if (isSessionRecordOnly(changedPaths)) return null;
+  if (owesNoClosingReference(changedPaths, author)) return null;
   if (linkedIssues.size === 0) {
     return { kind: "NO_ISSUE", rawReferenceCount, repoNameWithOwner, rerun };
   }
@@ -364,8 +417,9 @@ export function closingRequirementMessage(f: ClosingRequirementFailure, prNumber
         : `: none of the ${f.rawReferenceCount} closing reference(s) GitHub recorded belongs to it.\n\n`) +
       `Every pull request closes an issue (ADR-013, step 4). Add "Fixes #<N>" to the BODY, ` +
       `not inside backticks, naming the issue this work was filed under. Only a pull request ` +
-      `whose changed files are all session-record files owes none. Editing the body re-runs ` +
-      `this check by itself.`
+      `whose changed files are all session-record files owes none, and a dependency bump the ` +
+      `update bot opened that changes only dependency manifests and files the scaffold owns. ` +
+      `Editing the body re-runs this check by itself.`
     );
   }
   if (f.kind === "UNTICKED") {

@@ -667,10 +667,12 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 8
       proved-by: test/status-view.test.ts "SC-2822: the status view shows SUCCESS.md's goal and no stages written for a scaffolded plan"
       fingerprint: b7625539
-- [ ] SC-2827: `closing-references` passes a pull request the update bot authored when every file it changes is a dependency manifest or a file the scaffold owns, so a dependency bump needs no issue; any other changed file makes it an ordinary pull request again (ADR-031)
+- [x] SC-2827: `closing-references` passes a pull request the update bot authored when every file it changes is a dependency manifest or a file the scaffold owns, so a dependency bump needs no issue; any other changed file makes it an ordinary pull request again (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
+      proved-by: test/audit-closing-references.test.ts "SC-2827: closing-references passes a dependency bump the update bot opened"
+      fingerprint: fbaddba2
 - [ ] SC-2828: `board-intake` adds no issue or pull request the update bot authored to the board, so the Dependency Dashboard never becomes a card or a piece of work (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
