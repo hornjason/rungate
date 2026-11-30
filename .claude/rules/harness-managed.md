@@ -39,6 +39,7 @@ These files are managed by rungate. **Do not edit them directly.** What
 | `.claude/commands/work-loop.md` | provenance | Edit freely; a hand edit is kept and reported | Keep its `generated-sha` marker |
 | `docs/adr/TEMPLATE.md` | regenerate | Copy it to docs/adr/ADR-<n>-<slug>.md and edit the copy | Don't edit the template itself — a re-scaffold rewrites it |
 | `.claude/rules/*.md` | provenance | Put edits under `## Project-owned`; it carries forward, the rest regenerates (#1553) | Don't edit outside it — the write is refused, naming the lines |
+| `.claude/scaffold-profile.json` | regenerate | `scaffold --profile` | Don't edit |
 | `test/scaffold-conformity.test.ts` | regenerate | Runs automatically | Don't edit |
 | `CODE-MAP.md` | regenerate | Auto-generated from code scan | Don't edit |
 | `project-state.json` | create-only | DA-owned (#296) — seeded once, then yours | Don't expect re-scaffold to update it; an agent in a worktree must never write it |

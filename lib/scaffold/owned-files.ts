@@ -316,6 +316,14 @@ export const OWNED_FILES: OwnedFile[] = [
     avoid: "Don't edit outside it — the write is refused, naming the lines",
   },
   {
+    // #2860: the profile the last scaffold ran with, read by prompt-audit to
+    // know which rules the next one writes. Both profiles write it.
+    path: ".claude/scaffold-profile.json",
+    strategy: "regenerate",
+    customize: "`scaffold --profile`",
+    avoid: "Don't edit",
+  },
+  {
     path: "test/scaffold-conformity.test.ts",
     strategy: "regenerate",
     customize: "Runs automatically",

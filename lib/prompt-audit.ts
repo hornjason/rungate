@@ -28,15 +28,16 @@
  *
  * - `AGENTS.md`: rungate's, except under `## Hard Constraints`.
  * - A rule or command: rungate's, except under `## Project-owned`, exactly
- *   when its `generated-sha` stamp still covers its text (`stampCovers`)
- *   AND the generator still writes a file of that name (`hasGeneratedName`).
- *   The stamp half is the reading `scaffold --fix` writes from, so a file
- *   this calls rungate's is one the scaffold rewrites (#2835). A stamped file
- *   under a name the generator no longer writes is the project's: no
- *   scaffold rewrites it, and its findings say to delete it (`orphanNote`).
- *   A file with no stamp, a pre-stamp scaffold's output included, is the
- *   project's; when it has a generated name, its findings say how to take
- *   the generator's version (`ACCEPT_GENERATED_RULE`).
+ *   when the project's next scaffold rewrites it (#2860). That is
+ *   `decideRuleWrite`, the scaffold's own decider, asked over the project's
+ *   own generated set (`projectGeneratedSet`): the rules `scanProject` and
+ *   the recorded profile give, and the process commands. A stamped file the
+ *   set does not hold is the project's: no scaffold rewrites it, and its
+ *   findings say to delete it (`orphanNote`). A preserved file with no stamp,
+ *   a pre-stamp scaffold's output included, is the project's; its findings
+ *   say how to take the generator's version (`ACCEPT_GENERATED_RULE`). With
+ *   no profile recorded, a file only some profiles write is the project's
+ *   and UNMEASURED (`undecidedNote`).
  * - A brief whose name has a template in rungate's `templates/agent-briefs/`:
  *   rungate's, except under `## Project Constraints`.
  * - Everything else, `CLAUDE.md` included: the consumer's.
@@ -63,9 +64,14 @@ import { BRIEF_CONSTRAINTS_SECTION, HARD_CONSTRAINTS_SECTION, readPreservedSecti
 import { generateScopedRules, UPSTREAM_FILING_COMMAND } from "./generators/agents-md";
 import type { ProjectScan } from "./generators/types";
 import { readFences } from "./markdown-fence";
-import { declaredSha, generatedVersionSteps, stampCovers } from "./rule-provenance";
+import { ConfigUnreadable } from "./config-loader";
+import { isHarnessItself } from "./harness-identity";
+import { decideRuleWrite, declaredSha, generatedVersionSteps, stampCovers } from "./rule-provenance";
+import { scanProject } from "./scanner";
 import { PROJECT_OWNED_SECTION } from "./scaffold/marked-section";
-import { OWNED_FILES } from "./scaffold/owned-files";
+import { processFiles } from "./scaffold/process-files";
+import { isRuleIncluded, parseProfileRecord, PROFILE_RECORD_PATH, SCAFFOLD_PROFILES, type ProfileReading } from "./scaffold/profiles";
+import { testCommandDecision } from "./test-command";
 import {
   PACKAGE_ROOT,
   SURFACE_LINTS,
@@ -117,37 +123,74 @@ function sectionLines(text: string, spec: SectionSpec): [number, number] | null 
 }
 
 /**
- * Every rule and command file name rungate writes. The rule names come from
- * the generator itself, run over a scan that switches each conditional rule
- * on (one spec, one documentation route), so a rule added to the generator is
- * owned here without a second list to keep. Commands come from `OWNED_FILES`.
+ * What the project's next scaffold writes to `.claude/rules/` and
+ * `.claude/commands/` (#2860), and which of those files no reading can say.
  */
-export function generatedNames(): { rules: Set<string>; commands: Set<string> } {
-  const scan = {
-    name: "prompt-audit", type: "", root: "", identity: "", techStack: "", repoUrl: "", testCmd: "bun test",
-    keyFiles: [], specs: [{ file: "ANY-SPEC.md", governs: "any", testable: "true" }], testFiles: [], refFiles: [],
-    docRouting: [{ need: "any", file: "docs/" }], categories: [], consumers: [], hasCodeMap: true, makeTargets: [],
-    sourceDirs: [], promptRouting: {}, harnessConfig: null, agentMeta: {}, dirs: [], deps: 0, devDeps: 0,
-    modules: [], routes: [], harnessTemplatesDir: "", promptPrefix: "",
-  } as unknown as ProjectScan;
-  const rules = new Set(generateScopedRules(scan).map(r => r.filename));
-  const commands = new Set(OWNED_FILES.map(f => f.path).filter(p => p.startsWith(".claude/commands/") && !p.includes("*")).map(p => p.slice(p.lastIndexOf("/") + 1)));
-  return { rules, commands };
+export interface GeneratedSet {
+  /** Each file the next scaffold writes, by repo-relative path, to the text it decides that file against. */
+  readonly files: ReadonlyMap<string, string>;
+  /** Whether `file` is one whose owner this audit could not measure. */
+  readonly undecided: (file: string) => boolean;
+  /** Why those files are undecided, or null when none is. */
+  readonly why: string | null;
 }
 
-let names: ReturnType<typeof generatedNames> | null = null;
+const ruleOrCommand = (file: string): boolean => file.startsWith(".claude/rules/") || file.startsWith(".claude/commands/");
 
 /**
- * Whether `file` is a rule or command the generator writes, by name. It
- * decides no owner (#2835): it only says a file the scaffold preserves may be
- * a pre-stamp scaffold's output, which deleting and re-scaffolding replaces.
+ * The project's own generated set: the scaffold's rules over `scanProject`
+ * of this tree, kept by the recorded profile, and its process commands. A
+ * rule written only when the tree has what it routes (`specs-routing.md`
+ * needs specs) is in it exactly when this tree has that. With no profile
+ * read, a rule every profile writes is in it, and one only some write is
+ * undecided rather than guessed. A config that is there and cannot be read
+ * leaves every rule and command undecided: the scaffold writes nothing until
+ * it can (#2520), and the surface reader has already named it. A malformed
+ * config still throws, as it does from every reader.
  */
-export function hasGeneratedName(file: string): boolean {
-  names ??= generatedNames();
-  const name = file.slice(file.lastIndexOf("/") + 1);
-  if (file === `.claude/rules/${name}`) return names.rules.has(name);
-  if (file === `.claude/commands/${name}`) return names.commands.has(name);
-  return false;
+export function projectGeneratedSet(root: string, profile: ProfileReading): GeneratedSet {
+  let scan: ProjectScan;
+  let testCommand: string;
+  try {
+    scan = scanProject(root);
+    testCommand = testCommandDecision(root).command;
+  } catch (e) {
+    if (!(e instanceof ConfigUnreadable)) throw e;
+    return { files: new Map(), undecided: ruleOrCommand, why: `the rungate config cannot be read (${e.code}), and the scaffold writes nothing until it can` };
+  }
+  const files = new Map<string, string>();
+  const undecided = new Set<string>();
+  for (const rule of generateScopedRules(scan)) {
+    const path = `.claude/rules/${rule.filename}`;
+    const writers = SCAFFOLD_PROFILES.filter(p => isRuleIncluded(rule.filename, p));
+    const written = profile.status === "recorded" ? writers.includes(profile.profile) : writers.length === SCAFFOLD_PROFILES.length;
+    if (written) files.set(path, rule.content);
+    else if (profile.status !== "recorded" && writers.length > 0) undecided.add(path);
+  }
+  // Every profile writes the process files (`writeProcessFiles`), so no profile decides these.
+  for (const f of processFiles(isHarnessItself(root), undefined, testCommand)) {
+    if (f.path.startsWith(".claude/commands/") && f.content !== null) files.set(f.path, f.content);
+  }
+  const cause =
+    profile.status === "unreadable" ? `${PROFILE_RECORD_PATH} could not be read (${profile.reason})` : `no scaffold profile is recorded at ${PROFILE_RECORD_PATH}`;
+  return {
+    files,
+    undecided: file => undecided.has(file),
+    why: undecided.size === 0 ? null : `${cause}, and the profile decides it; re-scaffold with this project's --profile to record one`,
+  };
+}
+
+/**
+ * The profile the scaffold recorded under `surface`, read through the
+ * surface's own reader, so a record that is there and cannot be read is
+ * named as unread and never taken for absent.
+ */
+export function recordedProfile(surface: RenderedSurface): ProfileReading {
+  const before = surface.unreadable.length;
+  const text = surface.readText(join(surface.root, PROFILE_RECORD_PATH));
+  if (text !== undefined) return parseProfileRecord(text);
+  const named = surface.unreadable.slice(before);
+  return named.length === 0 ? { status: "absent" } : { status: "unreadable", reason: named.join("; ") };
 }
 
 /**
@@ -157,29 +200,45 @@ export function hasGeneratedName(file: string): boolean {
  * whose stamp no longer covers it was edited after rungate wrote it, so
  * deleting it would discard the edit; that one gets no note.
  */
-export function preStampNote(file: string, text: string): string | null {
-  if (!hasGeneratedName(file) || declaredSha(text) !== null) return null;
+export function preStampNote(file: string, text: string, generated: GeneratedSet): string | null {
+  if (!generated.files.has(file) || declaredSha(text) !== null) return null;
   // What the audit read, and the one command that changes it. No promise
   // about what the scaffold does on its own (review of #2852, round 5).
   return `it has the name of a file rungate generates but no generated-sha stamp, so this audit reads it as yours; to take the generator's version, ${generatedVersionSteps(text)}`;
 }
 
 /**
- * What a finding adds when its file carries rungate's stamp under a name the
- * generator no longer writes (review of #2852). No scaffold rewrites it, so it
- * is not rungate's to fix upstream; it is the project's to delete.
+ * What a finding adds when its file carries rungate's stamp and the project's
+ * next scaffold does not write it (review of #2852; #2860): no scaffold
+ * rewrites it, so it is not rungate's to fix upstream; it is the project's to
+ * delete.
  */
-export function orphanNote(file: string, text: string): string | null {
-  if (!(file.startsWith(".claude/rules/") || file.startsWith(".claude/commands/"))) return null;
-  if (stampCovers(text) === null || hasGeneratedName(file)) return null;
+export function orphanNote(file: string, text: string, generated: GeneratedSet): string | null {
+  if (!ruleOrCommand(file)) return null;
+  if (stampCovers(text) === null || generated.files.has(file) || generated.undecided(file)) return null;
   return "rungate wrote this file and no longer generates it, so no scaffold rewrites it; delete it if nothing reads it";
+}
+
+/** What a finding adds when its file's owner was not measured (#2860). */
+export function undecidedNote(file: string, generated: GeneratedSet): string | null {
+  if (!generated.undecided(file)) return null;
+  return `UNMEASURED: whether a scaffold rewrites this file is not known (${generated.why}), so it is listed as yours and drafted nowhere`;
+}
+
+/** The UNMEASURED line naming each undecided file among `files`, or null when none is (#2860). */
+export function undecidedLine(generated: GeneratedSet, files: Iterable<string>): string | null {
+  const named = [...files].filter(generated.undecided).sort();
+  if (named.length === 0) return null;
+  const shown = named.slice(0, UNREAD_SHOWN).join(", ") + (named.length > UNREAD_SHOWN ? `, and ${named.length - UNREAD_SHOWN} more` : "");
+  return `UNMEASURED: whether a scaffold rewrites ${shown} is not known (${generated.why}). Their findings are listed as this project's, and none is drafted upstream.`;
 }
 
 /**
  * The owner of every line of one rendered file, index 0 for line 1.
- * `packageRoot` is where the brief templates are read from.
+ * `packageRoot` is where the brief templates are read from; `generated` is
+ * the project's generated set, which a rule or command file needs.
  */
-export function lineOwners(file: string, text: string, presence: PresenceCheck, packageRoot: string = PACKAGE_ROOT): Owner[] {
+export function lineOwners(file: string, text: string, presence: PresenceCheck, packageRoot: string = PACKAGE_ROOT, generated?: GeneratedSet): Owner[] {
   const count = text.split("\n").length;
   const all = (o: Owner): Owner[] => new Array(count).fill(o);
   const harnessExcept = (spec: SectionSpec): Owner[] => {
@@ -190,21 +249,13 @@ export function lineOwners(file: string, text: string, presence: PresenceCheck, 
   };
   if (file === "AGENTS.md") return harnessExcept(HARD_CONSTRAINTS_SECTION);
   if (file.startsWith(".claude/rules/") || file.startsWith(".claude/commands/")) {
-    // #2835: the scaffold's own reading. A stamp that covers the text, on a
-    // file the generator still writes, is rungate's. No stamp, a stamp the
-    // text has moved away from, or a name the generator no longer writes is
-    // the project's: `decideRuleWrite` preserves the first two, and no
-    // scaffold step touches the third (review of #2852, `orphanNote`).
-    //
-    // What this cannot see (review round 2 of #2852): "the generator writes
-    // this name" is read over the whole generator. A project scaffolded with
-    // `--profile minimal` gets fewer rules, and some rules are written only
-    // when the tree has, say, specs/. The profile is a scaffold-time flag
-    // recorded nowhere (`parseProfile` in scripts/scaffold-project.ts), so no
-    // later reader can know which rules the project's next scaffold writes.
-    // Recording it, and asking `decideRuleWrite` over the project's own
-    // generated set, is a separate change.
-    return stampCovers(text) !== null && hasGeneratedName(file) ? harnessExcept(PROJECT_OWNED_SECTION) : all("consumer");
+    // #2835, #2860: the scaffold's own decision. A file the project's next
+    // scaffold writes and `decideRuleWrite` would rewrite is rungate's; one
+    // it preserves, or one the set does not hold, is the project's. No
+    // default set: the whole generator's names are the guess #2860 removed.
+    if (generated === undefined) throw new Error(`lineOwners: ${file} is a rule or command file, whose owner is the scaffold's decision over the project's generated set; pass projectGeneratedSet(root, profile)`);
+    const next = generated.files.get(file);
+    return next !== undefined && decideRuleWrite(text, next).action !== "preserve" ? harnessExcept(PROJECT_OWNED_SECTION) : all("consumer");
   }
   if (file.startsWith(".claude/agents/")) {
     const name = file.slice(file.lastIndexOf("/") + 1);
@@ -420,8 +471,9 @@ function userFindings(home: string): { root: string; files: number; findings: Au
  */
 export function promptAudit(root: string, packageRoot: string = PACKAGE_ROOT, opts: { home?: string } = {}): PromptAudit {
   const surface = readRenderedSurface(root);
+  const generated = projectGeneratedSet(surface.root, recordedProfile(surface));
   const owners = new Map<string, Owner[]>();
-  for (const [file, text] of surface.files) owners.set(file, lineOwners(file, text, surface.presence, packageRoot));
+  for (const [file, text] of surface.files) owners.set(file, lineOwners(file, text, surface.presence, packageRoot, generated));
   const ownerAt = (file: string, line: number | null): Owner => {
     const own = owners.get(file);
     if (own === undefined) return "consumer";
@@ -438,11 +490,11 @@ export function promptAudit(root: string, packageRoot: string = PACKAGE_ROOT, op
   // it predates the stamp says how to take the generator's version.
   for (const f of findings) {
     const text = surface.files.get(f.file);
-    const note = f.owner === "consumer" && text !== undefined ? (preStampNote(f.file, text) ?? orphanNote(f.file, text)) : null;
+    const note = f.owner === "consumer" && text !== undefined ? (preStampNote(f.file, text, generated) ?? orphanNote(f.file, text, generated) ?? undecidedNote(f.file, generated)) : null;
     if (note !== null) f.message = `${f.message} (${note})`;
   }
   const projectLine = unreadLine("project", surface.unreadable, "");
-  const unmeasured = projectLine === null ? [] : [projectLine];
+  const unmeasured = [projectLine, undecidedLine(generated, surface.files.keys())].filter((l): l is string => l !== null);
   if (opts.home === undefined) return { root: surface.root, lints: [...PROMPT_AUDIT_LINTS], findings, user: null, unmeasured: [...unmeasured, USER_SURFACE_UNREAD] };
   const user = userFindings(opts.home);
   findings.push(...user.findings);
