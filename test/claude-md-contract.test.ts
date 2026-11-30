@@ -166,6 +166,30 @@ describe("CRC-A3: the file is CLAUDE.md plus what it imports", () => {
   test("CMC-15: a quoted path is not imported, and an escaped space is part of the path", () => {
     expect(importPaths(visibleText('@"x.md" and @Design\\ Docs/a.md and a@b.com'))).toEqual(["Design Docs/a.md"]);
   });
+
+  // Review of #3141, round 1: an import line is a directive, not text, so it
+  // cannot fill the heading it sits under.
+  test("CMC-18: the bridge appended under a bare heading does not state that part", () => {
+    const root = plant({ "CLAUDE.md": claudeMdWithout("non-goals") + "\n## Non-goals\n" });
+    createClaudeMdBridge(root, []);
+    writeFileSync(join(root, "AGENTS.md"), "# app\n\nNothing about non-goals here.\n");
+    expect(missingIn(root)).toEqual(["non-goals"]);
+  });
+
+  test("CMC-19: an import under a heading that loads nothing does not state that part", () => {
+    for (const target of ["MISSING.md", "~/notes.md"]) {
+      const root = plant({ "CLAUDE.md": claudeMdWithout("non-goals") + `\n## Non-goals\n\n@${target}\n` });
+      expect(missingIn(root), target).toEqual(["non-goals"]);
+    }
+  });
+
+  test("CMC-20: a heading at the end of one file is not filled by the next file's opening text", () => {
+    const root = plant({
+      "CLAUDE.md": claudeMdWithout("non-goals") + "\n@NEXT.md\n\n## Non-goals\n",
+      "NEXT.md": "---\nowner: x\n---\n\nPlain text before any heading.\n",
+    });
+    expect(missingIn(root)).toEqual(["non-goals"]);
+  });
 });
 
 describe("CRC-A3: a file nobody could read is UNMEASURED", () => {

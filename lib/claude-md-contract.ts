@@ -27,6 +27,11 @@
  * enters context, so a section whose only content is a comment states nothing
  * and is read as absent here.
  *
+ * A part counts when one file states it. Each file is judged on its own, and
+ * an import line is not text under the heading it sits beneath, so neither an
+ * import nor the next file's opening lines can fill a heading that has nothing
+ * under it. That errs toward reporting a part missing.
+ *
  * ## What this does not follow
  *
  * An import that resolves outside the repository (a home-directory file, or a
@@ -120,15 +125,35 @@ export function visibleText(markdown: string): string {
   return out.join("\n").replace(/<!--[\s\S]*?-->/g, "");
 }
 
+/**
+ * An `@path` token: an `@` at the start of a line or after a space or tab,
+ * up to the first unescaped whitespace. One pattern, read by both
+ * `importPaths` and `withoutImports`, so what is followed and what is
+ * removed from the text cannot drift apart.
+ */
+const IMPORT_TOKEN = /(^|[ \t])@((?:\\ |[^\s])+)/gm;
+
+/** A quoted path is not imported at all (the documentation, quoted above). */
+const isQuoted = (raw: string) => raw.startsWith('"') || raw.startsWith("'");
+
 /** The `@path` imports in a file's visible text, in order, unresolved. */
 export function importPaths(visible: string): string[] {
   const paths: string[] = [];
-  for (const m of visible.matchAll(/(?:^|[ \t])@((?:\\ |[^\s])+)/gm)) {
-    const raw = m[1]!;
-    if (raw.startsWith('"') || raw.startsWith("'")) continue;
+  for (const m of visible.matchAll(IMPORT_TOKEN)) {
+    const raw = m[2]!;
+    if (isQuoted(raw)) continue;
     paths.push(raw.replace(/\\ /g, " "));
   }
   return paths;
+}
+
+/**
+ * The visible text with each import removed (#3141 review, round 1). An
+ * import is a directive, not text: it cannot fill the heading it sits under,
+ * whether it loads a file or nothing. What it loads is read as its own file.
+ */
+export function withoutImports(visible: string): string {
+  return visible.replace(IMPORT_TOKEN, (token, lead: string, raw: string) => (isQuoted(raw) ? token : lead));
 }
 
 /** Resolve an import against the file that holds it, or null when it leaves the root or names nothing. */
@@ -198,7 +223,7 @@ export function readClaudeMdContract(root: string): ContractReading {
 
   const read: string[] = [];
   const seen = new Set<string>();
-  const texts: string[] = [];
+  const stated = new Set<ContractPart>();
   const queue: Array<{ file: string; hops: number }> = [{ file: realpathSync(entry), hops: 0 }];
   while (queue.length > 0) {
     const { file, hops } = queue.shift()!;
@@ -213,7 +238,9 @@ export function readClaudeMdContract(root: string): ContractReading {
     }
     read.push(relative(realRoot, file));
     const visible = visibleText(text);
-    texts.push(visible);
+    // Each file is read on its own: a heading at the end of one file is not
+    // filled by the opening lines of the next (#3141 review, round 1).
+    for (const part of statedParts(withoutImports(visible))) stated.add(part);
     if (hops >= MAX_IMPORT_HOPS) continue;
     for (const path of importPaths(visible)) {
       const target = resolveImport(realRoot, file, path);
@@ -221,6 +248,5 @@ export function readClaudeMdContract(root: string): ContractReading {
     }
   }
 
-  const stated = statedParts(texts.join("\n\n"));
   return { status: "measured", read, missing: CONTRACT_PARTS.filter(p => !stated.has(p)) };
 }
