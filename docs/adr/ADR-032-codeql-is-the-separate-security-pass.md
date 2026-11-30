@@ -23,8 +23,8 @@ Measured on 2026-11-30, against `origin/main` at `3c4e93726`:
 | A security pass in CI | None. None of the 23 files in `.github/workflows/` names `codeql` or asks for `security-events` | `grep -il codeql .github/workflows/*`; `grep -l security-events .github/workflows/*` |
 | The security review that exists | The local Claude Code `/security-review` plugin, which an agent invokes in a session. No artefact in this tree records that it ran (the spec's "A mechanism exists; this repository cannot observe it" table, CRC-C1 row) | `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` |
 | How merges are blocked | Classic branch protection on `main`. Required contexts: `test`, `ai-review`, `closing-references`. `strict: false`, `enforce_admins: true`, `required_conversation_resolution: true`, no required reviews, no rulesets (`[]`) | `gh api repos/hornjason/rungate/branches/main/protection`; `gh api repos/hornjason/rungate/rulesets` |
-| What turns `ai-review` red | `critical` and `high` only. `medium`, `low` and `info` leave the check green | `AI_REVIEW_SEVERITIES`, `lib/scaffold/ai-review-step.ts` |
-| What holds a green-check finding | Every reported finding, at any severity, becomes a review thread: `reviewThreadPlan` reads `reading.reported`, the whole reported list. `required_conversation_resolution` then refuses the merge until the thread is resolved. PROTECT-2 reads that setting live and fails when it is off | `lib/scaffold/ai-review-findings.ts`; `lib/conformity.ts` |
+| What turns `ai-review` red | `critical` and `high`, and only on a file the pull request touches. A finding on a file it does not touch is demoted to Pre-existing and does not block, at any severity. `medium`, `low` and `info` leave the check green | `AI_REVIEW_SEVERITIES`, `lib/scaffold/ai-review-step.ts`; `findingPathScope` and the `PRE_EXISTING` demotion, `lib/scaffold/ai-review-findings.ts` |
+| What holds a green-check finding | Every reported finding, at any severity and Pre-existing ones included, becomes a review thread: `reviewThreadPlan` reads `reading.reported`, the whole reported list, and a finding off the diff is placed on the first changed file (#2855). `required_conversation_resolution` then refuses the merge until the thread is resolved. PROTECT-2 reads that setting live and fails when it is off | `lib/scaffold/ai-review-findings.ts`; `lib/conformity.ts` |
 | Where the bug-review half leaks | A finding that never becomes a review thread is held by nothing (#3078: the pending-review lock, a fork's token, the conversation fallback). A last-round thread resolved with no reply is a separate gap, about whether it was answered rather than whether it is open (#3077, CRC-B8) | #3077, #3078 |
 | The one consumer this tree names | DailyBriefDashboard (hornjason/asaCommandCenter) is `PRIVATE` and owned by a `User` | `gh repo view hornjason/asaCommandCenter --json visibility`; `.owner.type` |
 | How long a merge waits on checks today | Critical path 5m 51s on #3056 (`test-shard (1)` → `test` → `closing-references` → `write-the-lane`) | `rungate ci-reading --pr 3056 --repo hornjason/rungate` |
@@ -41,7 +41,7 @@ What GitHub's documentation says, read on 2026-11-30:
 
 Once both rows ship and Jason has taken the steps under "Steps only Jason can take":
 
-- Every pull request to `main` gets a CodeQL analysis of its TypeScript, JavaScript and workflow files. The analysis comes from a generated workflow of its own, with its own check, beside `ai-review` and independent of it.
+- Every pull request to `main` from a branch in this repository gets a CodeQL analysis of its TypeScript, JavaScript and workflow files. What a pull request from a fork gets is under "Not decided here". The analysis comes from a generated workflow of its own, with its own check, beside `ai-review` and independent of it.
 - A pull request cannot merge while any CodeQL alert it raises is open, at any severity, while the analysis is still running, or while a conversation code scanning opened on it is unresolved.
 - The bug-review half stays as it is today: `ai-review` is required, every finding is a thread, and every thread must be resolved. Conformity reads both halves live, so neither can be switched off without the suite saying so.
 - It costs rungate no money. A consumer that opts in pays only what its own `ci.runner` costs (decision 5). The local `/security-review` plugin stays a session tool and gates nothing.
@@ -60,7 +60,8 @@ Once both rows ship and Jason has taken the steps under "Steps only Jason can ta
 
    | A finding | What blocks it today | What blocks it after both rows |
    |---|---|---|
-   | `ai-review`, `critical` or `high` | the red `ai-review` check, and its unresolved thread | unchanged |
+   | `ai-review`, `critical` or `high`, on a file the pull request touches | the red `ai-review` check, and its unresolved thread | unchanged |
+   | `ai-review`, Pre-existing (a file the pull request does not touch), any severity | its unresolved thread only; the check is green | unchanged |
    | `ai-review`, `medium`, `low` or `info` | its unresolved thread only; the check is green | unchanged, and the CRC-C2 row proves it |
    | `ai-review`, never posted as a thread | nothing (#3078) | #3078; the CRC-C2 row waits on it |
    | CodeQL alert, any severity | no pass exists | the ruleset, until it is fixed or dismissed; its conversation, until resolved |
@@ -73,6 +74,7 @@ Once both rows ship and Jason has taken the steps under "Steps only Jason can ta
 
 - **Whether GitHub accepts a `code_scanning` rule on a user-owned repository.** It refused a `merge_queue` rule for this owner type with a 422 (`lib/branch-protection.ts` records the call). The documentation names no plan or owner restriction for `code_scanning`. That stays UNMEASURED until Jason creates the ruleset. If it is refused, the fallback is adding `CodeQL` to the classic required contexts, with the repository's check failure threshold set to every severity. That loses the refusal while an analysis is running, so choosing it is Jason's call.
 - **Alerts the first run finds on `main`.** Whether an alert already on `main` refuses a pull request that did not raise it is UNMEASURED. The documentation describes annotations for new alerts on changed lines only. Jason's step 2 below waits until `main` has no open alert, so the question never has to be answered under load.
+- **A pull request from a fork.** Its `pull_request` run gets a read-only `GITHUB_TOKEN`. The documentation read for this ADR does not say whether CodeQL's upload succeeds with that token, so it is UNMEASURED. If the upload is refused, the analysis has no result and the ruleset refuses the merge. That is the fail-closed direction: such a pull request never merges unscanned. How a maintainer then lands the change, for example by re-opening it from a branch in this repository, is decided when the first one arrives. The CRC-C1 row records the first fork pull request's reading if one arrives, and UNMEASURED if none does.
 - **The query suite.** `default` is chosen. `security-extended` adds lower-precision queries, and at a threshold of `all` each one would be a merge it can block. Revisit it after a month of alerts.
 - **Excluding paths.** Whether `test/fixtures/` needs `paths-ignore` waits on what the first run finds and how long it takes.
 - **A consumer's ruleset.** It stays a human step, and the scaffold reports it as one. Writing protection from the scaffold is out of scope (#909's line in `lib/branch-protection.ts`).
