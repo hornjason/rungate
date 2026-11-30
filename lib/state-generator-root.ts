@@ -40,6 +40,10 @@ export function generatorTarget(r: RootReading): GeneratorTarget {
   if (r.repoRoot === null) return decline("declined-outside-repo");
 
   if (r.repoRoot !== r.projectRoot) {
+    // A linked worktree is a checkout of the same repository, carrying the
+    // same tracked generator, so it is worth telling apart from an ordinary
+    // subdirectory in the record. It is refused either way.
+    if (r.linkedWorktree) return decline("declined-worktree-root");
     return decline("declined-not-repo-root");
   }
 
