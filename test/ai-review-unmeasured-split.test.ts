@@ -93,18 +93,36 @@ import {
   AI_REVIEW_UNMEASURED_NO_PAYLOAD,
   AI_REVIEW_UNMEASURED_UNCLASSIFIED,
   AI_REVIEW_UNMEASURED_UNRECOGNISED,
+  AI_REVIEW_LEDGER_POSTED_KEY,
+  AI_REVIEW_POSTED_NONE,
+  AI_REVIEW_POSTED_NOTHING_TO_POST,
+  AI_REVIEW_POSTED_SOME,
+  annotatePostedRounds,
   annotateUnmeasuredRounds,
+  classifyPostedRound,
   classifyUnmeasuredRound,
   readRecordedUnmeasuredState,
+  AI_REVIEW_THREADS_LOG_STEP_NAME,
+  readThreadsSummaries,
   replaceLedgerJsonBlock,
+  threadsSummaryLine,
   type JobLogReading,
   type UnmeasuredState,
 } from "../lib/ai-review-unmeasured.ts";
+// The producer of the threads summary line, run for real in the CRC-M12 cases
+// below, so the line they classify is one the poster's own result formats.
+import { postReviewThreads, type AiReviewThreadPoster } from "../lib/ai-review-threads.ts";
+import type { AiReviewFindingsReading } from "../lib/scaffold/ai-review-findings.ts";
+// The generator's name for the threads step. The fixture logs below print it
+// as field 2, the way `gh run view --log` does, so a rename in the generator
+// that the parser's copy does not follow turns these cases red.
+import { AI_REVIEW_THREADS_STEP_NAME } from "../lib/scaffold/ai-review-step.ts";
 // The reader, imported by the test only — see AC-U5. The point of the
 // recorder is that `measured` keeps meaning what `summariseRoundsToPass` and
 // `priorFindings` already read it as, and the only honest way to assert that
 // is to run the real reader over what the recorder wrote.
 import {
+  AI_REVIEW_LEDGER_BOT_LOGIN_NAME,
   AI_REVIEW_LEDGER_COMMENT_MARKER,
   AI_REVIEW_LEDGER_READ,
   readLedger,
@@ -519,5 +537,372 @@ describe("AC-U7 (#1486): the marker, and the module's own shape", () => {
       AI_REVIEW_UNMEASURED_UNRECOGNISED,
     ];
     expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+/**
+ * Covers CRC-M12 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md), #3131.
+ *
+ * `no_payload` was already a recorded outcome: the cases above. `none_posted`
+ * (findings were written and none reached the pull request) was recorded
+ * nowhere. Its round carries a findings list, so the ledger reads it as
+ * measured and `annotateUnmeasuredRounds` leaves it alone (AC-U5, unchanged).
+ * The only trace was the threads step's summary line in the job log, e.g.
+ * `ai-review-threads: POSTED — attempted 3, posted 3, demoted 0, on the
+ * conversation 0` (run 46481542812). These cases record it from that line,
+ * under its own key, and pin the line's format to the one formatter the
+ * producer prints it with.
+ */
+
+/**
+ * A full job log with the threads step's summary line, or without it.
+ * `details` are the step's own lines printed before the summary, as the
+ * command prints its detail lines first.
+ */
+function threadsLog(summary: string | null, details: readonly string[] = []): string {
+  const step = `ai-review\t${AI_REVIEW_THREADS_STEP_NAME}\t`;
+  const lines = [
+    "ai-review\tSet up job\t2026-11-30T18:10:00.0000000Z Current runner version: '2.330.0'",
+    // The generated script is echoed into the log before it runs, and it
+    // names the command. That echo must not read as a summary.
+    `${step}2026-11-30T18:15:55.6324169Z \u001b[36;1m  echo "ai-review-threads: no pull request on this event (merge_group), nothing to post"\u001b[0m`,
+    ...details.map(d => `${step}2026-11-30T18:15:58.8701952Z ${d}`),
+  ];
+  if (summary !== null) lines.push(`${step}2026-11-30T18:15:58.8702696Z ${summary}`);
+  lines.push("ai-review\tReport whether the AI review ran\t2026-11-30T18:16:01.0000000Z done");
+  return lines.join("\n");
+}
+
+function threadsReading(
+  reported: unknown[] | null,
+  outcome: "CLEAN" | "BLOCKED" | "UNMEASURED" = "BLOCKED",
+): AiReviewFindingsReading {
+  return { outcome, reported, unlocatableReported: null } as unknown as AiReviewFindingsReading;
+}
+
+const postedFinding = { file: "src/a.ts", line: 12, summary: "off-by-one", failure_scenario: "n=0" };
+const answering =
+  (...answers: Awaited<ReturnType<AiReviewThreadPoster>>[]): AiReviewThreadPoster =>
+  async () =>
+    answers.shift() ?? { ok: true };
+
+describe("CRC-M12 (#3131): the recorder writes none_posted beside no_payload, on different rounds", () => {
+  const base = { at: "2026-11-30T00:00:00Z", sha: "a".repeat(40), attempt: "1", identity: "file+text+summary@v1" };
+  const noPayloadRound = { ...base, round: 1, run: "101", findings: null };
+  const nonePostedRound = {
+    ...base,
+    round: 2,
+    run: "102",
+    findings: [{ severity: "high", file: "src/a.ts", line: 12, summary: "s" }],
+  };
+  const cleanRound = { ...base, round: 3, run: "103", findings: [] };
+  const failedLine = threadsSummaryLine({ outcome: "FAILED", attempted: 1, posted: 0, demoted: 0, pullComments: 0 });
+  const logs: Record<string, string> = {
+    "101": jobLog({ declined: false }),
+    "102": threadsLog(failedLine),
+  };
+
+  test("CRC-M12: one ledger, both passes — no_payload and none_posted land as distinct recorded outcomes", () => {
+    const fetched: string[] = [];
+    const evidence = (round: Record<string, unknown>) => {
+      fetched.push(String(round.run));
+      return read(logs[String(round.run)] ?? "");
+    };
+    const first = annotateUnmeasuredRounds([noPayloadRound, nonePostedRound, cleanRound], evidence);
+    const second = annotatePostedRounds(first.rounds, evidence);
+    const [a, b, c] = second.rounds as Record<string, unknown>[];
+    expect(a[AI_REVIEW_LEDGER_UNMEASURED_KEY]).toBe(AI_REVIEW_UNMEASURED_NO_PAYLOAD);
+    expect(Object.hasOwn(a, AI_REVIEW_LEDGER_POSTED_KEY), "an unmeasured round has nothing that could post").toBe(false);
+    expect(b[AI_REVIEW_LEDGER_POSTED_KEY]).toBe(AI_REVIEW_POSTED_NONE);
+    expect(Object.hasOwn(b, AI_REVIEW_LEDGER_UNMEASURED_KEY), "AC-U5 holds: a measured round gains no unmeasured key").toBe(false);
+    expect(b.findings).toEqual(nonePostedRound.findings);
+    expect(Object.hasOwn(c, AI_REVIEW_LEDGER_POSTED_KEY), "a clean round had nothing to post").toBe(false);
+    expect(fetched, "one fetch per round that needed one, none for the clean round").toEqual(["101", "102"]);
+    expect(second.recorded).toBe(1);
+    expect(second.counts).toEqual({ [AI_REVIEW_POSTED_NONE]: 1 });
+  });
+
+  test("CRC-M12: a round that already carries a posted reading is not re-read", () => {
+    let asked = 0;
+    const already = { ...nonePostedRound, [AI_REVIEW_LEDGER_POSTED_KEY]: AI_REVIEW_POSTED_SOME };
+    const out = annotatePostedRounds([already, "not-a-round"], () => {
+      asked++;
+      return read(threadsLog(failedLine));
+    });
+    expect(asked).toBe(0);
+    expect(out.recorded).toBe(0);
+    expect(out.rounds).toEqual([already, "not-a-round"]);
+    expect(out.counts).toEqual({ [AI_REVIEW_POSTED_SOME]: 1 });
+  });
+
+  /**
+   * The recorder script against a faked `gh`. `comments2` is what the SECOND
+   * read of the comment list returns: the re-read just before the write.
+   */
+  function runRecorder(rounds: unknown[], rounds2?: unknown[]) {
+    const dir = mkdtempSync(join(tmpdir(), "ai-review-posted-recorder-"));
+    const comment = (rs: unknown[]) => {
+      const body = [
+        AI_REVIEW_LEDGER_COMMENT_MARKER,
+        "",
+        "```json",
+        JSON.stringify({ rounds: rs, truncated: 0 }),
+        "```",
+        "",
+      ].join("\n");
+      return `${JSON.stringify({ id: 5, body, login: AI_REVIEW_LEDGER_BOT_LOGIN_NAME, type: "Bot" })}\n`;
+    };
+    try {
+      writeFileSync(join(dir, "comments.jsonl"), comment(rounds));
+      if (rounds2 !== undefined) writeFileSync(join(dir, "comments2.jsonl"), comment(rounds2));
+      for (const [run, text] of Object.entries(logs)) writeFileSync(join(dir, `${run}.log`), text);
+      writeFileSync(
+        join(dir, "gh"),
+        [
+          "#!/bin/sh",
+          'if [ "$1" = "api" ] && [ "$2" = "--method" ]; then',
+          '  for a in "$@"; do case "$a" in body=*) printf "%s" "${a#body=}" > "$FAKE_DIR/patched";; esac; done',
+          "  exit 0",
+          "fi",
+          'if [ "$1" = "api" ]; then',
+          '  n=$(cat "$FAKE_DIR/reads" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_DIR/reads"',
+          '  if [ "$n" -ge 2 ] && [ -f "$FAKE_DIR/comments2.jsonl" ]; then cat "$FAKE_DIR/comments2.jsonl"; else cat "$FAKE_DIR/comments.jsonl"; fi',
+          "  exit 0",
+          "fi",
+          'if [ "$1" = "run" ] && [ "$2" = "view" ]; then cat "$FAKE_DIR/$3.log"; exit $?; fi',
+          'echo "unexpected gh call: $*" >&2',
+          "exit 97",
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      const r = Bun.spawnSync({
+        cmd: ["bun", join(ROOT, "scripts", "record-ai-review-unmeasured.ts"), "--repo", "o/r", "--pr", "77", "--write"],
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE_DIR: dir },
+      });
+      const patchedPath = join(dir, "patched");
+      let patched: string | null = null;
+      try {
+        patched = readFileSync(patchedPath, "utf8");
+      } catch {
+        patched = null;
+      }
+      return {
+        out: new TextDecoder().decode(r.stdout) + new TextDecoder().decode(r.stderr),
+        code: r.exitCode,
+        patched,
+        reads: Number(readFileSync(join(dir, "reads"), "utf8").trim()),
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("CRC-M12: the recorder script, run against a faked gh, PATCHes both readings into the ledger", () => {
+    const r = runRecorder([noPayloadRound, nonePostedRound, cleanRound]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain(`${AI_REVIEW_LEDGER_POSTED_KEY}: ${AI_REVIEW_POSTED_NONE} 1`);
+    expect(r.patched, r.out).not.toBeNull();
+    const patched = r.patched as string;
+    const doc = JSON.parse(patched.slice(patched.indexOf("\n", patched.indexOf("```json")) + 1, patched.indexOf("\n```", patched.indexOf("```json"))));
+    expect(doc.rounds.map((x: Record<string, unknown>) => [x[AI_REVIEW_LEDGER_UNMEASURED_KEY] ?? null, x[AI_REVIEW_LEDGER_POSTED_KEY] ?? null])).toEqual([
+      [AI_REVIEW_UNMEASURED_NO_PAYLOAD, null],
+      [null, AI_REVIEW_POSTED_NONE],
+      [null, null],
+    ]);
+  });
+
+  test("CRC-M12: a ledger that changed while the logs were read is not overwritten", () => {
+    // PR #3164 round 2: a persist step that wrote round 4 between the
+    // recorder's read and its write would lose round 4 to the stale body.
+    const round4 = { ...cleanRound, round: 4, run: "104" };
+    const r = runRecorder([noPayloadRound, nonePostedRound, cleanRound], [noPayloadRound, nonePostedRound, cleanRound, round4]);
+    expect(r.reads, "the comment list was not read again before the write").toBe(2);
+    expect(r.patched, "the stale body was written over the newer ledger").toBeNull();
+    expect(r.out).toContain("#77: NOT written");
+    expect(r.code, "a ledger that moved is read again on the next run, not refused").toBe(0);
+  });
+});
+
+describe("CRC-M12 (#3131): the threads summary line has one format, shared by producer and reader", () => {
+  test("CRC-M12: the producer's own result, formatted by the shared line, reads back field for field", async () => {
+    const result = await postReviewThreads(threadsReading([postedFinding]), answering({ ok: true }));
+    expect(result.outcome).toBe("POSTED");
+    expect(readThreadsSummaries(threadsLog(threadsSummaryLine(result)))).toEqual([
+      {
+        outcome: result.outcome,
+        attempted: result.attempted,
+        posted: result.posted,
+        demoted: result.demoted,
+        pullComments: result.pullComments,
+      },
+    ]);
+  });
+
+  test("CRC-M12: the threads command prints its summary through the shared line, not its own template", () => {
+    const src = readFileSync(join(ROOT, "scripts", "ai-review-threads.ts"), "utf8");
+    expect(src).toContain("console.log(threadsSummaryLine(result));");
+    expect(src, "a second template beside the shared one can drift from it").not.toContain("— attempted");
+  });
+
+  test("CRC-M12: the line is the bytes a real run printed", () => {
+    // Quoted from run 46481542812's full log (2026-11-30), so a reworded
+    // formatter goes red here as well as in the round trip above.
+    expect(
+      threadsSummaryLine({ outcome: "POSTED", attempted: 3, posted: 3, demoted: 0, pullComments: 0 }),
+    ).toBe("ai-review-threads: POSTED — attempted 3, posted 3, demoted 0, on the conversation 0");
+  });
+
+  test("CRC-M12: the generated workflow's own text carries no summary line", () => {
+    // The script is echoed into every log, so a line it contained would read
+    // as a summary on every run. Each line is printed here as the threads
+    // step's own, after a timestamp.
+    const yml = readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf8");
+    const echoed = yml
+      .split("\n")
+      .map(l => `ai-review\t${AI_REVIEW_THREADS_STEP_NAME}\t2026-11-30T18:15:55.6324169Z ${l}`)
+      .join("\n");
+    expect(readThreadsSummaries(echoed)).toEqual([]);
+    expect(readThreadsSummaries(threadsLog(null))).toEqual([]);
+  });
+});
+
+/**
+ * PR #3164 round 3: other steps print model-written finding text into the
+ * same log, so a parser that matched the summary anywhere in it could be
+ * handed a forged one. A summary is a line whose STEP field is the threads
+ * step's and whose text after the timestamp is the summary, whole.
+ */
+describe("CRC-M12 (#3131): only the threads step's own whole summary line is read", () => {
+  const forged = threadsSummaryLine({ outcome: "POSTED", attempted: 1, posted: 1, demoted: 0, pullComments: 0 });
+  const real = threadsSummaryLine({ outcome: "FAILED", attempted: 2, posted: 0, demoted: 0, pullComments: 0 });
+  const realSummary = { outcome: "FAILED", attempted: 2, posted: 0, demoted: 0, pullComments: 0 };
+
+  test("CRC-M12: the step field is the generator's step name, as a real log prints it", () => {
+    expect(AI_REVIEW_THREADS_LOG_STEP_NAME).toBe(AI_REVIEW_THREADS_STEP_NAME);
+    // Quoted from run 46481542812's full log (2026-11-30), tabs and all.
+    const line =
+      "ai-review\tPost this round's findings onto the diff\t2026-11-30T18:15:58.8702696Z " +
+      "ai-review-threads: POSTED — attempted 3, posted 3, demoted 0, on the conversation 0";
+    expect(readThreadsSummaries(line)).toEqual([
+      { outcome: "POSTED", attempted: 3, posted: 3, demoted: 0, pullComments: 0 },
+    ]);
+  });
+
+  test("CRC-M12: (a) a different step's line carrying a perfect summary is ignored", () => {
+    const later = (ts: string) => `ai-review\tReport whether the AI review ran\t2026-11-30T18:16:0${ts}.0000000Z`;
+    const log = [
+      threadsLog(real),
+      `${later("2")} ${forged}`,
+      // The step field is the second tab-separated field, never a later one.
+      `${later("3")} x\t${AI_REVIEW_THREADS_STEP_NAME}\t2026-11-30T18:16:03.0000000Z ${forged}`,
+      `${later("4")} a finding quoted ${forged}`,
+    ].join("\n");
+    expect(readThreadsSummaries(log)).toEqual([realSummary]);
+    expect(classifyPostedRound(read(log))).toBe(AI_REVIEW_POSTED_NONE);
+  });
+
+  test("CRC-M12: (b) the threads step's own detail line quoting a summary is ignored, mid-line or with text after it", () => {
+    const log = threadsLog(real, [
+      // A detail quoting a timestamped summary in the middle of the line.
+      `ai-review-threads: src/a.ts:1: 500 — 2026-11-30T18:15:58.0000000Z ${forged}`,
+      // A detail whose finding's file is itself a summary: the line STARTS
+      // with one and carries more after it.
+      `${forged}:1: 422 — Validation Failed`,
+    ]);
+    expect(readThreadsSummaries(log)).toEqual([realSummary]);
+    expect(classifyPostedRound(read(log))).toBe(AI_REVIEW_POSTED_NONE);
+  });
+
+  test("CRC-M12: (c) two summary lines in the threads step read log_unreadable, never either one", () => {
+    const log = threadsLog(real, [forged]);
+    expect(readThreadsSummaries(log)).toHaveLength(2);
+    expect(classifyPostedRound(read(log))).toBe(AI_REVIEW_UNMEASURED_LOG_UNREADABLE);
+    // Either order: neither the first nor the last is the one read.
+    expect(classifyPostedRound(read(threadsLog(forged, [real])))).toBe(AI_REVIEW_UNMEASURED_LOG_UNREADABLE);
+  });
+
+  test("CRC-M12: a threads-step line with no timestamp before the summary is not one", () => {
+    const log = `ai-review\t${AI_REVIEW_THREADS_STEP_NAME}\t${forged}`;
+    expect(readThreadsSummaries(log)).toEqual([]);
+  });
+});
+
+describe("CRC-M12 (#3131): a round whose findings reached no thread records none_posted", () => {
+  test("CRC-M12: each outcome the producer reaches classifies by what reached the pull request", async () => {
+    const rows: [string, AiReviewFindingsReading, AiReviewThreadPoster, string, string][] = [
+      ["all posted", threadsReading([postedFinding]), answering({ ok: true }), "POSTED", AI_REVIEW_POSTED_SOME],
+      [
+        "the API refused every comment",
+        threadsReading([postedFinding]),
+        answering({ ok: false, status: 500, message: "boom" }, { ok: false, status: 500, message: "boom" }),
+        "FAILED",
+        AI_REVIEW_POSTED_NONE,
+      ],
+      [
+        "one of two posted",
+        threadsReading([postedFinding, { ...postedFinding, line: 40 }]),
+        answering({ ok: true }, { ok: false, status: 500, message: "boom" }, { ok: false, status: 500, message: "boom" }),
+        "FAILED",
+        AI_REVIEW_POSTED_SOME,
+      ],
+      [
+        "the threads reader had no usable reading",
+        threadsReading([postedFinding], "UNMEASURED"),
+        answering({ ok: true }),
+        "UNMEASURED",
+        AI_REVIEW_POSTED_NONE,
+      ],
+      ["nothing to place", threadsReading([], "CLEAN"), answering({ ok: true }), "NOTHING_TO_POST", AI_REVIEW_POSTED_NOTHING_TO_POST],
+    ];
+    const observed: Record<string, [string, string]> = {};
+    for (const [name, reading, post] of rows) {
+      const result = await postReviewThreads(reading, post);
+      observed[name] = [result.outcome, classifyPostedRound(read(threadsLog(threadsSummaryLine(result))))];
+    }
+    expect(observed).toEqual(Object.fromEntries(rows.map(([name, , , outcome, state]) => [name, [outcome, state]])));
+  });
+
+  test("CRC-M12: a finding already on the conversation from an earlier round has reached the pull request, so the round reads posted", async () => {
+    // PR #3164 round 1: the command counts this finding as posted without
+    // sending it. It is on the pull request, so `posted` is the right word.
+    const offDiff: AiReviewThreadPoster = async () => ({
+      ok: false,
+      status: 422,
+      message: "Validation Failed: pull_request_review_thread.path",
+    });
+    const keyOf = (f: Record<string, unknown>) => `${f.file}\u0000${f.line}\u0000${f.summary}`;
+    const bodies: string[] = [];
+    const first = await postReviewThreads(threadsReading([postedFinding]), offDiff, keyOf, undefined, {
+      existing: [],
+      post: async body => (bodies.push(body), { ok: true }),
+    });
+    expect(first).toMatchObject({ outcome: "POSTED", posted: 1, pullComments: 1 });
+    expect(bodies).toHaveLength(1);
+    const sent: string[] = [];
+    const again = await postReviewThreads(threadsReading([postedFinding]), offDiff, keyOf, undefined, {
+      existing: bodies,
+      post: async body => (sent.push(body), { ok: true }),
+    });
+    expect(sent, "the repeat is not sent again").toEqual([]);
+    expect(again).toMatchObject({ outcome: "POSTED", posted: 1, pullComments: 1 });
+    expect(classifyPostedRound(read(threadsLog(threadsSummaryLine(again))))).toBe(AI_REVIEW_POSTED_SOME);
+  });
+
+  test("CRC-M12: a log with no summary line is unclassified, and an unreadable one is log_unreadable", () => {
+    expect(classifyPostedRound(read(threadsLog(null)))).toBe(AI_REVIEW_UNMEASURED_UNCLASSIFIED);
+    expect(classifyPostedRound({ status: AI_REVIEW_JOB_LOG_UNREADABLE, reason: "expired" })).toBe(
+      AI_REVIEW_UNMEASURED_LOG_UNREADABLE,
+    );
+    expect(classifyPostedRound(null)).toBe(AI_REVIEW_UNMEASURED_UNCLASSIFIED);
+    expect(classifyPostedRound({ status: AI_REVIEW_JOB_LOG_READ, text: 7 })).toBe(AI_REVIEW_UNMEASURED_UNCLASSIFIED);
+  });
+
+  test("CRC-M12: no_payload and none_posted are distinct values", () => {
+    const posted = [AI_REVIEW_POSTED_NONE, AI_REVIEW_POSTED_SOME, AI_REVIEW_POSTED_NOTHING_TO_POST];
+    expect(new Set(posted).size).toBe(posted.length);
+    expect(posted).not.toContain(AI_REVIEW_UNMEASURED_NO_PAYLOAD);
+    expect(AI_REVIEW_POSTED_NONE).toBe("none_posted");
+    expect(AI_REVIEW_LEDGER_POSTED_KEY).not.toBe(AI_REVIEW_LEDGER_UNMEASURED_KEY);
   });
 });

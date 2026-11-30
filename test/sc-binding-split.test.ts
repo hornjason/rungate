@@ -607,7 +607,12 @@ const UNCLAIMED_RATCHET = 150;
 // read through its imports, states stack, conventions, goals and non-goals,
 // a reading of instruction files that no registered pattern expresses; the
 // CRC-A3 describes in test/claude-md-contract.test.ts name it (2026-11-30).
-const CLAIMED_UNBINDABLE = 227;
+// 228: CRC-M12 (#3131) ticked by `sync-sc-status --only CRC-M12` — the
+// recorder writes `no_payload` and `none_posted` onto different rounds of one
+// ledger, a reading of a recorder's output that no registered pattern
+// expresses; the CRC-M12 describes in test/ai-review-unmeasured-split.test.ts
+// name it (2026-11-30).
+const CLAIMED_UNBINDABLE = 228;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
