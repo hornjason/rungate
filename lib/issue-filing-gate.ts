@@ -1731,7 +1731,7 @@ export function criterionReadingOf(sweep: SpecSweep): CriterionReading {
 }
 
 /**
- * The criterion population for a filing bound for `repo` (#3053).
+ * The criterion population for a filing bound for `attempt`'s tracker (#3053).
  *
  * A filing bound for ANOTHER tracker names criteria that tracker's specs
  * state, which this checkout does not hold, so it is UNMEASURED rather than
@@ -1740,13 +1740,39 @@ export function criterionReadingOf(sweep: SpecSweep): CriterionReading {
  * Read against this checkout's specs instead, a consumer naming the target's
  * real criterion would be refused for naming none. `ownSlug` is a thunk so
  * the origin is read only for a clause that names a `--repo`.
+ *
+ * **`repo: null` is this checkout's own only for a clause this file can
+ * vouch for** (review of #3061, round 2). A GraphQL createIssue names its
+ * tracker by an opaque `repositoryId` (`targetOpaque`), and a clause behind
+ * a wrapper or after a sibling `export GH_REPO=…` reads `directGh: false`.
+ * Either target is unknown, so either is UNMEASURED: in both directions an
+ * answer read from these specs would be about the wrong repository.
  */
 export function criteriaForTarget(
   own: CriterionReading,
   ownSlug: () => string | null,
-  repo: string | null,
+  attempt: Pick<FilingAttempt, "repo" | "directGh" | "targetOpaque">,
 ): CriterionReading {
-  if (repo === null) return own;
+  const { repo } = attempt;
+  if (repo === null) {
+    if (attempt.targetOpaque === true) {
+      return {
+        reading: "UNMEASURED",
+        why:
+          "the filing names its tracker by an opaque node id (a GraphQL createIssue's " +
+          "repositoryId), so whose specs state the criteria it can name is unknown",
+      };
+    }
+    if (!attempt.directGh) {
+      return {
+        reading: "UNMEASURED",
+        why:
+          "the clause does not invoke gh directly, or a sibling clause sets GH_REPO, so which " +
+          "tracker it reaches, and whose specs state its criteria, is unknown",
+      };
+    }
+    return own;
+  }
   const target = ghRepoTarget(repo);
   const mine = ownSlug();
   if (target !== null && mine !== null && target.toLowerCase() === mine.toLowerCase()) return own;
@@ -1970,10 +1996,18 @@ export interface FilingAttempt {
   repeatedValueFlag: boolean;
   /**
    * The clause invokes `gh` directly, with no wrapper and no assignment
-   * prefix — `directGhInvocation`. The QUEUE CEILING reads this and nothing
-   * else does (#1963, review round 3).
+   * prefix — `directGhInvocation`. The QUEUE CEILING reads this, and so does
+   * `criteriaForTarget` (#3053): an invocation this file cannot vouch for has
+   * no known tracker (#1963, review round 3).
    */
   directGh: boolean;
+  /**
+   * The clause names its tracker by an opaque node id — a GraphQL
+   * createIssue's `repositoryId` — so `repo: null` here does NOT mean this
+   * checkout's own (review of #3061, round 2). Absent everywhere else.
+   * `criteriaForTarget` reads it; no other reader is changed by this PR.
+   */
+  targetOpaque?: true;
 }
 
 /**
@@ -2471,10 +2505,12 @@ export function resolveFiling(tokens: string[]): FilingAttempt {
       bodyFile: null,
       // A createIssue carries `repositoryId`, an opaque node id rather than
       // a slug, so this is honestly unknown rather than guessed. `null` is
-      // what a `gh issue create` with no `--repo` already resolves to.
+      // what a `gh issue create` with no `--repo` already resolves to, which
+      // is why `targetOpaque` says the two apart (#3053).
       repo: null,
       repeatedValueFlag: false,
       directGh: directGhInvocation(tokens),
+      targetOpaque: true,
     };
   }
   const apiRest = apiRestFields(tokens);
@@ -3866,7 +3902,7 @@ export async function filingGate(
       readBody,
       () => targetFor(attempt.repo),
       claims,
-      criteriaForTarget(ownCriteria, ownTracker, attempt.repo),
+      criteriaForTarget(ownCriteria, ownTracker, attempt),
     );
     // The in-run class check, applied to anything the per-filing stages did
     // not already refuse. It converts an UNMEASURED as well as an ALLOW, and

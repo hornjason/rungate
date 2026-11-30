@@ -6867,7 +6867,7 @@ describe("FG-216..FG-224: a filing is readable by the things that read it", () =
 });
 
 /**
- * FG-296..FG-308 — #3053: a filing names the criterion it serves, or says it
+ * FG-296..FG-309 — #3053: a filing names the criterion it serves, or says it
  * serves none, and the gate asks that with the board's own predicate.
  *
  * One issue filed naming neither turns board-conformance's `criteria-named`
@@ -6882,7 +6882,7 @@ describe("FG-216..FG-224: a filing is readable by the things that read it", () =
  * differently (an id-shaped token no spec states), and FG-304 holds the
  * source to the call.
  */
-describe("FG-296..FG-308: a filing names the criterion it serves (#3053)", () => {
+describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () => {
   const TITLE = "zqxjCriterionProbe drops a sweep it started";
   const PREAMBLE =
     "`zqxjCriterionProbe` in lib/zqxj-criterion.ts drops 17 of 41 commands, over 6204 runs. " +
@@ -7054,18 +7054,54 @@ describe("FG-296..FG-308: a filing names the criterion it serves (#3053)", () =>
   test("FG-306: an explicit --repo reads this checkout's criteria only when it IS this checkout's tracker", () => {
     let reads = 0;
     const slug = (s: string | null) => () => (reads++, s);
+    const to = (repo: string | null) => ({ repo, directGh: true });
 
-    expect(criteriaForTarget(IDS, slug("acme/widgets"), null), "no --repo: this tracker").toBe(IDS);
+    expect(criteriaForTarget(IDS, slug("acme/widgets"), to(null)), "no --repo: this tracker").toBe(IDS);
     expect(reads, "and the origin is never read for it").toBe(0);
     for (const spelling of ["acme/widgets", "Acme/Widgets", "https://github.com/acme/widgets"]) {
-      expect(criteriaForTarget(IDS, slug("acme/widgets"), spelling), spelling).toBe(IDS);
+      expect(criteriaForTarget(IDS, slug("acme/widgets"), to(spelling)), spelling).toBe(IDS);
     }
-    const other = criteriaForTarget(IDS, slug("acme/widgets"), "zqxj-owner/elsewhere");
+    const other = criteriaForTarget(IDS, slug("acme/widgets"), to("zqxj-owner/elsewhere"));
     expect(other.reading).toBe("UNMEASURED");
     expect(other.reading === "UNMEASURED" && other.why).toContain("zqxj-owner/elsewhere");
-    expect(criteriaForTarget(IDS, slug(null), "acme/widgets").reading, "an unreadable origin").toBe(
+    expect(criteriaForTarget(IDS, slug(null), to("acme/widgets")).reading, "an unreadable origin").toBe(
       "UNMEASURED",
     );
+  });
+
+  /**
+   * Review of #3061, round 2: `repo: null` means "this checkout's own" only
+   * for a clause this file can vouch for. A GraphQL createIssue names its
+   * tracker by an opaque `repositoryId`, and a clause after `export GH_REPO=…`
+   * (or behind a wrapper) reads `directGh: false` — `filingAttempts`. In both
+   * the target is unknown, so its criteria are UNMEASURED, in either
+   * direction: neither refused against these specs nor passed on them.
+   */
+  test("FG-309: a filing whose tracker is unknown is read against no checkout's specs", async () => {
+    const dir = freshRun();
+    mkdirSync(join(dir, "specs"), { recursive: true });
+    writeFileSync(join(dir, "specs", "ZQXJ-SPEC.md"), "# probe\n\n- [ ] SC-9001: a probe criterion\n");
+    const gate = (c: string) =>
+      filingGate(c, { projectRoot: dir, readExisting: async () => measuredCorpus([]), ...noCap });
+    const graphql = (b: string) =>
+      `gh api graphql -f query='mutation { createIssue(input: {repositoryId: "R_kgDOzqxj", ` +
+      `title: "zqxj probe drops a sweep", body: "${b}"}) { issue { number } } }'`;
+
+    const premise = filingAttempts(graphql("x"))[0];
+    expect([premise.repo, premise.directGh], "the premise: GraphQL reads as repo null, direct").toEqual([null, true]);
+
+    // The reviewer's fixture: another tracker's real criterion, not one these specs state.
+    const foreign = await gate(graphql("It serves SC-2813: the routes."));
+    expect(foreign.rows[0].refusal).toBe("UNMEASURED");
+    // The reverse: an id these specs DO state proves nothing about the target's.
+    const local = await gate(graphql("It serves SC-9001: the probe."));
+    expect(local.rows[0].refusal).toBe("UNMEASURED");
+
+    // A sibling clause that exports GH_REPO retargets the create after it.
+    const ambient = await gate(`export GH_REPO=zqxj-owner/elsewhere && ${cmd(body(null))}`);
+    expect(ambient.rows[0].refusal).toBe("UNMEASURED");
+    // CONTROL: the same create with no export is this checkout's, and refused.
+    expect((await gate(cmd(body(null)))).rows[0].refusal).toBe("MALFORMED");
   });
 
   /**
