@@ -12356,7 +12356,9 @@ if [ -n "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ] && [ -s "\${${AI_REVIEW_FINDING
       # short or unreadable leaves the field OFF that finding rather than
       # guessing — and an absent text is undecidable to the reader, which
       # carries the finding, where a wrong text would resolve it away.
-      if annotated=\$(jq -sc --argjson base "\${parsed}" '[range(0; (\$base|length)) as \$i | \$base[\$i] + (.[\$i] // {})]' "\${texts}" 2>/dev/null); then
+      # #1528: the findings go in on stdin, never as an argument: with
+      # remedies they can pass Linux's 128 KiB limit on one argument.
+      if annotated=\$(printf '%s' "\${parsed}" | jq -c --slurpfile t "\${texts}" '. as \$base | [range(0; (\$base|length)) as \$i | \$base[\$i] + (\$t[\$i] // {})]' 2>/dev/null); then
         parsed="\${annotated}"
       fi
       rm -f "\${texts}"
@@ -12452,7 +12454,10 @@ elif [ "\${turns_max}" -ge 0 ]; then
   turns="\${turns_max}"
 fi
 
-if ! entry=\$(jq -nc \\
+# #1528: the findings go in on stdin (\`input\`), never as an argument: with
+# remedies they can pass Linux's 128 KiB limit on one argument, and an empty
+# stdin makes \`input\` fail rather than assemble an entry with no findings.
+if ! entry=\$(printf '%s\\n' "\${findings}" | jq -nc \\
   --arg at "\$(date -u +%Y-%m-%dT%H:%M:%SZ)" \\
   --arg sha "\${${AI_REVIEW_LEDGER_SHA_VAR}:-}" \\
   --arg merge "\${GITHUB_SHA:-}" \\
@@ -12462,8 +12467,7 @@ if ! entry=\$(jq -nc \\
   --argjson round "\${round}" \\
   --argjson turns "\${turns}" \\
   --argjson verdict "\${verdict}" \\
-  --argjson findings "\${findings}" \\
-  '{at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
+  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
   ledger_note "this round's entry could not be assembled, so nothing was recorded."
   exit 0
 fi
@@ -12735,8 +12739,9 @@ keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
 over_body=no
 remedies_dropped=no
 while : ; do
-if ! combined=\$(printf '%s' "\${prior}" | jq -r --argjson e "\${entry}" --argjson keep "\${keep}" --argjson pt "\${prior_truncated_json}" '
-    (. + [\$e]) as \$g
+if ! combined=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -r --argjson keep "\${keep}" --argjson pt "\${prior_truncated_json}" '
+    input as \$e
+    | (. + [\$e]) as \$g
     | (([(\$g | length) - \$keep, 0] | max)) as \$d
     | (\$d | tostring)
       + " " + (if \$pt == null then "-" else ((\$pt + \$d) | tostring) end)
@@ -12832,7 +12837,7 @@ fi
 # round is evicted. With none to remove, eviction and the floor run as before.
 if [ "\${remedies_dropped}" = no ]; then
   remedies_dropped=none
-  if any=\$(printf '%s' "\${prior}" | jq -c --argjson e "\${entry}" '[(.[]?, \$e) | objects | .${AI_REVIEW_FINDINGS_KEY}[]? | objects | select(.${AI_REVIEW_FINDING_FIELDS.remedy} != null)] | length > 0') \\
+  if any=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -c 'input as \$e | [(.[]?, \$e) | objects | .${AI_REVIEW_FINDINGS_KEY}[]? | objects | select(.${AI_REVIEW_FINDING_FIELDS.remedy} != null)] | length > 0') \\
     && [ "\${any}" = true ] \\
     && stripped_prior=\$(printf '%s' "\${prior}" | jq -c 'map(${stripRemedies})') \\
     && stripped_entry=\$(printf '%s' "\${entry}" | jq -c '${stripRemedies}'); then

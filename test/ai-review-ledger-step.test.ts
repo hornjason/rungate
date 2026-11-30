@@ -701,6 +701,37 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
     expect(r.stdout, "dropping the remedies was silent").toContain("recorded without its remedies");
   });
 
+  /**
+   * Round 4 of review: Linux refuses any one argument over 128 KiB
+   * (MAX_ARG_STRLEN), and macOS has no such limit. Main's projection carried
+   * no remedy, so its findings stayed small; here remedies can carry the
+   * findings past it. So no findings, entry or ledger body crosses argv: jq
+   * reads them from stdin. Measured on Linux before the change: this
+   * fixture recorded nothing ("this round's entry could not be assembled").
+   */
+  test("#1528: a round whose remedies total over 128 KiB is still recorded", () => {
+    const findings = Array.from({ length: 12 }, (_, i) => ({
+      severity: "high",
+      file: "lib/a.ts",
+      line: 2,
+      summary: `F${i}`,
+      failure_scenario: "f",
+      remedy: `${i}`.padEnd(11_000, "y"),
+    }));
+    const r = runPersist({ list: [], files: { "lib/a.ts": "one\ntwo\nthree\n" }, payload: { verdict: "BLOCK", findings } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain("could not be assembled");
+    expect(r.method).toBe("POST");
+    expect(r.rounds?.at(-1)?.findings).toHaveLength(12);
+  });
+
+  test("#1528: no findings, entry or ledger body is passed to jq as an argument", () => {
+    // The structural half, which macOS can witness: every such value goes in
+    // on stdin. A `--argjson` naming one of them is the Linux refusal above.
+    const argv = buildPersistScript().match(/--argjson\s+\w+\s+"\$\{(?:entry|findings|parsed|prior|all)\}"/g) ?? [];
+    expect(argv).toEqual([]);
+  });
+
   test("#1528: a recorded blocking finding with no remedy still reads back BLOCKED", () => {
     // Optional, so its absence is a reading ("no remedy offered") and never
     // BLOCKING_FINDING_INCOMPLETE, which would make the round UNMEASURED.
