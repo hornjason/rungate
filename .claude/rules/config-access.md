@@ -1,5 +1,12 @@
 ---
 description: Every rungate config read goes through lib/config-loader.ts — both layouts, and a corrupt config is never a missing one
+paths:
+  - "lib/**"
+  - "scripts/**"
+  - "workflows/**"
+  - "test/config-access-adoption.test.ts"
+  - ".claude/rungate/**"
+  - ".claude/config-access-ratchet.json"
 doc-type: reference
 status: active
 owner: jason

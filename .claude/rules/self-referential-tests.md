@@ -1,5 +1,23 @@
 ---
 description: Tests that assert a property about this repository itself — what trips them, and the exact file and line to edit when one goes red
+paths:
+  - "test/**"
+  - "specs/**"
+  - "lib/**"
+  - "scripts/**"
+  - "docs/**"
+  - ".claude/rules/**"
+  - "gates/**"
+  - "hooks/**"
+  - "bin/**"
+  - "workflows/**"
+  - ".github/**"
+  - "prompts/**"
+  - "config/**"
+  - ".claude/*.json"
+  - ".claude/rungate/**"
+  - "package.json"
+  - ".gitignore"
 doc-type: reference
 status: active
 owner: jason
