@@ -558,7 +558,8 @@ describe("#3030: the population rule reads the replies as they stand when the ad
     expect(mg.queries()).toBe(0);
   });
 
-  test("LR-7: CRC-B8's answer rule reads the re-read replies too", () => {
+  test("LR-7: the answer rule reads the re-read replies too", () => {
+    // The answer rule is part of the work toward CRC-B8, and it has to see the re-read replies.
     const pr = rig();
     const finding = threadBody({ ...CLASS_FINDING, population: 1, summary: "One unchecked index" }, "single");
     pr.github([{ id: "T1", isResolved: false, body: finding }]);

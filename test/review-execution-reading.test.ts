@@ -454,7 +454,7 @@ describe("CRC-M19: CRC-M18 is retired with its diff-budget script, and the censu
     expect(reviewReadingReport(r)).not.toContain("coverage:");
   });
 
-  test("the tool-call census CRC-M13 needs is still computed and reported", () => {
+  test("the tool-call census is still computed and reported", () => {
     const r = reviewExecutionReading({
       executionFileRaw: executionFile(["Read", "Read", "mcp__github__submit_pending_pull_request_review"]),
       reviewsPosted: 1,

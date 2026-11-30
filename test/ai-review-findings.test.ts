@@ -1038,7 +1038,7 @@ describe("CRC-B7: a finding naming no file this PR touched is Pre-existing, not 
   });
 
   test("B7-3: the pre-existing finding is still REPORTED, never dropped", () => {
-    // CRC-B8 — a finding is never silently dropped. Demoted is not deleted:
+    // A finding is never silently dropped, which is one half of CRC-B8. Demoted is not deleted:
     // it leaves `blockingReported` and stays in `reported`, so the advisory
     // tail still carries it and a maintainer still sees it.
     const r = readAiReviewFindings(payloadOf("BLOCK", [at("lib/other.ts")]), scopeMeasured(["lib/mine.ts"]));
@@ -1862,7 +1862,7 @@ describe("#1879 — a claim about a test's outcome does not block", () => {
     );
     expect(r.blocked, "an unobserved test outcome still reddened the required check").toBe(false);
     expect(r.outcome).toBe("CLEAN");
-    // CRC-B8's half: demoted is not dropped. One finding in, one finding out.
+    // Demoted is not dropped, the half of CRC-B8 this case holds. One finding in, one finding out.
     expect(r.reported).toHaveLength(1);
     expect(r.blockingReported).toEqual([]);
     expect(r.detail.join("\n")).toContain("claims a test outcome, and no test ran");
