@@ -584,10 +584,10 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "[--head-sha <sha> | --pr <n> | --limit <n>] [--write]",
   },
   // #1663: published so that the required reviewer, which runs in a
-  // consumer's repository through `bunx rungate@<pin>`, CAN call it from its
-  // no-payload route once a release carries it. Nothing calls it yet: wiring
-  // that route is a later slice of the issue. A script outside this registry
-  // and `files` does not exist for that caller.
+  // consumer's repository through `bunx rungate@<pin>`, can call it. Its
+  // report step does, on both no-payload routes, with `--execution-file`
+  // only (#3132). A script outside this registry and `files` does
+  // not exist for that caller.
   "read-review-execution": {
     script: "scripts/read-review-execution.ts",
     summary: "Read what an AI review run did — tool calls by name, reviews posted — and refuse on UNMEASURED",

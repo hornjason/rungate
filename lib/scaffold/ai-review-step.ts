@@ -7231,6 +7231,21 @@ export const AI_REVIEW_APP_INSTALL_CAUSE =
 export const AI_REVIEW_FRESH_CWD =
   'rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir"';
 
+/**
+ * CRC-M13 (#3132): the command the report step runs on the no-payload routes,
+ * published in 0.8.51 (#3121). It reports what the reviewer READ (its tool
+ * calls by name, or none) apart from what it WROTE, which on these routes is
+ * no findings payload.
+ */
+export const AI_REVIEW_READING_COMMAND = "read-review-execution";
+
+/**
+ * The annotation title for that report, one per review run. A notice, not a
+ * warning: the route's own `AI_REVIEW_UNMEASURED_TITLE` warning already says
+ * the round is unmeasured, and this adds what the reviewer did inside it.
+ */
+export const AI_REVIEW_READING_TITLE = "AI review reading";
+
 export function buildReviewRunScript(version: string, depth: ReviewDepthDecision = AI_REVIEW_UNSET_DEPTH): string {
   const lever = turnBudgetLever(depth);
   // The exact command the success branch runs. Built here so the comments
@@ -7950,6 +7965,33 @@ record_waiver() {
   fi
 }
 
+# CRC-M13 (#3132). What the reviewer READ, said apart from what it WROTE.
+# Called from the two routes that have no findings payload and from nowhere
+# else, once per review run, over the merge step's every-run list.
+#
+# A sentence, never a verdict. The reader exits non-zero on every UNMEASURED
+# reading, and here every reading is one: this reviewer posts no GitHub
+# review and has no gather step, so the reader always adds
+# REVIEW_COUNT_UNAVAILABLE and DIFF_SCOPE_UNAVAILABLE. Its exit is printed
+# and never decides anything. Its own \`::\` lines are dropped, so its error
+# annotation does not stand beside this job's under a second title. Its
+# stderr is not captured: a \`bunx\` that could not run says why in the log.
+report_reading() {
+${roundTranscriptsShell("reading_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
+  local reading_k=0 reading_f reading_out reading_code
+  for reading_f in "\${reading_files[@]}"; do
+    reading_k=$((reading_k + 1))
+    reading_code=0
+    # One substitution, so its status is consumed here. Under pipefail that
+    # status is the reader's own, because sed exits 0.
+    reading_out="$(${AI_REVIEW_FRESH_CWD} && bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} ${AI_REVIEW_READING_COMMAND} --execution-file "\${reading_f}" | sed '/^::/d')" || reading_code=$?
+    if [ -z "\${reading_out}" ]; then
+      reading_out="the reader printed nothing, so no census was taken; any error it gave is in this step's log"
+    fi
+    echo "::notice title=${AI_REVIEW_READING_TITLE}::$(escape_annotation "run \${reading_k} of \${#reading_files[@]} (reader exit \${reading_code}): \${reading_out}")"
+  done
+}
+
 # #867, and FIRST, because on this event none of the readings below can hold.
 #
 # The job runs on \`merge_group\` so that a repository which has made
@@ -8405,6 +8447,8 @@ ${roundTranscriptsShell("round_execs", "    ")}
   fi
 
   echo "::warning title=${AI_REVIEW_UNMEASURED_TITLE}::$(escape_annotation "\${route}")"
+  # CRC-M13, before the waiver, so a waived run still says what was read.
+  report_reading
 
   # #1180. NO \${${AI_REVIEW_REQUIRE_VAR}} CHECK HERE — the refusal below is
   # unconditional. The flag governs the branches ABOVE, where no credential
@@ -8461,6 +8505,11 @@ else
 fi
 
 echo "::warning title=${AI_REVIEW_UNMEASURED_TITLE}::$(escape_annotation "\${route}")"
+# CRC-M13, on the no-payload half of this branch only: a payload on disk
+# means the reviewer wrote something, which is not the route this reports.
+if [ ! -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ]; then
+  report_reading
+fi
 
 # #1180, and unconditional for the reason the success branch above states.
 #
@@ -13434,6 +13483,10 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_EXECUTION_FILE_VAR}: \${{ steps.${AI_REVIEW_MERGE_STEP_ID}.outputs.execution_file }}`,
     // #2674. Every contributing run's transcript, for the two read-checks.
     `    ${AI_REVIEW_EXECUTION_LIST_VAR}: \${{ steps.${AI_REVIEW_MERGE_STEP_ID}.outputs.execution_list }}`,
+    // CRC-M13 (#3132). EVERY run's transcript, drafted or not, for the
+    // census the no-payload routes print: on those routes no run is in the
+    // contributing list above, and each run may have read differently.
+    `    ${AI_REVIEW_EVERY_RUN_LIST_VAR}: \${{ steps.${AI_REVIEW_MERGE_STEP_ID}.outputs.every_run_list }}`,
     // CRC-B1. The PATH, so the read-check can look for that exact string in
     // the transcript. #826 is why this is restated rather than inherited: a
     // step's `env:` does not carry to a later step, and the findings path

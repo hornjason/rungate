@@ -88,6 +88,7 @@ import {
   buildExecutionStageScript,
   AI_REVIEW_OVERRIDE_VALUE,
   AI_REVIEW_OVERRIDE_VAR,
+  AI_REVIEW_READING_TITLE,
   AI_REVIEW_UNMEASURED_TITLE,
   AI_REVIEW_APP_INSTALL_CAUSE,
   buildReviewRunScript,
@@ -1297,7 +1298,13 @@ describe("#803 / #2649: a non-zero exit with no payload names its likely cause, 
       run.stdout,
       "the step name lost its delimiters, so a reader cannot tell where it ends",
     ).toContain("'Run the AI review'");
-    const lines = run.stdout.trimEnd().split("\n");
+    // #3132: this route also prints one `AI review reading` notice per run.
+    // That is a second annotation by design, so it is set aside here; the
+    // count is about whether THIS annotation broke.
+    const lines = run.stdout
+      .trimEnd()
+      .split("\n")
+      .filter(l => !l.startsWith(`::notice title=${AI_REVIEW_READING_TITLE}::`));
     expect(lines.length, `the annotation broke into ${lines.length} lines:\n${run.stdout}`).toBe(1);
     expect(lines[0]).toStartWith(`::warning title=${AI_REVIEW_UNMEASURED_TITLE}::`);
     // stderr carries the #1180 refusal now and did not before. The property
