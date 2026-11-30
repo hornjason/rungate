@@ -18,7 +18,8 @@
  * Dropping the outcome override reds PD-11.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { spawnSync } from "child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -33,12 +34,31 @@ import {
   threadPopulationFrom,
 } from "../lib/scaffold/ai-review-findings";
 import {
+  AI_REVIEW_CARRY_BASENAME,
+  AI_REVIEW_CARRY_PATH_VAR,
+  AI_REVIEW_CARRY_STEP_ID,
+  AI_REVIEW_EVENT_VAR,
+  AI_REVIEW_GRAPHQL_VAR,
+  AI_REVIEW_JOB,
+  AI_REVIEW_LEDGER_API_VAR,
+  AI_REVIEW_LEDGER_PR_VAR,
+  AI_REVIEW_LEDGER_REPO_VAR,
+  AI_REVIEW_LEDGER_TOKEN_VAR,
   AI_REVIEW_OUTCOME_LINE,
+  AI_REVIEW_REPLIES_STEP_ID,
+  AI_REVIEW_REPLIES_TITLE,
   AI_REVIEW_REQUIRED_EXIT,
+  AI_REVIEW_RUN_STEP_ID,
+  AI_REVIEW_SNAPSHOT_ROUND_VAR,
   AI_REVIEW_THREAD_KEY_MARKER,
+  AI_REVIEW_THREADS_BASENAME,
+  AI_REVIEW_THREADS_PATH_VAR,
+  AI_REVIEW_THREADS_STEP_ID,
+  AI_REVIEW_WORKFLOW_FILE,
   buildCarryScript,
+  buildRepliesScript,
 } from "../lib/scaffold/ai-review-step";
-import { populationOwedFromThreads } from "../lib/ai-review-suppression";
+import { findingsUnansweredFromThreads, populationOwedFromThreads } from "../lib/ai-review-suppression";
 
 let SCRATCH = "";
 beforeAll(() => {
@@ -282,5 +302,353 @@ describe("CRC-N3: the class is flagged, counted by its own search, and held open
     const cleared = captured(() => main([cleanPayload()], null, null, null, undefined, answered));
     expect(cleared.code).toBe(0);
     expect(cleared.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} CLEAN`);
+  });
+});
+
+/**
+ * #3030. The population rule reads the threads' replies as they stand when the
+ * adjudicator decides, not as they stood when the job began.
+ *
+ * The carry step reads the threads seconds after the push. An author pushes a
+ * fix and then replies, so before this the replies to round N landed after
+ * round N+1 had read the threads, and that round refused replies that were
+ * there (DDB #2511 run 46296678708; rungate #3022, #3026, #3072).
+ * `AI_REVIEW_REPLIES_STEP_ID` re-reads them just before the adjudicator and
+ * rewrites only the replies, by thread id, so the repeat decision keeps the
+ * bodies and resolutions the carry step read before the reviewer.
+ *
+ * Each case runs the real carry script and the real re-read script under
+ * `bash -e` against a `curl` that answers the GraphQL POST from a file. The
+ * file is what GitHub holds at that moment, so a test changes it between the
+ * two steps the way a person replying between them would.
+ */
+describe("#3030: the population rule reads the replies as they stand when the adjudicator decides", () => {
+  type GqlThread = { id: string; isResolved: boolean; body: string; replies?: { body: string; bot?: boolean }[] };
+
+  /**
+   * One page of what the thread query asks for, holding these threads. A
+   * query that does not ask for each thread's `id` gets none, as from GitHub.
+   */
+  function graphqlAnswer(threads: readonly GqlThread[], withId: boolean): string {
+    return JSON.stringify({
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: threads.map(t => ({
+                ...(withId ? { id: t.id } : {}),
+                isResolved: t.isResolved,
+                comments: {
+                  nodes: [
+                    { body: t.body, author: { __typename: "Bot", login: "github-actions" } },
+                    ...(t.replies ?? []).map(r => ({
+                      body: r.body,
+                      author: r.bot === true ? { __typename: "Bot", login: "github-actions" } : { __typename: "User", login: "author" },
+                    })),
+                  ],
+                },
+              })),
+            },
+          },
+        },
+      },
+    });
+  }
+
+  /** A pull request on GitHub, and the two steps that read its threads. */
+  function rig() {
+    const dir = mkdtempSync(join(SCRATCH, "rig-"));
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const answer = join(dir, "graphql.json");
+    const answerNoId = join(dir, "graphql-no-id.json");
+    const calls = join(dir, "graphql-calls.txt");
+    writeFileSync(
+      join(bin, "curl"),
+      [
+        "#!/usr/bin/env bash",
+        'gql=no; body=""; prev=""',
+        'for a in "$@"; do case "$a" in *graphql*) gql=yes;; esac; [ "$prev" = "-d" ] && body="$a"; prev="$a"; done',
+        'if [ "$gql" = yes ]; then',
+        `  echo gql >> ${JSON.stringify(calls)}`,
+        `  case "$body" in *'nodes{id '*) cat ${JSON.stringify(answer)};; *) cat ${JSON.stringify(answerNoId)};; esac`,
+        "  exit 0",
+        "fi",
+        // Every REST read: the ledger's comment list, which is empty here.
+        "printf '[]'",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const work = join(dir, "work");
+    mkdirSync(work);
+    spawnSync("git", ["init", "-q", "-b", "main", "."], {
+      cwd: work,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    });
+    // Its own directory, so a case can make it unwritable without locking the scripts out.
+    const findings = join(dir, "findings");
+    mkdirSync(findings);
+    const threads = join(findings, AI_REVIEW_THREADS_BASENAME);
+    const env: Record<string, string> = {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      GITHUB_WORKSPACE: work,
+      [AI_REVIEW_LEDGER_PR_VAR]: "77",
+      [AI_REVIEW_LEDGER_REPO_VAR]: "o/r",
+      [AI_REVIEW_LEDGER_API_VAR]: "https://api.github.test",
+      [AI_REVIEW_LEDGER_TOKEN_VAR]: "t",
+      [AI_REVIEW_EVENT_VAR]: "pull_request",
+      [AI_REVIEW_GRAPHQL_VAR]: "https://api.github.test/graphql",
+      [AI_REVIEW_THREADS_PATH_VAR]: threads,
+      [AI_REVIEW_CARRY_PATH_VAR]: join(dir, AI_REVIEW_CARRY_BASENAME),
+      [AI_REVIEW_SNAPSHOT_ROUND_VAR]: "2",
+    };
+    const run = (name: string, script: string, extra: Record<string, string> = {}) => {
+      const path = join(dir, `${name}.sh`);
+      writeFileSync(path, script);
+      const r = spawnSync("bash", ["-e", path], { cwd: work, env: { ...env, ...extra }, encoding: "utf8", timeout: 60_000 });
+      return { code: r.status, out: `${r.stdout}${r.stderr}` };
+    };
+    return {
+      /** What GitHub holds from now on. */
+      github: (t: readonly GqlThread[]) => {
+        writeFileSync(answer, graphqlAnswer(t, true));
+        writeFileSync(answerNoId, graphqlAnswer(t, false));
+      },
+      githubRaw: (text: string) => {
+        writeFileSync(answer, text);
+        writeFileSync(answerNoId, text);
+      },
+      carry: (extra: Record<string, string> = {}) => run("carry", buildCarryScript(), extra),
+      replies: (extra: Record<string, string> = {}) => run("replies", buildRepliesScript(), extra),
+      /** The thread list as the adjudicator would read it now. */
+      list: () => (existsSync(threads) ? readFileSync(threads, "utf8") : null),
+      /** Make the list's directory unwritable (`true`) or writable again. */
+      readOnly: (on: boolean) => chmodSync(findings, on ? 0o555 : 0o755),
+      /** How many GraphQL requests have been made so far. */
+      queries: () => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0),
+    };
+  }
+
+  const classBody = threadBody(CLASS_FINDING, "k");
+  const owedCount = (text: string | null) => {
+    const r = populationOwedFromThreads(text);
+    return r.status === "MEASURED" ? r.owed.length : r.status;
+  };
+
+  test("LR-1: a population reply posted between the carry step and the adjudicator is read as stated", () => {
+    const pr = rig();
+    pr.github([{ id: "T1", isResolved: true, body: classBody }]);
+    expect(pr.carry().code).toBe(0);
+    // What the adjudicator read before #3030: the carry step's read, which owes.
+    expect(owedCount(pr.list())).toBe(1);
+
+    // The author replies while the reviewer runs.
+    pr.github([{ id: "T1", isResolved: true, body: classBody, replies: [{ body: STATED }] }]);
+    const step = pr.replies();
+    expect(step.code, step.out).toBe(0);
+    expect(owedCount(pr.list()), `${pr.list()}\n${step.out}`).toBe(0);
+
+    const r = captured(() => main([cleanPayload()], null, null, null, undefined, populationOwedFromThreads(pr.list())));
+    expect(r.code).toBe(0);
+    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} CLEAN`);
+  });
+
+  test("LR-2: the same reply posted after the adjudicator decided is not read by that round", () => {
+    const pr = rig();
+    pr.github([{ id: "T1", isResolved: true, body: classBody }]);
+    expect(pr.carry().code).toBe(0);
+    expect(pr.replies().code).toBe(0);
+    const decided = pr.list();
+    const r = captured(() => main([cleanPayload()], null, null, null, undefined, populationOwedFromThreads(decided)));
+    expect(r.code).toBe(AI_REVIEW_REQUIRED_EXIT);
+    expect(r.lines).toContain(`${AI_REVIEW_OUTCOME_LINE} BLOCKED`);
+
+    // The reply lands after the decision. Nothing after the re-read reads the threads again.
+    pr.github([{ id: "T1", isResolved: true, body: classBody, replies: [{ body: STATED }] }]);
+    expect(pr.list()).toBe(decided);
+    expect(owedCount(pr.list())).toBe(1);
+  });
+
+  test("LR-3: only the replies move; bodies, resolution and the set of threads stay as the carry step read them", () => {
+    const pr = rig();
+    const open = threadBody({ ...CLASS_FINDING, summary: "Open at the carry step" }, "open");
+    pr.github([
+      { id: "T1", isResolved: false, body: open },
+      { id: "T2", isResolved: true, body: classBody },
+    ]);
+    expect(pr.carry().code).toBe(0);
+    const before = JSON.parse(pr.list()!) as Record<string, unknown>[];
+
+    // By adjudication: T1 resolved and edited, T2 answered, and this round's
+    // poster has opened T3, a class finding nobody could have answered yet.
+    const raisedNow = threadBody({ ...CLASS_FINDING, summary: "Raised this round" }, "now");
+    pr.github([
+      { id: "T1", isResolved: true, body: `${open}\nedited`, replies: [{ body: "fixed in abc1234" }] },
+      { id: "T2", isResolved: true, body: classBody, replies: [{ body: STATED }] },
+      { id: "T3", isResolved: false, body: raisedNow },
+    ]);
+    expect(pr.replies().code).toBe(0);
+    const after = JSON.parse(pr.list()!) as Record<string, unknown>[];
+
+    const withoutReplies = (l: Record<string, unknown>[]) => l.map(({ replies: _r, ...rest }) => rest);
+    expect(withoutReplies(after)).toEqual(withoutReplies(before));
+    expect(after.map(t => (t.replies as { body: string }[]).map(r => r.body))).toEqual([["fixed in abc1234"], [STATED]]);
+    // T1 still owes (its reply states no population); T3 is not owed on the round that raised it.
+    const owed = populationOwedFromThreads(pr.list());
+    expect(owed.status === "MEASURED" ? owed.owed.map(o => o.includes("Open at the carry step")) : owed).toEqual([true]);
+  });
+
+  test("LR-4: a reply is credited to its own thread by id, whatever order the re-read lists them in", () => {
+    const pr = rig();
+    // Two threads with the same first comment, the shape a re-posted finding has.
+    pr.github([
+      { id: "T1", isResolved: false, body: classBody },
+      { id: "T2", isResolved: false, body: classBody },
+    ]);
+    expect(pr.carry().code).toBe(0);
+    pr.github([
+      { id: "T2", isResolved: false, body: classBody, replies: [{ body: STATED }] },
+      { id: "T1", isResolved: false, body: classBody },
+    ]);
+    expect(pr.replies().code).toBe(0);
+    const after = JSON.parse(pr.list()!) as { id: string; replies: { body: string }[] }[];
+    expect(after.map(t => [t.id, t.replies.length])).toEqual([
+      ["T1", 0],
+      ["T2", 1],
+    ]);
+    expect(owedCount(pr.list())).toBe(1);
+  });
+
+  test("LR-5: a re-read that fails leaves the carry step's list byte for byte, and says so", () => {
+    const pr = rig();
+    pr.github([{ id: "T1", isResolved: true, body: classBody }]);
+    expect(pr.carry().code).toBe(0);
+    const carried = pr.list();
+    pr.githubRaw(JSON.stringify({ errors: [{ message: "Bad credentials" }] }));
+    const step = pr.replies();
+    expect(step.code).toBe(0);
+    expect(pr.list()).toBe(carried);
+    expect(step.out).toContain(`::warning title=${AI_REVIEW_REPLIES_TITLE}::`);
+    expect(step.out).toContain("Bad credentials");
+    // One warning, naming the cause: nothing after the refused read runs.
+    expect(step.out.match(/::warning /g)).toHaveLength(1);
+  });
+
+  test("LR-6: with no list to refresh, or no pull request, it neither queries nor writes", () => {
+    const answered: GqlThread[] = [{ id: "T1", isResolved: true, body: classBody, replies: [{ body: STATED }] }];
+    // The carry step could not read the threads. The adjudicator names that
+    // refusal, and a list written here would turn it into a reading.
+    const unread = rig();
+    unread.github(answered);
+    expect(unread.replies().code).toBe(0);
+    expect(unread.list()).toBeNull();
+    expect(unread.queries()).toBe(0);
+
+    // A merge_group entry: no pull request, so the carry step wrote an empty
+    // list without asking, and the re-read does not ask either.
+    const mergeGroup = { [AI_REVIEW_EVENT_VAR]: "merge_group" };
+    const mg = rig();
+    mg.github(answered);
+    expect(mg.carry(mergeGroup).code).toBe(0);
+    expect(mg.list()).toBe("[]");
+    expect(mg.replies(mergeGroup).code).toBe(0);
+    expect(mg.list()).toBe("[]");
+    expect(mg.queries()).toBe(0);
+  });
+
+  test("LR-7: CRC-B8's answer rule reads the re-read replies too", () => {
+    const pr = rig();
+    const finding = threadBody({ ...CLASS_FINDING, population: 1, summary: "One unchecked index" }, "single");
+    pr.github([{ id: "T1", isResolved: false, body: finding }]);
+    expect(pr.carry().code).toBe(0);
+    const early = findingsUnansweredFromThreads(pr.list());
+    expect(early.status === "MEASURED" ? early.unanswered.length : early).toBe(1);
+    pr.github([{ id: "T1", isResolved: false, body: finding, replies: [{ body: "fixed in abc1234" }] }]);
+    expect(pr.replies().code).toBe(0);
+    expect(findingsUnansweredFromThreads(pr.list())).toEqual({ status: "MEASURED", unanswered: [] });
+  });
+
+  /**
+   * #3107 review, round 1: GraphQL answers a thread the token cannot see with
+   * a null node. The reshape turns it into an entry whose fields are all null,
+   * not a null, and every reader skips an entry whose body is not a string.
+   */
+  test("LR-9: a null thread node reaches the list as an all-null entry, and the re-read leaves it alone", () => {
+    const withNull = (threads: GqlThread[]) => {
+      const answer = JSON.parse(graphqlAnswer(threads, true));
+      answer.data.repository.pullRequest.reviewThreads.nodes.unshift(null);
+      return JSON.stringify(answer);
+    };
+    const unreadable = { id: null, isResolved: null, body: null, replies: [] };
+    const pr = rig();
+    pr.githubRaw(withNull([{ id: "T1", isResolved: true, body: classBody }]));
+    expect(pr.carry().code).toBe(0);
+    expect((JSON.parse(pr.list()!) as unknown[])[0]).toEqual(unreadable);
+    expect(owedCount(pr.list())).toBe(1);
+
+    pr.githubRaw(withNull([{ id: "T1", isResolved: true, body: classBody, replies: [{ body: STATED }] }]));
+    const step = pr.replies();
+    expect(step.out).not.toContain("::warning");
+    const after = JSON.parse(pr.list()!) as unknown[];
+    expect(after).toHaveLength(2);
+    expect(after[0]).toEqual(unreadable);
+    expect(owedCount(pr.list())).toBe(0);
+  });
+
+  /**
+   * #3107 review, round 2: the step says every path exits 0, and the runner
+   * runs it under `bash -e`. A write that fails inside `threads_fetch` used to
+   * abort the step, and the adjudicator after it did not run.
+   */
+  test("LR-10: a re-read whose write fails still exits 0, leaves the list, and says so once", () => {
+    const pr = rig();
+    pr.github([{ id: "T1", isResolved: true, body: classBody }]);
+    expect(pr.carry().code).toBe(0);
+    const carried = pr.list();
+    pr.github([{ id: "T1", isResolved: true, body: classBody, replies: [{ body: STATED }] }]);
+    pr.readOnly(true);
+    let step: { code: number | null; out: string };
+    try {
+      step = pr.replies();
+    } finally {
+      pr.readOnly(false);
+    }
+    expect(step.code, step.out).toBe(0);
+    expect(pr.list()).toBe(carried);
+    expect(step.out).toContain(`::warning title=${AI_REVIEW_REPLIES_TITLE}::`);
+    expect(step.out.match(/::warning /g)).toHaveLength(1);
+  });
+
+  test("LR-8: in the generated job the re-read runs after the poster and is the last step before the adjudicator", () => {
+    const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", AI_REVIEW_WORKFLOW_FILE), "utf8");
+    const steps = (Bun.YAML.parse(yml) as any).jobs[AI_REVIEW_JOB].steps as { id?: string; env?: Record<string, string> }[];
+    const at = (id: string) => steps.findIndex(s => s.id === id);
+    expect(at(AI_REVIEW_REPLIES_STEP_ID)).toBeGreaterThan(at(AI_REVIEW_THREADS_STEP_ID));
+    expect(at(AI_REVIEW_THREADS_STEP_ID)).toBeGreaterThan(at(AI_REVIEW_CARRY_STEP_ID));
+    expect(at(AI_REVIEW_RUN_STEP_ID) - at(AI_REVIEW_REPLIES_STEP_ID)).toBe(1);
+    // It rewrites the list the carry step wrote and the adjudicator reads: one path.
+    const path = (id: string) => steps[at(id)]!.env?.[AI_REVIEW_THREADS_PATH_VAR];
+    expect(path(AI_REVIEW_REPLIES_STEP_ID)).toBeDefined();
+    expect(path(AI_REVIEW_REPLIES_STEP_ID)).toBe(path(AI_REVIEW_CARRY_STEP_ID));
+    expect(path(AI_REVIEW_REPLIES_STEP_ID)).toBe(path(AI_REVIEW_RUN_STEP_ID));
+  });
+
+  /**
+   * #3107 review, round 2: the gap between the re-read and the adjudicator's
+   * read is the adjudicator's `bunx` start. It was 0.21 s on #3107's run
+   * because the cache was warm, and it is warm by construction: the poster,
+   * which runs whenever the adjudicator has a payload to read on a pull
+   * request, runs the same `bunx rungate@<pin>` two steps earlier.
+   */
+  test("LR-11: the poster runs the adjudicator's own bunx pin before the re-read, so the adjudicator starts warm", () => {
+    const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", AI_REVIEW_WORKFLOW_FILE), "utf8");
+    const steps = (Bun.YAML.parse(yml) as any).jobs[AI_REVIEW_JOB].steps as { id?: string; run?: string }[];
+    const at = (id: string) => steps.findIndex(s => s.id === id);
+    const pin = (id: string) => /bunx (rungate@[^\s"]+)/.exec(steps[at(id)]!.run ?? "")?.[1];
+    expect(pin(AI_REVIEW_RUN_STEP_ID)).toBeDefined();
+    expect(pin(AI_REVIEW_THREADS_STEP_ID)).toBe(pin(AI_REVIEW_RUN_STEP_ID));
+    expect(at(AI_REVIEW_THREADS_STEP_ID)).toBeLessThan(at(AI_REVIEW_REPLIES_STEP_ID));
   });
 });

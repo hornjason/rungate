@@ -1414,9 +1414,10 @@ describe("AC-T1 (AC-1): the carry step writes the review threads", () => {
       ],
     });
     // `replies` since #1818 (CRC-N7): each thread's later comments, none here.
+    // `id` since #3030, which this rig's threads do not carry.
     expect(JSON.parse(r.threads!)).toEqual([
-      { isResolved: true, body: keyed(`${KEY} one`), replies: [] },
-      { isResolved: false, body: keyed(`${KEY} two`), replies: [] },
+      { id: null, isResolved: true, body: keyed(`${KEY} one`), replies: [] },
+      { id: null, isResolved: false, body: keyed(`${KEY} two`), replies: [] },
     ]);
   });
 
@@ -1488,10 +1489,9 @@ describe("AC-T1 (AC-1): the carry step writes the review threads", () => {
     // Performed. Without this row every assertion above is satisfied by a
     // step that writes the file for some other reason.
     const real = buildCarryScript();
-    const mutant = real.replace(
-      `printf '%s' "\${threads_acc}" > "\${${AI_REVIEW_THREADS_PATH_VAR}}"`,
-      ":",
-    );
+    // #3030: `threads_fetch` writes to the path it is handed, which the
+    // carry step hands as this variable.
+    const mutant = real.replace(`printf '%s' "\${threads_acc}" > "\${threads_out}"`, ":");
     expect(mutant, "the thread write was not found, so nothing was mutated").not.toBe(real);
     const pages = [[{ isResolved: false, body: keyed(KEY) }]];
     const m = runCarry({ threadPages: pages, script: mutant });
@@ -1499,16 +1499,17 @@ describe("AC-T1 (AC-1): the carry step writes the review threads", () => {
     expect(runCarry({ threadPages: pages }).threads).not.toBeNull();
   });
 
-  test("AC-T1i: the path is declared in the three steps that use it", () => {
+  test("AC-T1i: the path is declared in the four steps that use it", () => {
     // One writer and TWO readers — the adjudicator and the thread poster —
     // and a step's `env:` does not carry forward. The poster is the one that
     // can open a duplicate, so a declaration missing there is AC-3 failing
-    // while AC-1 looks satisfied.
+    // while AC-1 looks satisfied. The fourth since #3030: the step that
+    // re-reads the replies just before the adjudicator.
     const yml = readFileSync(WORKFLOW, "utf8");
     const declarations = yml
       .split("\n")
       .filter(l => new RegExp(`^\\s+${AI_REVIEW_THREADS_PATH_VAR}: \\S`).test(l));
-    expect(declarations, declarations.join("\n")).toHaveLength(3);
+    expect(declarations, declarations.join("\n")).toHaveLength(4);
     expect(new Set(declarations.map(l => l.trim())).size, "the steps name different paths").toBe(1);
     expect(yml).toContain(`/${AI_REVIEW_THREADS_BASENAME}`);
   });
@@ -1737,10 +1738,7 @@ describe("AC-C10 (AC-2): a zero-byte thread file carries, rather than breaking t
   // interrupted job produces. The block under test is not touched.
   const truncatingWriter = () => {
     const real = buildCarryScript();
-    const mutant = real.replace(
-      `printf '%s' "\${threads_acc}" > "\${${AI_REVIEW_THREADS_PATH_VAR}}"`,
-      `: > "\${${AI_REVIEW_THREADS_PATH_VAR}}"`,
-    );
+    const mutant = real.replace(`printf '%s' "\${threads_acc}" > "\${threads_out}"`, `: > "\${threads_out}"`);
     expect(mutant, "the thread write was not found, so no empty file was produced").not.toBe(real);
     return mutant;
   };
@@ -1876,7 +1874,8 @@ describe("AC-T3 (AC-4): the end of pagination is read as a value, not an exit co
   test("AC-T3a: the control — hasNextPage false ends the walk and WRITES", () => {
     const r = runCarry({ threadsRaw: JSON.stringify(page(one, { hasNextPage: false, endCursor: null })) });
     expect(r.threads, `${r.stdout}${r.stderr}`).not.toBeNull();
-    expect(JSON.parse(r.threads!)).toEqual([{ isResolved: false, body: "k", replies: [] }]);
+    // `id` since #3030, which this page's thread does not carry.
+    expect(JSON.parse(r.threads!)).toEqual([{ id: null, isResolved: false, body: "k", replies: [] }]);
   });
 
   test("AC-T3b: an ABSENT pageInfo is UNMEASURED, not a complete read", () => {

@@ -64,6 +64,7 @@ import {
   buildPersistScript,
   buildPlanEvidenceScript,
   buildPrepareScript,
+  buildRepliesScript,
   buildRestoreScript,
   buildReviewRunScript,
   buildReviewRunStep,
@@ -355,6 +356,7 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildPersistScript", script: buildPersistScript() },
     { name: "buildThreadsScript", script: buildThreadsScript(version) },
     { name: "buildExecutionStageScript", script: buildExecutionStageScript() },
+    { name: "buildRepliesScript", script: buildRepliesScript() },
     { name: "buildReviewRunScript", script: buildReviewRunScript(version, depth) },
     { name: "buildDisarmScript", script: buildDisarmScript() },
   ];

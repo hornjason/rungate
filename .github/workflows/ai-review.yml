@@ -1,4 +1,4 @@
-# generated-sha: add3e7f1825279b5
+# generated-sha: f7f3d4d458d0602f
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -960,6 +960,7 @@ jobs:
           }
 
           threads_fetch() {
+            local threads_out="$1"
             if ! command -v jq >/dev/null 2>&1; then
               threads_unmeasured "jq is not on this runner and the GraphQL response is JSON."
               return 0
@@ -981,7 +982,7 @@ jobs:
               return 0
             fi
 
-            query='query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{isResolved comments(first:50){nodes{body author{__typename login}}}}}}}}'
+            query='query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id isResolved comments(first:50){nodes{body author{__typename login}}}}}}}}'
 
             threads_acc='[]'
             threads_cursor=''
@@ -1011,7 +1012,7 @@ jobs:
               fi
 
               if ! threads_acc=$(printf '%s' "${response}" | jq -c --argjson acc "${threads_acc}" \
-                '$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
+                '$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
                 threads_unmeasured "the review threads on page ${threads_page} could not be reshaped."
                 return 0
               fi
@@ -1021,7 +1022,10 @@ jobs:
                 return 0
               fi
               if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
-                printf '%s' "${threads_acc}" > "${AI_REVIEW_THREADS_PATH}"
+                if ! printf '%s' "${threads_acc}" > "${threads_out}"; then
+                  rm -f "${threads_out}" 2>/dev/null || :
+                  threads_unmeasured "the thread list could not be written to ${threads_out}."
+                fi
                 return 0
               fi
               if ! threads_cursor=$(printf '%s' "${response}" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor // ""'); then
@@ -1041,7 +1045,7 @@ jobs:
             if [ "${AI_REVIEW_EVENT:-}" = merge_group ] || [ -z "${AI_REVIEW_LEDGER_PR:-}" ]; then
               printf '[]' > "${AI_REVIEW_THREADS_PATH}"
             else
-              threads_fetch
+              threads_fetch "${AI_REVIEW_THREADS_PATH}"
             fi
           fi
 
@@ -4377,6 +4381,142 @@ jobs:
           name: ai-review-execution-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: ignore
           retention-days: 1
+      - name: Re-read the review threads' replies just before the adjudicator decides
+        id: ai-review-replies
+        env:
+          AI_REVIEW_LEDGER_PR: ${{ github.event.pull_request.number }}
+          AI_REVIEW_LEDGER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AI_REVIEW_LEDGER_REPO: ${{ github.repository }}
+          AI_REVIEW_EVENT: ${{ github.event_name }}
+          AI_REVIEW_GRAPHQL_URL: ${{ github.graphql_url }}
+          AI_REVIEW_THREADS_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-threads.json
+        run: |
+          set -uo pipefail
+
+          escape_annotation() {
+            local v="$1"
+            v="${v//%/%25}"
+            v="${v//$'\r'/%0D}"
+            v="${v//$'\n'/%0A}"
+            printf '%s' "${v}"
+          }
+
+          threads_unmeasured() {
+            echo "::warning title=AI review replies not re-read::$(escape_annotation "the review threads' replies could not be re-read before the adjudicator decided, so a reply posted after this job started is not read: $1")"
+          }
+
+          threads_fetch() {
+            local threads_out="$1"
+            if ! command -v jq >/dev/null 2>&1; then
+              threads_unmeasured "jq is not on this runner and the GraphQL response is JSON."
+              return 0
+            fi
+            if [ -z "${AI_REVIEW_LEDGER_TOKEN:-}" ] || [ -z "${AI_REVIEW_LEDGER_REPO:-}" ]; then
+              threads_unmeasured "the API token or the repository name is missing from this step's environment."
+              return 0
+            fi
+            graphql="${AI_REVIEW_GRAPHQL_URL:-https://api.github.com/graphql}"
+            owner="${AI_REVIEW_LEDGER_REPO%%/*}"
+            name="${AI_REVIEW_LEDGER_REPO#*/}"
+            case "${AI_REVIEW_LEDGER_REPO}" in
+              */*/*) repo_addressable=no ;;
+              */*) repo_addressable=yes ;;
+              *) repo_addressable=no ;;
+            esac
+            if [ "${repo_addressable}" != "yes" ] || [ -z "${owner}" ] || [ -z "${name}" ]; then
+              threads_unmeasured "the repository name '${AI_REVIEW_LEDGER_REPO}' is not owner/name, so the query could not be addressed."
+              return 0
+            fi
+
+            query='query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id isResolved comments(first:50){nodes{body author{__typename login}}}}}}}}'
+
+            threads_acc='[]'
+            threads_cursor=''
+            threads_page=1
+            while [ "${threads_page}" -le 20 ]; do
+              if ! request=$(jq -c -n --arg q "${query}" --arg owner "${owner}" --arg name "${name}" \
+                --argjson number "${AI_REVIEW_LEDGER_PR}" --arg cursor "${threads_cursor}" \
+                '{query:$q,variables:{owner:$owner,name:$name,number:$number,cursor:(if $cursor=="" then null else $cursor end)}}'); then
+                threads_unmeasured "the GraphQL request body could not be built."
+                return 0
+              fi
+
+              if ! response=$(curl -sS -f -X POST \
+                -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "${request}" "${graphql}"); then
+                threads_unmeasured "the GraphQL query failed on page ${threads_page}."
+                return 0
+              fi
+              if printf '%s' "${response}" | jq -e 'has("errors")' >/dev/null 2>&1; then
+                threads_unmeasured "GraphQL returned errors on page ${threads_page}: $(printf '%s' "${response}" | jq -r '[.errors[]?.message] | join("; ")')"
+                return 0
+              fi
+              if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.nodes | type == "array"' >/dev/null 2>&1; then
+                threads_unmeasured "the GraphQL response held no review-thread list on page ${threads_page}."
+                return 0
+              fi
+
+              if ! threads_acc=$(printf '%s' "${response}" | jq -c --argjson acc "${threads_acc}" \
+                '$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
+                threads_unmeasured "the review threads on page ${threads_page} could not be reshaped."
+                return 0
+              fi
+
+              if ! printf '%s' "${response}" | jq -e '(.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage | type) == "boolean"' >/dev/null 2>&1; then
+                threads_unmeasured "the GraphQL response on page ${threads_page} carried no boolean pageInfo.hasNextPage, so the end of the list could not be established."
+                return 0
+              fi
+              if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
+                if ! printf '%s' "${threads_acc}" > "${threads_out}"; then
+                  rm -f "${threads_out}" 2>/dev/null || :
+                  threads_unmeasured "the thread list could not be written to ${threads_out}."
+                fi
+                return 0
+              fi
+              if ! threads_cursor=$(printf '%s' "${response}" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor // ""'); then
+                threads_unmeasured "the cursor for page $((threads_page + 1)) could not be read."
+                return 0
+              fi
+              if [ -z "${threads_cursor}" ]; then
+                threads_unmeasured "GraphQL reported another page and gave no cursor to reach it."
+                return 0
+              fi
+              threads_page=$((threads_page + 1))
+            done
+            threads_unmeasured "this pull request has more than 20 pages of review threads, so the list was not read to its end."
+          }
+
+          list="${AI_REVIEW_THREADS_PATH:-}"
+          if [ -z "${list}" ] || [ ! -s "${list}" ]; then
+            exit 0
+          fi
+          if [ "${AI_REVIEW_EVENT:-}" = merge_group ] || [ -z "${AI_REVIEW_LEDGER_PR:-}" ]; then
+            exit 0
+          fi
+
+          late="${list}.late"
+          rm -f "${late}" 2>/dev/null || :
+          threads_fetch "${late}"
+          if [ ! -f "${late}" ]; then
+            exit 0
+          fi
+
+          if ! refreshed=$(jq -c --slurpfile late "${late}" '
+            ([$late[0][]? | select(type == "object" and (.id | type) == "string") | {key: .id, value: .replies}] | from_entries) as $now
+            | map(if type == "object" and (.id | type) == "string" then (.id as $id | if ($now | has($id)) then .replies = $now[$id] else . end) else . end)
+          ' "${list}"); then
+            threads_unmeasured "the re-read list could not be merged into the carry step's."
+            rm -f "${late}" 2>/dev/null || :
+            exit 0
+          fi
+          rm -f "${late}" 2>/dev/null || :
+          if ! { printf '%s' "${refreshed}" > "${list}.new" && mv "${list}.new" "${list}"; }; then
+            rm -f "${list}.new" 2>/dev/null || :
+            threads_unmeasured "the re-read replies could not be written."
+            exit 0
+          fi
+          echo "ai-review replies: re-read just before the adjudicator decides"
       - name: Report whether the AI review ran
         id: ai-review-run
         env:
