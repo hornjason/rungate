@@ -291,15 +291,15 @@ export function secondOpinionReason(path: unknown): SecondOpinionReason | null {
  * person, whatever its tier says.
  *
  * It takes the same input as `classifyChange`, so CRC-E2 holds for it too:
- * nothing in `ChangeUnderReview` names who wrote the change. A list it cannot
- * read gets `null`, never `asksForPerson: false`, because "I could not read
- * this" is not "nobody is needed".
+ * nothing in `ChangeUnderReview` names who wrote the change. It refuses
+ * exactly where `classifyChange` refuses, through the same `admit`, so one
+ * change never gets an answer from one entry point and UNMEASURED from the
+ * other. A refusal is `null`, never `asksForPerson: false`, because "I could
+ * not read this" is not "nobody is needed".
  */
 export function secondOpinion(change: ChangeUnderReview): SecondOpinion | null {
-  const { changedFiles } = change;
-  if (changedFiles === null || changedFiles.length === 0) return null;
-  if (changedFiles.some(p => normaliseRepoPath(p) === null)) return null;
-  return opinionOn(changedFiles);
+  const admitted = admit(change);
+  return admitted.refused === null ? opinionOn(admitted.changedFiles) : null;
 }
 
 /** The second classifier over a list already known to be readable. */
@@ -319,26 +319,31 @@ function opinionOn(changedFiles: readonly unknown[]): SecondOpinion {
 }
 
 /**
- * Read a change and say which tier it is in, or refuse.
+ * The one place a change is refused, for both entry points.
  *
- * The order is deliberate and is the same ordering lesson as the filing gate:
- * **refusals are read before escalations are counted.** A list with an
- * unreadable entry is UNMEASURED even if another entry already forced HIGH,
- * because "HIGH, and also I could not read part of this" is a reading the
- * caller must see rather than one it should be spared.
+ * `classifyChange` and `secondOpinion` both read a change through this, so
+ * they cannot disagree about whether it was readable: a second copy of these
+ * checks would be a second decider that agrees with the first until one of
+ * them is edited.
  */
-export function classifyChange(change: ChangeUnderReview): RiskReading {
-  const detail: string[] = [];
-  const { changedFiles, linesChanged, sensitivePaths = [] } = change;
+type Admission =
+  | { readonly refused: RiskReading }
+  | { readonly refused: null; readonly changedFiles: readonly unknown[] };
+
+function admit(change: ChangeUnderReview): Admission {
+  const { changedFiles, sensitivePaths = [] } = change;
+  const refuse = (refusals: RiskRefusal[], detail: string[]): Admission => ({
+    refused: unmeasured(refusals, detail),
+  });
 
   if (changedFiles === null) {
-    return unmeasured(["CHANGED_FILES_UNREADABLE"], [
+    return refuse(["CHANGED_FILES_UNREADABLE"], [
       "The changed-file list could not be read. A change whose extent is " +
         "unknown is UNMEASURED, never low risk.",
     ]);
   }
   if (changedFiles.length === 0) {
-    return unmeasured(["CHANGED_FILES_EMPTY"], [
+    return refuse(["CHANGED_FILES_EMPTY"], [
       "The changed-file list was read and is empty. Either the change " +
         "touches nothing, or the list was produced wrongly; those are " +
         "different facts and neither is low risk.",
@@ -353,7 +358,7 @@ export function classifyChange(change: ChangeUnderReview): RiskReading {
     s => normaliseRepoPath(typeof s === "string" ? s.replace(/\/+$/, "") : s) === null,
   );
   if (badPrefixes.length > 0) {
-    return unmeasured(["SENSITIVE_PATH_UNREADABLE"], [
+    return refuse(["SENSITIVE_PATH_UNREADABLE"], [
       `${badPrefixes.length} configured sensitive path(s) could not be read ` +
         `as a repository path: ` +
         `${badPrefixes.slice(0, 3).map(p => JSON.stringify(p)).join(", ")}. ` +
@@ -366,7 +371,7 @@ export function classifyChange(change: ChangeUnderReview): RiskReading {
 
   const unreadable = changedFiles.filter(p => normaliseRepoPath(p) === null);
   if (unreadable.length > 0) {
-    return unmeasured(["CHANGED_FILE_UNREADABLE"], [
+    return refuse(["CHANGED_FILE_UNREADABLE"], [
       `${unreadable.length} of ${changedFiles.length} changed-file entr(ies) ` +
         `could not be read as a repository path: ` +
         `${unreadable.slice(0, 3).map(p => JSON.stringify(p)).join(", ")}. ` +
@@ -374,6 +379,25 @@ export function classifyChange(change: ChangeUnderReview): RiskReading {
         `against a sensitive prefix.`,
     ]);
   }
+
+  return { refused: null, changedFiles };
+}
+
+/**
+ * Read a change and say which tier it is in, or refuse.
+ *
+ * The order is deliberate and is the same ordering lesson as the filing gate:
+ * **refusals are read before escalations are counted.** A list with an
+ * unreadable entry is UNMEASURED even if another entry already forced HIGH,
+ * because "HIGH, and also I could not read part of this" is a reading the
+ * caller must see rather than one it should be spared.
+ */
+export function classifyChange(change: ChangeUnderReview): RiskReading {
+  const detail: string[] = [];
+  const admitted = admit(change);
+  if (admitted.refused !== null) return admitted.refused;
+  const { changedFiles } = admitted;
+  const { linesChanged, sensitivePaths = [] } = change;
 
   // CRC-E3: asked once the list is known to be readable, before the tier is
   // known, so its answer cannot depend on the tier's.
@@ -408,9 +432,13 @@ export function classifyChange(change: ChangeUnderReview): RiskReading {
     return at("medium", ["SIZE"], detail, second);
   }
 
+  // The tier's sentence says to arm auto-merge. Beside a second classifier
+  // that asks for a person it would contradict the count, so it is left out
+  // and `at` says why a person is needed instead.
   detail.push(
     `${changedFiles.length} file(s) and ${linesChanged} line(s) changed, no ` +
-      `sensitive path touched. ${RISK_TIERS.low.meaning}`,
+      `sensitive path touched.` +
+      (second.asksForPerson ? "" : ` ${RISK_TIERS.low.meaning}`),
   );
   return at("low", ["NO_ESCALATION"], detail, second);
 }

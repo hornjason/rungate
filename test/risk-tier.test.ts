@@ -227,6 +227,25 @@ describe("CRC-E4: any CI workflow file, and any owner path, always needs a human
         "bypasses the mutations that prove CRC-E4 and CRC-E3 can fail — route " +
         "it through one of them instead",
     ).toBe(floor + second);
+    // A count of one spelling is narrower than what it detects: a prefix
+    // compared with `startsWith` passes the count above. So the other common
+    // spellings of a prefix comparison are refused anywhere in the file,
+    // and `underPrefix` is the only one left.
+    const otherSpellings: [string, RegExp][] = [
+      ["startsWith", /\.startsWith\(/],
+      ["indexOf", /\.indexOf\(/],
+      ["substring / substr", /\.substr(?:ing)?\(/],
+      ["a slice compared", /\.slice\(0,[^)]*\)\s*[!=]==/],
+      ["an anchored regex test", /\/\^[^/\n]*\/[a-z]*\.test\(/],
+      ["an anchored regex match", /\.match\(\/\^/],
+    ];
+    for (const [name, spelling] of otherSpellings) {
+      expect(
+        spelling.test(code),
+        `lib/risk-tier.ts compares a prefix with ${name}, outside the two ` +
+          "decision sites — use underPrefix inside one of them instead",
+      ).toBe(false);
+    }
   });
 });
 
@@ -255,6 +274,9 @@ describe("CRC-E3: a second classifier asks for a person even when the tier says 
       expect(r.secondOpinion?.asksForPerson, file).toBe(true);
       expect(r.secondOpinion?.reasons, file).toEqual(["DEPENDENCY_MANIFEST"]);
       expect(r.humansRequired, file).toBe(1);
+      // The detail must not tell a reader to arm auto-merge beside a count of
+      // one person: the reading would contradict itself.
+      expect(r.detail.join("\n"), file).not.toContain(RISK_TIERS.low.meaning);
     }
   });
 
@@ -292,6 +314,9 @@ describe("CRC-E3: a second classifier asks for a person even when the tier says 
     expect(low.tier).toBe("low");
     expect(low.secondOpinion?.asksForPerson).toBe(false);
     expect(low.humansRequired).toBe(0);
+    // The control for E3-1's detail assertion: with nobody asked for, the
+    // tier's own sentence is still printed.
+    expect(low.detail.join("\n")).toContain(RISK_TIERS.low.meaning);
   });
 
   test("E3-4: a near-miss name or directory does not ask", () => {
@@ -353,6 +378,32 @@ describe("CRC-E3: a second classifier asks for a person even when the tier says 
       expect(secondOpinion({ changedFiles }), JSON.stringify(changedFiles)).toBeNull();
       expect(classifyChange({ changedFiles }).secondOpinion).toBeNull();
     }
+  });
+
+  test("E3-8: the two entry points refuse exactly the same changes", () => {
+    // One change, one reading: `secondOpinion` answers where `classifyChange`
+    // measures and refuses where it refuses, including a configured
+    // sensitive path the classifier cannot read.
+    const cases = [
+      { changedFiles: null },
+      { changedFiles: [] },
+      { changedFiles: ["package.json", 42] },
+      { changedFiles: ["package.json"], linesChanged: 1, sensitivePaths: ["billing/**"] },
+      { changedFiles: ["lib/a.ts"], linesChanged: 1, sensitivePaths: ["a b"] },
+      { changedFiles: ["package.json"], linesChanged: 1, sensitivePaths: ["billing"] },
+      { changedFiles: ["lib/a.ts"], linesChanged: 1 },
+      { changedFiles: ["package.json"] },
+    ];
+    let refused = 0;
+    for (const change of cases) {
+      const reading = classifyChange(change as never);
+      const second = secondOpinion(change as never);
+      if (reading.tier === null) refused++;
+      expect(second === null, JSON.stringify(change)).toBe(reading.tier === null);
+      expect(reading.secondOpinion, JSON.stringify(change)).toEqual(second);
+    }
+    // Both halves of the partition are populated, or the loop proves nothing.
+    expect(refused).toBe(5);
   });
 });
 
