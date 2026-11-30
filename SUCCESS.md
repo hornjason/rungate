@@ -186,7 +186,7 @@ registry, and goes red when either drifts. Bumping `package.json` without
 updating this line turns it red, which is what makes a release a two-commit
 operation rather than a tag somebody remembers to annotate.
 
-- **Distribution standing (2026-11-25)** — tree `0.8.49`, published `rungate@0.8.49`.
+- **Distribution standing (2026-11-30)** — tree `0.8.51`, published `rungate@0.8.51`.
 
 **This is the follow-up commit the two-commit operation refers to, and the
 numbers now agree.** `distributionViolations` compares the first to
