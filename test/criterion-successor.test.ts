@@ -18,9 +18,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 
+import { criterionAnswer } from "../lib/board-mirror";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
 import { REFUSAL_EXIT, main, type SuccessorGitHub } from "../scripts/criterion-successor";
+import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
 
 const SPEC = [
   "---",
@@ -451,5 +453,158 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     const r = await run(["--sweep", "--issue", "5", "--repo", "o/n", "--write"], tree(), api);
     expect(r.code, r.out).toBe(REFUSAL_EXIT);
     expect(created).toEqual([]);
+  });
+});
+
+/**
+ * #3160: PR #3122 (ADR-032) said `Fixes #1664` and merged at 18:07Z on
+ * 2026-11-30, and two filers fired on that one merge. criterion-label.yml's
+ * successor step filed #3156 and #3157 at 18:07:51-52. adr-accepted.yml's
+ * `plan-issues --decompose` filed #3158 and #3159, with the same titles, at
+ * 18:08:05. The planner reuses an open issue by title, and a rerun did reuse
+ * #3156 and #3157, so the titles were not the gap. The planner read the open
+ * titles first, one page, then read 31 pages of closed issues, and filed
+ * against the first read: the successor filed in between.
+ *
+ * One tracker and both commands, in each order they can run, with ADR-032's
+ * convention: each row's outcome is the title the successor gives its
+ * criterion. After the merge the #2323 guard compares main with main, so it
+ * exempts nothing: `planned` is passed empty, as it reads there.
+ */
+describe("#3160: a merge that accepts an ADR planning a criterion and closes its carrier files one issue for it", () => {
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+  const IDS = ["TST-1", "TST-2", "TST-3"];
+  const ONE = successorTitle("TST-1", "the first thing a consumer can observe is true");
+  const THREE = successorTitle("TST-3", "the third thing is true");
+  /** ADR-032's shape: one row per criterion the carrier names, the second waiting on the first and the first on an open issue. */
+  const ADR = [
+    "# ADR-998: a fixture decision",
+    "",
+    "## Decomposition",
+    "",
+    "| Criterion | Outcome | Files | Milestone | Blocked by |",
+    "|---|---|---|---|---|",
+    `| TST-1 | ${ONE} | lib/a.ts | — | #77 |`,
+    `| TST-3 | ${THREE} | lib/b.ts | — | ${ONE} |`,
+    "",
+  ].join("\n");
+
+  const quiet = async (f: () => Promise<number>) => {
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      return { code: await f(), out: out.join("\n") };
+    } finally {
+      console.log = log;
+      console.error = err;
+    }
+  };
+
+  type Issue = { number: number; title: string; body: string; open: boolean; blockedBy: number[] };
+  const world = () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-criterion-successor-3160-"));
+    made.push(root);
+    mkdirSync(join(root, "specs"), { recursive: true });
+    writeFileSync(join(root, "specs", "FIX.md"), SPEC);
+    mkdirSync(join(root, "docs", "adr"), { recursive: true });
+    writeFileSync(join(root, "docs", "adr", "ADR-998-fixture.md"), ADR);
+    const issues: Issue[] = [
+      { number: 5, title: "the carrier of TST-1 and TST-3", body: "## Criteria this serves\n\nTST-1, TST-3", open: false, blockedBy: [] },
+      { number: 77, title: "an open issue the ADR waits on", body: "It serves no criterion: a fixture blocker.", open: true, blockedBy: [] },
+    ];
+    const file = (title: string, body: string) => {
+      const number = 100 + issues.length;
+      issues.push({ number, title, body, open: true, blockedBy: [] });
+      return number;
+    };
+    const open = () => issues.filter(i => i.open);
+    const successorApi: SuccessorGitHub = {
+      issue: async (_r, n) => {
+        const i = issues.find(x => x.number === n)!;
+        return { number: i.number, state: i.open ? "OPEN" : "CLOSED", title: i.title, body: i.body };
+      },
+      openIssues: async () => open().map(i => ({ number: i.number, title: i.title, body: i.body })),
+      milestones: async () => MILESTONES,
+      closedIssues: async () => [],
+      createIssue: async (_r, i) => file(i.title, i.body),
+    };
+    const successor = async () => {
+      const r = await quiet(() => main(["--issue", "5", "--repo", "o/n", "--write"], root, successorApi, { GITHUB_TOKEN: "t" }, () => new Map()));
+      expect(r.code, r.out).toBe(0);
+    };
+    /** `during` runs inside one of the planner's reads: the closed-issue read, where the successor filed on 2026-11-30, by default. */
+    const planner = async (during: () => Promise<unknown> = async () => {}, at: "closedTitles" | "milestones" = "closedTitles") => {
+      const inside = async (read: typeof at) => (read === at ? await during() : undefined);
+      const api: DecomposeGitHub = {
+        openTitles: async () => new Map(open().map(i => [i.title, i.number] as const)),
+        closedTitles: async () => {
+          await inside("closedTitles");
+          return new Map();
+        },
+        milestones: async () => {
+          await inside("milestones");
+          return new Set(MILESTONES.map(m => m.title));
+        },
+        issueStates: async (_r, ns) =>
+          new Map(
+            ns.flatMap(n => {
+              const i = issues.find(x => x.number === n);
+              return i === undefined ? [] : [[n, i.open ? ("open" as const) : ("closed" as const)] as const];
+            }),
+          ),
+        create: async (_r, i) => file(i.title, i.body),
+        addBlockedBy: async (_r, blocked, blocker) => void issues.find(x => x.number === blocked)!.blockedBy.push(blocker),
+        blockedBy: async (_r, n) => [...issues.find(x => x.number === n)!.blockedBy],
+      };
+      const r = await quiet(() =>
+        planIssuesMain(["--decompose", "docs/adr/ADR-998-fixture.md", "--repo", "o/n", "--project-root", root, "--write"], undefined as never, api),
+      );
+      expect(r.code, r.out).toBe(0);
+    };
+    const naming = (id: string) => open().filter(i => criterionAnswer(i, IDS).names.includes(id));
+    return { successor, planner, naming, issues, file };
+  };
+  type World = ReturnType<typeof world>;
+
+  const ORDERS: [string, (w: World) => Promise<unknown>][] = [
+    ["the successor runs to the end, then the planner", async w => (await w.successor(), await w.planner())],
+    ["the planner runs to the end, then the successor", async w => (await w.planner(), await w.successor())],
+    ["the successor files while the planner reads the closed issues, the 2026-11-30 order", async w => await w.planner(() => w.successor())],
+    // The open titles are the LAST read, not only the one after the slow one.
+    ["the successor files while the planner reads the milestones", async w => await w.planner(() => w.successor(), "milestones")],
+  ];
+  for (const [order, run] of ORDERS) {
+    test(`${order}: one open issue per criterion, carrying the ADR's blocked-by links`, async () => {
+      const w = world();
+      await run(w);
+      const one = w.naming("TST-1");
+      const three = w.naming("TST-3");
+      expect(one.map(i => i.title), "open issues naming TST-1").toEqual([ONE]);
+      expect(three.map(i => i.title), "open issues naming TST-3").toEqual([THREE]);
+      expect(one[0]!.blockedBy, "TST-1's issue waits on #77").toEqual([77]);
+      expect(three[0]!.blockedBy, "TST-3's issue waits on TST-1's").toEqual([one[0]!.number]);
+    });
+  }
+
+  // Review of #3166 (round 4): with the open titles read only after the
+  // slow closed read, a row's issue that was open when the run started and
+  // closed during that read, after its page was walked, was in neither
+  // reading, and the row was filed again. Main reads the open titles first
+  // and sees it, so the open titles are read before AND after the slow reads.
+  test("a row's issue that is open when the planner starts and closes during its closed read is not filed again", async () => {
+    const w = world();
+    const one = w.file(ONE, "the first row's issue, from an earlier run");
+    w.file(THREE, "the second row's issue, from an earlier run");
+    const before = w.issues.length;
+    await w.planner(async () => {
+      w.issues.find(i => i.number === one)!.open = false;
+    });
+    expect(w.issues.length, "issues filed again").toBe(before);
   });
 });
