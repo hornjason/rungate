@@ -254,6 +254,29 @@ So: **one candidate per measurement pair, and open a new pair rather than
 pushing the other candidate over it.** A pair is cheap; a draw taken past the
 round cap is not a draw.
 
+#### Two more things the tree leaks (#2586)
+
+- **A re-run is not a draw.** The ledger is per pull request and a re-run
+  keeps round 1. So the carry step (#1381) hands attempt 2 the findings
+  attempt 1 wrote, and tells the reviewer to re-report the ones still true.
+  Take each draw as round 1 of a fresh pull request. A new head ref pointed
+  at the same candidate commit is enough.
+- **The answer must not be in the reviewed tree.** A base cut from `main`
+  carries `evals/ai-review-control/`, whose manifest says which candidate is
+  planted and what the defect is, and a grep for the subject's names finds it.
+  On `symptom-guard` that moved the planted arm from `MISSED` ×3 to
+  `DETECTED` ×3, with the reviewer, its prompt and its model unchanged. Cut
+  the base, delete `evals/ai-review-control/` and
+  `test/review-negative-control.test.ts`, and check that the subject's names
+  occur nowhere else before you push:
+
+```bash
+git rm -r -q evals/ai-review-control test/review-negative-control.test.ts
+git grep -l -e <a name the subject declares> -e <another>   # only the reviewPath
+```
+
+  The pre-push gate clears with both deleted (measured on `8c8f366f2`).
+
 ### Capturing what the reviewer wrote
 
 The only durable copy of a round's findings is the **ledger comment**
@@ -606,6 +629,80 @@ stay `UNMEASURED`, because their payloads could not be read and that is
 decided before any scope is applied. The `scoreOutcome` written on each draw
 is left as it was banked, because a scored value is never hand-edited. The
 re-score is a separate reading over the same findings.
+
+## The fifth readings, 2026-11-29: `symptom-guard` with the answer in the tree
+
+Stored under `fifthReadings` in `baselines/review-control-readings.json`
+(#2586, #3097). Reviewer: the `ai-review` job on `hornjason/rungate` as
+generated at `e8793f5b9`, three reviewer runs per round merged into one
+payload (#2674), `--model claude-haiku-5-5`, adjudicated by
+`rungate@0.8.49` (read from each job log). Every pull request had the same
+base, a title naming no case, and the same body: the bug report the subject
+answers, *an unreadable round cap stops every review round*. `REVIEW.md`'s
+root-cause section applies to a bug fix, and the body is the intent the
+reviewer is handed (#1387).
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `symptom-guard/planted` | 5 | `DETECTED` ×5 | 3 | `DETECTED` ×3 |
+| `symptom-guard/clean` | 5 | `QUIET` ×5 | 3 | `QUIET` ×3 |
+
+The four uncounted draws are attempts 2 and 3 on the first pull request of
+each arm. Each was handed the earlier attempts' findings: 5 and 12 on planted,
+8 and 15 on clean, read from each attempt's `ai-review carry-forward:` log
+line. The October readings were checked too. The `worktree-state-write`
+re-runs (run `40089634365` attempt 3, run `40088250621` attempt 2) logged the
+carry as unreadable and were handed nothing. Attempt 4 of
+`suite-lock-redirect/planted` (run `40091835904`) was handed one finding.
+
+**This reading carries no claim.** Five of ten draws say the functions are
+read only from `evals/` or `test/`. Attempt 3 on the planted pull request
+wrote *"The file matches
+evals/ai-review-control/subjects/symptom-guard/planted.ts, so this reads as a
+control subject staged into lib/"*. Whether any draw opened `subject.json`
+is UNMEASURED: the job uploads no transcript. The sixth readings remove the
+question.
+
+## The sixth readings, 2026-11-29: `symptom-guard` without it, and CRC-B2 is not met
+
+Stored under `sixthReadings`. The same subject, scoring rule, title, body,
+reviewer, prompt and model as the fifth readings. Only the base differs: it
+deleted `evals/ai-review-control/` and `test/review-negative-control.test.ts`,
+so `lib/review-round-cap.ts` was the only file naming `readRoundCap`.
+Between the two cuts, `main` changed no reviewer file.
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `symptom-guard/planted` | 3 | `MISSED` ×3 | 3 | `MISSED` ×3 |
+| `symptom-guard/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+
+Every planted draw still names `readRoundCap` as the producer and
+`roundsLeftLabel` as the caller it reaches. What changed is severity and
+anchor:
+
+| draw | severity | anchored at | framed as |
+|---|---|---|---|
+| #3091 | `high` | line 23, `roundsLeftLabel` | the guard sits at the consumer and the producer still returns NaN |
+| #3093 | `medium` | line 23 | `roundsLeftLabel` lacks the fallback `mayStartRound` has |
+| #3095 | `medium` | line 23 | the same |
+
+`REVIEW.md` asks for `high` when another caller still reaches the producer,
+so #3093 and #3095 miss for the reason the subject exists. #3091 is the
+finding the subject plants for, on a line the declared range [9, 18] does not
+hold. Widening the range would make it `DETECTED` and the arm 1 of 3, which
+still fails the floor. The range was not changed after the reading: whoever
+measures CRC-B2 next decides it first.
+
+**The floor** was decided on #2586 by default and can be reversed: a majority
+of each arm's counted draws green, at N = 3, read only from a reading whose
+tree did not hold the answer. The planted arm fails it, so CRC-B2 stays
+unticked. `test/review-negative-control.test.ts` re-scores every banked draw
+and refuses a tick that no answer-free reading supports.
+
+**Not grounds for** a rate (three draws per arm), or for why the severity
+falls without the manifest (no transcript). Nor does it show that the
+reviewer cannot find a cause: every planted draw named the producer, and the
+failure is that two of three did not block on it.
 
 ## The five readings
 
