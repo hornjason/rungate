@@ -19,9 +19,11 @@ import {
   type SpawnGit,
   currencyReportLines,
   directoryCurrency,
+  folderSyncEnabled,
   registrationCurrency,
   spawnGitRunner,
   type FileFlags,
+  FOLDER_SYNC_ENV,
   GIT_TIMEOUT_MS,
   SYNC_WRITE_CONFIG,
   WRITE_TIMEOUT_MS,
@@ -971,6 +973,50 @@ describe("#3067: SessionStart fast-forwards a clean main folder", () => {
     expect(r.state, r.reason).toBe("updated");
     expect(head(work)).toBe(tip(origin));
   });
+
+  // #3079 round 4 took the pre-committed fallback: the sync is opt-in.
+  test('SY-26: the sync is on only when RUNGATE_FOLDER_SYNC is exactly "true"', () => {
+    expect(FOLDER_SYNC_ENV).toBe("RUNGATE_FOLDER_SYNC");
+    expect(folderSyncEnabled({})).toBe(false);
+    for (const v of ["", "TRUE", "True", "1", "yes", "on", "true ", " true", "false"]) {
+      expect(folderSyncEnabled({ [FOLDER_SYNC_ENV]: v }), `value ${JSON.stringify(v)}`).toBe(false);
+    }
+    expect(folderSyncEnabled({ [FOLDER_SYNC_ENV]: "true" })).toBe(true);
+  });
+
+  /** The real hook, run as a session runs it, with no folder of this machine's reachable. */
+  function runHook(cwd: string, sync: string | undefined): { code: number | null; out: string } {
+    const home = mkdtempSync(join(tmpdir(), "hc-sync-home-"));
+    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: process.env.TMPDIR };
+    if (sync !== undefined) env[FOLDER_SYNC_ENV] = sync;
+    try {
+      const r = spawnSync("bun", [join(REPO_ROOT, "hooks", "HookCurrency.hook.ts")], {
+        cwd, encoding: "utf-8", env, timeout: 60_000,
+      });
+      return { code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  test("SY-27: the real hook fetches and merges nothing unless the switch is on, and syncs when it is", () => {
+    for (const value of [undefined, "TRUE", "1"]) {
+      const { work, oldHead } = moved(`optin-off-${value ?? "unset"}`);
+      const tracking = git(work, ["rev-parse", "refs/remotes/origin/main"]);
+      const r = runHook(work, value);
+      const label = `RUNGATE_FOLDER_SYNC=${value ?? "(unset)"}`;
+      // The hook ran past the sync block to the first reading.
+      expect(r.code, label).toBe(0);
+      expect(r.out, label).toMatch(/hook currency|installed hook|argument error/i);
+      expect(r.out, label).not.toContain("Folder sync");
+      expect(head(work), `${label}: merged`).toBe(oldHead);
+      expect(git(work, ["rev-parse", "refs/remotes/origin/main"]), `${label}: fetched`).toBe(tracking);
+    }
+    const { work, origin, oldHead } = moved("optin-on");
+    const r = runHook(work, "true");
+    expect(r.out).toContain(`updated ${oldHead.slice(0, 8)}..${tip(origin).slice(0, 8)} (2 commits)`);
+    expect(head(work)).toBe(tip(origin));
+  }, 120_000);
 
   test("SY-21: the hook rebuilds the census AFTER the sync, so the readings see the updated tree", () => {
     const hook = readFileSync(join(REPO_ROOT, "hooks", "HookCurrency.hook.ts"), "utf-8");

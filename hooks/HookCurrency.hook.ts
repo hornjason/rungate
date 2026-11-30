@@ -44,7 +44,7 @@ import { join } from 'path';
 import { tryLoadRungateConfig } from '../lib/config-loader';
 import { repoRootFrom } from '../lib/paths';
 import {
-  WRITE_TIMEOUT_MS, type RegistrationInput, currencyReportLines, readRegistrationCurrency,
+  WRITE_TIMEOUT_MS, type RegistrationInput, currencyReportLines, folderSyncEnabled, readRegistrationCurrency,
   registeredHookDirs, spawnGitRunner, statFlagsReader, syncFolderToOriginMain, syncReportLines, syncRoots,
 } from '../lib/hook-tree-currency';
 import { acquireSyncLock } from '../lib/folder-sync-lock';
@@ -102,11 +102,14 @@ function registrationInput(): (RegistrationInput & { registry: unknown[] }) | nu
 }
 
 // ── First: the folder sync (#3067), before the readings, so they read what is now on disk.
+// Opt-in: nothing is fetched or merged unless RUNGATE_FOLDER_SYNC is exactly "true".
 try {
-  const deps = { git, write: spawnGitRunner(spawnSync, WRITE_TIMEOUT_MS), flags: statFlagsReader(spawnSync), lock: acquireSyncLock };
-  const before = registrationInput();
-  const roots = syncRoots(PROJECT_ROOT, before ? registeredHookDirs(before) : [], git);
-  for (const line of syncReportLines(roots.map(r => syncFolderToOriginMain(r, deps)))) report(line);
+  if (folderSyncEnabled(process.env)) {
+    const deps = { git, write: spawnGitRunner(spawnSync, WRITE_TIMEOUT_MS), flags: statFlagsReader(spawnSync), lock: acquireSyncLock };
+    const before = registrationInput();
+    const roots = syncRoots(PROJECT_ROOT, before ? registeredHookDirs(before) : [], git);
+    for (const line of syncReportLines(roots.map(r => syncFolderToOriginMain(r, deps)))) report(line);
+  }
 } catch (e) {
   report(`Folder sync UNMEASURED: ${e instanceof Error ? e.message : String(e)}`);
 }

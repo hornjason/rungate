@@ -637,6 +637,20 @@ function zPaths(stdout: string): string[] {
   return stdout.split("\0").filter(p => p !== "");
 }
 
+/** The switch for the folder sync. Off unless set (#3079 review round 4). */
+export const FOLDER_SYNC_ENV = "RUNGATE_FOLDER_SYNC";
+
+/**
+ * Whether the SessionStart folder sync runs: only when the variable is exactly
+ * the string `true` — not `TRUE`, not `1`, not a prefix. A loose reading of a
+ * switch that moves checkouts turns it on by accident; the convention is
+ * `RUNGATE_REQUIRE_AI_REVIEW`'s (`.claude/rules/config-access.md`). Off,
+ * HookCurrency is #1216's report-only reading, unchanged.
+ */
+export function folderSyncEnabled(env: NodeJS.ProcessEnv): boolean {
+  return env[FOLDER_SYNC_ENV] === "true";
+}
+
 /** The refspec the fetch names, so a remote whose configured one skips main still updates origin/main. */
 export const MAIN_REFSPEC = "+refs/heads/main:refs/remotes/origin/main";
 
