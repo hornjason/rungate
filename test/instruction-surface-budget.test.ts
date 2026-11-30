@@ -36,7 +36,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
@@ -505,12 +505,10 @@ describe("SC-2446: this repository is inside its own budget", () => {
 
 /**
  * The four rules a session needs only while it edits. Each list starts with
- * the globs #3150 names; review round 1 on PR #3177 added what each rule's own
- * text governs outside them: claiming-sc-coverage's owner and the script that
- * ticks, config-access's adoption test, and the gates, hooks, bin, workflows
- * and CI workflow files the other two name. Written out rather than read back
- * from the files, because a list derived from the thing it checks agrees with
- * it by construction.
+ * the globs #3150 names; review rounds 1 and 2 on PR #3177 added every other
+ * repository path the rule's own text names, as the named-paths case below
+ * requires. Written out rather than read back from the files, because a list
+ * derived from the thing it checks agrees with it by construction.
  *
  * In this repository all four are hand-authored: none carries a
  * `generated-sha:` stamp, and `scaffold . --fix` preserves them, so their
@@ -519,10 +517,14 @@ describe("SC-2446: this repository is inside its own budget", () => {
 const EDIT_TIME_RULES: Record<string, string[]> = {
   "self-referential-tests.md": [
     "test/**", "specs/**", "lib/**", "scripts/**", "docs/**", ".claude/rules/**",
-    "gates/**", "hooks/**", "bin/**", "workflows/**", ".github/workflows/**",
+    "gates/**", "hooks/**", "bin/**", "workflows/**", ".github/**",
+    "prompts/**", "config/**", ".claude/*.json", ".claude/rungate/**", "package.json", ".gitignore",
   ],
   "checks-must-be-able-to-fail.md": ["test/**", "gates/**", "lib/**", "scripts/**", "hooks/**", ".github/workflows/**"],
-  "config-access.md": ["lib/**", "scripts/**", "workflows/**", "test/config-access-adoption.test.ts"],
+  "config-access.md": [
+    "lib/**", "scripts/**", "workflows/**", "test/config-access-adoption.test.ts",
+    ".claude/rungate/**", ".claude/config-access-ratchet.json",
+  ],
   "claiming-sc-coverage.md": ["test/**", "lib/sc-claim-forms.ts", "scripts/sync-sc-status.ts"],
 };
 
@@ -554,31 +556,52 @@ describe("#3150: the four edit-time rules load only when a matching file is touc
     expect(loadedOn("test/rule-provenance.test.ts")).toContain("claiming-sc-coverage.md");
     expect(loadedOn("lib/sc-claim-forms.ts")).toContain("claiming-sc-coverage.md");
     expect(loadedOn(".github/workflows/ci.yml")).toContain("checks-must-be-able-to-fail.md");
-    expect(loadedOn("package.json")).toEqual([]);
+    expect(loadedOn("config/check-registry.json")).toContain("self-referential-tests.md");
+    expect(loadedOn("tsconfig.json")).toEqual([]);
     expect(loadedOn("reference/check-failure-worked-instances.md")).toEqual([]);
   });
 
-  test("every path a scoped rule names in backticks is inside that rule's own globs", () => {
-    // Review round 1 on PR #3177: claiming-sc-coverage names lib/sc-claim-forms.ts
-    // as its owner, and test/** alone never loaded it there. A directory is
+  test("every repository path a scoped rule names in backticks is inside its own globs, but the kinds NOT_GOVERNED names", () => {
+    // Round 1 on PR #3177: claiming-sc-coverage names lib/sc-claim-forms.ts as
+    // its owner, and test/** alone never loaded it there. Round 2: this search
+    // read nine top-level directories only, so the config/ and .claude/ files
+    // the rules tell you to edit were invisible to it. It now reads every
+    // backticked token naming a path present in this tree: a directory is
     // probed with a file inside it, and a `*` with a literal name.
-    const NAMED = /`((?:lib|scripts|gates|hooks|workflows|bin|test|specs|docs)\/[^`\s]*|\.github\/workflows(?:\/[^`\s]*)?)`/g;
-    const probe = (named: string) => {
-      const p = named.replace(/\*+/g, "x");
-      return /\.[a-z]+$/.test(p.split("/").pop()!) ? p : `${p.replace(/\/$/, "")}/x`;
+    const NOT_GOVERNED: [RegExp, string][] = [
+      [/^reference\//, "a worked record the rule points to for reading"],
+      [/^\.claude\/rules\//, "another rule it cites"],
+      [/^(AGENTS|CLAUDE)\.md$/, "Read at session start by instruction, and a scoped rule loads on Read as well as Edit, so a glob here loads it in sessions that edit nothing"],
+    ];
+    const present = (token: string) => {
+      const parts = token.split("/");
+      const glob = parts.findIndex(s => s.includes("*"));
+      const base = (glob === -1 ? parts : parts.slice(0, glob)).join("/").replace(/\/$/, "");
+      return base !== "" && existsSync(join(REPO_ROOT, base));
+    };
+    const probe = (token: string) => {
+      const p = token.replace(/\*+/g, "x");
+      const dir = token.endsWith("/") || (!token.includes("*") && statSync(join(REPO_ROOT, token)).isDirectory());
+      return dir ? `${p.replace(/\/$/, "")}/x` : p;
     };
     let sites = 0;
     const outside: string[] = [];
     for (const name of Object.keys(EDIT_TIME_RULES)) {
       const text = ruleText(name);
       const globs = rulePaths(text).map(g => new Bun.Glob(g));
-      for (const named of new Set([...text.matchAll(NAMED)].map(m => m[1]!))) {
+      const tokens = new Set([...text.matchAll(/`([^`\s]+)`/g)].map(m => m[1]!.replace(/:\d+$/, "")));
+      for (const token of tokens) {
+        if (!/[/.]/.test(token) || !present(token) || NOT_GOVERNED.some(([re]) => re.test(token))) continue;
         sites++;
-        if (!globs.some(g => g.match(probe(named)))) outside.push(`${name}: ${named}`);
+        if (!globs.some(g => g.match(probe(token)))) outside.push(`${name}: ${token}`);
       }
     }
-    expect(sites, "the search found no named paths, so it read nothing").toBeGreaterThan(50);
-    expect(outside).toEqual([]);
+    expect(sites, "the search found no named paths, so it read nothing").toBeGreaterThan(80);
+    expect(
+      outside,
+      `each path must match one of its rule's globs, or be a kind that is not governed: ` +
+        NOT_GOVERNED.map(([re, why]) => `${re.source} (${why})`).join("; "),
+    ).toEqual([]);
   });
 });
 

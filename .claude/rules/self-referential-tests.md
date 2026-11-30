@@ -11,7 +11,13 @@ paths:
   - "hooks/**"
   - "bin/**"
   - "workflows/**"
-  - ".github/workflows/**"
+  - ".github/**"
+  - "prompts/**"
+  - "config/**"
+  - ".claude/*.json"
+  - ".claude/rungate/**"
+  - "package.json"
+  - ".gitignore"
 doc-type: reference
 status: active
 owner: jason
