@@ -1,15 +1,15 @@
 ---
 doc-type: adr
-status: proposed
+status: accepted
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # ADR-031 — Dependencies are found, bumped through the gates, and read for features, by a standing process
 
 ## Status
 
-**Proposed, 2026-11-29.** Jason asked for the process on 2026-11-29 and set its scope the same day, in his two comments on #3042. The DailyBriefDashboard coordinator session drafted this ADR from #3042, wrote its criteria, and reserved SC-2823 to SC-2830 in `specs/sc-reservations.json` for this branch. **Jason's rulings, 2026-11-30:** he agrees with decisions 1, 5, 6, 7 and 8 as recommended, and the scope is both repositories, DDB and rungate. The same day he noted that DDB calls Claude in its own code, not only in the reviewer, and decision 6 and the Context table now cover it. Still his to decide: the wording of the nine criteria and the AI spend ("Steps only Jason can take", step 4). The status stays `proposed` until he decides both. When he accepts it, the author sets `status: accepted` on this branch and he merges it. It must not merge while it says `proposed`, because then its plan is never placed (ADR-030, item 3). The refusal for that, SC-2820, is on main but in no release yet: `closing-references` runs the published `rungate@0.8.49`, released 2026-11-25, and SC-2820 merged on 2026-11-28 (#2945). So today that check passes this pull request. Filed under #3042, which this ADR's pull request closes. Still open: everything under "Not decided here".
+**Accepted, 2026-11-30.** Jason asked for the process on 2026-11-29 and set its scope the same day, in his two comments on #3042. The DailyBriefDashboard coordinator session drafted this ADR from #3042 and wrote its criteria. It reserved SC-2823 to SC-2830 in `specs/sc-reservations.json` for this branch and released the block on acceptance, because the written criterion lines now hold all eight ids. **Jason's rulings, 2026-11-30:** he agreed with decisions 1, 5, 6, 7 and 8 as recommended, and set the scope as both repositories, DDB and rungate. He noted that DDB calls Claude in its own code, not only in the reviewer, and decision 6 and the Context table were corrected to cover it. He then approved the AI spend: about $0.13 per bump pull request's review, plus the weekly read, whose first run's cost is recorded in `docs/guides/AI-REVIEW.md`. He accepted the nine criteria as written. The status is set to `accepted` on this branch, so his merge is the step that places the plan, as ADR-030 decision 1 requires. Filed under #3042, which this ADR's pull request closes. Still open: everything under "Not decided here".
 
 ## Context
 
@@ -100,10 +100,10 @@ Once every row below ships, and Jason has taken the steps under "Steps only Jaso
 
 ## Steps only Jason can take
 
-1. **Approve or amend the wording of the nine criteria** (decisions 1, 5, 6, 7 and 8 were agreed on 2026-11-30), then tell the author, who sets `status: accepted` on this branch. Then merge it.
+1. **Merge this pull request.** Done before it: decisions 1, 5, 6, 7 and 8 agreed, the nine criteria accepted as written and the AI spend approved, all on 2026-11-30.
 2. **Install the Mend Renovate GitHub App** (Community plan, free) on hornjason/rungate and hornjason/asaCommandCenter. Installing a GitHub App takes the account owner. Do it once the config row has shipped, and for DDB once DDB has taken the rungate release that carries the first five rows. Before that, bump pull requests would fail their review, and in rungate `closing-references` would refuse them.
 3. **Store `RUNGATE_UPGRADE_TOKEN` on hornjason/asaCommandCenter**: a fine-grained token for that one repository with Contents and Workflows write access, as a repository secret. Without it, rungate bumps arrive pin-only and a session completes them, as in DDB #2489.
-4. **Approve the AI spend**: review runs on bump pull requests, about $0.13 a pull request on the default model (`docs/guides/AI-REVIEW.md`; DDB's runs bill to its Vertex project), and one adoption read per repository per week, whose cost is UNMEASURED until it runs.
+4. **AI spend: approved on 2026-11-30.** Review runs on bump pull requests cost about $0.13 a pull request on the default model (`docs/guides/AI-REVIEW.md`; DDB's runs bill to its Vertex project). The adoption read runs once per repository per week; its cost is UNMEASURED until the first run, which the SC-2826 row records in `docs/guides/AI-REVIEW.md`.
 5. **Change the federation provider's IAM**, only if the measurement under "Not decided here" shows it refuses a bot's run, a scheduled run, or a listing of `publishers/anthropic`.
 6. **Optionally, store `ANTHROPIC_API_KEY`** on a repository whose Claude calls use the Anthropic API, so its Claude ids are read with their lifecycle and retirement date. DDB does not need one for its Vertex path.
 
@@ -111,7 +111,7 @@ No repository setting needs changing: auto-merge is already allowed on both repo
 
 ## Criteria
 
-Quoted once, so the wording can be approved by merging. SC-2823 to SC-2830 were written by `create-sc --behavioral` from the block this branch reserves. Their `(behavioral)` tag was then dropped, as Jason ruled on 2026-11-26 for criteria a test will prove (#2898, #2902): a tagged criterion can never be ticked from a test, and each row here names the test that proves it. CRC-B17 follows its spec's convention: it comes after CRC-B16 in Phase 2, with a line under that spec's "Not done" audit.
+Quoted once. Jason accepted them as written on 2026-11-30. SC-2823 to SC-2830 were written by `create-sc --behavioral` from a block this branch reserved and released on acceptance. Their `(behavioral)` tag was then dropped, as Jason ruled on 2026-11-26 for criteria a test will prove (#2898, #2902): a tagged criterion can never be ticked from a test, and each row here names the test that proves it. CRC-B17 follows its spec's convention: it comes after CRC-B16 in Phase 2, with a line under that spec's "Not done" audit.
 
 - SC-2823 (`specs/SCAFFOLD-DECOMPOSITION-SPEC.md`): `rungate scaffold` writes a Renovate config in which the Dependency Dashboard lists every pending update, patch and minor updates open on a weekly schedule, every major update waits for approval on the Dashboard, `.bun-version`, `engines.bun`, Dockerfile `oven/bun` tags and Bun's type packages move in one pull request, the rungate pin moves in a pull request of its own that is never auto-merged, `bun.lock` is refreshed weekly, security updates come from OSV and never from GitHub's alerts, and no action that `lib/workflow-actions.ts` declares is ever updated (ADR-031)
 - SC-2824 (same spec): In a consumer, a pull request that changes the rungate pin runs `rungate scaffold --fix` at the new version and pushes the result to its branch with the token the consumer stores, so the bump and its generated files merge together; a run with no token warns UNMEASURED and pushes nothing (ADR-031)
