@@ -179,7 +179,7 @@ describe("#1658: the candidate finder reports the population it searched", () =>
     if (r.reading === "UNMEASURED") return;
     const searched = r.searched.join("\n");
     expect(searched).toContain("10 commits on origin/main");
-    expect(searched).toContain('0 whose subject starts with "Revert"');
+    expect(searched).toContain('0 git revert, subject Revert "<title>"');
     expect(searched).toContain("0 closed issues labelled bug");
     expect(searched).toContain("0 closed issues labelled from-consumer");
     expect(r.candidates).toEqual([]);
@@ -225,11 +225,12 @@ describe("#1658: the candidate finder reports the population it searched", () =>
         commits: [
           { sha: "abc1234def", subject: 'Revert "Sweep the tree (#12)" (#15)' },
           { sha: "fff0000aaa", subject: 'Fix how Revert "Sweep the tree (#12)" is read (#20)' },
+          { sha: "eee1111bbb", subject: "Revert the sweep timeout to 30s (#40)" },
         ],
       }),
     );
     if (r.reading === "UNMEASURED") throw new Error(r.why);
-    expect(r.searched.join("\n")).toContain('2 commits on origin/main: 1 whose subject starts with "Revert"');
+    expect(r.searched.join("\n")).toContain('3 commits on origin/main: 1 git revert, subject Revert "<title>"');
     expect(r.candidates).toEqual([
       { source: "abc1234", title: 'Revert "Sweep the tree (#12)" (#15)', fixKind: "revert", fixedBy: [15], causedBy: 12, inSet: false },
     ]);
@@ -260,8 +261,10 @@ describe("#1658: a revert subject names what it reverted", () => {
   test("a local git revert, before any pull request", () => {
     expect(revertOf('Revert "Sweep the tree (#12)"')).toEqual({ reverted: 12, revertPr: null });
   });
-  test("a revert in another shape is still a revert, with its numbers left to a person", () => {
-    expect(revertOf("Revert the sweep (#15)")).toEqual({ reverted: null, revertPr: null });
+  test("an imperative subject that starts with the word Revert is not a revert", () => {
+    // Round 1 of #3120: "Revert the sweep timeout to 30s" changes a setting.
+    // Only git's own form, a quoted title, undoes a commit.
+    expect(revertOf("Revert the sweep timeout to 30s (#40)")).toBeNull();
   });
   test("a subject that only mentions a revert is not one", () => {
     expect(revertOf("Do not revert the sweep (#20)")).toBeNull();
@@ -367,7 +370,7 @@ describe("#1658: the live readers", () => {
     number,
     title: `issue ${number}`,
     stateReason: "COMPLETED",
-    closedByPullRequestsReferences: { nodes: [{ number: number + 1000, mergedAt: "2026-11-01T00:00:00Z" }] },
+    closedByPullRequestsReferences: { totalCount: 1, nodes: [{ number: number + 1000, mergedAt: "2026-11-01T00:00:00Z" }] },
   });
 
   test("the closed-issue reader walks every page and keeps the reported total", async () => {
@@ -382,6 +385,18 @@ describe("#1658: the live readers", () => {
     expect(p.issues[0]!.closingPrs).toEqual([{ number: 1001, mergedAt: "2026-11-01T00:00:00Z" }]);
     expect(calls[1]!.join(" ")).toContain("after=c1");
     expect(calls[0]!.join(" ")).toContain("label=bug");
+  });
+
+  // Round 1 of #3120: the closing pull requests are a second connection, and
+  // a list cut short there hides the merged fix as surely as a dropped page.
+  test("an issue whose closing pull requests were cut short throws, naming the issue", async () => {
+    const cut = { ...node(5), closedByPullRequestsReferences: { totalCount: 11, nodes: node(5).closedByPullRequestsReferences.nodes } };
+    await expect(readClosedLabel("o/r", "bug", () => page([cut], { hasNextPage: false, endCursor: null }, 1))).rejects.toThrow(/#5/);
+  });
+
+  test("an issue whose closing pull requests came back null throws, rather than reading as none", async () => {
+    const unread = { ...node(6), closedByPullRequestsReferences: null };
+    await expect(readClosedLabel("o/r", "bug", () => page([unread], { hasNextPage: false, endCursor: null }, 1))).rejects.toThrow(/#6/);
   });
 
   test("a page that cannot say whether more exist throws rather than ending the read", async () => {

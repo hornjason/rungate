@@ -159,18 +159,17 @@ export type CandidateReading =
   | { reading: "EMPTY" | "FOUND"; searched: string[]; candidates: IncidentCandidate[] };
 
 /**
- * Whether a subject is a revert, and what it reverted. The one decider: a
- * subject that starts with `Revert` is a revert, and nothing else is.
+ * Whether a subject is a revert, and what it reverted. The one decider: git's
+ * own form, `Revert "<title>"`, is a revert, and nothing else is. An
+ * imperative subject such as `Revert the timeout to 30s` changes a setting
+ * and undoes no commit (round 1 of #3120).
  *
  * `Revert "<subject> (#12)" (#15)` is GitHub's revert pull request after a
- * squash: 12 was reverted by 15. A local `git revert` has no trailing number,
- * and a revert written any other way is still a revert whose numbers a person
- * reads from its title.
+ * squash: 12 was reverted by 15. A local `git revert` has no trailing number.
  */
 export function revertOf(subject: string): { reverted: number | null; revertPr: number | null } | null {
-  if (!/^Revert\b/.test(subject)) return null;
   const m = /^Revert "(.*)"(.*)$/.exec(subject);
-  if (m === null) return { reverted: null, revertPr: null };
+  if (m === null) return null;
   const inner = [...m[1]!.matchAll(/\(#(\d+)\)/g)].pop();
   const outer = /\(#(\d+)\)/.exec(m[2]!);
   return { reverted: inner ? Number(inner[1]) : null, revertPr: outer ? Number(outer[1]) : null };
@@ -198,7 +197,7 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
     const r = revertOf(c.subject);
     return r === null ? [] : [{ c, r }];
   });
-  searched.push(`${input.commits.length} commits on ${input.ref}: ${reverts.length} whose subject starts with "Revert"`);
+  searched.push(`${input.commits.length} commits on ${input.ref}: ${reverts.length} git revert, subject Revert "<title>"`);
   for (const { c, r } of reverts) {
     const fixedBy = r.revertPr === null ? [] : [r.revertPr];
     candidates.push({

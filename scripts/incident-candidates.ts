@@ -7,9 +7,9 @@
  *
  * Searches two places and says how much of each it read:
  *
- *   - the history of `--ref`: every commit whose subject starts with
- *     `Revert`. A revert names the pull request it undid, so its cause is
- *     known.
+ *   - the history of `--ref`: every commit whose subject is git's revert
+ *     form, `Revert "<title>"`. A revert names the pull request it undid, so
+ *     its cause is known.
  *   - the tracker: every closed issue labelled `bug` or `from-consumer`, and
  *     the merged pull requests that closed it. These are fix-forwards, and
  *     which pull request caused each one is for a person to name.
@@ -20,8 +20,9 @@
  *
  * **An empty result is a reading, not a pass.** It prints `EMPTY` beside
  * every population searched and its count. A source that cannot be read, a
- * shallow clone, a tracker read shorter than the total it reported, or a case
- * set that does not parse is `UNMEASURED`: nothing is listed and it exits
+ * shallow clone, a tracker read shorter than the total it reported (issues,
+ * or one issue's closing pull requests), or a case set that does not parse is
+ * `UNMEASURED`: nothing is listed and it exits
  * {@link REFUSAL_EXIT}. Writes nothing.
  *
  * The repository is `--repo`, then `GITHUB_REPOSITORY`, then the origin
@@ -60,7 +61,7 @@ const CLOSED_BY_LABEL_QUERY = `query($owner: String!, $name: String!, $label: St
       pageInfo { hasNextPage endCursor }
       nodes {
         number title stateReason
-        closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { number mergedAt } }
+        closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { totalCount nodes { number mergedAt } }
       }
     }
   }
@@ -73,11 +74,20 @@ interface ClosedPage {
     number: number;
     title: string;
     stateReason: string | null;
-    closedByPullRequestsReferences: { nodes: { number: number; mergedAt: string | null }[] } | null;
+    closedByPullRequestsReferences: { totalCount: number; nodes: { number: number; mergedAt: string | null }[] } | null;
   }[];
 }
 
-/** Every closed issue with `label`, paged to the end. Throws on a page it cannot follow. */
+/**
+ * Every closed issue with `label`, paged to the end. Throws on a page it
+ * cannot follow, and on an issue whose closing pull requests did not come
+ * back whole: a merged fix cut from that list reads as an issue nothing fixed
+ * (round 1 of #3120).
+ *
+ * `includeClosedPrs: false` still returns MERGED pull requests: GitHub's
+ * "closed" there means closed unmerged. Measured on #2576, whose merged fix
+ * #2578 comes back with `false`, `true` and the argument omitted alike.
+ */
 export async function readClosedLabel(repo: string, label: string, exec: GraphQlExec = ghWithoutGhToken): Promise<LabelPopulation> {
   const [owner, name] = repo.split("/");
   const issues: TrackerIssue[] = [];
@@ -100,11 +110,15 @@ export async function readClosedLabel(repo: string, label: string, exec: GraphQl
     const page = (JSON.parse(raw) as { data: { repository: { issues: ClosedPage } } }).data.repository.issues;
     totalCount = page.totalCount;
     for (const n of page.nodes) {
+      const prs = n.closedByPullRequestsReferences;
+      if (prs === null || prs.nodes.length !== prs.totalCount) {
+        throw new Error(`#${n.number}: its closing pull requests were ${prs === null ? "not returned" : `cut to ${prs.nodes.length} of ${prs.totalCount}`}`);
+      }
       issues.push({
         number: n.number,
         title: n.title,
         stateReason: n.stateReason,
-        closingPrs: (n.closedByPullRequestsReferences?.nodes ?? []).map(p => ({ number: p.number, mergedAt: p.mergedAt })),
+        closingPrs: prs.nodes.map(p => ({ number: p.number, mergedAt: p.mergedAt })),
       });
     }
     const next = nextCursor(page.pageInfo);

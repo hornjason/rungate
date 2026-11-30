@@ -56,9 +56,9 @@ cases satisfies the letter of the criterion and removes its point.
 bun scripts/incident-candidates.ts
 ```
 
-It searches the history of `origin/main` for commits whose subject starts
-with `Revert`, and the tracker for closed `bug` and `from-consumer` issues
-closed by a merged pull request. It prints how many of each it read, then
+It searches the history of `origin/main` for commits whose subject is
+git's revert form, `Revert "<title>"`, and the tracker for closed `bug` and
+`from-consumer` issues closed by a merged pull request. It prints how many of each it read, then
 one line per candidate, marked `in set` or `missing`. When it finds nothing
 it prints `EMPTY` beside those counts, which is a reading and not a pass. A
 source it could not read makes the run **UNMEASURED**, and then it lists
