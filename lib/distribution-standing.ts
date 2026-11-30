@@ -170,14 +170,17 @@ export function distributionViolations(
 /**
  * The registry side of the comparison, taken once by the caller.
  *
- * `state` comes from `publishState` in `lib/publish-window.ts`, and this
- * module is its only reader. The adjudicator pin in
+ * `state` is computed by `publishState` in `lib/publish-window.ts`, and only
+ * under `bun test`: `test/distribution-standing.test.ts` computes it and hands
+ * it to `distributionViolations`, which reads it here. No production code
+ * calls `publishState`. The adjudicator pin in
  * `.github/workflows/ai-review.yml` does NOT read it: the pin runs
  * `bunx rungate@<package.json version>`, which resolves or fails closed
  * (#1180), with no publish-pending tolerance. An earlier revision of this
  * comment said the pin read the same classification. Nothing ever wired that
- * up, and `test/publish-window.test.ts` now asserts that no workflow names
- * the module and no pinned command imports it.
+ * up. `test/publish-window.test.ts` now asserts that no workflow names the
+ * module, no pinned command imports it, and nothing outside `test/` calls
+ * `publishState`.
  *
  * The window the pin would need a tolerance for is kept off `main` by order,
  * not by this check: `docs/guides/RELEASING.md` tags a release-branch commit,

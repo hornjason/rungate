@@ -19,10 +19,12 @@
  *   at all. When #1221 merged a version bump before its publish, that window
  *   turned a required check into a repo-wide merge block (#1226).
  *
- * This module classifies the reading, and `distributionViolations` is its only
- * reader. The pin does not read it and still has no tolerance:
- * `test/publish-window.test.ts` asserts that no workflow names this module and
- * no command a workflow pins imports it. What keeps the merge block from
+ * This module classifies the reading, and only under `bun test`:
+ * `test/distribution-standing.test.ts` calls `publishState` and hands the
+ * state to `distributionViolations`. No production code calls it. The pin
+ * does not read it and still has no tolerance: `test/publish-window.test.ts`
+ * asserts that no workflow names this module, no command a workflow pins
+ * imports it, and nothing outside `test/` calls `publishState`. What keeps the merge block from
  * recurring is the release order in `docs/guides/RELEASING.md`: tag a
  * release-branch commit, publish, and only then merge, so `main` never
  * carries a pin to a version npm does not serve. Measured for #1226 on
@@ -153,6 +155,12 @@ export function registryHasTreeVersion(s: PublishState): boolean {
  * entries, so the keys are filtered against `versions` rather than taken from
  * `time` directly. A reader that skipped that returns `created` on a
  * single-release package and every comparison downstream holds vacuously.
+ *
+ * The count starts at `latest`, not at the newest entry. A version published
+ * after `latest` under another dist-tag is not one a consumer had before it,
+ * and taking the second-newest by time returned `latest` itself in that case
+ * (#3108 review). When `latest` has no usable publish time, the newest entry
+ * is the anchor, as before.
  */
 export function previousPublished(p: Packument): string | null {
   const dated = p.versions
@@ -160,7 +168,8 @@ export function previousPublished(p: Packument): string | null {
     .map(v => ({ v, t: Date.parse(p.time[v]!) }))
     .filter(x => !Number.isNaN(x.t))
     .sort((a, b) => b.t - a.t);
-  return dated.length >= 2 ? dated[1]!.v : null;
+  const at = dated.findIndex(x => x.v === p.latest);
+  return dated[(at === -1 ? 0 : at) + 1]?.v ?? null;
 }
 
 /**

@@ -29,7 +29,7 @@
  * is a release that was triggered and did not land.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
@@ -224,6 +224,25 @@ describe("#1237 the release immediately before the current one", () => {
     expect(previousPublished(only)).toBeNull();
   });
 
+  test("a version published after `latest` under another dist-tag is not the previous one", () => {
+    // #3108 review: 0.8.2 lands later under a non-latest tag, so `latest`
+    // stays 0.8.1. The release a consumer had before 0.8.1 is 0.8.0; the
+    // second-newest by time is 0.8.1 itself, which would leave the standing
+    // line only one version to name and redden a correct 0.8.0.
+    const p: Packument = {
+      latest: "0.8.1",
+      versions: ["0.8.0", "0.8.1", "0.8.2"],
+      time: {
+        created: "2026-09-19T18:59:54.974Z",
+        modified: "2026-10-24T00:00:00.000Z",
+        "0.8.0": "2026-10-22T15:15:23.092Z",
+        "0.8.1": "2026-10-22T19:04:37.788Z",
+        "0.8.2": "2026-10-24T00:00:00.000Z",
+      },
+    };
+    expect(previousPublished(p)).toBe("0.8.0");
+  });
+
   test("a version with no time entry is not ordered ahead of one that has", () => {
     const p: Packument = {
       latest: "0.8.1",
@@ -305,7 +324,9 @@ describe("#1226 the adjudicator pin does not read the publish window", () => {
   function importChain(entry: string, target: string): string[] | null {
     const resolveSpec = (from: string, spec: string): string | null => {
       const base = resolve(dirname(from), spec);
-      for (const c of [base, `${base}.ts`, join(base, "index.ts")]) {
+      // `./x.js` names the `.ts` source under TypeScript's resolution, and lib/ writes it.
+      const ts = base.endsWith(".js") ? [`${base.slice(0, -3)}.ts`] : [];
+      for (const c of [base, ...ts, `${base}.ts`, join(base, "index.ts")]) {
         if (existsSync(c) && statSync(c).isFile()) return c;
       }
       return null;
@@ -347,6 +368,71 @@ describe("#1226 the adjudicator pin does not read the publish window", () => {
       .filter(r => r.chain !== null)
       .map(r => `${r.c}: ${r.chain!.map(p => relative(ROOT, p)).join(" -> ")}`);
     expect(reached).toEqual([]);
+  });
+
+  test("planted control: a `.js` specifier is followed to its `.ts` source", () => {
+    // #3108 review: lib/ already writes `./x.js` for a `.ts` file, and a
+    // resolver that tried only `x`, `x.ts` and `x/index.ts` dropped the edge.
+    const dir = mkdtempSync(join(tmpdir(), "publish-window-jsspec-"));
+    try {
+      const target = join(dir, "publish-window.ts");
+      writeFileSync(join(dir, "entry.ts"), 'import { mid } from "./mid.js";\nexport const e = mid;\n');
+      writeFileSync(join(dir, "mid.ts"), 'import type { PublishState } from "./publish-window.js";\nexport const mid = 1;\n');
+      writeFileSync(target, "export type PublishState = string;\n");
+      expect(importChain(join(dir, "entry.ts"), target)?.map(p => p.slice(dir.length + 1))).toEqual([
+        "entry.ts",
+        "mid.ts",
+        "publish-window.ts",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /** Every non-test source that calls `publishState(`, other than its definition. */
+  function publishStateCallers(root: string): string[] {
+    const out: string[] = [];
+    const walk = (rel: string): void => {
+      const abs = join(root, rel);
+      if (!existsSync(abs)) return;
+      for (const name of readdirSync(abs)) {
+        const child = join(rel, name);
+        if (name === "node_modules" || name.startsWith(".")) continue;
+        if (statSync(join(root, child)).isDirectory()) walk(child);
+        else if (/\.(ts|js)$/.test(name) && !/\.test\.ts$/.test(name)) {
+          const text = readFileSync(join(root, child), "utf-8").replace(/export function publishState\(/g, "");
+          if (/\bpublishState\(/.test(text)) out.push(child);
+        }
+      }
+    };
+    for (const d of PRODUCTION_DIRS) walk(d);
+    return out.sort();
+  }
+
+  /** Where a production caller could live. `test/` is left out on purpose. */
+  const PRODUCTION_DIRS = ["lib", "scripts", "gates", "bin", "hooks", "workflows"];
+
+  test("publishState has no caller outside the tests, which is what the two comments say", () => {
+    // The `RegistryReading` comment and this module's header say the
+    // classification is computed only under `bun test`, by
+    // test/distribution-standing.test.ts, and handed to distributionViolations.
+    expect(publishStateCallers(ROOT)).toEqual([]);
+    // Coverage: the scan must have walked the module that defines it.
+    expect(existsSync(join(ROOT, "lib", "publish-window.ts"))).toBe(true);
+  });
+
+  test("planted control: the caller scan finds a production caller and skips the definition", () => {
+    const dir = mkdtempSync(join(tmpdir(), "publish-window-callers-"));
+    try {
+      mkdirSync(join(dir, "lib"), { recursive: true });
+      mkdirSync(join(dir, "test"), { recursive: true });
+      writeFileSync(join(dir, "lib", "publish-window.ts"), "export function publishState(r) { return r; }\n");
+      writeFileSync(join(dir, "lib", "gate.ts"), "const s = publishState(reading);\n");
+      writeFileSync(join(dir, "test", "x.test.ts"), "publishState(reading);\n");
+      expect(publishStateCallers(dir)).toEqual([join("lib", "gate.ts")]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("planted control: both scans find a reader when there is one", () => {
