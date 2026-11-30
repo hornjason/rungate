@@ -44,6 +44,7 @@ import {
   buildReviewRunStep,
   vertexCiConfig,
   reviewDepthConfig,
+  reviewPinConfig,
 } from "./ai-review-step";
 import {
   AI_REVIEW_WORKFLOW_NAME,
@@ -4494,6 +4495,10 @@ ${setupBunEnv("        ")}
   // #1655. The review depth, read once here beside the vertex reading and
   // threaded into the step that hands the reviewer its turn budget.
   const reviewDepth = reviewDepthConfig(harness?.ci);
+  // #1665. The rungate version the review job runs: ci.reviewPin, or the
+  // generating version when the key is absent. One reading, whose version
+  // goes to the steps and whose reason goes in the header beside vertex's.
+  const reviewPin = reviewPinConfig(harness?.ci, harnessVersion());
 
   // `id-token: write` is what lets the runner mint the OIDC token GCP's STS
   // exchanges. Granted ONLY when there is a federation to use it, because a
@@ -4555,6 +4560,7 @@ ${buildOutcomesHeader(vertex)}#
 # credential exists anywhere on the runner (#677 AC-15). What this job holds
 # as read from this consumer's config:
 #   ${vertex.reason}
+#   ${reviewPin.reason}
 name: ${AI_REVIEW_WORKFLOW_NAME}
 
 on:
@@ -4604,6 +4610,11 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
       // #2039, at the indent of the step's own keys.
       setupBunEnv: setupBunEnv("  "),
     },
+    // #1665. The version ci.reviewPin declares; with no key, the generating one.
+    // A pin may differ from the devDependencies floor below on purpose, and a
+    // pin no release carries never becomes resolvable. The rest of this comment
+    // is about the no-key case.
+    //
     // #1013. The GENERATING version, and the same reading `harnessDevDepRange`
     // takes — one function, so a scaffold cannot write a `bunx rungate@X` next
     // to a `devDependencies` entry floored at a different minor.
@@ -4614,7 +4625,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     // ships. It is not silent in the window: the adjudicator prints no outcome
     // line, and the verdict step reports UNMEASURED rather than reading the
     // failure as a refusal.
-    harnessVersion(),
+    reviewPin.version,
     undefined,
     reviewDepth,
   )}`;

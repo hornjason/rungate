@@ -72,6 +72,7 @@ import {
   buildSealInputsScript,
   buildThreadsScript,
   reviewDepthConfig,
+  reviewPinConfig,
   stripScriptComments,
   vertexCiConfig,
 } from "../lib/scaffold/ai-review-step";
@@ -443,15 +444,17 @@ describe("#3036: bash reads every emitted script the same with or without its co
  * #3065: the check above, over every config a consumer can hold.
  *
  * The scripts depend on the config. No `ci.vertex` drops the credential
- * relocation script and changes the auth-detect script, and each
+ * relocation script and changes the auth-detect script, each
  * `ci.reviewDepth` writes its own turn budget and lever into the review-run
- * script. So the same bash check runs over a matrix of configs, built from the
+ * script, and `ci.reviewPin` (#1665) writes the version every `bunx rungate@`
+ * names. So the same bash check runs over a matrix of configs, built from the
  * generator's own options rather than listed by hand:
  *
  *   ci.vertex       absent | refused | required fields only | every field
  *   ci.reviewDepth  absent | each of AI_REVIEW_DEPTHS
+ *   ci.reviewPin    absent | an exact version
  *
- * Every pair is a cell. The cell with neither key is a config with no `ci`
+ * Every combination is a cell. The cell with no key is a config with no `ci`
  * section at all, which is the defaults. Each cell is scaffolded through
  * `createCiWorkflows` from a config.json on disk, so its readings are the ones
  * the scaffold takes.
@@ -509,8 +512,16 @@ const DEPTH_AXIS: Axis = [
   ...AI_REVIEW_DEPTHS.map(d => ({ label: `ci.reviewDepth ${d}`, value: d })),
 ];
 
+/** A version no release carries, so a cell's pin can only come from the key. */
+const PIN_FIXTURE = "0.0.0-pin-3065";
+
+const PIN_AXIS: Axis = [
+  { label: "no ci.reviewPin", value: undefined },
+  { label: `ci.reviewPin ${PIN_FIXTURE}`, value: PIN_FIXTURE },
+];
+
 /** The `ci` keys the matrix varies, each with its axis. */
-const AXES: Record<string, Axis> = { vertex: VERTEX_AXIS, reviewDepth: DEPTH_AXIS };
+const AXES: Record<string, Axis> = { vertex: VERTEX_AXIS, reviewDepth: DEPTH_AXIS, reviewPin: PIN_AXIS };
 
 type Cell = { label: string; config: { ci?: Record<string, unknown> } };
 
@@ -714,10 +725,13 @@ describe("#3065: bash reads every emitted script the same with or without its co
     const depth = DEPTH_AXIS.map(({ value }) => reviewDepthConfig(value === undefined ? {} : { reviewDepth: value }));
     expect(depth.map(d => d.declared)).toEqual([false, ...AI_REVIEW_DEPTHS.map(() => true)]);
     expect(depth.slice(1).map(d => d.depth)).toEqual([...AI_REVIEW_DEPTHS]);
-    // Every pair, and exactly one of them is the config with no ci section.
-    expect(CELLS.length).toBe(VERTEX_AXIS.length * DEPTH_AXIS.length);
+    // ci.reviewPin: absent reads undeclared at the generating version, and the pin reads as itself.
+    const pin = PIN_AXIS.map(({ value }) => reviewPinConfig(value === undefined ? {} : { reviewPin: value }, "9.9.9"));
+    expect(pin.map(p => [p.declared, p.version])).toEqual([[false, "9.9.9"], [true, PIN_FIXTURE]]);
+    // Every combination, and exactly one of them is the config with no ci section.
+    expect(CELLS.length).toBe(VERTEX_AXIS.length * DEPTH_AXIS.length * PIN_AXIS.length);
     expect(CELLS.filter(c => c.config.ci === undefined).map(c => c.label)).toEqual([
-      "no ci.vertex, no ci.reviewDepth",
+      "no ci.vertex, no ci.reviewDepth, no ci.reviewPin",
     ]);
   });
 
@@ -758,7 +772,11 @@ describe("#3065: bash reads every emitted script the same with or without its co
   for (const cell of CELLS) {
     test(`${cell.label}: each run: body is its builder's script stripped, and stripping changes no declare -f print`, () => {
       const runs = runBodies(scaffold(cellConfigText(cell)).workflow);
-      const scripts = scriptsFor(vertexCiConfig(cell.config.ci), reviewDepthConfig(cell.config.ci), version);
+      const scripts = scriptsFor(
+        vertexCiConfig(cell.config.ci),
+        reviewDepthConfig(cell.config.ci),
+        reviewPinConfig(cell.config.ci, version).version,
+      );
       // The builder list is every script this config's workflow runs, so the
       // bash check below covers the whole file and not a list beside it.
       expect(runs.length).toBe(scripts.length);
