@@ -14,8 +14,8 @@
  * AC-3: Scanner imports no generation logic (only fs, path, types)
  */
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from "fs";
-import { join } from "path";
+import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync, mkdtempSync, lstatSync, symlinkSync } from "fs";
+import { join, dirname } from "path";
 import { tmpdir } from "os";
 
 // AC-1: scanner exports scanProject
@@ -482,4 +482,173 @@ describe("AC-3: Scanner import isolation", () => {
     // satisfied by the words appearing in a comment.
     expect(imports.some((i) => i.resolved === "lib/generators/types")).toBe(true);
   });
+});
+
+describe("scanProject reads only regular files: a FIFO is skipped and named, never read", () => {
+  /**
+   * `scanProject` read every `docs/*.md` and `specs/*.md` with `readFileSync`
+   * and never asked whether the path was a regular file. Opening a FIFO for
+   * reading blocks until a writer appears, so one FIFO hung the scan forever
+   * (#2860's prompt-audit, which calls `scanProject`, hung for over 300 s on
+   * `test/surface-presence-table.test.ts`'s FIFO case).
+   *
+   * Each scan runs in a CHILD with a budget, because the defect is a hang: an
+   * in-process call would hang this suite, not fail it. A child killed at the
+   * budget printed nothing, so every case asserts on what only a returned scan
+   * can emit — the paths it names as skipped — never on the exit code alone.
+   */
+  const BUDGET_MS = 10_000;
+  const CHILD = `
+    const { scanProject } = await import(process.env.RG_SCANNER);
+    const scan = scanProject(process.env.RG_ROOT);
+    console.log(JSON.stringify({
+      skipped: scan.skippedNonRegular ?? null,
+      docRouting: scan.docRouting,
+      specs: scan.specs,
+      identity: scan.identity,
+      marcusPrompts: scan.promptRouting.marcus,
+    }));
+  `;
+
+  let root: string;
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), "scanner-fifo-")); });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+  function put(rel: string, content: string): void {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), content);
+  }
+
+  /** Plants a FIFO, and proves it is one: a fixture described is not a fixture executed. */
+  function fifo(rel: string): void {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    expect(Bun.spawnSync(["mkfifo", join(root, rel)]).exitCode).toBe(0);
+    expect(lstatSync(join(root, rel)).isFIFO()).toBe(true);
+  }
+
+  function scanInChild(): any {
+    const run = Bun.spawnSync([process.execPath, "-e", CHILD], {
+      env: { ...process.env, RG_SCANNER: join(ROOT, "lib/scanner.ts"), RG_ROOT: root },
+      timeout: BUDGET_MS,
+      killSignal: "SIGKILL",
+    });
+    // The defect's own signature: killed at the budget, nothing printed.
+    expect({ killedAtBudget: run.exitedDueToTimeout === true, exitCode: run.exitCode, stderr: run.stderr.toString().slice(-400) })
+      .toEqual({ killedAtBudget: false, exitCode: 0, stderr: "" });
+    return JSON.parse(run.stdout.toString().trim().split("\n").pop()!);
+  }
+
+  test("a FIFO under docs/ and another under specs/ are skipped and named; regular files beside them are still read", () => {
+    put("package.json", JSON.stringify({ name: "fifo-proj" }));
+    put("docs/ok.md", "---\ngoverns: when the ok doc applies\n---\n# ok\n");
+    fifo("docs/s.md");
+    put("specs/OK-SPEC.md", "---\ngoverns: what the ok spec governs\ntestable: true\n---\n# ok\n");
+    fifo("specs/s.md");
+    // Symlinks are followed: a link to a regular document is a document, and a
+    // link to a FIFO is a FIFO. An lstat-only guard would skip the first.
+    put("elsewhere/real.md", "---\ngoverns: when the linked doc applies\n---\n");
+    symlinkSync(join(root, "elsewhere/real.md"), join(root, "docs/linked.md"));
+    fifo("elsewhere/pipe");
+    symlinkSync(join(root, "elsewhere/pipe"), join(root, "docs/via-link.md"));
+
+    const out = scanInChild();
+
+    expect([...out.skipped].sort()).toEqual(["docs/s.md", "docs/via-link.md", "specs/s.md"]);
+    const docFiles = out.docRouting.map((r: { file: string }) => r.file);
+    expect(docFiles).not.toContain("docs/s.md");
+    expect(docFiles).not.toContain("docs/via-link.md");
+    expect(out.docRouting).toContainEqual({ need: "when the ok doc applies", file: "docs/ok.md" });
+    expect(out.docRouting).toContainEqual({ need: "when the linked doc applies", file: "docs/linked.md" });
+    expect(out.specs.map((s: { file: string }) => s.file)).toEqual(["OK-SPEC.md"]);
+    expect(out.specs[0].governs).toBe("what the ok spec governs");
+  }, BUDGET_MS * 3);
+
+  test("a specs/ subdirectory's INDEX.md and member specs are guarded too, and a skipped member is not counted as a spec", () => {
+    put("package.json", JSON.stringify({ name: "fifo-proj" }));
+    fifo("specs/sub/INDEX.md");
+    // Sorts before b.md, so the testable derivation reaches it first.
+    fifo("specs/sub/a-pipe.md");
+    put("specs/sub/b.md", "---\ntestable: true\n---\n# b\n");
+
+    const out = scanInChild();
+
+    expect([...out.skipped].sort()).toEqual(["specs/sub/INDEX.md", "specs/sub/a-pipe.md"]);
+    expect(out.specs).toEqual([{ file: "sub/ (1 specs)", governs: "sub (1 specs)", testable: "true" }]);
+  }, BUDGET_MS * 3);
+
+  // Nothing here blocks, so this runs in-process. On main a directory named
+  // `*.md` or a dangling link under docs/ threw inside `scanDocsDirectory`, and
+  // `scanDocRouting`'s catch dropped EVERY docs/ row with it; the same
+  // directory under specs/ threw EISDIR out of `scanProject` itself.
+  test("a directory named *.md and a dangling link are skipped and named, and the regular documents beside them survive", () => {
+    put("package.json", JSON.stringify({ name: "fifo-proj" }));
+    put("docs/ok.md", "---\ngoverns: when the ok doc applies\n---\n");
+    mkdirSync(join(root, "docs/dir.md"));
+    symlinkSync(join(root, "nowhere.md"), join(root, "docs/dangling.md"));
+    put("specs/OK-SPEC.md", "---\ngoverns: what the ok spec governs\ntestable: true\n---\n");
+    mkdirSync(join(root, "specs/dir.md"));
+
+    const scan = scanProject(root);
+
+    expect([...scan.skippedNonRegular].sort()).toEqual(["docs/dangling.md", "docs/dir.md", "specs/dir.md"]);
+    expect(scan.docRouting).toContainEqual({ need: "when the ok doc applies", file: "docs/ok.md" });
+    expect(scan.specs.map(s => s.file)).toEqual(["OK-SPEC.md"]);
+  });
+
+  // `statSync` throws ELOOP on a link to itself instead of returning nothing.
+  // Unless the guard catches it, the throw escapes the guard: out of
+  // `scanProject` for specs/*.md, and into the catches that drop every docs/
+  // row and every spec group after the one that threw. On main, `ccc/` kept its
+  // row here, because the member read sat inside a try (review of #3104).
+  test("a symlink loop is skipped and named, and the documents and spec groups beside it survive", () => {
+    put("package.json", JSON.stringify({ name: "fifo-proj" }));
+    put("docs/ok.md", "---\ngoverns: when the ok doc applies\n---\n");
+    symlinkSync(join(root, "docs/loop.md"), join(root, "docs/loop.md"));
+    put("specs/OK-SPEC.md", "---\ngoverns: what the ok spec governs\ntestable: true\n---\n");
+    symlinkSync(join(root, "specs/loop.md"), join(root, "specs/loop.md"));
+    mkdirSync(join(root, "specs/bbb"));
+    symlinkSync(join(root, "specs/bbb/loop.md"), join(root, "specs/bbb/loop.md"));
+    put("specs/ccc/c.md", "---\ntestable: true\n---\n");
+
+    const scan = scanProject(root);
+
+    expect([...scan.skippedNonRegular].sort()).toEqual(["docs/loop.md", "specs/bbb/loop.md", "specs/loop.md"]);
+    expect(scan.docRouting).toContainEqual({ need: "when the ok doc applies", file: "docs/ok.md" });
+    expect(scan.specs.map(s => s.file)).toEqual(["OK-SPEC.md", "ccc/ (1 specs)"]);
+  });
+
+  // `existsSync` follows links, so it calls a dangling one absent, and a reader
+  // gated on it passed over that path without naming it. An ABSENT name is
+  // still not named: every other case's exact skipped list holds that.
+  test("a dangling link at README.md, Makefile or specs/<sub>/INDEX.md is named, not passed over as absent", () => {
+    put("package.json", JSON.stringify({ name: "fifo-proj", description: "the package description" }));
+    symlinkSync(join(root, "nowhere-readme"), join(root, "README.md"));
+    symlinkSync(join(root, "nowhere-makefile"), join(root, "Makefile"));
+    put("specs/sub/a.md", "---\ntestable: true\n---\n");
+    symlinkSync(join(root, "nowhere-index"), join(root, "specs/sub/INDEX.md"));
+
+    const scan = scanProject(root);
+
+    expect([...scan.skippedNonRegular].sort()).toEqual(["Makefile", "README.md", "specs/sub/INDEX.md"]);
+    expect(scan.identity).toBe("the package description");
+    expect(scan.specs).toEqual([{ file: "sub/ (1 specs)", governs: "sub (1 specs)", testable: "true" }]);
+  });
+
+  // Not `src/`: `lib/project-state-derivation.ts` opens every text-like file
+  // under it (and under lib/, scripts/, bin/ and the rest of its SEARCH_DIRS),
+  // so a FIFO there still hangs the scan in that module, before the scanner's
+  // own three `src/` readers are reached. Guards there could not be observed.
+  test("the scanner's other readers — prompts/, README.md, Makefile — skip a FIFO and name it", () => {
+    put("package.json", JSON.stringify({ name: "fifo-proj", description: "the package description" }));
+    fifo("README.md");
+    fifo("Makefile");
+    put("prompts/coding.md", "# Coding standards\n");
+    fifo("prompts/x.md");
+
+    const out = scanInChild();
+
+    expect([...out.skipped].sort()).toEqual(["Makefile", "README.md", "prompts/x.md"]);
+    expect(out.identity).toBe("the package description");
+    expect(out.marcusPrompts).toEqual([{ file: "prompts/coding.md", when: "Coding standards" }]);
+  }, BUDGET_MS * 3);
 });

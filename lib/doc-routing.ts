@@ -56,7 +56,7 @@
  * make it dead code that no mutation could distinguish from live code.
  */
 
-import { existsSync, readdirSync, readFileSync } from "fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { parseFrontmatter } from "./frontmatter";
 
@@ -98,6 +98,68 @@ export type DocRoutingReading = "GOVERNS" | "UNMEASURED";
 export type TopLevelDocDecision =
   | { routed: true; need: string; reading: DocRoutingReading }
   | { routed: false; excludedBy: string };
+
+/**
+ * The one decider of whether a path is a regular file, which decides whether
+ * reading it can block. Opening a FIFO for reading blocks until a writer
+ * appears, so a `readFileSync` on one hung `scanProject` forever (#2860's
+ * prompt-audit hit it). `statSync` never opens the path, so asking cannot
+ * block.
+ *
+ * It judges the TYPE, not permission. A regular file the process may not read
+ * (mode 000) passes, and its `readFileSync` throws EACCES exactly as it did
+ * before this guard existed. That is a different failure, and this does not
+ * claim to cover it.
+ *
+ * `statSync`, not `lstatSync` or a `Dirent`'s type: both of those call a
+ * symlink "not a file", which would skip every symlinked document. Following
+ * the link judges what a read would actually open, so a link to a FIFO is
+ * skipped and a link to a document is read. A path that does not resolve is
+ * not a regular file either: a dangling link (ENOENT), a link to itself
+ * (ELOOP), a path the process may not traverse (EACCES). `statSync` returns
+ * nothing for the first and THROWS for the others, so the throw is caught here
+ * and recorded like any other failure. Left uncaught, it escaped the guard
+ * into the catches that drop every docs/ row and every later spec group.
+ *
+ * A path that fails is recorded in `skipped` by `relPath`, so it is named in
+ * the caller's result rather than vanishing: an entry the scan could not read
+ * is UNMEASURED, and a missing row would read as a file that was never there.
+ * Where that name reaches a reader, and where it does not yet, is in
+ * `ScannedProject` (`lib/scanner.ts`). `lib/scanner.ts` uses this for
+ * its readers under `docs/`, `specs/` and `prompts/`, and for `README.md` and
+ * `Makefile`; it lives here because the scanner already imports this module
+ * and this module cannot import the scanner.
+ */
+export function regularOrSkipped(absPath: string, relPath: string, skipped: string[]): boolean {
+  let regular = false;
+  try {
+    regular = statSync(absPath, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    // ELOOP, EACCES and the like: not readable as a file, so named below.
+  }
+  if (regular) return true;
+  skipped.push(relPath);
+  return false;
+}
+
+/**
+ * Whether anything sits at `absPath`, a dangling link included. A reader of a
+ * fixed name (`README.md`, `Makefile`, `specs/<sub>/INDEX.md`) asks this
+ * before `regularOrSkipped`. `existsSync` follows links, so it calls a dangling
+ * link absent, and a reader gated on it passed over that path without naming
+ * it. An absent name is not a skipped file, so it is still not named.
+ *
+ * `lstatSync` throws only when a parent directory cannot be traversed. The
+ * scanner has just listed or opened that parent, so the catch should never
+ * run; if it does, it answers "present" and `regularOrSkipped` names the path.
+ */
+export function hasEntry(absPath: string): boolean {
+  try {
+    return lstatSync(absPath, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return true;
+  }
+}
 
 /** `MAC-MINI-DEMO-SETUP.md` → `mac mini demo setup`. */
 export function filenameDescription(filename: string): string {
@@ -141,12 +203,22 @@ export function topLevelDocRoute(filename: string, content: string): TopLevelDoc
  *
  * The caller owns the categories because the two sites build that list from
  * their own configuration; everything else about the scan lives here.
+ *
+ * A top-level entry that is not a regular file is never read: its path goes
+ * into `skipped` instead (`regularOrSkipped`). A caller that passes no
+ * `skipped` (`lib/scaffold/steps.ts`) is still spared the hang, but is told
+ * nothing.
  */
-export function scanDocsDirectory(docsDir: string, categoryDirs: readonly string[]): DocRoutingRow[] {
+export function scanDocsDirectory(
+  docsDir: string,
+  categoryDirs: readonly string[],
+  skipped: string[] = [],
+): DocRoutingRow[] {
   if (!existsSync(docsDir)) return [];
   const rows: DocRoutingRow[] = [];
 
   for (const f of readdirSync(docsDir).filter(f => f.endsWith(".md"))) {
+    if (!regularOrSkipped(join(docsDir, f), `docs/${f}`, skipped)) continue;
     const decision = topLevelDocRoute(f, readFileSync(join(docsDir, f), "utf-8"));
     if (!decision.routed) continue;
     rows.push({ need: decision.need, file: `docs/${f}` });
