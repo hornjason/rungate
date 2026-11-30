@@ -1,7 +1,8 @@
 /**
- * Risk tiers, and the classifier that reads a change to set one (#1437).
+ * Risk tiers, the classifier that reads a change to set one (#1437), and a
+ * second classifier that can ask for a person when the tier says nobody (#1662).
  *
- * Covers CRC-E1, CRC-E2, CRC-E4 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md,
+ * Covers CRC-E1, CRC-E2, CRC-E3, CRC-E4 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md,
  * Layer 5 — human approval scaled by risk).
  *
  * ## What problem this is pointed at
@@ -40,6 +41,24 @@
  * the reviewer, and the documented escape — the `ai-review-override` label —
  * WAIVES the check rather than routing to a person. A waiver records nothing
  * about whether anybody read the diff. A tier does.
+ *
+ * ## CRC-E3 — a second classifier asks even when the tier says no
+ *
+ * The tier reads size and path prefixes. Some files do not fit that reading:
+ * the tier puts them in LOW, yet a one-line change to them does more than its
+ * size says. One line in a manifest or lockfile brings in a package of code
+ * nobody here wrote. One line in `CLAUDE.md`, `AGENTS.md` or `.claude/`
+ * changes what every later agent session does. `secondOpinion` asks about
+ * those, and only those, and its answer is kept apart from the tier: a LOW
+ * change it asks about stays `tier: "low"` with `humansRequired: 1`, so a
+ * reader sees that the two classifiers disagreed.
+ *
+ * It must be able to disagree in both directions, or it is the tier again.
+ * A second classifier that agrees with the tier on every input is one
+ * classifier, and no behavioural test can tell which of the two is live
+ * (`.claude/rules/checks-must-be-able-to-fail.md`, *two deciders that agree*).
+ * So it reads nothing the tier reads: no size and no CRC-E4 prefix. It only
+ * ever adds a person; it never lowers a count and never sets a tier.
  *
  * ## UNMEASURED is not LOW
  *
@@ -154,10 +173,63 @@ export interface ChangeUnderReview {
   readonly sensitivePaths?: readonly string[];
 }
 
+/** Why the second classifier asked for a person (CRC-E3). */
+export type SecondOpinionReason =
+  /** A dependency manifest or lockfile. */
+  | "DEPENDENCY_MANIFEST"
+  /** A file an agent loads before it acts. */
+  | "AGENT_INSTRUCTIONS";
+
+/**
+ * CRC-E3: the file names the second classifier asks about, wherever they sit.
+ * These are the manifests and lockfiles of the JavaScript package managers
+ * rungate scaffolds for. Written in lower case because `normaliseRepoPath`
+ * folds case.
+ */
+export const DEPENDENCY_MANIFEST_NAMES: readonly string[] = [
+  "package.json",
+  "bun.lock",
+  "bun.lockb",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+];
+
+/** CRC-E3: instruction files an agent loads, wherever they sit. */
+export const AGENT_INSTRUCTION_NAMES: readonly string[] = ["claude.md", "agents.md"];
+
+/** CRC-E3: the agent configuration directory, at the repository root. */
+export const AGENT_INSTRUCTION_PREFIXES: readonly string[] = [".claude"];
+
+const SECOND_OPINION_MEANING: Record<SecondOpinionReason, string> = {
+  DEPENDENCY_MANIFEST:
+    "one line here can bring in a package of code nobody in this repository wrote.",
+  AGENT_INSTRUCTIONS:
+    "one line here changes what every later agent session does.",
+};
+
+export interface SecondOpinion {
+  /** CRC-E3: whether this change needs another person, whatever its tier says. */
+  readonly asksForPerson: boolean;
+  readonly reasons: readonly SecondOpinionReason[];
+  /** One line per path it asked about. */
+  readonly detail: readonly string[];
+}
+
 export interface RiskReading {
   /** `null` is UNMEASURED. It is not a tier and it is not LOW. */
   readonly tier: RiskTier | null;
+  /**
+   * How many people must approve: the tier's count, raised to one when the
+   * second classifier asks (CRC-E3). Never lowered by it.
+   */
   readonly humansRequired: number | null;
+  /**
+   * The second classifier's answer, kept apart from `tier` so that a
+   * disagreement stays visible. `null` when the change could not be read.
+   */
+  readonly secondOpinion: SecondOpinion | null;
   readonly reasons: readonly RiskReason[];
   readonly refusals: readonly RiskRefusal[];
   /** Human-readable lines naming what was read and what it implied. */
@@ -188,6 +260,62 @@ export function alwaysHighReason(
     if (underPrefix(path, prefix)) return "OWNER_SENSITIVE_PATH";
   }
   return null;
+}
+
+/**
+ * CRC-E3, as ONE exported decision site: does this path make the second
+ * classifier ask for a person?
+ *
+ * Every reason `secondOpinion` gives comes from here, so a mutation of this
+ * function is a mutation of the whole criterion. It reads no size and no
+ * CRC-E4 prefix: if it read what the tier reads, it would agree with the
+ * tier, and two deciders that agree are one decider.
+ *
+ * Returns `null` for an unreadable path; `secondOpinion` refuses on that one
+ * layer up, as `classifyChange` does.
+ */
+export function secondOpinionReason(path: unknown): SecondOpinionReason | null {
+  const repoPath = normaliseRepoPath(path);
+  if (repoPath === null) return null;
+  const name = repoPath.slice(repoPath.lastIndexOf("/") + 1);
+  if (DEPENDENCY_MANIFEST_NAMES.includes(name)) return "DEPENDENCY_MANIFEST";
+  if (AGENT_INSTRUCTION_NAMES.includes(name)) return "AGENT_INSTRUCTIONS";
+  for (const prefix of AGENT_INSTRUCTION_PREFIXES) {
+    if (underPrefix(repoPath, prefix)) return "AGENT_INSTRUCTIONS";
+  }
+  return null;
+}
+
+/**
+ * CRC-E3: the second classifier. Asks whether this change needs another
+ * person, whatever its tier says.
+ *
+ * It takes the same input as `classifyChange`, so CRC-E2 holds for it too:
+ * nothing in `ChangeUnderReview` names who wrote the change. A list it cannot
+ * read gets `null`, never `asksForPerson: false`, because "I could not read
+ * this" is not "nobody is needed".
+ */
+export function secondOpinion(change: ChangeUnderReview): SecondOpinion | null {
+  const { changedFiles } = change;
+  if (changedFiles === null || changedFiles.length === 0) return null;
+  if (changedFiles.some(p => normaliseRepoPath(p) === null)) return null;
+  return opinionOn(changedFiles);
+}
+
+/** The second classifier over a list already known to be readable. */
+function opinionOn(changedFiles: readonly unknown[]): SecondOpinion {
+  const reasons = new Set<SecondOpinionReason>();
+  const detail: string[] = [];
+  for (const path of changedFiles) {
+    const reason = secondOpinionReason(path);
+    if (reason === null) continue;
+    reasons.add(reason);
+    detail.push(
+      `${normaliseRepoPath(path)} asks for a person (${reason}): ` +
+        SECOND_OPINION_MEANING[reason],
+    );
+  }
+  return { asksForPerson: reasons.size > 0, reasons: [...reasons], detail };
 }
 
 /**
@@ -247,6 +375,10 @@ export function classifyChange(change: ChangeUnderReview): RiskReading {
     ]);
   }
 
+  // CRC-E3: asked once the list is known to be readable, before the tier is
+  // known, so its answer cannot depend on the tier's.
+  const second = opinionOn(changedFiles);
+
   const reasons = new Set<RiskReason>();
   for (const path of changedFiles) {
     const reason = alwaysHighReason(path, sensitivePaths);
@@ -258,14 +390,14 @@ export function classifyChange(change: ChangeUnderReview): RiskReading {
       );
     }
   }
-  if (reasons.size > 0) return at("high", [...reasons], detail);
+  if (reasons.size > 0) return at("high", [...reasons], detail, second);
 
   if (typeof linesChanged !== "number" || !Number.isFinite(linesChanged)) {
     detail.push(
       "The size of this change was not supplied, so it is not known to be " +
         "small. Unknown size is MEDIUM, not LOW.",
     );
-    return at("medium", ["SIZE_UNKNOWN"], detail);
+    return at("medium", ["SIZE_UNKNOWN"], detail, second);
   }
   if (changedFiles.length > LOW_MAX_FILES || linesChanged > LOW_MAX_LINES) {
     detail.push(
@@ -273,30 +405,47 @@ export function classifyChange(change: ChangeUnderReview): RiskReading {
         `over the LOW ceiling of ${LOW_MAX_FILES} file(s) and ` +
         `${LOW_MAX_LINES} line(s).`,
     );
-    return at("medium", ["SIZE"], detail);
+    return at("medium", ["SIZE"], detail, second);
   }
 
   detail.push(
     `${changedFiles.length} file(s) and ${linesChanged} line(s) changed, no ` +
       `sensitive path touched. ${RISK_TIERS.low.meaning}`,
   );
-  return at("low", ["NO_ESCALATION"], detail);
+  return at("low", ["NO_ESCALATION"], detail, second);
 }
 
 function at(
   tier: RiskTier,
   reasons: RiskReason[],
   detail: string[],
+  second: SecondOpinion,
 ): RiskReading {
+  const tierCount = RISK_TIERS[tier].humansRequired;
+  const humansRequired = second.asksForPerson ? Math.max(tierCount, 1) : tierCount;
+  if (humansRequired > tierCount) {
+    detail.push(
+      `The ${tier} tier needs ${tierCount} person(s); the second classifier ` +
+        `asks for ${humansRequired} (${second.reasons.join(", ")}).`,
+    );
+  }
   return {
     tier,
-    humansRequired: RISK_TIERS[tier].humansRequired,
+    humansRequired,
     reasons,
     refusals: [],
     detail,
+    secondOpinion: second,
   };
 }
 
 function unmeasured(refusals: RiskRefusal[], detail: string[]): RiskReading {
-  return { tier: null, humansRequired: null, reasons: [], refusals, detail };
+  return {
+    tier: null,
+    humansRequired: null,
+    reasons: [],
+    refusals,
+    detail,
+    secondOpinion: null,
+  };
 }
