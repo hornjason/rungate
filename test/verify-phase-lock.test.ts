@@ -589,6 +589,10 @@ describe("#365 SC-827: the hook reaches the decision", () => {
       input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd } }),
       encoding: "utf-8",
       timeout: 60_000,
+      // Outside any checkout with specs (#3053): from this repository's root
+      // the filing gate asks a title-only filing for its criterion and
+      // refuses it MALFORMED, which is not the lock these cases measure.
+      cwd: work,
       env: {
         ...process.env,
         RUNGATE_WORK_DIR: work,
