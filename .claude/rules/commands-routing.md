@@ -1,6 +1,6 @@
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
-generated-sha: 8923b3e318115fcf
+generated-sha: e1e24e0f5cf73b14
 ---
 
 ## Command Routing
@@ -29,6 +29,7 @@ Generated from the CLI's command registry. Run one as
 | `board-scope` | Spec criteria and opt-in, with looks-done hints |
 | `board` | Each phase's open issues and blockers |
 | `work-status` | What is being worked, what is Ready next, and the plan, read live |
+| `fleet-view` | Every live session, its helpers, and each one's issue, lane, PR and CI |
 | `verify-merge-ref` | Print the head to pin a merge to, or confirm after a merge that the work is on main |
 | `plan-deps` | Write the blocked-by links accepted ADRs declare onto the tracker |
 | `board-ready` | Move the work a closed blocker freed, or the top of the backlog, into the board's Ready lane |
