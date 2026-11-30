@@ -48,11 +48,13 @@
  *  5. **A closed issue naming a criterion this tree leaves unticked**, unless
  *     the description says `does not complete <id>` (#2005).
  *
- * And one reading that never refuses (#3193, ADR-033 decision 2), taken after
- * refusals 1 to 3 and before 4 and 5, so a run refused earlier prints none: a
- * body that does not show the checkout's test command with its output gets a
- * warning annotation under `PRE_PR_EVIDENCE_PREFIX`, from
- * `prePrEvidenceViolations`. The exit code is the same with or without it.
+ * And one reading that never refuses (#3193, ADR-033 decision 2), taken just
+ * before refusals 4 and 5 are decided: a body that does not show the
+ * checkout's test command with its output gets a warning annotation under
+ * `PRE_PR_EVIDENCE_PREFIX`, from `prePrEvidenceViolations`. A run refused
+ * before that point, by refusals 1 to 3 or by a reading that could not be
+ * taken (an UNMEASURED payload field or spec sweep), prints none. The exit
+ * code is the same with or without it.
  *
  * A payload missing a field any of these reads is UNMEASURED and refused.
  *
