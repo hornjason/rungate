@@ -1,6 +1,6 @@
 ---
 doc-type: adr
-status: proposed
+status: accepted
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -9,7 +9,13 @@ updated: 2026-11-30
 
 ## Status
 
-**Proposed, 2026-11-30.** Jason chose the security pass on 2026-11-30, in his comment on #1664: CodeQL, GitHub's free code scanning for a public repository, runs beside the Claude `ai-review`. It does not replace it. A coordinator lane drafted this ADR from #1664 and the research lane's comment there. Decisions 2 to 6 are the DA's recommendations; decisions 3 and 5 each name an option that is Jason's call. The merge is his. Making a check required on `main` is a merge-gate change, so it needs an ADR (AGENTS.md rule 9 step 2). Once he agrees, the status changes to `accepted` on this branch, and his merge places the plan (ADR-030 decision 1). This ADR writes no criterion text and reserves no ids, because CRC-C1 and CRC-C2 already exist. Filed under #1664, which this ADR's pull request closes.
+**Accepted, 2026-11-30.** Jason chose the security pass on 2026-11-30, in his comment on #1664: CodeQL, GitHub's free code scanning for a public repository, runs beside the Claude `ai-review`. It does not replace it. A coordinator lane drafted this ADR from #1664 and the research lane's comment there. **The three open questions were decided under Jason's delegation, 2026-11-30.** At about 17:30Z he told the coordinator session "I trust your judgment", and that session relayed the answers:
+
+- (1) decision 3 is the classic required `CodeQL` check only. The `code_scanning` ruleset option in decision 3 and step 2 is declined.
+- (2) decision 5 is option A: required on public repositories, and private consumers opt in.
+- (3) the CRC-C2 row waits on #3078.
+
+Decisions 2, 4 and 6 stand as the DA recommended. Making a check required on `main` is a merge-gate change, so it needs an ADR (AGENTS.md rule 9 step 2). The status is set to `accepted` on this branch, so Jason's merge is the step that places the plan (ADR-030 decision 1). The merge stays his. This ADR writes no criterion text and reserves no ids, because CRC-C1 and CRC-C2 already exist. Filed under #1664, which this ADR's pull request closes.
 
 ## Context
 
