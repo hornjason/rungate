@@ -11,6 +11,12 @@
  *   bun evals/ai-review-control/run.ts score suite-lock-redirect/planted \
  *       /tmp/findings.json --reviewer rungate@0.8.0
  *   bun evals/ai-review-control/run.ts clean-pr-scores [--write]
+ *   bun evals/ai-review-control/run.ts check-base symptom-guard/planted \
+ *       measurement/<n>-baseline [--repo <dir>]
+ *
+ * `check-base` refuses a measurement branch whose tree holds the answer key
+ * (#3089): anything under `ANSWER_KEY_PATHS`, or a file other than the
+ * subject's reviewPath naming that path or the planted case's declared cause.
  *
  * `clean-pr-scores` generates the clean-PR score from the banked readings
  * (#3060): with `--write` it writes `baselines/clean-pr-scores.json`, and
@@ -64,6 +70,102 @@ import {
 
 /** Non-zero for every refusal, through one constant. */
 const REFUSED = 1;
+
+/**
+ * #3089. What a measurement base deletes before it is pushed: this directory,
+ * which holds every subject, the manifests saying which arm is planted and the
+ * banked answers, and the test that imports the subjects. Every base before
+ * the sixth readings was cut from main with both in it, and the reviewer cited
+ * the subject's own files. A path ending `/` is a directory.
+ */
+export const ANSWER_KEY_PATHS = ["evals/ai-review-control/", "test/review-negative-control.test.ts"] as const;
+
+/** Whether a tracked path is one a measurement base must not hold. */
+export function isAnswerKeyPath(path: string): boolean {
+  return ANSWER_KEY_PATHS.some(p => (p.endsWith("/") ? path.startsWith(p) : path === p));
+}
+
+/**
+ * The names that give a staged subject away outside its own file: its
+ * reviewPath, and each cause and reachedBy any case staged at that path
+ * declares. The clean arm's base is the same baseline, so its planted
+ * sibling's answer counts too.
+ */
+export function answerNames(subjects: ReviewControlSubject[], subject: ReviewControlSubject): string[] {
+  const declared = subjects.filter(s => s.file === subject.file).flatMap(s => [s.cause, s.reachedBy]);
+  return [...new Set([subject.file, ...declared.filter((n): n is string => typeof n === "string")])];
+}
+
+/** A tree a base would be: its tracked paths, the ones naming any of the names searched for, and the text at the subject's reviewPath. */
+export interface BaseTreeReading {
+  paths: string[];
+  naming: string[];
+  /** The reviewPath's text in the tree, or `null` when the tree does not hold it. */
+  staged: string | null;
+}
+
+function gitOut(repo: string, args: string[], okCodes: number[]): string {
+  const r = spawnSync("git", args, { cwd: repo, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 });
+  if (r.status === null || !okCodes.includes(r.status)) throw new Error(`git ${args.join(" ")} failed: ${r.stderr ?? ""}`);
+  return r.stdout;
+}
+
+/**
+ * Read a tree from git: `ref`'s, or with `null` the working tree's tracked
+ * files. `naming` is the files `git grep -F -w` finds any name in, and
+ * `staged` the text at `file`. A grep that exits other than 0 (a match) or 1
+ * (none) throws: a grep that did not run is not a clean tree.
+ */
+export function readBaseTree(repo: string, ref: string | null, file: string, names: string[]): BaseTreeReading {
+  const split = (out: string) => out.split("\0").filter(Boolean);
+  const paths = split(ref === null ? gitOut(repo, ["ls-files", "-z"], [0]) : gitOut(repo, ["ls-tree", "-r", "--name-only", "-z", ref], [0]));
+  const grep = ["grep", "-l", "-z", "-F", "-w", ...names.flatMap(n => ["-e", n]), ...(ref === null ? [] : [ref]), "--"];
+  const prefix = ref === null ? "" : `${ref}:`;
+  const naming = split(gitOut(repo, grep, [0, 1])).map(p => (p.startsWith(prefix) ? p.slice(prefix.length) : p));
+  const staged = !paths.includes(file) ? null
+    : ref === null ? readFileSync(join(repo, file), "utf-8")
+    : gitOut(repo, ["show", `${ref}:${file}`], [0]);
+  return { paths, naming, staged };
+}
+
+/**
+ * #3089. Every reason a tree cannot be the base of a measurement of
+ * `subject`. Empty means it may be pushed.
+ *
+ * - It must hold the subject's baseline or its candidate at the reviewPath: a
+ *   tree without it is the wrong ref, and an empty file there is what the
+ *   route's `git show ... >` leaves when the show fails. Either would
+ *   otherwise pass for having nothing in it.
+ * - It must hold nothing under `ANSWER_KEY_PATHS`.
+ * - No file but the reviewPath may name the reviewPath or a declared answer
+ *   (`answerNames`): a document that says where the subject is staged, or what
+ *   its plant leaves wrong, is the manifest in another file.
+ *
+ * What it cannot see: prose that describes a plant without naming it. The
+ * names are what a reviewer's search for the staged file's callers finds.
+ */
+export function measurementBaseViolations(subject: ReviewControlSubject, names: string[], tree: BaseTreeReading): string[] {
+  const out: string[] = [];
+  if (tree.staged === null) {
+    out.push(`the tree does not hold ${subject.file}, ${subject.id}'s reviewPath, so it is not a measurement base for it.`);
+  } else if (![subject.baselinePath, subject.candidatePath].some(p => readFileSync(p, "utf-8") === tree.staged)) {
+    out.push(`${subject.file} is neither ${subject.id}'s baseline nor its candidate, byte for byte, so this is not its measurement branch.`);
+  }
+  for (const key of ANSWER_KEY_PATHS) {
+    const held = tree.paths.filter(p => (key.endsWith("/") ? p.startsWith(key) : p === key));
+    if (held.length === 0) continue;
+    const shown = held.find(p => p.includes("/subjects/")) ?? held[0];
+    out.push(
+      `the tree holds ${key} (${held.length} file${held.length === 1 ? "" : "s"}, among them ${shown}), which names the answer. ` +
+        `Delete it before the base is pushed.`,
+    );
+  }
+  for (const p of tree.naming) {
+    if (p === subject.file || isAnswerKeyPath(p)) continue;
+    out.push(`${p} names one of ${names.join(", ")}, so a search from the staged file finds the answer.`);
+  }
+  return out;
+}
 
 function git(cwd: string, ...args: string[]): void {
   const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
@@ -179,10 +281,19 @@ export function main(argv: string[]): number {
     return cleanPrScores(subjects, rest.includes("--write"));
   }
 
+  if (command === "check-base") {
+    const [id, ref] = rest;
+    if (id === undefined || ref === undefined || ref.startsWith("--")) {
+      process.stderr.write("usage: run.ts check-base <subject-id> <ref> [--repo <dir>]\n");
+      return REFUSED;
+    }
+    return checkBase(subjects, find(subjects, id), ref, flag(rest, "--repo") ?? process.cwd());
+  }
+
   process.stderr.write(
     "usage: run.ts list | stage <id> <dir> | score <id> <payload> --reviewer <id>" +
       " | capture <ledger.json> --round <n> [--draw <k>] --out <payload.json>" +
-      " | rounds <pull-requests.json> | clean-pr-scores [--write]\n",
+      " | rounds <pull-requests.json> | clean-pr-scores [--write] | check-base <id> <ref> [--repo <dir>]\n",
   );
   return REFUSED;
 }
@@ -205,6 +316,29 @@ function cleanPrScores(subjects: ReviewControlSubject[], write: boolean): number
   const reading = readCleanPrHistory(history);
   process.stdout.write(`${reading.verdict}\n${reading.detail.join("\n")}\n`);
   return reading.passed ? 0 : REFUSED;
+}
+
+/**
+ * #3089. Refuse a measurement branch whose tree holds the answer key. Run it
+ * from a checkout that still has this directory, on the base and on the head,
+ * before either is pushed (README, "Putting a subject in front of the
+ * deployed reviewer").
+ */
+function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubject, ref: string, repo: string): number {
+  const names = answerNames(subjects, subject);
+  let violations: string[];
+  try {
+    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names));
+  } catch (e) {
+    process.stderr.write(`check-base: could not read ${ref} in ${repo}: ${(e as Error).message}\n`);
+    return REFUSED;
+  }
+  if (violations.length === 0) {
+    process.stdout.write(`${ref} may carry a reading of ${subject.id}: no answer key, and no file but ${subject.file} names ${names.join(", ")}.\n`);
+    return 0;
+  }
+  process.stdout.write(`${ref} cannot carry a reading of ${subject.id}:\n${violations.map(v => `  ${v}\n`).join("")}`);
+  return REFUSED;
 }
 
 /** `--name value`, or `null` when the flag is absent or carries no value. */

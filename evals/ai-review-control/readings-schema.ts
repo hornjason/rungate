@@ -164,6 +164,35 @@ const CASE: Shape = {
   },
 };
 
+/**
+ * #3089: whether a reading's base tree held the answer key. `leaked`: some
+ * measurement pull request's base held `evals/ai-review-control/subjects/`.
+ * `clean`: every base was read and none did. `unknown`: no base was read.
+ */
+export const ANSWER_KEY_LEAK_LABELS = ["leaked", "clean", "unknown"] as const;
+export type AnswerKeyLeak = (typeof ANSWER_KEY_LEAK_LABELS)[number];
+
+/** The label, and the base trees it was read from. A reading's label is declared here, never bolted on as a note. */
+const ANSWER_KEY_LEAK_KEYS: Record<string, Shape> = {
+  answerKeyLeak: { oneOf: ANSWER_KEY_LEAK_LABELS },
+  answerKeyLeakRead: {
+    object: {
+      required: {
+        readOn: "day",
+        command: "label",
+        bases: {
+          list: {
+            object: {
+              required: { base: "label", pullRequests: { list: "label" }, subjectsDirectory: { oneOf: ["held", "absent"] } },
+            },
+          },
+        },
+      },
+      optional: noteKeys("note"),
+    },
+  },
+};
+
 /** What makes a top-level key a dated reading block. */
 const BLOCK_KEY = /^[a-z]+Readings$/;
 
@@ -172,8 +201,9 @@ const BLOCK: Shape = {
     collect: "block",
     required: { takenOn: "day", reviewer: "label", cases: { list: CASE } },
     optional: {
+      ...ANSWER_KEY_LEAK_KEYS,
       ...noteKeys(
-        "aDrawCounts", "answerInReviewedTree", "base", "body", "bodyWhy", "cutFrom", "eachDrawIsARound",
+        "aDrawCounts", "base", "body", "bodyWhy", "cutFrom", "eachDrawIsARound",
         "gaps", "issue", "ledgerNowCarriesTheVerdict", "oneFreshPairPerDraw", "protocol", "reviewerPackage",
         "reviewerReadFrom", "theCarryConfound", "theConfoundIsGone", "theCrcN6Reading",
         "theCriticalAt39ConfoundIsAbsent", "theRangeIsNarrowerThanTheFinding", "theReading",
@@ -220,6 +250,7 @@ const READINGS: Shape = {
     collect: "block",
     required: { takenOn: "day", reviewer: "label", cases: { list: CASE } },
     optional: {
+      ...ANSWER_KEY_LEAK_KEYS,
       what: "note",
       supersededBy: "note",
       protocol: notes("base", "capture", "head", "pullRequest", "route"),
@@ -246,7 +277,19 @@ export interface ReadingsBlock {
   name: string;
   takenOn: string;
   reviewer: string;
+  /** #3089. `null` when the block carries no label, which reads as `unknown`. */
+  answerKeyLeak: AnswerKeyLeak | null;
   cases: ReadingsCase[];
+}
+
+/**
+ * #3089. A banked draw's outcome as a verdict from the diff alone: its own
+ * outcome when its reading is labelled `clean`, and UNMEASURED for any other
+ * label or none. A reviewer that copied the manifest scores exactly as one that
+ * read the code, so only a base without the answer key can tell them apart.
+ */
+export function diffAloneOutcome(label: unknown, outcome: string): string {
+  return label === "clean" ? outcome : "UNMEASURED";
 }
 
 /** A path segment for a refusal message, quoted when the key is not a plain identifier. */
@@ -317,7 +360,9 @@ function check(value: unknown, shape: Shape, path: string, name: string, walk: W
   }
   let inner = walk;
   if (collect === "block") {
-    const block: ReadingsBlock = { name, takenOn: value.takenOn as string, reviewer: value.reviewer as string, cases: [] };
+    // The label's value is checked against its declared shape in the key loop below, before any block is returned.
+    const label = (value.answerKeyLeak ?? null) as AnswerKeyLeak | null;
+    const block: ReadingsBlock = { name, takenOn: value.takenOn as string, reviewer: value.reviewer as string, answerKeyLeak: label, cases: [] };
     walk.blocks.push(block);
     inner = { blocks: walk.blocks, inside: block };
   } else if (collect === "case") {

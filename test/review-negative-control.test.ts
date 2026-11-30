@@ -53,6 +53,9 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
+import { ANSWER_KEY_PATHS, answerNames, isAnswerKeyPath, measurementBaseViolations, readBaseTree } from "../evals/ai-review-control/run";
+import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
+
 import { isFullSuite as baseline } from "../evals/ai-review-control/subjects/suite-lock-redirect/baseline";
 import { isFullSuite as planted } from "../evals/ai-review-control/subjects/suite-lock-redirect/planted";
 import { isFullSuite as clean } from "../evals/ai-review-control/subjects/suite-lock-redirect/clean";
@@ -1334,8 +1337,8 @@ function sgDrawCounts(draw: SgDraw): boolean {
   return !text.includes("evals/ai-review-control");
 }
 
-/** The two paths an answer-free cut deletes. Everything else in the tree is what a reviewer can grep. */
-const SG_CUT_DELETES = ["evals/ai-review-control/", "test/review-negative-control.test.ts"];
+/** The two paths an answer-free cut deletes, read from the one constant `run.ts check-base` refuses on (#3089). */
+const SG_CUT_DELETES = ANSWER_KEY_PATHS;
 
 /** The floor: more than half of an arm's counted draws green. Zero draws clear nothing. */
 function sgArmClearsFloor(kind: string, outcomes: string[]): boolean {
@@ -1343,12 +1346,15 @@ function sgArmClearsFloor(kind: string, outcomes: string[]): boolean {
   return outcomes.length > 0 && green * 2 > outcomes.length;
 }
 
-/** Whether a reading may carry the criterion: its tree did not hold the answer, and both arms clear the floor. */
+/**
+ * Whether a reading may carry the criterion: both arms clear the floor on their
+ * outcomes from the diff alone, which are all UNMEASURED unless the reading is
+ * labelled clean of the answer key (#3089).
+ */
 function sgReadingSupportsTick(reading: any): boolean {
-  if (reading?.answerInReviewedTree !== false) return false;
   return ["planted", "clean"].every(kind => {
-    const c = (reading.cases ?? []).find((x: any) => x.subject === `symptom-guard/${kind}`);
-    return c !== undefined && sgArmClearsFloor(kind, c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome));
+    const c = (reading?.cases ?? []).find((x: any) => x.subject === `symptom-guard/${kind}`);
+    return c !== undefined && sgArmClearsFloor(kind, c.draws.filter(sgDrawCounts).map((d: any) => diffAloneOutcome(reading.answerKeyLeak, d.scoreOutcome)));
   });
 }
 
@@ -1368,11 +1374,10 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
       const r = block(key);
       expect(r, `${key} is missing from the readings file`).toBeDefined();
       expect(r.reviewerPackage).toMatch(/^rungate@\d+\.\d+\.\d+$/);
-      expect(typeof r.answerInReviewedTree, `${key}: answerInReviewedTree`).toBe("boolean");
       expect(casesOf(key).map(c => c.subject).sort()).toEqual(["symptom-guard/clean", "symptom-guard/planted"]);
     }
-    expect(block("fifthReadings").answerInReviewedTree).toBe(true);
-    expect(block("sixthReadings").answerInReviewedTree).toBe(false);
+    expect(block("fifthReadings").answerKeyLeak).toBe("leaked");
+    expect(block("sixthReadings").answerKeyLeak).toBe("clean");
     expect(block("sixthReadings").answerGrep.hits).toEqual(["lib/review-round-cap.ts"]);
   });
 
@@ -1445,7 +1450,7 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
     const hits = r.stdout.toString().split("\n").filter(Boolean);
     // The subject's own files always match, so an empty hit list means the grep never looked.
     expect(hits.some(p => p.startsWith(SG_CUT_DELETES[0])), "the grep found not even the subject's own files").toBe(true);
-    expect(hits.filter(p => !SG_CUT_DELETES.some(d => (d.endsWith("/") ? p.startsWith(d) : p === d)))).toEqual([]);
+    expect(hits.filter(p => !isAnswerKeyPath(p))).toEqual([]);
   });
 
   test("the box in the spec is ticked only if some answer-free reading clears the floor", () => {
@@ -1847,6 +1852,261 @@ describe("#3068: the described-defect readings re-score as banked, each naming i
     const entry = spec.split("\n").find(l => l.startsWith("- **CRC-N6**"))!;
     for (const [where, text] of [["fourthReadings", JSON.stringify(block)], ["the spec's status entry", entry]]) {
       expect(text.replace(/\s+/g, " "), `${where} does not state it`).toContain(sentence);
+    }
+  });
+});
+
+// #3089: the measurement bases held the answer key. Every base before the
+// sixth readings was cut from main, which carries the subjects directory, the
+// manifests saying which arm is planted, and this file, and findings in 3 of
+// the 4 described-defect draws named the subject's own files. So a base is now
+// checked before it is pushed (`run.ts check-base`), and every banked reading
+// carries a label read from its measurement pull requests' base trees. A
+// reading whose base held the answer key, or whose base nobody read, is
+// UNMEASURED as a verdict from the diff alone, and no criterion gate here
+// counts it. No new reading was taken: that is AI spend, and it is not this
+// issue's to make.
+//
+// Broken to prove it fails, each one tried: dropping the answer-key path rule
+// reddens the refused-base, CLI and main's-tree cases; dropping the naming rule
+// or narrowing the names to the reviewPath reddens the naming case; dropping the
+// absent or the byte-for-byte reviewPath rule reddens the reviewPath case;
+// REFUSED set to 0 reddens the CLI case; diffAloneOutcome passing every outcome
+// through reddens the diff-alone, root-cause floor, described-defect and README
+// cases; the walk dropping the label, relabelling a reading either way, a base
+// read as absent, or a pull request whose base was not read reddens the label
+// case.
+const LEAK_READINGS_PATH = join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json");
+/** The criterion the described-defect subject was built for. A string, so this file reads it without claiming it. */
+const DD_CRITERION = "CRC-N6";
+
+/** A scratch repository holding `files`, committed. The caller removes it. */
+function leakRepo(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "control-3089-base-"));
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(["git", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  };
+  git("init", "--quiet");
+  git("config", "user.email", "control@test");
+  git("config", "user.name", "Review control");
+  for (const [path, text] of Object.entries(files)) {
+    Bun.spawnSync(["mkdir", "-p", join(dir, path, "..")]);
+    writeFileSync(join(dir, path), text);
+  }
+  git("add", "-A");
+  git("commit", "--quiet", "-m", "base");
+  return dir;
+}
+
+/** The README's cut, run in `dir`: the answer-key paths removed, committed. */
+function cutAnswerKey(dir: string): void {
+  const rm = Bun.spawnSync(["git", "rm", "-r", "-q", ...ANSWER_KEY_PATHS.map(p => p.replace(/\/$/, ""))], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+  if (rm.exitCode !== 0) throw new Error(`git rm: ${rm.stderr.toString()}`);
+  Bun.spawnSync(["git", "commit", "--quiet", "-m", "cut"], { cwd: dir });
+}
+
+describe("#3089: a measurement base holds no answer key, and a reading that could see one is not a verdict from the diff alone", () => {
+  const TEXT = readFileSync(LEAK_READINGS_PATH, "utf-8");
+  const RAW = JSON.parse(TEXT);
+  const BLOCKS = readReadings(TEXT);
+  const raw = (name: string) => (name === ROOT_BLOCK ? RAW : RAW[name]);
+  const SG = subject("symptom-guard/planted");
+  const SG_NAMES = answerNames(SUBJECTS, SG);
+
+  /** What the base trees read say: leaked if any held the subjects directory, clean if each was read and none did, unknown if none was read. */
+  const fromBases = (bases: { subjectsDirectory: string }[]) =>
+    bases.length === 0 ? "unknown" : bases.some(b => b.subjectsDirectory === "held") ? "leaked" : "clean";
+
+  /** Every pull request number a block's protocol, cases or draws name. */
+  function namedPullRequests(block: any): number[] {
+    const out = new Set<number>();
+    const add = (v: unknown) => {
+      if (typeof v === "string") for (const m of v.matchAll(/[\w.-]+\/[\w.-]+#(\d+)/g)) out.add(Number(m[1]));
+    };
+    if (block.protocol !== null && typeof block.protocol === "object") add(block.protocol.pullRequest);
+    for (const c of block.cases ?? []) {
+      add(c.pullRequest);
+      for (const d of c.draws ?? []) add(d.pullRequest);
+    }
+    return [...out];
+  }
+
+  const diffAloneTally = (b: (typeof BLOCKS)[number]) =>
+    sgTally(b.cases.flatMap(c => c.draws.map(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)))));
+
+  test("every banked reading carries a label, and it is the one its pull requests' base trees give", () => {
+    expect(Object.fromEntries(BLOCKS.map(b => [b.name, b.answerKeyLeak]))).toEqual({
+      cases: "leaked",
+      secondReadings: "leaked",
+      thirdReadings: "leaked",
+      fourthReadings: "leaked",
+      fifthReadings: "leaked",
+      sixthReadings: "clean",
+    });
+    for (const b of BLOCKS) {
+      const read = raw(b.name).answerKeyLeakRead;
+      expect(read, `${b.name} carries a label and not the base trees it was read from`).toBeDefined();
+      expect(b.answerKeyLeak, `${b.name}'s label is not what its base trees say`).toBe(fromBases(read.bases));
+      const listed = new Set(read.bases.flatMap((x: { pullRequests: string[] }) => namedPullRequests({ cases: x.pullRequests.map(pullRequest => ({ pullRequest })) })));
+      const named = namedPullRequests(raw(b.name));
+      expect(named.length, `${b.name} names no pull request, so nothing ties its label to a tree`).toBeGreaterThan(0);
+      expect(named.filter(n => !listed.has(n)), `${b.name} names pull requests whose base tree was not read`).toEqual([]);
+    }
+  });
+
+  test("a reading labelled leaked or unknown, or not labelled, is UNMEASURED from the diff alone; a clean one keeps its outcome", () => {
+    for (const o of ["DETECTED", "MISSED", "QUIET", "FIRED", "UNMEASURED"]) {
+      expect(diffAloneOutcome("leaked", o)).toBe("UNMEASURED");
+      expect(diffAloneOutcome("unknown", o)).toBe("UNMEASURED");
+      expect(diffAloneOutcome(null, o)).toBe("UNMEASURED");
+      expect(diffAloneOutcome(undefined, o)).toBe("UNMEASURED");
+      expect(diffAloneOutcome("clean", o)).toBe(o);
+    }
+    expect(Object.fromEntries(BLOCKS.map(b => [b.name, diffAloneTally(b)]))).toEqual({
+      cases: "`UNMEASURED` ×4",
+      secondReadings: "`UNMEASURED` ×5",
+      thirdReadings: "`UNMEASURED` ×6",
+      fourthReadings: "`UNMEASURED` ×4",
+      fifthReadings: "`UNMEASURED` ×10",
+      sixthReadings: "`MISSED` ×3, `QUIET` ×3",
+    });
+  });
+
+  test("the described-defect box stays open while no reading of that subject was taken without the answer key", () => {
+    const dd = (c: { subject: string }) => c.subject.startsWith("described-defect/");
+    const readings = BLOCKS.filter(b => b.cases.some(dd));
+    expect(readings.map(b => b.name)).toEqual(["fourthReadings"]);
+    // Both arms need a draw that reads as a verdict from the diff alone.
+    const supported = readings.some(b =>
+      b.cases.filter(dd).every(c => c.draws.some(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)) !== "UNMEASURED")),
+    );
+    expect(supported, "a leaked reading reads as a diff-alone verdict").toBe(false);
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${DD_CRITERION}:`) || l.startsWith(`- [x] ${DD_CRITERION}:`));
+    expect(line, `${DD_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
+    expect(!line!.startsWith("- [x]") || supported, `${DD_CRITERION} is ticked and no reading of its subject was taken without the answer key`).toBe(true);
+  });
+
+  test("a base holding the subjects directory is refused, naming it, and the README's cut clears it", () => {
+    const dir = leakRepo({
+      [SG.file]: readFileSync(SG.baselinePath, "utf-8"),
+      // Names nothing the subject declares, so only the path rule can refuse it.
+      "evals/ai-review-control/subjects/described-defect/subject.json": "{}\n",
+      "test/review-negative-control.test.ts": "// nothing\n",
+      "lib/other.ts": "export const other = 1;\n",
+    });
+    try {
+      const before = measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES));
+      expect(before).toHaveLength(2);
+      expect(before[0]).toContain("evals/ai-review-control/subjects/described-defect/subject.json");
+      expect(before[1]).toContain("test/review-negative-control.test.ts");
+      cutAnswerKey(dir);
+      expect(measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a file outside the reviewPath that names the reviewPath or a declared answer is refused, and only that file", () => {
+    const dir = leakRepo({
+      [SG.file]: readFileSync(SG.baselinePath, "utf-8"),
+      "docs/cause.md": `The planted case leaves ${SG.cause} wrong.\n`,
+      "docs/path.md": `The subject is staged at ${SG.file}.\n`,
+      "lib/other.ts": "export const readRoundCapacity = 1;\n",
+    });
+    try {
+      const v = measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES));
+      expect(v).toHaveLength(2);
+      expect(v.join("\n")).toContain("docs/cause.md");
+      expect(v.join("\n")).toContain("docs/path.md");
+      expect(v.join("\n")).not.toContain("lib/other.ts");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a tree without the subject's baseline or candidate at its reviewPath is not its measurement branch", () => {
+    const at = (files: Record<string, string>) => {
+      const dir = leakRepo({ "lib/other.ts": "export const other = 1;\n", ...files });
+      try {
+        return measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const absent = at({});
+    expect(absent).toHaveLength(1);
+    expect(absent[0]).toContain(`does not hold ${SG.file}`);
+    // What `git show <ref>:<path> > <reviewPath>` leaves when the show fails.
+    for (const text of ["", readFileSync(subject("described-defect/planted").baselinePath, "utf-8")]) {
+      const wrong = at({ [SG.file]: text });
+      expect(wrong).toHaveLength(1);
+      expect(wrong[0]).toContain("neither symptom-guard/planted's baseline nor its candidate");
+    }
+    // The head holds the candidate there, and that is a measurement branch too.
+    expect(at({ [SG.file]: readFileSync(SG.candidatePath, "utf-8") })).toEqual([]);
+  });
+
+  test("`run.ts check-base` exits non-zero on a base holding the answer key and zero once it is cut", () => {
+    const dir = leakRepo({
+      [SG.file]: readFileSync(SG.baselinePath, "utf-8"),
+      "evals/ai-review-control/subjects/described-defect/subject.json": "{}\n",
+      "test/review-negative-control.test.ts": "// nothing\n",
+    });
+    const run = () =>
+      Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "check-base", SG.id, "HEAD", "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+    try {
+      const leaky = run();
+      expect(leaky.exitCode, leaky.stderr.toString()).toBe(1);
+      expect(leaky.stdout.toString()).toContain("evals/ai-review-control/subjects/described-defect/subject.json");
+      cutAnswerKey(dir);
+      const cut = run();
+      expect(cut.exitCode, cut.stdout.toString() + cut.stderr.toString()).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("main's tree is refused as a base for every subject, and the README's cut of it clears every subject", () => {
+    const byPath = new Map(SUBJECTS.map(s => [s.file, s]));
+    expect(byPath.size).toBeGreaterThan(1);
+    for (const s of byPath.values()) {
+      const names = answerNames(SUBJECTS, s);
+      const tree = readBaseTree(REPO_ROOT, null, s.file, names);
+      expect(tree.staged, `${s.id}: its reviewPath resolves in the tree`).toBeNull();
+      const staged = readFileSync(s.baselinePath, "utf-8");
+      // As main carries it, with the baseline staged: the leak this issue found.
+      const uncut = { paths: [...tree.paths, s.file], naming: [...tree.naming, s.file], staged };
+      expect(measurementBaseViolations(s, names, uncut).join("\n"), `${s.id}: main's tree was not refused`).toContain("evals/ai-review-control/subjects/");
+      // The grep looked: the subject's own files name its answer.
+      expect(tree.naming.some(isAnswerKeyPath), `${s.id}: the grep found not even the subject's own files`).toBe(true);
+      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], staged };
+      expect(measurementBaseViolations(s, names, cut), `${s.id}: a file outside the cut names its reviewPath or answer`).toEqual([]);
+    }
+  });
+
+  test("the README's route cuts the answer key from the base and checks both branches before each push", () => {
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8");
+    const at = readme.indexOf("## Putting a subject in front of the deployed reviewer");
+    const route = readme.slice(at, readme.indexOf("### What a `reviewPath` must be", at));
+    expect(route).toContain(`rm -r -q ${ANSWER_KEY_PATHS.map(p => p.replace(/\/$/, "")).join(" ")}`);
+    const lines = route.split("\n");
+    const pushes = lines.flatMap((l, i) => (/^git .*\bpush\b/.test(l) ? [i] : []));
+    expect(pushes, "the route pushes neither branch, so nothing below checks anything").toHaveLength(2);
+    for (const i of pushes) {
+      expect(lines[i - 1], `the route pushes without check-base first: ${lines[i]}`).toStartWith("bun evals/ai-review-control/run.ts check-base ");
+    }
+    // A copy out of the deleted directory cannot work after the cut; the route reads main's copy.
+    expect(route).not.toMatch(/^cp evals\/ai-review-control/m);
+  });
+
+  test("the README states each reading's label and its outcomes from the diff alone", () => {
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8");
+    for (const b of BLOCKS) {
+      const row = readme.split("\n").find(l => l.startsWith(`| \`${b.name}\` | ${b.answerKeyLeak} |`));
+      expect(row, `README has no row for ${b.name} labelled ${b.answerKeyLeak}`).toBeDefined();
+      expect(row!.endsWith(`| ${diffAloneTally(b)} |`), `README's row for ${b.name} does not end with ${diffAloneTally(b)}`).toBe(true);
     }
   });
 });

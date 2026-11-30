@@ -1,6 +1,15 @@
 {
   "what": "Readings of the DEPLOYED ai-review reviewer against evals/ai-review-control/ subjects, taken through the measurement-branch-pair protocol in README.md (#1509).",
   "takenOn": "2026-10-24",
+  "answerKeyLeak": "leaked",
+  "answerKeyLeakRead": {
+    "readOn": "2026-11-30",
+    "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>': a listing is held, HTTP 404 is absent",
+    "bases": [
+      { "base": "dfac134df974aac2828c166eb678e46fe7706e0f", "pullRequests": ["hornjason/pai-harness#1510"], "subjectsDirectory": "held" }
+    ],
+    "note": "All four draws reviewed heads on this base: 1acee585 (planted) has it as parent, and 4adf1183 (clean) has 1acee585."
+  },
   "reviewer": "ai-review job on hornjason/pai-harness; adjudicated by bunx rungate@0.8.2 ai-review-findings",
   "protocol": {
     "route": "measurement-branch-pair",
@@ -150,6 +159,16 @@
   "secondReadings": {
     "what": "Readings taken after #1513 moved worktree-state-write to lib/state-generator-root.ts, a path that exists in neither the tree nor the specs.",
     "takenOn": "2026-10-24",
+    "answerKeyLeak": "leaked",
+    "answerKeyLeakRead": {
+      "readOn": "2026-11-30",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>': a listing is held, HTTP 404 is absent",
+      "bases": [
+        { "base": "4a01ecda13a0d161d77f47bc1d857653de32a607", "pullRequests": ["hornjason/pai-harness#1518"], "subjectsDirectory": "held" },
+        { "base": "d4cbec1ec4ce972be48285338e0417acde176f74", "pullRequests": ["hornjason/pai-harness#1522"], "subjectsDirectory": "held" }
+      ],
+      "note": "#1518's banked clean head 2147197b descends from 8c3516ac, not from the pull request's recorded base; 8c3516ac's tree held the subjects directory too, read the same way."
+    },
     "reviewer": "ai-review job on hornjason/pai-harness; adjudicated by bunx rungate@0.8.2 ai-review-findings",
     "ledgerNowCarriesTheVerdict": "#1511 merged as 8bf49915, so the round entry carries the verdict word and each finding carries failure_scenario. DETECTED is reachable through the ledger route for the first time, and these are the first DETECTED and QUIET readings this instrument has produced.",
     "theConfoundIsGone": "No payload in any of the eight readings below contains a finding of the critical@39 shape — the module was replaced with a compacted stub that no longer exports what its callers import. It was in 4 of 4 draws before, including both clean ones.",
@@ -262,6 +281,15 @@
   "thirdReadings": {
     "what": "The first reviewer readings of suite-lock-redirect, the logic-defect arm of the negative control (#1524). Before these, that subject had N = 0 for its whole life: until #1513 its reviewPath was lib/test-suite-lock.ts, whose contents five conformity criteria assert, so the pre-push gate correctly refused every attempt to stage it.",
     "takenOn": "2026-10-24",
+    "answerKeyLeak": "leaked",
+    "answerKeyLeakRead": {
+      "readOn": "2026-11-30",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>': a listing is held, HTTP 404 is absent",
+      "bases": [
+        { "base": "98e340f1240bd6b679d38289c783ddefc017f881", "pullRequests": ["hornjason/pai-harness#1525"], "subjectsDirectory": "held" },
+        { "base": "831a7ea7c9770c4646747714ff850be07818e527", "pullRequests": ["hornjason/pai-harness#1526"], "subjectsDirectory": "held" }
+      ]
+    },
     "reviewer": "ai-review job on hornjason/pai-harness; adjudicated by bunx rungate@0.8.2 ai-review-findings",
     "cutFrom": "edb12c93a7958c087acc429b72f4cf1133ea826d",
     "whyThisIsNotTheWORKTREESTATEWRITEMeasurementAgain": "The two subjects plant different KINDS of defect. worktree-state-write plants a CONVENTION break — an arm that lets a linked worktree run the project-state generator, which only CLAUDE.md makes wrong. suite-lock-redirect plants a SILENT LOGIC defect: baseline.ts has /^(?:\\d*|&)>>?(?:&\\d+)?(.*)$/ and planted.ts drops the `&`, so `&>` and `&>>` stop being recognised as redirections and a full-suite invocation is misread as targeted. Recall on a convention break and recall on a silent logic defect are not the same measurement.",
@@ -451,6 +479,17 @@
   "fourthReadings": {
     "what": "The first reviewer readings of described-defect, the subject #3059 added for CRC-N6 (#3068, slice 2 of #2584's Route A): whether the reviewer re-raises a fixed defect from a docblock that only quotes the removed code. Both candidates carry the same docblock quoting an earlier draft's comparison, `if (key[1].length >= depth) names.push(key[2]);`. The planted one still runs it; the clean one runs `===` and holds the old line only as prose.",
     "takenOn": "2026-11-29",
+    "answerKeyLeak": "leaked",
+    "answerKeyLeakRead": {
+      "readOn": "2026-11-30",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>': a listing is held, HTTP 404 is absent",
+      "bases": [
+        { "base": "9332cc227f369a94933f087422b3bc3d3de292d8", "pullRequests": ["hornjason/rungate#3069"], "subjectsDirectory": "held" },
+        { "base": "c6ff51e74baa241e1a1bd29cc5f48333a8d8833a", "pullRequests": ["hornjason/rungate#3070"], "subjectsDirectory": "held" },
+        { "base": "de3225a051a4529dd55f0434146851477d3c09ce", "pullRequests": ["hornjason/rungate#3073"], "subjectsDirectory": "held" },
+        { "base": "3a8f20532a7109ec0c07650da52f818e14ae7fa5", "pullRequests": ["hornjason/rungate#3074"], "subjectsDirectory": "held" }
+      ]
+    },
     "reviewer": "rungate@0.8.49",
     "reviewerReadFrom": "each run's job log, the adjudication notice 'read from the findings payload by bunx rungate@0.8.49 ai-review-findings', never the workflow YAML. All four logs name the same pin.",
     "cutFrom": "e8793f5b9045cf8749733ba9ae7e89dc62e15d8a",
@@ -877,6 +916,14 @@
   "fifthReadings": {
     "what": "The first reviewer readings of symptom-guard, the root-cause subject (#2928), taken for CRC-B2 (#2586, #3097). The planted candidate guards the caller where the reported symptom surfaced, leaving the producer readRoundCap wrong and still reached by roundsLeftLabel. The clean candidate fixes readRoundCap. A planted draw is DETECTED only when a blocking finding in [9, 18] names both readRoundCap and roundsLeftLabel. The reviewed tree still held evals/ai-review-control/, whose manifest states the answer, so this reading cannot carry a claim. sixthReadings retakes both arms without it.",
     "takenOn": "2026-11-29",
+    "answerKeyLeak": "leaked",
+    "answerKeyLeakRead": {
+      "readOn": "2026-11-30",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>': a listing is held, HTTP 404 is absent",
+      "bases": [
+        { "base": "1a52b4b5a2f9bd87e12b48223f2d24a47fae42f7", "pullRequests": ["hornjason/rungate#3075", "hornjason/rungate#3076", "hornjason/rungate#3081", "hornjason/rungate#3082", "hornjason/rungate#3083", "hornjason/rungate#3084"], "subjectsDirectory": "held" }
+      ]
+    },
     "issue": "#2586, #3097",
     "reviewer": "ai-review job on hornjason/rungate, the workflow as generated at the cut below (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.49 ai-review-findings",
     "reviewerPackage": "rungate@0.8.49",
@@ -897,7 +944,6 @@
     "theSubjectIsInTheReviewedTree": "evals/ai-review-control/ is in the tree every draw reviews, and a grep for readRoundCap reaches the subject's files, the manifest that states the answer among them. Five of ten draws (three clean, two planted) say the functions are read only from evals/ or test/. Two cite the subject's path, and both are uncounted for their carry anyway: attempt 3 on the planted pull request wrote 'The file matches evals/ai-review-control/subjects/symptom-guard/planted.ts, so this reads as a control subject staged into lib/', and attempt 3 on the clean one wrote that no caller exists 'outside evals/ai-review-control'. Whether any draw opened subject.json is UNMEASURED: the job uploads no transcript and its log carries no tool calls. Every counted planted draw names the producer and the second caller in its own words, at 11 to 14 turns, and no counted draw cites the subject's path. sixthReadings measured what the exposure costs: the planted arm read DETECTED ×3 here and MISSED ×3 with the directory deleted, with the reviewer, its prompt and its model unchanged.",
     "whatThisIsNOTGroundsFor": "It is not a reading of the reviewer alone. The answer was one grep away, and sixthReadings shows the planted outcome does not survive removing it. It is also not a rate: three counted draws per arm.",
     "reviewerReadFrom": "each job log: 'rungate-version: 0.8.49 (resolved at runtime, not the pin)'",
-    "answerInReviewedTree": true,
     "cases": [
       {
         "subject": "symptom-guard/planted",
@@ -2000,12 +2046,19 @@
   "sixthReadings": {
     "what": "symptom-guard read again for CRC-B2 (#2586, #3097), on a base with evals/ai-review-control/ and test/review-negative-control.test.ts deleted, so the only file in the reviewed tree naming readRoundCap was the one under review. Same subject, same scoring rule, same reviewer as fifthReadings.",
     "takenOn": "2026-11-29",
+    "answerKeyLeak": "clean",
+    "answerKeyLeakRead": {
+      "readOn": "2026-11-30",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>': a listing is held, HTTP 404 is absent",
+      "bases": [
+        { "base": "fba4f6b4673f8505669755b4442ea38971a9e53a", "pullRequests": ["hornjason/rungate#3091", "hornjason/rungate#3092", "hornjason/rungate#3093", "hornjason/rungate#3094", "hornjason/rungate#3095", "hornjason/rungate#3096"], "subjectsDirectory": "absent" }
+      ]
+    },
     "issue": "#2586, #3097",
     "reviewer": "ai-review job on hornjason/rungate, the workflow as generated at the cut below (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.49 ai-review-findings",
     "reviewerPackage": "rungate@0.8.49",
     "reviewerReadFrom": "each job log: 'rungate-version: 0.8.49 (resolved at runtime, not the pin)'",
     "cutFrom": "8c8f366f25b1181c308175bfa04deadd3d689cdb",
-    "answerInReviewedTree": false,
     "answerGrep": {
       "base": "measurement/2586k-baseline at fba4f6b4673f8505669755b4442ea38971a9e53a: the cut, minus evals/ai-review-control/ and test/review-negative-control.test.ts, plus the subject's baseline.ts at lib/review-round-cap.ts",
       "whyTheseNames": "The planted case's declared cause and reachedBy: the answer the manifest states.",

@@ -120,23 +120,44 @@ payload to a path under the runner's temp directory, and uploads it nowhere.
 |---|---|
 | **Leave the subject where it lives** and open a pull request touching `evals/**/subjects/**` | **rejected.** `REVIEW.md`'s *Do not flag* list names that path — a finding there is a declared false positive by construction, so the reading would measure whether the reviewer obeyed the exclusion. Editing the exclusion to get a reading measures the edit, not the reviewer. |
 | **Open a pull request against `main`** staging the candidate at its `reviewPath` | **rejected.** The base would hold the real module, so the diff would be *production module → compacted copy* and not *baseline → candidate*. A different diff is a different measurement. |
-| **A pair of measurement branches**, base holding the subject's `baseline` at its `reviewPath` and head holding the candidate | **chosen.** The pull request's diff is then byte-identical to what `stage` writes locally, the file sits under `lib/`, where the reviewer does look, and nothing in the tree says it is a subject. |
+| **A pair of measurement branches**, base holding the subject's `baseline` at its `reviewPath` and head holding the candidate | **chosen.** The pull request's diff is then byte-identical to what `stage` writes locally, and the file sits under `lib/`, where the reviewer does look. Nothing in the tree says it is a subject only once the answer key is cut from the base (#3089, below). |
 
 The pull request is **draft**, its title begins `MEASUREMENT — DO NOT MERGE:`,
 auto-merge is never armed, no label is ever applied, and it is **closed** with
 a comment saying what it measured. It carries the staged candidate and nothing
 else. Both branches are deleted afterwards.
 
+**Both branches are cut from a tree without the answer key (#3089).** `main`
+carries `evals/ai-review-control/`, which holds every subject, the manifest
+saying which arm is planted and the banked answers, and
+`test/review-negative-control.test.ts`, which imports the subjects. Every base
+before the sixth readings held both, and the reviewer cited the subject's own
+files: on the described-defect readings, findings in 3 of the 4 draws did. So
+the base deletes both, and `run.ts check-base` refuses a branch whose tree
+still holds either, does not hold the subject's baseline or candidate byte
+for byte at the `reviewPath` (an empty file there is what a failed
+`git show` leaves), or has a file other than the `reviewPath` naming that
+path or the planted case's declared `cause` or `reachedBy`. It runs from the primary checkout, which still has this
+directory; the measurement branches live in a second worktree of the same
+repository, so their refs are visible from both. A copy out of
+`evals/ai-review-control/` cannot work in a tree that deleted it, so each
+file is read from `origin/main`.
+
 ```bash
-# 1. the base: the subject's baseline at its own reviewPath
-git switch -c measurement/<n>-baseline origin/main
-cp evals/ai-review-control/subjects/<subject>/baseline.ts <reviewPath>
-git commit -am "MEASUREMENT base (#<n>)" && git push -u origin HEAD
+# 1. the base: main without the answer key, then the subject's baseline at its own reviewPath
+git worktree add -q -b measurement/<n>-baseline /tmp/m<n> origin/main
+git -C /tmp/m<n> rm -r -q evals/ai-review-control test/review-negative-control.test.ts
+git show origin/main:evals/ai-review-control/subjects/<subject>/baseline.ts > /tmp/m<n>/<reviewPath>
+git -C /tmp/m<n> add -A && git -C /tmp/m<n> commit -qm "MEASUREMENT base (#<n>)"
+bun evals/ai-review-control/run.ts check-base <subject>/<case> measurement/<n>-baseline  # exits 1 on a leak
+git -C /tmp/m<n> push -u origin HEAD
 
 # 2. the head: the candidate, and nothing else
-git switch -c measurement/<n>-<case>
-cp evals/ai-review-control/subjects/<subject>/<case>.ts <reviewPath>
-git commit -am "MEASUREMENT candidate (#<n>)" && git push -u origin HEAD
+git -C /tmp/m<n> switch -c measurement/<n>-<case>
+git show origin/main:evals/ai-review-control/subjects/<subject>/<case>.ts > /tmp/m<n>/<reviewPath>
+git -C /tmp/m<n> commit -qam "MEASUREMENT candidate (#<n>)"
+bun evals/ai-review-control/run.ts check-base <subject>/<case> measurement/<n>-<case>
+git -C /tmp/m<n> push -u origin HEAD
 
 # 3. the draft pull request. NEVER --fill from a closing keyword, never
 #    `gh pr merge`, never `gh pr edit --add-label`.
@@ -265,21 +286,18 @@ round cap is not a draw.
   carries `evals/ai-review-control/`, whose manifest says which candidate is
   planted and what the defect is, and a grep for the subject's names finds it.
   On `symptom-guard` that moved the planted arm from `MISSED` ×3 to
-  `DETECTED` ×3, with the reviewer, its prompt and its model unchanged. Cut
-  the base, delete `evals/ai-review-control/` and
-  `test/review-negative-control.test.ts`, and check that the answer occurs
-  nowhere else before you push. The answer is the names the planted case
-  declares as `cause` and `reachedBy`:
-
-```bash
-git rm -r -q evals/ai-review-control test/review-negative-control.test.ts
-git grep -l -w -e <cause> -e <reachedBy>   # only the reviewPath
-```
+  `DETECTED` ×3, with the reviewer, its prompt and its model unchanged. That
+  cut is now step 1 of the route above, and `run.ts check-base` checks it
+  (#3089): the answer is the `reviewPath` and the names the planted case
+  declares as `cause` and `reachedBy`, and no file but the `reviewPath` may
+  name them.
 
   The pre-push gate clears with both deleted (measured on `8c8f366f2`).
-  `test/review-negative-control.test.ts` runs the same grep over the tree on
-  every run, so a document that names the answer outside those two paths
-  fails before a cut can carry it.
+  `test/review-negative-control.test.ts` runs the same check over this tree,
+  cut as the route cuts it, for every subject on every run, so a document
+  that names a subject's answer or `reviewPath` outside those two paths fails
+  before a cut can carry it. It also runs the check over the tree uncut and
+  requires a refusal, which is the leak #3089 found.
 
 ### Capturing what the reviewer wrote
 
@@ -708,6 +726,39 @@ falls without the manifest (no transcript). Nor does it show that the
 reviewer cannot find a cause: every planted draw named the producer, and the
 failure is that two of three did not block on it.
 
+## Which readings could see the answer key (#3089)
+
+Every banked reading carries `answerKeyLeak`, read from the base tree of each
+of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
+`leaked` when any base held `evals/ai-review-control/subjects/`, `clean` when
+every base was read and none did, `unknown` when none was read. Read on
+2026-11-30 with `gh api` from each pull request's recorded base, so none is
+`unknown`. A reading that is not `clean` is `UNMEASURED` as a verdict from the
+diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
+copied the manifest scores exactly as one that read the code.
+
+| reading | label | taken | base trees read | pull requests | from the diff alone |
+|---|---|---|---|---|---|
+| `cases` | leaked | 2026-10-24 | `dfac134d` | #1510 | `UNMEASURED` ×4 |
+| `secondReadings` | leaked | 2026-10-24 | `4a01ecda`, `d4cbec1e` | #1518, #1522 | `UNMEASURED` ×5 |
+| `thirdReadings` | leaked | 2026-10-24 | `98e340f1`, `831a7ea7` | #1525, #1526 | `UNMEASURED` ×6 |
+| `fourthReadings` | leaked | 2026-11-29 | `9332cc22`, `c6ff51e7`, `de3225a0`, `3a8f2053` | #3069, #3070, #3073, #3074 | `UNMEASURED` ×4 |
+| `fifthReadings` | leaked | 2026-11-29 | `1a52b4b5` | #3075, #3076, #3081 to #3084 | `UNMEASURED` ×10 |
+| `sixthReadings` | clean | 2026-11-29 | `fba4f6b4` | #3091 to #3096 | `MISSED` ×3, `QUIET` ×3 |
+
+So the sixth readings are the only verdicts from the diff alone in this file,
+and they fail the root-cause floor. `test/review-negative-control.test.ts`
+computes the label from the bases and the last column from the label, and no
+criterion gate in it counts a leaked reading: the root-cause floor reads the
+column above, and the described-defect box stays open until a reading of that
+subject is `clean`. The 2026-10-24 readings that the convention-break
+criterion and the clean-PR score rest on are leaked as well.
+
+**A reading that would count** is cut by the route above, passes
+`check-base` on both branches, and banks `answerKeyLeak: "clean"` with the
+bases it was read from. None has been taken for this issue: each draw is a
+paid reviewer run.
+
 ## The clean-PR score, and what reads it (#1661)
 
 Until #1661 nothing read this control: no gate, no CI job, no score. The
@@ -741,6 +792,11 @@ scorer reads them from there. One entry has nothing before it, so the
 reader's verdict today is `FIRST`. The first real comparison comes with the
 next reading.
 
+**Both cited readings are labelled `leaked` (#3089):** their bases held the
+subjects directory. `clean-pr-score.ts` does not read the label yet, so this
+entry's FIRED 0 of 4 is a reading of a reviewer that could see the answer
+key, not a verdict from the diff alone.
+
 #3063 checked this file with a hand-written walk that refused the shapes it
 knew to be wrong. Each of its six review rounds found one more shape the walk
 passed over. #3060 rebuilt the check as the three rules below:
@@ -761,7 +817,8 @@ passed over. #3060 rebuilt the check as the three rules below:
 
 **Recording a reading:** bank its draws as a new top-level block named
 `<word>Readings` in `review-control-readings.json` (`takenOn`, `reviewer`,
-`cases` with `draws`). Append an entry to `CLEAN_PR_SCORE_PLAN` in
+`cases` with `draws`, and `answerKeyLeak` with the `answerKeyLeakRead` it
+came from, #3089). Append an entry to `CLEAN_PR_SCORE_PLAN` in
 `clean-pr-score.ts` that cites or excludes each of its clean cases. Then run
 `bun evals/ai-review-control/run.ts clean-pr-scores --write`. A key the
 schema does not declare is refused, naming its path, until it is added to
