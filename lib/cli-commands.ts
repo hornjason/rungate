@@ -323,6 +323,15 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     usage:
       'rungate work-status [--repo <owner/name>] [--milestone "<name>"|none] [--project-root <dir>]   (repository defaults to GITHUB_REPOSITORY, then the origin remote)',
   },
+  // #3055 (agent-workbench ADR-010): the live sessions on this machine,
+  // their helpers, and each one's issue, lane, PR and CI. Read-only. It
+  // reads `claude agents --json` and ~/.claude, not a project tree, so it
+  // takes no root flag. It ships through `files`' `lib/` entry.
+  "fleet-view": {
+    script: "lib/fleet-view.ts",
+    summary: "Every live session, its helpers, and each one's issue, lane, PR and CI",
+    usage: "rungate fleet-view [--json]   (at most 40 lines; reads claude agents --json, ~/.claude/teams and GitHub over REST)",
+  },
   // ADR-023 (#2483): the pinned merge and its after-merge check, as the
   // work loop runs them. The working directory's origin is the remote it
   // compares against, so no projectRootFlag.
