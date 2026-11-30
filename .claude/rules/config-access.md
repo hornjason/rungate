@@ -4,6 +4,7 @@ paths:
   - "lib/**"
   - "scripts/**"
   - "workflows/**"
+  - "test/config-access-adoption.test.ts"
 doc-type: reference
 status: active
 owner: jason

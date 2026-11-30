@@ -7,6 +7,11 @@ paths:
   - "scripts/**"
   - "docs/**"
   - ".claude/rules/**"
+  - "gates/**"
+  - "hooks/**"
+  - "bin/**"
+  - "workflows/**"
+  - ".github/workflows/**"
 doc-type: reference
 status: active
 owner: jason

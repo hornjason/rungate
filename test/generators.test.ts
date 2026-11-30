@@ -418,17 +418,20 @@ describe("checks-must-be-able-to-fail rule reaches every consumer project", () =
   test("#3150: is path-scoped to the files that hold checks, so a session that edits none does not load it", async () => {
     // Unscoped, it loaded in every consumer session, including the ones that
     // edit nothing. The first five globs are the ones #3150 names for this
-    // rule. The last three are claiming-sc-coverage.md's test-file globs from
+    // rule. The next three are claiming-sc-coverage.md's test-file globs from
     // the same generator: DailyBriefDashboard keeps 16 tracked test files
-    // under src/ and dashboard/, which the first five never match.
+    // under src/ and dashboard/, which the first five never match. The last
+    // is the CI step the rule names (review round 1 on PR #3177): every
+    // consumer carries the workflows the scaffold writes.
     const { rulePaths } = await import("../scripts/check-instruction-surface");
     const globs = rulePaths((await load())!.content);
     expect(globs).toEqual([
       "test/**", "gates/**", "lib/**", "scripts/**", "hooks/**",
-      "tests/**", "**/*.test.*", "**/*.spec.*",
+      "tests/**", "**/*.test.*", "**/*.spec.*", ".github/workflows/**",
     ]);
     const loadsOn = (file: string) => globs.some(g => new Bun.Glob(g).match(file));
     expect(loadsOn("src/pipeline/refresh.test.ts")).toBe(true);
+    expect(loadsOn(".github/workflows/ci.yml")).toBe(true);
     expect(loadsOn("tests/e2e/board.spec.ts")).toBe(true);
     expect(loadsOn("README.md")).toBe(false);
     expect(loadsOn("src/pipeline/refresh.ts")).toBe(false);

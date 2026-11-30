@@ -617,9 +617,10 @@ because anything went wrong, but because nothing had ever looked.
   });
 
   // #3150: path-scoped, so a session that edits no check does not load it.
-  // The first five globs are the ones the issue names; the last three are
+  // The first five globs are the ones the issue names; the next three are
   // claiming-sc-coverage.md's test-file globs, for consumers whose tests sit
-  // beside their source rather than under test/.
+  // beside their source rather than under test/; the last is the CI step the
+  // rule names.
   rules.push({
     filename: "checks-must-be-able-to-fail.md",
     content: `---
@@ -633,6 +634,7 @@ paths:
   - "tests/**"
   - "**/*.test.*"
   - "**/*.spec.*"
+  - ".github/workflows/**"
 ---
 
 ## The rule

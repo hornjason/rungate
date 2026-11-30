@@ -504,19 +504,26 @@ describe("SC-2446: this repository is inside its own budget", () => {
 // ── #3150: the edit-time rules load on demand ────────────────────────────
 
 /**
- * The four rules a session needs only while it edits, and the globs #3150
- * names for each. Written out rather than read back from the files, because
- * a list derived from the thing it checks agrees with it by construction.
+ * The four rules a session needs only while it edits. Each list starts with
+ * the globs #3150 names; review round 1 on PR #3177 added what each rule's own
+ * text governs outside them: claiming-sc-coverage's owner and the script that
+ * ticks, config-access's adoption test, and the gates, hooks, bin, workflows
+ * and CI workflow files the other two name. Written out rather than read back
+ * from the files, because a list derived from the thing it checks agrees with
+ * it by construction.
  *
  * In this repository all four are hand-authored: none carries a
  * `generated-sha:` stamp, and `scaffold . --fix` preserves them, so their
  * frontmatter is source here, not generated output.
  */
 const EDIT_TIME_RULES: Record<string, string[]> = {
-  "self-referential-tests.md": ["test/**", "specs/**", "lib/**", "scripts/**", "docs/**", ".claude/rules/**"],
-  "checks-must-be-able-to-fail.md": ["test/**", "gates/**", "lib/**", "scripts/**", "hooks/**"],
-  "config-access.md": ["lib/**", "scripts/**", "workflows/**"],
-  "claiming-sc-coverage.md": ["test/**"],
+  "self-referential-tests.md": [
+    "test/**", "specs/**", "lib/**", "scripts/**", "docs/**", ".claude/rules/**",
+    "gates/**", "hooks/**", "bin/**", "workflows/**", ".github/workflows/**",
+  ],
+  "checks-must-be-able-to-fail.md": ["test/**", "gates/**", "lib/**", "scripts/**", "hooks/**", ".github/workflows/**"],
+  "config-access.md": ["lib/**", "scripts/**", "workflows/**", "test/config-access-adoption.test.ts"],
+  "claiming-sc-coverage.md": ["test/**", "lib/sc-claim-forms.ts", "scripts/sync-sc-status.ts"],
 };
 
 describe("#3150: the four edit-time rules load only when a matching file is touched", () => {
@@ -545,8 +552,33 @@ describe("#3150: the four edit-time rules load only when a matching file is touc
     expect(loadedOn("lib/config-loader.ts")).toContain("config-access.md");
     expect(loadedOn("scripts/census-routing.ts")).toContain("self-referential-tests.md");
     expect(loadedOn("test/rule-provenance.test.ts")).toContain("claiming-sc-coverage.md");
+    expect(loadedOn("lib/sc-claim-forms.ts")).toContain("claiming-sc-coverage.md");
+    expect(loadedOn(".github/workflows/ci.yml")).toContain("checks-must-be-able-to-fail.md");
     expect(loadedOn("package.json")).toEqual([]);
-    expect(loadedOn(".github/workflows/ci.yml")).toEqual([]);
+    expect(loadedOn("reference/check-failure-worked-instances.md")).toEqual([]);
+  });
+
+  test("every path a scoped rule names in backticks is inside that rule's own globs", () => {
+    // Review round 1 on PR #3177: claiming-sc-coverage names lib/sc-claim-forms.ts
+    // as its owner, and test/** alone never loaded it there. A directory is
+    // probed with a file inside it, and a `*` with a literal name.
+    const NAMED = /`((?:lib|scripts|gates|hooks|workflows|bin|test|specs|docs)\/[^`\s]*|\.github\/workflows(?:\/[^`\s]*)?)`/g;
+    const probe = (named: string) => {
+      const p = named.replace(/\*+/g, "x");
+      return /\.[a-z]+$/.test(p.split("/").pop()!) ? p : `${p.replace(/\/$/, "")}/x`;
+    };
+    let sites = 0;
+    const outside: string[] = [];
+    for (const name of Object.keys(EDIT_TIME_RULES)) {
+      const text = ruleText(name);
+      const globs = rulePaths(text).map(g => new Bun.Glob(g));
+      for (const named of new Set([...text.matchAll(NAMED)].map(m => m[1]!))) {
+        sites++;
+        if (!globs.some(g => g.match(probe(named)))) outside.push(`${name}: ${named}`);
+      }
+    }
+    expect(sites, "the search found no named paths, so it read nothing").toBeGreaterThan(50);
+    expect(outside).toEqual([]);
   });
 });
 

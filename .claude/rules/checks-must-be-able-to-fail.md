@@ -6,6 +6,7 @@ paths:
   - "lib/**"
   - "scripts/**"
   - "hooks/**"
+  - ".github/workflows/**"
 doc-type: reference
 status: active
 owner: jason
