@@ -4589,6 +4589,14 @@ export const AI_REVIEW_LEDGER_TURNS_FIELD = "turns";
 export const AI_REVIEW_LEDGER_MERGE_FIELD = "merge";
 
 /**
+ * #1528: `true` on a round entry recorded without its findings' remedies,
+ * because with them the round alone would not fit `AI_REVIEW_LEDGER_MAX_BODY`.
+ * Those findings carry no `remedy` key, which this marker tells apart from
+ * a ledger that predates the field. Absent on every other entry.
+ */
+export const AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD = "remedies_dropped";
+
+/**
  * The execution file's key holding the number of turns the action spent.
  *
  * The same key `buildReviewRunScript`'s turn-cap check reads — quoted from
@@ -12279,7 +12287,8 @@ fi
 # the reviewer gave none. Projected away, every finding read as *not
 # recorded* to the class-size rate (31 of 31 on PRs 2400-2448); always
 # written, a missing key means only "this ledger predates the field".
-# \`${AI_REVIEW_FINDING_FIELDS.remedy}\` is kept the same way (#1528): \`null\` is "no remedy offered".
+# \`${AI_REVIEW_FINDING_FIELDS.remedy}\` is kept too (#1528): \`null\` is "no remedy offered". It is read
+# with \`has\`, not \`//\`, because \`//\` would record a written \`false\` as \`null\`.
 findings="null"
 # The verdict word's own default, and it is \`null\` rather than an empty
 # string for the three-state reason \`turns\` states: a round that recorded
@@ -12290,7 +12299,7 @@ findings="null"
 # docstring rather than left for a reader to discover.
 verdict="null"
 if [ -n "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ] && [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" ]; then
-  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (.${AI_REVIEW_FINDING_FIELDS.remedy} // null)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
+  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
     # Record the TEXT at each cited line, out of the checkout this round
     # reviewed. A later round cannot obtain it: \`actions/checkout\` above runs
     # at \`fetch-depth: 1\`, so the commit a finding was raised against is not
@@ -12715,6 +12724,7 @@ fi
 
 keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
 over_body=no
+remedies_dropped=no
 while : ; do
 if ! combined=\$(printf '%s' "\${prior}" | jq -r --argjson e "\${entry}" --argjson keep "\${keep}" --argjson pt "\${prior_truncated_json}" '
     (. + [\$e]) as \$g
@@ -12813,6 +12823,19 @@ fi
 # every time: a wedge that announces itself is a known gap, and the only
 # alternative on offer is a quiet one.
 if [ "\${keep}" -le 1 ]; then
+  # #1528: a remedy is code, so remedies alone can push one round past the
+  # limit, and main's projection carried none. So before refusing, retry
+  # ONCE with this round's remedies removed WHOLE and the entry marked, from
+  # a full window again. A round with no remedy to remove refuses as before.
+  if [ "\${remedies_dropped}" = no ] \\
+    && stripped=\$(printf '%s' "\${entry}" | jq -c 'if ([.${AI_REVIEW_FINDINGS_KEY}[]? | objects | select(.${AI_REVIEW_FINDING_FIELDS.remedy} != null)] | length) > 0 then (.${AI_REVIEW_FINDINGS_KEY} |= map(if type == "object" then del(.${AI_REVIEW_FINDING_FIELDS.remedy}) else . end)) + {${AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD}: true} else empty end') \\
+    && [ -n "\${stripped}" ]; then
+    entry="\${stripped}"
+    remedies_dropped=yes
+    keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
+    over_body=no
+    continue
+  fi
   ledger_note "this round's entry alone renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, so it was NOT recorded and the existing ledger is unchanged. Every round of this pull request will fail the same way until the reviewer writes a smaller payload. Nothing was shortened to make it fit: a ${AI_REVIEW_FINDING_FIELDS.failureScenario} cut down reads as a complete one, and a reader cannot tell those apart."
   rm -f "\${body_file}"
   exit 0
@@ -12820,6 +12843,9 @@ fi
 over_body=yes
 keep=\$((keep - 1))
 done
+if [ "\${remedies_dropped}" = yes ]; then
+  ledger_note "this round's entry did not fit GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit with its findings' ${AI_REVIEW_FINDING_FIELDS.remedy} text, so it was recorded without its remedies and marked ${AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD}: true. Each remedy was removed whole; none was shortened."
+fi
 
 # Announced ONCE, from the values the written body actually carries, and the
 # sentence names which trigger fired. \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` in the comment counts both

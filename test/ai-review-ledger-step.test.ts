@@ -46,6 +46,7 @@ import {
   AI_REVIEW_GIT_ISOLATED,
   AI_REVIEW_LEDGER_API_VAR,
   AI_REVIEW_LEDGER_MERGE_FIELD,
+  AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD,
   AI_REVIEW_LEDGER_TURNS_FIELD,
   AI_REVIEW_LEDGER_IDENTITY_V1,
   AI_REVIEW_LEDGER_BOT_LOGIN,
@@ -554,7 +555,7 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
   // backslash.
   const REMEDY = 'const REDIRECT = /^(?:\\d*|&)>>?(?:&\\d+)?(.*)$/;\n// `$HOME` "kept" \'as is\'';
   const WITH_REMEDY = { findings: [{ ...ONE_FINDING.findings[0], remedy: REMEDY }] };
-  const PROJECTED = ", remedy: (.remedy // null)";
+  const PROJECTED = ', remedy: (if has("remedy") then .remedy else null end)';
 
   test("#1528: a remedy reaches the ledger byte for byte", () => {
     const r = runPersist({ payload: WITH_REMEDY });
@@ -580,6 +581,64 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
     const r = runPersist({ payload: WITH_REMEDY, script: real.replace(PROJECTED, "") });
     expect(r.status, r.stderr).toBe(0);
     expect(r.rounds?.at(-1)?.findings?.[0]?.remedy).toBeUndefined();
+  });
+
+  test("#1528: a false remedy is recorded as false, not as no remedy offered", () => {
+    // `.remedy // null` read `false` as absent. A value the reviewer wrote is
+    // recorded as written, so a later reader can call it malformed.
+    const r = runPersist({ payload: { findings: [{ ...ONE_FINDING.findings[0], remedy: false }] } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds?.at(-1)?.findings?.[0]?.remedy).toBe(false);
+  });
+
+  /**
+   * A remedy is code and the prompt allows several lines, so remedies alone
+   * can push one round past the comment limit. Main's projection carried no
+   * remedy, so that round fitted there; refusing it here would lose a round
+   * main records. So at the floor the round is retried ONCE with its
+   * remedies removed, and the entry says they were.
+   */
+  const prior = [{ at: "2026-11-30T00:00:00Z", sha: "cafe", run: "old-0", attempt: "1", round: 1, findings: [] }];
+  function bigRound(remedy: string, scenario = "given x, returns y") {
+    return {
+      list: [botComment(5, windowBody(prior, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))],
+      files: { "lib/a.ts": "one\ntwo\nthree\n" },
+      payload: {
+        verdict: "BLOCK",
+        findings: [{ severity: "high", file: "lib/a.ts", line: 2, summary: "s", failure_scenario: scenario, remedy }],
+      },
+    };
+  }
+
+  test("#1528: a round too big only because of its remedies is recorded without them, and says so", () => {
+    const r = runPersist(bigRound("x".repeat(AI_REVIEW_LEDGER_MAX_BODY + 8_000)));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout, "the round was refused although it fits without its remedies").not.toContain("NOT recorded");
+    expect(r.method).toBe("PATCH");
+    expect(r.doc.rounds).toHaveLength(2);
+    const entry = r.doc.rounds[1];
+    expect(entry[AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD]).toBe(true);
+    // Removed whole, never shortened, and the rest of the finding is intact.
+    expect("remedy" in entry.findings[0]).toBe(false);
+    expect(entry.findings[0].failure_scenario).toBe("given x, returns y");
+    expect(r.stdout, "dropping the remedies was silent").toContain("recorded without its remedies");
+  });
+
+  test("#1528 CONTROL: a round that fits keeps its remedies and carries no marker", () => {
+    const r = runPersist(bigRound("x".repeat(4_000)));
+    expect(r.status, r.stderr).toBe(0);
+    const entry = r.doc.rounds[1];
+    expect(entry.findings[0].remedy).toBe("x".repeat(4_000));
+    expect(AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD in entry).toBe(false);
+  });
+
+  test("#1528: a round that does not fit even without its remedies is still refused", () => {
+    // Retried once, then the floor refuses as AC-L18's does: no loop.
+    const huge = "x".repeat(AI_REVIEW_LEDGER_MAX_BODY + 8_000);
+    const r = runPersist(bigRound(huge, huge));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.method, "an over-limit body was sent to the API").toBe(null);
+    expect(r.stdout).toContain("NOT recorded");
   });
 
   test("#1528: a recorded blocking finding with no remedy still reads back BLOCKED", () => {
