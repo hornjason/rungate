@@ -23,16 +23,20 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "f
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { buildCorpus, graftedRoots } from "../evals/ai-review-control/outcomes-run";
+import { buildCorpus, graftedRoots, threadCorpus } from "../evals/ai-review-control/outcomes-run";
 import {
   REVIEW_OUTCOME_PLANTS,
   compareReviewOutcomes,
+  findingFromThread,
   readFindingOutcomes,
+  readThreadOutcomes,
   summariseFindingOutcomes,
   verifyOutcomePlants,
   type FindingOutcome,
+  type FindingThread,
   type ReviewFinding,
 } from "../evals/ai-review-control/outcomes";
+import { threadBody } from "../lib/scaffold/ai-review-findings";
 
 /** 2026-10-01T00:00:00Z, so every relative time below reads at a glance. */
 const T = 1759276800;
@@ -717,5 +721,163 @@ describe("#1296: no file names the symptom hash as an id without citing the corr
         "`CandidateRecord.key` (#1263). If the mention is explaining why the hash is NOT a " +
         "key, cite #1272 in the same file.",
     ).toEqual([]);
+  });
+});
+
+describe("#3137: a finding thread's bucket is what the person replied, not a hand declaration", () => {
+  const BOT = "github-actions";
+  const thread = (id: string, ...replies: string[]): FindingThread => ({
+    id,
+    openedAt: T,
+    opener: BOT,
+    replies: replies.map(body => ({ author: "hornjason", body })),
+  });
+  const outcomeOf = (t: FindingThread) => readFindingOutcomes([findingFromThread(t).finding], new Set())[0]!.outcome;
+
+  test("each spoken bucket is filled from the reply's first word", () => {
+    expect(findingFromThread(thread("1/a", "Wrong: the guard is above.")).finding.declared).toBe("wrong");
+    expect(outcomeOf(thread("1/a", "Wrong: the guard is above."))).toBe("WRONG");
+    expect(outcomeOf(thread("1/b", "Intentional: see the ADR."))).toBe("INTENTIONAL");
+    expect(outcomeOf(thread("1/c", "Unimportant: a comment typo."))).toBe("DIDNT_MATTER");
+  });
+
+  test("a declared fix reads FIXED with no citing commit, since a thread's fix is squashed into its pull request", () => {
+    expect(findingFromThread(thread("1/d", "Fixed in 6b9e70c41.")).finding.citations).toEqual([]);
+    expect(outcomeOf(thread("1/d", "Fixed in 6b9e70c41."))).toBe("FIXED");
+  });
+
+  test("a declared fix and a citing commit agree, so the finding is FIXED and not a contradiction", () => {
+    const f = finding({ id: "80", declared: "fixed", citations: [cite(T + DAY)] });
+    expect(outcomes([f]).get("80")).toBe("FIXED");
+  });
+
+  test("CONTROL: a spoken bucket that contradicts a citing commit is still UNMEASURED", () => {
+    const f = finding({ id: "81", declared: "intentional", citations: [cite(T + DAY)] });
+    expect(outcomes([f]).get("81")).toBe("UNMEASURED");
+  });
+
+  test("an undeclared or unanswered thread declares nothing", () => {
+    const undeclared = findingFromThread(thread("1/e", "Declined at round 3."));
+    const unanswered = findingFromThread(thread("1/f"));
+    expect([undeclared.reply, undeclared.finding.declared]).toEqual(["UNDECLARED", null]);
+    expect([unanswered.reply, unanswered.finding.declared]).toEqual(["UNANSWERED", null]);
+  });
+
+  test("the four buckets, UNDECLARED and UNANSWERED add up to the threads read, and the rate is a number", () => {
+    const run = readThreadOutcomes(
+      [
+        thread("1/a", "Fixed in abc."),
+        thread("1/b", "Fixed in def."),
+        thread("1/c", "Wrong: no producer."),
+        thread("1/d", "Intentional: documented."),
+        thread("1/e", "Unimportant: a typo."),
+        thread("1/f", "Valid, fixed in a80ed9e19."),
+        thread("1/g"),
+      ],
+      "test threads",
+    );
+    const s = run.summary;
+    expect([s.fixed, s.wrong, s.intentional, s.didntMatter, run.undeclared, run.unanswered]).toEqual([2, 1, 1, 1, 1, 1]);
+    expect(s.fixed + s.wrong + s.intentional + s.didntMatter + run.undeclared + run.unanswered).toBe(s.population);
+    expect(s.population).toBe(7);
+    expect(s.noiseRate).toBeCloseTo(3 / 7);
+    expect(s.usable).toBe(true);
+  });
+
+  test("CONTROL: a run with no thread read is not usable, whatever the counts say", () => {
+    expect(readThreadOutcomes([], "no threads").summary.usable).toBe(false);
+  });
+});
+
+describe("#3137: the merged pull requests' finding threads, read off GitHub's answer", () => {
+  const MARKED = threadBody({ file: "lib/a.ts", line: 3, summary: "off by one", failure_scenario: "n=0" }, "k1");
+  const comment = (body: string, login: string | null = "hornjason") => ({
+    author: login === null ? null : { login },
+    body,
+    createdAt: "2026-11-01T00:00:00Z",
+  });
+  const done = { hasNextPage: false };
+  const threadNode = (id: string, comments: unknown[], page: unknown = done) => ({
+    id,
+    comments: { pageInfo: page, nodes: comments },
+  });
+  const pull = (number: number, threads: unknown[], page: unknown = done) => ({
+    number,
+    reviewThreads: { pageInfo: page, nodes: threads },
+  });
+
+  test("a thread is a finding only when its first comment carries the finding-key marker", () => {
+    const corpus = threadCorpus([
+      pull(10, [
+        threadNode("T1", [comment(MARKED, "github-actions"), comment("Wrong: the guard is above.")]),
+        threadNode("T2", [comment("a person's own question about line 4"), comment("Fixed.")]),
+      ]),
+    ]);
+    expect(corpus.threads.map(t => t.id)).toEqual(["10/T1"]);
+    expect(corpus.threads[0]).toMatchObject({ opener: "github-actions", replies: [{ author: "hornjason", body: "Wrong: the guard is above." }] });
+    expect(corpus.pulls).toBe(1);
+    expect(corpus.pullsWithThreads).toBe(1);
+  });
+
+  test("a thread with more comments than one page is not read, and is counted, since its deciding reply may be past the page", () => {
+    const corpus = threadCorpus([
+      pull(11, [threadNode("T3", [comment(MARKED, "github-actions"), comment("Declined.")], { hasNextPage: true })]),
+    ]);
+    expect(corpus.threads).toEqual([]);
+    expect(corpus.unreadThreads).toEqual(["11/T3"]);
+    expect(corpus.pullsWithThreads).toBe(1);
+  });
+
+  test("a pull request with more threads than one page, or whose page cannot say, is named", () => {
+    const corpus = threadCorpus([
+      pull(12, [threadNode("T4", [comment(MARKED, "github-actions")])], { hasNextPage: true }),
+      pull(13, [], {}),
+      pull(14, []),
+    ]);
+    expect(corpus.truncatedPulls).toEqual([12, 13]);
+    expect(corpus.threads.map(t => t.id)).toEqual(["12/T4"]);
+    expect(corpus.pulls).toBe(3);
+  });
+
+  test("review of #3138: a null thread node, or a thread whose first comment is null, is counted as unreadable, not dropped", () => {
+    // Either may be a finding thread the token cannot see, so neither is in
+    // the population and both are counted where the not-read line names them.
+    const corpus = threadCorpus([pull(15, [null, threadNode("T5", [null, comment("x")])])]);
+    expect(corpus.threads).toEqual([]);
+    expect(corpus.pulls).toBe(1);
+    expect(corpus.unreadNodes).toBe(2);
+  });
+
+  test("CONTROL: a person's thread, whose first comment is readable and carries no marker, is not counted as unreadable", () => {
+    const corpus = threadCorpus([pull(17, [threadNode("T6", [comment("a person's question"), comment("Fixed.")])])]);
+    expect(corpus.unreadNodes).toBe(0);
+  });
+
+  test("review of #3138: a null pull request node is counted as read-and-unreadable, never dropped from the denominator", () => {
+    // A null pull request may hide finding threads, so it stays in `pulls`
+    // and is counted apart, where the not-read line names it.
+    const corpus = threadCorpus([null, pull(16, [])]);
+    expect(corpus.pulls).toBe(2);
+    expect(corpus.unreadPulls).toBe(1);
+  });
+
+  test("end to end: GitHub's answer, read and bucketed", () => {
+    const corpus = threadCorpus([
+      pull(20, [
+        threadNode("A", [comment(MARKED, "github-actions"), comment("Fixed in abc.")]),
+        threadNode("B", [comment(MARKED, "github-actions"), comment("Unimportant: a typo.")]),
+        threadNode("C", [comment(MARKED, "github-actions")]),
+      ]),
+    ]);
+    const run = readThreadOutcomes(corpus.threads, "fixture");
+    expect([run.summary.fixed, run.summary.didntMatter, run.unanswered]).toEqual([1, 1, 1]);
+  });
+
+  test("review of #3138: a reply opening with 'Constructor' stays UNDECLARED through to the summary", () => {
+    const corpus = threadCorpus([
+      pull(21, [threadNode("D", [comment(MARKED, "github-actions"), comment("Constructor already validates this input.")])]),
+    ]);
+    const run = readThreadOutcomes(corpus.threads, "fixture");
+    expect([run.undeclared, run.summary.didntMatter, run.summary.declaredCoverage]).toEqual([1, 0, 0]);
   });
 });

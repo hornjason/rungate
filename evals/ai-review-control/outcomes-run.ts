@@ -5,6 +5,7 @@
  *
  *   bun evals/ai-review-control/outcomes-run.ts --repo hornjason/pai-harness
  *   bun evals/ai-review-control/outcomes-run.ts --repo <o/n> --json
+ *   bun evals/ai-review-control/outcomes-run.ts --repo <o/n> --threads [--json]
  *
  * `outcomes.ts` is pure and knows nothing about `gh` or `git`. This is the
  * half that turns a repository into the corpus it scores, and every judgement
@@ -78,16 +79,35 @@
  * They are repo-specific by construction, so `--no-plants` runs the taxonomy
  * against another repository — and the output then says, in the population
  * line, that it was unplanted.
+ *
+ * ## `--threads`: the finding threads of merged pull requests (#3137)
+ *
+ * The second corpus, and the one Anthropic's four buckets are read from. Every
+ * merged pull request is read through GraphQL, twenty a page. A thread is one
+ * row of the population when its first comment carries the finding-key
+ * marker, however many findings it holds, and its bucket is the first word of
+ * the latest reply by anyone but its opener (`lib/finding-reply-disposition.ts`).
+ * The output prints the four buckets, UNDECLARED (a reply naming no bucket) and
+ * UNANSWERED (no reply), which add up to the population. It is UNPLANTED, and
+ * says so. A thread with more comments than one page, a pull request with more
+ * threads than one page, and a pull request or thread GitHub returned as a null
+ * node are not silently cut: each is counted and named, outside the
+ * population. The unit is the thread, the comment the reviewer left: a thread
+ * holding several findings at one line (#2838) is answered once and counted
+ * once.
  */
 import { spawnSync } from "child_process";
 import { existsSync, readFileSync } from "fs";
 
+import { threadKeyFrom } from "../../lib/scaffold/ai-review-findings";
 import {
   REVIEW_OUTCOME_PLANTS,
   readFindingOutcomes,
+  readThreadOutcomes,
   summariseFindingOutcomes,
   verifyOutcomePlants,
   type FindingCitation,
+  type FindingThread,
   type ReviewFinding,
 } from "./outcomes";
 
@@ -269,13 +289,200 @@ function idRange(findings: readonly ReviewFinding[]): string {
   return `, #${Math.min(...numeric)}..#${Math.max(...numeric)}`;
 }
 
+/** What `threadCorpus` read, and what it could not. */
+export interface ThreadCorpus {
+  threads: FindingThread[];
+  /** Merged pull requests read, a null node among them. */
+  pulls: number;
+  /** Null pull request nodes: counted in `pulls`, since each may hide finding threads, and named apart. */
+  unreadPulls: number;
+  /** Of those, how many carry at least one finding thread, read or not. */
+  pullsWithThreads: number;
+  /** Pull requests whose thread list ran past one page, or whose page could not say. */
+  truncatedPulls: number[];
+  /** Finding threads whose comments ran past one page, so their deciding reply may be unread. */
+  unreadThreads: string[];
+  /** Thread nodes GitHub returned as null, or whose first comment is null: each may be a finding thread. */
+  unreadNodes: number;
+}
+
+/** `{ hasNextPage: false }` is the only page that is known to be the last. */
+function lastPage(conn: unknown): boolean {
+  const info = (conn as { pageInfo?: { hasNextPage?: unknown } } | null)?.pageInfo;
+  return info?.hasNextPage === false;
+}
+
+function nodesOf(conn: unknown): unknown[] {
+  const nodes = (conn as { nodes?: unknown } | null)?.nodes;
+  return Array.isArray(nodes) ? nodes : [];
+}
+
+/**
+ * The finding threads in GraphQL's answer for merged pull requests.
+ *
+ * Exported so a recorded answer can drive it. A null node may hide finding
+ * threads, so none is dropped silently (review of #3138): a null pull request
+ * stays in `pulls` and is counted in `unreadPulls`, and a null thread, or one
+ * whose first comment is null, is counted in `unreadNodes`. A thread whose
+ * first comment is readable and carries no finding-key marker is a person's
+ * thread, not a finding. A thread holding several findings at one line (#2838)
+ * is one row: one reply answers it, and the unit is the comment the reviewer
+ * left.
+ */
+export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
+  const corpus: ThreadCorpus = {
+    threads: [],
+    pulls: 0,
+    unreadPulls: 0,
+    pullsWithThreads: 0,
+    truncatedPulls: [],
+    unreadThreads: [],
+    unreadNodes: 0,
+  };
+  for (const raw of pulls) {
+    corpus.pulls += 1;
+    if (raw === null || typeof raw !== "object") {
+      corpus.unreadPulls += 1;
+      continue;
+    }
+    const pr = raw as { number?: unknown; reviewThreads?: unknown };
+    if (!lastPage(pr.reviewThreads)) corpus.truncatedPulls.push(Number(pr.number));
+    let findings = 0;
+    for (const t of nodesOf(pr.reviewThreads)) {
+      if (t === null || typeof t !== "object") {
+        corpus.unreadNodes += 1;
+        continue;
+      }
+      const node = t as { id?: unknown; comments?: unknown };
+      if (nodesOf(node.comments)[0] === null) {
+        corpus.unreadNodes += 1;
+        continue;
+      }
+      const comments = nodesOf(node.comments).map(c => {
+        const o = (c ?? {}) as { author?: { login?: unknown } | null; body?: unknown; createdAt?: unknown };
+        return {
+          author: typeof o.author?.login === "string" ? o.author.login : null,
+          body: typeof o.body === "string" ? o.body : "",
+          createdAt: typeof o.createdAt === "string" ? o.createdAt : "",
+        };
+      });
+      const first = comments[0];
+      if (first === undefined || threadKeyFrom(first.body) === null) continue;
+      findings += 1;
+      const id = `${String(pr.number)}/${String(node.id)}`;
+      if (!lastPage(node.comments)) {
+        corpus.unreadThreads.push(id);
+        continue;
+      }
+      corpus.threads.push({
+        id,
+        openedAt: epoch(first.createdAt),
+        opener: first.author,
+        replies: comments.slice(1).map(c => ({ author: c.author, body: c.body })),
+      });
+    }
+    if (findings > 0) corpus.pullsWithThreads += 1;
+  }
+  return corpus;
+}
+
+const MERGED_THREADS_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: MERGED, first: 20, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        reviewThreads(first: 100) {
+          pageInfo { hasNextPage }
+          nodes { id comments(first: 30) { pageInfo { hasNextPage } nodes { author { login } body createdAt } } }
+        }
+      }
+    }
+  }
+}`;
+
+/** Every merged pull request's threads, a page at a time. A failed page throws: a partial read is not a reading. */
+function readMergedPullThreads(repo: string): unknown[] {
+  const [owner, name] = repo.split("/");
+  const pulls: unknown[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const args = ["api", "graphql", "-f", `query=${MERGED_THREADS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`];
+    if (cursor !== null) args.push("-f", `cursor=${cursor}`);
+    const page = JSON.parse(run("gh", args)) as {
+      data?: { repository?: { pullRequests?: { pageInfo?: { hasNextPage?: unknown; endCursor?: unknown }; nodes?: unknown } } };
+    };
+    const conn = page.data?.repository?.pullRequests;
+    if (conn === undefined || !Array.isArray(conn.nodes)) {
+      throw new Error(`the merged pull requests of ${repo} did not read as a list: ${JSON.stringify(page).slice(0, 200)}`);
+    }
+    pulls.push(...conn.nodes);
+    if (conn.pageInfo?.hasNextPage === false) break;
+    if (conn.pageInfo?.hasNextPage !== true || typeof conn.pageInfo.endCursor !== "string") {
+      throw new Error(`after ${pulls.length} merged pull request(s) of ${repo}, the page cannot say whether another follows`);
+    }
+    cursor = conn.pageInfo.endCursor;
+  }
+  return pulls;
+}
+
+function mainThreads(repo: string, json: boolean): number {
+  const corpus = threadCorpus(readMergedPullThreads(repo));
+  const run_ = readThreadOutcomes(
+    corpus.threads,
+    `the AI-review finding threads on every merged pull request in ${repo}: ${corpus.threads.length} ` +
+      `thread(s) read, on ${corpus.pullsWithThreads} of ${corpus.pulls} merged pull request(s). A thread is one ` +
+      "row, however many findings it holds, when its first comment carries the finding-key marker; its bucket " +
+      "is the first word of the latest reply by anyone but its opener. UNPLANTED.",
+  );
+  const s = run_.summary;
+  const notRead =
+    `not read: ${corpus.unreadThreads.length} finding thread(s) with more comments than one page` +
+    (corpus.unreadThreads.length === 0 ? "" : ` (${corpus.unreadThreads.join(", ")})`) +
+    `; ${corpus.truncatedPulls.length} pull request(s) with more threads than one page` +
+    (corpus.truncatedPulls.length === 0 ? "" : ` (#${corpus.truncatedPulls.join(", #")})`) +
+    `; ${corpus.unreadPulls} pull request(s) GitHub returned as a null node` +
+    `; ${corpus.unreadNodes} thread(s) GitHub returned as a null node or with a null first comment`;
+
+  if (json) {
+    const unread = {
+      unreadThreads: corpus.unreadThreads,
+      truncatedPulls: corpus.truncatedPulls,
+      unreadPulls: corpus.unreadPulls,
+      unreadNodes: corpus.unreadNodes,
+    };
+    process.stdout.write(`${JSON.stringify({ ...run_, ...unread }, null, 2)}\n`);
+  } else {
+    process.stdout.write(`population: ${s.population}\n  ${s.filter}\n\n`);
+    for (const [k, v, what] of [
+      ["FIXED", s.fixed, "the reply opens with Fixed"],
+      ["WRONG", s.wrong, "the reply opens with Wrong"],
+      ["INTENTIONAL", s.intentional, "the reply opens with Intentional"],
+      ["DIDNT_MATTER", s.didntMatter, "the reply opens with Unimportant"],
+      ["UNDECLARED", run_.undeclared, "a reply, and its first word names no bucket"],
+      ["UNANSWERED", run_.unanswered, "no reply by anyone but the opener"],
+    ] as const) {
+      process.stdout.write(`  ${k.padEnd(14)}${String(v).padEnd(7)}${what}\n`);
+    }
+    process.stdout.write(`\n${notRead}\n`);
+    process.stdout.write(`declaredCoverage=${s.declaredCoverage} noiseRate=${s.noiseRate?.toFixed(3) ?? "WITHHELD"}\n`);
+  }
+
+  if (!s.usable) {
+    process.stderr.write(`${s.detail.filter(d => d.includes("measured nothing")).join("\n")}\n`);
+    return REFUSED;
+  }
+  return 0;
+}
+
 export function main(argv: string[]): number {
   const at = argv.indexOf("--repo");
   const repo = at === -1 ? "" : (argv[at + 1] ?? "");
   if (repo === "") {
-    process.stderr.write("usage: outcomes-run.ts --repo <owner/name> [--json] [--no-plants]\n");
+    process.stderr.write("usage: outcomes-run.ts --repo <owner/name> [--json] [--no-plants] [--threads]\n");
     return REFUSED;
   }
+  if (argv.includes("--threads")) return mainThreads(repo, argv.includes("--json"));
   const repoDir = argv.includes("--dir") ? (argv[argv.indexOf("--dir") + 1] ?? ".") : ".";
 
   const grafted = graftedRoots(repoDir);

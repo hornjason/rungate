@@ -33,6 +33,7 @@ import {
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "../lib/scaffold/ai-review-findings";
 import { readAiReviewFindings, threadBody } from "../lib/scaffold/ai-review-findings";
 import { mergeDrafts } from "../lib/ai-review-drafts";
+import { REPLY_CONVENTION, replyDisposition } from "../lib/finding-reply-disposition";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -1060,9 +1061,11 @@ describe("#2838: findings that share a file and line post as one thread", () => 
       expect(r.sent[0]!.body).toContain(f.summary);
       expect(r.sent[0]!.body).toContain(f.failure_scenario);
     }
-    // the person resolving it is told that one resolution answers all three (#2874 review)
+    // the person resolving it is told that one resolution answers all three (#2874 review),
+    // and then how to reply (#3137)
     expect(r.sent[0]!.body.endsWith(
-      "_The findings above share this line. Resolving the thread answers all of them, so reply to each, or leave it open until each is fixed or answered._",
+      "_The findings above share this line. Resolving the thread answers all of them, so reply to each, or leave it open until each is fixed or answered._" +
+        `\n\n${REPLY_CONVENTION}`,
     )).toBe(true);
     expect(r.sent[0]!.body.split("\n")[0]).toBe(`**high** — ${reworded[0]!.summary}`);
     expect(r.result).toMatchObject({ outcome: "POSTED", attempted: 1, posted: 1, together: 3 });
@@ -1106,7 +1109,7 @@ describe("#2838: findings that share a file and line post as one thread", () => 
   test("two copies of one finding at one line post one thread that says it once", async () => {
     const sent: AiReviewThreadRequest[] = [];
     const r = await postReviewThreads(reading([finding, { ...finding }]), async req => (sent.push(req), { ok: true }));
-    expect(sent.map(s => s.body)).toEqual([threadBody(finding)]);
+    expect(sent.map(s => s.body)).toEqual([`${threadBody(finding)}\n\n${REPLY_CONVENTION}`]);
     expect(r.together).toBe(2);
   });
 
@@ -1170,5 +1173,50 @@ describe("#2838: findings that share a file and line post as one thread", () => 
     expect(r.detail).toContain(
       `${FILE}:75: 3 findings share this file and line, so they are posted as 2 threads, each under GitHub's comment size limit`,
     );
+  });
+});
+
+describe("#3137: every finding thread ends by saying how to reply", () => {
+  test("a thread holding one finding ends with the reply convention, after its key", async () => {
+    const sent: AiReviewThreadRequest[] = [];
+    const keyOf = (f: Record<string, unknown>) => `${f.file}:${f.line}`;
+    await postReviewThreads(reading([finding]), async req => (sent.push(req), { ok: true }), keyOf);
+    expect(sent).toHaveLength(1);
+    const body = sent[0]!.body;
+    expect(body.endsWith(`\n\n${REPLY_CONVENTION}`)).toBe(true);
+    // the first line is still the finding, and the key still reads off the body
+    expect(body.split("\n")[0]).toBe(threadBody(finding).split("\n")[0]);
+    expect(threadReading([{ isResolved: false, body }], "unread")).toEqual({
+      status: "MEASURED",
+      threads: [{ key: keyOf(finding), isResolved: false }],
+    });
+  });
+
+  test("the words the thread asks for are the words the decider counts", async () => {
+    const sent: AiReviewThreadRequest[] = [];
+    await postReviewThreads(reading([finding]), async req => (sent.push(req), { ok: true }));
+    const asked = [...sent[0]!.body.matchAll(/\*\*([A-Za-z]+)\*\*/g)].map(m => m[1]!);
+    const counted = asked.map(w => replyDisposition(`${w}.`)).filter(b => b !== "UNDECLARED");
+    expect(new Set(counted)).toEqual(new Set(["fixed", "wrong", "intentional", "didnt-matter"]));
+  });
+
+  test("the convention counts toward the size limit, so a shared thread it would push over is split", async () => {
+    // Two findings whose bodies, joined by the section rule, leave room under
+    // the budget for the shared-thread note but not for the convention, so a
+    // thread that did not count the convention would go over the limit.
+    const note =
+      "_The findings above share this line. Resolving the thread answers all of them, so reply to each, or leave it open until each is fixed or answered._";
+    const rule = "\n\n---\n\n";
+    const room = REPLY_CONVENTION.length - 20;
+    expect(room, "the room must fit the shared note, or this case measures the note").toBeGreaterThan(note.length + rule.length);
+    const sized = (n: number, summary: string) => ({ ...finding, summary, failure_scenario: "x".repeat(n) });
+    const overhead = (summary: string) => threadBody(sized(1000, summary)).length - 1000;
+    const half = Math.floor((THREAD_BODY_BUDGET - room - rule.length) / 2);
+    const two = [sized(half - overhead("one"), "one"), sized(half - overhead("two"), "two")];
+    expect(threadBody(two[0]!).length + threadBody(two[1]!).length + rule.length + room).toBeLessThanOrEqual(THREAD_BODY_BUDGET);
+    const sent: AiReviewThreadRequest[] = [];
+    await postReviewThreads(reading(two), async req => (sent.push(req), { ok: true }));
+    for (const s of sent) expect(s.body.length).toBeLessThanOrEqual(THREAD_BODY_BUDGET);
+    expect(sent).toHaveLength(2);
   });
 });

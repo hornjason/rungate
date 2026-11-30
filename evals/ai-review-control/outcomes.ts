@@ -50,6 +50,18 @@
  * convention the tree half-follows already — the split becomes real without a
  * code change, and `declaredCoverage` says how much of the corpus has one.
  *
+ * ## Finding threads: where the reason is now asked for (#3137)
+ *
+ * Every AI-review thread now ends by asking for one word first: Fixed, Wrong,
+ * Intentional or Unimportant. `findingFromThread` turns a thread on a merged
+ * pull request into a `ReviewFinding` whose `declared` is that word, read by
+ * `lib/finding-reply-disposition.ts`, the one decider. A declared fix reads
+ * FIXED with no citing commit, because a thread's fix is squashed into its
+ * pull request and no commit on main names the thread. `readThreadOutcomes`
+ * keeps apart the two ways a thread declares nothing (a reply naming no
+ * bucket, and no reply at all), so the four buckets and those two add up to
+ * the threads read.
+ *
  * ## Why the citation filter is not a detail
  *
  * A commit cannot cite a finding that does not exist yet. `fix(#547): verify
@@ -89,8 +101,14 @@
  * "nobody recorded whether there was noise" are different facts.
  */
 
-/** The three verbal categories, as a responder would record them. */
-export type FindingDisposition = "wrong" | "intentional" | "didnt-matter";
+import { threadDisposition, type ReplyDisposition, type ThreadDisposition, type ThreadReply } from "../../lib/finding-reply-disposition";
+
+/**
+ * What a responder declared: the three verbal categories, or "fixed" (#3137).
+ * A tracker close never declares "fixed" (its fix is the citing commit), and a
+ * finding thread does, by replying with the word.
+ */
+export type FindingDisposition = ReplyDisposition;
 
 /**
  * What became of one finding. Exactly one is reached.
@@ -283,6 +301,7 @@ export const REVIEW_OUTCOME_PLANTS = [
 ] as const;
 
 function dispositionOutcome(d: FindingDisposition): FindingOutcome {
+  if (d === "fixed") return "FIXED";
   if (d === "wrong") return "WRONG";
   if (d === "intentional") return "INTENTIONAL";
   return "DIDNT_MATTER";
@@ -371,8 +390,9 @@ export function readFindingOutcomes(
 
     // Both kinds of evidence present and disagreeing. Picking one silently is
     // how a contradiction becomes a clean number — the same call `control.ts`
-    // makes about a payload whose verdict word fights its own findings.
-    if (f.declared !== null && fixed) {
+    // makes about a payload whose verdict word fights its own findings. A
+    // declared fix beside a fixing commit is the two agreeing (#3137).
+    if (f.declared !== null && f.declared !== "fixed" && fixed) {
       detail.push(
         `UNMEASURED: the close declares '${f.declared}' and that contradicts ` +
           `${citations.length} commit(s) that changed files after it was filed`,
@@ -389,9 +409,10 @@ export function readFindingOutcomes(
     }
 
     detail.push(
-      "NO_ACTION: closed with no landed change and no superseding finding. This is the " +
-        "UNION of wrong, intentional or didn't-matter — nothing in the close records which, " +
-        "so it is not reported as any one of them",
+      "NO_ACTION: closed with no landed change, no superseding finding and no declared " +
+        "disposition. This is the UNION of wrong, intentional or didn't-matter (and, for a " +
+        "finding thread, of fixed too: a reply can describe a fix without opening with the " +
+        "word) — nothing records which, so it is not reported as any one of them",
     );
     return { ...base, outcome: "NO_ACTION" as const };
   });
@@ -510,6 +531,69 @@ export function summariseFindingOutcomes(
     noiseRate: declaredCoverage === 0 ? null : declaredCoverage / closed,
     usable,
     detail,
+  };
+}
+
+/**
+ * One AI-review finding thread on a merged pull request (#3137): a thread
+ * whose first comment carries the finding-key marker. `outcomes-run.ts` reads
+ * them; this module never touches GitHub. A thread holding several findings at
+ * one line (#2838) is one row, because one reply answers it: the unit is the
+ * comment the reviewer left, which is what Anthropic sort.
+ */
+export interface FindingThread {
+  /** `${pull request number}/${thread node id}`, unique across the corpus. */
+  id: string;
+  /** When the review opened it, epoch seconds. */
+  openedAt: number;
+  /** Who opened it: the review's own identity, whose replies are not a person answering. */
+  opener: string | null;
+  /** Every comment after the first, oldest first. */
+  replies: readonly ThreadReply[];
+}
+
+/**
+ * A thread as a finding, with `declared` filled from the reply.
+ *
+ * `closed` is true for every thread: the pull request merged, which ended the
+ * conversation whether or not the thread was resolved. `citations` is empty:
+ * the fix, if any, was squashed into the pull request, and no commit on main
+ * names a thread. `reply` is the decider's reading, kept beside the finding
+ * because UNDECLARED and UNANSWERED both declare nothing and are different
+ * facts.
+ */
+export function findingFromThread(t: FindingThread): { finding: ReviewFinding; reply: ThreadDisposition } {
+  const reply = threadDisposition(t.opener, t.replies);
+  const declared = reply === "UNDECLARED" || reply === "UNANSWERED" ? null : reply;
+  return {
+    finding: { id: t.id, filedAt: t.openedAt, closed: true, citations: [], closedInFavourOf: [], declared },
+    reply,
+  };
+}
+
+/** A thread corpus scored, with the two ways of declaring nothing kept apart. */
+export interface ThreadOutcomeReading {
+  summary: FindingOutcomeSummary;
+  /** Threads with a reply whose first word names no bucket. */
+  undeclared: number;
+  /** Threads nobody but the opener replied to. */
+  unanswered: number;
+  /** Each thread's id and where its reply put it. */
+  threads: { id: string; reply: ThreadDisposition; outcome: FindingOutcome }[];
+}
+
+/** Score finding threads. `filter` says what the corpus is, as `summariseFindingOutcomes` requires. */
+export function readThreadOutcomes(threads: readonly FindingThread[], filter: string): ThreadOutcomeReading {
+  const rows = threads.map(findingFromThread);
+  const readings = readFindingOutcomes(
+    rows.map(r => r.finding),
+    new Set(),
+  );
+  return {
+    summary: summariseFindingOutcomes(readings, filter),
+    undeclared: rows.filter(r => r.reply === "UNDECLARED").length,
+    unanswered: rows.filter(r => r.reply === "UNANSWERED").length,
+    threads: rows.map((r, i) => ({ id: r.finding.id, reply: r.reply, outcome: readings[i]!.outcome })),
   };
 }
 
