@@ -1935,7 +1935,11 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
   const diffAloneTally = (b: (typeof BLOCKS)[number]) =>
     sgTally(b.cases.flatMap(c => c.draws.map(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)))));
 
-  test("every banked reading carries a label, and it is the one its pull requests' base trees give", () => {
+  // Review round 1 of #3152: this checks the label against the base readings
+  // banked beside it, never against the trees themselves. Those were read once
+  // with the command banked in `answerKeyLeakRead.command`, and no test here
+  // re-reads a remote tree, so a base recorded wrongly is not caught here.
+  test("every banked reading carries a label, and it is the one its banked base-tree readings give", () => {
     expect(Object.fromEntries(BLOCKS.map(b => [b.name, b.answerKeyLeak]))).toEqual({
       cases: "leaked",
       secondReadings: "leaked",

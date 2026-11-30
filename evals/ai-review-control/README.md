@@ -748,8 +748,10 @@ copied the manifest scores exactly as one that read the code.
 
 So the sixth readings are the only verdicts from the diff alone in this file,
 and they fail the root-cause floor. `test/review-negative-control.test.ts`
-computes the label from the bases and the last column from the label, and no
-criterion gate in it counts a leaked reading: the root-cause floor reads the
+computes the label from the banked base readings and the last column from the
+label. It does not re-read the trees, so a base recorded wrongly is not caught
+there; the command that read them is banked with them. No criterion gate in
+that test counts a leaked reading: the root-cause floor reads the
 column above, and the described-defect box stays open until a reading of that
 subject is `clean`. The 2026-10-24 readings that the convention-break
 criterion and the clean-PR score rest on are leaked as well.
