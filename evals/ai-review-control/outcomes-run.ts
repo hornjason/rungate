@@ -83,17 +83,18 @@
  * ## `--threads`: the finding threads of merged pull requests (#3137)
  *
  * The second corpus, and the one Anthropic's four buckets are read from. Every
- * merged pull request is read through GraphQL, twenty a page; a thread is a
- * finding when its first comment carries the finding-key marker, and its
- * bucket is the first word of the latest reply by anyone but its opener
- * (`lib/finding-reply-disposition.ts`). The output prints the four buckets,
- * UNDECLARED (a reply naming no bucket) and UNANSWERED (no reply), which add up
- * to the population. It is UNPLANTED, and says so. A thread with more comments
- * than one page, a pull request with more threads than one page, and a pull
- * request GitHub returned as a null node are not silently cut: each is counted
- * and named, outside the population. The unit is the thread, the comment the
- * reviewer left: a thread holding several findings at one line (#2838) is
- * answered once and counted once.
+ * merged pull request is read through GraphQL, twenty a page. A thread is one
+ * row of the population when its first comment carries the finding-key
+ * marker, however many findings it holds, and its bucket is the first word of
+ * the latest reply by anyone but its opener (`lib/finding-reply-disposition.ts`).
+ * The output prints the four buckets, UNDECLARED (a reply naming no bucket) and
+ * UNANSWERED (no reply), which add up to the population. It is UNPLANTED, and
+ * says so. A thread with more comments than one page, a pull request with more
+ * threads than one page, and a pull request or thread GitHub returned as a null
+ * node are not silently cut: each is counted and named, outside the
+ * population. The unit is the thread, the comment the reviewer left: a thread
+ * holding several findings at one line (#2838) is answered once and counted
+ * once.
  */
 import { spawnSync } from "child_process";
 import { existsSync, readFileSync } from "fs";
@@ -301,6 +302,8 @@ export interface ThreadCorpus {
   truncatedPulls: number[];
   /** Finding threads whose comments ran past one page, so their deciding reply may be unread. */
   unreadThreads: string[];
+  /** Thread nodes GitHub returned as null, or whose first comment is null: each may be a finding thread. */
+  unreadNodes: number;
 }
 
 /** `{ hasNextPage: false }` is the only page that is known to be the last. */
@@ -317,13 +320,14 @@ function nodesOf(conn: unknown): unknown[] {
 /**
  * The finding threads in GraphQL's answer for merged pull requests.
  *
- * Exported so a recorded answer can drive it. A null THREAD node is skipped,
- * as `threadReading` skips one: it names no finding. A null PULL REQUEST node
- * may hide finding threads, so it stays in `pulls` and is counted in
- * `unreadPulls` (review of #3138). A thread whose first comment carries no
- * finding-key marker is a person's thread, not a finding. A thread holding
- * several findings at one line (#2838) is one row: one reply answers it, and
- * the unit is the comment the reviewer left.
+ * Exported so a recorded answer can drive it. A null node may hide finding
+ * threads, so none is dropped silently (review of #3138): a null pull request
+ * stays in `pulls` and is counted in `unreadPulls`, and a null thread, or one
+ * whose first comment is null, is counted in `unreadNodes`. A thread whose
+ * first comment is readable and carries no finding-key marker is a person's
+ * thread, not a finding. A thread holding several findings at one line (#2838)
+ * is one row: one reply answers it, and the unit is the comment the reviewer
+ * left.
  */
 export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
   const corpus: ThreadCorpus = {
@@ -333,6 +337,7 @@ export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
     pullsWithThreads: 0,
     truncatedPulls: [],
     unreadThreads: [],
+    unreadNodes: 0,
   };
   for (const raw of pulls) {
     corpus.pulls += 1;
@@ -344,8 +349,15 @@ export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
     if (!lastPage(pr.reviewThreads)) corpus.truncatedPulls.push(Number(pr.number));
     let findings = 0;
     for (const t of nodesOf(pr.reviewThreads)) {
-      if (t === null || typeof t !== "object") continue;
+      if (t === null || typeof t !== "object") {
+        corpus.unreadNodes += 1;
+        continue;
+      }
       const node = t as { id?: unknown; comments?: unknown };
+      if (nodesOf(node.comments)[0] === null) {
+        corpus.unreadNodes += 1;
+        continue;
+      }
       const comments = nodesOf(node.comments).map(c => {
         const o = (c ?? {}) as { author?: { login?: unknown } | null; body?: unknown; createdAt?: unknown };
         return {
@@ -419,9 +431,9 @@ function mainThreads(repo: string, json: boolean): number {
   const run_ = readThreadOutcomes(
     corpus.threads,
     `the AI-review finding threads on every merged pull request in ${repo}: ${corpus.threads.length} ` +
-      `thread(s) read, on ${corpus.pullsWithThreads} of ${corpus.pulls} merged pull request(s). A thread is a ` +
-      "finding when its first comment carries the finding-key marker; its bucket is the first word of the " +
-      "latest reply by anyone but its opener. UNPLANTED.",
+      `thread(s) read, on ${corpus.pullsWithThreads} of ${corpus.pulls} merged pull request(s). A thread is one ` +
+      "row, however many findings it holds, when its first comment carries the finding-key marker; its bucket " +
+      "is the first word of the latest reply by anyone but its opener. UNPLANTED.",
   );
   const s = run_.summary;
   const notRead =
@@ -429,10 +441,16 @@ function mainThreads(repo: string, json: boolean): number {
     (corpus.unreadThreads.length === 0 ? "" : ` (${corpus.unreadThreads.join(", ")})`) +
     `; ${corpus.truncatedPulls.length} pull request(s) with more threads than one page` +
     (corpus.truncatedPulls.length === 0 ? "" : ` (#${corpus.truncatedPulls.join(", #")})`) +
-    `; ${corpus.unreadPulls} pull request(s) GitHub returned as a null node`;
+    `; ${corpus.unreadPulls} pull request(s) GitHub returned as a null node` +
+    `; ${corpus.unreadNodes} thread(s) GitHub returned as a null node or with a null first comment`;
 
   if (json) {
-    const unread = { unreadThreads: corpus.unreadThreads, truncatedPulls: corpus.truncatedPulls, unreadPulls: corpus.unreadPulls };
+    const unread = {
+      unreadThreads: corpus.unreadThreads,
+      truncatedPulls: corpus.truncatedPulls,
+      unreadPulls: corpus.unreadPulls,
+      unreadNodes: corpus.unreadNodes,
+    };
     process.stdout.write(`${JSON.stringify({ ...run_, ...unread }, null, 2)}\n`);
   } else {
     process.stdout.write(`population: ${s.population}\n  ${s.filter}\n\n`);

@@ -839,10 +839,18 @@ describe("#3137: the merged pull requests' finding threads, read off GitHub's an
     expect(corpus.pulls).toBe(3);
   });
 
-  test("a null thread node is skipped rather than crashing the reading", () => {
+  test("review of #3138: a null thread node, or a thread whose first comment is null, is counted as unreadable, not dropped", () => {
+    // Either may be a finding thread the token cannot see, so neither is in
+    // the population and both are counted where the not-read line names them.
     const corpus = threadCorpus([pull(15, [null, threadNode("T5", [null, comment("x")])])]);
     expect(corpus.threads).toEqual([]);
     expect(corpus.pulls).toBe(1);
+    expect(corpus.unreadNodes).toBe(2);
+  });
+
+  test("CONTROL: a person's thread, whose first comment is readable and carries no marker, is not counted as unreadable", () => {
+    const corpus = threadCorpus([pull(17, [threadNode("T6", [comment("a person's question"), comment("Fixed.")])])]);
+    expect(corpus.unreadNodes).toBe(0);
   });
 
   test("review of #3138: a null pull request node is counted as read-and-unreadable, never dropped from the denominator", () => {
