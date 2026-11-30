@@ -100,7 +100,13 @@ export type ContractReading =
   | { status: "unmeasured"; reason: string };
 
 /**
- * The text Claude Code would see, with code and block comments removed.
+ * The prose of a file: what Claude Code loads, less code and block comments.
+ *
+ * Claude Code itself drops only block comments; code spans and fenced blocks
+ * do load. They are removed here because the contract asks whether the file
+ * STATES each part in prose, and because Claude Code skips them when it looks
+ * for imports. So a heading whose only content is code reads as missing,
+ * which errs the same way as the import rule below (#3141 review, round 2).
  *
  * Fenced blocks go first, through `readFences` (`lib/markdown-fence.ts`, the
  * one fence reader in lib/, #2130), then code spans, then HTML comments, so a
