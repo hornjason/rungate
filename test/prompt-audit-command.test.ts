@@ -35,6 +35,9 @@ import {
   type PromptAudit,
 } from "../lib/prompt-audit";
 import { symptomKeys } from "../lib/finding-arbiter";
+import { NAMES_NONE } from "../lib/board-mirror";
+import { generateScopedRules } from "../lib/generators/agents-md";
+import { mockProjectScan } from "../lib/generators/types";
 import { SURFACE_LINTS, USER_SURFACE, UnreadSurface, WALK_ENTRY_CAP, lintRenderedTree, presenceRecorder, readRenderedSurface } from "../lib/surface-lint";
 import { ACCEPT_GENERATED_RULE, acceptGeneratedAdvice, generatedVersionSteps, stampProvenance } from "../lib/rule-provenance";
 import { commitFixture, initFixtureRepo } from "./helpers/git-fixture";
@@ -366,6 +369,27 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
       const code = readFileSync(join(ROOT, src), "utf-8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
       expect(code, src).not.toMatch(/spawn|exec|fetch\(|Octokit|api\.github|["'`]gh["'`\s]/);
     }
+  });
+
+  /**
+   * #3062: a draft is filed with the template's own command, so it carries
+   * `from-consumer`. That label is what holds a report as awaiting rungate's
+   * triage on the board (SC-2795). The literal is pinned here, as it is in
+   * test/gen-agents-md.test.ts and test/board-snapshot.test.ts, so a mutant of
+   * `CONSUMER_LABEL` reddens this case only while the draft reads the constant.
+   */
+  test("#3062: each draft opens with the template's filing command, so a filed draft carries `from-consumer`", () => {
+    const root = planted([".claude/agents/marcus.md", "Read ${SOURCE_DIRS}."]);
+    const body = upstreamBodies(promptAudit(root), "rungate 9.9.9, read for this test").get("template-artifact")!;
+    const rule = generateScopedRules(mockProjectScan({ name: "consumer" })).find(r => r.filename === "reporting-upstream.md")!.content;
+    const command = [...rule.matchAll(/^```bash\n([\s\S]*?)^```$/gm)].map(m => m[1])[0]!.trimEnd();
+    expect(body.startsWith("<!--"), "the draft does not open with how to file it").toBe(true);
+    const opening = body.slice(0, body.indexOf("-->") + 3);
+    expect(opening, "the draft's opening is not the template's filing command").toContain(command);
+    expect(opening, "the draft is filed without the label the board's grace reads").toContain("--label from-consumer \\\n");
+    expect(body.includes(NAMES_NONE), "the draft declines a criterion for the consumer (#1940)").toBe(false);
+    // The opening is in every draft, so a key in it would make two drafts read as duplicates.
+    expect(symptomKeys({ title: "t", body: opening } as Parameters<typeof symptomKeys>[0])).toEqual([]);
   });
 
   test("the command prints both owners, writes the drafts, and refuses a tree rungate did not render", () => {

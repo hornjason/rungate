@@ -2,7 +2,7 @@
 description: How to report a problem you found in rungate itself, from this repository
 paths:
   - "package.json"
-generated-sha: 962adafb769e5662
+generated-sha: cf6e0266e7c4405e
 ---
 
 ## You found something in rungate, not in this project
@@ -39,11 +39,16 @@ to tell your user. It is not a reason to send it anyway.
 
 ## The label is `from-consumer`, and it is not `external-audit`
 
+The label is what holds the report as awaiting rungate's triage: only a
+labelled report gets two days before rungate's board counts it as naming no
+criterion. Without the label it counts at once.
+
 `external-audit` means *rungate audited something else*. A consumer report
 is the opposite direction, and conflating them is how a report from a real
 user lands in a queue nobody triages as user feedback.
 
-If `from-consumer` does not exist on the repository, say so in the body
+If `from-consumer` does not exist on the repository, `gh` refuses the
+command and files nothing. Drop the `--label` line and say so in the body,
 rather than substituting the nearest label. A label chosen because it was
 available is a routing decision nobody made.
 
