@@ -565,6 +565,33 @@ describe("#3030: the population rule reads the replies as they stand when the ad
     expect(findingsUnansweredFromThreads(pr.list())).toEqual({ status: "MEASURED", unanswered: [] });
   });
 
+  /**
+   * #3107 review, round 1: GraphQL answers a thread the token cannot see with
+   * a null node. The reshape turns it into an entry whose fields are all null,
+   * not a null, and every reader skips an entry whose body is not a string.
+   */
+  test("LR-9: a null thread node reaches the list as an all-null entry, and the re-read leaves it alone", () => {
+    const withNull = (threads: GqlThread[]) => {
+      const answer = JSON.parse(graphqlAnswer(threads, true));
+      answer.data.repository.pullRequest.reviewThreads.nodes.unshift(null);
+      return JSON.stringify(answer);
+    };
+    const unreadable = { id: null, isResolved: null, body: null, replies: [] };
+    const pr = rig();
+    pr.githubRaw(withNull([{ id: "T1", isResolved: true, body: classBody }]));
+    expect(pr.carry().code).toBe(0);
+    expect((JSON.parse(pr.list()!) as unknown[])[0]).toEqual(unreadable);
+    expect(owedCount(pr.list())).toBe(1);
+
+    pr.githubRaw(withNull([{ id: "T1", isResolved: true, body: classBody, replies: [{ body: STATED }] }]));
+    const step = pr.replies();
+    expect(step.out).not.toContain("::warning");
+    const after = JSON.parse(pr.list()!) as unknown[];
+    expect(after).toHaveLength(2);
+    expect(after[0]).toEqual(unreadable);
+    expect(owedCount(pr.list())).toBe(0);
+  });
+
   test("LR-8: in the generated job the re-read runs after the poster and is the last step before the adjudicator", () => {
     const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", AI_REVIEW_WORKFLOW_FILE), "utf8");
     const steps = (Bun.YAML.parse(yml) as any).jobs[AI_REVIEW_JOB].steps as { id?: string; env?: Record<string, string> }[];

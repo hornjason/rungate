@@ -2185,6 +2185,14 @@ export const AI_REVIEW_CARRY_STEP_NAME =
  * The poster reads the list for its own repeat gate, so it reads the carry
  * step's list unchanged. Only the adjudicator reads the re-read replies.
  *
+ * The window is narrowed, not closed (#3107 review): a reply posted after
+ * this step's read and before the adjudicator reads the file is still not
+ * read. On #3107's own run 46425544393 that was 0.21 s (the re-read finished
+ * at 13:15:50.086Z, the adjudicator printed its outcome at 13:15:50.292Z,
+ * `bunx` starting from a warm cache), where the carry step's read had been
+ * 6 min 9 s before it. Any read precedes the decision it serves; this one is
+ * the last step before it.
+ *
  * ## A refusal leaves the list as the carry step wrote it
  *
  * A re-read that fails writes nothing and warns under
@@ -5672,10 +5680,12 @@ function threadsFetchFunction(): string {
       return 0
     fi
 
-    # A null node is kept as a null-valued entry rather than dropped here.
-    # The decision about what an unreadable thread means belongs to
-    # \`threadReading\`, which has a negative control; jq silently dropping it
-    # would be a second decider with none.
+    # A null node is not dropped here: the reshape reads every field of it as
+    # null, so it reaches the list as an entry whose id, body and resolution
+    # are all null (#3107 review). The decision about what an unreadable
+    # thread means belongs to the readers, \`threadReading\` among them, which
+    # skip an entry whose body is not a string and have a negative control;
+    # jq silently dropping it would be a second decider with none.
     if ! threads_acc=\$(printf '%s' "\${response}" | jq -c --argjson acc "\${threads_acc}" \\
       '\$acc + [.data.repository.pullRequest.reviewThreads.nodes[] | {id:.id, isResolved:.isResolved, body:(.comments.nodes[0].body), replies:[((.comments.nodes // [])[1:])[] | {body:.body, bot:(.author.__typename == "Bot")}]}]'); then
       threads_unmeasured "the review threads on page \${threads_page} could not be reshaped."
