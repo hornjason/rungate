@@ -1825,6 +1825,7 @@ instance of it.
 - **CRC-H2** Risky code requires a human. There is no `CODEOWNERS` and no required approval, so nothing does.
 - **CRC-M16** Added 2026-11-12 (ADR-015, #1816). `AI_REVIEW_ROUND_CAP` in `lib/ai-review-rounds.ts` counts the reviewer's rounds; nothing reads what the author does after the round-three step-back.
 - **CRC-B14** Added 2026-11-27 (ADR-030, #2917). Nothing retries a reviewer run. A round is three runs merged into one result, and a round where any run failed is never a pass, so one run that could not connect fails the job: on the DailyBriefDashboard consumer's run 45858831620, attempt 1, run 2 of 3 failed in about one second with "Unable to connect". The only retry in the job is the round counter's.
+- **CRC-B17** Added 2026-11-29 (ADR-031, #3042). The generated job passes no `allowed_bots` to the review action. At the pinned commit `5eb090f3` of the review action, its agent mode calls `checkHumanActor`, which refuses an actor whose account type is not `User` unless the `allowed_bots` input names it, and that input defaults to the empty string (read in the action's source at that commit on 2026-11-29). So every reviewer run on a pull request a bot opened fails before the review starts.
 
 ### Shipped since this audit was taken
 
@@ -3142,3 +3143,6 @@ Recorded because each one invalidates a naive reading of the criteria above.
       placement: Phase 2
       proved-by: test/ai-review-model-alias.test.ts "CRC-B16: a review model pin that differs from the default is named, and kept"
       fingerprint: e131df9b
+- [ ] CRC-B17: The generated AI review reviews a pull request the update bot opened as it reviews any other: the review action is told that one bot by name is allowed, no other bot is, and the round is measured as for any pull request (2026-11-29, ADR-031).
+      needs: test
+      placement: Phase 2
