@@ -50,6 +50,7 @@
 import { existsSync, readFileSync, realpathSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import type { SectionSpec } from "./agents-md-sections";
+import { readFences } from "./markdown-fence";
 
 export type ContractPart = "stack" | "conventions" | "goals" | "non-goals";
 
@@ -101,28 +102,18 @@ export type ContractReading =
 /**
  * The text Claude Code would see, with code and block comments removed.
  *
- * Fenced blocks go first, then code spans, then HTML comments, so a comment
- * marker shown inside code is not read as a comment and a backticked
+ * Fenced blocks go first, through `readFences` (`lib/markdown-fence.ts`, the
+ * one fence reader in lib/, #2130), then code spans, then HTML comments, so a
+ * comment marker shown inside code is not read as a comment and a backticked
  * `@path` is not read as an import.
  */
 export function visibleText(markdown: string): string {
-  const out: string[] = [];
-  let fence: string | null = null;
-  for (const line of markdown.split("\n")) {
-    const open = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence !== null) {
-      if (open !== null && open[1]![0] === fence[0] && open[1]!.length >= fence.length) fence = null;
-      out.push("");
-      continue;
-    }
-    if (open !== null) {
-      fence = open[1]!;
-      out.push("");
-      continue;
-    }
-    out.push(line.replace(/(`+)[\s\S]*?\1/g, ""));
-  }
-  return out.join("\n").replace(/<!--[\s\S]*?-->/g, "");
+  const lines = markdown.split("\n");
+  const { roles } = readFences(lines);
+  return lines
+    .map((line, i) => (roles[i] === "prose" ? line.replace(/(`+)[\s\S]*?\1/g, "") : ""))
+    .join("\n")
+    .replace(/<!--[\s\S]*?-->/g, "");
 }
 
 /**
