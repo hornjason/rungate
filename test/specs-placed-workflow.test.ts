@@ -67,7 +67,9 @@ function execute(script: string, stubs: Record<string, string>, files: Record<st
     mkdirSync(bin);
     for (const [name, body] of Object.entries(stubs)) {
       const path = join(bin, name);
-      writeFileSync(path, `#!/usr/bin/env bash\necho "${name} $*" >> "${join(dir, "calls.log")}"\n${body}\n`);
+      // `#!/bin/bash`, not `#!/usr/bin/env bash`: env is one more exec per
+      // stub call, and the wait cases call two stubs per poll (#3168).
+      writeFileSync(path, `#!/bin/bash\necho "${name} $*" >> "${join(dir, "calls.log")}"\n${body}\n`);
       chmodSync(path, 0o755);
     }
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
@@ -177,15 +179,26 @@ describe("SC-2780: an opted-in spec that cannot be read turns the run red by nam
 describe("SC-2780: it never writes while an earlier ADR placement is running", () => {
   const wait = runOf(STEPS[0]);
   /** A `gh` stub: the run's own created_at, then the runs list from a file that the test rewrites. */
+  // The poll counter is read with the `read` builtin: `$(cat polls)` forked
+  // and exec'd once per poll, 90 times in the case that never finishes (#3168).
   const gh = (lists: string[]) =>
     [
       'case "$*" in',
       '  *"actions/runs/77"*) echo "2026-11-17T12:00:00Z";;',
-      "  *) n=$(cat polls 2>/dev/null || echo 0); n=$((n+1)); echo $n > polls;",
+      "  *) n=0; [ -f polls ] && read -r n < polls; n=$((n+1)); echo $n > polls;",
       ...lists.map((l, i) => `     [ $n -eq ${i + 1} ] && { echo "${l}"; exit 0; };`),
       `     echo "${lists[lists.length - 1]}";;`,
       "esac",
     ].join("\n");
+  /**
+   * A `sleep` stub that ends the step at its first wait, with an exit code
+   * nothing else in the step produces (#3168). The cases that ask WHICH run
+   * holds the step stop there: with a fixed runs list, polls 2 to 90 repeat
+   * poll 1 exactly. Only the case that never finishes runs all WAIT_POLLS,
+   * and it is the one that proves the step keeps waiting and then goes red.
+   */
+  const HELD = 42;
+  const stopAtFirstWait = `exit ${HELD}`;
 
   test("the wait is the first step, before the checkout and before any bunx", () => {
     expect(STEPS[0]?.name).toContain("Wait");
@@ -211,7 +224,11 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("still unfinished");
     expect(r.calls.filter(c => c.startsWith("sleep")).length).toBe(WAIT_POLLS);
-  });
+    // All WAIT_POLLS polls are this case's assertion, so it keeps them, at
+    // three execs fewer per poll (#3168). Main ran it in 7,460 ms at the 0.8.51
+    // census and 2.9-3.5 s at 1-min load 4-8; this file runs it in 1.6-1.9 s
+    // at load 4-10. 20 s is 2.7x main's slowest, which does more per poll.
+  }, 20_000);
 
   test("the query waits only on runs created BEFORE this one, so the two workflows cannot wait on each other", () => {
     // The stub runs the step's own --jq expression through jq over a runs
@@ -226,7 +243,7 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
       "esac",
     ].join("\n");
     expect(spawnSync("jq", ["--version"]).status, "jq must be on PATH: without it this case measures nothing").toBe(0);
-    const later = execute(wait, { gh: jqGh, sleep: "exit 0" }, {
+    const later = execute(wait, { gh: jqGh, sleep: stopAtFirstWait }, {
       "runs.json": runs([
         { id: 1, status: "in_progress", created_at: "2026-11-17T12:05:00Z" },
         { id: 2, status: "completed", created_at: "2026-11-17T11:00:00Z" },
@@ -234,12 +251,15 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
     });
     expect(later.code, later.out).toBe(0);
     expect(later.calls.filter(c => c.startsWith("sleep"))).toStrictEqual([]);
-    const earlier = execute(wait, { gh: jqGh, sleep: "exit 0" }, {
+    const earlier = execute(wait, { gh: jqGh, sleep: stopAtFirstWait }, {
       "runs.json": runs([{ id: 9, status: "queued", created_at: "2026-11-17T11:59:00Z" }]),
     });
-    expect(earlier.code).not.toBe(0);
+    expect(earlier.code, `it did not reach the wait: ${earlier.out}`).toBe(HELD);
     expect(earlier.out).toContain("run(s) 9");
-  });
+    // Main ran all 90 polls: 5,003 ms at the 0.8.51 census, 3.3-3.8 s at
+    // 1-min load 4-8. Stopped at the first wait: 0.6-0.7 s at load 4-10.
+    // 10 s is 2x main's slowest (#3168).
+  }, 10_000);
 
   test("#2464: an unfinished ADR run from this push holds it even when created in the same second", () => {
     // Measured in a consumer on 0.8.35: adr-accepted and specs-placed were
@@ -257,25 +277,28 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
       "esac",
     ].join("\n");
     expect(spawnSync("jq", ["--version"]).status, "jq must be on PATH: without it this case measures nothing").toBe(0);
-    const samePush = execute(wait, { gh: jqGh, sleep: "exit 0" }, {
+    const samePush = execute(wait, { gh: jqGh, sleep: stopAtFirstWait }, {
       "runs.json": runs([{ id: 5, status: "in_progress", created_at: "2026-11-17T12:00:00Z", head_sha: "abc123" }]),
     });
-    expect(samePush.code, "a same-second run from this push did not hold it").not.toBe(0);
+    expect(samePush.code, `a same-second run from this push did not hold it: ${samePush.out}`).toBe(HELD);
     expect(samePush.out).toContain("run(s) 5");
     // The control: the same second, another push's commit. Not this run's
     // placement to wait for, and adr-accepted never waits back either way.
-    const otherPush = execute(wait, { gh: jqGh, sleep: "exit 0" }, {
+    const otherPush = execute(wait, { gh: jqGh, sleep: stopAtFirstWait }, {
       "runs.json": runs([{ id: 6, status: "in_progress", created_at: "2026-11-17T12:00:00Z", head_sha: "def456" }]),
     });
     expect(otherPush.code, otherPush.out).toBe(0);
     expect(otherPush.calls.filter(c => c.startsWith("sleep"))).toStrictEqual([]);
-  });
+    // Main ran all 90 polls: 3.1-3.9 s at 1-min load 4-8. Stopped at the
+    // first wait: 0.5-0.7 s at load 4-10. 10 s, as the case above (#3168).
+  }, 10_000);
 
   // #2528: this case runs the wait step over a 100-run page through stubbed gh
-  // and jq, and took 4.26s on a quiet laptop. Under bun's 5s default it timed
-  // out under load and failed stage F's retro command at a release's step 2b,
-  // and release.yml runs the same suite before it publishes. So the case sets
-  // its own budget; the rest of the file keeps the default.
+  // and jq. Running all 90 polls it took 4.26s on a quiet laptop, timed out
+  // under bun's 5s default under load, and failed stage F's retro command at a
+  // release's step 2b, so it got a 60 s budget. Stopped at the first wait it
+  // runs 0.35-0.61 s at 1-min load 4-10 (main: 3.4-4.2 s at load 4-8), and
+  // 10 s, as the cases above, still leaves a wide margin (#3168).
   test("an earlier unfinished run past the first page of runs still holds it", () => {
     // The list endpoint is newest-first, 100 a page. The stub serves page 2
     // only when the step asks for every page, so a single-page query never
@@ -297,11 +320,11 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
       "page1.json": page(newer),
       "page2.json": page([{ id: 9, status: "queued", created_at: "2026-11-17T10:00:00Z" }]),
     };
-    const r = execute(wait, { gh: pagedGh, sleep: "exit 0" }, files);
-    expect(r.code, r.out).not.toBe(0);
+    const r = execute(wait, { gh: pagedGh, sleep: stopAtFirstWait }, files);
+    expect(r.code, `it did not reach the wait: ${r.out}`).toBe(HELD);
     expect(r.out).toContain("Waiting for adr-accepted.yml run(s) 9 to finish");
     expect(r.out).not.toContain("going ahead");
-  }, 60_000);
+  }, 10_000);
 
   test("a runs list it cannot read is red, never a go-ahead", () => {
     const failing = ['case "$*" in', '  *"actions/runs/77"*) echo "2026-11-17T12:00:00Z";;', "  *) exit 1;;", "esac"].join("\n");
