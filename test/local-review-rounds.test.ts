@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { join, sep } from "path";
 
 import {
   LOCAL_HISTORY_ABSENT,
@@ -362,6 +362,43 @@ let SANDBOX = "";
 let MUTANT = "";
 let REAL = "";
 
+/**
+ * #3130 — the sandbox resolves this checkout's dependencies, and says so first.
+ *
+ * `lib/config-loader.ts` imports `zod`. With no `node_modules` above the
+ * sandbox, Bun 1.3.14 resolved it only through auto-install, from the
+ * registry, and fails it with `ENOENT while resolving package 'zod'` once a
+ * `bun install` without a lockfile has left zod's manifest in the global cache
+ * but not the folder of the version auto-install wants.
+ * `test/scaffold-installable.test.ts` runs exactly such an install. release.yml's
+ * unsharded `bun test` runs it before this file, so v0.8.50 failed every case
+ * here. CI's sharded run, which passed, runs it after this file.
+ *
+ * So before any case runs, the sandbox must resolve `zod` with auto-install
+ * OFF, into this checkout's `node_modules`. A sandbox that cannot fails here,
+ * once and by name, instead of as every case below exiting 1 on resolution.
+ */
+const SANDBOX_DEPENDENCY = "zod";
+
+function expectSandboxResolves(sandbox: string) {
+  const probe = join(sandbox, "resolve-probe.ts");
+  writeFileSync(probe, `console.log(Bun.resolveSync(${JSON.stringify(SANDBOX_DEPENDENCY)}, import.meta.dir));\n`);
+  const r = spawnSync("bun", ["--no-install", probe], { encoding: "utf-8", env: { ...process.env } });
+  const said = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
+  expect(
+    r.status,
+    `the sandbox ${sandbox} cannot resolve '${SANDBOX_DEPENDENCY}' with auto-install off, so every case ` +
+      `below would fail on module resolution rather than on the merits. The copier must link this ` +
+      `checkout's node_modules into the sandbox (#3130).\n${said}`,
+  ).toBe(0);
+  const modules = realpathSync(join(REPO_ROOT, "node_modules"));
+  expect(
+    realpathSync((r.stdout ?? "").trim()).startsWith(modules + sep),
+    `'${SANDBOX_DEPENDENCY}' resolved to ${(r.stdout ?? "").trim()}, outside ${modules}, so the cases would ` +
+      `run against a copy this checkout's lockfile did not choose`,
+  ).toBe(true);
+}
+
 beforeAll(() => {
   SANDBOX = mkdtempSync(join(tmpdir(), "rg1342-"));
   // The script imports from lib/, so the mutant cannot run from a bare temp
@@ -373,6 +410,9 @@ beforeAll(() => {
   // an exit code alone cannot tell a mutant that ran from one that never
   // loaded.
   cpSync(join(REPO_ROOT, "lib"), join(SANDBOX, "lib"), { recursive: true });
+  // lib/ imports packages, so the copier carries this checkout's node_modules
+  // too, as a link (#3130). rmSync below removes the link, not its target.
+  symlinkSync(join(REPO_ROOT, "node_modules"), join(SANDBOX, "node_modules"), "dir");
   mkdirSync(join(SANDBOX, "scripts"), { recursive: true });
 
   REAL = join(SANDBOX, "scripts", "local-review-round.ts");
@@ -414,6 +454,8 @@ function run(script: string, rounds: unknown, extra: string[] = []) {
 }
 
 describe("scripts/local-review-round.ts", () => {
+  beforeAll(() => expectSandboxResolves(SANDBOX));
+
   test("AC-LR10: REFUSE_EXIT is declared exactly once, so no refusal can bypass the mutation", () => {
     expect(source.match(/REFUSE_EXIT\s*=\s*1\b/g) ?? []).toHaveLength(1);
     expect(
