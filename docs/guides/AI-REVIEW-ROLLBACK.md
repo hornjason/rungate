@@ -36,13 +36,10 @@ the same way.
 
 ## Landing it
 
-The pin takes effect for review runs after it reaches the default branch, and
-the pull request that carries it cannot be reviewed by `ai-review`. That pull
-request edits `ai-review.yml`, and the review action refuses to run on a pull
-request whose copy differs from the default branch's, so its `ai-review` check
-is red by design. It lands the way every change to that workflow lands: with
-the `ai-review-override` label and a merge by hand, since a waived review
-does not merge itself (#1242). The same holds for moving forward again.
+Commit the config and `ai-review.yml` together and merge them like any other
+change. A pull request runs the `ai-review.yml` it carries, so the pull
+request that sets the pin is already reviewed at the pinned version, and so is
+every pull request after it merges. Moving forward again works the same way.
 
 ## What the key accepts
 
@@ -95,11 +92,8 @@ version's commands run the way the job runs them, from an empty directory.
 | CI run id | **none.** No review run on GitHub has used a pin |
 
 **What the drill does not show.** It ran on a laptop, and its times stop at
-the regenerated file. They leave out landing the change, which is a labelled
-pull request and a merge by hand (*Landing it*). No review run on GitHub has
-used a pin yet, so there is no run id. A pull request that carries the pin
-cannot produce one, because `ai-review` does not review it. Measuring it
-takes the pin merged to the default branch, the next pull request's
-`ai-review` run (its run id, and the minutes from the edit to that run's
-verdict), and a second labelled merge to move forward again. That is the
-step this drill still owes.
+the regenerated file. No review run on GitHub has used a pin yet, so there is
+no run id. Measuring it takes a pull request that carries the pin: its
+`ai-review` run is the first at the pinned version, and that run's id and the
+minutes from the edit to its verdict are the missing row. That costs one paid
+review run, and it is the step this drill still owes.
