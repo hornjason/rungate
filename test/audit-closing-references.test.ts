@@ -854,7 +854,8 @@ describe("#1979: a closing keyword in a commit message is checked, backticks or 
  * as the job's is the pull request's.
  */
 describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused", () => {
-  const TABLE = "| Criterion | Outcome | Files | Milestone | Blocked by |\n|---|---|---|---|---|\n| SC-2737 | A row | lib/x.ts | — | — |\n";
+  const TABLE = "| Criterion | Outcome | Files | Milestone | Blocked by |\n|---|---|---|---|---|\n| SC-2737 | A row of the fixture plan | lib/x.ts | — | — |\n";
+  const QUOTE = "- SC-2737: a criterion";
   const adr = (status: string | null, table = true) =>
     [
       "---",
@@ -863,6 +864,11 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
       "---",
       "",
       "# ADR-901 — a fixture",
+      "",
+      // #3149: an accepted plan quotes its criterion as its spec line states it.
+      "## Criteria",
+      "",
+      QUOTE,
       "",
       "## Decomposition",
       "",
@@ -951,6 +957,27 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
     const mutant = run(buildMutant(), payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, root);
     expect(mutant.code).toBe(0);
     expect(mutant.err, "the mutant reached the refusal and printed it").toContain(`${ADR} is changed by this pull request and is not in the checkout`);
+  });
+
+  // #3149: an accepted ADR the pull request changes is refused while its
+  // Criteria quotes, its table and the spec lines disagree.
+  test("#3149: a changed accepted ADR whose quote differs from its spec line is refused by name, and the mutant does not refuse", () => {
+    const root = checkout({ "ADR-901-a-fixture.md": adr("accepted").replace(QUOTE, `${QUOTE}, reworded`) });
+    const real = run(SCRIPT, payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, {}, root);
+    expect(real.code, real.err + real.out).toBe(REFUSE_EXIT);
+    expect(real.err).toContain(ADR);
+    expect(real.err).toContain('quotes SC-2737 as "a criterion, reworded", and specs/S-SPEC.md:5 states "a criterion"');
+    const mutant = run(buildMutant(), payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, {}, root);
+    expect(mutant.code, "the mutant should not refuse").toBe(0);
+    expect(mutant.err, "the mutant reached the refusal and printed it").toContain("whose plan does not agree");
+  });
+
+  test("#3149: a superseded ADR that disagrees, and an accepted one the pull request does not change, are not refused", () => {
+    const drift = (status: string) => adr(status).replace(QUOTE, `${QUOTE}, reworded`);
+    const superseded = run(SCRIPT, payload([{ path: ADR, changeType: "MODIFIED" }]), THIS_REPO, ON, checkout({ "ADR-901-a-fixture.md": drift("superseded") }));
+    expect(superseded.code, superseded.err).toBe(0);
+    const untouched = run(SCRIPT, payload([{ path: "lib/x.ts", changeType: "MODIFIED" }]), THIS_REPO, ON, checkout({ "ADR-901-a-fixture.md": drift("accepted") }));
+    expect(untouched.code, untouched.err).toBe(0);
   });
 
   // Review of #2945: only an ADR in the checkout that is proposed with a plan

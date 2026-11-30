@@ -52,8 +52,11 @@ export interface DecompositionRow {
   /** Milestone title, or null for work that belongs to no phase. */
   milestone: string | null;
   /**
-   * What must land first. A `#<n>` is an existing issue; anything else is read
-   * as another row's outcome in THIS plan, resolved after every row is read.
+   * What must land first. A `#<n>` is an existing issue; anything else is
+   * another row of THIS plan, held as that row's outcome. The cell may name
+   * the row by its criterion id (#3149), which the parser replaces with the
+   * outcome of every row serving that criterion, or by its outcome word for
+   * word, as older plans do.
    */
   blockedBy: string[];
   /**
@@ -400,18 +403,51 @@ export function parseDecompositionPlan(content: string): DecompositionReading {
     byOutcome.set(r.outcome, r.line);
   }
 
+  // #3149: Blocked by is keyed on criterion ids. A cell entry that is exactly
+  // one id, in the shape the first cell is read with, names every row serving
+  // that criterion, and is held as their outcomes, so every reader downstream
+  // (`planDecomposition`, `plan-issues`, `plan-deps`) resolves it as it always
+  // resolved an outcome. An outcome is at least MIN_OUTCOME characters and an
+  // id is shorter, but an outcome is tried first all the same, so an older
+  // plan's title reads as it did. Retyping a title made renaming its row break
+  // the edge (ADR-031's SC-2823 and SC-2826 rows).
+  const byCriterion = new Map<string, string[]>();
+  for (const r of rows) byCriterion.set(r.criterion, [...(byCriterion.get(r.criterion) ?? []), r.outcome]);
+  const isCriterionId = (b: string): boolean => {
+    const ids = [...b.matchAll(CRITERION)].map(m => m[0]);
+    return ids.length === 1 && ids[0] === b;
+  };
+
   // A blocker naming neither an existing issue nor another row in this plan is
   // an order nothing can apply. Silently dropping it is the failure mode rule 4
   // exists to prevent: the edge would be absent and the plan would read as
   // satisfied.
   for (const r of rows) {
+    const resolved: string[] = [];
     for (const b of r.blockedBy) {
-      if (ISSUE_REF.test(b)) continue;
-      if (byOutcome.has(b)) continue;
+      if (ISSUE_REF.test(b) || byOutcome.has(b)) {
+        resolved.push(b);
+        continue;
+      }
+      if (isCriterionId(b)) {
+        const serving = byCriterion.get(b);
+        if (serving !== undefined) {
+          resolved.push(...serving);
+          continue;
+        }
+        reasons.push(`line ${r.line}: blocked by "${b}", a criterion id no row of this plan serves`);
+        resolved.push(b);
+        continue;
+      }
       reasons.push(
-        `line ${r.line}: blocked by "${b}", which is neither #<issue> nor the outcome of another row`,
+        `line ${r.line}: blocked by "${b}", which is neither #<issue> nor the outcome of another row ` +
+          `nor the criterion id of one, so it names no row of this plan`,
       );
+      // Kept as written, as before #3149: the refusal above names it, and a
+      // row read from a refused plan still says what its author wrote.
+      resolved.push(b);
     }
+    r.blockedBy = [...new Set(resolved)];
   }
 
   // #2339: Blocks names existing issues only. Two rows of one plan are
@@ -1089,5 +1125,14 @@ export function proposedWithPlan(text: string): boolean {
   // #2992: an unreadable status is not refused HERE; `adrStatusRefusal`
   // refuses it by name, and the merge audit asks both.
   const proposed = matchAdrStatus(text, { status: s => s === "proposed", unmeasured: () => false });
-  return proposed && text.split("\n").some(l => HEADER.test(l));
+  return proposed && hasPlanTable(text);
+}
+
+/**
+ * Whether a document carries a table the parser reads as a plan: its own
+ * header, Files column included, unlike the looser {@link hasDecompositionTable}.
+ * The merge audit's two ADR checks ask this one question (SC-2820, #3149).
+ */
+export function hasPlanTable(text: string): boolean {
+  return text.split("\n").some(l => HEADER.test(l));
 }

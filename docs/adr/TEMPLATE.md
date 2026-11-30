@@ -40,6 +40,16 @@ claim with no measurement behind it belongs under "Not decided here".}
 
 - {What this ADR deliberately leaves open, and where it will be decided.}
 
+## Criteria
+
+Quote each criterion the table below names, one line each, copied from its
+spec line exactly: the id, a colon, then the text after the id's colon in
+the spec. `closing-references` refuses an ADR whose quote differs from its
+spec line, whose table names an id this section does not quote, or that
+names an id no spec under `specs/` states.
+
+- {criterion}: {criterion-text}
+
 ## Decomposition
 
 {Write each criterion id as a `- [ ] SC-<N>: …` line in the governing spec,
@@ -59,8 +69,13 @@ the whole plan if any row breaks a rule, so check each one:
   and at most 9 files: an issue that names more is two issues.
 - **Milestone**: the exact title of a milestone that exists, or `—` for
   none.
-- **Blocked by**: `#<issue>`, or another row's Outcome word for word, or `—`.
-  A cycle is refused, and so is a `#<issue>` this repository does not hold.
+- **Blocked by**: another row's criterion id (`SC-<N>`, which means every
+  row serving it, that row included, so a row cannot name its own
+  criterion), `#<issue>`, or `—`. Another row's Outcome word for word is
+  still read: older plans write it, and it is how a row waits for another
+  serving the same criterion, though renaming that row then breaks the
+  edge. A cycle is refused, and so is an id no row serves or a `#<issue>`
+  this repository does not hold.
 - **Blocks** (optional sixth column): existing issues, `#<issue>` only, that
   wait on this row once it exists. To use it, add `| Blocks |` to the header;
   every row then has six cells. An unknown or closed issue is refused.
