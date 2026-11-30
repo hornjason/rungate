@@ -383,9 +383,9 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
     // columns and rowCells() merges them". MEASURED against POST /markdown
     // mode=gfm on 2026-10-30, it does not:
     //
-    //   | CRC-C2 | ends in backslash\\| lib/a.ts | x | y |
+    //   row  | CRC-C2 | ends in backslash\\| lib/a.ts | x | y |
     //     -> ['CRC-C2', 'ends in backslash| lib/a.ts', 'x', 'y', '']
-    //   | CRC-C2 | has a \| pipe here | lib/a.ts | x |      (the control)
+    //   row  | CRC-C2 | has a \| pipe here | lib/a.ts | x |      (the control)
     //     -> ['CRC-C2', 'has a | pipe here', 'lib/a.ts', 'x', '']
     //
     // Identical shape. GFM's table splitter uses a ONE-character lookbehind,

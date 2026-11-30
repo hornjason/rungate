@@ -19,7 +19,9 @@
  */
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readdirSync, readFileSync } from "fs";
+import { spawnSync } from "child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 
 import { scScanTestTimeout } from "./helpers/sc-scan-budget";
@@ -29,7 +31,15 @@ import {
   uncoveredBySpec,
   uncoveredTickedScs,
 } from "../lib/sc-cover";
-import { claimedScKeys, scopedKey } from "../scripts/sync-sc-status";
+import {
+  checkConformitySCs,
+  claimedScKeys,
+  findTestFilesForSCs,
+  findUncheckedSCs,
+  readScRegistry,
+  scopedKey,
+} from "../scripts/sync-sc-status";
+import { detectDrift } from "../scripts/detect-sc-drift";
 
 // Reaches the whole-tree scan through `claimedScKeys` (#1271). Measured
 // 3317ms at load 160 against the 5000ms this file used to inherit — inside
@@ -271,5 +281,236 @@ describe("SC-893 of GITHUB-API-MIGRATION-SPEC.md: gh never reaches a subprocess"
     expect(GH_SPAWN.test(`execSync("make dough ")`)).toBe(false);
     expect(GH_SPAWN.test(`execSync("bun run sigh")`)).toBe(false);
     expect(GH_SPAWN.test("execSync(`plough ${target}`)")).toBe(false);
+  });
+});
+
+/**
+ * The other half of a tick (#3165): a claim with no tick is drift.
+ *
+ * Everything above asks whether a TICKED criterion has cover. This asks the
+ * mirror question: which UNTICKED criteria would a bare
+ * `bun scripts/sync-sc-status.ts --dry-run` tick? On 2026-11-30 the answer
+ * on main was 36, and nothing held it there. Lanes were told to run a bare
+ * sync, so any lane would have landed those ticks in an unrelated pull
+ * request, false credits included: a test title that names two ids as
+ * fixture input, a quoted table row, and a comment whose line wrap put an id
+ * first.
+ *
+ * The reading is the script's own legs, composed in its order: the unticked
+ * criteria, the test claims the credit rule accepts, the conformity engine
+ * over the unclaimed rest, then the drifted and stale ones removed. It does
+ * NOT run the claiming test files, which the script does, so the two
+ * readings part in one place: a claim whose test fails is in this reading
+ * and not in the script's. CI runs every test file, so that tree is red on
+ * its own, and the failure message says to fix the test first. "a claim
+ * whose test fails is the one place the two readings part" below asserts it.
+ * "the reading agrees with the script's own dry run" below holds the
+ * composition to the script on a fixture, so a leg the script gains or this
+ * drops shows up as a disagreement rather than as a quieter number.
+ */
+function bareSyncFlips(root: string): string[] {
+  const specsDir = join(root, "specs");
+  const unchecked = findUncheckedSCs(specsDir, { authoredOnly: true });
+  const registry = readScRegistry(specsDir, { authoredOnly: true });
+  const credits = findTestFilesForSCs(unchecked, registry, join(root, "test"));
+  const claimed = new Set([...credits.values()].flat().map(c => scopedKey(c.specFile, c.id)));
+  const unclaimed = unchecked.filter(s => !claimed.has(scopedKey(s.specFile, s.id)));
+  const flips = new Set([...claimed, ...checkConformitySCs(unclaimed, root).passing]);
+  const drift = detectDrift(specsDir, root);
+  for (const [specFile, details] of [...drift.drifted, ...drift.stale]) {
+    for (const d of details) flips.delete(scopedKey(specFile, d.scId));
+  }
+  return [...flips].sort();
+}
+
+/** What the bank is missing, and what it holds that the tree no longer would flip. */
+function bareSyncBankViolations(flips: readonly string[], banked: readonly string[]) {
+  return {
+    unbanked: flips.filter(k => !banked.includes(k)),
+    slack: banked.filter(k => !flips.includes(k)),
+  };
+}
+
+/**
+ * Every criterion a bare dry run would tick on this tree, by name (#3165).
+ *
+ * Zero is the goal and is not reachable in one change: the rest belong to
+ * their criteria's owners, and the convergence ones are watched closely.
+ * #3165's pull request reworded five false credits out of declaring
+ * positions and left these. The list ratchets both ways: a new entry is a
+ * new drift, and an entry the tree no longer flips must come out in the same
+ * change, so the bank cannot excuse its return.
+ */
+const BARE_SYNC_BANKED: readonly string[] = [
+  // Built and claimed by a dedicated test; the tick was never run.
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2131",
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2132",
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2133",
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2134",
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2135",
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2136",
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2137",
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2138",
+  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2139",
+  "HARNESS-STANDARD.md::SC-2016",
+  "HARNESS-STANDARD.md::SC-2017",
+  "HARNESS-STANDARD.md::SC-2018",
+  "HARNESS-STANDARD.md::SC-2019",
+  "HARNESS-STANDARD.md::SC-2151",
+  "HARNESS-STANDARD.md::SC-2152",
+  "HARNESS-STANDARD.md::SC-2153",
+  "HARNESS-STANDARD.md::SC-2154",
+  "HARNESS-STANDARD.md::SC-2155",
+  "HARNESS-STANDARD.md::SC-2156",
+  "HARNESS-STANDARD.md::SC-2157",
+  "HARNESS-STANDARD.md::SC-2158",
+  "PARALLEL-AGENT-COORDINATION-SPEC.md::SC-2630",
+  "PARALLEL-AGENT-COORDINATION-SPEC.md::SC-2631",
+  "PARALLEL-AGENT-COORDINATION-SPEC.md::SC-2766",
+  // Claimed on purpose by tests of partial work, while the spec's own entry
+  // says the box stays open.
+  "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-A4",
+  "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-B1",
+  "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-B4",
+  "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-N2",
+  // A claim or a conformity pass that may say less than the criterion asks.
+  "GATE-CONTRACTS-SPEC.md::SC-2770",
+  "HARNESS-STANDARD.md::SC-2767",
+  // The conformity engine passes it although #1256 unticked it: the fields it
+  // names appear in no file but a ratchet's own JSON. No test title to reword.
+  "bootstrap-data-flow/success-criteria.md::SC-237",
+];
+
+const REMEDY_UNBANKED =
+  "a bare `bun scripts/sync-sc-status.ts --dry-run` would tick these. Each is either claimed by a test, or " +
+  "claimed by no test and passed by the conformity engine. A claimed one ticks only once its test passes: " +
+  "this reading runs no test and the script skips a claim whose test fails, so if a claiming test is red, " +
+  "fix that first. If the criterion is met, tick it with `--only <ID>` in a pull request that names what " +
+  "proves it. If a test's mention is not a claim, move it out of the declaring position " +
+  "(.claude/rules/claiming-sc-coverage.md; #3144 did five). If no test claims it and it is not met, the " +
+  "conformity pattern that passes it is the defect. Adding it to BARE_SYNC_BANKED banks a drift nobody resolved.";
+const REMEDY_SLACK =
+  "the tree no longer flips these, because each was ticked or its claim went away. Delete them from " +
+  "BARE_SYNC_BANKED in the same change, or the bank would let them return unnoticed.";
+
+describe("#3165: a bare sync-sc-status dry run flips nothing beyond what is banked", () => {
+  let reading: string[] | null = null;
+  const treeFlips = () => (reading ??= bareSyncFlips(REPO));
+
+  test("the reading is non-empty, so the two cases below are not vacuous", () => {
+    // Red at zero, on purpose. When the bank empties, delete this case and the
+    // bank, and assert the reading is [] instead: the zero-flip check #3165
+    // asked for.
+    expect(treeFlips().length, "nothing was read at all").toBeGreaterThan(0);
+  });
+
+  test("every criterion a bare sync would tick is banked by name", () => {
+    const { unbanked } = bareSyncBankViolations(treeFlips(), BARE_SYNC_BANKED);
+    expect(unbanked, `${REMEDY_UNBANKED}\n${unbanked.join("\n")}`).toEqual([]);
+  });
+
+  test("the bank carries no slack: every banked criterion would still be ticked", () => {
+    const { slack } = bareSyncBankViolations(treeFlips(), BARE_SYNC_BANKED);
+    expect(slack, `${REMEDY_SLACK}\n${slack.join("\n")}`).toEqual([]);
+  });
+
+  describe("planted", () => {
+    const SPEC =
+      "---\ndoc-type: spec\ntestable: true\n---\n\n# Demo\n\n" +
+      "- [ ] SC-9365: the demo works\n" +
+      "- [ ] SC-9366: lib/demo.ts contains [demoThing]\n" +
+      "- [ ] SC-9367: nothing in the tree speaks to this one\n" +
+      "- [ ] SC-9368: lib/demo.ts contains [missingThing]\n";
+    const UNCLAIMED_TEST = 'import { test, expect } from "bun:test";\ntest("the demo works", () => expect(1).toBe(1));\n';
+    // The second title claims a criterion whose keyword lib/demo.ts lacks, so
+    // the drift leg is what keeps it out of both readings.
+    const CLAIMED_TEST =
+      'import { test, expect } from "bun:test";\ntest("SC-9365: the demo works", () => expect(1).toBe(1));\n' +
+      'test("SC-9368: the missing thing", () => expect(1).toBe(1));\n';
+
+    function plant(testSource: string): string {
+      const root = mkdtempSync(join(tmpdir(), "rg-3165-bare-sync-"));
+      mkdirSync(join(root, "specs"), { recursive: true });
+      mkdirSync(join(root, "test"), { recursive: true });
+      mkdirSync(join(root, "lib"), { recursive: true });
+      writeFileSync(join(root, "specs", "DEMO-SPEC.md"), SPEC);
+      writeFileSync(join(root, "lib", "demo.ts"), "export const demoThing = 1;\n");
+      writeFileSync(join(root, "test", "demo.test.ts"), testSource);
+      return root;
+    }
+
+    test("a test title gaining a criterion id in a declaring position turns the check red", () => {
+      const root = plant(UNCLAIMED_TEST);
+      try {
+        // Before: only the conformity pass, and it is banked. No test names
+        // it, so the remedy has to say what to do about a flip like this one.
+        const banked = ["DEMO-SPEC.md::SC-9366"];
+        expect(bareSyncFlips(root)).toEqual(banked);
+        expect(REMEDY_UNBANKED).toContain("claimed by no test and passed by the conformity engine");
+        expect(bareSyncBankViolations(bareSyncFlips(root), banked)).toEqual({ unbanked: [], slack: [] });
+
+        // After: the title names the id, and nothing ticked it.
+        writeFileSync(join(root, "test", "demo.test.ts"), CLAIMED_TEST);
+        expect(bareSyncBankViolations(bareSyncFlips(root), banked))
+          .toEqual({ unbanked: ["DEMO-SPEC.md::SC-9365"], slack: [] });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test("a banked criterion the tree stops flipping is slack, and refused", () => {
+      const root = plant(UNCLAIMED_TEST);
+      try {
+        const banked = ["DEMO-SPEC.md::SC-9365", "DEMO-SPEC.md::SC-9366"];
+        expect(bareSyncBankViolations(bareSyncFlips(root), banked))
+          .toEqual({ unbanked: [], slack: ["DEMO-SPEC.md::SC-9365"] });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test("the reading agrees with the script's own dry run", () => {
+      // The claim leg, the conformity leg, the drift leg and a criterion none
+      // of them reaches, in one tree. The script runs the claiming test, so this is the one case
+      // here that spawns: a disagreement means the composition above drifted
+      // from the script it stands in for.
+      const root = plant(CLAIMED_TEST);
+      try {
+        const scripted = scriptedFlips(root);
+        expect(scripted).toEqual(["DEMO-SPEC.md::SC-9365", "DEMO-SPEC.md::SC-9366"]);
+        expect(bareSyncFlips(root)).toEqual(scripted);
+        expect(readFileSync(join(root, "specs", "DEMO-SPEC.md"), "utf-8"), "a dry run wrote the spec").toBe(SPEC);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test("a claim whose test fails is the one place the two readings part, and the remedy says so", () => {
+      // Review of #3175. The script runs each claiming file and skips a claim
+      // whose test fails; this reading runs nothing. That tree is red in CI on
+      // its own, but the failure message must not tell its author to tick.
+      const root = plant('import { test, expect } from "bun:test";\ntest("SC-9365: the demo works", () => expect(1).toBe(2));\n');
+      try {
+        const scripted = scriptedFlips(root);
+        expect(scripted).toEqual(["DEMO-SPEC.md::SC-9366"]);
+        expect(bareSyncFlips(root).filter(k => !scripted.includes(k))).toEqual(["DEMO-SPEC.md::SC-9365"]);
+        expect(REMEDY_UNBANKED).toContain("the script skips a claim whose test fails");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    /** What the script's own dry run says it would flip, read from what it prints. */
+    function scriptedFlips(root: string): string[] {
+      const script = join(REPO, "scripts", "sync-sc-status.ts");
+      const r = spawnSync("bun", [script, "--dry-run", "--project-root", root], {
+        cwd: root, encoding: "utf-8", timeout: 120_000,
+      });
+      const out = r.stdout + r.stderr;
+      expect(r.status, out).toBe(0);
+      return [...out.matchAll(/^Would flip \d+ SCs in (\S+): (.+)$/gm)]
+        .flatMap(m => m[2].split(", ").map(id => scopedKey(m[1], id)))
+        .sort();
+    }
   });
 });
