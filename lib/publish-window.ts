@@ -16,12 +16,22 @@
  *   the failure were the only ones forbidden to fix it. Twice on 2026-10-22:
  *   `b7281397` and `803e1e66`, each a one-line hand edit over a red `main`.
  * - the adjudicator pin in `.github/workflows/ai-review.yml` has no tolerance
- *   at all, so the pre-publish window turns a required check into a repo-wide
- *   merge block.
+ *   at all. When #1221 merged a version bump before its publish, that window
+ *   turned a required check into a repo-wide merge block (#1226).
  *
- * This module is the one place that classifies the reading, so the two checks
- * can disagree about what to DO with a state without disagreeing about which
- * state it is.
+ * This module classifies the reading, and only under `bun test`:
+ * `test/distribution-standing.test.ts` calls `publishState` and hands the
+ * state to `distributionViolations`. No production code calls it. The pin
+ * does not read it and still has no tolerance: `test/publish-window.test.ts`
+ * asserts that no workflow names this module, no command a workflow pins
+ * imports it, and nothing outside `test/` calls `publishState`. What keeps
+ * the merge block from recurring is the release order in
+ * `docs/guides/RELEASING.md`: tag a
+ * release-branch commit, publish, and only then merge, so `main` never
+ * carries a pin to a version npm does not serve. Measured for #1226 on
+ * 2026-11-30: all 36 versions from 0.8.8 to 0.8.49 were on npm before they
+ * reached `main`, the closest by 30 seconds (0.8.14). That order is
+ * procedure; no code enforces it.
  *
  * ## A tolerance is not an off switch
  *
@@ -146,6 +156,14 @@ export function registryHasTreeVersion(s: PublishState): boolean {
  * entries, so the keys are filtered against `versions` rather than taken from
  * `time` directly. A reader that skipped that returns `created` on a
  * single-release package and every comparison downstream holds vacuously.
+ *
+ * The count starts at `latest`, not at the newest entry. A version published
+ * after `latest` under another dist-tag is not one a consumer had before it,
+ * and taking the second-newest by time returned `latest` itself in that case
+ * (#3108 review). When `latest` has no usable publish time, nothing says what
+ * came before it, so the answer is `null`, not a guess: anchoring at the
+ * newest entry instead could name a release published after `latest`, and
+ * the standing line would then be allowed to name it.
  */
 export function previousPublished(p: Packument): string | null {
   const dated = p.versions
@@ -153,7 +171,9 @@ export function previousPublished(p: Packument): string | null {
     .map(v => ({ v, t: Date.parse(p.time[v]!) }))
     .filter(x => !Number.isNaN(x.t))
     .sort((a, b) => b.t - a.t);
-  return dated.length >= 2 ? dated[1]!.v : null;
+  const at = dated.findIndex(x => x.v === p.latest);
+  if (at === -1) return null;
+  return dated[at + 1]?.v ?? null;
 }
 
 /**
@@ -199,8 +219,16 @@ export async function readPackument(
  * version can never be a release tag, so refusing it costs nothing and closes
  * the door on `--all`, `HEAD`, `""` and anything else that would be read as
  * something other than a name.
+ *
+ * Written so that no input can be split more than one way. The earlier form,
+ * `(?:[-+][0-9A-Za-z.-]+)*`, put `-` in both the delimiter and the class, so
+ * a run of hyphens followed by a non-version character backtracked through
+ * every grouping before refusing: about 480 ms per call on bun 1.3.14 at 60
+ * hyphens (#3108 review). This form accepts exactly the same strings. A group
+ * opened by `-` always merged into the one before it, so only `+` can open a
+ * second group. The two forms agreed on 200,000 random tails.
  */
-const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/;
+const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+(?:\+[0-9A-Za-z.-]+)*)?$/;
 
 /**
  * When `v<version>` was tagged **on the remote**, or `null`.

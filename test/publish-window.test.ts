@@ -29,11 +29,17 @@
  * is a release that was triggered and did not land.
  */
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join, relative, resolve } from "path";
+import { CLI_COMMANDS } from "../lib/cli-commands";
+import { relativeImports } from "../lib/package-closure";
 import {
   PUBLISH_WINDOW_MS,
   previousPublished,
   publishState,
   readPackument,
+  releaseTagTime,
   type Packument,
 } from "../lib/publish-window";
 
@@ -219,6 +225,44 @@ describe("#1237 the release immediately before the current one", () => {
     expect(previousPublished(only)).toBeNull();
   });
 
+  test("a version published after `latest` under another dist-tag is not the previous one", () => {
+    // #3108 review: 0.8.2 lands later under a non-latest tag, so `latest`
+    // stays 0.8.1. The release a consumer had before 0.8.1 is 0.8.0; the
+    // second-newest by time is 0.8.1 itself, which would leave the standing
+    // line only one version to name and redden a correct 0.8.0.
+    const p: Packument = {
+      latest: "0.8.1",
+      versions: ["0.8.0", "0.8.1", "0.8.2"],
+      time: {
+        created: "2026-09-19T18:59:54.974Z",
+        modified: "2026-10-24T00:00:00.000Z",
+        "0.8.0": "2026-10-22T15:15:23.092Z",
+        "0.8.1": "2026-10-22T19:04:37.788Z",
+        "0.8.2": "2026-10-24T00:00:00.000Z",
+      },
+    };
+    expect(previousPublished(p)).toBe("0.8.0");
+  });
+
+  test("when `latest` has no publish time, the previous release is unknown, not guessed", () => {
+    // #3108 review, round 2. 0.8.1 has no time, so it is not in the dated
+    // list at all; anchoring at the newest entry instead returned 0.8.2, a
+    // release published AFTER `latest` under another dist-tag, which would
+    // let the standing line name a version no default install gets.
+    const p: Packument = {
+      latest: "0.8.1",
+      versions: ["0.8.0", "0.8.1", "0.8.2", "0.8.3"],
+      time: {
+        created: "2026-09-19T18:59:54.974Z",
+        modified: "2026-10-25T00:00:00.000Z",
+        "0.8.0": "2026-10-22T15:15:23.092Z",
+        "0.8.2": "2026-10-24T00:00:00.000Z",
+        "0.8.3": "2026-10-25T00:00:00.000Z",
+      },
+    };
+    expect(previousPublished(p)).toBeNull();
+  });
+
   test("a version with no time entry is not ordered ahead of one that has", () => {
     const p: Packument = {
       latest: "0.8.1",
@@ -226,6 +270,18 @@ describe("#1237 the release immediately before the current one", () => {
       time: { ...REGISTRY.time },
     };
     expect(previousPublished(p)).toBe("0.8.0");
+  });
+});
+
+describe("#3108 the version check refuses a crafted string in linear time", () => {
+  test("a run of hyphens ending in a non-version character is refused at once", () => {
+    // #3108 review, round 2: `[-+]` and the class both held `-`, so a run of
+    // hyphens could be split many ways before the match failed. Measured on
+    // bun 1.3.14 with 60 hyphens: about 480 ms per call, then a refusal.
+    const crafted = `0.0.0-${"-".repeat(60)}!`;
+    const started = performance.now();
+    expect(releaseTagTime(import.meta.dir, crafted)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });
 
@@ -254,5 +310,203 @@ describe("#1237 the registry read is real and refuses rather than falling back",
     );
     expect(p.versions).toContain(p.latest!);
     expect(p.time[p.latest!]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+});
+
+/**
+ * #1226: no workflow reads this classification, so the adjudicator pin has
+ * no publish-pending tolerance. The release order keeps the window off `main`.
+ *
+ * `lib/distribution-standing.ts` once said `RegistryReading.state` was "the
+ * same classification `.github/workflows/ai-review.yml`'s pin reads". It was
+ * not: no workflow names this module, and no command a workflow pins imports
+ * it. The comment is corrected, and these cases make the corrected claim an
+ * assertion, so wiring the classification into a pinned command turns this
+ * red and sends whoever did it to the two comments that describe it.
+ *
+ * Held fixed: only `bunx rungate@<v> <command>` pins and text that names the
+ * module are read. A workflow that runs `bun test`, or a script by path, is
+ * not walked; `ci.yml` and `release.yml` run `test/distribution-standing.test.ts`
+ * that way, and that is the one reader the comments name.
+ */
+describe("#1226 the adjudicator pin does not read the publish window", () => {
+  const ROOT = join(import.meta.dir, "..");
+  const WORKFLOWS = join(ROOT, ".github", "workflows");
+  const TARGET = join(ROOT, "lib", "publish-window.ts");
+
+  /** Text a workflow would have to contain to call this module directly. */
+  const NAMES_THE_MODULE = /publish-window|publishState|PUBLISH_PENDING|releaseTagTime/;
+
+  /** `bunx rungate@<version> <command>`: the command each pin runs. */
+  function pinnedCommands(yaml: string): string[] {
+    const out = new Set<string>();
+    for (const m of yaml.matchAll(/bunx rungate@\d[^\s'"]*\s+([a-z][a-z0-9-]*)/g)) out.add(m[1]!);
+    return [...out].sort();
+  }
+
+  function workflowFiles(dir: string): string[] {
+    return readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).sort();
+  }
+
+  function workflowsNamingTheModule(dir: string): string[] {
+    return workflowFiles(dir).filter(f => NAMES_THE_MODULE.test(readFileSync(join(dir, f), "utf-8")));
+  }
+
+  /** The relative-import chain from `entry` to `target`, or `null` when there is none. */
+  function importChain(entry: string, target: string): string[] | null {
+    const resolveSpec = (from: string, spec: string): string | null => {
+      const base = resolve(dirname(from), spec);
+      // `./x.js` names the `.ts` source under TypeScript's resolution, and lib/ writes it.
+      const ts = base.endsWith(".js") ? [`${base.slice(0, -3)}.ts`] : [];
+      for (const c of [base, ...ts, `${base}.ts`, join(base, "index.ts")]) {
+        if (existsSync(c) && statSync(c).isFile()) return c;
+      }
+      return null;
+    };
+    const seen = new Set<string>([entry]);
+    const queue: string[][] = [[entry]];
+    while (queue.length > 0) {
+      const chain = queue.shift()!;
+      const at = chain[chain.length - 1]!;
+      if (at === target) return chain;
+      for (const spec of relativeImports(readFileSync(at, "utf-8"))) {
+        const next = resolveSpec(at, spec);
+        if (next === null || seen.has(next)) continue;
+        seen.add(next);
+        queue.push([...chain, next]);
+      }
+    }
+    return null;
+  }
+
+  test("no workflow file names the module, and the scan read every workflow", () => {
+    const files = workflowFiles(WORKFLOWS);
+    expect(files, "the scan found almost no workflows, so it read nothing").toContain("ai-review.yml");
+    expect(files.length).toBeGreaterThan(10);
+    expect(workflowsNamingTheModule(WORKFLOWS)).toEqual([]);
+  });
+
+  test("no command a workflow pins reaches lib/publish-window.ts through its imports", () => {
+    const commands = new Set<string>();
+    for (const f of workflowFiles(WORKFLOWS)) {
+      for (const c of pinnedCommands(readFileSync(join(WORKFLOWS, f), "utf-8"))) commands.add(c);
+    }
+    // The adjudicator is the pin #1226 is about; it must be in the population.
+    expect([...commands]).toContain("ai-review-findings");
+    const unregistered = [...commands].filter(c => CLI_COMMANDS[c] === undefined);
+    expect(unregistered, "a pinned command the registry does not know cannot be walked").toEqual([]);
+    const reached = [...commands]
+      .map(c => ({ c, chain: importChain(join(ROOT, CLI_COMMANDS[c]!.script), TARGET) }))
+      .filter(r => r.chain !== null)
+      .map(r => `${r.c}: ${r.chain!.map(p => relative(ROOT, p)).join(" -> ")}`);
+    expect(reached).toEqual([]);
+  });
+
+  test("planted control: a `.js` specifier is followed to its `.ts` source", () => {
+    // #3108 review: lib/ already writes `./x.js` for a `.ts` file, and a
+    // resolver that tried only `x`, `x.ts` and `x/index.ts` dropped the edge.
+    const dir = mkdtempSync(join(tmpdir(), "publish-window-jsspec-"));
+    try {
+      const target = join(dir, "publish-window.ts");
+      writeFileSync(join(dir, "entry.ts"), 'import { mid } from "./mid.js";\nexport const e = mid;\n');
+      writeFileSync(join(dir, "mid.ts"), 'import type { PublishState } from "./publish-window.js";\nexport const mid = 1;\n');
+      writeFileSync(target, "export type PublishState = string;\n");
+      expect(importChain(join(dir, "entry.ts"), target)?.map(p => p.slice(dir.length + 1))).toEqual([
+        "entry.ts",
+        "mid.ts",
+        "publish-window.ts",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * Every file outside `test/` that calls `publishState(`, other than its
+   * definition. The whole tree is walked, not a list of directories: round 2
+   * of the #3108 review showed a caller under `evals/` or at the root passing
+   * a six-directory scan. Markdown is skipped, because prose quoting a call
+   * is not a call.
+   */
+  function publishStateCallers(root: string): string[] {
+    const out: string[] = [];
+    const walk = (rel: string): void => {
+      for (const name of readdirSync(join(root, rel))) {
+        const child = rel === "" ? name : join(rel, name);
+        if (name === "node_modules" || child === ".git" || child === "test") continue;
+        if (statSync(join(root, child)).isDirectory()) walk(child);
+        else if (!name.endsWith(".md")) {
+          const text = readFileSync(join(root, child), "utf-8").replace(/export function publishState\(/g, "");
+          if (/\bpublishState\(/.test(text)) out.push(child);
+        }
+      }
+    };
+    walk("");
+    return out.sort();
+  }
+
+  test("publishState has no caller outside test/, which is what the two comments say", () => {
+    // The `RegistryReading` comment and this module's header say the
+    // classification is computed only under `bun test`, by
+    // test/distribution-standing.test.ts, and handed to distributionViolations.
+    expect(publishStateCallers(ROOT)).toEqual([]);
+    // Coverage: the scan must have walked the module that defines it.
+    expect(existsSync(join(ROOT, "lib", "publish-window.ts"))).toBe(true);
+  });
+
+  test("planted control: the caller scan finds a production caller and skips the definition", () => {
+    const dir = mkdtempSync(join(tmpdir(), "publish-window-callers-"));
+    try {
+      mkdirSync(join(dir, "lib"), { recursive: true });
+      mkdirSync(join(dir, "test"), { recursive: true });
+      writeFileSync(join(dir, "lib", "publish-window.ts"), "export function publishState(r) { return r; }\n");
+      writeFileSync(join(dir, "lib", "gate.ts"), "const s = publishState(reading);\n");
+      writeFileSync(join(dir, "test", "x.test.ts"), "publishState(reading);\n");
+      writeFileSync(join(dir, "test", "helper.ts"), "publishState(reading);\n");
+      mkdirSync(join(dir, "evals", "control"), { recursive: true });
+      writeFileSync(join(dir, "evals", "control", "run.ts"), "publishState({ treeVersion });\n");
+      writeFileSync(join(dir, "tool.ts"), "publishState(r);\n");
+      mkdirSync(join(dir, ".claude", "hooks"), { recursive: true });
+      writeFileSync(join(dir, ".claude", "hooks", "h.ts"), "publishState(r);\n");
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      writeFileSync(join(dir, "docs", "note.md"), "Call `publishState(r)` to classify.\n");
+      mkdirSync(join(dir, "lib", "node_modules", "dep"), { recursive: true });
+      writeFileSync(join(dir, "lib", "node_modules", "dep", "i.js"), "publishState(r);\n");
+      expect(publishStateCallers(dir)).toEqual([
+        join(".claude", "hooks", "h.ts"),
+        join("evals", "control", "run.ts"),
+        join("lib", "gate.ts"),
+        "tool.ts",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("planted control: both scans find a reader when there is one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "publish-window-reader-"));
+    try {
+      writeFileSync(join(dir, "clean.yml"), "run: bunx rungate@1.2.3 board-id\n");
+      writeFileSync(join(dir, "reader.yml"), "run: bun -e 'import { publishState } from \"./x\"'\n");
+      expect(workflowsNamingTheModule(dir)).toEqual(["reader.yml"]);
+      expect(pinnedCommands("a: bunx rungate@1.2.3 board-id\nb: bunx rungate@1.2.3 ai-review-findings \"$P\"\n")).toEqual([
+        "ai-review-findings",
+        "board-id",
+      ]);
+
+      const target = join(dir, "publish-window.ts");
+      writeFileSync(join(dir, "entry.ts"), 'import { mid } from "./mid";\nexport const e = mid;\n');
+      writeFileSync(join(dir, "mid.ts"), 'import type { PublishState } from "./publish-window";\nexport const mid = 1;\n');
+      writeFileSync(target, "export type PublishState = string;\n");
+      writeFileSync(join(dir, "alone.ts"), "export const alone = 1;\n");
+      expect(importChain(join(dir, "entry.ts"), target)?.map(p => p.slice(dir.length + 1))).toEqual([
+        "entry.ts",
+        "mid.ts",
+        "publish-window.ts",
+      ]);
+      expect(importChain(join(dir, "alone.ts"), target)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
