@@ -94,6 +94,15 @@ function closes(
 /** An ordinary diff: one file that is not a session record. */
 const CODE = [{ path: "lib/x.ts" }];
 
+/**
+ * GitHub's GraphQL `author` node for a person. The default for every case,
+ * which were all written about pull requests a person opened (SC-2827).
+ */
+const HUMAN = { login: "a-person", __typename: "User" };
+
+/** The same node for the update bot: GraphQL drops REST's `[bot]` suffix. */
+const RENOVATE = { login: "renovate", __typename: "Bot" };
+
 /** The switch, on, exactly as the repository variable is spelled. */
 const ON = { RUNGATE_REQUIRE_CLOSING_REF: "true" };
 
@@ -114,6 +123,8 @@ function withTotal(payload: string): string {
       return JSON.stringify({
         closingIssuesTotal: p.closingIssuesReferences.length,
         commitsTotal: commits.length,
+        // SC-2827: who opened it, a person unless a case says otherwise.
+        author: HUMAN,
         // #2921: the changed-file total, honest by the same rule.
         ...(Array.isArray(p.files) ? { filesTotal: p.files.length } : {}),
         ...p,
@@ -529,6 +540,9 @@ describe("SC-2737: every pull request closes an issue that names a criterion", (
     expect(yml).toContain("filesTotal: .files.totalCount");
     expect(yml).toMatch(/closingIssuesReferences\(first: \d+\) \{ totalCount\s*nodes \{ number title body /);
     expect(yml).toContain("closingIssuesTotal: .closingIssuesReferences.totalCount");
+    // SC-2827: who opened it, forwarded as GitHub's node.
+    expect(yml).toContain("number body author { login __typename }");
+    expect(yml).toContain("{number, body, author, files:");
     expect(yml).toContain("RUNGATE_REQUIRE_CLOSING_REF: ${{ vars.RUNGATE_REQUIRE_CLOSING_REF }}");
     // #2045: generated, so it calls the published CLI rather than a script
     // path a consumer does not have.
@@ -943,7 +957,7 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   // can be refused, so a list cut short at 100 matters only when one of those
   // sits outside it. A large pull request with none is not held up.
   const base = (files: Array<{ path: string; changeType?: string }>) =>
-    ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0 });
+    ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN });
   const CODE_ONLY = [{ path: "lib/x.ts", changeType: "MODIFIED" }];
 
   test("a list cut short, or with no total, is not refused when no ADR in the checkout is proposed with a plan", () => {
@@ -1047,6 +1061,144 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
       expect(r.err).toContain("UNMEASURED");
       expect(r.err).toContain("never closes");
       expect(r.err).toContain(ADR);
+    }
+  });
+});
+
+/**
+ * Covers SC-2827 (SPEC-TO-BOARD-PIPELINE-SPEC.md), ADR-031 decision 3.
+ *
+ * A dependency bump closes no issue. The update bot's pull request passes
+ * when every file it changes is a dependency manifest or a file the scaffold
+ * owns, and the bot is read off GitHub's `author` node: account type and
+ * login, both. A person's pull request changing the same files, an account
+ * that only looks like the bot, and a title, label or branch saying
+ * "renovate" are all still refused, and so is the bot's pull request once it
+ * changes any other file. Every case runs with the switch on.
+ */
+describe("SC-2827: closing-references passes a dependency bump the update bot opened", () => {
+  const bump = (files: string[], author: unknown = RENOVATE, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      number: 3112,
+      body: "This PR contains the following updates: typescript 5.9.3 -> 5.9.4\n",
+      closingIssuesReferences: [],
+      files: files.map(path => ({ path })),
+      author,
+      ...extra,
+    });
+  const BUMP_OK = "is a dependency bump renovate[bot] opened";
+
+  test("the bot's bump of manifests and owned files passes, and says it passed as a bump", () => {
+    for (const files of [
+      ["package.json", "bun.lock"],
+      [".bun-version"],
+      ["Dockerfile", "Dockerfile.hero"],
+      ["dashboard/package.json", "dashboard/bun.lock"],
+      ["package.json", "AGENTS.md", ".github/workflows/closing-references.yml", ".claude/agents/marcus.md"],
+    ]) {
+      const r = run(SCRIPT, bump(files), THIS_REPO, ON);
+      expect(r.code, `${files.join(", ")}: ${r.err}`).toBe(0);
+      expect(r.out, files.join(", ")).toContain(BUMP_OK);
+    }
+  });
+
+  test("a person's pull request changing the same files still owes a reference, and the mutant reaches that refusal", () => {
+    const payload = bump(["package.json", "bun.lock"], HUMAN);
+    const real = run(SCRIPT, payload, THIS_REPO, ON);
+    expect(real.code).toBe(REFUSE_EXIT);
+    expect(real.err).toContain("closes no issue");
+    const mutant = run(buildMutant(), payload, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err).toContain("closes no issue");
+    expect(mutant.out).not.toContain(BUMP_OK);
+  });
+
+  test("an account that only looks like the bot is refused", () => {
+    for (const author of [
+      { login: "renovate", __typename: "User" },
+      // A login GraphQL never gives a bot: REST's spelling in GraphQL's place.
+      { login: "renovate[bot]", __typename: "User" },
+      { login: "renovate[bot]", __typename: "Bot" },
+      { login: "dependabot", __typename: "Bot" },
+      { login: "renovate-approve", __typename: "Bot" },
+      { login: "Renovate", __typename: "Bot" },
+      // A deleted account reads as no author at all.
+      null,
+    ]) {
+      const r = run(SCRIPT, bump(["package.json"], author), THIS_REPO, ON);
+      expect(r.code, JSON.stringify(author)).toBe(REFUSE_EXIT);
+      expect(r.err, JSON.stringify(author)).toContain("closes no issue");
+    }
+  });
+
+  test("a title, label, branch or login field saying renovate does not make a person's pull request a bump", () => {
+    const r = run(
+      SCRIPT,
+      bump(["package.json"], HUMAN, {
+        title: "chore(deps): update dependency typescript to v5.9.4",
+        headRefName: "renovate/typescript-5.x",
+        labels: [{ name: "dependencies" }],
+        authorLogin: "renovate[bot]",
+        authorType: "Bot",
+      }),
+      THIS_REPO,
+      ON,
+    );
+    expect(r.code).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("closes no issue");
+  });
+
+  test("ONE other file and the bot's pull request is an ordinary one again", () => {
+    for (const files of [
+      ["package.json", "lib/x.ts"],
+      ["package.json.bak"],
+      ["docs/bun.lock.md"],
+      ["scripts/notDockerfile"],
+      [".github/workflows/mine.yml"],
+      // No files is not a bump.
+      [],
+    ]) {
+      const r = run(SCRIPT, bump(files), THIS_REPO, ON);
+      expect(r.code, `${files.join(", ")}: ${r.out}`).toBe(REFUSE_EXIT);
+      expect(r.err, files.join(", ")).toContain("closes no issue");
+    }
+  });
+
+  test("the exemption is step 4 only: the bot's bump carrying an inert reference is still refused", () => {
+    const r = run(SCRIPT, bump(["package.json"], RENOVATE, { body: `${BACKTICKED}\n` }), THIS_REPO, ON);
+    expect(r.code).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("inside a code-span");
+  });
+
+  test("an ABSENT author is UNMEASURED, and the mutant does not refuse", () => {
+    // Everything else in this payload passes: it closes an issue naming a
+    // ticked criterion. Only the missing reading can refuse it.
+    const payload = {
+      [RAW]: JSON.stringify({
+        number: 8,
+        body: "Fixes #9\n",
+        closingIssuesReferences: [closes(9)],
+        closingIssuesTotal: 1,
+        files: CODE,
+        filesTotal: 1,
+        commits: [],
+        commitsTotal: 0,
+      }),
+    };
+    const real = run(SCRIPT, payload, THIS_REPO, ON);
+    expect(real.code, real.out).toBe(REFUSE_EXIT);
+    expect(real.err).toContain("carries no author");
+    const mutant = run(buildMutant(), payload, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err, "the mutant reached the refusal and printed it").toContain("carries no author");
+  });
+
+  test("an author that is not GitHub's node is UNMEASURED, not a person", () => {
+    for (const author of ["renovate[bot]", { login: "renovate" }, { __typename: "Bot" }, ["renovate", "Bot"]]) {
+      const r = run(SCRIPT, bump(["package.json"], author), THIS_REPO, ON);
+      expect(r.code, JSON.stringify(author)).toBe(REFUSE_EXIT);
+      expect(r.err, JSON.stringify(author)).toContain("UNMEASURED");
+      expect(r.err, JSON.stringify(author)).toContain("author");
     }
   });
 });

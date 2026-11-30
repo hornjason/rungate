@@ -12,7 +12,12 @@ import {
   CLOSING_KEYWORDS,
   inertClosingMessage,
   inertClosingReferences,
+  isDependencyManifest,
+  isUpdateBotBump,
+  owesNoClosingReference,
+  updateBotAuthored,
 } from "../lib/closing-reference-audit";
+import { UPDATE_BOT_LOGIN } from "../lib/github";
 
 // The real shape, reduced to the two lines that matter. Built by string
 // concatenation so the backticks that cause the defect are unambiguous in the
@@ -115,5 +120,47 @@ describe("the report", () => {
     expect(msg).toContain("closingIssuesReferences");
     // A check without a remedy is an obstacle — self-referential-tests.md.
     expect(msg).toContain("Remove the backticks");
+  });
+});
+
+/**
+ * SC-2827, ADR-031 decision 3: the deciders behind the update bot's exemption.
+ * `test/audit-closing-references.test.ts` runs them through the command.
+ */
+describe("the update bot's dependency bump", () => {
+  const RENOVATE = { login: "renovate", __typename: "Bot" };
+
+  test("the bot is the one ADR-031 names, spelled as REST spells it", () => {
+    expect(UPDATE_BOT_LOGIN).toBe("renovate[bot]");
+  });
+
+  test("the bot is read from the account type and the login together", () => {
+    expect(updateBotAuthored(RENOVATE)).toBe(true);
+    expect(updateBotAuthored({ login: "renovate", __typename: "User" })).toBe(false);
+    expect(updateBotAuthored({ login: "renovate[bot]", __typename: "Bot" })).toBe(false);
+    expect(updateBotAuthored({ login: "dependabot", __typename: "Bot" })).toBe(false);
+    expect(updateBotAuthored(null)).toBe(false);
+  });
+
+  test("a manifest is matched by file name in any directory, and a lookalike is not", () => {
+    for (const p of ["package.json", "bun.lock", ".bun-version", "Dockerfile", "Dockerfile.l4", "dashboard/bun.lock", "a/b/package.json"]) {
+      expect(isDependencyManifest(p), p).toBe(true);
+    }
+    for (const p of ["package.json.bak", "bun.lockb", "docs/bun.lock.md", "x/notDockerfile", "package-lock.json", "lib/x.ts"]) {
+      expect(isDependencyManifest(p), p).toBe(false);
+    }
+  });
+
+  test("a bump is every file a manifest or owned, and at least one file", () => {
+    expect(isUpdateBotBump(["package.json", ".github/workflows/ci.yml", ".claude/rules/x.md"], RENOVATE)).toBe(true);
+    expect(isUpdateBotBump(["package.json", "lib/x.ts"], RENOVATE)).toBe(false);
+    expect(isUpdateBotBump([], RENOVATE)).toBe(false);
+    expect(isUpdateBotBump(["package.json"], { login: "a-person", __typename: "User" })).toBe(false);
+  });
+
+  test("the two exemptions are decided in one place", () => {
+    expect(owesNoClosingReference(["SUCCESS.md"], null)).toBe(true);
+    expect(owesNoClosingReference(["bun.lock"], RENOVATE)).toBe(true);
+    expect(owesNoClosingReference(["bun.lock"], null)).toBe(false);
   });
 });

@@ -533,6 +533,15 @@ export const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set([
 export const WORKFLOW_BOT_LOGIN = "github-actions[bot]";
 
 /**
+ * The update bot: the one account whose dependency bumps the generated flows
+ * let through (ADR-031 decision 3). Renovate's GitHub App, spelled as REST
+ * spells it; GraphQL gives the same account as login `renovate`, typename
+ * `Bot`. A user can never hold a `[bot]` login, and an App's slug is unique,
+ * so the login and the account type together name one account.
+ */
+export const UPDATE_BOT_LOGIN = "renovate[bot]";
+
+/**
  * Whether this repository's workflow bot opened the issue: login and account
  * type, both. Who wrote the issue is not what wrote its text, so this alone
  * trusts nothing — `trustedAuthor` in `lib/issue-filing-gate.ts` decides.

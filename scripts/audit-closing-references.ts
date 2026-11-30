@@ -36,7 +36,10 @@
  *     ADR-030 decision 1). Merged, its plan is never placed. The template is
  *     not an ADR, and an ADR the pull request deletes is not refused.
  *  4. **No issue closed, or one that has not answered the criterion question**
- *     (ADR-013 step 4, #2061).
+ *     (ADR-013 step 4, #2061). Two pull requests owe none: one whose files are
+ *     all session records, and a dependency bump the update bot opened whose
+ *     files are all dependency manifests or files the scaffold owns (SC-2827,
+ *     ADR-031 decision 3). The bot is read off GitHub's `author` node.
  *  5. **A closed issue naming a criterion this tree leaves unticked**, unless
  *     the description says `does not complete <id>` (#2005).
  *
@@ -65,9 +68,12 @@ import {
   commitClosingReferences,
   inertClosingMessage,
   inertClosingReferences,
-  isSessionRecordOnly,
+  isUpdateBotBump,
   linkedIssuesInThisRepo,
+  owesNoClosingReference,
+  type PullRequestAuthor,
 } from "../lib/closing-reference-audit";
+import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrStatusRefusal, proposedWithPlan } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 
@@ -354,15 +360,36 @@ async function main(): Promise<void> {
     issues.set(n.number, { title: n.title, body: n.body });
   }
 
+  // SC-2827 (ADR-031 decision 3): who opened the pull request, from GitHub's
+  // own `author` node, never a title, label or branch, which whoever opens a
+  // pull request writes. Absent is NOT READ, like every field above; `null`
+  // is a reading (a deleted account), and it is not the update bot.
+  if (!("author" in pr)) {
+    refuse(
+      "the payload carries no author, so whether the update bot opened this pull request was " +
+        "never read. Add `author { login __typename }` to the query. UNMEASURED, not clean.",
+    );
+  }
+  const rawAuthor = (pr as { author?: unknown }).author;
+  let author: PullRequestAuthor | null = null;
+  if (rawAuthor !== null) {
+    const a = rawAuthor as { login?: unknown; __typename?: unknown } | undefined;
+    if (typeof a !== "object" || typeof a.login !== "string" || typeof a.__typename !== "string") {
+      refuse("the payload's author carries no login and __typename strings. UNMEASURED, not clean.");
+    }
+    author = { login: a.login, __typename: a.__typename };
+  }
+
   // The ids a criterion can be named by come from the checkout's specs/ — the
   // pull request's merge commit, so a criterion it adds counts. Taken only
-  // when an issue's answer depends on it: a session-record diff owes none.
+  // when an issue's answer depends on it: a pull request that owes no
+  // closing reference owes no criterion either.
   //
   // The same read says which criteria are still unticked (#2005), so a tick
   // this pull request makes is seen and one it forgot is caught here, before
   // the merge, rather than as a short criterion-coverage on main.
   let criteria: ClosingCriteria = { ids: [], unticked: [] };
-  if (!isSessionRecordOnly(changedPaths) && issues.size > 0) {
+  if (!owesNoClosingReference(changedPaths, author) && issues.size > 0) {
     const read = closingCriteria(process.cwd());
     if (read === null) {
       refuse(
@@ -377,6 +404,7 @@ async function main(): Promise<void> {
   const rerun = `gh run rerun ${runId ? runId : "<run-id>"} --repo ${repoNameWithOwner}`;
   const failure = closingRequirement(
     changedPaths,
+    author,
     issues,
     criteria,
     pr.body,
@@ -395,6 +423,15 @@ async function main(): Promise<void> {
     console.log(
       `closing references NOT ENFORCED: PR #${prNumber} fails ADR-013 step 4, and ` +
         `RUNGATE_REQUIRE_CLOSING_REF is not "true".`,
+    );
+    return;
+  }
+
+  if (isUpdateBotBump(changedPaths, author)) {
+    console.log(
+      `closing references OK: PR #${prNumber} is a dependency bump ${UPDATE_BOT_LOGIN} opened, and every ` +
+        `file it changes is a dependency manifest or a file the scaffold owns, so it owes no closing ` +
+        `reference (SC-2827, ADR-031).`,
     );
     return;
   }
