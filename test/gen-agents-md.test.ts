@@ -480,6 +480,13 @@ describe("#3062: the template files with the label that holds a report as awaiti
     expect(prose, "the rule promises the grace to every labelled report, and an unread intake graces none").not.toMatch(
       /gives a labelled report two days/,
     );
+    // Review of #3109, round 2: `gh` resolves every `--label` before it creates
+    // anything, and refuses the whole command on a name the repository lacks
+    // ("could not add label"). So the missing-label branch must say to drop the
+    // line; "say so in the body" alone describes a body nothing ever files.
+    expect(prose, "the missing-label branch never says gh refuses the command").toContain(
+      "`gh` refuses the command and files nothing. Drop the `--label` line and say so in the body",
+    );
     const example = [...rule().matchAll(/^```markdown\n([\s\S]*?)^```$/gm)].map(m => m[1])[0]!;
     expect(example.includes(NAMES_NONE), "the example tells a consumer to decline a criterion (#1940)").toBe(false);
     const filed = example.replace(/<N>/g, "1").replace(/<[^>\n]+>/g, "`lib/generators/agents-md.ts` measured twice");

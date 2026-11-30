@@ -853,7 +853,8 @@ criterion. Without the label it counts at once.
 is the opposite direction, and conflating them is how a report from a real
 user lands in a queue nobody triages as user feedback.
 
-If \`${CONSUMER_LABEL}\` does not exist on the repository, say so in the body
+If \`${CONSUMER_LABEL}\` does not exist on the repository, \`gh\` refuses the
+command and files nothing. Drop the \`--label\` line and say so in the body,
 rather than substituting the nearest label. A label chosen because it was
 available is a routing decision nobody made.
 
