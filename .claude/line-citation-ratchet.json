@@ -13,11 +13,6 @@
       "unmeasured": 1,
       "anchors": 0
     },
-    ".claude/rules/ship-workflow.md": {
-      "broken": 0,
-      "unmeasured": 1,
-      "anchors": 0
-    },
     "PROJECT-STATE.md": {
       "broken": 0,
       "unmeasured": 0,
@@ -69,6 +64,12 @@
       "unmeasured": 14,
       "anchors": 0,
       "note": "#664's measurement table, moved here from .claude/rules/checks-must-be-able-to-fail.md by #1009 — the rules file now carries zero citations, so its entry is gone rather than zeroed. The three broken ones are the three windows the sweep found that the hand list missed, cited by basename."
+    },
+    "reference/ship-workflow-launch-base.md": {
+      "broken": 0,
+      "unmeasured": 1,
+      "anchors": 0,
+      "note": "The launch-base section's workflows/ship.js citation, moved here verbatim from .claude/rules/ship-workflow.md by #3145 — the rules file now carries zero citations, so its entry is gone rather than zeroed."
     },
     "reference/specs/HARNESS-EXTRACTION-SPEC.md": {
       "broken": 19,
