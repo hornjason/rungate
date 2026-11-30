@@ -1,4 +1,4 @@
-# generated-sha: 1d7766a363d5c069
+# generated-sha: f7f3d4d458d0602f
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1022,7 +1022,10 @@ jobs:
                 return 0
               fi
               if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
-                printf '%s' "${threads_acc}" > "${threads_out}"
+                if ! printf '%s' "${threads_acc}" > "${threads_out}"; then
+                  rm -f "${threads_out}" 2>/dev/null || :
+                  threads_unmeasured "the thread list could not be written to ${threads_out}."
+                fi
                 return 0
               fi
               if ! threads_cursor=$(printf '%s' "${response}" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor // ""'); then
@@ -4465,7 +4468,10 @@ jobs:
                 return 0
               fi
               if ! printf '%s' "${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
-                printf '%s' "${threads_acc}" > "${threads_out}"
+                if ! printf '%s' "${threads_acc}" > "${threads_out}"; then
+                  rm -f "${threads_out}" 2>/dev/null || :
+                  threads_unmeasured "the thread list could not be written to ${threads_out}."
+                fi
                 return 0
               fi
               if ! threads_cursor=$(printf '%s' "${response}" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor // ""'); then
@@ -4490,7 +4496,7 @@ jobs:
           fi
 
           late="${list}.late"
-          rm -f "${late}"
+          rm -f "${late}" 2>/dev/null || :
           threads_fetch "${late}"
           if [ ! -f "${late}" ]; then
             exit 0
@@ -4501,11 +4507,12 @@ jobs:
             | map(if type == "object" and (.id | type) == "string" then (.id as $id | if ($now | has($id)) then .replies = $now[$id] else . end) else . end)
           ' "${list}"); then
             threads_unmeasured "the re-read list could not be merged into the carry step's."
-            rm -f "${late}"
+            rm -f "${late}" 2>/dev/null || :
             exit 0
           fi
-          rm -f "${late}"
+          rm -f "${late}" 2>/dev/null || :
           if ! { printf '%s' "${refreshed}" > "${list}.new" && mv "${list}.new" "${list}"; }; then
+            rm -f "${list}.new" 2>/dev/null || :
             threads_unmeasured "the re-read replies could not be written."
             exit 0
           fi

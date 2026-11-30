@@ -2191,7 +2191,10 @@ export const AI_REVIEW_CARRY_STEP_NAME =
  * at 13:15:50.086Z, the adjudicator printed its outcome at 13:15:50.292Z,
  * `bunx` starting from a warm cache), where the carry step's read had been
  * 6 min 9 s before it. Any read precedes the decision it serves; this one is
- * the last step before it.
+ * the last step before it. The cache is warm by construction: the
+ * adjudicator runs `bunx` only on a payload, and on a pull request with a
+ * payload the poster has just run the same `bunx rungate@<pin>`
+ * (`test/ai-review-population-declared.test.ts` LR-11).
  *
  * ## A refusal leaves the list as the carry step wrote it
  *
@@ -5706,7 +5709,14 @@ function threadsFetchFunction(): string {
       return 0
     fi
     if ! printf '%s' "\${response}" | jq -e '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' >/dev/null 2>&1; then
-      printf '%s' "\${threads_acc}" > "\${threads_out}"
+      # In a condition, because the runner runs this under \`bash -e\`: a bare
+      # write that failed (a full disk, an unwritable directory) ended the
+      # step non-zero, and the steps after it did not run (#3107 review). A
+      # part-written file is removed, so absence stays the one refusal.
+      if ! printf '%s' "\${threads_acc}" > "\${threads_out}"; then
+        rm -f "\${threads_out}" 2>/dev/null || :
+        threads_unmeasured "the thread list could not be written to \${threads_out}."
+      fi
       return 0
     fi
     if ! threads_cursor=\$(printf '%s' "\${response}" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor // ""'); then
@@ -5735,7 +5745,8 @@ export function buildRepliesScript(): string {
 # (#3030) and gives each thread in the carry step's list the replies it has
 # now. Bodies, resolution and the set of threads stay as the carry step read
 # them: the repeat decision reads those, and they must predate the reviewer.
-# Every path exits 0.
+# Every path exits 0, under the runner's \`bash -e\` too: each write and
+# removal is in a condition.
 set -uo pipefail
 
 ${AI_REVIEW_ANNOTATION_ESCAPE}
@@ -5758,7 +5769,7 @@ if [ "\${${AI_REVIEW_EVENT_VAR}:-}" = merge_group ] || [ -z "\${${AI_REVIEW_LEDG
 fi
 
 late="\${list}.late"
-rm -f "\${late}"
+rm -f "\${late}" 2>/dev/null || :
 threads_fetch "\${late}"
 if [ ! -f "\${late}" ]; then
   exit 0
@@ -5772,11 +5783,12 @@ if ! refreshed=\$(jq -c --slurpfile late "\${late}" '
   | map(if type == "object" and (.id | type) == "string" then (.id as \$id | if (\$now | has(\$id)) then .replies = \$now[\$id] else . end) else . end)
 ' "\${list}"); then
   threads_unmeasured "the re-read list could not be merged into the carry step's."
-  rm -f "\${late}"
+  rm -f "\${late}" 2>/dev/null || :
   exit 0
 fi
-rm -f "\${late}"
+rm -f "\${late}" 2>/dev/null || :
 if ! { printf '%s' "\${refreshed}" > "\${list}.new" && mv "\${list}.new" "\${list}"; }; then
+  rm -f "\${list}.new" 2>/dev/null || :
   threads_unmeasured "the re-read replies could not be written."
   exit 0
 fi

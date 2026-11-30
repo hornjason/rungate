@@ -19,7 +19,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -387,7 +387,10 @@ describe("#3030: the population rule reads the replies as they stand when the ad
       cwd: work,
       env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
     });
-    const threads = join(dir, AI_REVIEW_THREADS_BASENAME);
+    // Its own directory, so a case can make it unwritable without locking the scripts out.
+    const findings = join(dir, "findings");
+    mkdirSync(findings);
+    const threads = join(findings, AI_REVIEW_THREADS_BASENAME);
     const env: Record<string, string> = {
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       GITHUB_WORKSPACE: work,
@@ -421,6 +424,8 @@ describe("#3030: the population rule reads the replies as they stand when the ad
       replies: (extra: Record<string, string> = {}) => run("replies", buildRepliesScript(), extra),
       /** The thread list as the adjudicator would read it now. */
       list: () => (existsSync(threads) ? readFileSync(threads, "utf8") : null),
+      /** Make the list's directory unwritable (`true`) or writable again. */
+      readOnly: (on: boolean) => chmodSync(findings, on ? 0o555 : 0o755),
       /** How many GraphQL requests have been made so far. */
       queries: () => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0),
     };
@@ -592,6 +597,30 @@ describe("#3030: the population rule reads the replies as they stand when the ad
     expect(owedCount(pr.list())).toBe(0);
   });
 
+  /**
+   * #3107 review, round 2: the step says every path exits 0, and the runner
+   * runs it under `bash -e`. A write that fails inside `threads_fetch` used to
+   * abort the step, and the adjudicator after it did not run.
+   */
+  test("LR-10: a re-read whose write fails still exits 0, leaves the list, and says so once", () => {
+    const pr = rig();
+    pr.github([{ id: "T1", isResolved: true, body: classBody }]);
+    expect(pr.carry().code).toBe(0);
+    const carried = pr.list();
+    pr.github([{ id: "T1", isResolved: true, body: classBody, replies: [{ body: STATED }] }]);
+    pr.readOnly(true);
+    let step: { code: number | null; out: string };
+    try {
+      step = pr.replies();
+    } finally {
+      pr.readOnly(false);
+    }
+    expect(step.code, step.out).toBe(0);
+    expect(pr.list()).toBe(carried);
+    expect(step.out).toContain(`::warning title=${AI_REVIEW_REPLIES_TITLE}::`);
+    expect(step.out.match(/::warning /g)).toHaveLength(1);
+  });
+
   test("LR-8: in the generated job the re-read runs after the poster and is the last step before the adjudicator", () => {
     const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", AI_REVIEW_WORKFLOW_FILE), "utf8");
     const steps = (Bun.YAML.parse(yml) as any).jobs[AI_REVIEW_JOB].steps as { id?: string; env?: Record<string, string> }[];
@@ -604,5 +633,22 @@ describe("#3030: the population rule reads the replies as they stand when the ad
     expect(path(AI_REVIEW_REPLIES_STEP_ID)).toBeDefined();
     expect(path(AI_REVIEW_REPLIES_STEP_ID)).toBe(path(AI_REVIEW_CARRY_STEP_ID));
     expect(path(AI_REVIEW_REPLIES_STEP_ID)).toBe(path(AI_REVIEW_RUN_STEP_ID));
+  });
+
+  /**
+   * #3107 review, round 2: the gap between the re-read and the adjudicator's
+   * read is the adjudicator's `bunx` start. It was 0.21 s on #3107's run
+   * because the cache was warm, and it is warm by construction: the poster,
+   * which runs whenever the adjudicator has a payload to read on a pull
+   * request, runs the same `bunx rungate@<pin>` two steps earlier.
+   */
+  test("LR-11: the poster runs the adjudicator's own bunx pin before the re-read, so the adjudicator starts warm", () => {
+    const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", AI_REVIEW_WORKFLOW_FILE), "utf8");
+    const steps = (Bun.YAML.parse(yml) as any).jobs[AI_REVIEW_JOB].steps as { id?: string; run?: string }[];
+    const at = (id: string) => steps.findIndex(s => s.id === id);
+    const pin = (id: string) => /bunx (rungate@[^\s"]+)/.exec(steps[at(id)]!.run ?? "")?.[1];
+    expect(pin(AI_REVIEW_RUN_STEP_ID)).toBeDefined();
+    expect(pin(AI_REVIEW_THREADS_STEP_ID)).toBe(pin(AI_REVIEW_RUN_STEP_ID));
+    expect(at(AI_REVIEW_THREADS_STEP_ID)).toBeLessThan(at(AI_REVIEW_REPLIES_STEP_ID));
   });
 });
