@@ -159,6 +159,20 @@ function run(
   return { code: r.status ?? -1, err: String(r.stderr ?? ""), out: String(r.stdout ?? "") };
 }
 
+/**
+ * A checkout: one ticked spec, so the criteria sweep reads, and the ADRs given.
+ * A case whose result a proposed ADR could change runs here, not in the real
+ * tree: every ADR draft pull request puts one there (#3172).
+ */
+function checkout(adrs: Record<string, string>): string {
+  const root = mkdtempSync(join(scratch, "sc2820-"));
+  mkdirSync(join(root, "specs"), { recursive: true });
+  writeFileSync(join(root, "specs", "S-SPEC.md"), "# S\n\n## Success Criteria\n\n- [x] SC-2737: a criterion\n  proved-by: test/x.test.ts\n");
+  mkdirSync(join(root, "docs", "adr"), { recursive: true });
+  for (const [name, text] of Object.entries(adrs)) writeFileSync(join(root, "docs", "adr", name), text);
+  return root;
+}
+
 // PR #1208's real shape: the keyword and the number inside a code span, and
 // GitHub recording no link at all.
 const BACKTICKED = "Fixes #1157".replace(/^/, "`").replace(/$/, "`");
@@ -875,15 +889,6 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
       table ? TABLE : "No plan.",
     ].join("\n");
 
-  /** A checkout: one ticked spec, so the criteria sweep reads, and the ADRs given. */
-  function checkout(adrs: Record<string, string>): string {
-    const root = mkdtempSync(join(scratch, "sc2820-"));
-    mkdirSync(join(root, "specs"), { recursive: true });
-    writeFileSync(join(root, "specs", "S-SPEC.md"), "# S\n\n## Success Criteria\n\n- [x] SC-2737: a criterion\n  proved-by: test/x.test.ts\n");
-    mkdirSync(join(root, "docs", "adr"), { recursive: true });
-    for (const [name, text] of Object.entries(adrs)) writeFileSync(join(root, "docs", "adr", name), text);
-    return root;
-  }
   const payload = (files: Array<{ path: string; changeType?: string }>, extra: Record<string, unknown> = {}) =>
     JSON.stringify({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], ...extra });
   const ADR = "docs/adr/ADR-901-a-fixture.md";
@@ -1195,6 +1200,10 @@ describe("SC-2827: closing-references passes a dependency bump the update bot op
     // GitHub's files(first: 100): the first 100 all qualify, and the 101st,
     // never fetched, may be lib/x.ts. The exemption is a claim about EVERY file.
     const hundred = Array.from({ length: 100 }, (_, i) => `pkg${i}/package.json`);
+    // #3172: a checkout holding no ADR. In the real tree, a proposed ADR with
+    // a plan, which every ADR draft pull request carries, is refused first for
+    // the same cut list, and this case's message never appears.
+    const root = checkout({});
     for (const [label, payload] of [
       ["cut at 100 of 101", bump(hundred, RENOVATE, { filesTotal: 101 })],
       [
@@ -1213,16 +1222,16 @@ describe("SC-2827: closing-references passes a dependency bump the update bot op
         },
       ],
     ] as const) {
-      const real = run(SCRIPT, payload, THIS_REPO, ON);
+      const real = run(SCRIPT, payload, THIS_REPO, ON, root);
       expect(real.code, `${label}: ${real.out}`).toBe(REFUSE_EXIT);
       expect(real.err, label).toContain("UNMEASURED");
       expect(real.err, label).toContain("whether every file it changes is a dependency manifest");
-      const mutant = run(buildMutant(), payload, THIS_REPO, ON);
+      const mutant = run(buildMutant(), payload, THIS_REPO, ON, root);
       expect(mutant.code, label).toBe(0);
       expect(mutant.err, `${label}: the mutant reached the refusal`).toContain("whether every file it changes is a dependency manifest");
     }
     // The control: the same hundred files, every one fetched, is a bump.
-    const whole = run(SCRIPT, bump(hundred, RENOVATE, { filesTotal: 100 }), THIS_REPO, ON);
+    const whole = run(SCRIPT, bump(hundred, RENOVATE, { filesTotal: 100 }), THIS_REPO, ON, root);
     expect(whole.code, whole.err).toBe(0);
     expect(whole.out).toContain(BUMP_OK);
   });
