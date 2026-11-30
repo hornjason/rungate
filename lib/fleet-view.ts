@@ -76,6 +76,10 @@ export interface TrackerIssue {
   state: "open" | "closed";
   /** Present when the number is an open pull request, not an issue: it has no lane of its own. */
   kind?: "pr";
+  /** For a pull request: the issues its body closes, which a worker on it is working too. */
+  closes?: number[];
+  /** What could not be read for this issue, so the row says so instead of "no card" or "no PR". */
+  unmeasured?: ("lane" | "pr")[];
   /** The board's Status. `""` is a card with no Status; absent is no card, or no board read. */
   lane?: string;
   pr?: { number: number; draft: boolean; ci?: string };
@@ -233,8 +237,8 @@ export function ciFrom(runs: { total_count?: number; check_runs?: any[] } | null
 export interface RestPayloads {
   /** `GET repos/{repo}/issues?state=open`, pull requests included as the endpoint returns them. */
   openIssues: readonly any[];
-  /** `GET repos/{repo}/pulls?state=open`. */
-  pulls: readonly any[];
+  /** `GET repos/{repo}/pulls?state=open`, or null when that read failed. */
+  pulls: readonly any[] | null;
   /** `GET users/{owner}/projectsV2/{n}/items?q=is:open` with the Status field, or why it could not be read. */
   board: readonly any[] | { unmeasured: string };
   /** `GET repos/{repo}/issues/{n}` for numbers in play that are not open. */
@@ -267,27 +271,32 @@ export function trackerFrom(repo: string, p: RestPayloads, wanted: ReadonlySet<n
     laneUnmeasured = (p.board as { unmeasured: string }).unmeasured;
   }
   const issues = new Map<number, TrackerIssue>();
+  const pulls = p.pulls ?? [];
   const open = p.openIssues.filter(i => !i?.pull_request);
   for (const i of [...open, ...p.fetched]) {
     if (!wanted.has(i?.number) || i?.pull_request) continue;
     const state = i.state === "open" ? "open" : "closed";
-    const pr = state === "open" ? pullFor(p.pulls, i.number) : undefined;
+    const pr = state === "open" ? pullFor(pulls, i.number) : undefined;
+    // An open issue's lane and pull request are unmeasured when their read failed; a closed one has neither to miss.
+    const unmeasured = state === "open" ? ([laneUnmeasured !== null && "lane", p.pulls === null && "pr"].filter(Boolean) as ("lane" | "pr")[]) : [];
     issues.set(i.number, {
       number: i.number,
       title: String(i.title ?? ""),
       state,
       ...(laneUnmeasured === null && state === "open" && lanes.has(i.number) ? { lane: lanes.get(i.number) } : {}),
       ...(pr ? { pr: { number: pr.number, draft: pr.draft === true, ci: p.ci.get(pr.number) } } : {}),
+      ...(unmeasured.length ? { unmeasured } : {}),
     });
   }
   // A helper named after a pull request (`w5-3164fix`, on PR #3164) reads as that pull request.
-  for (const pr of p.pulls) {
+  for (const pr of pulls) {
     if (!wanted.has(pr?.number) || issues.has(pr.number)) continue;
     issues.set(pr.number, {
       number: pr.number,
       title: String(pr.title ?? ""),
       state: "open",
       kind: "pr",
+      closes: closesIn(String(pr.body ?? "")),
       pr: { number: pr.number, draft: pr.draft === true, ci: p.ci.get(pr.number) },
     });
   }
@@ -393,6 +402,8 @@ function joinFleet(inputs: SessionInput[], trackers: Map<string, RepoTracker>, n
     worked.add(`${repo}#${n}`);
     const t = trackers.get(repo);
     const w = t?.issues.get(n);
+    // A worker on a pull request is working the issues it closes.
+    for (const c of w?.closes ?? []) worked.add(`${repo}#${c}`);
     if (!t || t.laneUnmeasured !== null || w?.state !== "open" || w.kind === "pr") return;
     if (w.lane === "In progress" || w.lane === "In review") return;
     flags.push(`${short(repo)}#${n} ${who}, board says ${w.lane === undefined ? "not on the board" : w.lane || "no Status"}`);
@@ -456,8 +467,9 @@ function ago(now: number, t?: number): string {
 
 function workText(w?: TrackerIssue): string {
   if (!w) return "";
-  const lane = w.state === "closed" ? "Closed" : w.kind === "pr" ? "PR" : w.lane === undefined ? "no card" : w.lane || "no Status";
-  const pr = w.pr ? `PR#${w.pr.number} ${w.pr.draft ? "draft" : "open"}${w.pr.ci ? ` CI ${w.pr.ci}` : ""}` : "no PR";
+  const lane =
+    w.state === "closed" ? "Closed" : w.kind === "pr" ? "PR" : w.unmeasured?.includes("lane") ? "unmeasured" : w.lane === undefined ? "no card" : w.lane || "no Status";
+  const pr = w.unmeasured?.includes("pr") ? "PR unmeasured" : w.pr ? `PR#${w.pr.number} ${w.pr.draft ? "draft" : "open"}${w.pr.ci ? ` CI ${w.pr.ci}` : ""}` : "no PR";
   return `${lane.padEnd(11)} ${pr}`;
 }
 
@@ -584,7 +596,7 @@ async function liveTracker(repo: string, dirs: string[], wanted: Set<number>, li
   };
   const [openIssues, pulls, board] = await Promise.all([
     read(gh(`repos/${repo}/issues?state=open&per_page=100`, true), [] as any[]),
-    read(gh(`repos/${repo}/pulls?state=open&per_page=100`, true), [] as any[]),
+    read<any[] | null>(gh(`repos/${repo}/pulls?state=open&per_page=100`, true), null),
     boardItems(repo, dirs),
   ]);
   const openNumbers = new Set(openIssues.map((i: any) => i.number));
@@ -593,7 +605,7 @@ async function liveTracker(repo: string, dirs: string[], wanted: Set<number>, li
   const fetched = (await Promise.all(toFetch.map(n => read(gh(`repos/${repo}/issues/${n}`, false), null)))).filter(Boolean);
   const prs = [...wanted]
     .filter(n => openNumbers.has(n))
-    .map(n => pulls.find((p: any) => p?.number === n) ?? pullFor(pulls, n))
+    .map(n => (pulls ?? []).find((p: any) => p?.number === n) ?? pullFor(pulls ?? [], n))
     .filter(Boolean);
   const ci = new Map<number, string | undefined>();
   await Promise.all(

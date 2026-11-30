@@ -219,6 +219,15 @@ describe("#3055: the two flagged rows", () => {
     expect(view.sessions[0]!.helpers[1]!.work).toMatchObject({ number: 4102, state: "open" });
     expect(view.sessions[0]!.helpers[1]!.work!.lane).toBeUndefined();
   });
+
+  test("when the board could not be read, every row says the lane is unmeasured, never no card", async () => {
+    // #3190 review, round 2: an unread board printed "no card" on every row.
+    const view = await fleetView(readers({}, { board: { unmeasured: "gh api users/acme/projectsV2 failed: HTTP 403" } }), NOW);
+    expect(view.sessions[0]!.helpers[1]!.work!.unmeasured).toEqual(["lane"]);
+    const lines = renderFleet(view, NOW);
+    expect(lines.find(l => l.includes("w1-4102"))).toContain("unmeasured  PR#4701 draft CI failure");
+    expect(lines.some(l => l.includes("no card"))).toBe(false);
+  });
 });
 
 describe("#3055: a source that could not be read is UNMEASURED, never empty", () => {
@@ -262,7 +271,7 @@ describe("#3055: the REST join", () => {
     expect(t.issues.get(4102)!.pr).toEqual({ number: 4701, draft: true, ci: "failure" });
     expect(t.issues.get(4103)!.pr).toBeUndefined();
     // Both kinds name 4101: the body's closing words win over another pull request's branch.
-    const both = payloads({ pulls: [...payloads().pulls, { number: 4702, draft: false, body: "", head: { ref: "rg/4101-y", sha: "s3" } }] });
+    const both = payloads({ pulls: [...payloads().pulls!, { number: 4702, draft: false, body: "", head: { ref: "rg/4101-y", sha: "s3" } }] });
     expect(trackerFrom(REPO, both, new Set([4101])).issues.get(4101)!.pr!.number).toBe(4700);
     // Only the numbers in play are joined: open PR #4700 is in the payloads and not wanted.
     expect([...t.issues.keys()].sort()).toEqual([4101, 4102, 4103]);
@@ -270,7 +279,35 @@ describe("#3055: the REST join", () => {
 
   test("a number in play that is an open pull request reads as that pull request, with no lane", () => {
     const t = trackerFrom(REPO, payloads(), new Set([4700]));
-    expect(t.issues.get(4700)).toEqual({ number: 4700, title: "", state: "open", kind: "pr", pr: { number: 4700, draft: false, ci: "success" } });
+    expect(t.issues.get(4700)).toEqual({ number: 4700, title: "", state: "open", kind: "pr", closes: [4101], pr: { number: 4700, draft: false, ci: "success" } });
+  });
+
+  test("when the open pull requests could not be read, an issue's PR is unmeasured, never no PR", () => {
+    // #3190 review, round 2: a failed pulls read was joined as an empty list and printed "no PR".
+    const t = trackerFrom(REPO, payloads({ pulls: null }), new Set([4101, 4104]));
+    expect(t.issues.get(4101)).toMatchObject({ number: 4101, state: "open", unmeasured: ["pr"] });
+    expect(t.issues.get(4101)!.pr).toBeUndefined();
+    // A closed issue has no open pull request to miss.
+    expect(t.issues.get(4104)!.unmeasured).toBeUndefined();
+    const view = { sessions: [{ name: "s", status: "busy", repo: REPO, issue: 4101, work: t.issues.get(4101), helpers: [] }], flags: [], needsYou: [], unmeasured: [] };
+    const line = renderFleet(view, NOW).find(l => l.startsWith("s "))!;
+    expect(line).toContain("PR unmeasured");
+    expect(line).not.toContain("no PR");
+  });
+
+  test("a live helper on a pull request covers the issues that pull request closes", async () => {
+    // #3190 review, round 2: w1-4700fix works PR #4700, whose body says "Fixes #4101", and #4101 sits In progress.
+    const team = JSON.stringify({ members: [{ name: "w1-4700fix", agentType: "general-purpose", cwd: "/work/wt-2802" }] });
+    const view = await fleetView(
+      readers(
+        { teamConfig: id => (id.startsWith("aaaaaaaa") ? team : null), helperActivity: () => new Map([["w1-4700fix", NOW - MIN]]) },
+        { board: [card(4101, "In progress"), card(4500, "In progress")] },
+      ),
+      NOW,
+    );
+    expect(view.flags.some(f => f.startsWith("widgets#4101 "))).toBe(false);
+    // The control: a card no pull request in play closes is still flagged.
+    expect(view.flags).toContain("widgets#4500 In progress on the board, no live helper or session");
   });
 
   test("a live helper named after an open pull request is not flagged as off the board", async () => {
