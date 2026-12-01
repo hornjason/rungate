@@ -3102,7 +3102,7 @@ Recorded because each one invalidates a naive reading of the criteria above.
 - [x] CRC-M16: lib/ai-review-rounds.ts contains [repairedPastStepBack] — a pull request repaired a fourth time after the round-three step-back is reported, distinguishable from one whose author re-scoped
       needs: measurement
       placement: Phase 5
-      proved-by: test/ai-review-step-back.test.ts "#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped" — 17 pass, 0 fail, 2026-11-30; the reading `bun scripts/step-back-reading.ts --limit 400` on this repository, 2026-11-30: 104 repaired past the step-back, 0 re-scoped, 286 not past it, 8 with no ledger, 2 UNMEASURED. Ticked by `sync-sc-status --only CRC-M16`.
+      proved-by: test/ai-review-step-back.test.ts "#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped" — 17 pass, 0 fail, 2026-11-30; the reading `bun scripts/step-back-reading.ts --limit 400` on this repository, 2026-11-30, at e77295454: 104 repaired past the step-back, 0 re-scoped, 285 not past it, 9 with no ledger, 2 UNMEASURED. Ticked by `sync-sc-status --only CRC-M16`.
       fingerprint: bd20d109
 - [x] CRC-N7: lib/scaffold/ai-review-findings.ts contains [populationDeclared] — a review finding tagged as a class cannot be resolved until the author states the population — N sites, M defective — and the search that found them
       needs: test
