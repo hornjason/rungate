@@ -193,9 +193,11 @@ git -C /tmp/m<n> push -u origin HEAD
 #    The body is the subject's stated intent when its manifest declares one
 #    (#1167): the same text for both arms, verbatim, and nothing else. A
 #    subject that declares none gets the never-merged notice, which names
-#    no path.
-BODY="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json | jq -r .intent)"
-[ "$BODY" = null ] && BODY="…"
+#    no path. A manifest git cannot read stops the route here: jq -e exits
+#    4 on empty input, so a draft is never opened with no body.
+BODY="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json \
+  | jq -er '.intent // "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards."')" \
+  || { echo "no readable manifest for <subject> on origin/main" >&2; exit 1; }
 gh pr create --draft --base measurement/<n>-baseline \
   --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (#<n>)" --body "$BODY"
 ```

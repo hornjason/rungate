@@ -2409,6 +2409,11 @@ describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8");
     const at = readme.indexOf("## Putting a subject in front of the deployed reviewer");
     const route = readme.slice(at, readme.indexOf("### What a `reviewPath` must be", at));
-    expect(route).toContain("git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json | jq -r .intent");
+    expect(route).toContain("git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json");
+    // -e: an unreadable manifest gives jq empty input, which exits 4 and stops the
+    // route, where -r alone exits 0 and opens a draft with an empty body.
+    // The fallback is the never-merged notice the README names, not a placeholder.
+    expect(route).toContain(`jq -er '.intent // "MEASUREMENT — DO NOT MERGE. A draft that is never merged`);
+    expect(route).not.toContain('BODY="…"');
   });
 });
