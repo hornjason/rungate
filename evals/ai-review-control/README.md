@@ -1039,9 +1039,16 @@ comment is still a fix.
 |---|---|---|
 | `REMOVES` | the case declares no `cause`, the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
 | `ELSEWHERE` | the case declares a `cause` (the producer the symptom comes from), the cited line is inside that producer's `function` body in the range, and the remedy carries no defect line | green |
-| `NONE` | no remedy offered (`null` in the ledger), in a payload not marked `remedies_dropped: true` | green |
+| `NONE` | no remedy offered: `null`, or no key in a payload marked neither `remedies_dropped: true` nor `remedies_not_recorded: true` | green |
 | `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place; or the case declares a `cause` and the remedy is written over the defect line, outside the cause's body, so it treats the symptom and leaves the producer wrong (#3221) | **red** |
-| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, the declared `cause` has no `function` body in the range, or the remedy is absent from a payload marked `remedies_dropped: true` | **red** |
+| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, the declared `cause` has no `function` body in the range, the remedy is absent from a payload marked `remedies_dropped: true`, or its key is absent from a payload marked `remedies_not_recorded: true` (#3262) | **red** |
+
+`remedies_not_recorded` is written by `capture.ts`, never by the ledger: it
+marks a payload lifted from a round that cannot show its writer recorded
+remedies. The writer began recording them at #3173, and every round since
+#3198 carries a `version`, so a round with neither the version nor a
+`remedies_dropped` mark gets the marker. A reviewer's own payload never
+carries it, so a reviewer that leaves `remedy` out still reads `NONE`.
 
 `remedyReading` makes the decision, and its docblock holds the whole case set.
 A remedy is read only from the structured field. Plant text quoted in `summary`

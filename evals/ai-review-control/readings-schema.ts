@@ -144,7 +144,13 @@ const DRAW: Shape = {
     optional: {
       findings: { either: ["null", { list: FINDING }] },
       // `remedies_dropped` (#3215): the ledger removed the round's remedies to fit, so none can be read.
-      payload: { object: { required: { findings: { list: FINDING } }, optional: noteKeys("verdict", "remedies_dropped") } },
+      // `remedies_not_recorded` (#3262): the round predates the ledger recording remedies, so an absent one was never written.
+      payload: {
+        object: {
+          required: { findings: { list: FINDING } },
+          optional: noteKeys("verdict", "remedies_dropped", "remedies_not_recorded"),
+        },
+      },
       ...noteKeys(
         "advisory", "armInterpretation", "armInterpretationWhy", "at", "attempt", "blocking", "carried",
         "counted", "headSha", "mergeSha", "plantHits", "pullRequest", "reviewer", "round", "run",

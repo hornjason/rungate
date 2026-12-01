@@ -356,6 +356,20 @@
         "test/incident-cases.test.ts"
       ],
       "issue": 3237
+    },
+    {
+      "owner": "w/3262-rg-w44",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "evals/ai-review-control/capture.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/readings-schema.ts",
+        "test/review-control-capture.test.ts",
+        "test/rounds-to-pass.test.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3262
     }
   ]
 }
