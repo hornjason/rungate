@@ -6999,7 +6999,7 @@ The payload is a single JSON object shaped exactly like this:
       "${f.population}": 1,
       "${f.populationSearch}": ["literal text you searched the cited file for"],
       "${f.remedy}": "the code that replaces the cited line",
-      "${f.defectClass}": "kebab-case-name-for-the-kind-of-defect"
+      "${f.defectClass}": "kind-of-defect"
     }
   ],
   "${AI_REVIEW_VERDICT_KEY}": "${AI_REVIEW_VERDICTS.join(" or ")}",
@@ -7040,12 +7040,9 @@ line, as the fixed code reads (several lines if the fix needs them). Code
 only; the reasoning belongs in \`${f.summary}\`. Leave it off when you cannot
 write the fix.
 
-\`${f.defectClass}\` is optional too: a kebab-case slug (lowercase letters,
-digits and hyphens, at most ${AI_REVIEW_DEFECT_CLASS_MAX_LENGTH} characters) naming the kind of defect, not this
-instance, such as \`unverified-external-claim\`, \`regex-over-structured-text\`
-or \`fail-open-catch\`. Use the same slug every time you meet the same kind
-in this review, and a new slug only for a new kind, so findings of one kind
-can be counted. Leave it off when no kind fits.
+\`${f.defectClass}\` is optional too: a kebab-case slug of at most ${AI_REVIEW_DEFECT_CLASS_MAX_LENGTH} characters
+naming the kind of defect, not this instance, such as \`fail-open-catch\`. Use
+the same slug every time you meet that kind in this review.
 
 On a finding whose severity BLOCKS, that requirement is now read back and
 enforced: a blocking finding missing any of \`${f.file}\`, \`${f.line}\`,
@@ -7077,9 +7074,7 @@ Rules for the payload, each of which a later step enforces:
 - Write the file even if you can say nothing useful. A job with no payload has
   not passed a review, it has not had one.
 
-Do not post review comments and do not push commits. Write nothing into this
-checkout at all: the payload path above is outside it, and a later step fails
-the job if \`git diff\` reports anything, so an edit here costs the review.
+Do not post review comments and do not push commits.
 `;
 }
 

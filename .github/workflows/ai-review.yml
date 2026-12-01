@@ -1,4 +1,4 @@
-# generated-sha: a7619303c0857009
+# generated-sha: 183c44ed61f8c972
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1767,7 +1767,7 @@ jobs:
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
                   "remedy": "the code that replaces the cited line",
-                  "defectClass": "kebab-case-name-for-the-kind-of-defect"
+                  "defectClass": "kind-of-defect"
                 }
               ],
               "verdict": "PASS or BLOCK",
@@ -1808,12 +1808,9 @@ jobs:
             only; the reasoning belongs in `summary`. Leave it off when you cannot
             write the fix.
 
-            `defectClass` is optional too: a kebab-case slug (lowercase letters,
-            digits and hyphens, at most 40 characters) naming the kind of defect, not this
-            instance, such as `unverified-external-claim`, `regex-over-structured-text`
-            or `fail-open-catch`. Use the same slug every time you meet the same kind
-            in this review, and a new slug only for a new kind, so findings of one kind
-            can be counted. Leave it off when no kind fits.
+            `defectClass` is optional too: a kebab-case slug of at most 40 characters
+            naming the kind of defect, not this instance, such as `fail-open-catch`. Use
+            the same slug every time you meet that kind in this review.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
@@ -1845,9 +1842,7 @@ jobs:
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 
-            Do not post review comments and do not push commits. Write nothing into this
-            checkout at all: the payload path above is outside it, and a later step fails
-            the job if `git diff` reports anything, so an edit here costs the review.
+            Do not post review comments and do not push commits.
       - name: Keep run 1's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-1
         env:
@@ -2540,7 +2535,7 @@ jobs:
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
                   "remedy": "the code that replaces the cited line",
-                  "defectClass": "kebab-case-name-for-the-kind-of-defect"
+                  "defectClass": "kind-of-defect"
                 }
               ],
               "verdict": "PASS or BLOCK",
@@ -2581,12 +2576,9 @@ jobs:
             only; the reasoning belongs in `summary`. Leave it off when you cannot
             write the fix.
 
-            `defectClass` is optional too: a kebab-case slug (lowercase letters,
-            digits and hyphens, at most 40 characters) naming the kind of defect, not this
-            instance, such as `unverified-external-claim`, `regex-over-structured-text`
-            or `fail-open-catch`. Use the same slug every time you meet the same kind
-            in this review, and a new slug only for a new kind, so findings of one kind
-            can be counted. Leave it off when no kind fits.
+            `defectClass` is optional too: a kebab-case slug of at most 40 characters
+            naming the kind of defect, not this instance, such as `fail-open-catch`. Use
+            the same slug every time you meet that kind in this review.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
@@ -2618,9 +2610,7 @@ jobs:
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 
-            Do not post review comments and do not push commits. Write nothing into this
-            checkout at all: the payload path above is outside it, and a later step fails
-            the job if `git diff` reports anything, so an edit here costs the review.
+            Do not post review comments and do not push commits.
       - name: Keep run 2's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-2
         env:
@@ -3313,7 +3303,7 @@ jobs:
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
                   "remedy": "the code that replaces the cited line",
-                  "defectClass": "kebab-case-name-for-the-kind-of-defect"
+                  "defectClass": "kind-of-defect"
                 }
               ],
               "verdict": "PASS or BLOCK",
@@ -3354,12 +3344,9 @@ jobs:
             only; the reasoning belongs in `summary`. Leave it off when you cannot
             write the fix.
 
-            `defectClass` is optional too: a kebab-case slug (lowercase letters,
-            digits and hyphens, at most 40 characters) naming the kind of defect, not this
-            instance, such as `unverified-external-claim`, `regex-over-structured-text`
-            or `fail-open-catch`. Use the same slug every time you meet the same kind
-            in this review, and a new slug only for a new kind, so findings of one kind
-            can be counted. Leave it off when no kind fits.
+            `defectClass` is optional too: a kebab-case slug of at most 40 characters
+            naming the kind of defect, not this instance, such as `fail-open-catch`. Use
+            the same slug every time you meet that kind in this review.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
@@ -3391,9 +3378,7 @@ jobs:
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 
-            Do not post review comments and do not push commits. Write nothing into this
-            checkout at all: the payload path above is outside it, and a later step fails
-            the job if `git diff` reports anything, so an edit here costs the review.
+            Do not post review comments and do not push commits.
       - name: Keep run 3's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-3
         env:
