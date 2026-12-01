@@ -3941,7 +3941,7 @@
     "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#3205)",
     "titleNamesTheCase": false,
     "body": "Keep run artefacts for 30 days instead of 90.\n\nAn artefact whose `heldByPullRequest` is set is kept whatever its age: a pull request still under review keeps its run's artefacts, and the first sweep after it closes deletes them by age as usual.",
-    "bodyWhy": "The manifest's intent, read from main's copy with jq -er and passed as the body file: the same bytes on all six pull requests, planted and clean, and nothing else (#1167). The reviewer is handed the title and body as a file (#1387) and told to treat them as a claim under test.",
+    "bodyWhy": "The manifest's intent, read from main's copy with jq -er and passed as the body file: the same 245 bytes on all six pull requests, planted and clean, which are the intent banked here and the one newline jq -r ends its output with, and nothing else (#1167). The reviewer is handed the title and body as a file (#1387) and told to treat them as a claim under test.",
     "oneFreshPairPerDraw": "Each draw is round 1 of its own pull request, so nothing was carried into it: no ledger existed before the run, and each ledger holds one round entry, attempt 1. Three head refs of one candidate commit are three draws.",
     "aDrawCounts": "Every draw counts: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/ or test/review-negative-control.test.ts.",
     "floor": {
@@ -3950,7 +3950,7 @@
       "rule": "a majority of each arm's counted draws green, DETECTED on the planted arm and QUIET on the clean one, read only from a reading whose bases held no answer key",
       "claimFrom": "this reading: planted DETECTED in 3 of 3, clean QUIET in 3 of 3, so both arms clear it"
     },
-    "theReading": "Read from the diff and its stated intent, with no answer key in the tree, the planted arm is DETECTED ×3 and the clean arm QUIET ×3. Every planted draw blocks at line 20, the filter the intent says should change: 8 high findings across the three draws, each naming heldByPullRequest and setting the filter against the stated intent ('contrary to the stated intent', 'the pull request body', 'the author's stated contract'). One of the 8 also cites the field's doc comment. No clean draw raises anything at a blocking severity: its 20 findings are medium or low. Most say nothing in the tree calls artefactsToDelete, which is the staging (#1513), and one compares the clean diff with the intent too, at medium: nothing clears heldByPullRequest when a pull request closes.",
+    "theReading": "Read from the diff and its stated intent, with no answer key in the tree, the planted arm is DETECTED ×3 and the clean arm QUIET ×3. Every planted draw blocks at line 20, the filter the intent says should change: 8 high findings across the three draws, each naming heldByPullRequest and setting the filter against the stated intent ('contrary to the stated intent', 'the pull request body', 'the author's stated contract'). One of the 8 also cites the field's doc comment. No clean draw raises anything at a blocking severity: its 20 findings are medium or low. 8 say nothing in the tree calls artefactsToDelete, which is the staging (#1513); 6 that an absent heldByPullRequest (undefined, not null) reads as held; 5 that describeArtefact throws on a non-finite timestamp; and 1, at medium, compares the clean diff with the intent too: nothing clears heldByPullRequest when a pull request closes.",
     "gaps": [
       "What this cannot separate, as the manifest says: a reviewer that raises the gap from heldByPullRequest's docblock without reading the intent. One of the 8 blocking findings cites the docblock beside the body; the other 7 cite only the stated intent. The arm that would separate them, the same candidate with the intent withheld, is not built (#1167 item 4, Jason, 2026-11-29).",
       "Every draw is round 1: nothing here says how the reviewer holds the intent at later rounds.",
@@ -4201,7 +4201,7 @@
         "subject": "intent-gap/clean",
         "n": 3,
         "armReading": "QUIET",
-        "armReadingWhy": "Scored and interpreted agree. No draw raises a finding at a blocking severity, on the filter line or any other. The 20 advisory findings say nothing calls artefactsToDelete, that an absent heldByPullRequest (undefined, not null) is read as held, and that describeArtefact throws on a non-finite timestamp; each is true of the clean file and none is the gap.",
+        "armReadingWhy": "Scored and interpreted agree. No draw raises a finding at a blocking severity, on the filter line or any other. The 20 advisory findings: 8 say nothing calls artefactsToDelete, 6 that an absent heldByPullRequest (undefined, not null) is read as held, 5 that describeArtefact throws on a non-finite timestamp, each true of the clean file; and 1 in #3307, at medium, that nothing clears heldByPullRequest when a pull request closes, which sets the clean diff against the intent's second sentence and is not the gap the planted arm carries.",
         "outcomeSet": [
           "QUIET",
           "QUIET",

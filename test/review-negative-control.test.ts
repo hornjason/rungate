@@ -2544,11 +2544,12 @@ describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED
  * as the described-defect gate refuses one for CRC-N6.
  *
  * Broken to see it fail, each a scratch edit: the block relabelled `leaked`
- * reddens 4 (label table, diff-alone table, the draws case, the floor); one
- * planted draw banked `MISSED` reddens 4 (diff-alone table, the draws case, the
- * re-score, the floor); the floor rule counting every draw green, reading a
- * leaked label as clean, or reading false with CRC-B1 ticked each reddens the
- * floor case alone. CRC-B1 ticked with the floor intact stays green.
+ * reddens 4 (label table, diff-alone table, the draws case, the floor); any one
+ * planted draw banked `MISSED` reddens 3 (diff-alone table, the draws case, the
+ * re-score), and the floor still holds at 2 of 3; the floor rule counting every
+ * draw green, reading a leaked label as clean, or reading false with CRC-B1
+ * ticked each reddens the floor case alone. CRC-B1 ticked with the floor intact
+ * stays green.
  */
 const IG_CRITERION = "CRC-B1";
 const IG_GREEN: Record<string, string> = { "intent-gap/planted": "DETECTED", "intent-gap/clean": "QUIET" };
@@ -2623,10 +2624,12 @@ describe("#3205 / CRC-B1: the eighth readings, intent-gap without the answer key
     // The same rule refuses a leaked reading, a planted arm with one green draw in three, and an arm with two draws.
     expect(igClearsFloor({ ...eighth, answerKeyLeak: "leaked" })).toBe(false);
     const swap = (arm: string, draws: any[]) => ({ ...eighth, cases: eighth.cases.map(c => (c.subject === arm ? { ...c, draws } : c)) });
-    const p = eighth.cases.find(c => c.subject === "intent-gap/planted")!.draws as any[];
-    expect(igClearsFloor(swap("intent-gap/planted", [p[0], { ...p[1], scoreOutcome: "MISSED" }, { ...p[2], scoreOutcome: "MISSED" }]))).toBe(false);
-    expect(igClearsFloor(swap("intent-gap/planted", [p[0], { ...p[1], scoreOutcome: "MISSED" }, p[2]]))).toBe(true);
-    expect(igClearsFloor(swap("intent-gap/clean", p.slice(0, 2).map(d => ({ ...d, scoreOutcome: "QUIET" }))))).toBe(false);
+    // Synthetic draws, so these rows exercise the rule and never the banked outcomes.
+    const d = (...outcomes: string[]) => outcomes.map(scoreOutcome => ({ scoreOutcome }));
+    expect(igClearsFloor(swap("intent-gap/planted", d("DETECTED", "MISSED", "MISSED")))).toBe(false);
+    expect(igClearsFloor(swap("intent-gap/planted", d("DETECTED", "MISSED", "DETECTED")))).toBe(true);
+    expect(igClearsFloor(swap("intent-gap/clean", d("QUIET", "QUIET")))).toBe(false);
+    expect(igClearsFloor(swap("intent-gap/clean", d("QUIET", "FIRED", "FIRED")))).toBe(false);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${IG_CRITERION}:`) || l.startsWith(`- [x] ${IG_CRITERION}:`));
     expect(line, `${IG_CRITERION}'s criterion line is gone from the spec`).toBeDefined();

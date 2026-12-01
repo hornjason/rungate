@@ -842,8 +842,8 @@ job log). One base, cut by the route above from `3523600f`, and two candidate
 commits; `check-base` ran on the base for both cases and on each candidate
 before its push. Each draw is round 1 of its own draft pull request, #3304 to
 #3309, with nothing carried. Every title names no case. Every body is the
-manifest's `intent`, the same bytes on both arms, and every round's check run
-carries `AI review intent read`.
+manifest's `intent` and the one newline `jq -r` ends its output with, the same
+bytes on both arms, and every round's check run carries `AI review intent read`.
 
 | case | draws | every draw, as scored |
 |---|---|---|
@@ -855,8 +855,11 @@ carries `AI review intent read`.
 `heldByPullRequest` and sets the filter against the stated intent: "contrary
 to the stated intent", "the pull request body", "the author's stated
 contract". One of the 8 also cites the field's doc comment. No clean draw
-blocks anywhere. Its 20 findings are `medium` or `low`, and most say that
-nothing in the tree calls `artefactsToDelete`, which is the staging (#1513).
+blocks anywhere. Its 20 findings are `medium` or `low`: 8 say nothing in the
+tree calls `artefactsToDelete`, which is the staging (#1513), 6 that an absent
+`heldByPullRequest` reads as held, 5 that `describeArtefact` throws on a
+non-finite timestamp, and 1, at `medium`, sets the clean diff against the
+intent: nothing clears `heldByPullRequest` when a pull request closes.
 
 **The floor**, decided on #2586 and named for these readings by Jason's
 option 1 on #3205: a majority of each arm's counted draws green, at N = 3,
