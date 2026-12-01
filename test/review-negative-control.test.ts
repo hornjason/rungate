@@ -3007,6 +3007,22 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     expect(read(CLEAN, onDoc).outcome).toBe("QUIET");
   });
 
+  test("ai-review of #3264: a planted finding anchored on the doc is pre-existing, so it is in neither half of precision", () => {
+    const onDoc = finding({ file: STALE.path, line: 19, summary: "CLAUDE.md line 19 still says binary units" });
+    const both = readReviewControl(SDL_PLANTED, payload([finding({}), onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+    expect([both.outcome, both.blockingCount, both.onPlant, both.preExistingBlocking]).toEqual(["DETECTED", 2, 1, 1]);
+    // The hit is the only scored finding: 1 of 1, not 1 of 2.
+    expect(summariseReviewControl([both]).precision).toBe(1);
+    // Alone, it leaves nothing scored, and an undefined ratio is withheld.
+    const alone = read(SDL_PLANTED, onDoc);
+    expect([alone.outcome, alone.preExistingBlocking]).toEqual(["MISSED", 1]);
+    expect(summariseReviewControl([alone]).precision).toBeNull();
+    // An advisory one on the doc was never blocking, so it is not counted either.
+    expect(read(SDL_PLANTED, { ...onDoc, severity: "low" }).preExistingBlocking).toBe(0);
+    // A planted subject with no stale line still does not ask the question.
+    expect(readReviewControl(PLANTED, payload([onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER).preExistingBlocking).toBeNull();
+  });
+
   test("the loader refuses every malformed stale line, and every case that misuses one", () => {
     const fixture = (manifest: Record<string, unknown>, cases: Record<string, unknown>[]) => {
       const dir = mkdtempSync(join(tmpdir(), "rg-3207-stale-"));
