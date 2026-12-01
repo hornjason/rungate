@@ -585,6 +585,17 @@
         "test/scaffold-load-harness-config.test.ts"
       ],
       "issue": 3140
+    },
+    {
+      "owner": "w/2605-rg-w76",
+      "paths": [
+        "scripts/brief-eval-cases.ts",
+        "test/brief-eval-cases.test.ts",
+        ".github/workflows/brief-evals.yml",
+        "test/bun-version-agreement.test.ts",
+        "evals/README.md"
+      ],
+      "issue": 2605
     }
   ]
 }
