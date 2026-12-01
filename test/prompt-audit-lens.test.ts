@@ -79,10 +79,14 @@ describe("#2604: the lens is installed in the file the reviewer is told to read 
   });
 
   test("the section lists the cruft classes the lens looks for, and says its findings are ordinary", () => {
-    expect(section).toMatch(/count/i);
-    expect(section).toMatch(/does not exist|dangling/i);
-    expect(section).toMatch(/pressure/i);
-    expect(section).toMatch(/contradict/i);
+    // Each class is a table row of its own, so a keyword elsewhere in the section cannot stand in for it.
+    const rows = section.split("\n").filter(l => l.startsWith("| **"));
+    expect(rows).toHaveLength(4);
+    const row = (re: RegExp) => rows.filter(l => re.test(l.split("|")[1] ?? ""));
+    expect(row(/count/i)).toHaveLength(1);
+    expect(row(/target that does not exist/i)).toHaveLength(1);
+    expect(row(/pressure/i)).toHaveLength(1);
+    expect(row(/contradict/i)).toHaveLength(1);
     expect(section).toMatch(/ordinary findings/);
   });
 
