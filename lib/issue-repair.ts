@@ -304,6 +304,9 @@ export function rowPlacement(
       why: `"${target.title}" has no milestone — run plan-spec for ${prefix}'s spec first; this never creates one`,
     };
   }
+  if (target.existing.state === "closed") {
+    return { kind: "refuse", why: `"${target.existing.title}" is closed, so nothing is placed into it` };
+  }
   return { kind: "place", milestone: target.existing.title, phase: target.phase };
 }
 
@@ -421,8 +424,12 @@ export function issuePlacement(
     };
   }
   const target = phases[0]!;
-  if (current === target) return { kind: "stay", why: `already in "${issue.milestone}"` };
   const milestone = f.milestones.get(target);
+  // Same phase is not same milestone: a closed duplicate of the phase's open
+  // milestone is moved out of, not "already placed" (SC-2832, #3346 review).
+  if (current === target && (milestone === undefined || milestone === issue.milestone || f.closedPhases?.has(target))) {
+    return { kind: "stay", why: `already in "${issue.milestone}"` };
+  }
   if (milestone === undefined) {
     return {
       kind: "refuse",

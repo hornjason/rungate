@@ -1,4 +1,4 @@
-# generated-sha: c908300c9707eba8
+# generated-sha: fa1171b30c1af226
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -73,7 +73,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE: ${{ github.event.issue.number }}
-        run: bunx rungate@0.8.51 plan-issues --place --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write
+        run: |
+          set -euo pipefail
+          # The pinned release may predate `--issue`: say so as UNMEASURED
+          # rather than failing every opened or edited issue (#3346 review).
+          if ! bunx rungate@0.8.51 plan-issues --help 2>&1 | grep -q -e '--issue'; then
+            echo "::warning title=Issue placement UNMEASURED::the pinned rungate release has no 'plan-issues --place --issue'; issue #$ISSUE was not placed. Bump the pin to a release that carries it."
+            exit 0
+          fi
+          bunx rungate@0.8.51 plan-issues --place --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write
 
       # #2532: a criterion this close left unticked and named by no open issue
       # gets one successor, in its phase milestone. A second run files none.

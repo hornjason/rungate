@@ -30,6 +30,7 @@ import {
   issuePlacement,
   multiplyAnnotated,
   parseRepairPlan,
+  rowPlacement,
 } from "../lib/issue-repair";
 import type { PlacingFamily } from "../lib/issue-repair";
 import { REFUSAL_EXIT, issueTitleMap, main as planIssuesMain } from "../scripts/plan-issues";
@@ -949,6 +950,22 @@ describe("SC-2832: plan-issues --place --issue places one issue, and never into 
   test("SC-2832: an open phase still moves, and an issue already in a closed phase's milestone stays", () => {
     expect(at("Serves ZZ-1.").kind).toBe("move");
     expect(at("Serves ZZ-2.", "Fam Phase 5 — earlier").kind).toBe("stay");
+  });
+
+  test("SC-2832: an issue in a closed duplicate of an open phase's milestone is moved to the open one", () => {
+    const m = at("Serves ZZ-1.", "Fam Phase 6 — old");
+    expect(m.kind).toBe("move");
+    expect("milestone" in m && m.milestone).toBe("Fam Phase 6 — the one");
+  });
+
+  test("SC-2832: a repair row is never placed into a closed milestone, as --place never is", () => {
+    const plan = [
+      { phase: 2, title: "Fam Phase 2 — x", criteria: ["ZZ-1"], existing: { number: 9, title: "Fam Phase 2 — x", description: null, state: "closed" } },
+    ] as unknown as Parameters<typeof rowPlacement>[1];
+    const row = { issue: 12, phase: 2, criteria: ["ZZ-1"] } as unknown as Parameters<typeof rowPlacement>[0];
+    const p = rowPlacement(row, plan, "Fam", new Set(["ZZ-1"]));
+    expect(p.kind).toBe("refuse");
+    expect("why" in p && p.why).toContain("is closed");
   });
 
   test("SC-2832: a milestone with no phase in its title is never moved, so a focus milestone survives an edit", () => {

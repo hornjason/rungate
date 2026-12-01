@@ -187,7 +187,15 @@ ${opts.setupBunEnv}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           ISSUE: \${{ github.event.issue.number }}
-        run: ${cli} plan-issues --place --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write
+        run: |
+          set -euo pipefail
+          # The pinned release may predate \`--issue\`: say so as UNMEASURED
+          # rather than failing every opened or edited issue (#3346 review).
+          if ! ${cli} plan-issues --help 2>&1 | grep -q -e '--issue'; then
+            echo "::warning title=Issue placement UNMEASURED::the pinned rungate release has no 'plan-issues --place --issue'; issue #$ISSUE was not placed. Bump the pin to a release that carries it."
+            exit 0
+          fi
+          ${cli} plan-issues --place --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write
 
       # #2532: a criterion this close left unticked and named by no open issue
       # gets one successor, in its phase milestone. A second run files none.
