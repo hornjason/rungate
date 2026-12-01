@@ -34,6 +34,23 @@ describe("#3331: loadHarnessConfig on a config that does not parse", () => {
     }
   });
 
+  test.each(["null", "[1]", "7", '"text"'])("a config that parses to %s refuses, naming the file", text => {
+    withConfig(text, root => {
+      expect(() => loadHarnessConfig(root)).toThrow(/config\.json must hold a JSON object/);
+    });
+  });
+
+  test("a single-file rungate.json that parses to an array refuses too", () => {
+    const root = mkdtempSync(join(tmpdir(), "load-harness-config-"));
+    try {
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate.json"), "[]");
+      expect(() => loadHarnessConfig(root)).toThrow(/rungate\.json must hold a JSON object/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a well-formed config still reads, pin included", () => {
     withConfig('{"ci": {"reviewPin": "0.8.48"}}', root => {
       expect(loadHarnessConfig(root).ci.reviewPin).toBe("0.8.48");

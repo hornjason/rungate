@@ -306,12 +306,15 @@ export function loadHarnessConfig(root: string): any {
     } catch (err) {
       throw new Error(`${dirConfig} could not be parsed (${(err as Error).message}), so none of its settings, ci.reviewPin included, can be read. Fix the file; the scaffold will not run on a guess.`);
     }
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error(`${dirConfig} must hold a JSON object, not ${config === null ? "null" : Array.isArray(config) ? "an array" : typeof config}, so none of its settings, ci.reviewPin included, can be read.`);
+    }
     // The split moved roles out of config.json into roles.json. Callers
     // (buildAgentMeta) still read `.roles` off one object, so re-attach it
     // here — otherwise every project on the directory layout silently falls
     // back to DEFAULT_AGENT_META and its role config is ignored.
     const rolesPath = join(root, ".claude", "rungate", "roles.json");
-    if (config && typeof config === "object" && existsSync(rolesPath)) {
+    if (existsSync(rolesPath)) {
       try {
         const roles = JSON.parse(readFileSync(rolesPath, "utf-8"));
         if (roles && typeof roles === "object" && !Array.isArray(roles)) {
@@ -323,11 +326,16 @@ export function loadHarnessConfig(root: string): any {
   }
   const p = join(root, ".claude", "rungate.json");
   if (!existsSync(p)) return null;
+  let legacy: any;
   try {
-    return JSON.parse(readFileSync(p, "utf-8"));
+    legacy = JSON.parse(readFileSync(p, "utf-8"));
   } catch (err) {
     throw new Error(`${p} could not be parsed (${(err as Error).message}), so none of its settings, ci.reviewPin included, can be read. Fix the file; the scaffold will not run on a guess.`);
   }
+  if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) {
+    throw new Error(`${p} must hold a JSON object, not ${legacy === null ? "null" : Array.isArray(legacy) ? "an array" : typeof legacy}, so none of its settings, ci.reviewPin included, can be read.`);
+  }
+  return legacy;
 }
 
 // ── AGENTS.md generation and updates ───────────────────────────
