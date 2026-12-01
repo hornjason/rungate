@@ -19,7 +19,8 @@
  *   rate is UNMEASURED (GR-1, GR-3). A measured rise is a rise.
  * - An empty or unconfirmed case set is UNMEASURED, never an incident rate
  *   of zero (GR-4). Zero over N there would read as "no incidents" while
- *   nobody has looked.
+ *   nobody has looked. So is a window holding an unconfirmed row (GR-5b):
+ *   confirmation lags, so counting those as zero reads a rise as a fall.
  * - A commit at the exact instant the current window starts is in the
  *   current window only (GR-7): git's `--since` and `--until` are both
  *   inclusive, so adjacent windows sharing an edge count it twice.
@@ -36,6 +37,7 @@ import { CLI_COMMANDS } from "../lib/cli-commands";
 import {
   CASE_SET_REFUSED,
   NO_CONFIRMED_CASES,
+  UNCONFIRMED_IN_WINDOW,
   previousWindow,
   pullRequestOf,
   readGuardrail,
@@ -158,19 +160,42 @@ describe("#3231 guardrail: the incident rate", () => {
     expect(r.merges).toBe(2);
   }, CASE_TIMEOUT);
 
-  test("GR-5: an unconfirmed row fixed in the window is counted apart, not as an incident", () => {
+  test("GR-5: a window holding an unconfirmed row is UNMEASURED, not a window with no incident", () => {
     const dir = fourMerges("unconfirmed");
     const set = cases([
       row({ causedBy: 3, fixedBy: 4, confirmedBy: null }),
-      // A confirmed row elsewhere makes the set readable as a whole.
+      // A confirmed row elsewhere makes the set as a whole readable.
       row({ causedBy: 1, fixedBy: 2 }),
     ]);
     const r = readIncidentRate(dir, WINDOW, set);
-    expect(r.reading).toBe("MEASURED");
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain(UNCONFIRMED_IN_WINDOW);
+    expect(r.unmeasuredReasons.join(" ")).toContain("#4");
     expect(r.incidents).toEqual([]);
     expect(r.unconfirmed).toBe(1);
     expect(r.merges).toBe(2);
-    expect(r.rate).toBe(0);
+    expect(r.rate).toBeNull();
+  }, CASE_TIMEOUT);
+
+  test("GR-5b: confirmation lag cannot read a doubling of incidents as a fall", () => {
+    // Previous: one confirmed incident in two merges. Current: two incidents
+    // in two merges, neither confirmed yet. Counting them as none reads FELL.
+    const dir = repo("lag");
+    commit(dir, "The first change (#1)", jan(2));
+    commit(dir, "The second change (#2)", jan(3));
+    commit(dir, "The third change (#3)", jan(17));
+    commit(dir, "The fourth change (#4)", jan(18));
+    const g = readGuardrail(dir, WINDOW, {
+      cases: cases([
+        row({ causedBy: 1, fixedBy: 2 }),
+        row({ causedBy: 1, fixedBy: 3, confirmedBy: null }),
+        row({ causedBy: 2, fixedBy: 4, confirmedBy: null }),
+      ]),
+    });
+    expect(g.incident.previous.rate).toBe(0.5);
+    expect(g.incident.current.reading).toBe("UNMEASURED");
+    expect(g.incident.trend).toBe("UNMEASURED");
+    expect(g.verdict).toBe("UNMEASURED");
   }, CASE_TIMEOUT);
 
   test("GR-10: a case set that is refused makes the incident rate UNMEASURED, naming the problem", () => {
@@ -307,6 +332,25 @@ describe("#3231 guardrail: whether either rate rose", () => {
       expect(c).toContain(` ${tip} --`);
       expect(c).not.toContain(" main --");
     }
+    // Printed so it re-runs as printed: a shell that globs braces gets it quoted.
+    expect(g.commands[0]).toBe(`git -C ${dir} rev-parse --verify --quiet 'main^{commit}'`);
+  }, CASE_TIMEOUT);
+
+  test("GR-20: the case set is read at the pinned commit, so an uncommitted edit does not move the reading", () => {
+    const dir = fourMerges("cases-at-sha");
+    mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
+    const casesFile = join(dir, "evals", "incident-cases", "cases.json");
+    writeFileSync(casesFile, JSON.stringify({ cases: [row({ causedBy: 3, fixedBy: 4 })] }));
+    // Committed after the current window closes, so it is not one of its merges.
+    commit(dir, "Record the case set", "2026-02-05T12:00:00Z");
+    const tip = git(dir, ["rev-parse", "HEAD"]);
+    writeFileSync(casesFile, JSON.stringify({ cases: [] }));
+
+    const g = readGuardrail(dir, WINDOW);
+    expect(g.commands).toContain(`git -C ${dir} show ${tip}:evals/incident-cases/cases.json`);
+    expect(g.incident.current.reading).toBe("MEASURED");
+    expect(g.incident.current.incidents.map(i => i.fixedBy)).toEqual([4]);
+    expect(g.incident.current.merges).toBe(2);
   }, CASE_TIMEOUT);
 });
 
@@ -317,9 +361,11 @@ describe("#3231 guardrail: the command", () => {
     return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf-8", cwd, env: GIT_ENV, timeout: CASE_TIMEOUT });
   }
 
+  /** Commits the set after the current window closes: it is read at the commit, not the working tree. */
   function withCaseSet(dir: string, rows: IncidentCase[]): void {
     mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
     writeFileSync(join(dir, "evals", "incident-cases", "cases.json"), JSON.stringify({ cases: rows }));
+    commit(dir, "Record the case set", "2026-02-05T12:00:00Z");
   }
 
   test("GR-15: it is registered, and its script ships", () => {
@@ -340,6 +386,7 @@ describe("#3231 guardrail: the command", () => {
     expect(lines[1]).toBe("revert rate: ROSE — previous 0/2 = 0, current 1/2 = 0.5");
     expect(lines[2]).toStartWith("incident rate: UNMEASURED");
     expect(lines[2]).toContain(NO_CONFIRMED_CASES);
+    expect(lines[2]).toContain(UNCONFIRMED_IN_WINDOW);
     expect(r.stdout).toContain("unconfirmed: 1 row(s) fixed in the current window");
     expect(r.stdout).toContain("command: git ");
   }, CASE_TIMEOUT);

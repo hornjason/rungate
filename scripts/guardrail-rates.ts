@@ -53,11 +53,18 @@ function render(g: GuardrailReading): string {
       `current ${side(incident.current, incident.current.incidents.length)}`,
   ];
   for (const v of revert.current.reverts) lines.push(`revert (${v.via}): ${v.sha.slice(0, 9)} ${v.date} ${v.subject}`);
+  for (const [name, r] of [["previous", revert.previous], ["current", revert.current]] as const) {
+    if (r.notCounted.length + r.undecided.length === 0) continue;
+    lines.push(
+      `revert lines in the ${name} window: ${r.notCounted.length} merge(s) not counted and ${r.undecided.length} undecided — ` +
+        `rungate revert-rate --since ${r.window.since} --until ${r.window.until} --ref ${r.window.ref} lists them`,
+    );
+  }
   for (const i of incident.current.incidents) lines.push(`incident: #${i.causedBy} fixed by #${i.fixedBy} (${i.fixKind})`);
   if (incident.current.unconfirmed + incident.previous.unconfirmed > 0) {
     lines.push(
       `unconfirmed: ${incident.current.unconfirmed} row(s) fixed in the current window and ` +
-        `${incident.previous.unconfirmed} in the previous are not counted until a person confirms them`,
+        `${incident.previous.unconfirmed} in the previous await a person's confirmation; a window holding one reads UNMEASURED`,
     );
   }
   if (incident.current.unnumbered + incident.previous.unnumbered > 0) {

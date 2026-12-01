@@ -25,7 +25,13 @@
  * filled by people (`evals/incident-cases/README.md`). Only a confirmed row
  * counts. A set with no confirmed row is UNMEASURED — never a rate of zero,
  * because zero over N there reads as "no incidents" while nobody has looked.
- * An unconfirmed row fixed in the window is printed as a count beside it.
+ * So is a WINDOW holding an unconfirmed row: confirmation lags the incident,
+ * so the newest window holds the most unconfirmed rows, and counting them as
+ * zero would read a doubling of incidents as a fall.
+ *
+ * The case set is read from the pinned commit (`git show <sha>:<path>`), not
+ * from the working tree, so an uncommitted edit cannot change a reading that
+ * names a commit.
  *
  * ## The windows
  *
@@ -48,7 +54,7 @@
  * It is a READING, not a gate: nothing refuses a merge on it. Making it one
  * is a gate change, and a gate change needs an ADR.
  */
-import { readIncidentCases, type IncidentCase, type IncidentCaseReading } from "./incident-cases";
+import { INCIDENT_CASES_PATH, parseIncidentCases, type IncidentCase, type IncidentCaseReading } from "./incident-cases";
 import {
   GIT_LOG_FAILED,
   LOG_FORMAT,
@@ -64,6 +70,8 @@ import {
 
 /** The case set holds no row a person confirmed. */
 export const NO_CONFIRMED_CASES = "NO_CONFIRMED_CASES";
+/** Rows fixed in this window are in the case set and no person has confirmed them yet. */
+export const UNCONFIRMED_IN_WINDOW = "UNCONFIRMED_IN_WINDOW";
 /** The case set could not be read, or a row in it is malformed. */
 export const CASE_SET_REFUSED = "CASE_SET_REFUSED";
 
@@ -136,7 +144,7 @@ export function trendOf(previous: number | null, current: number | null): RateTr
 }
 
 function shellWord(s: string): string {
-  return /^[\w./:=%@+,^{}-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+  return /^[\w./:=%@+,-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 function printed(root: string, args: string[]): string {
@@ -165,6 +173,14 @@ export function readIncidentRate(
   const reading = (merges: number | null, prs: Set<number> = new Set(), unnumbered = 0): IncidentRateReading => {
     const fixedHere = rows.filter(r => prs.has(r.fixedBy));
     const incidents = fixedHere.filter(r => r.confirmedBy !== null);
+    const unconfirmed = fixedHere.filter(r => r.confirmedBy === null);
+    if (unconfirmed.length > 0) {
+      reasons.push(
+        `${UNCONFIRMED_IN_WINDOW}: ${unconfirmed.length} row(s) fixed in this window (by ` +
+          `${unconfirmed.map(r => `#${r.fixedBy}`).join(", ")}) await a person's confirmation, and counting them as no ` +
+          "incident would read a rise as a fall",
+      );
+    }
     const measured = reasons.length === 0;
     return {
       reading: measured ? "MEASURED" : "UNMEASURED",
@@ -174,7 +190,7 @@ export function readIncidentRate(
       merges,
       unnumbered,
       incidents,
-      unconfirmed: fixedHere.length - incidents.length,
+      unconfirmed: unconfirmed.length,
       rate: measured && merges ? incidents.length / merges : null,
     };
   };
@@ -252,9 +268,23 @@ function unreadIncident(window: GuardrailWindow, reason: string): IncidentRateRe
   };
 }
 
+/** The case set as the pinned commit holds it. A path the commit lacks is refused, not empty. */
+function casesAt(root: string, sha: string, git: GitRunner, commands: string[]): IncidentCaseReading {
+  const showArgs = ["show", `${sha}:${INCIDENT_CASES_PATH}`];
+  commands.push(printed(root, showArgs));
+  const shown = git(root, showArgs);
+  if (shown.status !== 0) {
+    return {
+      reading: "REFUSED",
+      problems: [`${INCIDENT_CASES_PATH} could not be read at ${sha} (${shown.err || `git exited ${shown.status}`})`],
+    };
+  }
+  return parseIncidentCases(shown.out);
+}
+
 /**
  * Read both rates over `window` and the window before it, against one
- * resolved commit. The case set defaults to the one under `root`.
+ * resolved commit. The case set defaults to the one that commit holds.
  */
 export function readGuardrail(
   root: string,
@@ -289,7 +319,7 @@ export function readGuardrail(
     };
   }
 
-  const cases = deps.cases ?? readIncidentCases(root);
+  const cases = deps.cases ?? casesAt(root, sha, git, commands);
   const at = (w: { since: string; until: string }): GuardrailWindow => ({ ref: sha, ...w });
   const revertPrevious = readRevertRate(root, at(previous), { git });
   const revertCurrent = readRevertRate(root, at(current), { git });
