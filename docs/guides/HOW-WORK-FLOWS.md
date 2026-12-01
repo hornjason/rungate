@@ -177,7 +177,9 @@ the repository, or adopts the one `board.id` names. It gives the project the
 six lanes (Backlog, Ready, In progress, In review, Done, Cancelled), a Criteria
 text field and a board view. It turns off GitHub's "Item closed" and "Pull
 request linked to issue" automations, because `board-flow` owns those
-moves. It puts every open issue the board lacks on it, so a board made after
+moves, and its "Auto-add to project" automation when that is on, because its
+filter cannot exclude the update bot and `board-intake` is the one producer
+(#3280). It puts every open issue the board lacks on it, so a board made after
 its issues is not empty (#2941). What the update bot (`renovate[bot]`) opened
 stays off, and the run names it on a line of its own (#3248). Then it writes
 `board.id` and `board.fields` into the config.
