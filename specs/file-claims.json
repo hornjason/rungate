@@ -285,6 +285,17 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3194
+    },
+    {
+      "owner": "w/3259-rg-w36",
+      "paths": [
+        "lib/ship-mode.ts",
+        "templates/process/work-loop.md",
+        ".claude/rules/ship-workflow.md",
+        ".claude/commands/work-loop.md",
+        "test/ship-mode.test.ts"
+      ],
+      "issue": 3259
     }
   ]
 }
