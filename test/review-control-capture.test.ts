@@ -123,6 +123,11 @@ function ledgerBody(rounds: unknown[], truncated: number | null = 0): string {
  * is honest about the word has to be able to carry one that DISAGREES with
  * the findings. That disagreement is CONTRADICTION, and it is the reason the
  * word is transcribed rather than derived.
+ *
+ * It carries no `version`, so it is also the shape of a round from before
+ * the ledger recorded remedies, and its capture is marked
+ * `remedies_not_recorded: true` (#3262). `CURRENT` adds what a round the
+ * current writer assembles carries.
  */
 function round(n: number, findings: unknown, over: Record<string, unknown> = {}): unknown {
   return { ...(legacyRound(n, findings) as object), verdict: "BLOCK", ...over };
@@ -262,7 +267,9 @@ describe("#1509 AC-1 / #1511: the ledger's round shape against the payload contr
 describe("#1509 AC-2: the payload is the round, verbatim", () => {
   test("every field the ledger recorded survives, including the text anchor", () => {
     const finding = ledgerFinding();
-    const got = capture(ledgerBody([round(1, [finding])]), 1);
+    // A current writer's round (#3262): an unversioned one is also marked
+    // as a round that cannot show it recorded remedies.
+    const got = capture(ledgerBody([round(1, [finding], CURRENT)]), 1);
     const parsed = JSON.parse(got.payload!) as {
       verdict: unknown;
       findings: Record<string, unknown>[];
@@ -281,14 +288,16 @@ describe("#1509 AC-2: the payload is the round, verbatim", () => {
     // value nobody wrote, and `VERDICT_UNRECOGNISED` is a different claim
     // about the reviewer from `VERDICT_ABSENT`.
     const got = capture(ledgerBody([legacyRound(1, [ledgerFinding()])]), 1);
-    expect(Object.keys(JSON.parse(got.payload!))).toEqual(["findings"]);
+    // The second key is #3262's marker, not a verdict: a pre-#1511 round is
+    // also a round from before the ledger recorded remedies.
+    expect(Object.keys(JSON.parse(got.payload!))).toEqual(["findings", AI_REVIEW_REMEDIES_NOT_RECORDED_KEY]);
   });
 
   test("a round that recorded `verdict: null` also writes no key, and says so", () => {
     // The other absence: a CURRENT writer that looked and found no word.
     // Both read `VERDICT_ABSENT` — the one conflation this design carries,
     // and the detail line is where the two are told apart.
-    const got = capture(ledgerBody([round(1, [ledgerFinding()], { verdict: null })]), 1);
+    const got = capture(ledgerBody([round(1, [ledgerFinding()], { ...CURRENT, verdict: null })]), 1);
     expect(Object.keys(JSON.parse(got.payload!))).toEqual(["findings"]);
     expect(got.scoreReading?.unmeasuredReasons).toEqual(["VERDICT_ABSENT"]);
     // Asserted in BOTH directions, and the phrasing is not arbitrary. This
@@ -370,7 +379,12 @@ describe("#1509 AC-4: N draws of one round are N draws", () => {
     expect(first.status).toBe("REFUSED");
     expect(second.status).toBe("CAPTURED");
     expect(second.draws).toBe(2);
-    expect(JSON.parse(second.payload!)).toEqual({ verdict: "PASS", findings: [] });
+    // #1504's round is from before the ledger recorded remedies (#3262).
+    expect(JSON.parse(second.payload!)).toEqual({
+      verdict: "PASS",
+      findings: [],
+      [AI_REVIEW_REMEDIES_NOT_RECORDED_KEY]: true,
+    });
   });
 
   test("a draw outside the range is refused rather than clamped", () => {
@@ -413,7 +427,7 @@ describe("#1509 AC-5: the unmeasured-round refusal is load-bearing", () => {
     const mutantPath = buildMutant();
     const mutant = (await import(mutantPath)) as typeof import("../evals/ai-review-control/capture");
 
-    const body = ledgerBody([round(2, null, { verdict: "PASS" })]);
+    const body = ledgerBody([round(2, null, { ...CURRENT, verdict: "PASS" })]);
     const real = captureRoundPayload(readLedger(body), 2, null);
     const mutated = mutant.captureRoundPayload(readLedger(body), 2, null);
 
