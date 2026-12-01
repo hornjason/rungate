@@ -1075,13 +1075,16 @@ replies a person wrote, and is `WITHHELD` when no person wrote one.
 `declaredCoverage` still counts every author.
 
 This repository lists `hornjason` and `rungate-bot`, because lanes reply with
-those tokens. The reading taken on 2026-11-30 (at a128a2e82, with this change in the tree):
+those tokens. An excerpt of the reading taken on 2026-11-30 at bdb18402e,
+population 3126 threads on 524 of 1640 merged pull requests:
 
 ```
-FIXED         person 0     agent 980   unattributed 0     hornjason 980
-WRONG         person 0     agent 3     unattributed 0     hornjason 3
-INTENTIONAL   person 0     agent 11    unattributed 0     hornjason 11
-DIDNT_MATTER  person 0     agent 24    unattributed 0     hornjason 24
+who wrote each bucket's deciding reply. Agent logins: hornjason, rungate-bot (`review.agentLogins` in the rungate config at .). A GitHub Bot is always an agent.
+  FIXED         person 0     agent 980   unattributed 0     hornjason 980
+  WRONG         person 0     agent 3     unattributed 0     hornjason 3
+  INTENTIONAL   person 0     agent 11    unattributed 0     hornjason 11
+  DIDNT_MATTER  person 0     agent 24    unattributed 0     hornjason 24
+
 declaredCoverage=38 (every author) noiseRate=WITHHELD (only replies a person wrote)
 ```
 
