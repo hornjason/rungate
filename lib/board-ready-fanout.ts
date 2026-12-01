@@ -40,10 +40,10 @@
  * every open issue the board lacks (#2941). An Action that added items here
  * would make the board's contents depend on which issues happened to close.
  */
-import { isReady } from "./board-mirror";
+import { NEEDS_CRITERION_LABEL, isReady, phaseOf } from "./board-mirror";
 import { laneFor } from "./board-flow";
 import { workVerdict } from "./board-lane-health";
-import { inReadyScope, type ActiveMilestone } from "./board-ready-rule";
+import { STATUS_VIEW_LABEL, inReadyScope, type ActiveMilestone } from "./board-ready-rule";
 
 /** One issue that the closed blocker was blocking. */
 export interface Dependent {
@@ -259,17 +259,22 @@ export function incumbentDecisions(
       };
     }
     if (c.blockedByOpen === 0) {
-      // **Unblocked, so placement decides** (SC-2741, #2430). A blocked card
-      // is demoted for its blocker below, once, with that reason; this branch
-      // is for the card that meets every entry condition except sitting in a
-      // phase milestone — a card dragged in by hand with no milestone, or one
-      // carrying only a label. Since ADR-021 any placed phase may hold Ready
-      // work, so a later phase or a payload phase is no longer a reason to
-      // demote. Without this branch an unplaced card holds its slot forever,
-      // because no other rule ever re-asks.
+      // **Unblocked, so the one scope predicate decides** (SC-2741, #2430,
+      // ADR-035). Any placed phase may hold Ready work, and so may unplaced
+      // work: a card with no milestone, or one with no phase in its title, keeps
+      // its slot (decision 4: no pre-emption). Only an unplaced card carrying
+      // `needs-criterion` or the status-view label is demoted, and the reason
+      // names that label, not the milestone.
       const expedited = scope.expediteLabel !== null && c.labels.includes(scope.expediteLabel);
       if (inReadyScope(c, scope.active, expedited)) {
-        return { number: c.number, demote: false, why: "still unblocked and in a placed phase" };
+        return {
+          number: c.number,
+          demote: false,
+          why:
+            phaseOf(c.milestone) === null
+              ? "still unblocked and unplaced: no phase milestone places it, and it ranks after placed work"
+              : "still unblocked and in a placed phase",
+        };
       }
       if (backwards.lane === null) {
         return {
@@ -278,13 +283,14 @@ export function incumbentDecisions(
           why: `UNMEASURED — laneFor gave no destination: ${backwards.why}`,
         };
       }
+      const heldBy = [NEEDS_CRITERION_LABEL, STATUS_VIEW_LABEL].filter(l => c.labels.includes(l));
       return {
         number: c.number,
         demote: true,
         to: backwards.lane,
         why:
-          `${c.milestone === null ? "it has no milestone" : `it sits in ${c.milestone}`}, which is no ` +
-          "phase, so nothing places it in Ready (a milestone, or the expedite label, would)",
+          `it is unplaced and carries ${heldBy.join(" and ")}, which hold${heldBy.length === 1 ? "s" : ""} an unplaced ` +
+          "card out of Ready (the expedite label would let it stay)",
       };
     }
     // The lane itself is UNMEASURED if the one rule for moving backwards has
