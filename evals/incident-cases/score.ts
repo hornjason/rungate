@@ -84,7 +84,7 @@
  * findings payload.
  */
 import { spawnSync } from "child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { isBuiltin } from "module";
 import { tmpdir } from "os";
 import { join, relative, resolve, sep } from "path";
@@ -422,12 +422,17 @@ function readBaselineAt(root: string, ref: string): BaselineRead | { problems: s
  * comparing its bytes would call a prompt edit a reader edit; comparing the
  * bundle compares only the code the reader runs.
  */
-async function bundleReader(root: string): Promise<{ code: string; files: string[] } | { why: string }> {
+async function bundleReader(checkout: string): Promise<{ code: string; files: string[] } | { why: string }> {
+  // The real path: Bun resolves through symlinks (macOS's /var is
+  // /private/var), and a file named relative to the unresolved path is a
+  // climb out of the checkout and back in.
+  let root: string;
   let entry: string;
   try {
+    root = realpathSync(checkout);
     entry = Bun.resolveSync(`./${READER_ENTRY}`, root);
   } catch {
-    return { why: `${READER_ENTRY} resolves to no module in ${root}` };
+    return { why: `${READER_ENTRY} resolves to no module in ${checkout}` };
   }
   let built: Awaited<ReturnType<typeof Bun.build>>;
   try {
@@ -464,6 +469,8 @@ async function bundleReader(root: string): Promise<{ code: string; files: string
     .map(f => relative(root, resolve(f)).split(sep).join("/"))
     .sort();
   if (files.length === 0) return { why: `the bundler named no file it read for the reader in ${root}` };
+  const outside = files.filter(f => f.startsWith("../") || f === "..");
+  if (outside.length > 0) return { why: `the reader reads ${outside.join(", ")}, outside the checkout ${root}` };
   return { code, files };
 }
 

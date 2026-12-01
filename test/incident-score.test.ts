@@ -12,7 +12,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { parseIncidentCases, type IncidentCase } from "../lib/incident-cases";
@@ -609,6 +609,16 @@ describe("#3220: which findings reader scored, and whether the live gate runs it
     // The prose "imports" were not followed: only the two real modules.
     expect(Object.keys(r.files)).toEqual(["lib/scaffold/ai-review-findings.ts", "lib/scaffold/ai-review-step.ts"]);
     for (const blob of Object.values(r.files)) expect(blob).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  test("a checkout reached through a symlink names its files inside the checkout, and reads SAME", async () => {
+    // macOS's tmpdir is /var, a link to /private/var, and Bun names what it
+    // bundled by the real path: named relative to the link, every file was a
+    // climb out of the checkout.
+    const link = join(tmp(), "linked-checkout");
+    symlinkSync(checkout(), link);
+    const r = await readFindingsReader(link);
+    expect([r.match, Object.keys(r.files)], r.why).toEqual(["SAME", ["lib/scaffold/ai-review-findings.ts", "lib/scaffold/ai-review-step.ts"]]);
   });
 
   test("a change to what the reader uses from a module it imports is DIFFERENT, naming the file", async () => {
