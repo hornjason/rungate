@@ -2072,7 +2072,10 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
     const mirror = readFileSync(join(ROOT, "scripts", "board-mirror.ts"), "utf-8");
     expect(status).toContain("readyScopeLines(");
     expect(mirror).toContain("waitingLines(");
-    expect(mirror).toContain("placementCell(");
+    // Both print sites, each by its full template: a mutant that prints the raw
+    // milestone at either site no longer contains its own placementCell call.
+    expect(mirror).toContain("(${placementCell(c.item.milestone)}) eligible but held:");
+    expect(mirror).toContain("(${placementCell(c.item.milestone)}; ${c.item.blockedByOpen} open of");
     expect(status).not.toContain("Ready never draws them");
     expect(mirror).not.toContain("wait because no phase milestone places them");
     expect(mirror).not.toContain("and in a placed phase (SC-2741)");
