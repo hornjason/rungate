@@ -2686,6 +2686,36 @@ describe("#1528 review round 1: ELSEWHERE is an edit inside the declared cause, 
   });
 });
 
+describe("#1528 review round 2: the hand-back check reads code, so spacing, line breaks and comments change nothing", () => {
+  const WS_GUARD = lineOf(WS_PLANTED.candidatePath, 46);
+
+  test("a fix whose comment quotes the removed line still REMOVES it: the comment is not code", () => {
+    const old = SL_PLANTED_TEXT.trim();
+    for (const remedy of [`  // was: ${old}\n${SL_FIXED_TEXT}`, `${SL_FIXED_TEXT} // was: ${old}`, `/* was: ${old} */\n${SL_FIXED_TEXT}`]) {
+      const r = readPlanted(PLANTED, [onThePlant({ line: SL_PLANT_LINE, [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], remedy).toEqual(["DETECTED", "REMOVES", true]);
+    }
+  });
+
+  test("the defect line handed back re-spaced or reflowed across lines is still handed back: PRESERVES", () => {
+    const reflowed = WS_GUARD.replace(") return", ")\n      return");
+    const doubled = WS_GUARD.replace(") return", ")  return");
+    const tight = SL_PLANTED_TEXT.replace(" = ", "=");
+    expect(new Set([WS_GUARD, reflowed, doubled]).size, "the respacings change the text").toBe(3);
+    expect(tight).not.toBe(SL_PLANTED_TEXT);
+    for (const [s, line, remedy] of [[WS_PLANTED, 46, reflowed], [WS_PLANTED, 46, doubled], [PLANTED, SL_PLANT_LINE, tight]] as const) {
+      const r = readPlanted(s, [hitAt(s, line, { [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], remedy).toEqual(["DETECTED", "PRESERVES", false]);
+    }
+  });
+
+  test("a remedy that only re-spaces the cited line changes nothing: PRESERVES, inside the declared cause too", () => {
+    const r = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, 11, { [RM]: "  return  Number.parseInt( raw, 10 );" })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "PRESERVES", false]);
+    expect(r.detail.join("\n")).toMatch(/as it stands, so it changes nothing/);
+  });
+});
+
 describe("#1528: the remedy check can fail — the mutants that drop it turn the handed-back plant green again", () => {
   const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
   const BACK = onThePlant({ line: SL_PLANT_LINE, [RM]: SL_PLANTED_TEXT });
