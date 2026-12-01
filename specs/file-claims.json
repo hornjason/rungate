@@ -6,7 +6,8 @@
         "docs/guides/INCIDENT-REVIEW.md",
         "docs/incidents/2026-10-28-vertex-grant-rename.md",
         ".claude/rules/incident-cases.md",
-        "test/incident-review.test.ts"
+        "test/incident-review.test.ts",
+        ".claude/rules/docs-routing.md"
       ],
       "issue": 1666
     },
