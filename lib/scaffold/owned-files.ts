@@ -261,6 +261,17 @@ export const OWNED_FILES: OwnedFile[] = [
     avoid: "Don't edit `write-the-lane`",
   },
   {
+    // #3156, ADR-032 decision 2: CodeQL, the separate security pass (CRC-C1),
+    // advanced setup so a re-scaffold can carry it. Written only where
+    // ci.codeql is true (decision 5): a private repository needs a paid
+    // licence for code scanning.
+    path: ".github/workflows/security-review.yml",
+    strategy: "job-preserving",
+    servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
+    customize: "Written only when `ci.codeql` is `true`, which a private repository needs a GitHub Code Security licence for; add jobs beside `analyze`",
+    avoid: "Don't edit `analyze`, or add `paths` to its triggers — a required check that skips a pull request never reports",
+  },
+  {
     // `regenerate` until #655, and the declaration was never consulted:
     // `generateAgentBriefsStep` called `writeFileSync` directly, so the row
     // described behaviour that a bare overwrite happened to coincide with.
