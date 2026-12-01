@@ -35,6 +35,7 @@
 
 import { ISSUE_SECTIONS, headingFor, headingOccurrencesOf } from "./issue-shape";
 import { readFences } from "./markdown-fence";
+import { TRUSTED_ASSOCIATIONS, WORKFLOW_BOT_LOGIN, workflowBotAuthored } from "./github";
 
 /** An issue reduced to the thing this file reasons about. */
 export interface IssueFiles {
@@ -239,20 +240,6 @@ export function contestedFiles(issues: readonly IssueFiles[]): FileContention[] 
  */
 export const FILES_MARKER = "<!-- rungate:files -->";
 
-/**
- * The author associations whose marked comment is read. Everybody else's is
- * ignored and reported: a file list decides which work may start beside
- * which, so a drive-by commenter must not be able to steer it.
- */
-export const TRUSTED_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
-
-/**
- * The repository's workflow bot. GitHub reports its association as `NONE`
- * (27 of the latest 100 comments on this repository, read 2026-12-01), so it
- * is trusted by login AND type: `[bot]` logins are reserved for apps.
- */
-export const WORKFLOW_BOT = { login: "github-actions[bot]", type: "Bot" } as const;
-
 /** A REST issue comment, reduced to what the file reading needs. */
 export interface IssueComment {
   readonly body?: string | null;
@@ -284,18 +271,28 @@ export interface IssueWithFiles {
   readonly fileComments?: readonly IssueComment[];
 }
 
+/**
+ * Whose marked comment is read: `TRUSTED_ASSOCIATIONS` and the workflow bot,
+ * both from `lib/github.ts` rather than a fifth copy. Everybody else's is
+ * ignored and reported — a file list decides which work may start beside
+ * which, so a drive-by commenter must not be able to steer it. The bot's
+ * association reads `NONE` (27 of the latest 100 comments on this repository,
+ * read 2026-12-01), so it is trusted by login AND account type, never by
+ * either alone, and no other `[bot]` is.
+ */
 function isTrustedAuthor(c: IssueComment): boolean {
-  if (TRUSTED_ASSOCIATIONS.includes(c.author_association ?? "")) return true;
-  return c.user?.login === WORKFLOW_BOT.login && c.user?.type === WORKFLOW_BOT.type;
+  if (TRUSTED_ASSOCIATIONS.has(c.author_association ?? "")) return true;
+  return workflowBotAuthored({ authorLogin: c.user?.login ?? "", authorType: c.user?.type ?? "" });
 }
 
 /**
  * The paths a comment's marked list names, or null when it carries no marker.
  *
- * Reads only list lines under the marker, up to the next heading and outside
- * any fence — the same direction `declaredFiles` is allowed to be wrong in:
- * toward fewer files. A marker quoted inside a fence is documentation, not a
- * marker.
+ * The list is the run of list lines straight under the marker — blank lines
+ * before it are skipped, and the first line that is not a list item ends it,
+ * so a second list further down ("out of scope: …") is not read. The same
+ * direction `declaredFiles` is allowed to be wrong in: toward fewer files. A
+ * marker quoted inside a fence is documentation, not a marker.
  */
 function markedFiles(body: string): string[] | null {
   const lines = body.split("\n");
@@ -303,10 +300,10 @@ function markedFiles(body: string): string[] | null {
   const at = lines.findIndex((l, i) => roles[i] === "prose" && l.trim() === FILES_MARKER);
   if (at === -1) return null;
   const out: string[] = [];
-  for (let i = at + 1; i < lines.length; i++) {
-    if (roles[i] !== "prose") continue;
-    if (/^#{1,6}\s+\S/.test(lines[i]!)) break;
-    if (!/^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[i]!)) continue;
+  let i = at + 1;
+  while (i < lines.length && roles[i] === "prose" && lines[i]!.trim() === "") i++;
+  for (; i < lines.length; i++) {
+    if (roles[i] !== "prose" || !/^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[i]!)) break;
     for (const path of pathsOnLine(lines[i]!)) if (!out.includes(path)) out.push(path);
   }
   return out;
@@ -370,6 +367,32 @@ export function needsCommentRead(issue: { readonly body?: string | null; readonl
 }
 
 /**
+ * Read the comments of every issue in these lists that `needsCommentRead`
+ * picks, once per issue, and attach them as `fileComments`.
+ *
+ * Takes the LISTS, not one list: work-status prints collision rows for the
+ * Ready lane and for the pickable set, and an assigned Ready issue is in the
+ * first and not the second — feeding only one would read the other from
+ * bodies alone while looking wired. Writes onto the issue objects, so every
+ * list holding an issue sees the same comments; the caller's objects must be
+ * its own copies.
+ */
+export async function attachFileComments(
+  lists: readonly (readonly { number: number; body?: string | null; comments?: number | null; fileComments?: readonly IssueComment[] }[])[],
+  read: (issue: number) => Promise<readonly IssueComment[]>,
+): Promise<void> {
+  const seen = new Set<number>();
+  for (const list of lists) {
+    for (const issue of list) {
+      if (seen.has(issue.number)) continue;
+      seen.add(issue.number);
+      if (!needsCommentRead(issue)) continue;
+      issue.fileComments = await read(issue.number);
+    }
+  }
+}
+
+/**
  * The lines that say a marked comment was ignored, one per comment, so an
  * issue missing from the rows because its list came from the wrong author
  * reads as that and not as an issue that names nothing.
@@ -380,7 +403,7 @@ export function markerLines(issues: readonly IssueWithFiles[]): string[] {
     for (const m of issueFilesReading(i.body, i.fileComments).ignored) {
       out.push(
         `  #${i.number}: ignored a ${FILES_MARKER} comment by ${m.login} (${m.association}) — ` +
-          `only ${TRUSTED_ASSOCIATIONS.join(", ")} or ${WORKFLOW_BOT.login} may name an issue's files`,
+          `only ${[...TRUSTED_ASSOCIATIONS].join(", ")} or ${WORKFLOW_BOT_LOGIN} may name an issue's files`,
       );
     }
   }

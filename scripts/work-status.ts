@@ -72,7 +72,7 @@ import {
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
-import { fileOverlapGroups, markerLines, needsCommentRead, overlapLines } from "../lib/issue-file-overlap";
+import { attachFileComments, fileOverlapGroups, markerLines, overlapLines } from "../lib/issue-file-overlap";
 import { resolveRepo } from "./status-view";
 import { readFileSync } from "fs";
 import { join, resolve } from "path";
@@ -755,10 +755,7 @@ const readyNow = open.filter((i: any) => status.get(i.number) === "Ready");
 // comment, so an issue that names its files costs no request. Attached to the
 // issue objects, which are this script's own copies, so both readings below
 // see the same comments.
-for (const i of new Set<any>([...readyNow, ...pickable])) {
-  if (!needsCommentRead(i)) continue;
-  i.fileComments = await restAll(`repos/${REPO}/issues/${i.number}/comments`);
-}
+await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
 if (readyNow.length === 0) {
   console.log("  NOTHING IS READY. Promote before starting — see the candidates below.");
 } else {

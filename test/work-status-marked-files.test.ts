@@ -28,6 +28,7 @@ import { ISSUE_SECTIONS, headingFor } from "../lib/issue-shape";
 import {
   FILES_MARKER,
   type IssueComment,
+  attachFileComments,
   fileOverlapGroups,
   issueFilesReading,
   markerLines,
@@ -94,6 +95,13 @@ describe("#3192: an untrusted author's marker is ignored, and the reading says s
     });
   }
 
+  test("another app's bot is not the workflow bot, though it is a Bot with association NONE", () => {
+    // Trusting any `Bot` would let every installed app steer the collision rows.
+    const renovate = comment(marked(["lib/cli-commands.ts"]), "NONE", "renovate[bot]", undefined, "Bot");
+    expect(fileOverlapGroups(pair([renovate]))).toEqual([]);
+    expect(issueFilesReading(UNNAMED, [renovate]).ignored).toEqual([{ login: "renovate[bot]", association: "NONE" }]);
+  });
+
   test("a User spelling the bot's login is not the bot", () => {
     // GitHub reserves `[bot]` logins for apps, so this cannot be created —
     // asserted anyway, so the trust rule reads both fields and not one.
@@ -154,11 +162,28 @@ describe("#3192: which comment, and when the body wins", () => {
     // this case fails on that reader and not only on the fence's own lines.
     const quoted = `To name files, write the marker:\n\n\`\`\`\n${FILES_MARKER}\n\`\`\`\n\n- \`lib/a.ts\`\n`;
     expect(issueFilesReading(UNNAMED, [comment(quoted, "OWNER")]).files).toEqual([]);
+    // Not a marker at all, so it is not the newest word: a later comment
+    // QUOTING the marker does not clear an earlier real list...
+    const real = comment(marked(["lib/real.ts"]), "OWNER", "a", "2026-01-01T00:00:00Z");
+    const later = comment(quoted, "OWNER", "b", "2026-01-02T00:00:00Z");
+    expect(issueFilesReading(UNNAMED, [real, later]).files).toEqual(["lib/real.ts"]);
+    // ...and a drive-by quoting it is not reported as an ignored marker.
+    expect(issueFilesReading(UNNAMED, [comment(quoted, "NONE", "drive-by")]).ignored).toEqual([]);
   });
 
   test("only the list under the marker is read, up to the next heading", () => {
     const body = `${FILES_MARKER}\n- \`lib/a.ts\`\n- \`lib/b.ts\`\n\n## Notes\n- \`lib/not-this.ts\`\n`;
     expect(issueFilesReading(UNNAMED, [comment(body, "OWNER")]).files).toEqual(["lib/a.ts", "lib/b.ts"]);
+  });
+
+  test("the list ends at its first non-list line, so a second list further down is not read", () => {
+    // The review's case: an "out of scope" list below the marked one would
+    // otherwise collide on a file the lane said it will NOT change.
+    const body = `${FILES_MARKER}\n- \`lib/a.ts\`\n\nOut of scope, left for later:\n- \`lib/b.ts\`\n`;
+    expect(issueFilesReading(UNNAMED, [comment(body, "OWNER")]).files).toEqual(["lib/a.ts"]);
+    // Blank lines between the marker and the list are skipped, not an end.
+    expect(issueFilesReading(UNNAMED, [comment(`${FILES_MARKER}\n\n- \`lib/a.ts\`\n`, "OWNER")]).files)
+      .toEqual(["lib/a.ts"]);
   });
 
   test("comments are read only for an issue whose body names no files and that has comments", () => {
@@ -191,7 +216,7 @@ describe("#3192: dropping the comment read takes the fixture issue out of the ro
   test("real: in the rows. mutant: out of them", async () => {
     const src = readFileSync(LIB_SRC, "utf-8");
     const relative = [...src.matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
-    expect(relative.sort()).toEqual(["issue-shape", "markdown-fence"]);
+    expect(relative.sort()).toEqual(["github", "issue-shape", "markdown-fence"]);
 
     const mutantSrc = src
       .replace(/from "\.\/([^"]+)"/g, (_m, name) => `from "${join(ROOT, "lib", `${name}.ts`)}"`)
@@ -216,14 +241,48 @@ describe("#3192: dropping the comment read takes the fixture issue out of the ro
   });
 });
 
+describe("#3192: attachFileComments reads each list's issues, once, only where it must", () => {
+  const issue = (number: number, body: string, comments?: number) =>
+    ({ number, body, comments }) as { number: number; body: string; comments?: number; fileComments?: readonly IssueComment[] };
+
+  test("an issue in EITHER list is read; one in both is read once; a body with files or no comments is not", async () => {
+    // #1 is Ready but assigned, so it is in the Ready list and NOT the
+    // pickable one: feeding only the pickable list would leave START HERE
+    // reading it from its body alone.
+    const readyOnly = issue(1, UNNAMED, 1);
+    const both = issue(2, UNNAMED, 3);
+    const pickOnly = issue(3, UNNAMED, 2);
+    const named = issue(4, bodyWith(["lib/a.ts"]), 5);
+    const silent = issue(5, UNNAMED, 0);
+    const readyNow = [readyOnly, both];
+    const pickable = [both, pickOnly, named, silent];
+
+    const asked: number[] = [];
+    await attachFileComments([readyNow, pickable], async n => {
+      asked.push(n);
+      return [comment(marked([`lib/f${n}.ts`]), "OWNER")];
+    });
+
+    expect(asked).toEqual([1, 2, 3]);
+    expect(readyOnly.fileComments).toHaveLength(1);
+    expect(named.fileComments).toBeUndefined();
+    expect(silent.fileComments).toBeUndefined();
+    // Both lists see the comments, because they hold the same objects.
+    expect(fileOverlapGroups([readyOnly, { number: 9, body: bodyWith(["lib/f1.ts"]) }]))
+      .toEqual([{ file: "lib/f1.ts", lead: 1, blocked: [9] }]);
+  });
+});
+
 describe("#3192: work-status feeds the comments to both collision readings", () => {
-  // Structural, because the report reads the live tracker. Both lists must
-  // carry the comments, or one heading silently goes without.
+  // The call site is structural, because the report reads the live tracker;
+  // what the call does is the behavioural case above.
   const src = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
 
-  test("it reads each issue's comments only when needsCommentRead says to", () => {
-    expect(src).toContain("needsCommentRead(i)");
-    expect(src).toMatch(/restAll\(`repos\/\$\{REPO\}\/issues\/\$\{i\.number\}\/comments`\)/);
+  test("both lists go to attachFileComments, through the comments endpoint, before either reading", () => {
+    const call = "await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));";
+    expect(src.split(call).length - 1).toBe(1);
+    expect(src.indexOf(call)).toBeLessThan(src.indexOf("fileOverlapGroups(readyNow)"));
+    expect(src.indexOf(call)).toBeLessThan(src.indexOf("fileOverlapGroups(pickable)"));
   });
 
   test("both lists are read through the comments, and both print what was ignored", () => {
@@ -231,8 +290,5 @@ describe("#3192: work-status feeds the comments to both collision readings", () 
     expect(src).toContain("fileOverlapGroups(pickable)");
     expect(src).toContain("markerLines(readyNow)");
     expect(src).toContain("markerLines(pickable)");
-    // Attached before the first collision reading, or START HERE reads bodies only.
-    expect(src.indexOf("fileComments")).toBeGreaterThan(-1);
-    expect(src.indexOf("fileComments")).toBeLessThan(src.indexOf("fileOverlapGroups(readyNow)"));
   });
 });
