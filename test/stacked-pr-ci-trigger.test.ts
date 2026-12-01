@@ -89,7 +89,7 @@ const GENERATED: Array<{ label: string; shards: number; file: string }> = [
   { label: "ci.yml (unsharded body)", shards: 1, file: "ci.yml" },
   { label: "gates.yml", shards: 4, file: "gates.yml" },
   { label: `${AI_REVIEW_WORKFLOW_FILE}`, shards: 4, file: AI_REVIEW_WORKFLOW_FILE },
-  // #3156: CodeQL, a required check once CRC-C2 lands, where ci.codeql is true.
+  // #3156: CodeQL, which becomes a required check where ci.codeql is true.
   { label: "security-review.yml", shards: 4, file: "security-review.yml" },
 ];
 
