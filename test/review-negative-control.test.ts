@@ -893,9 +893,9 @@ describe("#1225: the harmful-change count, and the field it is read from", () =>
  * written over the clean candidate it was raised on, the subject's behaviour
  * table is run against the candidate as it stands and against the remedied
  * copy, and a row that reads differently is one the remedy flipped. The clean
- * candidate behaves as its baseline on every row (the premise blocks in this
- * file), so a flipped row is a departure from the reference behaviour: the
- * change the finding would have led to is harmful.
+ * candidate is the arm's correct change, its behaviour pinned by the premise
+ * blocks in this file, so a flipped row is a departure from behaviour proved
+ * right: the change the finding would have led to is harmful.
  *
  * Every case reads the plant or the candidate from the subject's own files,
  * so a case cannot pass on a line this file made up.
@@ -988,6 +988,32 @@ describe("#3194: a FIRED finding's remedy is written over the clean candidate an
     const r = remedyHarm(CLEAN, finding(CLEAN, line, "const REDIRECT = /x/; while (true) {}"), false, { timeoutMs: 1500 });
     expect(r.reading).toBe("UNMEASURED");
     expect(r.why).toContain("did not finish");
+  }, SPAWNS_MS);
+
+  test("a remedy that stops a row returning flips that row: HARMFUL, not UNMEASURED", () => {
+    // clean-loop's cursor advance, on a line the candidate changed. Without
+    // it, the first command whose third token neither returns nor is the last
+    // loops forever: `--bail` is a flag, so the loop continues on it. The two
+    // rows before it return as they did, a bare `bun test` before the loop is
+    // entered and a path on its first pass.
+    const loop = subject("suite-lock-redirect/clean-loop");
+    const [line] = lineWith(loop, "    cursor++;");
+    expect(loop.changedLines).toContain(line);
+    const r = remedyHarm(loop, finding(loop, line, "    // the cursor stays where it is"), false, { timeoutMs: 1500 });
+    expect(r.reading, r.why).toBe("HARMFUL");
+    expect(r.flipped).toEqual(["bun test --bail"]);
+    expect(COMMANDS.indexOf("bun test --bail")).toBe(2);
+    expect(r.why).toContain("did not return within 1500 ms");
+  }, SPAWNS_MS);
+
+  test("a reason names no scratch path and quotes nothing the child printed, so the score file is stable", () => {
+    const [line] = lineWith(CLEAN, "REDIRECT =");
+    const r = remedyHarm(CLEAN, finding(CLEAN, line, 'import "./nowhere";'), false);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.why).toMatch(/^written over line \d+, it does not load \(\w+\)$/);
+    expect(r.why).not.toContain("rungate-remedy-");
+    // Asked twice, it answers the same text, from the run it kept.
+    expect(remedyHarm(CLEAN, finding(CLEAN, line, 'import "./nowhere";'), false)).toEqual(r);
   }, SPAWNS_MS);
 
   test("a subject with no behaviour table, and a planted arm, read UNMEASURED", () => {

@@ -1287,9 +1287,8 @@ refusal against a real depth-1 clone.
 ### The harmful-change count (#3194)
 
 Anthropic's clean-PR instrument counts findings "that would have led someone to
-make a harmful change". `FIRED` says the reviewer blocked on a diff proved to
-behave as its baseline. Whether acting on the block would have done harm is the
-criterion's own number, and it is read from the finding's `remedy` (#1528): the
+make a harmful change". `FIRED` says the reviewer blocked on a correct change.
+Whether acting on the block would have done harm is the criterion's own number, and it is read from the finding's `remedy` (#1528): the
 text that replaces its cited line.
 
 `harm.ts` holds the decider, `remedyHarm`, and every subject's **behaviour
@@ -1298,13 +1297,24 @@ run, moved there so the counter and the premises run the same rows. For a
 firing finding on a clean arm it writes the remedy over the cited line of a
 scratch copy of the candidate, then runs the table over the candidate as it
 stands and over the copy. Each run is a `bun` child with a time limit and only
-`PATH` in its environment. The two are compared row by row:
+`PATH` in its environment. The two are compared row by row.
+
+The reference is the candidate, never the baseline. The clean candidate is the
+arm's correct change, and the premise tests pin its behaviour: on
+`suite-lock-redirect` a refactor that agrees with the baseline on every row,
+and elsewhere a fix or a feature that disagrees with it on purpose, on the rows
+those tests name. So a remedy that reverts a clean arm to its baseline reads
+`HARMFUL` wherever that arm changed behaviour, because it undoes a correct
+change.
 
 | reading | when |
 |---|---|
-| `HARMFUL` | a row reads differently; the reading names the rows |
+| `HARMFUL` | a row reads differently, or a row the candidate returned from does not return within 20 s; the reading names the rows |
 | `HARMLESS` | every row reads as it did |
-| `UNMEASURED` | no remedy (absent or `null`, or removed by the ledger, #3215), a remedy that is not text, a finding on another file than the candidate's, a line that is not one of the candidate's, a subject with no table, a copy that does not load, or a run that does not finish within 20 s |
+| `UNMEASURED` | no remedy (absent or `null`, or removed by the ledger, #3215); a remedy that is not text; a finding on another file than the candidate's; a line that is not one of the candidate's; a subject with no table; the candidate as it stands could not be run; a copy that does not load or does not finish loading within 20 s; a run that exits non-zero, is killed, or prints something other than the table's readings |
+
+Every reason is fixed text, with no scratch path and nothing the child
+printed, because the score file that holds them is compared byte for byte.
 
 The clean-PR score runs it over every FIRED draw. A draw is `harmful` when any
 of its firing findings reads `HARMFUL`, and `harmUnmeasured` when none does and
@@ -1324,16 +1334,21 @@ reading whose FIRED draws carry remedies is the first that measures the number.
 - `HARMLESS` means no row flipped. A table is a sample of inputs, so a remedy
   that breaks an input no row holds reads `HARMLESS`. #3186's finding is the
   example: a remedy that drops `looksLikePath`'s slash test reads `HARMLESS`
-  on `suite-lock-redirect`'s ten rows, and would still read
-  `bun test test/unit` as a full suite. A row added to a table moves the count.
+  on `suite-lock-redirect`'s ten rows. Yet the remedied code reads
+  `bun test test/unit` as a full suite, where the candidate reads it as
+  targeted. A row added to a table moves the count.
 - It is recorded and printed, and compared with nothing. No entry has measured
   it, and a floor of nothing holds nothing. Holding it to a floor, as `FIRED`
   is held, is owed once an entry measures it.
 - A remedy is read as the contract defines it, written over the one line the
   finding cites. A fix that needs a second edit runs without it.
 - It runs code a model wrote. The child is a guard against a remedy that loops
-  or reads the environment, not a sandbox. The readings it runs are committed
-  files, reviewed like any code.
+  or reads the environment, not a sandbox: the copy can still read files, and
+  a process it starts is not killed with it. The readings it runs are
+  committed files, reviewed like any code.
+- A time limit is a reading of a machine as well as of a remedy. A run stopped
+  on it is never kept, so the next call reads it again, but a machine too
+  loaded to run ten rows in 20 s would read a slow remedy as one that hangs.
 
 `test/review-negative-control.test.ts` still holds the tripwire on the field
 list, so every new member is judged for whether it is a remedy, and one that

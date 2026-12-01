@@ -732,6 +732,28 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     expect(tallyOf(draw)).toMatchObject({ fired: 1, harmful: 1, harmUnmeasured: 0 });
   }, SPAWNS_MS);
 
+  test("only blocking findings on a changed line are run: an off-line blocker and an advisory one are not", () => {
+    const [line, text] = pathLine();
+    const draw = {
+      scoreOutcome: "FIRED",
+      findings: [
+        { ...finding(SLR, line), remedy: `${text} // unchanged` },
+        // Pre-existing: its remedy does not load, and run, it would make the draw harmUnmeasured.
+        { ...finding(SLR, unchangedLine(SLR)), remedy: 'throw new Error("never run");' },
+        // Advisory: its remedy flips a row, and run, it would make the draw harmful.
+        { ...finding(SLR, line, "low"), remedy: "  return false;" },
+      ],
+    };
+    expect(severityBlocks("low")).toBe(false);
+    expect(tallyOf(draw)).toMatchObject({ fired: 1, harmful: 0, harmUnmeasured: 0 });
+  }, SPAWNS_MS);
+
+  test("a harmless remedy beside one that cannot be run leaves the draw's harm UNMEASURED", () => {
+    const [line, text] = pathLine();
+    const draw = { scoreOutcome: "FIRED", findings: [{ ...finding(SLR, line), remedy: `${text} // unchanged` }, { ...finding(SLR, line), remedy: null }] };
+    expect(tallyOf(draw)).toMatchObject({ fired: 1, harmful: 0, harmUnmeasured: 1 });
+  }, SPAWNS_MS);
+
   test("a QUIET draw has no finding to run and counts in neither", () => {
     expect(tallyOf(quiet)).toMatchObject({ fired: 0, harmful: 0, harmUnmeasured: 0, harm: [] });
   });
