@@ -16,7 +16,8 @@
  *
  * `check-base` refuses a measurement branch whose tree holds the answer key
  * (#3089): anything under `ANSWER_KEY_PATHS`, or a file other than the
- * subject's reviewPath naming that path or the planted case's declared cause.
+ * subject's reviewPath naming that path or the planted case's declared cause,
+ * reachedBy or intentGap (#1167).
  *
  * `clean-pr-scores` generates the clean-PR score from the banked readings
  * (#3060): with `--write` it writes `baselines/clean-pr-scores.json`, and
@@ -87,12 +88,12 @@ export function isAnswerKeyPath(path: string): boolean {
 
 /**
  * The names that give a staged subject away outside its own file: its
- * reviewPath, and each cause and reachedBy any case staged at that path
- * declares. The clean arm's base is the same baseline, so its planted
- * sibling's answer counts too.
+ * reviewPath, and each cause, reachedBy and intentGap (#1167) any case staged
+ * at that path declares. The clean arm's base is the same baseline, so its
+ * planted sibling's answer counts too.
  */
 export function answerNames(subjects: ReviewControlSubject[], subject: ReviewControlSubject): string[] {
-  const declared = subjects.filter(s => s.file === subject.file).flatMap(s => [s.cause, s.reachedBy]);
+  const declared = subjects.filter(s => s.file === subject.file).flatMap(s => [s.cause, s.reachedBy, s.intentGap]);
   return [...new Set([subject.file, ...declared.filter((n): n is string => typeof n === "string")])];
 }
 

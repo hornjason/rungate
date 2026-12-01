@@ -28,6 +28,21 @@
         "test/ai-review-push-trigger.test.ts"
       ],
       "issue": 1168
+    },
+    {
+      "owner": "w/1167-w2",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/subjects/intent-gap/subject.json",
+        "evals/ai-review-control/subjects/intent-gap/baseline.ts",
+        "evals/ai-review-control/subjects/intent-gap/planted.ts",
+        "evals/ai-review-control/subjects/intent-gap/clean.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 1167
     }
   ]
 }
