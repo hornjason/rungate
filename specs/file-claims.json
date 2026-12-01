@@ -616,6 +616,17 @@
       "issue": 3354
     },
     {
+      "owner": "w/3316-rg-w73",
+      "paths": [
+        "scripts/work-status.ts",
+        "test/work-status.test.ts",
+        "scripts/board-mirror.ts",
+        "docs/guides/HOW-WORK-FLOWS.md",
+        "lib/work-status.ts"
+      ],
+      "issue": 3316
+    },
+    {
       "owner": "w/1046-rg-w70",
       "paths": [
         "lib/scaffold/ci-reading-workflow.ts",
@@ -630,6 +641,15 @@
         "test/release-guard.test.ts"
       ],
       "issue": 1046
+    },
+    {
+      "owner": "w/3350-rg-w72",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 3350
     }
   ]
 }
