@@ -97,7 +97,8 @@ owe nothing:
   ` (#N)` is one;
 - a revert of a revert titled in git's `Revert "…"` form, which reapplies a
   change;
-- a revert that a later commit on the same branch reverts again.
+- a revert that a later commit on the same branch reverts again, while that
+  later commit is not itself reverted: in an odd chain the first still owes.
 
 Every other revert owes a row, a deliberate rollback included. So does a
 revert of a commit titled in prose, even when its body carries git's line:

@@ -20,7 +20,8 @@
  * never landed, so a run can be green locally and red in CI.
  *
  * A revert that a later commit on the same branch reverts again owes nothing:
- * the branch as a whole undoes nothing.
+ * the branch as a whole undoes nothing. Only a revert still standing undoes
+ * one, so an odd chain of reverts on the branch leaves the first one owing.
  *
  * ## The detector — `classifyRevert`, not a second one
  *
@@ -102,7 +103,8 @@ export function readIncidentCaseObligation(
   const set = readIncidentCases(root);
   if (set.reading === "REFUSED") return { reading: "REFUSED", problems: set.problems };
 
-  const log = git(root, ["log", "--no-merges", `--format=${BRANCH_FORMAT}`, `${base}..HEAD`, "--"]);
+  // --topo-order: newest first, and never a commit before one that names it.
+  const log = git(root, ["log", "--no-merges", "--topo-order", `--format=${BRANCH_FORMAT}`, `${base}..HEAD`, "--"]);
   if (log.status !== 0) return unmeasured(`git log ${base}..HEAD failed (${log.err})`);
   const records = log.out
     .split("\x1e")
@@ -137,8 +139,13 @@ export function readIncidentCaseObligation(
     return { sha, message };
   });
   // A revert a later commit on this branch reverts again is undone before
-  // it lands, so the branch as a whole reverts nothing there.
-  const undone = new Set(commits.flatMap(c => revertLines(c.message)));
+  // it lands, so the branch as a whole reverts nothing there. Only a live
+  // revert undoes: newest first, a commit already undone undoes nothing, so
+  // in R1 <- R2 <- R3 the third undoes the second and the first stays live.
+  const undone = new Set<string>();
+  for (const c of commits) {
+    if (!undone.has(c.sha)) for (const named of revertLines(c.message)) undone.add(named);
+  }
   const isRevert = (message: string) => {
     const [subject = "", ...rest] = message.split("\n");
     return classifyRevert(subject, rest.join("\n"), landed);
