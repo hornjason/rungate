@@ -1170,6 +1170,15 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(read().session.written_at).toBe(stamp.written_at);
   });
 
+  it("a half stamp on a session HEAD already stamps is completed from HEAD, not persisted", () => {
+    const stamp = { base: "a".repeat(40), written_at: "2026-11-01T00:00:00.000Z" };
+    put(record(11, stamp));
+    g.commit("session 11 stamped");
+    put(record(11, { base: stamp.base }));
+    expect(run().status).toBe(0);
+    expect(read().session.written_at).toBe(stamp.written_at);
+  });
+
   it("a stamp this session wrote on an earlier uncommitted run keeps its first instant", () => {
     // HEAD has session 10 stamped with origin's sha, the same base the new session will take.
     put(record(10, { base: origin, written_at: "2026-11-01T00:00:00.000Z" }));
