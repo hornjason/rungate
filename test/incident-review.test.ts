@@ -49,67 +49,104 @@ function templateSkeleton(guide: string): string | null {
   return m ? m[1] : null;
 }
 
-/** `## ` headings of a markdown document, outside fences. */
-function sectionHeadings(doc: string): string[] {
-  return [...stripFences(doc).matchAll(/^## (.+?)\s*$/gm)].map((m) => m[1]);
-}
-
-function stripFences(doc: string): string {
-  return doc.replace(/^```[\s\S]*?^```$/gm, "");
+/** What the one reader makes of a review: its title, header-table rows and `## ` sections. */
+interface Reading {
+  /** The first `# ` line outside a fence, trimmed; null when there is none. */
+  title: string | null;
+  /** `## ` headings outside fences, in order. */
+  headings: string[];
+  /** Heading → what is under it, up to the next `## ` heading outside a fence (first of a heading wins). */
+  sections: Map<string, { body: string; text: string }>;
+  /** `| label | value |` rows outside fences. The first row of a label wins: the header table comes first. */
+  rows: Map<string, string>;
 }
 
 /**
- * The text under a `## ` heading, up to the next `## ` heading, trimmed. A
- * `## ` line inside a fence is neither the heading nor the end, but the
- * fence's text is kept, so a section holding only a log excerpt is answered.
+ * The only function in this file that reads fence lines. A fence opens on a
+ * line of three or more backticks and closes on a line of only backticks, at
+ * least as many, with trailing whitespace allowed (CommonMark); an unclosed
+ * fence runs to the end. A `# `, `## ` or table line inside one is not read.
+ *
+ * `body` keeps a section's fence lines and text, so a section holding only a
+ * log excerpt is answered; `text` drops the fence lines, so an empty fence is
+ * not.
  */
-function sectionBody(doc: string, heading: string): string | null {
-  const lines = doc.split("\n");
-  let fenced = false;
-  let start = -1;
-  let end = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith("```")) fenced = !fenced;
-    else if (fenced || !lines[i].startsWith("## ")) continue;
-    else if (start < 0) {
-      if (lines[i].trim() === `## ${heading}`) start = i + 1;
-    } else {
-      end = i;
-      break;
+function readReview(doc: string): Reading {
+  const reading: Reading = { title: null, headings: [], sections: new Map(), rows: new Map() };
+  let fence = 0; // length of the open fence's backticks; 0 when none is open
+  let open: { heading: string; body: string[]; text: string[] } | null = null;
+  const close = () => {
+    if (open && open.heading && !reading.sections.has(open.heading)) {
+      reading.sections.set(open.heading, { body: open.body.join("\n").trim(), text: open.text.join("\n").trim() });
+    }
+    open = null;
+  };
+  for (const line of doc.split("\n")) {
+    const ticks = /^ {0,3}(`{3,})(.*)$/.exec(line);
+    const closes = ticks !== null && fence > 0 && ticks[1].length >= fence && ticks[2].trim() === "";
+    const opens = ticks !== null && fence === 0 && !ticks[2].includes("`");
+    if (opens || closes) {
+      fence = opens ? ticks![1].length : 0;
+      open?.body.push(line);
+      continue;
+    }
+    if (fence > 0) {
+      open?.body.push(line);
+      open?.text.push(line);
+      continue;
+    }
+    if (line.startsWith("## ")) {
+      close();
+      const heading = line.slice(3).trim();
+      if (heading) reading.headings.push(heading);
+      open = { heading, body: [], text: [] };
+      continue;
+    }
+    const title = /^#(?:[ \t]+(.*))?$/.exec(line);
+    if (title && reading.title === null && open === null) {
+      reading.title = (title[1] ?? "").trim();
+      continue;
+    }
+    open?.body.push(line);
+    open?.text.push(line);
+    const row = /^\|([^|\n]*)\|([^|\n]*)\|\s*$/.exec(line);
+    if (row) {
+      const label = row[1].trim();
+      if (label && !/^-+$/.test(label) && !reading.rows.has(label)) reading.rows.set(label, row[2].trim());
     }
   }
-  return start < 0 ? null : lines.slice(start, end).join("\n").trim();
+  close();
+  return reading;
 }
 
+/** `## ` headings of a markdown document, outside fences. */
+const sectionHeadings = (doc: string): string[] => readReview(doc).headings;
+
+/** The text under a `## ` heading, fences kept, trimmed; null when there is no such heading. */
+const sectionBody = (doc: string, heading: string): string | null => readReview(doc).sections.get(heading)?.body ?? null;
+
+/** `| label | value |` rows outside fences, label → value. */
+const tableRows = (doc: string): Map<string, string> => readReview(doc).rows;
+
 /**
- * Blank, or only a stub such as `TBD`, `TODO` or `?`: either way it answers
- * nothing. Fence lines are not an answer, so an empty fence, or one holding
- * only a stub, is blank too.
+ * Blank, or only a stub such as `TBD`, `TODO`, `?` or `<TBD>`, however it is
+ * dressed (`**TBD**`, `- TBD`, `> TBD`): either way it answers nothing. Takes
+ * fence-free text, which is what the reader's `text` is.
  */
 function unanswered(text: string): boolean {
-  const prose = text
-    .split("\n")
-    .filter((l) => !l.trimStart().startsWith("```"))
-    .join("\n");
-  return /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(prose.trim());
+  return text.split("\n").every((line) => {
+    const bare = line
+      .trim()
+      .replace(/^(?:(?:[-*+>]|\d+[.)])\s+)+/, "")
+      .replace(/[*_~`]/g, "")
+      .trim();
+    return /^<[^<>]*>$/.test(bare) || /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(bare);
+  });
 }
 
 /** The skeleton's own `<…>` placeholders, so `Array<string>` in a review is not one. */
 function placeholders(skeleton: string): string[] {
   return [...new Set([...skeleton.matchAll(/<[^>\n]+>/g)].map((m) => m[0]))];
-}
-
-/**
- * `| label | value |` rows outside fences, label → value. The first row of a
- * label wins: the header table comes first, so a later table cannot answer it.
- */
-function tableRows(doc: string): Map<string, string> {
-  const rows = new Map<string, string>();
-  for (const m of stripFences(doc).matchAll(/^\|([^|\n]*)\|([^|\n]*)\|\s*$/gm)) {
-    const label = m[1].trim();
-    if (label && !/^-+$/.test(label) && !rows.has(label)) rows.set(label, m[2].trim());
-  }
-  return rows;
 }
 
 /**
@@ -123,21 +160,28 @@ function tableRows(doc: string): Map<string, string> {
  */
 function reviewViolations(review: string, skeleton: string, layers: string[]): string[] {
   const out: string[] = [];
+  const read = readReview(review);
+  const left = placeholders(skeleton);
+  // A skeleton placeholder is reported once, as left in, not again as blank.
+  const blank = (text: string) => unanswered(text) && !left.includes(text.trim());
+  if (read.title === null) out.push("missing title");
+  else if (blank(read.title)) out.push("blank title");
   for (const heading of sectionHeadings(skeleton)) {
-    const body = sectionBody(review, heading);
-    if (body === null) out.push(`missing section: ${heading}`);
-    else if (unanswered(body)) out.push(`blank section: ${heading}`);
+    const section = read.sections.get(heading);
+    if (section === undefined) out.push(`missing section: ${heading}`);
+    else if (blank(section.text)) out.push(`blank section: ${heading}`);
   }
-  const rows = tableRows(review);
   for (const label of tableRows(skeleton).keys()) {
-    if (!rows.has(label)) out.push(`missing table row: ${label}`);
-    else if (unanswered(rows.get(label)!)) out.push(`blank table row: ${label}`);
+    const value = read.rows.get(label);
+    if (value === undefined) out.push(`missing table row: ${label}`);
+    else if (blank(value)) out.push(`blank table row: ${label}`);
   }
-  for (const p of placeholders(skeleton)) if (review.includes(p)) out.push(`placeholder left in: ${p}`);
-  const answer = sectionBody(review, LAYER_QUESTION);
-  if (answer) {
+  for (const p of left) if (review.includes(p)) out.push(`placeholder left in: ${p}`);
+  const answer = read.sections.get(LAYER_QUESTION);
+  if (answer?.text) {
     // The bold label may end the sentence: `**Layer 2 — AI review on every PR.**`
-    const named = answer.match(/^\*\*(Layer [0-9/]+ — .+?)[.:]?\*\*(.*)/s);
+    // It opens the answer itself, not a fence holding one.
+    const named = answer.body.startsWith("**") ? answer.text.match(/^\*\*(Layer [0-9/]+ — .+?)[.:]?\*\*(.*)/s) : null;
     if (!named) out.push(`the layer answer does not open with a bold layer name`);
     else if (!layers.includes(named[1])) out.push(`the layer answer names no spec layer: ${named[1]}`);
     else if (unanswered(named[2])) out.push(`the layer answer gives no reason`);
