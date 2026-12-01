@@ -35,18 +35,18 @@ const LAYER_QUESTION = "Which layer should have caught it";
 
 /** `### Layer 1 — before the PR` → `Layer 1 — before the PR`, in spec order. */
 function specLayers(spec: string): string[] {
-  return [...spec.matchAll(/^### (Layer [0-9/]+ — .+?)\s*$/gm)].map((m) => m[1]);
+  return [...readReview(spec).prose.matchAll(/^### (Layer [0-9/]+ — .+?)\s*$/gm)].map((m) => m[1]);
 }
 
 /** The `- **Layer … — …**` entries of the guide's layer list, in order. */
 function guideLayers(guide: string): string[] {
-  return [...guide.matchAll(/^- \*\*(Layer [0-9/]+ — .+?)\*\*/gm)].map((m) => m[1]);
+  return [...readReview(guide).prose.matchAll(/^- \*\*(Layer [0-9/]+ — .+?)\*\*/gm)].map((m) => m[1]);
 }
 
 /** The body of the guide's first ```markdown fence: the skeleton a review copies. */
 function templateSkeleton(guide: string): string | null {
-  const m = guide.match(/^```markdown\n([\s\S]*?)^```$/m);
-  return m ? m[1] : null;
+  const fence = readReview(guide).fences.find((f) => f.info === "markdown");
+  return fence ? fence.body + "\n" : null;
 }
 
 /** What the one reader makes of a review: its title, header-table rows and `## ` sections. */
@@ -59,16 +59,20 @@ interface Reading {
   sections: Map<string, { body: string; text: string; prose: string }>;
   /** `| label | value |` rows before the first `## ` heading and outside fences: the header table, not a section body. */
   rows: Map<string, string>;
+  /** Every line outside a fence, joined: what a line-pattern read should see. */
+  prose: string;
+  /** Each fence's info string and body (its lines, without the fence lines). */
+  fences: { info: string; body: string }[];
 }
 
 /**
- * The one reader of a review's fence lines. A fence opens on a
+ * The one reader of fence lines in this file. A fence opens on a
  * line of three or more backticks and closes on a line of only backticks, at
  * least as many, with trailing whitespace allowed (CommonMark); an unclosed
  * fence runs to the end. Tilde fences are not read: reviews do not use them. A `# `, `## ` or table line inside one is not read.
  * A leading `---` front-matter block is skipped, so a `#` comment in it is not the title.
- * `templateSkeleton` matches the guide's own skeleton fence separately (a
- * follow-up); this is the only reader of fences in a review.
+ * `specLayers`, `guideLayers` and `templateSkeleton` read the spec and the guide
+ * through it too, so a layer-looking line inside a fence is not a layer.
  *
  * `body` keeps a section's fence lines and text, so a section holding only a
  * log excerpt is answered; `text` drops the fence lines, so an empty fence is
@@ -76,7 +80,9 @@ interface Reading {
  * fenced example.
  */
 function readReview(doc: string): Reading {
-  const reading: Reading = { title: null, headings: [], sections: new Map(), rows: new Map() };
+  const reading: Reading = { title: null, headings: [], sections: new Map(), rows: new Map(), prose: "", fences: [] };
+  const prose: string[] = [];
+  let cur: { info: string; body: string[] } | null = null;
   let fence = 0; // length of the open fence's backticks; 0 when none is open
   let open: { heading: string; body: string[]; text: string[]; prose: string[] } | null = null;
   const close = () => {
@@ -105,10 +111,16 @@ function readReview(doc: string): Reading {
     const opens = ticks !== null && fence === 0 && !ticks[2].includes("`");
     if (opens || closes) {
       fence = opens ? ticks![1].length : 0;
+      if (opens) cur = { info: ticks![2].trim(), body: [] };
+      else if (cur) {
+        reading.fences.push({ info: cur.info, body: cur.body.join("\n") });
+        cur = null;
+      }
       open?.body.push(line);
       continue;
     }
     if (fence > 0) {
+      cur?.body.push(line);
       open?.body.push(line);
       open?.text.push(line);
       continue;
@@ -125,6 +137,7 @@ function readReview(doc: string): Reading {
       reading.title = (title[1] ?? "").trim();
       continue;
     }
+    prose.push(line);
     open?.body.push(line);
     open?.text.push(line);
     open?.prose.push(line);
@@ -136,6 +149,8 @@ function readReview(doc: string): Reading {
     }
   }
   close();
+  if (cur) reading.fences.push({ info: cur.info, body: cur.body.join("\n") }); // unclosed: runs to the end
+  reading.prose = prose.join("\n");
   return reading;
 }
 
@@ -149,7 +164,7 @@ const sectionBody = (doc: string, heading: string): string | null => readReview(
 const tableRows = (doc: string): Map<string, string> => readReview(doc).rows;
 
 /** `<https://…>` or `<a@b.c>`: a link is an answer, not a placeholder. */
-const AUTOLINK = /^<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>[.:]?$/i;
+const AUTOLINK = /^<(?:(?:https?|ftp|mailto|file):[^\s<>]+|[^\s<>@]+@[^\s<>]+)>[.:]?$/i;
 
 /**
  * Blank, or only a stub such as `TBD`, `TODO`, `?` or `<TBD>`, however it is
@@ -418,6 +433,13 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     // A `#` comment in front matter is not the title.
     expect(readReview("---\n# owner note\n---\n#\n## A\n").title).toBe("");
     expect(readReview("\uFEFF\n\n---\n# owner note\n---\n#\n## A\n").title).toBe("");
+    // The spec, the guide and the skeleton are read through the same fence reader.
+    expect(specLayers("```\n### Layer 9 — fenced\n```\n### Layer 1 — real\n")).toEqual(["Layer 1 — real"]);
+    expect(guideLayers("```\n- **Layer 9 — fenced**\n```\n- **Layer 1 — real**\n")).toEqual(["Layer 1 — real"]);
+    expect(templateSkeleton("````markdown\n## A\n```\ninner\n```\n## B\n````\n")).toBe("## A\n```\ninner\n```\n## B\n");
+    expect(unanswered("<TBD:>")).toBe(true);
+    expect(unanswered("<what:happened>")).toBe(true);
+    expect(unanswered("<https://example.com/x>")).toBe(false);
     // A fenced example in the risky-paths section names no path.
     expect(riskyPaths("## The risky paths\n\n```\n- `docs/example/` — x\n```\n- `lib/` — y\n")).toEqual(["lib"]);
     expect(riskyPaths("## Elsewhere\n\n- `.github/workflows/` — x\n")).toEqual([]);
