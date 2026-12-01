@@ -29,7 +29,8 @@
  *
  * ## What it changes on a board it did not make
  *
- * Nothing it did not add. An adopted board keeps every field and option, with
+ * Nothing it did not add, except the built-in automations in AUTOMATIONS_OFF,
+ * which it deletes when enabled. An adopted board keeps every field and option, with
  * their ids, and gains only the missing lanes, the Criteria field, a board
  * view, and every open issue of the repository it does not hold yet (#2941),
  * except what the update bot opened (#3248). It never removes an item. GitHub's default Status options are replaced only on rungate's own
@@ -59,6 +60,9 @@ export const STATUS_FIELD = "Status";
 export const CRITERIA_FIELD = "Criteria";
 export const BOARD_VIEW_NAME = "Board";
 
+/** The built-in automation that adds items by a filter, which cannot exclude an author (#3280). */
+export const AUTO_ADD_AUTOMATION = "Auto-add to project";
+
 /**
  * The built-in automations that write lanes `board-flow` owns: "Item closed"
  * moves every closed item to Done whatever its close reason, and "Pull request
@@ -67,8 +71,21 @@ export const BOARD_VIEW_NAME = "Board";
  * (`.github/workflows/board-flow.yml`'s header). "Pull request merged" stays:
  * it moves the pull request's own card, which nothing else writes. GitHub's
  * API has no switch for these, only `deleteProjectV2Workflow`.
+ *
+ * "Auto-add to project" (#3280) is the third, and a different kind: it writes
+ * no lane, it adds items. Its filter has no `author:` qualifier, so it cannot
+ * exclude the update bot, and it adds an item whenever it is created or
+ * updated, which Renovate does to the Dependency Dashboard on every run.
+ * `board-intake` already adds what the board should hold and skips the bot's
+ * (SC-2828), so Auto-add off leaves it the one producer of items opened from
+ * then on. Open pull requests that predate the board are not backfilled (only
+ * open issues are, #2941); that gap is a follow-up on #3319. It turns off only
+ * when enabled; one that is already off is left as it is. Decided by default
+ * on #3280. The turn-off is a deletion (`deleteProjectV2Workflow`), so it is
+ * undone by recreating the workflow on the board's Workflows page, and by
+ * removing the name here.
  */
-export const AUTOMATIONS_OFF = ["Item closed", "Pull request linked to issue"] as const;
+export const AUTOMATIONS_OFF = ["Item closed", "Pull request linked to issue", AUTO_ADD_AUTOMATION] as const;
 
 /** The title rungate gives a board it makes, and the one it resumes by. */
 export function boardTitle(repo: string): string {
@@ -191,7 +208,12 @@ export type BoardStep =
 const newOption = (name: string) => ({ name, color: "GRAY", description: "" });
 
 /** One line per step, as the run prints it. */
-export function describeStep(s: BoardStep, repo: string): string {
+export /** GitHub's API can only delete a workflow, so the line says so: its filter goes with it. */
+function turnOffText(name: string): string {
+  return `turn off the built-in automation "${name}" (deleted: GitHub's API has no switch, and its filter goes with it)`;
+}
+
+function describeStep(s: BoardStep, repo: string): string {
   switch (s.kind) {
     case "link-repository":
       return `link the project to ${repo}`;
@@ -206,7 +228,7 @@ export function describeStep(s: BoardStep, repo: string): string {
     case "create-view":
       return `create a board view, "${BOARD_VIEW_NAME}", by ${STATUS_FIELD}`;
     case "turn-off-automation":
-      return `turn off the built-in automation "${s.name}"`;
+      return turnOffText(s.name);
   }
 }
 
@@ -245,6 +267,9 @@ export function boardPlan(p: ProjectReading, repo: string, fresh: boolean): { st
   if (!p.views.some(v => v.layout === "BOARD_LAYOUT")) steps.push({ kind: "create-view" });
 
   for (const name of AUTOMATIONS_OFF) {
+    // board-intake covers this repository only, so Auto-add on a board that
+    // also links other repositories is left on: it may be their only producer.
+    if (name === AUTO_ADD_AUTOMATION && p.linkedRepositories.some(r => r.toLowerCase() !== repo.toLowerCase())) continue;
     for (const w of p.workflows.filter(x => x.name === name && x.enabled)) steps.push({ kind: "turn-off-automation", id: w.id, name });
   }
   return { steps };
@@ -333,7 +358,12 @@ export async function boardInit(opts: {
               describeStep({ kind: "link-repository" }, repo),
               describeStep({ kind: "set-status-options", fieldId: "", options: [], added: [...BOARD_STATUS_OPTIONS], replace: true }, repo),
               ...(["create-criteria-field", "create-view"] as const).map(kind => describeStep({ kind }, repo)),
-              ...AUTOMATIONS_OFF.map(name => `turn off the built-in automation "${name}"`),
+              // Whether GitHub lists Auto-add enabled on a new project is
+              // unverified (#3280), so the preview names every automation the
+              // write may turn off, and says Auto-add only goes when it is on.
+              ...AUTOMATIONS_OFF.map(name => name === AUTO_ADD_AUTOMATION
+                ? `${turnOffText(name)} if it is on and the board links only this repository`
+                : turnOffText(name)),
               ...addSteps(lacking),
             ],
             leftOff,
