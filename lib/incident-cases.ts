@@ -151,7 +151,7 @@ export interface IncidentCandidate {
   fixKind: FixKind;
   fixedBy: number[];
   /**
-   * For a revert, the number in its quoted title when the title carries one.
+   * For a revert, the number ending its quoted title as ` (#N)`, when it does.
    * Otherwise, and for every fix-forward, null: a person names it.
    */
   causedBy: number | null;
@@ -172,11 +172,15 @@ export type CandidateReading =
  * squash: 12 was reverted by 15. A local `git revert` has no trailing number.
  * Nothing else may follow the closing quote, so `Revert "flag" removal (#30)`
  * is not a revert (round 2 of #3120).
+ *
+ * The cause is read from the same squash suffix inside the quotes, ` (#12)`
+ * ending the title, and from nowhere else in it. `fix(#1103): …` names an
+ * issue, and a revert of such a commit with no suffix names no cause (#3125).
  */
 export function revertOf(subject: string): { reverted: number | null; revertPr: number | null } | null {
   const m = /^Revert "(.*)"(?: \(#(\d+)\))?$/.exec(subject);
   if (m === null) return null;
-  const inner = [...m[1]!.matchAll(/\(#(\d+)\)/g)].pop();
+  const inner = / \(#(\d+)\)$/.exec(m[1]!);
   return { reverted: inner ? Number(inner[1]) : null, revertPr: m[2] === undefined ? null : Number(m[2]) };
 }
 
