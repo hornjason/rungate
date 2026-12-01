@@ -43,11 +43,12 @@ remote.
    work only), given only that diff and the issue, not your notes or
    reasoning. Fix what it finds that is real, commit, and
    run {{TEST_COMMAND}} again, so the body shows the last run's output.
-   Keep its findings for the body.
+   Keep its findings for the body, which puts them under `## Pre-PR review`.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
-   test command with its verbatim output, and the review's findings.
+   test command with its verbatim output, and the review's findings under
+   the heading `## Pre-PR review`, or that it found none.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
