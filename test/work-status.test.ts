@@ -1985,7 +1985,7 @@ describe("#2965: a board offering no pickable work while open issues are off it 
 });
 
 /**
- * ADR-035 row 1b (SC-2831): the two readers say what the writer does.
+ * ADR-035 row 1b: the two readers say what the writer does.
  *
  * Row 1a made Ready draw an unplaced issue. Until these readers follow, the
  * report tells a session that Ready "never draws" them, while the writer is
@@ -1994,7 +1994,10 @@ describe("#2965: a board offering no pickable work while open issues are off it 
  * The fixture is row 1a's: every eligible shape of unplaced issue, two held
  * out, one expedited, one placed.
  */
-describe("SC-2831: work-status and board-mirror name the unplaced cards Ready holds", () => {
+// Not a claim on the criterion: its text also has board-ready naming each
+// unplaced card, and board-ready prints a count of the held-out ones only
+// (row 1a's choice), so ticking from here would overstate it.
+describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards Ready holds", () => {
   const PREFIX = "Pipeline";
   const card = (
     number: number,
@@ -2028,7 +2031,8 @@ describe("SC-2831: work-status and board-mirror name the unplaced cards Ready ho
     const text = reading.lines.join("\n");
     expect(text).toMatch(/#14 #11 #15 #16/);
     expect(text).toContain("unplaced");
-    expect(text, "the first reading counts placed and unplaced apart").toMatch(/2 placed/);
+    expect(text, "the first reading counts placed and unplaced apart").toMatch(/1 placed/);
+    expect(text, "an expedited card with no milestone is counted as expedited, not as placed or unplaced").toMatch(/1 work-this-next/);
     expect(text).toMatch(/4 unplaced/);
   });
 

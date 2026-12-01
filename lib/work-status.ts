@@ -667,7 +667,7 @@ function heldOutBy(labels: readonly string[]): string[] {
 }
 
 /**
- * ADR-035 row 1b (SC-2831): what Ready draws from the candidates, said the way
+ * ADR-035 row 1b: what Ready draws from the candidates, said the way
  * the writer decides it.
  *
  * Membership is `scopedCandidates` and order is `readyOrderFor` — the same two
@@ -692,11 +692,13 @@ export function readyScopeLines(
 } {
   const scoped = scopedCandidates(candidates, active, honoured);
   const drawn = [...scoped.inScope].sort(readyOrderFor(enginePrefix, honoured));
-  const unplaced = drawn.filter(r => placementOf(r, enginePrefix, honoured).tier === "UNPLACED");
+  const tierOf = (r: Rankable) => placementOf(r, enginePrefix, honoured).tier;
+  const unplaced = drawn.filter(r => tierOf(r) === "UNPLACED");
+  const expedited = drawn.filter(r => tierOf(r) === "NEXT");
   const heldOut = scoped.outOfScope.map(r => ({ number: r.number, labels: heldOutBy(r.labels) }));
   const lines = [
-    `  Ready draws ${drawn.length} of ${total}: ${drawn.length - unplaced.length} placed, ` +
-      `${unplaced.length} unplaced (no milestone, or a milestone with no phase in its title), ` +
+    `  Ready draws ${drawn.length} of ${total} eligible: ${expedited.length} work-this-next, ` +
+      `${drawn.length - unplaced.length - expedited.length} placed, ${unplaced.length} unplaced (no milestone, or a milestone with no phase in its title), ` +
       "which rank after every placed issue (ADR-035)",
   ];
   if (unplaced.length > 0) {

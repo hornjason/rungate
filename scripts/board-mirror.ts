@@ -920,7 +920,7 @@ export async function main(argv: string[]): Promise<number> {
         // fresh here one pull request later, with the fix exported and
         // in the tree. `test/board-ready-rule.test.ts` now refuses the
         // string anywhere but its own binding.
-        console.log(`    #${c.item.number} eligible but held: ${heldReason(occ)}`);
+        console.log(`    #${c.item.number} (${placementCell(c.item.milestone)}) eligible but held: ${heldReason(occ)}`);
       }
       for (const c of readyWritable) {
         console.log(`    #${c.item.number}  ${c.item.status || "(none)"} -> ${c.to}  (${placementCell(c.item.milestone)}; ${c.item.blockedByOpen} open of ${c.item.blockedByTotal} blockers, ${c.item.assignees} assignee(s))`);

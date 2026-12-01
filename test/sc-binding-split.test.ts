@@ -645,11 +645,7 @@ const UNCLAIMED_RATCHET = 150;
 // drill's record in docs/guides/AI-REVIEW-ROLLBACK.md, a reading of a guide's
 // table that no registered pattern expresses; test/ai-review-review-pin.test.ts
 // names it (2026-12-01).
-// 236: SC-2831 (#3316) ticked by `sync-sc-status --only SC-2831` — what Ready
-// draws and how the two readers name it, a reading of the writer's scope and
-// of printed lines that no registered pattern expresses; the SC-2831 describe
-// in test/work-status.test.ts names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 236;
+const CLAIMED_UNBINDABLE = 235;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
