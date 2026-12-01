@@ -59,6 +59,9 @@ export const STATUS_FIELD = "Status";
 export const CRITERIA_FIELD = "Criteria";
 export const BOARD_VIEW_NAME = "Board";
 
+/** The built-in automation that adds items by a filter, which cannot exclude an author (#3280). */
+export const AUTO_ADD_AUTOMATION = "Auto-add to project";
+
 /**
  * The built-in automations that write lanes `board-flow` owns: "Item closed"
  * moves every closed item to Done whatever its close reason, and "Pull request
@@ -67,8 +70,18 @@ export const BOARD_VIEW_NAME = "Board";
  * (`.github/workflows/board-flow.yml`'s header). "Pull request merged" stays:
  * it moves the pull request's own card, which nothing else writes. GitHub's
  * API has no switch for these, only `deleteProjectV2Workflow`.
+ *
+ * "Auto-add to project" (#3280) is the third, and a different kind: it writes
+ * no lane, it adds items. Its filter has no `author:` qualifier, so it cannot
+ * exclude the update bot, and it adds an item whenever it is created or
+ * updated, which Renovate does to the Dependency Dashboard on every run.
+ * `board-intake` already adds what the board should hold and skips the bot's
+ * (SC-2828), so Auto-add off leaves it the one producer. It turns off only
+ * when enabled; one that is already off is left as it is. Decided by default
+ * on #3280, reversible by re-enabling it on the board's Workflows page and
+ * removing the name here.
  */
-export const AUTOMATIONS_OFF = ["Item closed", "Pull request linked to issue"] as const;
+export const AUTOMATIONS_OFF = ["Item closed", "Pull request linked to issue", AUTO_ADD_AUTOMATION] as const;
 
 /** The title rungate gives a board it makes, and the one it resumes by. */
 export function boardTitle(repo: string): string {
@@ -333,7 +346,9 @@ export async function boardInit(opts: {
               describeStep({ kind: "link-repository" }, repo),
               describeStep({ kind: "set-status-options", fieldId: "", options: [], added: [...BOARD_STATUS_OPTIONS], replace: true }, repo),
               ...(["create-criteria-field", "create-view"] as const).map(kind => describeStep({ kind }, repo)),
-              ...AUTOMATIONS_OFF.map(name => `turn off the built-in automation "${name}"`),
+              // A new project lists Auto-add switched off (unverified against
+              // GitHub, #3280), so the preview names the two the write turns off.
+              ...AUTOMATIONS_OFF.filter(name => name !== AUTO_ADD_AUTOMATION).map(name => `turn off the built-in automation "${name}"`),
               ...addSteps(lacking),
             ],
             leftOff,
