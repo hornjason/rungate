@@ -579,8 +579,9 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
 
 /**
  * #3259: the two instructions that send an agent to the pre-PR review name the
- * heading its findings go under, and it is a heading the reader behind the
- * CRC-A2 warning accepts (`prePrEvidenceViolations`, ADR-033 decision 3).
+ * heading its findings go under, and it is a heading the reader behind
+ * the warning about CRC-A2 accepts (`prePrEvidenceViolations`, ADR-033
+ * decision 3).
  * Before this, the direct rule said "put its findings in the PR body" and the
  * work loop said "the review's findings": an agent following either exactly
  * could do the review and still draw the warning.
