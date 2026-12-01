@@ -1136,6 +1136,39 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(read().session.written_at).not.toBe(carried.written_at);
   });
 
+  it("a carried stamp is dropped, not kept, when origin/main does not resolve", () => {
+    const carried = { base: "a".repeat(40), written_at: "2026-11-01T00:00:00.000Z" };
+    put(record(11, carried));
+    g.commit("session 11 stamped");
+    g.git("update-ref", "-d", "refs/remotes/origin/main");
+    put(record(12, carried));
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("UNMEASURED");
+    expect(read().session.base).toBeUndefined();
+    expect(read().session.written_at).toBeUndefined();
+  });
+
+  it("a null or malformed stamp is reported UNMEASURED, not kept as a span", () => {
+    put(record(11, { base: null, written_at: null }));
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).toContain("not a commit and an instant");
+  });
+
+  it("a stamp this session wrote on an earlier uncommitted run keeps its first instant", () => {
+    // HEAD has session 10 stamped with origin's sha, the same base the new session will take.
+    put(record(10, { base: origin, written_at: "2026-11-01T00:00:00.000Z" }));
+    g.commit("session 10 stamped");
+    put(record(11));
+    expect(run().status).toBe(0);
+    const first = read().session;
+    expect(first.base).toBe(origin);
+    run();
+    expect(read().session, "a second run moved the first-write instant").toEqual(first);
+  });
+
   it("--check writes nothing, so it stamps nothing", () => {
     put(record(11));
     const bytes = readFileSync(join(t.root, "project-state.json"), "utf-8");
