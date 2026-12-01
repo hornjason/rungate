@@ -1125,5 +1125,8 @@ describe("#3146: the logins agents post as are read from the rungate config, and
     expect(() => read({ review: { agentLogins: ["hornjason", 3] } })).toThrow(/review\.agentLogins/);
     expect(() => read({ review: { agentLogins: [" "] } })).toThrow(/review\.agentLogins/);
     expect(() => read({ review: "agents" })).toThrow(/review/);
+    // Review of #3209: `"review": null` is present and malformed, not absent.
+    expect(() => read({ review: null })).toThrow(/`review` is null/);
+    expect(() => read({ review: { agentLogins: null } })).toThrow(/review\.agentLogins/);
   });
 });
