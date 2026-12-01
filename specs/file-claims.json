@@ -585,6 +585,15 @@
         "test/scaffold-load-harness-config.test.ts"
       ],
       "issue": 3140
+    },
+    {
+      "owner": "w/2801-rg-w77",
+      "paths": [
+        "scripts/update-project-state.ts",
+        "test/helpers/project-state-temp-root.ts",
+        "test/update-project-state.test.ts"
+      ],
+      "issue": 2801
     }
   ]
 }
