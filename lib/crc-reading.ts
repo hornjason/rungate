@@ -50,6 +50,8 @@
  */
 
 import {
+  AI_REVIEW_LEDGER_COMMENT_MARKER,
+  AI_REVIEW_LEDGER_MERGE_KEY,
   AI_REVIEW_LEDGER_READ,
   AI_REVIEW_LEDGER_VERSION_KEY,
   AI_REVIEW_TRUNCATION_STATED,
@@ -420,6 +422,27 @@ function* countedRounds(
 export interface CrcVersions {
   readonly recorded: Readonly<Record<string, number>>;
   readonly unrecorded: number;
+  /**
+   * Present when some rounds named no version of their own and the tally
+   * gave them one from outside the round (#3200). Absent means every number
+   * above was read off the rounds themselves.
+   */
+  readonly derived?: CrcVersionsDerivation;
+}
+
+/**
+ * The one way a version is derived for a round that records none: the
+ * `bunx rungate@<v>` pin in the review workflow at the round's `merge` commit.
+ */
+export const CRC_VERSIONS_DERIVED_FROM = "pin-at-merge-sha";
+
+/** How a tally's derived versions were obtained (#3200). */
+export interface CrcVersionsDerivation {
+  readonly from: typeof CRC_VERSIONS_DERIVED_FROM;
+  /** The instant the ledgers were rebuilt at, from each comment's edit history. */
+  readonly asOf: string;
+  /** Rounds whose version was derived rather than read off the round. */
+  readonly rounds: number;
 }
 
 /** Tally the rounds `splitRoundKinds` counts, by the version each names. */
@@ -435,6 +458,213 @@ export function tallyVersions(entries: readonly CrcEntry[]): CrcVersions {
     else unrecorded++;
   }
   return { recorded, unrecorded };
+}
+
+/** The non-empty string a raw round holds under `key`, or `null`. */
+function roundString(raw: unknown, key: string): string | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const v = (raw as Record<string, unknown>)[key];
+  return typeof v === "string" && v !== "" ? v : null;
+}
+
+/**
+ * The one published version a review workflow's text pins, or `null`.
+ *
+ * Every `bunx rungate@<v>` in the job names the same pin when the generator
+ * wrote it. No pin, or two different ones, is a workflow nothing can
+ * attribute to one version, and that is `null`, never the first match.
+ */
+export function pinInWorkflow(text: string): string | null {
+  const pins = new Set([...text.matchAll(/bunx rungate@([0-9][0-9A-Za-z.+-]*)/g)].map(m => m[1]));
+  return pins.size === 1 ? [...pins][0] : null;
+}
+
+/**
+ * The version tally, with a version derived for every round that names none
+ * (#3200).
+ *
+ * A round's own `version` wins. Otherwise its `merge` sha, the commit the
+ * review job ran on, is handed to `pinAt`, which answers with the pin in the
+ * workflow at that commit or `null`. A round with no `merge`, or whose pin is
+ * `null`, stays `unrecorded`. The walk is `countedRounds`, the split's own, so
+ * the tally still sums to the split's `total`.
+ */
+export function deriveVersions(
+  entries: readonly CrcEntry[],
+  pinAt: (sha: string) => string | null,
+  asOf: string,
+): CrcVersions {
+  const recorded: Record<string, number> = {};
+  let unrecorded = 0;
+  let derivedRounds = 0;
+  for (const { raw } of countedRounds(entries)) {
+    let version = roundString(raw, AI_REVIEW_LEDGER_VERSION_KEY);
+    if (version === null) {
+      const sha = roundString(raw, AI_REVIEW_LEDGER_MERGE_KEY);
+      version = sha === null ? null : pinAt(sha);
+      if (version !== null) derivedRounds++;
+    }
+    if (version === null) unrecorded++;
+    else recorded[version] = (recorded[version] ?? 0) + 1;
+  }
+  return {
+    recorded,
+    unrecorded,
+    ...(derivedRounds > 0
+      ? { derived: { from: CRC_VERSIONS_DERIVED_FROM, asOf, rounds: derivedRounds } }
+      : {}),
+  };
+}
+
+/** One edit of a comment as GitHub keeps it: the whole body after the edit. */
+export interface CommentEdit {
+  readonly editedAt: string;
+  /** `null` when the edit was deleted from the history. */
+  readonly body: string | null;
+}
+
+/** A pull request's comment, with its edit history (#3200). */
+export interface HistoricComment {
+  readonly author: string | null;
+  readonly createdAt: string;
+  readonly body: string;
+  /** Every edit, the creation included, in any order. Empty: never edited. */
+  readonly edits: readonly CommentEdit[];
+  /** False when the history page did not carry every edit. */
+  readonly editsComplete: boolean;
+}
+
+/** A pull request as the backfill fetches it. */
+export interface HistoricPullRequest {
+  readonly number: number;
+  readonly mergedAt: string | null;
+  /** False when the comment page did not carry every comment. */
+  readonly commentsComplete: boolean;
+  readonly comments: readonly HistoricComment[];
+}
+
+/** A comment whose body at the instant asked about cannot be known. */
+export interface Unrebuildable {
+  readonly unrebuildable: string;
+  readonly detail: string;
+}
+
+/**
+ * A comment's body as it stood at `asOf`, from its edit history.
+ *
+ * `null` when the comment did not exist yet. An edit history that is cut
+ * short, or whose edit at that instant was deleted, cannot answer, and says
+ * so rather than handing back the body as it is now.
+ */
+export function commentBodyAsOf(comment: HistoricComment, asOf: number): string | null | Unrebuildable {
+  if (Date.parse(comment.createdAt) > asOf) return null;
+  if (comment.edits.length === 0) return comment.body;
+  if (!comment.editsComplete) {
+    return { unrebuildable: "EDIT_HISTORY_TRUNCATED", detail: "the edit history page did not carry every edit" };
+  }
+  let at: CommentEdit | null = null;
+  for (const e of comment.edits) {
+    const t = Date.parse(e.editedAt);
+    if (t <= asOf && (at === null || t > Date.parse(at.editedAt))) at = e;
+  }
+  if (at === null) {
+    return { unrebuildable: "NO_EDIT_BY_THEN", detail: `no edit at or before ${new Date(asOf).toISOString()}` };
+  }
+  if (at.body === null) {
+    return { unrebuildable: "EDIT_DELETED", detail: `the edit of ${at.editedAt} was deleted from the history` };
+  }
+  return at.body;
+}
+
+/**
+ * A pull request as a reading taken at `asOf` would have fetched it.
+ *
+ * The same choice `crc-reading`'s fetch makes, at that instant: the LAST
+ * comment by `ledgerAuthor` whose body carried the ledger marker, and
+ * `passed` only if it had merged by then.
+ */
+export function entryAsOf(
+  pr: HistoricPullRequest,
+  asOf: number,
+  ledgerAuthor: string,
+): CrcEntry | Unrebuildable {
+  let body: string | null = null;
+  for (const c of pr.comments) {
+    if (c.author !== ledgerAuthor) continue;
+    const then = commentBodyAsOf(c, asOf);
+    if (then !== null && typeof then === "object") {
+      return { unrebuildable: then.unrebuildable, detail: `#${pr.number}: ${then.detail}` };
+    }
+    if (then !== null && then.includes(AI_REVIEW_LEDGER_COMMENT_MARKER)) body = then;
+  }
+  return {
+    number: pr.number,
+    passed: pr.mergedAt !== null && Date.parse(pr.mergedAt) <= asOf,
+    truncated: !pr.commentsComplete,
+    body,
+  };
+}
+
+/** Why a stored row was not given a derived tally. */
+export interface CrcBackfillRefusal {
+  readonly refusal: "NOTHING_TO_BACKFILL" | "POPULATION_DIFFERS";
+  readonly detail: string;
+}
+
+/** Every field of a row that describes WHICH rounds it counted. */
+const POPULATION_FIELDS = [
+  "pullRequests",
+  "allRounds",
+  "measuredOnly",
+  "measuredOnlyEvicted",
+  "measuredOnlyEvictionUnknown",
+  "split",
+  "zeroMeasured",
+] as const satisfies readonly (keyof CrcReadingRow)[];
+
+/** JSON with object keys sorted, so equal values compare equal. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_k, v) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  );
+}
+
+/**
+ * Give a stored row the version tally it was taken without (#3200).
+ *
+ * `rebuilt` is the range as a reading at `asOf` would have fetched it. It is
+ * scored afresh, and **every population field must equal the stored row's**,
+ * or the backfill refuses, naming the fields. That is what makes a derived
+ * tally a statement about the rounds the reading counted rather than about
+ * whatever the ledgers hold today: an evicted round, a later round, or a
+ * different instant all move one of them. A row that already names a version
+ * for every round has nothing to backfill. Nothing but `versions` changes.
+ */
+export function backfillVersions(
+  stored: CrcReadingRow,
+  rebuilt: readonly CrcEntry[],
+  pinAt: (sha: string) => string | null,
+  asOf: string,
+): { readonly row: CrcReadingRow } | CrcBackfillRefusal {
+  if (stored.versions !== undefined && stored.versions.unrecorded === 0) {
+    return {
+      refusal: "NOTHING_TO_BACKFILL",
+      detail: `the row of ${stored.date} already names a version for every round`,
+    };
+  }
+  const fresh = takeCrcReading(rebuilt, stored.lo, stored.hi, stored.date);
+  const differ = POPULATION_FIELDS.filter(f => canonical(fresh[f]) !== canonical(stored[f]));
+  if (differ.length > 0) {
+    return {
+      refusal: "POPULATION_DIFFERS",
+      detail:
+        `the ledgers as of ${asOf} do not reproduce the row of ${stored.date}: ` +
+        differ.map(f => `${f} ${canonical(stored[f])} stored, ${canonical(fresh[f])} rebuilt`).join("; "),
+    };
+  }
+  return { row: { ...stored, versions: deriveVersions(rebuilt, pinAt, asOf) } };
 }
 
 /** One dated reading, as it is stored and as the spec renders it. */
@@ -571,6 +801,18 @@ export function renderCrcReading(row: CrcReadingRow): string[] {
       lines.push(`| not recorded | ${row.versions.unrecorded} | ${pct(row.versions.unrecorded, row.split.total)} |`);
     }
     lines.push("");
+    const d = row.versions.derived;
+    if (d !== undefined) {
+      // #3200. A derived version is not one the round recorded, and the
+      // table must not read as if it were.
+      lines.push(
+        `**${d.rounds} of the ${row.split.total} rounds name no version of their own, so theirs ` +
+          "is derived:** the `bunx rungate@<v>` pin in the review workflow at the round's `merge` " +
+          `commit, read from the ledgers as they stood at ${d.asOf}, rebuilt from each ledger ` +
+          "comment's edit history.",
+        "",
+      );
+    }
   }
   const unknown = row.measuredOnlyEvictionUnknown;
   if (row.measuredOnlyEvicted > 0 || unknown.length > 0) {

@@ -20,8 +20,17 @@ import {
   AI_REVIEW_LEDGER_READ,
 } from "../lib/ai-review-rounds.ts";
 import {
+  backfillVersions,
+  commentBodyAsOf,
   CRC_BLOCK_BEGIN,
   CRC_BLOCK_END,
+  CRC_VERSIONS_DERIVED_FROM,
+  deriveVersions,
+  entryAsOf,
+  pinInWorkflow,
+  type CrcReadingRow,
+  type HistoricComment,
+  type HistoricPullRequest,
   CRC_PREMISE_DUPLICATE,
   CRC_PREMISE_OUT_OF_RANGE,
   CRC_PREMISE_RANGE_NOT_COVERED,
@@ -1282,5 +1291,275 @@ describe("#3133: a reading tallies its rounds by the published version they ran 
     const text = renderCrcReading(before).join("\n");
     expect(text).not.toContain("published version");
     expect(text).not.toContain("not recorded");
+  });
+});
+
+describe("#3200: a stored row gets the version tally it was taken without", () => {
+  const BACKFILL = join(ROOT, "scripts/crc-version-backfill.ts");
+  const STORE = join(ROOT, "specs/crc-readings.json");
+  const SHA_A = "a".repeat(40);
+  const SHA_B = "b".repeat(40);
+  const workflowPinning = (...pins: string[]) =>
+    pins.map(p => `      - run: bunx rungate@${p} ai-review-findings`).join("\n");
+  const at = (round: number, merge: string) => ({ ...measured(round), merge });
+  const comment = (over: Partial<HistoricComment>): HistoricComment => ({
+    author: "github-actions",
+    createdAt: "2026-10-25T00:00:00Z",
+    body: "",
+    edits: [],
+    editsComplete: true,
+    ...over,
+  });
+
+  // The shape #1607 is in today: rounds 1 and 2 counted on 2026-10-28,
+  // evicted by 2026-11-05, and still held by the comment's first two edits.
+  const evicting = comment({
+    body: ledgerBody([at(3, SHA_B)], 2),
+    edits: [
+      { editedAt: "2026-11-05T00:00:00Z", body: ledgerBody([at(3, SHA_B)], 2) },
+      { editedAt: "2026-10-25T12:30:00Z", body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) },
+      { editedAt: "2026-10-25T00:00:00Z", body: ledgerBody([at(1, SHA_A)]) },
+    ],
+  });
+  const AS_OF = "2026-10-28T00:30:46Z";
+  const T = Date.parse(AS_OF);
+
+  test("a comment's body is the latest edit at or before the instant, never today's", () => {
+    expect(commentBodyAsOf(evicting, T)).toBe(ledgerBody([at(1, SHA_A), at(2, SHA_A)]));
+    expect(commentBodyAsOf(evicting, Date.parse("2026-10-25T06:00:00Z"))).toBe(ledgerBody([at(1, SHA_A)]));
+    expect(commentBodyAsOf(evicting, Date.parse("2026-11-06T00:00:00Z"))).toBe(ledgerBody([at(3, SHA_B)], 2));
+    // Not yet written, and never edited: both are answers, not refusals.
+    expect(commentBodyAsOf(evicting, Date.parse("2026-10-24T00:00:00Z"))).toBeNull();
+    expect(commentBodyAsOf(comment({ body: "x" }), T)).toBe("x");
+  });
+
+  test("a history that cannot answer says why, rather than handing back today's body", () => {
+    const cut = commentBodyAsOf({ ...evicting, editsComplete: false }, T);
+    expect(cut).toEqual(expect.objectContaining({ unrebuildable: "EDIT_HISTORY_TRUNCATED" }));
+    const deleted = commentBodyAsOf(
+      { ...evicting, edits: evicting.edits.map(e => (e.editedAt.startsWith("2026-10-25T12") ? { ...e, body: null } : e)) },
+      T,
+    );
+    expect(deleted).toEqual(expect.objectContaining({ unrebuildable: "EDIT_DELETED" }));
+  });
+
+  test("the entry is the last bot comment carrying the marker then, and passed only if merged by then", () => {
+    const quoting = comment({ author: "hornjason", createdAt: "2026-10-26T00:00:00Z", body: ledgerBody([]) });
+    const pr: HistoricPullRequest = {
+      number: 1607,
+      mergedAt: "2026-11-05T17:00:00Z",
+      commentsComplete: true,
+      comments: [evicting, quoting],
+    };
+    const e = entryAsOf(pr, T, "github-actions");
+    expect(e).toEqual({ number: 1607, passed: false, truncated: false, body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) });
+    const later = entryAsOf(pr, Date.parse("2026-11-06T00:00:00Z"), "github-actions");
+    expect("passed" in later && later.passed).toBe(true);
+  });
+
+  test("a workflow names one pin, or no version at all", () => {
+    expect(pinInWorkflow(workflowPinning("0.8.5", "0.8.5"))).toBe("0.8.5");
+    expect(pinInWorkflow(workflowPinning("0.8.5", "0.8.6"))).toBeNull();
+    expect(pinInWorkflow("      - run: bun scripts/ai-review-findings.ts")).toBeNull();
+  });
+
+  test("a round's own version wins, a merge sha derives one, and the rest stay unrecorded", () => {
+    const pins: Record<string, string> = { [SHA_A]: "0.8.5" };
+    const entries = [
+      entry({
+        number: 10,
+        body: ledgerBody([
+          { ...at(1, SHA_A), [AI_REVIEW_LEDGER_VERSION_KEY]: "0.8.51" },
+          at(2, SHA_A),
+          at(3, SHA_B),
+          measured(4),
+        ]),
+      }),
+    ];
+    const v = deriveVersions(entries, sha => pins[sha] ?? null, AS_OF);
+    expect(v.recorded).toEqual({ "0.8.51": 1, "0.8.5": 1 });
+    expect(v.unrecorded).toBe(2);
+    expect(v.derived).toEqual({ from: CRC_VERSIONS_DERIVED_FROM, asOf: AS_OF, rounds: 1 });
+    expect(Object.values(v.recorded).reduce((a, b) => a + b, 0) + v.unrecorded).toBe(splitRoundKinds(entries).total);
+    // Nothing derived, nothing marked.
+    expect(deriveVersions(entries, () => null, AS_OF).derived).toBeUndefined();
+  });
+
+  const storedFrom = (entries: CrcEntry[]): CrcReadingRow => {
+    const { versions: _taken, ...before } = takeCrcReading(entries, 1607, 1607, "2026-10-27");
+    return before;
+  };
+  const pinA = (sha: string) => (sha === SHA_A ? "0.8.5" : sha === SHA_B ? "0.8.7" : null);
+
+  test("the rebuilt range must reproduce the stored row, or nothing is written", () => {
+    const counted = [entry({ number: 1607, body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) })];
+    const stored = storedFrom(counted);
+
+    const ok = backfillVersions(stored, counted, pinA, AS_OF);
+    if (!("row" in ok)) throw new Error(`refused: ${ok.detail}`);
+    expect(ok.row.versions).toEqual({
+      recorded: { "0.8.5": 2 },
+      unrecorded: 0,
+      derived: { from: CRC_VERSIONS_DERIVED_FROM, asOf: AS_OF, rounds: 2 },
+    });
+    const { versions: _v, ...rest } = ok.row;
+    expect(rest).toEqual(stored);
+
+    // Today's body: the two counted rounds are gone and a later one is there.
+    // Same round count, different rounds, and the split's evictions move.
+    const today = [entry({ number: 1607, body: ledgerBody([at(3, SHA_B)], 2) })];
+    const refused = backfillVersions(stored, today, pinA, AS_OF);
+    expect(refused).toEqual(expect.objectContaining({ refusal: "POPULATION_DIFFERS" }));
+    expect("detail" in refused && refused.detail).toContain("split");
+  });
+
+  test("a row that names every round has nothing to backfill; one with gaps is filled", () => {
+    const counted = [entry({ number: 1607, body: ledgerBody([at(1, SHA_A)]) })];
+    const full = { ...storedFrom(counted), versions: { recorded: { "0.8.5": 1 }, unrecorded: 0 } };
+    expect(backfillVersions(full, counted, pinA, AS_OF)).toEqual(
+      expect.objectContaining({ refusal: "NOTHING_TO_BACKFILL" }),
+    );
+    const gaps = { ...storedFrom(counted), versions: { recorded: {}, unrecorded: 1 } };
+    const filled = backfillVersions(gaps, counted, pinA, AS_OF);
+    expect("row" in filled && filled.row.versions?.recorded).toEqual({ "0.8.5": 1 });
+  });
+
+  test("a derived tally says it was derived, and from what; a recorded one does not", () => {
+    const counted = [entry({ number: 1607, body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) })];
+    const ok = backfillVersions(storedFrom(counted), counted, pinA, AS_OF);
+    if (!("row" in ok)) throw new Error(ok.detail);
+    const text = renderCrcReading(ok.row).join("\n");
+    expect(text).toContain("| `0.8.5` | 2 | 100.0% |");
+    expect(text).toContain(`**2 of the 2 rounds name no version of their own, so theirs is derived:**`);
+    expect(text).toContain(AS_OF);
+    const recorded = { ...ok.row, versions: { recorded: { "0.8.5": 2 }, unrecorded: 0 } };
+    expect(renderCrcReading(recorded).join("\n")).not.toContain("derived");
+  });
+
+  /** A store and an evidence file in a scratch dir, as the script reads them. */
+  function rig(stored: CrcReadingRow, evidence: unknown) {
+    const dir = mkdtempSync(join(tmpdir(), "crc-version-backfill-"));
+    writeFileSync(join(dir, "store.json"), `${JSON.stringify([stored], null, 2)}\n`);
+    writeFileSync(join(dir, "evidence.json"), JSON.stringify(evidence));
+    return dir;
+  }
+  const args = ["--date", "2026-10-27", "--as-of", AS_OF, "--store", "store.json", "--from", "evidence.json"];
+  const evidenceFor = (c: HistoricComment) => ({
+    pullRequests: [{ number: 1607, mergedAt: null, commentsComplete: true, comments: [c] }],
+    workflows: { [SHA_A]: workflowPinning("0.8.5"), [SHA_B]: workflowPinning("0.8.7") },
+  });
+  const BACKFILL_SOURCE = readFileSync(BACKFILL, "utf-8");
+  function backfillMutant(dir: string): string {
+    const src = BACKFILL_SOURCE.replace(
+      "export const CRC_BACKFILL_REFUSED = 1;",
+      "export const CRC_BACKFILL_REFUSED = 0;",
+    ).replace(/from "\.\.\/lib\//g, `from "${join(ROOT, "lib")}/`);
+    expect(src).toContain("CRC_BACKFILL_REFUSED = 0;");
+    expect(src).not.toContain('from "../lib/');
+    const path = join(dir, "backfill-mutant.ts");
+    writeFileSync(path, src);
+    return path;
+  }
+
+  test("CRC_BACKFILL_REFUSED is the only exit a refusal takes", () => {
+    expect(BACKFILL_SOURCE).toContain("export const CRC_BACKFILL_REFUSED = 1;");
+    expect(BACKFILL_SOURCE.split("CRC_BACKFILL_REFUSED").length - 1).toBe(2);
+    expect(BACKFILL_SOURCE).not.toMatch(/return 1;|process\.exit\(1\)/);
+  });
+
+  test("the script rebuilds from the edit history and writes only the tally", () => {
+    const counted = [entry({ number: 1607, passed: false, body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) })];
+    const stored = storedFrom(counted);
+    const dir = rig(stored, evidenceFor(evicting));
+    try {
+      const res = spawnSync("bun", [BACKFILL, ...args], { encoding: "utf8", cwd: dir });
+      expect(res.stderr).toBe("");
+      expect(res.status).toBe(0);
+      const [row] = JSON.parse(readFileSync(join(dir, "store.json"), "utf-8")) as CrcReadingRow[];
+      expect(row.versions).toEqual({
+        recorded: { "0.8.5": 2 },
+        unrecorded: 0,
+        derived: { from: CRC_VERSIONS_DERIVED_FROM, asOf: AS_OF, rounds: 2 },
+      });
+      const { versions: _v, ...rest } = row;
+      expect(rest).toEqual(stored);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a range that does not reproduce the row refuses and leaves the store alone; the mutant does not refuse", () => {
+    // A history whose edit at the instant is gone from the page, so the
+    // rebuild falls back on nothing it can trust: the body today.
+    const counted = [entry({ number: 1607, passed: false, body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) })];
+    const stored = storedFrom(counted);
+    const dir = rig(stored, evidenceFor(comment({ body: ledgerBody([at(3, SHA_B)], 2) })));
+    try {
+      const before = readFileSync(join(dir, "store.json"), "utf-8");
+      const real = spawnSync("bun", [BACKFILL, ...args], { encoding: "utf8", cwd: dir });
+      expect(real.stderr).toContain("POPULATION_DIFFERS");
+      expect(real.status).toBe(1);
+      expect(readFileSync(join(dir, "store.json"), "utf-8")).toBe(before);
+
+      const mutant = spawnSync("bun", [backfillMutant(dir), ...args], { encoding: "utf8", cwd: dir });
+      expect(mutant.stderr).toContain("POPULATION_DIFFERS");
+      expect(mutant.status).toBe(0);
+      expect(readFileSync(join(dir, "store.json"), "utf-8")).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an edit history the page cut short refuses as UNMEASURED", () => {
+    const counted = [entry({ number: 1607, passed: false, body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) })];
+    const dir = rig(storedFrom(counted), evidenceFor({ ...evicting, editsComplete: false }));
+    try {
+      const real = spawnSync("bun", [BACKFILL, ...args], { encoding: "utf8", cwd: dir });
+      expect(real.stderr).toContain("UNMEASURED EDIT_HISTORY_TRUNCATED");
+      expect(real.status).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--write-spec renders the backfilled last row between the markers", () => {
+    const counted = [entry({ number: 1607, passed: false, body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) })];
+    const dir = rig(storedFrom(counted), evidenceFor(evicting));
+    try {
+      writeFileSync(join(dir, "doc.md"), `# doc\n\n${CRC_BLOCK_BEGIN}\nold\n${CRC_BLOCK_END}\n`);
+      const res = spawnSync("bun", [BACKFILL, ...args, "--write-spec", "doc.md"], { encoding: "utf8", cwd: dir });
+      expect(res.status).toBe(0);
+      const doc = readFileSync(join(dir, "doc.md"), "utf-8");
+      expect(doc).toContain("| `0.8.5` | 2 | 100.0% |");
+      expect(doc).not.toContain("\nold\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe("CRC-M14: every stored reading names the published version it was taken under", () => {
+    const rows = JSON.parse(readFileSync(STORE, "utf-8")) as CrcReadingRow[];
+
+    test("the store holds readings, so the property below is not vacuous", () => {
+      expect(rows.length).toBeGreaterThan(0);
+    });
+
+    for (const row of rows) {
+      test(`the row of ${row.date} (#${row.lo}–#${row.hi}) names a version for every round it counted`, () => {
+        const fix =
+          `run bun scripts/crc-version-backfill.ts --date ${row.date} --as-of <the instant the row was stored>`;
+        expect(row.versions, `no version tally: ${fix}`).toBeDefined();
+        const v = row.versions!;
+        const named = Object.values(v.recorded).reduce((a, b) => a + b, 0);
+        expect(v.unrecorded, `${v.unrecorded} round(s) name no version: ${fix}`).toBe(0);
+        expect(named).toBe(row.split.total);
+        for (const version of Object.keys(v.recorded)) expect(version).toMatch(/^\d+\.\d+\.\d+/);
+        if (v.derived !== undefined) {
+          expect(v.derived.from).toBe(CRC_VERSIONS_DERIVED_FROM);
+          expect(Number.isNaN(Date.parse(v.derived.asOf))).toBe(false);
+          expect(v.derived.rounds).toBeLessThanOrEqual(row.split.total);
+        }
+      });
+    }
   });
 });
