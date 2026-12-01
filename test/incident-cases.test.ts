@@ -321,6 +321,14 @@ describe("#3125: only a number that ends the quoted title names the cause", () =
     // GitHub writes the suffix after a space: `title (#N)`.
     expect(revertOf('Revert "fix(#12)"')).toEqual({ reverted: null, revertPr: null });
   });
+  test("of two suffixes, the last ends the title", () => {
+    expect(revertOf('Revert "Sweep the tree (#10) (#12)" (#15)')).toEqual({ reverted: 12, revertPr: 15 });
+  });
+  test("a local revert of a local revert names no cause", () => {
+    // The commit it undoes, `Revert "Sweep the tree (#12)"`, has no pull
+    // request of its own, so 12 is what that one reverted, not this one.
+    expect(revertOf('Revert "Revert "Sweep the tree (#12)""')).toEqual({ reverted: null, revertPr: null });
+  });
   test("the candidate list carries the same reading", () => {
     const r = incidentCandidates(input({ commits: [{ sha: "cde3456fab", subject: 'Revert "fix(#1103): read the board"' }] }));
     if (r.reading === "UNMEASURED") throw new Error(r.why);
