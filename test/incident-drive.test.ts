@@ -74,6 +74,8 @@ function commit(root: string, files: Record<string, string>, remove: string[] = 
 const CAUSE = 4242;
 const CAUSE_TITLE = "Return early from the guard when the lock is held";
 const CAUSE_BODY = "Closes #77. cc @someone, see https://github.com/hornjason/rungate/issues/77";
+/** The files GitHub lists for the causing pull request: the merge's own diff. */
+const CAUSE_FILES = [" helper.ts", "lib/a.ts", "lib/b.ts", "lib/blank.ts", "lib/gone.ts"];
 
 const row = (over: Partial<IncidentCase> = {}): IncidentCase => ({
   causedBy: CAUSE,
@@ -104,7 +106,8 @@ function history(rows: IncidentCase[] = [row()]) {
   });
   const merge = commit(
     root,
-    { "lib/a.ts": "line 1\nline 2 changed\nline 3\nline 4\n", "lib/b.ts": "x\ry", "lib/blank.ts": "\n\ncode\n\n\n" },
+    // " helper.ts" sorts first and starts with a space: a trimmed listing loses it.
+    { "lib/a.ts": "line 1\nline 2 changed\nline 3\nline 4\n", "lib/b.ts": "x\ry", "lib/blank.ts": "\n\ncode\n\n\n", " helper.ts": "h\n" },
     ["lib/gone.ts"],
   );
   const tip = commit(root, {
@@ -116,8 +119,8 @@ function history(rows: IncidentCase[] = [row()]) {
 }
 
 const show = (root: string, rev: string, path: string) => git(root, "show", `${rev}:${path}`);
-const stage = (h: ReturnType<typeof history>, mergeSha = h.merge) =>
-  stageCase({ root: h.root, mergeSha, reviewerRef: h.tip, tag: "t1", index: 1, subject: CAUSE_TITLE });
+const stage = (h: ReturnType<typeof history>, mergeSha = h.merge, files: string[] | undefined = undefined) =>
+  stageCase({ root: h.root, mergeSha, reviewerRef: h.tip, tag: "t1", index: 1, subject: CAUSE_TITLE, files });
 
 describe("the gate's line count", () => {
   /**
@@ -168,9 +171,10 @@ describe("staging a case", () => {
     }
     expect(show(h.root, s.base, "lib/a.ts")).toBe(show(h.root, h.parent, "lib/a.ts"));
     expect(show(h.root, s.head, "lib/a.ts")).toBe(show(h.root, h.merge, "lib/a.ts"));
-    expect(s.changedFiles.sort()).toEqual(["lib/a.ts", "lib/b.ts", "lib/blank.ts", "lib/gone.ts"]);
-    // The larger side; a deleted file keeps its base count; blank edges count.
-    expect(s.lineCounts).toEqual({ "lib/a.ts": 4, "lib/b.ts": 2, "lib/blank.ts": 5, "lib/gone.ts": 3 });
+    expect(s.changedFiles.sort()).toEqual(CAUSE_FILES);
+    // The larger side; a deleted file keeps its base count; blank edges count;
+    // a path's own leading space survives.
+    expect(s.lineCounts).toEqual({ " helper.ts": 1, "lib/a.ts": 4, "lib/b.ts": 2, "lib/blank.ts": 5, "lib/gone.ts": 3 });
   });
 
   test("nothing the reviewer can read names the case or the eval", () => {
@@ -206,6 +210,17 @@ describe("staging a case", () => {
     expect("why" in s && s.why).toContain("REVIEW.md");
   });
 
+  test("a replay whose diff is not the pull request's files is refused, as a rebase merge's last commit is", () => {
+    const h = history();
+    git(h.root, "checkout", "-q", h.parent);
+    commit(h.root, { "lib/x.ts": "first commit of the pull request\n" });
+    const last = commit(h.root, { "lib/y.ts": "second commit\n" });
+    const s = stage(h, last, ["lib/x.ts", "lib/y.ts"]);
+    expect("why" in s && s.why).toContain("lib/x.ts");
+    // The control: the merge whose diff IS the listed files stages.
+    expect("why" in stage(h, h.merge, CAUSE_FILES)).toBe(false);
+  });
+
   test("a merge commit the clone does not hold is named, not staged", () => {
     const h = history();
     const s = stage(h, "f".repeat(40));
@@ -239,7 +254,7 @@ function recordingForge(h: ReturnType<typeof history>, over: Partial<Forge> = {}
   const forge: Forge = {
     causingPull: async n => {
       calls.push(`causing-pull #${n}`);
-      return n === CAUSE ? { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY } : { why: `#${n} is not merged` };
+      return n === CAUSE ? { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY, files: CAUSE_FILES } : { why: `#${n} is not merged` };
     },
     push: async (_sha, branch) => void calls.push(`push ${branch}`),
     openDraft: async (head, base, title, body) => {
@@ -307,7 +322,7 @@ describe("driving the cases", () => {
 
     const payload = JSON.parse(readFileSync(join(r.findings, `${CAUSE}.json`), "utf-8"));
     expect(payload.reviewer).toBe("rev-x");
-    expect(payload.changedFiles.sort()).toEqual(["lib/a.ts", "lib/b.ts", "lib/blank.ts", "lib/gone.ts"]);
+    expect(payload.changedFiles.sort()).toEqual(CAUSE_FILES);
     expect(payload.lineCounts["lib/a.ts"]).toBe(4);
 
     // The scorer reads what the driver wrote: the round, end to end.
@@ -387,6 +402,22 @@ describe("driving the cases", () => {
     expect(existsSync(join(r.findings, `${CAUSE}.json`))).toBe(true);
   });
 
+  test("errors that are not in a row never add up to giving the case up", async () => {
+    const h = history();
+    // error, success, error, success, error, done: three errors, none in a row.
+    const script: ("throw" | "pending" | "done")[] = ["throw", "pending", "throw", "pending", "throw", "done"];
+    const rec = recordingForge(h, {
+      reviewState: async () => {
+        const next = script.shift() ?? "done";
+        if (next === "throw") throw new Error("502 from the API");
+        return next;
+      },
+    });
+    const r = await run(h, rec.forge);
+    expect(existsSync(join(r.findings, `${CAUSE}.json`))).toBe(true);
+    expect(r.out).not.toContain("times in a row");
+  });
+
   test("a run of forge errors gives the case up, and still closes what was opened and deletes what was pushed", async () => {
     const h = history();
     const rec = recordingForge(h, {
@@ -429,7 +460,7 @@ describe("driving the cases", () => {
     const rec = recordingForge(h, {
       causingPull: async n => {
         if (n === 1659) throw new Error("gh: Not Found (HTTP 404)");
-        return { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY };
+        return { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY, files: CAUSE_FILES };
       },
     });
     const r = await run(h, rec.forge);
@@ -454,16 +485,17 @@ describe("driving the cases", () => {
 });
 
 describe("the GitHub forge, against a stand-in gh", () => {
-  /** A `gh` that prints `stdout` whatever it is asked. */
-  function fakeGh(stdout: string): string {
+  /** A `gh` that prints `files` when asked for a pull request's files, and `stdout` otherwise. */
+  function fakeGh(stdout: string, files = ""): string {
     const d = tmp();
     const p = join(d, "gh");
     writeFileSync(join(d, "out"), stdout);
-    writeFileSync(p, `#!/bin/sh\ncat '${join(d, "out")}'\n`);
+    writeFileSync(join(d, "files"), files);
+    writeFileSync(p, `#!/bin/sh\ncase "$*" in *"/files"*) cat '${join(d, "files")}' ;; *) cat '${join(d, "out")}' ;; esac\n`);
     chmodSync(p, 0o755);
     return p;
   }
-  const forgeWith = (stdout: string) => githubForge(tmp(), "o/r", "token", fakeGh(stdout));
+  const forgeWith = (stdout: string, files = "") => githubForge(tmp(), "o/r", "token", fakeGh(stdout, files));
 
   test("a review is done only when every ai-review check run has completed, and never before one exists", async () => {
     expect(await forgeWith("[]").reviewState(1, "a".repeat(40))).toBe("pending");
@@ -475,7 +507,12 @@ describe("the GitHub forge, against a stand-in gh", () => {
     const unmerged = JSON.stringify({ merged_at: null, merge_commit_sha: "c".repeat(40), title: "t", body: null });
     expect(await forgeWith(unmerged).causingPull(5)).toEqual({ why: "#5 is not merged" });
     const merged = JSON.stringify({ merged_at: "2026-11-01T00:00:00Z", merge_commit_sha: "c".repeat(40), title: "t", body: null });
-    expect(await forgeWith(merged).causingPull(5)).toEqual({ sha: "c".repeat(40), title: "t", body: "" });
+    expect(await forgeWith(merged, " lead.ts\nlib/a.ts\n").causingPull(5)).toEqual({
+      sha: "c".repeat(40),
+      title: "t",
+      body: "",
+      files: [" lead.ts", "lib/a.ts"],
+    });
   });
 });
 

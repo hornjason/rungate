@@ -134,7 +134,8 @@ uses the contract's shape plus a `reviewer` key. A case is **CAUGHT** when
 the payload holds a blocking finding (`critical` or `high`) in a file the row's
 `where` lists. Otherwise it is **MISSED**: an advisory finding would not have
 stopped the merge either. The payload also carries `changedFiles` and
-`lineCounts` from the causing review run, so the scorer demotes what the live
+`lineCounts`, which `drive.ts` recomputes from the measurement's two trees by
+the gate's own rules. With them, the scorer demotes what the live
 gate demotes: a finding outside the pull request, or one citing a line past
 the end of its file. Without them the case is UNMEASURED.
 

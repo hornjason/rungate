@@ -171,7 +171,13 @@ export function blobAt(root: string, ref: string, path: string): string | null {
 }
 
 const dropped = (p: string) => DROPPED_PATHS.some(d => (d.endsWith("/") ? p.startsWith(d) : p === d));
-const listed = (out: string) => out.split("\n").filter(p => p !== "");
+
+/** A path list, one per line, never trimmed: a path's own leading or trailing space is part of it. */
+function paths(root: string, args: string[]): string[] {
+  const r = gitIn(root, ["-c", "core.quotePath=false", ...args]);
+  if (!r.ok) throw new Error(`git ${args.join(" ")} failed: ${r.err}`);
+  return r.out.split("\n").filter(p => p !== "");
+}
 
 export interface StageInput {
   root: string;
@@ -182,6 +188,12 @@ export interface StageInput {
   index: number;
   /** The causing pull request's title: the head commit's message, defanged. */
   subject: string;
+  /**
+   * The files GitHub lists for the causing pull request. When given, the
+   * replay must change exactly these, or it is not the pull request's diff:
+   * a rebase merge's first parent is the pull request's own previous commit.
+   */
+  files?: string[];
 }
 
 export interface Staged {
@@ -200,8 +212,20 @@ export function stageCase(input: StageInput): Staged | { why: string } {
     return { why: `the merge commit ${mergeSha} is not in this clone's history (the checkout needs fetch-depth: 0)` };
   }
   const parent = must(root, ["rev-parse", `${mergeSha}^1`]);
+  if (input.files !== undefined) {
+    const replayed = paths(root, ["diff", "--name-only", parent, mergeSha]).sort();
+    const listedByGitHub = [...input.files].sort();
+    if (replayed.join("\n") !== listedByGitHub.join("\n")) {
+      const only = (a: string[], b: string[]) => a.filter(x => !b.includes(x)).map(x => JSON.stringify(x)).join(", ") || "none";
+      return {
+        why:
+          `the replay from ${mergeSha}'s first parent is not the pull request's diff (only in the pull request: ` +
+          `${only(listedByGitHub, replayed)}; only in the replay: ${only(replayed, listedByGitHub)}), as a rebase merge's last commit is not`,
+      };
+    }
+  }
   // --no-renames: a rename out of a dropped or overlaid path is a change to it.
-  const touched = listed(must(root, ["-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", parent, mergeSha]))
+  const touched = paths(root, ["diff", "--no-renames", "--name-only", parent, mergeSha])
     .filter(p => dropped(p) || (OVERLAY_PATHS as readonly string[]).includes(p));
   if (touched.length > 0) {
     return {
@@ -231,7 +255,7 @@ export function stageCase(input: StageInput): Staged | { why: string } {
     const head = must(root, ["commit-tree", treeOf(mergeSha), "-p", base, "-m", defang(input.subject) || "Change"], IDENTITY);
 
     // The gate's own command, so the list is the one it would demote by.
-    const changedFiles = listed(must(root, ["-c", "core.quotePath=false", "diff", "--name-only", base, head]));
+    const changedFiles = paths(root, ["diff", "--name-only", base, head]);
     const lineCounts: Record<string, number> = {};
     for (const p of changedFiles) {
       const counts = [head, base].map(rev => blobText(root, rev, p)).filter((t): t is string => t !== null).map(countLines);
@@ -256,11 +280,13 @@ export interface CausingPull {
   sha: string;
   title: string;
   body: string;
+  /** The files GitHub lists for it, which the replay's diff must match. */
+  files: string[];
 }
 
 /** Everything the run asks of GitHub. Injected so a test never reaches it. */
 export interface Forge {
-  /** The causing pull request's merge commit, title and body, or why it has none. */
+  /** The causing pull request's merge commit, title, body and files, or why it has none. */
   causingPull(pr: number): Promise<CausingPull | { why: string }>;
   push(sha: string, branch: string): Promise<void>;
   openDraft(head: string, base: string, title: string, body: string): Promise<number>;
@@ -291,7 +317,8 @@ export function githubForge(root: string, repo: string, token: string, ghBin = "
     async causingPull(pr) {
       const v = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{merged_at, merge_commit_sha, title, body}"]));
       if (!v.merged_at || typeof v.merge_commit_sha !== "string") return { why: `#${pr} is not merged` };
-      return { sha: v.merge_commit_sha, title: String(v.title ?? ""), body: String(v.body ?? "") };
+      const files = lines(gh(["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[].filename"]));
+      return { sha: v.merge_commit_sha, title: String(v.title ?? ""), body: String(v.body ?? ""), files };
     },
     async push(sha, branch) {
       // The checkout keeps no credential (persist-credentials: false), so the
@@ -465,7 +492,8 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
         continue;
       }
       const staged = stageCase({
-        root: input.root, mergeSha: cause.sha, reviewerRef: input.reviewerRef, tag: input.tag, index: i + 1, subject: cause.title,
+        root: input.root, mergeSha: cause.sha, reviewerRef: input.reviewerRef, tag: input.tag, index: i + 1,
+        subject: cause.title, files: cause.files,
       });
       if ("why" in staged) {
         miss(c, staged.why);
@@ -486,18 +514,30 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
     const deadline = Date.now() + input.deadlineMs;
     while (pending.size > 0 && Date.now() < deadline) {
       for (const o of [...pending]) {
-        let comments: LedgerCandidate[];
-        try {
-          if ((await forge.reviewState(o.pr, o.staged.head)) !== "done") continue;
-          comments = await forge.ledgerComments(o.pr);
-        } catch (e) {
-          // A forge error is retried on the next poll; only a run of them gives up.
+        // A forge error is retried on the next poll, and any call that answers
+        // resets the count, so only errors in a row give the case up.
+        const failed = (e: unknown) => {
           o.errors++;
           say(`drive: reading measurement #${o.pr} failed (${o.errors} of ${FORGE_ERRORS_TOLERATED}): ${(e as Error).message}`);
           if (o.errors >= FORGE_ERRORS_TOLERATED) {
             pending.delete(o);
             miss(o.c, `reading measurement #${o.pr} failed ${o.errors} times in a row: ${(e as Error).message}`);
           }
+        };
+        let state: "pending" | "done";
+        try {
+          state = await forge.reviewState(o.pr, o.staged.head);
+        } catch (e) {
+          failed(e);
+          continue;
+        }
+        o.errors = 0;
+        if (state !== "done") continue;
+        let comments: LedgerCandidate[];
+        try {
+          comments = await forge.ledgerComments(o.pr);
+        } catch (e) {
+          failed(e);
           continue;
         }
         o.errors = 0;

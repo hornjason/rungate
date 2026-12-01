@@ -4,18 +4,16 @@
 # #3208, from #1659: score the reviewer against the incident case set
 # (evals/incident-cases/). It runs daily, so a drift in the reviewer on main
 # shows up even when nobody changed it, and on every pull request that touches
-# the reviewer's prompt, tools or model, so a change is scored before it ships.
-# What a score is, and every verdict, is documented in
-# evals/incident-cases/score.ts.
+# the reviewer's files. A REVIEW.md change is scored before it ships. A change
+# to ai-review.yml (prompt, tools, model) is scored by the daily run after it
+# merges, where DRIFT means revert it (Jason's decision A on #1659). What a
+# score is, and every verdict, is documented in evals/incident-cases/score.ts;
+# how a case reaches the reviewer, in evals/incident-cases/drive.ts.
 #
 # A run that scored nothing reads UNMEASURED in a warning annotation and in the
 # job summary. The check itself is green then, so the annotation is what tells
-# it apart from a pass. Today every run reads UNMEASURED: the
-# set holds no confirmed case, and no step below puts a case in front of the
-# reviewer under test yet. That step is #1659's: measurement pull requests
-# opened with rungate-bot's token (Jason's choice, 2026-12-01). Until it lands
-# the findings directory is empty, and each confirmed case reads "no findings
-# payload".
+# it apart from a pass. Until a person confirms a case, every run reads
+# UNMEASURED and opens nothing.
 #
 # This check is NOT required. Its verdict on a pull request is a red or green
 # signal the author reads; the merge is decided by `test` and `ai-review`.
