@@ -24,6 +24,7 @@ import {
   actorMayWrite,
   WRITING_PERMISSIONS,
   fanoutDecisions,
+  refusalSummary,
   incumbentDecisions,
   mergeCandidateSources,
   readBoardCredential,
@@ -356,19 +357,60 @@ describe("BR-17..BR-20: UNMEASURED never moves, and the reads do not truncate", 
    * through — is never named. `onBoard` is the axis that separates them.
    */
   test("BR-28: on the board with no Status is not the same reading as absent from it", () => {
+    // #3367: the first half of this row said both refused. The on-board, no-Status
+    // card now counts as Backlog (BOARD-FLOW-SPEC: a new card is Backlog) and
+    // moves under the same blocker and assignee rules as any Backlog card; the
+    // absent-from-board card still refuses, naming the board.
     const [absent] = fanoutDecisions([dep({ onBoard: false, boardStatus: null })], "Ready");
     const [unset] = fanoutDecisions([dep({ onBoard: true, boardStatus: null })], "Ready");
     expect(absent.move).toBe(false);
-    expect(unset.move).toBe(false);
-    if (absent.move || unset.move) throw new Error("unreachable — both are refusals");
-    // The whole point of the row: two refusals that do not say the same thing.
-    expect(absent.why).not.toBe(unset.why);
+    if (absent.move) throw new Error("unreachable — absent from the board is a refusal");
     expect(absent.why).toContain("not on the board");
-    expect(unset.why).toContain("UNMEASURED");
     expect(
-      unset.why,
-      "an item on the board with no Status must not be reported as absent from the board",
-    ).not.toContain("not on the board");
+      unset.move,
+      "an on-board card with no Status value is Backlog, and the write resolves the Status " +
+        "field id from the project (BR-34..BR-36), so nothing is left to refuse it",
+    ).toBe(true);
+  });
+
+  // #3367. The on-board, no-Status card obeys every rule a Backlog card does:
+  // it moves only when unblocked and unassigned, and an unreadable count is
+  // still UNMEASURED. Without these rows the fix could be "move every null".
+  test("BR-28b: a no-Status card is held by the same blocker and assignee rules as Backlog", () => {
+    const unset = (over: Partial<Dependent>) => dep({ onBoard: true, boardStatus: null, ...over });
+    for (const [label, over] of [
+      ["an open blocker", { blockedByOpen: 1 }],
+      ["an assignee", { assignees: 1 }],
+      ["an unreadable blocker count", { blockedByOpen: null }],
+      ["an unreadable assignee count", { assignees: null }],
+      ["a closed issue", { state: "CLOSED" }],
+    ] as const) {
+      const [d] = fanoutDecisions([unset(over)], "Ready");
+      expect(d.move, `a no-Status card with ${label} must not move`).toBe(false);
+      const [backlog] = fanoutDecisions([dep(over)], "Ready");
+      expect(d, `${label}: the no-Status reading must equal the Backlog reading`).toEqual(backlog);
+    }
+  });
+
+  // #3367, requirement 2: "0 eligible" from a non-empty pool says why.
+  test("BR-28c: refusalSummary counts refused candidates by reason, numbers collapsed", () => {
+    const decisions = fanoutDecisions(
+      [
+        dep({ number: 1, blockedByOpen: 1 }),
+        dep({ number: 2, blockedByOpen: 3 }),
+        dep({ number: 3, onBoard: false, boardStatus: null }),
+        dep({ number: 4 }),
+        dep({ number: 5, boardStatus: "Ready" }),
+      ],
+      "Ready",
+    );
+    const lines = refusalSummary(decisions);
+    expect(lines).toHaveLength(3);
+    const text = lines.join("\n");
+    expect(text).toContain("2 refused: N open blockers remain");
+    expect(text).toContain("1 refused: not on the board");
+    expect(text).toContain("1 refused: already Ready");
+    expect(refusalSummary(fanoutDecisions([dep()], "Ready"))).toEqual([]);
   });
 
   /**
