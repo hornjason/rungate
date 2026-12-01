@@ -237,12 +237,13 @@ export async function readPackument(
 }
 
 /**
- * A version, and nothing that is also a git option, a pathspec or a revision.
+ * A version, and nothing that is also an option, a ref name or a query.
  *
- * Checked before any git runs, and `null` on a miss. A string that is not a
- * version can never be a release tag, so refusing it costs nothing and closes
- * the door on `--all`, `HEAD`, `""` and anything else that would be read as
- * something other than a name.
+ * Checked before the Actions API is asked, and `null` on a miss. A string
+ * that is not a version can never be a release tag, so refusing it costs
+ * nothing and keeps `--all`, `HEAD`, `""` and anything else that is not a
+ * name out of the request. (Written for the git reading #1266 replaced; the
+ * property it guards carried over.)
  *
  * Written so that no input can be split more than one way. The earlier form,
  * `(?:[-+][0-9A-Za-z.-]+)*`, put `-` in both the delimiter and the class, so
@@ -299,18 +300,21 @@ const REPO = /^[A-Za-z0-9-]+\/(?!\.\.?$)[A-Za-z0-9_.-]+$/;
  *   `test/release-run-evidence.test.ts` serves a canned body and none
  *   touches the network. `publishState` stays pure.
  * - the one live caller, `test/distribution-standing.test.ts`, asks only when
- *   the registry LACKS the tree's version. Steady state makes no call at all.
+ *   the registry LACKS the tree's version. `ci.yml` runs on pull requests
+ *   and `main` make no call; `release.yml`'s own suite makes one per
+ *   release, before it publishes (that test file's comment says what it costs).
  * - `token`, when given, is sent; unauthenticated, a runner shares sixty
  *   requests an hour with every other job on its address.
  *
- * ## A failed read THROWS; `null` means GitHub said no run
+ * ## A failed read THROWS; `null` means there is no run to find
  *
  * The git reading fell closed to `null`, which made an unreachable remote read
  * as NEVER_PUBLISHED. That direction was safe, but it named the wrong culprit.
  * Here a non-2xx reply or a body with no `workflow_runs` throws, naming the
  * status — the same contract `readPackument` keeps — and `null` is reserved
- * for the API answering that no release ran. Both still end red; only one of
- * them accuses the tree.
+ * for the API answering that no release ran — or for a version string no tag
+ * could carry, which is refused without asking. Every route ends red; only
+ * the throw says the instrument failed rather than the tree.
  *
  * ## The filter is checked on our side too
  *

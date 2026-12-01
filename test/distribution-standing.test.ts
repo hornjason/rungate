@@ -73,10 +73,22 @@ const packument = await readPackument("rungate");
 /**
  * The release run is asked for only when the registry LACKS the tree's
  * version (#1266). It is the only question it answers, and `publishState`
- * never reads it otherwise — so a steady-state run, which is every run since
- * the release order in `docs/guides/RELEASING.md` publishes before it merges,
- * makes no Actions API call at all. A failed read throws, as `readPackument`
- * does: it names the instrument, not the tree, as what went wrong.
+ * never reads it otherwise. Two populations, and they differ:
+ *
+ * - `ci.yml` on a pull request or on `main`: the release order in
+ *   `docs/guides/RELEASING.md` publishes before it merges, so the version is
+ *   on npm and these runs make no Actions API call at all.
+ * - `release.yml`'s own `bun test`, which runs after the preflight has
+ *   established the version is NOT on npm: EVERY release makes this call,
+ *   on the job that then publishes, and reads its own run as in progress.
+ *   It carries `GITHUB_TOKEN` (`RUNGATE_PROJECT_TOKEN`), the same secret
+ *   the board reads in that suite already need, so it adds no credential.
+ *   An Actions API outage or an expired token now stops a release before
+ *   `npm publish`, where the `ls-remote` it replaces depended on git
+ *   reaching origin. Closed, and named — the throw says which.
+ *
+ * A failed read throws, as `readPackument` does: it names the instrument, not
+ * the tree, as what went wrong.
  */
 const releaseRun = packument.versions.includes(PKG.version)
   ? null
