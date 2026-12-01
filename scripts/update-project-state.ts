@@ -23,6 +23,7 @@ import {
   selectRecentSessions,
   sessionDatingViolations,
 } from "../lib/project-state-shape";
+import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { openImprovements, stageLadderViolations, type Stage } from "../lib/stage-ladder";
 
 /**
@@ -605,7 +606,7 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
   if ((s.base === undefined) !== (s.written_at === undefined)) return "the session carries only one of base and written_at";
   if (s.base !== undefined) return null;
   // The record is a few hundred KB and grows; a 1 MiB default buffer would truncate it to an unreadable error.
-  const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024 });
+  const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024, env: withoutAmbientGitOverrides() });
   // `./` resolves against ROOT, not the repository's top level, so a root inside a larger repository reads its own record.
   const committed = git("show", "HEAD:./project-state.json");
   // Bun reports ENOBUFS with status 0 and the output intact, Node with status null: `error` is the signal in both.

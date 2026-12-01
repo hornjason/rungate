@@ -1091,6 +1091,18 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(at).toBeLessThanOrEqual(Date.now() + 1000);
   });
 
+  it("an ambient GIT_DIR pointing elsewhere does not redirect the stamp's git reads", () => {
+    put(record(11));
+    const r = spawnSync("bun", [t.script], {
+      cwd: t.root,
+      encoding: "utf-8",
+      timeout: 20000,
+      env: { ...process.env, GIT_DIR: join(t.root, "no-such-repo", ".git") },
+    });
+    expect(r.status, (r.stdout ?? "") + (r.stderr ?? "")).toBe(0);
+    expect(read().session.base, "an ambient GIT_DIR redirected the stamp").toBe(origin);
+  });
+
   it("a session HEAD already carries is not stamped", () => {
     put(record(10));
     const r = run();
