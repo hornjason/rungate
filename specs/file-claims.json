@@ -1,6 +1,15 @@
 {
   "claims": [
     {
+      "owner": "w/3213-rg-w25",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/review-execution-reading.ts",
+        "test/review-execution-reading.test.ts"
+      ],
+      "issue": 3213
+    },
+    {
       "owner": "w/1266-rg-w19",
       "paths": [
         "lib/publish-window.ts",
