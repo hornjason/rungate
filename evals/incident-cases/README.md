@@ -73,6 +73,17 @@ A candidate is not a case. The script cannot know which pull request caused
 a fix-forward. A person names it, and many closed bugs are older design gaps
 rather than defects a pull request introduced.
 
+## The gap, read daily
+
+`.github/workflows/incident-gap.yml` runs the script above every day and
+puts its last line in the run's summary:
+`incident-gap: fix-forward N of M candidates are not in the case set; revert N of M.`
+A revert is refused on its own pull request
+(`test/incident-case-obligation.test.ts`); a fix-forward cannot be, because
+git does not record that another pull request caused it. So it is counted
+and not enforced (Jason's choice on #3127, CRC-M3). A source the run could
+not read fails the run: UNMEASURED is not a zero.
+
 ## Every new incident adds a row
 
 The standing rule is `.claude/rules/incident-cases.md`: the pull request

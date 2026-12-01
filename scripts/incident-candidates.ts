@@ -36,6 +36,7 @@ import { resolve } from "path";
 import { nextCursor } from "../lib/graphql-cursor";
 import {
   incidentCandidates,
+  incidentGap,
   readIncidentCases,
   revertOf,
   type CauseReading,
@@ -289,6 +290,9 @@ export async function main(
   if (r.reading === "EMPTY") {
     console.log("incident-candidates: EMPTY is a reading of the populations above, not a pass. A person can still add a case by hand.");
   }
+  // The last line, so a job summary that keeps only the tail keeps the count
+  // (#3127). A count of zero is a reading of the populations above.
+  console.log(incidentGap(r.candidates).line);
   return 0;
 }
 

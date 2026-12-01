@@ -1021,17 +1021,21 @@ async function main(): Promise<number> {
     readExpediteLabel(root),
   );
   if (workNext.status !== "NONE") console.log(`  ${workNext.why}`);
-  // **Scope, between eligibility and selection** (SC-2741, ADR-021). Ready
-  // refills from every placed phase — any milestone `phaseOf` reads — and the
-  // expedite lane; which comes first is `readyOrderFor`'s ranking, not a
-  // gate. An unplaced eligible issue waits, counted rather than listed,
-  // because a top-up holds every open issue and the count is what a reader
-  // needs. The focus is still printed, as the phase being worked.
+  // **Scope, between eligibility and selection** (SC-2741, ADR-021, ADR-035).
+  // Ready refills from every placed phase — any milestone `phaseOf` reads —
+  // then from unplaced work, and the expedite lane enters from anywhere; which
+  // comes first is `readyOrderFor`'s ranking, not a gate. What `inReadyScope`
+  // holds out is counted rather than listed, because a top-up holds every open
+  // issue and the count is what a reader needs. The focus is still printed, as
+  // the phase being worked.
   const active = activeMilestone(openMilestones, engine.prefix);
   console.log(`  Focus: ${active.why}`);
   const scoped = scopedCandidates(eligible, active, workNext.honoured);
   if (scoped.outOfScope.length > 0) {
-    console.log(`  ${scoped.outOfScope.length} eligible issue(s) wait because no phase milestone places them.`);
+    console.log(
+      `  ${scoped.outOfScope.length} eligible issue(s) are held out of Ready: they are unplaced and carry ` +
+        "needs-criterion or the status-view label (ADR-035).",
+    );
   }
   // SC-2786: what each in-scope issue names, read from the same body pass —
   // or, where its body names none, from its marked comment (#3250).

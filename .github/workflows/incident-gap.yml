@@ -1,0 +1,68 @@
+# Not managed by rungate: this file belongs to this repository and is not
+# generated into consumers.
+#
+# #3127, CRC-M3 ("Every new incident adds a case"). A revert is checked on the
+# pull request: git writes `This reverts commit <sha>.`, so
+# test/incident-case-obligation.test.ts can see it. A fix-forward leaves no
+# mark, and only the person fixing it knows another pull request caused the
+# defect, so it cannot be refused. Jason's choice on the issue (2026-12-01):
+# measure it. This job runs `scripts/incident-candidates.ts` daily and the
+# last line it prints says how many fix-forward candidates the case set does
+# not hold. It enforces nothing, and it does not tick CRC-M3.
+#
+# A source it cannot read exits non-zero, so the run is RED, never a green
+# zero: UNMEASURED is not a count. No credential beyond the job's own
+# read-only GITHUB_TOKEN, and nothing is written to the repository.
+#
+# Every `uses:` is pinned to a commit SHA, and test/incident-gap.test.ts
+# asserts it.
+name: Incident gap
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # daily, off the hour to avoid the scheduler's peak
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: incident-gap
+  cancel-in-progress: false
+
+jobs:
+  read-the-gap:
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 15
+    steps:
+      # Full history: a shallow clone holds a slice, and a slice with no
+      # revert in it reads like a history with none. The script refuses one.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.0.2
+        with:
+          bun-version-file: ".bun-version"
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      # pipefail: tee's exit must not hide the script's. The whole reading goes
+      # to the log and the summary, tail first so the count is the first thing
+      # a person sees on the run page.
+      - name: Read the gap
+        env:
+          # GITHUB_TOKEN, not GH_TOKEN: the script reads GitHub through `gh` with
+          # GH_TOKEN removed, and `gh` falls back to GITHUB_TOKEN.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_REF: ${{ format('origin/{0}', github.event.repository.default_branch) }}
+        run: |
+          set -o pipefail
+          bun scripts/incident-candidates.ts --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_REF" | tee "$RUNNER_TEMP/gap.txt"
+          {
+            echo "### Incident gap (CRC-M3)"
+            echo
+            tail -n 1 "$RUNNER_TEMP/gap.txt"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/gap.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -221,6 +221,16 @@ export const OWNED_FILES: OwnedFile[] = [
     avoid: "Don't edit the generated `fix-commit-intake` job, and don't drop `fetch-depth: 0` — a shallow clone reads UNMEASURED",
   },
   {
+    // #1046, SC-2767: each merged pull request's CI breakdown, written to the
+    // run's job summary. A consumer has no scripts/, so the generator writes
+    // it and calls the published CLI.
+    path: ".github/workflows/ci-reading.yml",
+    strategy: "job-preserving",
+    servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
+    customize: "Advisory — a reading never fails the run; add your own jobs alongside the generated `write-the-reading` job",
+    avoid: "Don't edit the generated `write-the-reading` job, or change its `pull_request_target` trigger to `pull_request` — that run is still in progress while it reads, so every reading is UNMEASURED",
+  },
+  {
     // SC-2780, ADR-018 Decision 1: a push that changes specs/ runs every
     // opted-in family through the engine. A consumer has no scripts/, so the
     // generator writes it and calls the published CLI.
