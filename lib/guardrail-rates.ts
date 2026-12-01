@@ -19,7 +19,9 @@
  *   window. A merge names its pull request by the `(#N)` that ends a squash
  *   subject, or by GitHub's `Merge pull request #N from …`; a merge naming
  *   neither stays in the population and is counted as `unnumbered`, because
- *   no case can be matched to it.
+ *   no case can be matched to it. When a window holds one and a row matches
+ *   no numbered merge there, the window is UNMEASURED: that row's fix may be
+ *   the unnumbered merge (a rebase merge, a retitled squash).
  *
  * The incident rate is a floor of what the case set holds, and the set is
  * filled by people (`evals/incident-cases/README.md`). Only a confirmed row
@@ -185,6 +187,14 @@ export function readIncidentRate(
         `${UNCONFIRMED_IN_WINDOW}: ${unconfirmed.length} row(s) fixed in this window (by ` +
           `${unconfirmed.map(r => `#${r.fixedBy}`).join(", ")}) await a person's confirmation, and counting them as no ` +
           "incident would read a rise as a fall",
+      );
+    }
+    const unplaced = rows.filter(r => !prs.has(r.fixedBy));
+    if (unnumbered > 0 && unplaced.length > 0) {
+      reasons.push(
+        `${UNPLACED_BESIDE_UNNUMBERED}: ${unnumbered} merge(s) in this window name no pull request, and ` +
+          `${unplaced.length} row(s) (fixed by ${unplaced.map(r => `#${r.fixedBy}`).join(", ")}) match no numbered merge here, ` +
+          "so a row's fix may be one of those merges and counting it as no incident could read a rise as a fall",
       );
     }
     const measured = reasons.length === 0;

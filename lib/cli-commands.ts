@@ -444,7 +444,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)",
   },
   // #3231: CRC-M10's two rates over two windows, and whether either rose.
-  // Reads `git log` and the case set under `process.cwd()`, as `revert-rate` does.
+  // Reads `git log`, and the case set at the pinned commit (`git show <sha>:…`),
+  // in `--project-root`, which defaults to `process.cwd()` as `revert-rate`'s does.
   "guardrail-rates": {
     script: "scripts/guardrail-rates.ts",
     summary: "Revert and incident rates over a window and the one before it, and whether either rose",
