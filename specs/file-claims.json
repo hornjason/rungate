@@ -265,12 +265,8 @@
     {
       "owner": "w/3253-rg-w35",
       "paths": [
-        "scripts/read-review-execution.ts",
-        "lib/scaffold/ai-review-step.ts",
-        ".github/workflows/ai-review.yml",
-        "test/review-execution-reading.test.ts",
-        "test/ai-review-ledger-step.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "lib/review-execution-reading.ts",
+        "lib/cli-commands.ts"
       ],
       "issue": 3253
     }
