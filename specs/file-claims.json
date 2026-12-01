@@ -320,6 +320,8 @@
     {
       "owner": "w/3248-rg-w42",
       "paths": [
+        "lib/board-init.ts",
+        "test/board-init.test.ts",
         "scripts/board-init.ts"
       ],
       "issue": 3248
