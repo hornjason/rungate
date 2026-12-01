@@ -136,6 +136,8 @@ export function describeAdds(issues: readonly OpenIssue[]): string {
   return `add the ${issues.length} ${noun} the board lacks: ${issues.map(i => `#${i.number}`).join(", ")}`;
 }
 
+export const READ_BACK_WAITS_MS = [1000, 2000, 4000, 8000] as const;
+
 const numbers = (issues: readonly OpenIssue[]) => issues.map(i => `#${i.number}`).join(", ");
 const issueNoun = (n: number) => (n === 1 ? "open issue" : "open issues");
 
@@ -247,6 +249,7 @@ export async function boardInit(opts: {
   boardId: string | null;
   write: boolean;
   api: BoardApi;
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<BoardInitResult> {
   const { repo, owner, boardId, write, api } = opts;
   const changed: string[] = [];

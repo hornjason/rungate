@@ -426,14 +426,17 @@ describe("SC-2744: scaffold emits adr-accepted.yml as an owned workflow", () => 
  */
 const BOARD_STEP_IF = "${{ !cancelled() && steps.accepted.outputs.any == 'true' }}";
 
+/** The step that puts every open issue the board lacks on it, the plan's own included (#3202). */
+const MEMBERSHIP_STEP = "Put every open issue the board lacks on it";
+
 describe("#2239: the board steps run whether or not an earlier step refused", () => {
   const doc = Bun.YAML.parse(generated()) as any;
   const steps: any[] = doc.jobs[ADR_ACCEPTED_JOB].steps;
   const runOf = (s: any) => String(s.run ?? "");
 
-  test("#2239: the Criteria column and the Ready top-up carry !cancelled() and the acceptance gate", () => {
-    const board = steps.filter(s => /board-mirror |board-ready /.test(runOf(s)));
-    expect(board.map(s => s.name)).toEqual(["Criteria column on the board", "Top up Ready from the new issues"]);
+  test("#2239: board membership, the Criteria column and the Ready top-up carry !cancelled() and the acceptance gate", () => {
+    const board = steps.filter(s => /board-init |board-mirror |board-ready /.test(runOf(s)));
+    expect(board.map(s => s.name)).toEqual([MEMBERSHIP_STEP, "Criteria column on the board", "Top up Ready from the new issues"]);
     for (const s of board) expect(s.if, `${s.name} is skipped by an earlier refusal`).toBe(BOARD_STEP_IF);
   });
 
@@ -470,6 +473,7 @@ describe("SC-2738: the generated workflow runs the five steps in order", () => {
       "plan-spec ",
       "plan-issues --decompose",
       "plan-deps ",
+      "board-init ",
       "board-mirror ",
       "board-ready ",
     ];
@@ -477,12 +481,15 @@ describe("SC-2738: the generated workflow runs the five steps in order", () => {
     expect(at.every(i => i >= 0), `every command is present: ${JSON.stringify(at)}`).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     // Every step after the read is gated on it, so an edit to an accepted ADR
-    // runs nothing. The two board steps are ALSO not gated on the steps
+    // runs nothing. The three board steps are ALSO not gated on the steps
     // before them (#2239, below), so their condition carries `!cancelled()`.
     for (const i of at.slice(1, 4)) expect(steps[i].if).toBe("steps.accepted.outputs.any == 'true'");
     for (const i of at.slice(4)) expect(steps[i].if).toBe(BOARD_STEP_IF);
-    expect(runOf(steps[at[5]])).toContain("--top-up");
-    expect(runOf(steps[at[5]])).toContain("--write");
+    // #3202: membership comes first, so the Criteria column and the top-up see
+    // the issues this run filed.
+    expect(runOf(steps[at[4]])).toContain("--write");
+    expect(runOf(steps[at[6]])).toContain("--top-up");
+    expect(runOf(steps[at[6]])).toContain("--write");
   });
 
   test("SC-2738: the engine spec and family come from config, into the job's env", () => {
@@ -492,15 +499,16 @@ describe("SC-2738: the generated workflow runs the five steps in order", () => {
     expect(runOf(planSpec)).toContain('--prefix "$PREFIX"');
   });
 
-  test("SC-2738: the board token reaches only the two board steps, through env", () => {
+  test("SC-2738: the board token reaches only the three board steps, through env", () => {
     // `RUNGATE_PROJECT_TOKEN` is never widened (ADR-013 row 5's note): the
     // issue, milestone and edge writes use the job's own GITHUB_TOKEN.
     const holders = steps
       .filter(s => JSON.stringify(s.env ?? {}).includes("secrets.RUNGATE_PROJECT_TOKEN"))
       .map(runOf);
-    expect(holders).toHaveLength(2);
-    expect(holders[0]).toContain("board-mirror ");
-    expect(holders[1]).toContain("board-ready ");
+    expect(holders).toHaveLength(3);
+    expect(holders[0]).toContain("board-init ");
+    expect(holders[1]).toContain("board-mirror ");
+    expect(holders[2]).toContain("board-ready ");
     for (const s of steps) expect(runOf(s), "no secret is interpolated into a script line").not.toMatch(/\$\{\{\s*secrets\./);
     // plan-issues drops GH_TOKEN, so the issue writes get it as GITHUB_TOKEN.
     const decompose = steps.find(s => runOf(s).includes("plan-issues --decompose"));
@@ -596,7 +604,7 @@ describe("SC-2738: an engine input that would read as something else is never wr
   });
 });
 
-describe("a repository with no board: both board steps warn and pass instead of failing every accepted ADR", () => {
+describe("a repository with no board: every board step warns and passes instead of failing every accepted ADR", () => {
   const doc = Bun.YAML.parse(generated()) as any;
   const steps: any[] = doc.jobs[ADR_ACCEPTED_JOB].steps;
   const runIn = (script: string, bunx: string) => {
@@ -615,6 +623,7 @@ describe("a repository with no board: both board steps warn and pass instead of 
   const noBoard = 'case "$*" in *board-id*) echo "UNMEASURED: no board — set board.id in the rungate config under /x. Nothing was printed." >&2; exit 2;; esac; exit 0';
 
   for (const [name, title, write] of [
+    [MEMBERSHIP_STEP, "Board membership", "board-init --repo o/r --write"],
     ["Criteria column on the board", "Criteria column", "board-mirror --project PVT_cfg --write"],
     ["Top up Ready from the new issues", "Ready top-up", "board-ready --repo o/r --project PVT_cfg --actor someone --top-up --write"],
   ] as const) {
@@ -630,6 +639,40 @@ describe("a repository with no board: both board steps warn and pass instead of 
       expect(some.calls).toStrictEqual(["board-id", write]);
     });
   }
+});
+
+/**
+ * #3202 / SC-2738: the issues `place-the-plan` files reach the board.
+ *
+ * `board-intake.yml` adds an issue on `issues: opened`, and an issue
+ * plan-issues creates with the job's GITHUB_TOKEN starts no workflow, so it
+ * never ran for the plan's own issues. On 2026-11-30 an ADR merge filed four
+ * issues and none reached the board until `board-init --write` was run by
+ * hand. board-init owns membership (#2941), so the job runs it.
+ */
+describe("#3202: an accepted ADR's issues are put on the board by the run that files them", () => {
+  const doc = Bun.YAML.parse(generated()) as any;
+  const steps: any[] = doc.jobs[ADR_ACCEPTED_JOB].steps;
+  const step = steps.find(s => s.name === MEMBERSHIP_STEP);
+
+  test("#3202: the membership step runs board-init --write after the issues are filed, holding the board token", () => {
+    expect(step, `${MEMBERSHIP_STEP} is missing`).toBeDefined();
+    const run = String(step.run);
+    expect(run).toMatch(/bunx rungate@\S+ board-init --repo "\$GITHUB_REPOSITORY" --write/);
+    const filed = steps.findIndex(s => String(s.run ?? "").includes("plan-issues --decompose"));
+    expect(steps.indexOf(step)).toBeGreaterThan(filed);
+    // board-init reads GITHUB_TOKEN (or GH_TOKEN); the job's own token cannot write a project.
+    expect(step.env.GITHUB_TOKEN).toBe("${{ secrets.RUNGATE_PROJECT_TOKEN }}");
+  });
+
+  test("#3202: it acts only on the board the config names, never on the variable alone", () => {
+    // board-init reads board.id from the config; with none it looks for a
+    // board by title and makes one when it finds none. The step resolves the
+    // board through board-id, so with no board.id it warns and stops, and a
+    // RUNGATE_PROJECT_ID variable naming a board cannot make it go on.
+    expect(step.env.PROJECT_ID).toBe("");
+    expect(JSON.stringify(step.env)).not.toContain("vars.");
+  });
 });
 
 /**
