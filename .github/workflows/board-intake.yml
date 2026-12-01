@@ -1,9 +1,10 @@
-# generated-sha: 281af3eb8f45b74d
+# generated-sha: d41d80b66f127d3c
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Every new issue and pull request goes on the board, and a pull request
-# offered for review moves to In review. Generated since #2166, and it names
-# no project id or URL: `rungate board-id` reads board.id from the
+# offered for review moves to In review. What the update bot opens does not:
+# its Dependency Dashboard lists it (SC-2828). Generated since #2166, and it
+# names no project id or URL: `rungate board-id` reads board.id from the
 # default branch's config, and the add uses that node id.
 #
 # Needs the RUNGATE_PROJECT_TOKEN secret: a token that can write the project
@@ -45,8 +46,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           CONTENT_ID: ${{ github.event.issue.node_id || github.event.pull_request.node_id }}
+          AUTHOR_LOGIN: ${{ github.event.issue.user.login || github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
+          # The update bot's work is not a card (SC-2828): its Dashboard lists it.
+          if [ "${AUTHOR_LOGIN:-}" = "renovate[bot]" ]; then
+            echo "::notice title=Board intake::renovate[bot] opened this, and the update bot's work is not a card — its Dependency Dashboard lists it. Nothing was added to the board."
+            exit 0
+          fi
           if [ -z "${GH_TOKEN}" ]; then
             echo "::warning title=Board intake::UNMEASURED — RUNGATE_PROJECT_TOKEN is not set, so nothing was added to the board."
             exit 0
