@@ -25,8 +25,8 @@ describe("#3343: REVIEW.md ranks a quoted convention break", () => {
   });
 
   test("a break the reviewer can quote is ranked `high`, so it blocks", () => {
-    expect(conventionRow).toMatch(/quote/i);
-    expect(conventionRow).toMatch(/`high`/);
+    expect(conventionRow).toMatch(/One you can quote[^.]*is `high`/);
+    expect(conventionRow).toMatch(/file and line/);
   });
 
   test("a break the reviewer cannot quote is still an opinion, not a blocker", () => {
