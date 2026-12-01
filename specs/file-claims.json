@@ -1,15 +1,17 @@
 {
   "claims": [
     {
-      "owner": "w/1666-rg-w20",
+      "owner": "w/1266-rg-w19",
       "paths": [
-        "docs/guides/INCIDENT-REVIEW.md",
-        "docs/incidents/2026-10-28-vertex-grant-rename.md",
-        ".claude/rules/incident-cases.md",
-        "test/incident-review.test.ts",
-        ".claude/rules/docs-routing.md"
+        "lib/publish-window.ts",
+        "test/publish-window.test.ts",
+        "test/release-run-evidence.test.ts",
+        "test/distribution-standing.test.ts",
+        "lib/distribution-standing.ts",
+        ".github/workflows/release.yml",
+        "docs/guides/RELEASING.md"
       ],
-      "issue": 1666
+      "issue": 1266
     },
     {
       "owner": "w/3229-rg-w18",
