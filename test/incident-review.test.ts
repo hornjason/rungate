@@ -211,7 +211,8 @@ function reviewViolations(review: string, skeleton: string, layers: string[]): s
   else if (blank(read.title)) out.push("blank title");
   for (const heading of sectionHeadings(skeleton)) {
     const section = read.sections.get(heading);
-    if (section === undefined) out.push(`missing section: ${heading}`);
+    if (read.headings.filter((h) => h === heading).length > 1) out.push(`duplicate section: ${heading}`);
+    else if (section === undefined) out.push(`missing section: ${heading}`);
     else if (blank(section.text)) out.push(`blank section: ${heading}`);
   }
   for (const label of tableRows(skeleton).keys()) {
@@ -452,6 +453,8 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(unanswered("<!--\nthe real answer is commented out\n-->")).toBe(true);
     expect(unanswered("<!-- unclosed\nstill hidden")).toBe(true);
     expect(unanswered("<!-- note -->\nAn answer.")).toBe(false);
+    // A section twice, the second blank, is refused rather than read as its first.
+    expect(reviewViolations(good.replace("## What broke", "## What broke\n\nx\n\n## What broke\n"), skeleton, layers)).toEqual(["duplicate section: What broke"]);
     // Tilde fences hide a heading; an indented heading is still a heading.
     expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
     expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
