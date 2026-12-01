@@ -36,11 +36,9 @@ describe("#3343: REVIEW.md ranks a quoted convention break", () => {
     expect(sentence).not.toMatch(/`(high|critical)`/);
   });
 
-  test("a break against a sentence the diff itself rewrites is ranked `medium`, so a correct rule update does not block", () => {
-    // Pin the whole sentence: a looser match passes on "not `medium`, rank it `high`".
-    expect(conventionRow).toContain(
-      "If the diff itself rewrites the sentence you quote, say so and rank it `medium`: a person decides whether the rewrite is the point",
-    );
+  test("the row carries no carve-out that downgrades a quoted break the diff rewrites", () => {
+    // Decided on #3343: the rewrite case belongs to the scorer, not to a prose exception.
+    expect(conventionRow).not.toMatch(/rewrites the sentence/);
   });
 
   test("the blocking-severity rule says a quoted convention break meets its input bar", () => {
