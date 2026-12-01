@@ -288,18 +288,15 @@ describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy 
     }
   });
 
-  test("#3334: the policy is stated in the generator and in ADR-032", () => {
-    const generator = readFileSync(join(ROOT, "lib", "scaffold", "security-review-workflow.ts"), "utf-8");
+  test("#3334: ADR-032 decision 7 records the chosen policy and both declined options as written", () => {
+    // The behaviour is bound by the workflow assertions above; this binds the
+    // decision's text to its exact lines, so a reversal edits a line this test names.
     const adrFile = readdirSync(join(ROOT, "docs", "adr")).find(f => f.startsWith("ADR-032"))!;
     const adr = readFileSync(join(ROOT, "docs", "adr", adrFile), "utf-8");
-    for (const [name, body] of [["generator", generator], ["ADR-032", adr]] as const) {
-      expect(body, `${name} does not state the fork policy`).toMatch(/fork[^\n]*fail[- ]closed|fail[- ]closed[^\n]*fork/i);
-    }
-    // The heading alone must not satisfy it: the paragraph beneath it is the policy.
-    expect(generator, "the generator's fork policy paragraph is gone").toMatch(/nothing here turns a\s+\*?\s*fork's missing result into a pass/i);
-    // The declined options are what make it a policy rather than a heading.
-    expect(adr, "ADR-032 decision 7 omits the declined neutral result").toMatch(/Declined: a neutral result/);
-    expect(adr, "ADR-032 decision 7 omits the declined pull_request_target").toMatch(/Declined: `pull_request_target`/);
+    const lines = adr.split("\n");
+    expect(lines.some(l => l.startsWith("   - **Chosen:** run the analysis as for any pull request and accept the outcome.")), "decision 7 Chosen bullet changed").toBe(true);
+    expect(lines.some(l => l.startsWith("   - **Declined: a neutral result**")), "decision 7 omits the declined neutral result").toBe(true);
+    expect(lines.some(l => l.startsWith("   - **Declined: `pull_request_target`.**")), "decision 7 omits the declined pull_request_target").toBe(true);
     const undecided = adr.match(/## Not decided here([\s\S]*?)\n## /)?.[1] ?? "";
     expect(undecided, "ADR-032 still lists the fork policy as undecided").not.toMatch(/\bfork/i);
   });
