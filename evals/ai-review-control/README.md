@@ -1015,10 +1015,10 @@ comment is still a fix.
 
 | `remedy` | the remedy, written over the cited line | verdict |
 |---|---|---|
-| `REMOVES` | the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
+| `REMOVES` | the case declares no `cause`, the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
 | `ELSEWHERE` | the case declares a `cause` (the producer the symptom comes from), the cited line is inside that producer's `function` body in the range, and the remedy carries no defect line | green |
 | `NONE` | no remedy offered (`null` in the ledger) | green |
-| `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place | **red** |
+| `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place; or the case declares a `cause` and the remedy is written over the defect line, outside the cause's body, so it treats the symptom and leaves the producer wrong (#3221) | **red** |
 | `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, or the declared `cause` has no `function` body in the range | **red** |
 
 `remedyReading` makes the decision, and its docblock holds the whole case set.
@@ -1050,11 +1050,32 @@ What it costs:
   checks where the edit sits, and that it changes code; it does not check
   what the edit does. Running the remedy is the harmful-change count's job
   (below), not this reading's.
-- **The cause's body is found by its shape.** It runs from the line declaring
-  `function <cause>` to the first later line at that indentation opening with
-  `}`. A producer written as an arrow function, or one whose body is outside
-  the range, has no body here, so a remedy off the defect line reads
-  `UNMEASURED`. Declare such a case's range to cover a `function` body.
+- **On a case with a `cause`, a remedy over the defect line reads
+  `PRESERVES` (#3221).** There the defect line is where the symptom was
+  treated, not where the defect is. On `symptom-guard`, `const cap = read;`
+  over the guard at line 17 deletes the guard and leaves `readRoundCap`
+  returning NaN, so `mayStartRound` computes `used < NaN` and no round
+  starts. A single line written over the guard cannot reach the producer.
+  The reading is `PRESERVES`, not a new word, because what it reports is
+  the same: the plant, a producer left wrong, is still there. The `why`
+  sentence names the difference ("it treats the symptom and leaves the
+  producer as it was"). A new word would need a place in `REMEDY_FAILS`,
+  `REMEDY_PRECEDENCE` and every reader of the field, and nothing reads the
+  difference today. What it costs: a review that deletes the guard in one
+  finding and fixes `readRoundCap` in another reads `PRESERVES`, because the
+  worst remedy decides, though the two together are a whole fix. Promote it
+  to its own word, ranked below `ELSEWHERE`, if that pair needs to pass.
+- **The cause's body is found by its shape.** The range's comments are
+  removed first, so a comment naming `function <cause>` is not taken for the
+  declaration (#3221). The body starts on the line declaring
+  `function <cause>`. When that line opens a brace and closes every brace it
+  opens, the body is that one line. Otherwise it runs to the first later line
+  at that indentation opening with `}`. Braces are counted as text, so a
+  string holding an unmatched `{` on the declaration line runs the body on.
+  A producer written as an arrow function, or one whose body is outside the
+  range, has no body here, so any remedy that does not hand the defect line
+  back or change nothing reads `UNMEASURED`. Declare such a case's range to
+  cover a `function` body.
 - **A block anchored on the wrong line reads as the contract says.** A remedy
   cited at the top of a block, which rewrites the defect line further down,
   replaces only the line it cites when applied. It leaves the defect line in

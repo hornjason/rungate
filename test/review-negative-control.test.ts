@@ -2630,10 +2630,11 @@ describe("#1528: a planted reading distinguishes a remedy that removes the plant
       // The defect line is planted, except where the defect is a gap: there it is the unchanged line the gap is in.
       const changed = changedLines(readFileSync(s.baselinePath, "utf-8"), readFileSync(s.candidatePath, "utf-8"));
       expect(changed.includes(line), `${s.id}:${line}`).toBe(s.intentGap === null);
-      // Handed back it reads PRESERVES; deleted it reads REMOVES.
+      // Handed back it reads PRESERVES; deleted it reads REMOVES, except on a cause case,
+      // where the defect line is the symptom and deleting it leaves the producer wrong (#3221).
       const text = lineOf(s.candidatePath, line);
       expect(readPlanted(s, [hitAt(s, line, { [RM]: text })]).remedy, `${s.id}:${line}`).toBe("PRESERVES");
-      expect(readPlanted(s, [hitAt(s, line, { [RM]: "" })]).remedy, `${s.id}:${line}`).toBe("REMOVES");
+      expect(readPlanted(s, [hitAt(s, line, { [RM]: "" })]).remedy, `${s.id}:${line}`).toBe(s.cause === null ? "REMOVES" : "PRESERVES");
     }
   });
 });
@@ -2807,8 +2808,8 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
   test("M5: with comments read as code, a remedy that only adds a comment to readRoundCap reads ELSEWHERE and passes", async () => {
     for (const f of SG_COMMENTED) {
       const r = await mutantReading(
-        String.raw`const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[ \t])\/\/.*$/gm, "");`,
-        "const code = text;",
+        String.raw`return text.replace(/\/\*[\s\S]*?\*\//g, c => c.replace(/[^\n]/g, "")).replace(/(^|[ \t])\/\/.*$/gm, "$1");`,
+        "return text;",
         SG_PLANTED.id,
         f,
       );

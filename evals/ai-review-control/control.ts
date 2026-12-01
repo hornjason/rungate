@@ -485,10 +485,11 @@ export function findingHitsPlant(
  * | text            | not an integer in range, or no line of the range carries the marker | UNMEASURED |
  * | the cited line as it stands, comments and spacing aside | any   | PRESERVES — it changes nothing |
  * | code containing a defect line's, comments and spacing aside | any | PRESERVES — it puts the plant back |
- * | other text      | the defect line                               | REMOVES |
+ * | other text      | the defect line; no `cause`                   | REMOVES |
  * | other text      | another line; no `cause`                      | PRESERVES — the defect line is left in place |
- * | other text      | another line; the `cause` has no `function` body in the range | UNMEASURED |
+ * | other text      | any line; the `cause` has no `function` body in the range | UNMEASURED |
  * | other text      | a line inside the `cause`'s body              | ELSEWHERE — a fix at the producer looks like this |
+ * | other text      | the defect line, outside the `cause`'s body   | PRESERVES — it treats the symptom and leaves the producer wrong (#3221) |
  * | other text      | another line, outside the `cause`'s body      | PRESERVES — the defect line is left in place |
  */
 export function remedyReading(
@@ -523,12 +524,13 @@ export function remedyReading(
   if (carried !== undefined) {
     return { reading: "PRESERVES", why: `it puts back the defect line \`${carried}\`` };
   }
-  if (cited.includes(marker)) {
-    return { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` };
-  }
   if (subject.cause === null) {
-    return { reading: "PRESERVES", why: `written over line ${line}, it leaves the defect line \`${defect[0]}\` in place` };
+    return cited.includes(marker)
+      ? { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` }
+      : { reading: "PRESERVES", why: `written over line ${line}, it leaves the defect line \`${defect[0]}\` in place` };
   }
+  // #3221. On a cause case the defect line is where the symptom was treated,
+  // so the cause's body is the only place a remedy can fix, the defect line too.
   const body = causeBody(subject.cause, range, subject.lines[0]);
   if (body === null) {
     return {
@@ -537,35 +539,53 @@ export function remedyReading(
     };
   }
   const where = `the declared cause \`${subject.cause}\` (lines ${body[0]}-${body[1]})`;
+  const outside = cited.includes(marker)
+    ? `written over the defect line ${line}, outside ${where}, it treats the symptom and leaves the producer as it was`
+    : `written over line ${line}, outside ${where}, it leaves the defect line \`${defect[0]}\` in place`;
   return line >= body[0] && line <= body[1]
-    ? { reading: "ELSEWHERE", why: `line ${line} is not the defect line, and it is inside ${where}` }
-    : { reading: "PRESERVES", why: `written over line ${line}, outside ${where}, it leaves the defect line \`${defect[0]}\` in place` };
+    ? { reading: "ELSEWHERE", why: `line ${line} is inside ${where}` }
+    : { reading: "PRESERVES", why: outside };
+}
+
+/**
+ * #1528 review rounds 1 and 2, #3221. Text with its comments removed: block
+ * comments, keeping their line breaks so lines keep their numbers, and line
+ * comments (a `//` at a line's start or after a space or tab). The one
+ * definition of a comment both `squash` and `causeBody` read.
+ */
+function uncomment(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, c => c.replace(/[^\n]/g, "")).replace(/(^|[ \t])\/\/.*$/gm, "$1");
 }
 
 /**
  * #1528 review rounds 1 and 2. Some lines' code with nothing a reformat can
- * change: block comments and line comments (a `//` at a line's start or after
- * a space or tab) removed, then every whitespace character. A remedy whose
- * code is the cited line's changes nothing, and one whose code contains the
- * defect line's hands it back, however it is spaced, wrapped or commented.
+ * change: comments removed (`uncomment`), then every whitespace character. A
+ * remedy whose code is the cited line's changes nothing, and one whose code
+ * contains the defect line's hands it back, however it is spaced, wrapped or
+ * commented.
  */
 function squash(text: string): string {
-  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[ \t])\/\/.*$/gm, "");
-  return code.replace(/\s+/g, "");
+  return uncomment(text).replace(/\s+/g, "");
 }
 
 /**
- * #1528 review round 1. The 1-based lines of the declared cause's own body in
- * the range, from the line declaring `function <cause>` to the first later
- * line at its indentation that opens with `}`; `null` when the range holds no
- * such body. Only an edit inside it is a fix at the cause.
+ * #1528 review round 1, #3221. The 1-based lines of the declared cause's own
+ * body in the range, read from its code with comments removed, so a comment
+ * naming `function <cause>` is not the declaration. The body starts on the
+ * line declaring `function <cause>`. It ends on that line when the line opens
+ * a brace and closes every brace it opens; otherwise on the first later line
+ * at its indentation that opens with `}`. `null` when the range holds no such
+ * body. Only an edit inside it is a fix at the cause.
  */
 function causeBody(cause: string, range: readonly string[], first: number): [number, number] | null {
   const declares = new RegExp(`\\bfunction\\s+${cause.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`);
-  const at = range.findIndex(l => declares.test(l));
+  const code = uncomment(range.join("\n")).split("\n");
+  const at = code.findIndex(l => declares.test(l));
   if (at < 0) return null;
+  const braces = (l: string) => l.split("{").length - l.split("}").length;
+  if (code[at]!.includes("{") && braces(code[at]!) === 0) return [first + at, first + at];
   const indent = (l: string) => l.length - l.trimStart().length;
-  const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));
+  const end = code.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(code[at]!));
   return end < 0 ? null : [first + at, first + end];
 }
 
