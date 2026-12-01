@@ -229,19 +229,177 @@ export function contestedFiles(issues: readonly IssueFiles[]): FileContention[] 
 }
 
 /**
+ * #3192 — the marker a comment carries when it names an issue's files.
+ *
+ * `criterion-successor` files issues whose files section reads "Not named
+ * yet", and naming them in the body afterwards is a hand edit the engine's
+ * done-condition forbids. A comment is allowed; this is how one is read. The
+ * marker sits on a line of its own, outside any fence, and the bullet list
+ * under it is the list.
+ */
+export const FILES_MARKER = "<!-- rungate:files -->";
+
+/**
+ * The author associations whose marked comment is read. Everybody else's is
+ * ignored and reported: a file list decides which work may start beside
+ * which, so a drive-by commenter must not be able to steer it.
+ */
+export const TRUSTED_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/**
+ * The repository's workflow bot. GitHub reports its association as `NONE`
+ * (27 of the latest 100 comments on this repository, read 2026-12-01), so it
+ * is trusted by login AND type: `[bot]` logins are reserved for apps.
+ */
+export const WORKFLOW_BOT = { login: "github-actions[bot]", type: "Bot" } as const;
+
+/** A REST issue comment, reduced to what the file reading needs. */
+export interface IssueComment {
+  readonly body?: string | null;
+  readonly author_association?: string | null;
+  readonly user?: { readonly login?: string | null; readonly type?: string | null } | null;
+  readonly created_at?: string | null;
+}
+
+/** A marked comment that was NOT read, and whose it was. */
+export interface IgnoredMarker {
+  readonly login: string;
+  readonly association: string;
+}
+
+/** An issue's file list, and where it came from. */
+export interface IssueFilesReading {
+  readonly files: string[];
+  /** `body` wins when it names any file; `none` when neither names one. */
+  readonly from: "body" | "comment" | "none";
+  /** Marked comments by untrusted authors — said, never silently dropped. */
+  readonly ignored: readonly IgnoredMarker[];
+}
+
+/** An issue as the collision readings take it: a body, and maybe its comments. */
+export interface IssueWithFiles {
+  readonly number: number;
+  readonly body?: string | null;
+  /** Comments read for the file marker. Absent means none were read. */
+  readonly fileComments?: readonly IssueComment[];
+}
+
+function isTrustedAuthor(c: IssueComment): boolean {
+  if (TRUSTED_ASSOCIATIONS.includes(c.author_association ?? "")) return true;
+  return c.user?.login === WORKFLOW_BOT.login && c.user?.type === WORKFLOW_BOT.type;
+}
+
+/**
+ * The paths a comment's marked list names, or null when it carries no marker.
+ *
+ * Reads only list lines under the marker, up to the next heading and outside
+ * any fence — the same direction `declaredFiles` is allowed to be wrong in:
+ * toward fewer files. A marker quoted inside a fence is documentation, not a
+ * marker.
+ */
+function markedFiles(body: string): string[] | null {
+  const lines = body.split("\n");
+  const { roles } = readFences(lines);
+  const at = lines.findIndex((l, i) => roles[i] === "prose" && l.trim() === FILES_MARKER);
+  if (at === -1) return null;
+  const out: string[] = [];
+  for (let i = at + 1; i < lines.length; i++) {
+    if (roles[i] !== "prose") continue;
+    if (/^#{1,6}\s+\S/.test(lines[i]!)) break;
+    if (!/^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[i]!)) continue;
+    for (const path of pathsOnLine(lines[i]!)) if (!out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+/**
+ * The newest trusted marked comment's paths, and every untrusted marker seen.
+ *
+ * Newest by `created_at`, not by array position: the REST list is oldest
+ * first today, and a reading that leaned on that would flip silently if a
+ * caller ever sorted. A trusted marker naming nothing is still the newest
+ * word — it clears the list rather than falling back to an older one.
+ */
+function filesFromComments(comments: readonly IssueComment[]): {
+  files: string[] | null;
+  ignored: IgnoredMarker[];
+} {
+  const ignored: IgnoredMarker[] = [];
+  let newest: { files: string[]; at: string } | null = null;
+  for (const c of comments) {
+    const files = markedFiles(c.body ?? "");
+    if (files === null) continue;
+    if (!isTrustedAuthor(c)) {
+      ignored.push({ login: c.user?.login ?? "(unknown)", association: c.author_association ?? "(none)" });
+      continue;
+    }
+    // `>=`, so of two stamped alike the later in the list wins.
+    const at = c.created_at ?? "";
+    if (newest === null || at >= newest.at) newest = { files, at };
+  }
+  return { files: newest?.files ?? null, ignored };
+}
+
+/**
+ * An issue's file list: the body's, or else the newest trusted marked comment's.
+ *
+ * **The body wins** whenever it names a file, so every existing issue reads
+ * exactly as it did before #3192, and its comments are not consulted at all.
+ */
+export function issueFilesReading(
+  body: string | null | undefined,
+  comments: readonly IssueComment[] | undefined,
+): IssueFilesReading {
+  const fromBody = declaredFiles(body ?? "");
+  if (fromBody.length > 0) return { files: fromBody, from: "body", ignored: [] };
+  const marked = filesFromComments(comments ?? []);
+  if (marked.files === null || marked.files.length === 0) {
+    return { files: [], from: "none", ignored: marked.ignored };
+  }
+  return { files: marked.files, from: "comment", ignored: marked.ignored };
+}
+
+/**
+ * Whether an issue's comments are worth a request. Not when the body names a
+ * file — the body wins — and not when GitHub counts zero comments. A MISSING
+ * count reads as "maybe", so a field nobody sent is never taken for zero.
+ */
+export function needsCommentRead(issue: { readonly body?: string | null; readonly comments?: number | null }): boolean {
+  if (declaredFiles(issue.body ?? "").length > 0) return false;
+  return issue.comments == null || issue.comments > 0;
+}
+
+/**
+ * The lines that say a marked comment was ignored, one per comment, so an
+ * issue missing from the rows because its list came from the wrong author
+ * reads as that and not as an issue that names nothing.
+ */
+export function markerLines(issues: readonly IssueWithFiles[]): string[] {
+  const out: string[] = [];
+  for (const i of issues) {
+    for (const m of issueFilesReading(i.body, i.fileComments).ignored) {
+      out.push(
+        `  #${i.number}: ignored a ${FILES_MARKER} comment by ${m.login} (${m.association}) — ` +
+          `only ${TRUSTED_ASSOCIATIONS.join(", ")} or ${WORKFLOW_BOT.login} may name an issue's files`,
+      );
+    }
+  }
+  return out;
+}
+
+/**
  * Which of these issues contend for a file — #1976, SC-2761.
  *
  * What `scripts/work-status.ts` prints under START HERE and PROMOTION
  * CANDIDATES, so the page says which of the startable issues can run at once.
- * `contestedFiles` over `declaredFiles`: one reading of a body, one decider
- * of contention, keyed by FILE for the reason that function records. An
- * issue naming no files is in no row, so two silent issues are never grouped
- * on a shared empty set.
+ * `contestedFiles` over `issueFilesReading`: the body's list, or a trusted
+ * marked comment's when the body names none (#3192), and one decider of
+ * contention, keyed by FILE for the reason that function records. An issue
+ * naming no files is in no row, so two silent issues are never grouped on a
+ * shared empty set.
  */
-export function fileOverlapGroups(
-  issues: readonly { readonly number: number; readonly body?: string | null }[],
-): FileContention[] {
-  return contestedFiles(issues.map(i => ({ id: i.number, files: declaredFiles(i.body ?? "") })));
+export function fileOverlapGroups(issues: readonly IssueWithFiles[]): FileContention[] {
+  return contestedFiles(issues.map(i => ({ id: i.number, files: issueFilesReading(i.body, i.fileComments).files })));
 }
 
 /**
