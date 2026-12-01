@@ -358,7 +358,7 @@ function verifyDoneItems(stageList: readonly Stage[], exec: Exec, wait: (ms: num
   )) {
     failed.push(
       `${still.report}\n     (still short after ${LIVE_BOARD_REREADS} re-reads, ${LIVE_BOARD_REREAD_WAIT_MS / 1000}s apart, ` +
-        `each on a board produced afresh: this is the board, not a lag — #3246)`,
+        `each on a board produced afresh; the output above says whether the last take read a short board, was refused, or was killed — #3246)`,
     );
   }
   return { checked, failed, deferred, credentialed, unmeasured };
