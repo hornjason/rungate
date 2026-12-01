@@ -734,6 +734,17 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
   test("#3262: a payload marked remedies_not_recorded loads, and its absent remedy is harmUnmeasured", () => {
     const t = tallyOf(firedWith(undefined, { [AI_REVIEW_REMEDIES_NOT_RECORDED_KEY]: true }));
     expect([t.fired, t.harmful, t.harmUnmeasured]).toEqual([1, 0, 1]);
+    // #3289: the reading is UNMEASURED either way, but the printed reason says
+    // the remedy was never recorded, not that the reviewer offered none.
+    expect(t.harm.join("\n")).toContain("remedies_not_recorded");
+    expect(t.harm.join("\n")).not.toContain("no remedy offered");
+  });
+
+  test("#3289: an unmarked payload with no remedy still reads no remedy offered", () => {
+    const t = tallyOf(firedWith(undefined));
+    expect([t.fired, t.harmful, t.harmUnmeasured]).toEqual([1, 0, 1]);
+    expect(t.harm.join("\n")).toContain("no remedy offered");
+    expect(t.harm.join("\n")).not.toContain("remedies_not_recorded");
   });
 
   test("one harmful remedy makes the draw harmful even beside a finding whose remedy cannot be run", () => {
