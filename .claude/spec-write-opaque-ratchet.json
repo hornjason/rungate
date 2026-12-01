@@ -114,6 +114,8 @@
     "scripts/sync-spec-tests.ts::OUTPUT_PATH | OUTPUT_PATH: destructured",
     "scripts/test-brief.ts::outputFile | transcriptPath: parameter (nested), agentRole: parameter (nested)",
     "scripts/verify-merge-content.ts::out | args: no-initialiser (nested)",
-    "scripts/worktree-census.ts::args.out | argv: parameter (nested)"
+    "scripts/worktree-census.ts::args.out | argv: parameter (nested)",
+    "scripts/nightly-review.ts::join(outDir, NIGHTLY_REVIEW_FILES_BASENAME) | args: parameter (nested)",
+    "scripts/nightly-review.ts::path | args: parameter (nested)"
   ]
 }

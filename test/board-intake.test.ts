@@ -35,6 +35,7 @@ import {
   buildBoardIntakeWorkflow,
 } from "../lib/scaffold/board-intake-workflow";
 import { OWNED_FILES } from "../lib/scaffold/owned-files";
+import { UPDATE_BOT_LOGIN } from "../lib/github";
 
 const WORKFLOW = join(import.meta.dir, "..", ".github", "workflows", "board-intake.yml");
 /** The version the generator pins, read from package.json as the generator reads it. */
@@ -342,5 +343,74 @@ describe("#2185: a null item is retried, and the attempts are counted", () => {
     expect(r.calls).toBe(2);
     expect(r.code).toBe(0);
     expect(r.written).toBe("itemId=PVTI_item\nprojectId=PVT_fixture\n");
+  });
+});
+
+/**
+ * SC-2828 (SPEC-TO-BOARD-PIPELINE-SPEC.md, ADR-031 decision 3): board-intake
+ * adds no issue or pull request the update bot authored. Its Dependency
+ * Dashboard is the bot's own view of its own work, and a card for it would
+ * let `board-ready --top-up`, which reads every open issue, move it into
+ * Ready as work.
+ *
+ * EXECUTED against stub `bunx` and `gh` that record every call, so "nothing
+ * was added" is read off the calls made, not off the exit code: an add step
+ * that fell over before reaching the board would exit the same way.
+ */
+describe("SC-2828: board-intake adds nothing the update bot authored", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "board-intake-bot-")));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const stubs = join(dir, "bin");
+  mkdirSync(stubs);
+  writeFileSync(join(stubs, "bunx"), '#!/bin/sh\necho "bunx $*" >> "$CALLS"\nprintf "PVT_fixture\\n"\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(stubs, "gh"), '#!/bin/sh\necho "gh $1 $2" >> "$CALLS"\nprintf "PVTI_item"\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(stubs, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const script = join(dir, "add.sh");
+  writeFileSync(script, buildBoardIntakeAddScript("9.9.9"));
+
+  function add(author: string) {
+    const tag = Math.random().toString(36).slice(2);
+    const output = join(dir, `out-${tag}`);
+    const calls = join(dir, `calls-${tag}`);
+    writeFileSync(output, "");
+    writeFileSync(calls, "");
+    const r = Bun.spawnSync(["bash", script], {
+      env: { PATH: `${stubs}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, CONTENT_ID: "I_x", GH_TOKEN: "t", CALLS: calls, AUTHOR_LOGIN: author },
+    });
+    return { code: r.exitCode, out: r.stdout.toString(), written: readFileSync(output, "utf8"), calls: readFileSync(calls, "utf8") };
+  }
+
+  test("SC-2828: the update bot's issue or pull request is not added, and the run says why", () => {
+    const r = add(UPDATE_BOT_LOGIN);
+    expect(r.code).toBe(0);
+    expect(r.calls, "the add step asked for the board or wrote to it for the update bot's work").toBe("");
+    expect(r.written, "an item id reached the move step").toBe("");
+    expect(r.out).toContain(`::notice title=Board intake::${UPDATE_BOT_LOGIN} opened this`);
+  });
+
+  test("SC-2828: anyone else's is added — a lookalike login, another bot, or no author read at all", () => {
+    // `renovate` is a login a person can hold; `dependabot[bot]` is a bot the
+    // ADR does not name. A match on a prefix, or on "is a bot", fails here.
+    for (const author of ["renovate", "dependabot[bot]", "Renovate[bot]x", ""]) {
+      const r = add(author);
+      expect(r.code, `author ${JSON.stringify(author)}`).toBe(0);
+      expect(r.written, `author ${JSON.stringify(author)} was kept off the board`).toBe("itemId=PVTI_item\nprojectId=PVT_fixture\n");
+      expect(r.calls).toContain("gh api graphql");
+    }
+  });
+
+  test("SC-2828: the committed workflow hands the add step the author of the issue or the pull request", () => {
+    const body = code.join("\n");
+    const step = /- id: add\n([\s\S]*?)\n\s*run: \|/.exec(body)?.[1];
+    expect(step, "the add step's header was not found — this row would pass vacuously").toBeDefined();
+    expect(step).toContain("AUTHOR_LOGIN: ${{ github.event.issue.user.login || github.event.pull_request.user.login }}");
+  });
+
+  test("SC-2828: the bot is UPDATE_BOT_LOGIN from lib/github.ts, never spelled a second time", () => {
+    expect(UPDATE_BOT_LOGIN).toBe("renovate[bot]");
+    expect(buildBoardIntakeAddScript("9.9.9")).toContain(`"${UPDATE_BOT_LOGIN}"`);
+    const src = readFileSync(join(import.meta.dir, "..", "lib/scaffold/board-intake-workflow.ts"), "utf8");
+    expect(src).toMatch(/import \{[^}]*\bUPDATE_BOT_LOGIN\b[^}]*\} from "\.\.\/github";/);
+    expect(src, "the emitter spells the login itself instead of reading the constant").not.toContain("renovate[bot]");
   });
 });
