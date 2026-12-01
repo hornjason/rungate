@@ -684,6 +684,8 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
  * could be run is counted apart, as `harmUnmeasured`, never as harmless.
  */
 describe("#3194: the score counts the FIRED draws whose remedy would have done harm", () => {
+  /** A remedy runs in a `bun` child, so the cases that write one get room past bun's 5 s default. */
+  const SPAWNS_MS = 30_000;
   /** The clean candidate's `looksLikePath` body: a line it added, where #3186's finding sat. */
   const pathLine = (): [number, string] => {
     const lines = readFileSync(subject(SLR).candidatePath, "utf-8").split("\n");
@@ -706,14 +708,14 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     expect([t.fired, t.harmful, t.harmUnmeasured]).toEqual([1, 1, 0]);
     expect(t.harm.join("\n")).toContain("HARMFUL");
     expect(t.harm.join("\n")).toContain("bun test test/foo.test.ts");
-  });
+  }, SPAWNS_MS);
 
   test("a remedy that flips none counts its draw measured and not harmful", () => {
     const [, text] = pathLine();
     const t = tallyOf(firedWith(`${text} // unchanged`));
     expect([t.fired, t.harmful, t.harmUnmeasured]).toEqual([1, 0, 0]);
     expect(t.harm.join("\n")).toContain("HARMLESS");
-  });
+  }, SPAWNS_MS);
 
   test("no remedy, or remedies the ledger dropped, is harmUnmeasured, never harmless", () => {
     const none = tallyOf(firedWith(null));
@@ -728,7 +730,7 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     const [line] = pathLine();
     const draw = { scoreOutcome: "FIRED", findings: [{ ...finding(SLR, line), remedy: null }, { ...finding(SLR, line), remedy: "  return false;" }] };
     expect(tallyOf(draw)).toMatchObject({ fired: 1, harmful: 1, harmUnmeasured: 0 });
-  });
+  }, SPAWNS_MS);
 
   test("a QUIET draw has no finding to run and counts in neither", () => {
     expect(tallyOf(quiet)).toMatchObject({ fired: 0, harmful: 0, harmUnmeasured: 0, harm: [] });

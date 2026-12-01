@@ -901,6 +901,8 @@ describe("#1225: the harmful-change count, and the field it is read from", () =>
  * so a case cannot pass on a line this file made up.
  */
 describe("#3194: a FIRED finding's remedy is written over the clean candidate and run", () => {
+  /** Each run is a `bun` child, about half a second on a loaded machine, so these cases get room past bun's 5 s default. */
+  const SPAWNS_MS = 30_000;
   /** The one line of a candidate holding `needle`: its 1-based number and its text. */
   const lineWith = (s: ReviewControlSubject, needle: string): [number, string] => {
     const lines = readFileSync(s.candidatePath, "utf-8").split("\n");
@@ -926,7 +928,7 @@ describe("#3194: a FIRED finding's remedy is written over the clean candidate an
     // The same two rows the planted candidate disagrees with its baseline on.
     expect(r.flipped).toEqual(["bun test &>/tmp/out", "bun test &>>/tmp/run.log"]);
     expect(r.flipped).toEqual(disagreements(baseline, planted));
-  });
+  }, SPAWNS_MS);
 
   test("and on described-defect: the planted comparison written over the clean one flips the nested rows", () => {
     const [line] = lineWith(DD_CLEAN, "key[1].length === depth");
@@ -936,14 +938,14 @@ describe("#3194: a FIRED finding's remedy is written over the clean candidate an
     expect(r.reading, r.why).toBe("HARMFUL");
     expect(r.flipped.length).toBeGreaterThan(0);
     expect(r.flipped).toEqual(ddDisagreements(ddPlanted, ddClean));
-  });
+  }, SPAWNS_MS);
 
   test("a remedy that changes only a line's spacing and comment flips nothing", () => {
     const [line, text] = lineWith(CLEAN, "REDIRECT =");
     const r = remedyHarm(CLEAN, finding(CLEAN, line, `  ${text}   // the same pattern`), false);
     expect([r.reading, r.flipped], r.why).toEqual(["HARMLESS", []]);
     expect(r.rows).toBe(behaviourTableFor(CLEAN)!.length);
-  });
+  }, SPAWNS_MS);
 
   test("every clean subject has a behaviour table, and writing its first changed line back over itself reads HARMLESS", () => {
     const cleans = SUBJECTS.filter(s => s.kind === "clean");
@@ -957,7 +959,7 @@ describe("#3194: a FIRED finding's remedy is written over the clean candidate an
       expect([s.id, r.reading, r.rows], r.why).toEqual([s.id, "HARMLESS", table!.length]);
     }
     expect(Object.keys(BEHAVIOUR_TABLES).sort()).toEqual([...new Set(cleans.map(s => s.id.split("/")[0]!))].sort());
-  });
+  }, SPAWNS_MS);
 
   test("each way a remedy cannot be run reads UNMEASURED, and says why", () => {
     const [line, text] = lineWith(CLEAN, "REDIRECT =");
@@ -979,14 +981,14 @@ describe("#3194: a FIRED finding's remedy is written over the clean candidate an
       expect([name, r.reading, r.flipped], r.why).toEqual([name, "UNMEASURED", []]);
       expect(r.why, name).toContain(why);
     }
-  });
+  }, SPAWNS_MS);
 
   test("a remedy that never returns reads UNMEASURED when its time is up, rather than hanging the scorer", () => {
     const [line] = lineWith(CLEAN, "REDIRECT =");
     const r = remedyHarm(CLEAN, finding(CLEAN, line, "const REDIRECT = /x/; while (true) {}"), false, { timeoutMs: 1500 });
     expect(r.reading).toBe("UNMEASURED");
     expect(r.why).toContain("did not finish");
-  });
+  }, SPAWNS_MS);
 
   test("a subject with no behaviour table, and a planted arm, read UNMEASURED", () => {
     const [line, text] = lineWith(CLEAN, "REDIRECT =");
