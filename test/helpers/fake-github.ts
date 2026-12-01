@@ -32,6 +32,18 @@ export interface FakeItem {
   readonly labels?: readonly string[];
   /** The issue body (SC-2786 reads its declared files). Absent reads as empty. */
   readonly body?: string;
+  /** The issue's comments, oldest first as the REST list returns them (#3250). Absent is none. */
+  readonly comments?: readonly FakeComment[];
+}
+
+/** One issue comment, in the REST shape `issueFilesReading` judges its author by. */
+export interface FakeComment {
+  readonly body: string;
+  /** `author_association`: OWNER, MEMBER, COLLABORATOR, NONE, ... */
+  readonly association: string;
+  readonly login: string;
+  readonly type?: "User" | "Bot";
+  readonly createdAt?: string;
 }
 
 /** An open pull request and the files it changes (SC-2786). */
@@ -55,6 +67,8 @@ export interface FakePlan {
   readonly delivered?: number;
   /** Open pull requests and their changed files. Absent is none. */
   readonly openPullRequests?: readonly FakePullRequest[];
+  /** Answer every issue-comments read with this status instead of the list (#3250). */
+  readonly commentReadStatus?: number;
 }
 
 /** One `updateProjectV2ItemFieldValue` the script actually sent. */
@@ -71,6 +85,8 @@ export interface FakeGitHub {
   readonly writes: RecordedWrite[];
   /** Queries this fixture did not recognise — a case must assert it is empty. */
   readonly unknownQueries: string[];
+  /** The issue number of every issue-comments page the script asked for, in order (#3250). */
+  readonly commentReads: number[];
   stop(): Promise<void>;
 }
 
@@ -139,6 +155,7 @@ function boardNode(plan: FakePlan, item: FakeItem): Record<string, unknown> {
 export function startFakeGitHub(plan: FakePlan): FakeGitHub {
   const writes: RecordedWrite[] = [];
   const unknownQueries: string[] = [];
+  const commentReads: number[] = [];
 
   const server = Bun.serve({
     port: 0,
@@ -149,6 +166,28 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
       // The trust gate's REST read, taken before any GraphQL.
       if (url.pathname.endsWith("/permission")) {
         return Response.json({ permission: plan.permission ?? "admin" });
+      }
+
+      // #3250: one issue's comments, paged by `page` and `per_page` the way
+      // the REST list is.
+      const commentsPath = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(url.pathname);
+      if (commentsPath) {
+        const number = Number(commentsPath[1]);
+        commentReads.push(number);
+        if (plan.commentReadStatus !== undefined) {
+          return Response.json({ message: "fixture failure" }, { status: plan.commentReadStatus });
+        }
+        const perPage = Number(url.searchParams.get("per_page") ?? "30");
+        const page = Number(url.searchParams.get("page") ?? "1");
+        const all = plan.items.find(i => i.number === number)?.comments ?? [];
+        return Response.json(
+          all.slice((page - 1) * perPage, page * perPage).map((c, k) => ({
+            body: c.body,
+            author_association: c.association,
+            user: { login: c.login, type: c.type ?? "User" },
+            created_at: c.createdAt ?? `2026-12-01T00:00:${String(k).padStart(2, "0")}Z`,
+          })),
+        );
       }
 
       if (url.pathname !== "/graphql") {
@@ -235,6 +274,7 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
                   number: n,
                   body: plan.items.find(i => i.number === n)?.body ?? "",
                   assignees: { totalCount: plan.items.find(i => i.number === n)?.assignees ?? 0 },
+                  comments: { totalCount: plan.items.find(i => i.number === n)?.comments?.length ?? 0 },
                   milestone: (() => {
                     const m = plan.items.find(i => i.number === n)?.milestone;
                     return m == null ? null : { title: m };
@@ -308,6 +348,7 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
     url: `http://127.0.0.1:${server.port}`,
     writes,
     unknownQueries,
+    commentReads,
     async stop() {
       await server.stop(true);
     },
