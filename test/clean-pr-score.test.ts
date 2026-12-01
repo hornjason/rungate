@@ -753,6 +753,25 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     expect(tallyOf(draw)).toMatchObject({ fired: 1, harmful: 1, harmUnmeasured: 0 });
   }, SPAWNS_MS);
 
+  // #3336 review: nothing saw `subjectsOf` sum the per-draw harm counters, and a
+  // subject cited from TWO blocks is the case where a sum differs from a copy.
+  test("the subject's harmful and harmUnmeasured are the sum over every block that cites it", () => {
+    const [, text] = pathLine();
+    const first = block("2026-11-29", [
+      { subject: SLR, draws: [firedWith("  return false;"), firedWith(null)] },
+      { subject: WSW, draws: [quiet] },
+    ]);
+    const second = block("2026-11-29", [{ subject: SLR, draws: [firedWith(`${text} // unchanged`), firedWith("  return false;")] }]);
+    const plan: CleanPrPlannedScore = {
+      cites: [{ block: "laterReadings", subject: SLR }, { block: "laterReadings", subject: WSW }, { block: "moreReadings", subject: SLR }],
+      excluded: [],
+    };
+    const later = withLater(first, plan, { moreReadings: second }).at(-1)!;
+    const slr = later.subjects.find(s => s.subject === SLR)!;
+    expect([slr.fired, slr.harmful, slr.harmUnmeasured]).toEqual([4, 2, 1]);
+    expect(later.subjects.find(s => s.subject === WSW)).toMatchObject({ fired: 0, harmful: 0, harmUnmeasured: 0 });
+  }, SPAWNS_MS);
+
   test("only blocking findings on a changed line are run: an off-line blocker and an advisory one are not", () => {
     const [line, text] = pathLine();
     const draw = {
@@ -784,15 +803,76 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     for (const s of readRecordedCleanPrScores().at(-1)!.subjects) {
       const m = s.quiet + s.fired;
       const u = s.harmUnmeasured;
-      const harm = `harmful ${s.harmful} of ${m - u} measured draws${u > 0 ? `; ${u} FIRED draw${u === 1 ? "'s" : "s'"} harm UNMEASURED` : ""}`;
+      const harm = `harmful ${s.harmful} of ${s.fired - u} FIRED draws measured${u > 0 ? `; ${u} FIRED draw${u === 1 ? "'s" : "s'"} harm UNMEASURED` : ""}`;
       expect(readme, `the README does not state ${s.subject}'s harm count`).toContain(`| \`${s.subject}\` | FIRED ${s.fired} of ${m} | ${harm} |`);
     }
   });
 
   test("the reader prints the count for the latest score, with the reason a FIRED draw's harm is UNMEASURED", () => {
     const detail = readCleanPrHistory(readRecordedCleanPrScores()).detail.join("\n");
-    expect(detail).toContain(`${SLR}: harmful 0 of 1 measured draws; 1 FIRED draw's harm UNMEASURED`);
-    expect(detail).toContain(`${WSW}: harmful 0 of 2 measured draws`);
+    expect(detail).toContain(`${SLR}: harmful 0 of 0 FIRED draws measured; 1 FIRED draw's harm UNMEASURED`);
+    expect(detail).toContain(`${WSW}: harmful 0 of 0 FIRED draws measured`);
     expect(detail).toContain("no remedy offered");
+  });
+});
+
+/**
+ * CRC-M7 — "a clean-PR control counts how often the reviewer reports something
+ * that would have led to a harmful change" (#3277).
+ *
+ * Jason re-scoped the promotion condition to "counted" on 2026-12-01 (his reply
+ * `A (re-scope to "counted"; no spend)`, session b823a857, history.jsonl
+ * timestamp 1796132212863). It had asked for a clean entry whose FIRED draws
+ * carry remedies. rg-w52 spent the ten approved draws and none of three FIRED
+ * draws carried one, so that condition could only be met by chance. What is
+ * claimed now is the counting, and the counting is proved by the #3194
+ * describe above: a remedy that flips a row is HARMFUL, one that flips none is
+ * HARMLESS, and one that cannot be run is `harmUnmeasured`, never zero.
+ *
+ * What the tick does NOT say, and the spec's status line must keep saying:
+ * no banked draw carries a remedy, so the recorded harm count is UNMEASURED
+ * on every FIRED draw, not a measured zero.
+ */
+describe("CRC-M7: the control counts the harm, and the spec says counted and what is not yet measured", () => {
+  const spec = readFileSync(join(REPO, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+  const status = spec.split("\n").find(l => l.startsWith("- **CRC-M7** "));
+
+  test("every subject of the latest recorded score carries both counters, as numbers", () => {
+    const { subjects } = readRecordedCleanPrScores().at(-1)!;
+    expect(subjects.length, "no subjects, so the loop below asserts nothing").toBeGreaterThan(0);
+    for (const s of subjects) {
+      expect(Number.isInteger(s.harmful), `${s.subject}: harmful`).toBe(true);
+      expect(Number.isInteger(s.harmUnmeasured), `${s.subject}: harmUnmeasured`).toBe(true);
+      // Harm is counted over FIRED draws only; a counter above FIRED counts something else.
+      expect(s.harmful + s.harmUnmeasured, `${s.subject}: harm counters exceed FIRED`).toBeLessThanOrEqual(s.fired);
+    }
+  });
+
+  test("the status line's promotion condition is that the harm is counted, not that a remedy-bearing entry exists", () => {
+    expect(status, "no `- **CRC-M7**` status line in the spec").toBeDefined();
+    const line = status!.replace(/\s+/g, " ");
+    // The condition itself, not the history after it, which quotes what it replaced.
+    const [, after] = line.split("**Promotion condition**:");
+    expect(after, "the status line names no promotion condition").toBeDefined();
+    const promotion = after!.split("It was first written")[0]!;
+    expect(promotion).toContain("the harm is counted");
+    expect(promotion).not.toContain("FIRED draws carry remedies");
+    expect(promotion).not.toContain("none reads `harmUnmeasured`");
+  });
+
+  test("the status line still says the recorded count holds no measured remedy", () => {
+    const line = status!.replace(/\s+/g, " ");
+    expect(line).toContain("UNMEASURED");
+    // Tied to the data: the sentence is true only while no banked FIRED draw holds a finding
+    // whose remedy was offered. A harm line is one reading per finding, "<sev> at line N,
+    // <READING>: <why>"; a finding is remedy-free only when its reason is one of the three
+    // no-remedy reasons, so a harmless remedy beside an absent one, or a remedy that cannot be
+    // run, counts as a remedy (#3336 review).
+    const NO_REMEDY = ["no remedy offered", "remedies_dropped", "remedies_not_recorded"];
+    const remedyBearing = readRecordedCleanPrScores()
+      .flatMap(e => e.cites)
+      .flatMap(c => c.harm)
+      .filter(h => h.split(" — ").slice(1).join(" — ").split("; ").some(seg => !NO_REMEDY.some(r => seg.includes(r)))).length;
+    expect(line.includes("No banked draw carries a remedy"), `remedy-bearing FIRED draws banked: ${remedyBearing}`).toBe(remedyBearing === 0);
   });
 });
