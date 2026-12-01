@@ -142,7 +142,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readPushCi } from "../lib/branch-protection";
 import {
-  AI_REVIEW_AT_CAP_OUTPUT,
   AI_REVIEW_BASE_REF_VAR,
   AI_REVIEW_BASE_REMOTE_VAR,
   AI_REVIEW_CARRY_ABSENT,
@@ -421,7 +420,9 @@ describe("#1469 AC-5: the rounds step on a push", () => {
       // `round` cannot tell that from a step that never ran.
       const written = readFileSync(outFile, "utf8");
       expect(written).toContain(`${AI_REVIEW_ROUND_OUTPUT}=\n`);
-      expect(written).toContain(`${AI_REVIEW_AT_CAP_OUTPUT}=\n`);
+      // The round file is the at-cap state's one route; the step publishes no
+      // at-cap output on any branch (#1168).
+      expect(written).not.toContain("at_cap=");
       expect(
         written,
         "the intent output was not declared, so the reviewer's prompt cannot tell " +
