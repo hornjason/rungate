@@ -409,7 +409,9 @@ describe("#208 SC-841: the doc table is generated, not written", () => {
  * job without updating the row goes red too.
  *
  * **The precondition these fixtures hold, named** — the config declares no
- * `ci.shards`, which is the shape every consumer gets until they opt in.
+ * `ci.shards`, which is the shape every consumer gets until they opt in, and
+ * declares `ci.codeql: true`, the one switch that adds a whole owned file
+ * rather than a job inside one (#3156).
  * At `shards > 1` the generator emits `test-shard` ALONGSIDE `test`
  * (`lib/scaffold/steps.ts`, and `test-shard` is in `HARNESS_OWNED_JOBS`),
  * and the row names only `test`. That is the same under-description #618
@@ -427,7 +429,10 @@ describe("#739: a job-preserving row names the job the generator actually emits"
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
     writeFileSync(
       join(root, ".claude", "rungate", "config.json"),
-      JSON.stringify({ slug: "owned739", test: { command: "bun test", timeout: 300000 }, ci: {} }),
+      // `ci.codeql: true` because security-review.yml is written only where
+      // it is set (#3156, ADR-032 decision 5). Without it that row has no
+      // file to read, and the case below refuses it as UNMEASURED.
+      JSON.stringify({ slug: "owned739", test: { command: "bun test", timeout: 300000 }, ci: { codeql: true } }),
     );
     createCiWorkflows(root, [], { force: true });
 

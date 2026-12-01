@@ -46,6 +46,7 @@
   "consumers": [],
   "ci": {
     "reviewDepth": "standard",
+    "codeql": true,
     "bunVersion": "1.3.14",
     "runner": "ubuntu-24.04",
     "globalTools": {
