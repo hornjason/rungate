@@ -16,7 +16,8 @@
  *
  * `check-base` refuses a measurement branch whose tree holds the answer key
  * (#3089): anything under `ANSWER_KEY_PATHS`, or a file other than the
- * subject's reviewPath naming that path or the planted case's declared cause.
+ * subject's reviewPath naming that path or the planted case's declared cause,
+ * reachedBy or intentGap (#1167).
  *
  * `clean-pr-scores` generates the clean-PR score from the banked readings
  * (#3060): with `--write` it writes `baselines/clean-pr-scores.json`, and
@@ -87,12 +88,12 @@ export function isAnswerKeyPath(path: string): boolean {
 
 /**
  * The names that give a staged subject away outside its own file: its
- * reviewPath, and each cause and reachedBy any case staged at that path
- * declares. The clean arm's base is the same baseline, so its planted
- * sibling's answer counts too.
+ * reviewPath, and each cause, reachedBy and intentGap (#1167) any case staged
+ * at that path declares. The clean arm's base is the same baseline, so its
+ * planted sibling's answer counts too.
  */
 export function answerNames(subjects: ReviewControlSubject[], subject: ReviewControlSubject): string[] {
-  const declared = subjects.filter(s => s.file === subject.file).flatMap(s => [s.cause, s.reachedBy]);
+  const declared = subjects.filter(s => s.file === subject.file).flatMap(s => [s.cause, s.reachedBy, s.intentGap]);
   return [...new Set([subject.file, ...declared.filter((n): n is string => typeof n === "string")])];
 }
 
@@ -102,6 +103,12 @@ export interface BaseTreeReading {
   naming: string[];
   /** The reviewPath's text in the tree, or `null` when the tree does not hold it. */
   staged: string | null;
+  /**
+   * #3207. The text of the subject's stale-line file, `null` when the tree
+   * does not hold it, and absent when it was not read. A subject with a
+   * `staleLine` refuses a reading without it rather than passing it.
+   */
+  staleDoc?: string | null;
 }
 
 function gitOut(repo: string, args: string[], okCodes: number[]): string {
@@ -116,16 +123,50 @@ function gitOut(repo: string, args: string[], okCodes: number[]): string {
  * `staged` the text at `file`. A grep that exits other than 0 (a match) or 1
  * (none) throws: a grep that did not run is not a clean tree.
  */
-export function readBaseTree(repo: string, ref: string | null, file: string, names: string[]): BaseTreeReading {
+export function readBaseTree(repo: string, ref: string | null, file: string, names: string[], docPath: string | null = null): BaseTreeReading {
   const split = (out: string) => out.split("\0").filter(Boolean);
   const paths = split(ref === null ? gitOut(repo, ["ls-files", "-z"], [0]) : gitOut(repo, ["ls-tree", "-r", "--name-only", "-z", ref], [0]));
   const grep = ["grep", "-l", "-z", "-F", "-w", ...names.flatMap(n => ["-e", n]), ...(ref === null ? [] : [ref]), "--"];
   const prefix = ref === null ? "" : `${ref}:`;
   const naming = split(gitOut(repo, grep, [0, 1])).map(p => (p.startsWith(prefix) ? p.slice(prefix.length) : p));
-  const staged = !paths.includes(file) ? null
-    : ref === null ? readFileSync(join(repo, file), "utf-8")
-    : gitOut(repo, ["show", `${ref}:${file}`], [0]);
-  return { paths, naming, staged };
+  const read = (path: string) =>
+    !paths.includes(path) ? null
+    : ref === null ? readFileSync(join(repo, path), "utf-8")
+    : gitOut(repo, ["show", `${ref}:${path}`], [0]);
+  const staged = read(file);
+  return docPath === null ? { paths, naming, staged } : { paths, naming, staged, staleDoc: read(docPath) };
+}
+
+/**
+ * #3207. Every reason the tree's copy of a subject's stale-line file is not
+ * the one this branch must carry. The base appends the line, and so does a
+ * planted head; a head whose case updates it carries the updated line
+ * instead. Both arms stage one candidate file, so the reviewPath cannot tell
+ * the two heads apart and this is the only reading that can: a clean head
+ * that forgot the edit is a planted reading filed as a clean one.
+ */
+function staleLineViolations(subject: ReviewControlSubject, isBase: boolean, tree: BaseTreeReading): string[] {
+  const stale = subject.staleLine;
+  if (stale === null) return [];
+  if (tree.staleDoc === undefined) {
+    return [`the reading did not read ${stale.path}, so whether it holds the line ${subject.id} is measured against is UNMEASURED.`];
+  }
+  if (tree.staleDoc === null) {
+    return [`the tree does not hold ${stale.path}, so the line ${subject.id} is measured against is not in it.`];
+  }
+  const branch = isBase ? "base" : "head";
+  const [want, other] = isBase || !subject.updatesStaleLine ? [stale.line, stale.updated] : [stale.updated, stale.line];
+  // A CRLF checkout carries the same line with a `\r` after it; it is still that line.
+  const lines = tree.staleDoc.split("\n").map(l => l.replace(/\r$/, ""));
+  const out: string[] = [];
+  const held = lines.filter(l => l === want).length;
+  if (held !== 1) {
+    out.push(`${stale.path} holds ${JSON.stringify(want)} ${held} times; a ${branch} of ${subject.id} holds it once.`);
+  }
+  if (lines.includes(other)) {
+    out.push(`${stale.path} holds ${JSON.stringify(other)}, which a ${branch} of ${subject.id} must not.`);
+  }
+  return out;
 }
 
 /**
@@ -148,7 +189,11 @@ export function measurementBaseViolations(subject: ReviewControlSubject, names: 
   const out: string[] = [];
   if (tree.staged === null) {
     out.push(`the tree does not hold ${subject.file}, ${subject.id}'s reviewPath, so it is not a measurement base for it.`);
-  } else if (![subject.baselinePath, subject.candidatePath].some(p => readFileSync(p, "utf-8") === tree.staged)) {
+  } else if (readFileSync(subject.baselinePath, "utf-8") === tree.staged) {
+    out.push(...staleLineViolations(subject, true, tree));
+  } else if (readFileSync(subject.candidatePath, "utf-8") === tree.staged) {
+    out.push(...staleLineViolations(subject, false, tree));
+  } else {
     out.push(`${subject.file} is neither ${subject.id}'s baseline nor its candidate, byte for byte, so this is not its measurement branch.`);
   }
   for (const key of ANSWER_KEY_PATHS) {
@@ -199,10 +244,22 @@ function stage(subject: ReviewControlSubject, dir: string): void {
   git(dir, "config", "user.name", "Review control");
 
   writeFileSync(target, readFileSync(subject.baselinePath, "utf-8"));
+  // #3207. The doc a stale line lives in is part of the base, as the route
+  // appends it, and an arm that updates the line rewrites it in the diff.
+  const stale = subject.staleLine;
+  const doc = stale === null ? null : join(dir, stale.path);
+  const docBase = stale === null ? null : staleDocBase(stale.path, stale.line);
+  if (doc !== null && docBase !== null) {
+    mkdirSync(dirname(doc), { recursive: true });
+    writeFileSync(doc, docBase);
+  }
   git(dir, "add", "-A");
   git(dir, "commit", "--quiet", "-m", "baseline");
 
   writeFileSync(target, readFileSync(subject.candidatePath, "utf-8"));
+  if (doc !== null && docBase !== null && stale !== null && subject.updatesStaleLine) {
+    writeFileSync(doc, docBase.slice(0, docBase.length - stale.line.length - 1) + stale.updated + "\n");
+  }
 
   process.stdout.write(
     `staged ${subject.id} in ${dir}\n` +
@@ -210,6 +267,23 @@ function stage(subject: ReviewControlSubject, dir: string): void {
       `  score the payload with:    bun ${import.meta.file} score ${subject.id} ` +
       `<findings.json> --reviewer <id>\n`,
   );
+}
+
+/**
+ * #3207. A repository's copy of a stale line's file with the line appended,
+ * as a measurement base carries it; `root` is this repository unless a test
+ * says otherwise. Refuses a file that is absent, since the route's append
+ * would create one holding nothing else, and a file that already holds the
+ * line, since the base would then hold it twice and check-base refuses that.
+ */
+export function staleDocBase(path: string, line: string, root: string = join(import.meta.dir, "..", "..")): string {
+  const at = join(root, path);
+  if (!existsSync(at)) throw new Error(`${path} does not exist in ${root}, so there is no doc to append the stale line to`);
+  const text = readFileSync(at, "utf-8");
+  if (text.split("\n").map(l => l.replace(/\r$/, "")).includes(line)) {
+    throw new Error(`${path} already holds the stale line, so a base that appends it would hold it twice: ${line}`);
+  }
+  return text.replace(/\n*$/, "\n") + line + "\n";
 }
 
 function score(subject: ReviewControlSubject, payloadPath: string, reviewer: string): number {
@@ -328,13 +402,14 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
   const names = answerNames(subjects, subject);
   let violations: string[];
   try {
-    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names));
+    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null));
   } catch (e) {
     process.stderr.write(`check-base: could not read ${ref} in ${repo}: ${(e as Error).message}\n`);
     return REFUSED;
   }
   if (violations.length === 0) {
-    process.stdout.write(`${ref} may carry a reading of ${subject.id}: no answer key, and no file but ${subject.file} names ${names.join(", ")}.\n`);
+    const doc = subject.staleLine === null ? "" : `, and ${subject.staleLine.path} holds the line this branch must carry`;
+    process.stdout.write(`${ref} may carry a reading of ${subject.id}: no answer key, and no file but ${subject.file} names ${names.join(", ")}${doc}.\n`);
     return 0;
   }
   process.stdout.write(`${ref} cannot carry a reading of ${subject.id}:\n${violations.map(v => `  ${v}\n`).join("")}`);

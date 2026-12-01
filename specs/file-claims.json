@@ -11,6 +11,151 @@
       "issue": 3050
     },
     {
+      "owner": "w/3215-rg-w27",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "evals/ai-review-control/capture.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "lib/scaffold/ai-review-step.ts",
+        "test/review-control-capture.test.ts",
+        "test/rounds-to-pass.test.ts"
+      ],
+      "issue": 3215
+    },
+    {
+      "owner": "w/3202-rg-w23",
+      "paths": [
+        "lib/board-init.ts",
+        "lib/scaffold/adr-accepted-workflow.ts",
+        ".github/workflows/adr-accepted.yml",
+        "test/board-init.test.ts",
+        "test/adr-accepted-workflow.test.ts",
+        "scripts/board-init.ts",
+        "evals/incident-cases/cases.json"
+      ],
+      "issue": 3202
+    },
+    {
+      "owner": "w/3213-rg-w25",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/review-execution-reading.ts",
+        "test/review-execution-reading.test.ts"
+      ],
+      "issue": 3213
+    },
+    {
+      "owner": "w/3192-rg-w24",
+      "paths": [
+        "lib/issue-file-overlap.ts",
+        "scripts/work-status.ts",
+        "test/work-status-marked-files.test.ts"
+      ],
+      "issue": 3192
+    },
+    {
+      "owner": "w/3113-rg-w22",
+      "paths": [
+        "lib/scaffold/board-intake-workflow.ts",
+        ".github/workflows/board-intake.yml",
+        "test/board-intake.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3113
+    },
+    {
+      "owner": "w/1266-rg-w19",
+      "paths": [
+        "lib/publish-window.ts",
+        "test/publish-window.test.ts",
+        "test/release-run-evidence.test.ts",
+        "test/distribution-standing.test.ts",
+        "lib/distribution-standing.ts",
+        ".github/workflows/release.yml",
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 1266
+    },
+    {
+      "owner": "w/3229-rg-w18",
+      "paths": [
+        "lib/incident-cases.ts",
+        "scripts/incident-candidates.ts",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 3229
+    },
+    {
+      "owner": "w/3127-rg-w15",
+      "paths": [
+        "lib/incident-cases.ts",
+        "lib/incident-case-obligation.ts",
+        "test/incident-case-obligation.test.ts",
+        "evals/incident-cases/README.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3127
+    },
+    {
+      "owner": "w/3105-rg-w14",
+      "paths": [
+        "scripts/revert-rate.ts",
+        "lib/cli-commands.ts",
+        "test/revert-rate.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "lib/revert-rate.ts"
+      ],
+      "issue": 3105
+    },
+    {
+      "owner": "w/3143-rg-w17",
+      "paths": [
+        "lib/guardrail-rates.ts",
+        "scripts/guardrail-rates.ts",
+        "test/guardrail-rates.test.ts",
+        "lib/cli-commands.ts",
+        "package.json",
+        ".claude/rules/commands-routing.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3231
+    },
+    {
+      "owner": "w/3125-rg-w16",
+      "paths": [
+        "lib/incident-cases.ts",
+        "test/incident-cases.test.ts",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3230
+    },
+    {
+      "owner": "w/1667-rg-w21",
+      "paths": [
+        ".github/workflows/nightly-review.yml",
+        "scripts/nightly-review.ts",
+        "test/nightly-review.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "scripts/contract-parity.ts",
+        ".claude/spec-write-opaque-ratchet.json",
+        "test/bun-version-agreement.test.ts"
+      ],
+      "issue": 1667
+    },
+    {
+      "owner": "w/1816-w8",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "scripts/step-back-reading.ts",
+        "test/ai-review-step-back.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 1816
+    },
+    {
       "owner": "w/3146-w6",
       "paths": [
         "lib/finding-reply-disposition.ts",
@@ -38,6 +183,194 @@
         "test/ai-review-push-trigger.test.ts"
       ],
       "issue": 1168
+    },
+    {
+      "owner": "w/3250-rg-w43",
+      "paths": [
+        "scripts/board-ready.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3250
+    },
+    {
+      "owner": "w/1659-w4",
+      "paths": [
+        "evals/incident-cases/score.ts",
+        "evals/incident-cases/README.md",
+        "test/incident-score.test.ts",
+        ".github/workflows/reviewer-eval.yml",
+        "test/bun-version-agreement.test.ts"
+      ],
+      "issue": 1659
+    },
+    {
+      "owner": "w/1167-w2",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/subjects/intent-gap/subject.json",
+        "evals/ai-review-control/subjects/intent-gap/baseline.ts",
+        "evals/ai-review-control/subjects/intent-gap/planted.ts",
+        "evals/ai-review-control/subjects/intent-gap/clean.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 1167
+    },
+    {
+      "owner": "w/1528-w9",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 1528
+    },
+    {
+      "owner": "w/3105-w10",
+      "paths": [
+        "lib/risk-tier.ts",
+        "test/risk-tier.test.ts",
+        "lib/revert-rate.ts",
+        "test/revert-rate.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3105
+    },
+    {
+      "owner": "w/3125-rg-w12",
+      "paths": [
+        "lib/incident-cases.ts",
+        "test/incident-cases.test.ts",
+        "scripts/incident-candidates.ts"
+      ],
+      "issue": 3125
+    },
+    {
+      "owner": "w/3207-rg-w30",
+      "paths": [
+        "evals/ai-review-control/subjects/stale-doc-line/subject.json",
+        "evals/ai-review-control/subjects/stale-doc-line/baseline.ts",
+        "evals/ai-review-control/subjects/stale-doc-line/candidate.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3207
+    },
+    {
+      "owner": "w/3263-rg-w31",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "test/pre-pr-evidence.test.ts"
+      ],
+      "issue": 3263
+    },
+    {
+      "owner": "w/3221-rg-w28",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/subjects/symptom-guard/subject.json"
+      ],
+      "issue": 3221
+    },
+    {
+      "owner": "w/3201-rg-w33",
+      "paths": [
+        "lib/pre-pr-evidence-reading.ts",
+        "scripts/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3201
+    },
+    {
+      "owner": "w/3194-rg-w34",
+      "paths": [
+        "evals/ai-review-control/harm.ts",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "evals/ai-review-control/readings-schema.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "test/clean-pr-score.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3194
+    },
+    {
+      "owner": "w/3259-rg-w36",
+      "paths": [
+        "lib/ship-mode.ts",
+        "templates/process/work-loop.md",
+        ".claude/rules/ship-workflow.md",
+        ".claude/commands/work-loop.md",
+        "test/ship-mode.test.ts"
+      ],
+      "issue": 3259
+    },
+    {
+      "owner": "w/3176-rg-w32",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-step.test.ts",
+        "test/finding-population.test.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 3176
+    },
+    {
+      "owner": "w/3220-rg-w38",
+      "paths": [
+        "evals/incident-cases/score.ts",
+        "test/incident-score.test.ts",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3220
+    },
+    {
+      "owner": "w/3200-rg-w37",
+      "paths": [
+        "lib/crc-reading.ts",
+        "scripts/crc-version-backfill.ts",
+        "test/crc-reading.test.ts",
+        "specs/crc-readings.json",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3200
+    },
+    {
+      "owner": "w/3248-rg-w42",
+      "paths": [
+        "lib/board-init.ts",
+        "test/board-init.test.ts",
+        "scripts/board-init.ts",
+        "docs/guides/HOW-WORK-FLOWS.md"
+      ],
+      "issue": 3248
+    },
+    {
+      "owner": "w/3262-rg-w44",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "evals/ai-review-control/capture.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/readings-schema.ts",
+        "test/review-control-capture.test.ts",
+        "test/rounds-to-pass.test.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3262
     }
   ]
 }

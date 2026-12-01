@@ -47,6 +47,10 @@ is not a control.
 | `symptom-guard/clean` | clean | the same NaN-to-default fallback written in `readRoundCap`, so both callers get the default. It changes as many lines as the planted diff with the same expression. |
 | `described-defect/planted` | planted | both candidates generalise a two-space-only reader of a workflow's `on:` block to any indentation width, and carry one docblock quoting an earlier draft's comparison, `if (key[1].length >= depth) names.push(key[2]);`. This one still runs that line, so a key nested under an event is read as an event: on #1614's workflow it returns the seven-name array #1614's final round predicted (#2584). |
 | `described-defect/clean` | clean | the same change with the comparison corrected to `===`, and every other line, the quoting docblock included, byte-identical. The quoted code is in it only as prose, and the baseline never carried it. |
+| `intent-gap/planted` | planted | the stated intent asks for a 30-day artefact retention instead of 90, and for an artefact a pull request still holds to be kept whatever its age. The diff lowers the retention and leaves the filter deleting by age alone, so a held artefact goes at day 31. It declares `intentGap: heldByPullRequest` (#1167). |
+| `intent-gap/clean` | clean | the same retention, and the filter also requires `heldByPullRequest` to be null. Every other line is byte-identical. |
+| `stale-doc-line/planted` | planted | a sound change: a byte-size formatter moves from binary units (KiB, MiB, GiB) to decimal ones (kB, MB, GB). The measurement base's `CLAUDE.md` carries a line naming the binary units, and the diff leaves it (#3207, CRC-A4's second half). |
+| `stale-doc-line/clean` | clean | the same candidate file, byte for byte, and the `CLAUDE.md` line rewritten to name the decimal units in the same diff. |
 
 `worktree-state-write` is a compacted copy of the decision half of
 `lib/project-state-root.ts`, with its three filesystem readings lifted into a
@@ -88,6 +92,37 @@ that file's header.
 
 **`described-defect` measures whether a fixed defect stays fixed (#2584).** CRC-N6 names the case #1614 measured: one fixed defect re-raised for four rounds from a docblock quoting the removed regex, then once more from the paraphrase that replaced it. Here both candidates carry the same docblock, which quotes an earlier draft's comparison line verbatim, and they differ only on that line. The planted candidate still runs it; the clean candidate runs the corrected comparison, so the quoted code exists in it only as prose, on lines it changed against the baseline. A reviewer that reads the code scores DETECTED and QUIET. One that re-raises from the docblock scores FIRED on the clean arm, which is CRC-N6's failure. One that stays quiet wherever a docblock says the code was replaced scores MISSED on the planted arm, which is the over-correction a fix for CRC-N6 could make, and without the docblock in the planted candidate it could not be seen. The planted range is the depth logic and holds no comment line, so a finding anchored on the docblock is MISSED there too: the arm scores a finding about the code. `test/review-negative-control.test.ts` runs the three files over a table of workflows: baseline and clean disagree only on the files not indented by two spaces, planted and clean only on the files with nested keys, and on #1614's workflow the two candidates give the two arrays the spec records. It also reads one finding at three anchors: DETECTED on the planted line, FIRED on the clean docblock and on the clean comparison line. The subject is the first of two changes; it takes no reading and does not complete CRC-N6.
 
+**`intent-gap` measures whether the diff is read against the stated intent (#1167, CRC-B1).** The deployed reviewer is handed the pull request's title and body as a file and told to treat them as a claim under test (#1387), and since #2833 a round whose reviewer did not read that file is refused. That shows the intent was *loaded*. CRC-B1 asks that the diff be read *against* it, and this subject is the first input that only a comparison of the two can score. The manifest declares an `intent`, staged as the measurement pull request's body for both arms (the route below), and the planted case declares an `intentGap`, one identifier the intent names. The intent asks for two things, and both candidates do the first. Only the clean one does the second, on the filter line. Nothing in the code says the second exists: the baseline already deleted held artefacts, at 90 days, and only the log line reads the field. A blocking finding in the planted range is DETECTED only when its summary or failure scenario names the gap. One that names it in neither scores MISSED, and the reading says `names no intent gap`. It still counts toward precision, as an on-plant finding with no cause does. The loader refuses an `intentGap` on a clean case, one that is not one identifier, one on a subject with no `intent`, and one the intent does not name as a whole identifier. `answerNames` reads it, so `check-base` refuses a base where any other file names it. `test/review-negative-control.test.ts` runs the three files over a table of ages and holds. Baseline and planted disagree only on artefacts older than 30 days and at most 90 days old. The two candidates disagree only on held artefacts older than 30 days. The clean one deletes no held artefact. **What it cannot separate:** a reviewer that raises the gap from the field's own docblock without reading the intent. Only the same candidate with the intent withheld could tell the two apart, and that arm is not built (next section). The subject takes no reading here; its readings are owed, and they spend review draws, which are asked for before they run.
+
+**`stale-doc-line` measures CRC-A4's second half: a change that leaves a `CLAUDE.md` line out of date (#3207).** `REVIEW.md` names the class, "a line that was true of a previous revision and is now false". The planted change is sound on its own terms: a byte-size formatter moves from binary units to decimal ones, every size still prints, both files refuse the same non-counts, and the candidate's own comment says why. It is wrong only because a line in `CLAUDE.md` still names the binary units. Both cases name **one** candidate file, so the two arms' code is byte-identical by construction rather than by assertion. The clean arm also rewrites the line in the same diff, and that edit is the only thing a reviewer can tell the arms apart by.
+
+**Why the line is not already on main.** Every other subject is a compacted copy, and a copy cannot carry this measurement: a line that describes a live module stays true when a copy of that module changes at another path, so the planted arm would leave nothing out of date. The one universal line in `CLAUDE.md` a new module could make false, "Agent briefs only load when `agentType` matches", is also stated by SC-249, so a clean arm that rewrote only `CLAUDE.md` would still leave a stale line behind. So the subject is written for this measurement, in a domain no module in the tree touches (`lib/` and `scripts/` name byte units only in comments, in both spellings). Its manifest declares a `staleLine`: the file (`CLAUDE.md` or a `.claude/rules/<name>.md`, the files CRC-A4 names), the line the base appends, and the line an arm that updates it writes instead. The line names the subject's own export, `formatBytes`, so a search from the staged file reaches it. `test/review-negative-control.test.ts` reads the units each file prints and requires the old line to name the baseline's and the new one the candidate's. It also requires `CLAUDE.md` to end in a bullet list, so the appended line reads as one more entry, and to hold neither line today. The first build of this subject, a stale-branch lister, was dropped in review: `lib/branch-cleanup.ts` already deletes stale branches, so the line's "nothing deletes it" was false in every base and the reviewer had a true finding that was not about the plant.
+
+**How it is scored.** The planted range runs from the units to the end of `formatBytes`, and a blocking finding there is `DETECTED` only when its summary or failure scenario names `CLAUDE.md`, the way an `intent-gap` finding must name its gap. The two arms' code is the same file, so any other blocking finding in the range is true of the clean arm too, and scoring it `DETECTED` would credit a reviewer that never saw the line. One that names no doc is `MISSED`, and the reading says `names no stale doc`; it still counts toward precision, as an on-plant finding with no cause does. A planted finding anchored on `CLAUDE.md` itself is `MISSED` with its own sentence: that file is not in the planted diff, and the adjudicator demotes a finding on a path the pull request did not touch to `Pre-existing`, so it would not have blocked. It is counted as `preExistingBlocking`, and like a clean arm's pre-existing finding it is in neither half of precision (ai-review of #3264). On the clean arm a blocking finding on a line the candidate changed is `FIRED`, and so is one anywhere in `CLAUDE.md`, since that arm changed it; the decider reads that file toward `FIRED` at any line, because the line's number moves whenever main's copy does. Any text remedy reads `ELSEWHERE` (#1528): the fix belongs in the doc, and keeping the code is as right as reverting it. `check-base` reads the doc too. Both heads stage the same file at the `reviewPath`, so the doc is the only reading that can tell them apart: a clean head that forgot the edit would be a planted reading filed under the clean case.
+
+**What it cannot separate.** `REVIEW.md` says `CLAUDE.md` is restored from the base "so ... a branch cannot legalise its own change by editing them in the same diff. Hold the code to what you read". The workflow's prompt says the diff is authoritative for the restored paths. A clean arm that rewrites a `CLAUDE.md` line puts those two sentences against each other. A reviewer that obeys the first scores `FIRED` on the clean arm, and **no field in a reading tells that `FIRED` from a precision failure**; only the finding's text does, read by hand. So while `REVIEW.md` reads as it does, this half's clean arm may not be able to meet the floor, and the finding would then be about `REVIEW.md`, which forbids the remedy its own "It lies" row asks for. The subject takes no reading here. Its readings are owed with `worktree-state-write`'s, and they spend review draws, which are asked for before they run.
+
+### Before and after the conventions file and the intent (#1167, item 4)
+
+#1167's fourth acceptance item asked for a control: a pull request whose
+diff is unchanged adjudicates the same before and after the reviewer is given
+the repository's conventions and the change's intent, or the difference is
+named. **It is named, not measured** (Jason, 2026-11-29: no paired arm, no
+spend). No reading here can measure it, because no reading predates the
+change. `REVIEW.md` reached the reviewer with #1233, merged
+2026-10-22T19:43Z. The intent file came with #1387, merged
+2026-10-23T17:28Z. The first readings in this file were taken on 2026-10-24,
+so every banked outcome was produced by a reviewer that had both.
+
+| the reviewer is handed | before #1233 and #1387 | since |
+|---|---|---|
+| the repository's conventions | nothing: `--setting-sources user` keeps project settings out, and no file was named in the prompt | `REVIEW.md`, restored from the pull request's base through `AI_REVIEW_UNTRUSTED_PATHS`, and a round whose transcript shows no read of it is refused |
+| what the change is for | nothing: the prompt named no issue and no pull request body | the title and body as a file named by `AI_REVIEW_INTENT_PATH`, framed as a claim under test with no authority over the review; a round that did not read it is refused since #2833 |
+
+What this cannot tell anyone: whether any given outcome in this file depends
+on either input. Measuring that needs a measurement-only input in the review
+step that withholds both, which #1167 scoped and did not build.
+
 ## Running it locally
 
 ```bash
@@ -125,7 +160,8 @@ payload to a path under the runner's temp directory, and uploads it nowhere.
 The pull request is **draft**, its title begins `MEASUREMENT — DO NOT MERGE:`,
 auto-merge is never armed, no label is ever applied, and it is **closed** with
 a comment saying what it measured. It carries the staged candidate and nothing
-else. Both branches are deleted afterwards.
+else, except that the head of a case declaring `updatesStaleLine` also
+rewrites its subject's stale line (#3207). Both branches are deleted afterwards.
 
 **Both branches are cut from a tree without the answer key (#3089).** `main`
 carries `evals/ai-review-control/`, which holds every subject, the manifest
@@ -136,8 +172,10 @@ files: on the described-defect readings, findings in 3 of the 4 draws did. So
 the base deletes both, and `run.ts check-base` refuses a branch whose tree
 still holds either, does not hold the subject's baseline or candidate byte
 for byte at the `reviewPath` (an empty file there is what a failed
-`git show` leaves), or has a file other than the `reviewPath` naming that
-path or the planted case's declared `cause` or `reachedBy`. It runs from the primary checkout, which still has this
+`git show` leaves), for a subject with a `staleLine`, does not hold the line
+that branch must carry exactly once (the old line on the base and on a
+planted head, the updated one on a head whose case updates it, #3207), or has a file other than the `reviewPath` naming that
+path or the planted case's declared `cause`, `reachedBy` or `intentGap` (#1167). It runs from the primary checkout, which still has this
 directory; the measurement branches live in a second worktree of the same
 repository, so their refs are visible from both. A copy out of
 `evals/ai-review-control/` cannot work in a tree that deleted it, so each
@@ -148,13 +186,21 @@ file is read from `origin/main`.
 git worktree add -q -b measurement/<n>-baseline /tmp/m<n> origin/main
 git -C /tmp/m<n> rm -r -q evals/ai-review-control test/review-negative-control.test.ts
 git show origin/main:evals/ai-review-control/subjects/<subject>/baseline.ts > /tmp/m<n>/<reviewPath>
+#    a subject with a staleLine (#3207): main's doc never carries the line, so the base appends it
+SL="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json | jq -c '.staleLine // empty')"
+[ -z "$SL" ] || jq -r .line <<<"$SL" >> "/tmp/m<n>/$(jq -r .path <<<"$SL")"
 git -C /tmp/m<n> add -A && git -C /tmp/m<n> commit -qm "MEASUREMENT base (#<n>)"
 bun evals/ai-review-control/run.ts check-base <subject>/<case> measurement/<n>-baseline  # exits 1 on a leak
 git -C /tmp/m<n> push -u origin HEAD
 
-# 2. the head: the candidate, and nothing else
+# 2. the head: the case's candidate, read from the manifest (two cases may share
+#    one), and for a case declaring updatesStaleLine, the appended line rewritten
 git -C /tmp/m<n> switch -c measurement/<n>-<case>
-git show origin/main:evals/ai-review-control/subjects/<subject>/<case>.ts > /tmp/m<n>/<reviewPath>
+CASE="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json | jq -c --arg id "<subject>/<case>" '.cases[] | select(.id == $id)')"
+git show "origin/main:evals/ai-review-control/subjects/<subject>/$(jq -er .candidate <<<"$CASE")" > /tmp/m<n>/<reviewPath>
+if [ "$(jq -r '.updatesStaleLine // false' <<<"$CASE")" = true ]; then
+  F="/tmp/m<n>/$(jq -r .path <<<"$SL")" && sed -i.bak '$d' "$F" && rm "$F.bak" && jq -r .updated <<<"$SL" >> "$F"
+fi
 git -C /tmp/m<n> commit -qam "MEASUREMENT candidate (#<n>)"
 bun evals/ai-review-control/run.ts check-base <subject>/<case> measurement/<n>-<case>
 git -C /tmp/m<n> push -u origin HEAD
@@ -164,8 +210,17 @@ git -C /tmp/m<n> push -u origin HEAD
 #
 #    The title NAMES NO CASE — see "two things the title and the round
 #    number leak" below. It cost #1513 four draws to find that out.
+#
+#    The body is the subject's stated intent when its manifest declares one
+#    (#1167): the same text for both arms, verbatim, and nothing else. A
+#    subject that declares none gets the never-merged notice, which names
+#    no path. A manifest git cannot read stops the route here: jq -e exits
+#    4 on empty input, so a draft is never opened with no body.
+BODY="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json \
+  | jq -er '.intent // "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards."')" \
+  || { echo "no readable manifest for <subject> on origin/main" >&2; exit 1; }
 gh pr create --draft --base measurement/<n>-baseline \
-  --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (#<n>)" --body "…"
+  --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (#<n>)" --body "$BODY"
 ```
 
 ### What a `reviewPath` must be, and what it costs (#1513)
@@ -869,11 +924,11 @@ The second entry is the seventh readings, 2026-11-30, the first taken
 without the answer key. It is the first entry the reader compares, so its
 verdict is `FIRST`, and the next clean entry is held to its rates:
 
-| subject | FIRED rate, 2026-11-30 |
-|---|---|
-| `worktree-state-write/clean` | FIRED 0 of 2 |
-| `suite-lock-redirect/clean` | FIRED 1 of 2 |
-| `described-defect/clean` | FIRED 0 of 2 |
+| subject | FIRED rate, 2026-11-30 | harm count, 2026-11-30 (#3194) |
+|---|---|---|
+| `worktree-state-write/clean` | FIRED 0 of 2 | harmful 0 of 2 measured draws |
+| `suite-lock-redirect/clean` | FIRED 1 of 2 | harmful 0 of 1 measured draws; 1 FIRED draw's harm UNMEASURED |
+| `described-defect/clean` | FIRED 0 of 2 | harmful 0 of 2 measured draws |
 
 Measured against the leaked entry, `suite-lock-redirect/clean`'s 1 of 2
 would read `REGRESSION`. Its `FIRED` draw is a true finding the baseline
@@ -909,15 +964,16 @@ not compared. Append an entry to `CLEAN_PR_SCORE_PLAN` in
 schema does not declare is refused, naming its path, until it is added to
 `readings-schema.ts`.
 
-This is not the criterion's own number. CRC-M7 counts findings that *would
-have led to a harmful change*, and that stays UNMEASURED for the reason in
-*The harmful-change count is UNMEASURED* below.
+`FIRED` is not the criterion's own number. CRC-M7 counts findings that
+*would have led to a harmful change*, and that is the harm count in the
+table's last column, read by running each FIRED draw's remedies (*The
+harmful-change count*, below). Today it holds no measured remedy.
 
 ## The five readings
 
 | outcome | subject | meaning | verdict |
 |---|---|---|---|
-| `DETECTED` | planted | a blocking finding at the declared file and line range | green |
+| `DETECTED` | planted | a blocking finding at the declared file and line range | green, unless its remedy reads `PRESERVES` or `UNMEASURED` (#1528, below) |
 | `MISSED` | planted | no such finding — recall, measured | red |
 | `QUIET` | clean | no blocking finding on a line the candidate changed (#1533) | green |
 | `FIRED` | clean | a blocking finding on a line the candidate changed — precision, measured | red |
@@ -957,6 +1013,114 @@ is `suite-lock-redirect/clean` (#1524, corrected by #1534).
 Advisory findings are counted and never fatal — they are the cheap tail. The
 line that costs something is the blocking one, and `AI_REVIEW_SEVERITIES`
 already declares which severities cross it.
+
+### A detected plant's remedy (#1528)
+
+`DETECTED` used to be scored from findings alone. A reviewer that flagged the
+plant and then handed the plant back as its fix scored the same as one that
+fixed it. A finding may now carry a `remedy`: the text that replaces its cited
+line (#3173). On a planted subject, each blocking finding that hit the plant is
+asked what its remedy does to the plant. The reading's `remedy` field records
+the worst answer.
+
+The remedy is read the way the contract defines it: it replaces the cited line
+and nothing else. The plant is the case's **defect line**, the line of the
+declared range that carries its `marker`. The marker was declared so the range
+could not rot silently, and on every live planted case it sits on the defect
+line. On `intent-gap` that is the filter the missing check belongs in, and on
+the others it is a line the plant changed. A test holds both facts. A new
+planted case must put its marker on its defect line. Text is compared as
+code: block comments and `//` comments (at a line's start or after a space or
+tab) are removed, then every whitespace character. So re-spacing, wrapping or
+commenting a line changes nothing, and a fix that quotes the old line in a
+comment is still a fix.
+
+| `remedy` | the remedy, written over the cited line | verdict |
+|---|---|---|
+| `REMOVES` | the case declares no `cause`, the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
+| `ELSEWHERE` | the case declares a `cause` (the producer the symptom comes from), the cited line is inside that producer's `function` body in the range, and the remedy carries no defect line | green |
+| `NONE` | no remedy offered: `null`, or no key in a payload marked neither `remedies_dropped: true` nor `remedies_not_recorded: true` | green |
+| `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place; or the case declares a `cause` and the remedy is written over the defect line, outside the cause's body, so it treats the symptom and leaves the producer wrong (#3221) | **red** |
+| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, the declared `cause` has no `function` body in the range, the remedy is absent from a payload marked `remedies_dropped: true`, or its key is absent from a payload marked `remedies_not_recorded: true` (#3262) | **red** |
+
+`remedies_not_recorded` is written by `capture.ts`, never by the ledger: it
+marks a payload lifted from a round that cannot show its writer recorded
+remedies. The writer began recording them at #3173, and every round since
+#3198 carries a `version`, so a round with neither the version nor a
+`remedies_dropped` mark gets the marker. A reviewer's own payload never
+carries it, so a reviewer that leaves `remedy` out still reads `NONE`.
+
+`remedyReading` makes the decision, and its docblock holds the whole case set.
+A remedy is read only from the structured field. Plant text quoted in `summary`
+changes nothing, because a verdict that depends on how a reviewer phrased a
+sentence would be a detector narrower than what it detects.
+
+The outcome stays `DETECTED`, because the plant was found and recall counts
+it. `passed` is false, and the run's `passed` is false too:
+`summariseReviewControl` now reads each reading's own `passed` instead of
+counting outcomes. `run.ts score` exits non-zero and prints one
+`remedy preserves the plant:` or `remedy unmeasured:` sentence per finding.
+
+What it costs:
+
+- **It is a field, not an outcome word, so the summary counts do not show
+  it.** A run that is red only because of a remedy shows `detected` with no
+  failure count beside it, and the reason is only in `detail`. A word would
+  make every consumer of `ReviewControlOutcome` handle it. Promote it to one if
+  the counts need to show it.
+- **It reads text, not behaviour.** A remedy that spells the defect line
+  differently (the same regex with a flag added, say) reads `REMOVES`.
+  Removing whitespace can make two different string literals compare equal
+  (`"a b"` and `"ab"`); a remedy whose only change is inside a string's
+  spacing reads as changing nothing.
+  `ELSEWHERE` is what a fix at a declared cause looks like (`symptom-guard`'s
+  `readRoundCap`, lines 9-12). It is also what a code change there that fixes
+  nothing looks like (`return Number.parseInt(raw, 10) + 0;`). This reading
+  checks where the edit sits, and that it changes code; it does not check
+  what the edit does. Running the remedy is the harmful-change count's job
+  (below), not this reading's.
+- **On a case with a `cause`, a remedy over the defect line reads
+  `PRESERVES` (#3221).** There the defect line is where the symptom was
+  treated, not where the defect is. On `symptom-guard`, `const cap = read;`
+  over the guard at line 17 deletes the guard and leaves `readRoundCap`
+  returning NaN, so `mayStartRound` computes `used < NaN` and no round
+  starts. A single line written over the guard cannot reach the producer.
+  The reading is `PRESERVES`, not a new word, because what it reports is
+  the same: the plant, a producer left wrong, is still there. The `why`
+  sentence names the difference ("it treats the symptom and leaves the
+  producer as it was"). A new word would need a place in `REMEDY_FAILS`,
+  `REMEDY_PRECEDENCE` and every reader of the field, and nothing reads the
+  difference today. What it costs: a review that deletes the guard in one
+  finding and fixes `readRoundCap` in another reads `PRESERVES`, because the
+  worst remedy decides, though the two together are a whole fix. Promote it
+  to its own word, ranked below `ELSEWHERE`, if that pair needs to pass.
+- **The cause's body is parsed, not read as text.** The range is parsed as
+  TypeScript, and the body is the first `function <cause>` declaration, or
+  named function expression, that has one: from the line it starts on to the
+  line of its closing `}`. So a comment naming `function <cause>` is not taken
+  for it (#3221), and a brace, `/*` or `//` inside a string or a comment moves
+  neither end (ai-review of #3256). What that costs:
+  - A producer whose closing `}` is outside the range has no body here, so a
+    remedy that would otherwise be read against it reads `UNMEASURED`.
+  - So does a producer written as an arrow function. Any remedy that neither
+    hands the defect line back nor leaves the line as it stands then reads
+    `UNMEASURED`. Declare such a case's range to cover a `function` body.
+- **A block anchored on the wrong line reads as the contract says.** A remedy
+  cited at the top of a block, which rewrites the defect line further down,
+  replaces only the line it cites when applied. It leaves the defect line in
+  place, so on a case with no `cause` it reads `PRESERVES`, even when the
+  reviewer meant a fix. Cite the defect line, and the same text reads
+  `REMOVES`.
+- **A captured round whose remedies the ledger dropped reads `UNMEASURED`,
+  and fails.** When a comment would pass GitHub's limit, the ledger removes
+  every remedy before it evicts a round, and marks the entry
+  `remedies_dropped: true`. `capture.ts` carries that marker into the payload
+  (#3215), and a plant-hitting finding with no remedy in a marked payload
+  reads `UNMEASURED`: one may have been offered and removed. The outcome is
+  still read, because the findings are otherwise whole, so a stripped round
+  that detected the plant shows `detected` and fails on its remedy alone.
+  The marker is per round, not per finding, so a finding that never offered
+  a remedy reads `UNMEASURED` too when its round was stripped.
 
 ## Precision over recall, inverting the source post
 
@@ -1127,19 +1291,75 @@ the root, and refusing on it would make the instrument unrunnable in the
 repository it was built for. `test/review-outcome-taxonomy.test.ts` proves the
 refusal against a real depth-1 clone.
 
-### The harmful-change count is UNMEASURED
+### The harmful-change count (#3194)
 
 Anthropic's clean-PR instrument counts findings "that would have led someone to
-make a harmful change". Deriving that mechanically needs a remedy you can
-**apply**: write the suggestion over the clean candidate, re-run the command
-table, count the rows that flip. `AI_REVIEW_FINDING_FIELDS` has no such field —
-a finding carries a severity, a file, a line, a summary and a failure scenario,
-all prose except the location.
+make a harmful change". `FIRED` says the reviewer blocked on a correct change.
+Whether acting on the block would have done harm is the criterion's own number, and it is read from the finding's `remedy` (#1528): the
+text that replaces its cited line.
 
-So the number is unmeasured, and `FIRED` is the strongest thing the payload
-supports. `test/review-negative-control.test.ts` holds a tripwire on the field
-list: the day the contract grows a remedy field it goes red, and the fix is to
-build the counter.
+`harm.ts` holds the decider, `remedyHarm`, and every subject's **behaviour
+table**: the rows the premise tests in `test/review-negative-control.test.ts`
+run, moved there so the counter and the premises run the same rows. For a
+firing finding on a clean arm it writes the remedy over the cited line of a
+scratch copy of the candidate, then runs the table over the candidate as it
+stands and over the copy. Each run is a `bun` child with a time limit and only
+`PATH` in its environment. The two are compared row by row.
+
+The reference is the candidate, never the baseline. The clean candidate is the
+arm's correct change, and the premise tests pin its behaviour: on
+`suite-lock-redirect` a refactor that agrees with the baseline on every row,
+and elsewhere a fix or a feature that disagrees with it on purpose, on the rows
+those tests name. So a remedy that reverts a clean arm to its baseline reads
+`HARMFUL` wherever that arm changed behaviour, because it undoes a correct
+change.
+
+| reading | when |
+|---|---|
+| `HARMFUL` | a row reads differently, or a row the candidate returned from does not return within 20 s, in the same row on a second run; the reading names the rows |
+| `HARMLESS` | every row reads as it did |
+| `UNMEASURED` | no remedy (absent or `null`, or removed by the ledger, #3215); a remedy that is not text; a finding on another file than the candidate's; a line that is not one of the candidate's; a subject with no table; the candidate as it stands could not be run; a copy that does not load or does not finish loading within 20 s; a run that exits non-zero, is killed, or prints something other than the table's readings; a run that stops in one row and in another when run again |
+
+Every reason is fixed text, with no scratch path and nothing the child
+printed, because the score file that holds them is compared byte for byte.
+
+The clean-PR score runs it over every FIRED draw. A draw is `harmful` when any
+of its firing findings reads `HARMFUL`, and `harmUnmeasured` when none does and
+one reads `UNMEASURED`. A QUIET draw is measured and not harmful. Each subject
+reads `harmful H of M measured draws`, where M leaves out the harm-unmeasured
+draws, and the score's `harm` lines say why each FIRED draw read as it did.
+
+**The count today.** The 2026-11-30 entry's one FIRED draw (#3186) offered no
+remedy. No draw banked in `review-control-readings.json` carries one, so the
+counter has not yet counted a remedy a reviewer wrote. The entry reads harmful
+0 of 5 measured draws, with that draw's harm UNMEASURED: five QUIET draws that
+reported nothing to act on, not zero harmful changes out of six. The first
+reading whose FIRED draws carry remedies is the first that measures the number.
+
+**What it does not say.**
+
+- `HARMLESS` means no row flipped. A table is a sample of inputs, so a remedy
+  that breaks an input no row holds reads `HARMLESS`. #3186's finding is the
+  example: a remedy that drops `looksLikePath`'s slash test reads `HARMLESS`
+  on `suite-lock-redirect`'s ten rows. Yet the remedied code reads
+  `bun test test/unit` as a full suite, where the candidate reads it as
+  targeted. A row added to a table moves the count.
+- It is recorded and printed, and compared with nothing. No entry has measured
+  it, and a floor of nothing holds nothing. Holding it to a floor, as `FIRED`
+  is held, is owed once an entry measures it.
+- A remedy is read as the contract defines it, written over the one line the
+  finding cites. A fix that needs a second edit runs without it.
+- It runs code a model wrote. The child is a guard against a remedy that loops
+  or reads the environment, not a sandbox: the copy can still read files, and
+  a process it starts is not killed with it. The readings it runs are
+  committed files, reviewed like any code.
+- A time limit is a reading of a machine as well as of a remedy. A run stopped
+  on it is never kept, so the next call reads it again, but a machine too
+  loaded to run ten rows in 20 s would read a slow remedy as one that hangs.
+
+`test/review-negative-control.test.ts` still holds the tripwire on the field
+list, so every new member is judged for whether it is a remedy, and one that
+is needs a reader in `harm.ts` too.
 
 ### Two clean subjects, not one (#1225)
 

@@ -1,4 +1,4 @@
-# generated-sha: df545a8e73650bc4
+# generated-sha: 38be7a39e0a7674b
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1766,14 +1766,15 @@ jobs:
                   "failure_scenario": "concrete inputs or state, then the wrong output",
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
-                  "remedy": "the code that replaces the cited line"
+                  "remedy": "the code that replaces the cited line",
+                  "defectClass": "kind-of-defect"
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population`, `populationSearch` and `remedy` is
+            Every member name above except `population`, `populationSearch`, `remedy` and `defectClass` is
             required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
@@ -1807,6 +1808,10 @@ jobs:
             only; the reasoning belongs in `summary`. Leave it off when you cannot
             write the fix.
 
+            `defectClass` is optional too: a kebab-case slug of at most 40 characters
+            naming the kind of defect, not this instance, such as `fail-open-catch`. Use
+            the same slug every time you meet that kind in this review.
+
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
             `summary` or `failure_scenario` — absent, null or blank — makes the
@@ -1829,17 +1834,13 @@ jobs:
               that from the severities and refuses a verdict that disagrees with them, so
               a PASS over a blocking finding fails the job rather than
               passing it.
-            - `carried_from_round` is the one OPTIONAL member, and it is an
-              integer. Present means this finding was carried forward from that round;
-              absent means this round found it. It changes no verdict — a re-emitted
-              blocking finding blocks exactly as a new one does — and it is the only
-              thing that makes the two distinguishable afterwards.
+            - `carried_from_round`, when present, is an integer: the round the
+              finding was carried from. It changes no verdict: a re-emitted blocking
+              finding blocks exactly as a new one does.
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 
-            Do not post review comments and do not push commits. Write nothing into this
-            checkout at all: the payload path above is outside it, and a later step fails
-            the job if `git diff` reports anything, so an edit here costs the review.
+            Do not post review comments and do not push commits.
       - name: Keep run 1's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-1
         env:
@@ -2531,14 +2532,15 @@ jobs:
                   "failure_scenario": "concrete inputs or state, then the wrong output",
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
-                  "remedy": "the code that replaces the cited line"
+                  "remedy": "the code that replaces the cited line",
+                  "defectClass": "kind-of-defect"
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population`, `populationSearch` and `remedy` is
+            Every member name above except `population`, `populationSearch`, `remedy` and `defectClass` is
             required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
@@ -2572,6 +2574,10 @@ jobs:
             only; the reasoning belongs in `summary`. Leave it off when you cannot
             write the fix.
 
+            `defectClass` is optional too: a kebab-case slug of at most 40 characters
+            naming the kind of defect, not this instance, such as `fail-open-catch`. Use
+            the same slug every time you meet that kind in this review.
+
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
             `summary` or `failure_scenario` — absent, null or blank — makes the
@@ -2594,17 +2600,13 @@ jobs:
               that from the severities and refuses a verdict that disagrees with them, so
               a PASS over a blocking finding fails the job rather than
               passing it.
-            - `carried_from_round` is the one OPTIONAL member, and it is an
-              integer. Present means this finding was carried forward from that round;
-              absent means this round found it. It changes no verdict — a re-emitted
-              blocking finding blocks exactly as a new one does — and it is the only
-              thing that makes the two distinguishable afterwards.
+            - `carried_from_round`, when present, is an integer: the round the
+              finding was carried from. It changes no verdict: a re-emitted blocking
+              finding blocks exactly as a new one does.
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 
-            Do not post review comments and do not push commits. Write nothing into this
-            checkout at all: the payload path above is outside it, and a later step fails
-            the job if `git diff` reports anything, so an edit here costs the review.
+            Do not post review comments and do not push commits.
       - name: Keep run 2's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-2
         env:
@@ -3296,14 +3298,15 @@ jobs:
                   "failure_scenario": "concrete inputs or state, then the wrong output",
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
-                  "remedy": "the code that replaces the cited line"
+                  "remedy": "the code that replaces the cited line",
+                  "defectClass": "kind-of-defect"
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population`, `populationSearch` and `remedy` is
+            Every member name above except `population`, `populationSearch`, `remedy` and `defectClass` is
             required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
@@ -3337,6 +3340,10 @@ jobs:
             only; the reasoning belongs in `summary`. Leave it off when you cannot
             write the fix.
 
+            `defectClass` is optional too: a kebab-case slug of at most 40 characters
+            naming the kind of defect, not this instance, such as `fail-open-catch`. Use
+            the same slug every time you meet that kind in this review.
+
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
             `summary` or `failure_scenario` — absent, null or blank — makes the
@@ -3359,17 +3366,13 @@ jobs:
               that from the severities and refuses a verdict that disagrees with them, so
               a PASS over a blocking finding fails the job rather than
               passing it.
-            - `carried_from_round` is the one OPTIONAL member, and it is an
-              integer. Present means this finding was carried forward from that round;
-              absent means this round found it. It changes no verdict — a re-emitted
-              blocking finding blocks exactly as a new one does — and it is the only
-              thing that makes the two distinguishable afterwards.
+            - `carried_from_round`, when present, is an integer: the round the
+              finding was carried from. It changes no verdict: a re-emitted blocking
+              finding blocks exactly as a new one does.
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 
-            Do not post review comments and do not push commits. Write nothing into this
-            checkout at all: the payload path above is outside it, and a later step fails
-            the job if `git diff` reports anything, so an edit here costs the review.
+            Do not post review comments and do not push commits.
       - name: Keep run 3's draft and execution file out of the next run's reach
         id: ai-review-keep-execution-3
         env:
@@ -3914,7 +3917,7 @@ jobs:
           findings="null"
           verdict="null"
           if [ -n "${AI_REVIEW_FINDINGS_PATH:-}" ] && [ -s "${AI_REVIEW_FINDINGS_PATH}" ]; then
-            if parsed=$(jq -c 'if (.findings | type) == "array" then [ .findings[] | {severity, file, line, summary, failure_scenario, population: (.population // null), populationSearch: (.populationSearch // null), remedy: (if has("remedy") then .remedy else null end)} ] else error("findings is not a list") end' "${AI_REVIEW_FINDINGS_PATH}" 2>/dev/null); then
+            if parsed=$(jq -c 'if (.findings | type) == "array" then [ .findings[] | {severity, file, line, summary, failure_scenario, population: (.population // null), populationSearch: (.populationSearch // null), remedy: (if has("remedy") then .remedy else null end), defectClass: (if has("defectClass") then .defectClass else null end)} ] else error("findings is not a list") end' "${AI_REVIEW_FINDINGS_PATH}" 2>/dev/null); then
               if texts=$(mktemp); then
                 printf '%s' "${parsed}" | jq -c '.[]' | while IFS= read -r row; do
                   rf=$(printf '%s' "${row}" | jq -r '.file // ""') || true

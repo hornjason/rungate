@@ -673,10 +673,12 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 7
       proved-by: test/audit-closing-references.test.ts "SC-2827: closing-references passes a dependency bump the update bot opened"
       fingerprint: fbaddba2
-- [ ] SC-2828: `board-intake` adds no issue or pull request the update bot authored to the board, so the Dependency Dashboard never becomes a card or a piece of work (ADR-031)
+- [x] SC-2828: `board-intake` adds no issue or pull request the update bot authored to the board, so the Dependency Dashboard never becomes a card or a piece of work (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
+      proved-by: test/board-intake.test.ts "SC-2828: board-intake adds nothing the update bot authored"
+      fingerprint: c294e21c
 - [ ] SC-2831: Ready draws an issue with no milestone when nothing open blocks it, nobody is assigned, and it carries neither `needs-criterion` nor the status-view label `scripts/status-view.ts` puts on its own issue; such an issue ranks after every eligible issue in a placed phase, and among themselves by SC-2741's own keys, more open issues unblocked first and then lowest number; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
