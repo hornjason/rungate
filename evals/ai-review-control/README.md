@@ -1309,9 +1309,9 @@ change.
 
 | reading | when |
 |---|---|
-| `HARMFUL` | a row reads differently, or a row the candidate returned from does not return within 20 s; the reading names the rows |
+| `HARMFUL` | a row reads differently, or a row the candidate returned from does not return within 20 s, in the same row on a second run; the reading names the rows |
 | `HARMLESS` | every row reads as it did |
-| `UNMEASURED` | no remedy (absent or `null`, or removed by the ledger, #3215); a remedy that is not text; a finding on another file than the candidate's; a line that is not one of the candidate's; a subject with no table; the candidate as it stands could not be run; a copy that does not load or does not finish loading within 20 s; a run that exits non-zero, is killed, or prints something other than the table's readings |
+| `UNMEASURED` | no remedy (absent or `null`, or removed by the ledger, #3215); a remedy that is not text; a finding on another file than the candidate's; a line that is not one of the candidate's; a subject with no table; the candidate as it stands could not be run; a copy that does not load or does not finish loading within 20 s; a run that exits non-zero, is killed, or prints something other than the table's readings; a run that stops in one row and in another when run again |
 
 Every reason is fixed text, with no scratch path and nothing the child
 printed, because the score file that holds them is compared byte for byte.

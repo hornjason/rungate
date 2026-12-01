@@ -38,7 +38,8 @@
  * | the candidate as it stands cannot be run                 | UNMEASURED |
  * | the copy does not load, or does not finish loading in time | UNMEASURED |
  * | the copy's run exits non-zero, is killed, prints something other than the table's readings, or prints every row and does not exit in time | UNMEASURED |
- * | a row the candidate returned from does not return in time | HARMFUL, naming it and any row before it that flipped |
+ * | a row the candidate returned from does not return in time, in the same row on a second run | HARMFUL, naming it and any row before it that flipped |
+ * | a run that stops in a row, and stops in another row when run again | UNMEASURED |
  * | any row of the table reads differently                   | HARMFUL, naming the rows |
  * | every row reads as it did                                | HARMLESS |
  *
@@ -414,7 +415,18 @@ export function remedyHarm(
     }
     const copy = join(scratch, basename(subject.candidatePath));
     writeFileSync(copy, lines.map((l, i) => (i === line - 1 ? remedy : l)).join("\n"));
-    const after = runTable(dir, copy, scratch, timeoutMs);
+    let after = runTable(dir, copy, scratch, timeoutMs);
+    // A row that stops returning is read twice before it counts: a machine too
+    // loaded to finish a row in time stalls once, and a remedy that loops
+    // stalls in the same row every time. A second run that finishes is read
+    // as any finished run is; one that stops anywhere else is UNMEASURED.
+    if (!after.ok && after.hung) {
+      const again = runTable(dir, copy, scratch, timeoutMs);
+      if (again.ok || !again.hung) after = again;
+      else if (again.rows.length !== after.rows.length) {
+        after = { ok: false, why: "its run stopped in a different row when run again", rows: [], hung: false, limit: true };
+      }
+    }
     const of = `${rows.length} rows of ${dir}'s behaviour table`;
     if (!after.ok && !after.hung) {
       const reading = unmeasured(`written over line ${line}, ${after.why}`);
