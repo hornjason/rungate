@@ -185,11 +185,12 @@ It is opened with rungate-bot's token from the secret `RUNGATE_BOT_TOKEN`,
 which needs the `repo` and `workflow` scopes, because the base rewrites a
 workflow file.
 
-- **base** is the commit just before the causing pull request merged, with
-  the reviewer under test's `.github/workflows/ai-review.yml` and `REVIEW.md`
-  written over it.
-- **head** is the causing pull request's merge commit, with the same overlay,
-  committed on top of base. Its diff is the incident's diff.
+- **base** is where the causing pull request forked, the merge-base of its
+  own head and its base, with the reviewer under test's
+  `.github/workflows/ai-review.yml` and `REVIEW.md` written over it.
+- **head** is the causing pull request's own head (`refs/pull/<n>/head`),
+  with the same overlay, committed on top of base. Its diff is the diff the
+  reviewer read, whether the pull request was squashed, rebased or merged.
 
 The reviewer reads a pull request's title and body as its intent, so a
 measurement carries the causing pull request's own. Mentions, issue

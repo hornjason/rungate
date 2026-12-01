@@ -119,12 +119,12 @@ function history(rows: IncidentCase[] = [row()]) {
 }
 
 const show = (root: string, rev: string, path: string) => git(root, "show", `${rev}:${path}`);
-/** What GitHub reports for the causing pull request's whole diff. */
-type Listed = { files: string[]; additions: number; deletions: number };
-const stage = (h: ReturnType<typeof history>, mergeSha = h.merge, listed: Listed | undefined = undefined) =>
-  stageCase({ root: h.root, mergeSha, reviewerRef: h.tip, tag: "t1", index: 1, subject: CAUSE_TITLE, listed });
-/** The merge's own diff: 5 files, 10 lines added, 4 removed. */
-const CAUSE_LISTED: Listed = { files: CAUSE_FILES, additions: 10, deletions: 4 };
+/**
+ * Stage the causing pull request from its own head and base. In `history()`
+ * the pull request's head is `merge` and its base is `parent`.
+ */
+const stage = (h: ReturnType<typeof history>, headSha = h.merge, baseSha = h.parent) =>
+  stageCase({ root: h.root, headSha, baseSha, reviewerRef: h.tip, tag: "t1", index: 1, subject: CAUSE_TITLE });
 
 describe("the gate's line count", () => {
   /**
@@ -214,32 +214,37 @@ describe("staging a case", () => {
     expect("why" in s && s.why).toContain("REVIEW.md");
   });
 
-  test("a replay whose diff is not the pull request's files is refused, as a rebase merge's last commit is", () => {
-    const h = history();
-    git(h.root, "checkout", "-q", h.parent);
-    commit(h.root, { "lib/x.ts": "first commit of the pull request\n" });
-    const last = commit(h.root, { "lib/y.ts": "second commit\n" });
-    const s = stage(h, last, { files: ["lib/x.ts", "lib/y.ts"], additions: 2, deletions: 0 });
-    expect("why" in s && s.why).toContain("lib/x.ts");
-    // The control: the merge whose diff IS the listed files stages.
-    const control = stage(h, h.merge, CAUSE_LISTED);
-    expect("why" in control ? control.why : "staged").toBe("staged");
-  });
-
-  test("a rebase merge whose last commit touches every listed file is refused on its line counts", () => {
+  test("a pull request of several commits is replayed whole, whichever way it merged", () => {
+    // A rebase merge would put only the last commit at its merge commit; the
+    // replay reads the pull request's own head and base, so it cannot.
     const h = history();
     git(h.root, "checkout", "-q", h.parent);
     commit(h.root, { "lib/x.ts": "one\n" });
-    const last = commit(h.root, { "lib/x.ts": "one\ntwo\n" });
-    // The pull request added two lines to lib/x.ts; its last commit alone adds one.
-    const s = stage(h, last, { files: ["lib/x.ts"], additions: 2, deletions: 0 });
-    expect("why" in s && s.why).toContain("2 added");
+    const head = commit(h.root, { "lib/x.ts": "one\ntwo\n", "lib/y.ts": "y\n" });
+    const s = stage(h, head, h.parent);
+    if ("why" in s) throw new Error(s.why);
+    expect(s.changedFiles.sort()).toEqual(["lib/x.ts", "lib/y.ts"]);
+    expect(s.lineCounts["lib/x.ts"]).toBe(2);
+    expect(git(h.root, "rev-parse", `${s.base}^`)).toBe(h.parent);
   });
 
-  test("a merge commit the clone does not hold is named, not staged", () => {
+  test("a base that moved after the pull request forked is replayed from the fork point, as GitHub showed it", () => {
     const h = history();
-    const s = stage(h, "f".repeat(40));
-    expect("why" in s && s.why).toContain("f".repeat(40));
+    git(h.root, "checkout", "-q", h.parent);
+    const moved = commit(h.root, { "lib/unrelated.ts": "main moved on\n" });
+    const s = stage(h, h.merge, moved);
+    if ("why" in s) throw new Error(s.why);
+    expect(git(h.root, "rev-parse", `${s.base}^`)).toBe(h.parent);
+    expect(s.changedFiles).not.toContain("lib/unrelated.ts");
+    expect(s.changedFiles.sort()).toEqual(CAUSE_FILES);
+  });
+
+  test("a head or base the clone does not hold is named, not staged", () => {
+    const h = history();
+    const noHead = stage(h, "f".repeat(40));
+    expect("why" in noHead && noHead.why).toContain("f".repeat(40));
+    const noBase = stage(h, h.merge, "e".repeat(40));
+    expect("why" in noBase && noBase.why).toContain("e".repeat(40));
   });
 });
 
@@ -269,8 +274,9 @@ function recordingForge(h: ReturnType<typeof history>, over: Partial<Forge> = {}
   const forge: Forge = {
     causingPull: async n => {
       calls.push(`causing-pull #${n}`);
-      return n === CAUSE ? { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY, ...CAUSE_LISTED } : { why: `#${n} is not merged` };
+      return n === CAUSE ? { headSha: h.merge, baseSha: h.parent, title: CAUSE_TITLE, body: CAUSE_BODY } : { why: `#${n} is not merged` };
     },
+    fetchHead: async pr => void calls.push(`fetch-head #${pr}`),
     push: async (_sha, branch) => void calls.push(`push ${branch}`),
     openDraft: async (head, base, title, body) => {
       const pr = next++;
@@ -487,7 +493,7 @@ describe("driving the cases", () => {
     const rec = recordingForge(h, {
       causingPull: async n => {
         if (n === 1659) throw new Error("gh: Not Found (HTTP 404)");
-        return { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY, ...CAUSE_LISTED };
+        return { headSha: h.merge, baseSha: h.parent, title: CAUSE_TITLE, body: CAUSE_BODY };
       },
     });
     const r = await run(h, rec.forge);
@@ -530,18 +536,11 @@ describe("the GitHub forge, against a stand-in gh", () => {
     expect(await forgeWith('["completed"]').reviewState(1, "a".repeat(40))).toBe("done");
   });
 
-  test("an unmerged pull request has no merge commit to replay", async () => {
-    const unmerged = JSON.stringify({ merged_at: null, merge_commit_sha: "c".repeat(40), title: "t", body: null });
+  test("an unmerged pull request is not replayed, and a merged one is replayed from its own head and base", async () => {
+    const unmerged = JSON.stringify({ merged_at: null, head: "c".repeat(40), base: "d".repeat(40), title: "t", body: null });
     expect(await forgeWith(unmerged).causingPull(5)).toEqual({ why: "#5 is not merged" });
-    const merged = JSON.stringify({ merged_at: "2026-11-01T00:00:00Z", merge_commit_sha: "c".repeat(40), title: "t", body: null, additions: 7, deletions: 2 });
-    expect(await forgeWith(merged, " lead.ts\nlib/a.ts\n").causingPull(5)).toEqual({
-      sha: "c".repeat(40),
-      title: "t",
-      body: "",
-      files: [" lead.ts", "lib/a.ts"],
-      additions: 7,
-      deletions: 2,
-    });
+    const merged = JSON.stringify({ merged_at: "2026-11-01T00:00:00Z", head: "c".repeat(40), base: "d".repeat(40), title: "t", body: null });
+    expect(await forgeWith(merged).causingPull(5)).toEqual({ headSha: "c".repeat(40), baseSha: "d".repeat(40), title: "t", body: "" });
   });
 });
 

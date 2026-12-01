@@ -18,13 +18,15 @@
  * the `repo` and `workflow` scopes: the base rewrites a workflow file). A pull
  * request opened with `GITHUB_TOKEN` starts no workflow.
  *
- * - **base** is the commit just before the causing pull request merged, with
- *   the reviewer under test's `.github/workflows/ai-review.yml` and
- *   `REVIEW.md` written over it. The job runs its workflow from the merge ref
- *   and reads `REVIEW.md` from the base. Everything else it runs comes from
- *   the release that workflow pins, so nothing else needs to match.
- * - **head** is the causing pull request's merge commit with the same
- *   overlay, committed on top of base. Its diff is the incident's diff.
+ * - **base** is where the causing pull request forked: the merge-base of its
+ *   own head and the base it was opened against. The reviewer under test's
+ *   `.github/workflows/ai-review.yml` and `REVIEW.md` are written over it. The
+ *   job runs its workflow from the merge ref and reads `REVIEW.md` from the
+ *   base. Everything else it runs comes from the release that workflow pins,
+ *   so nothing else needs to match.
+ * - **head** is the causing pull request's own head (`refs/pull/<n>/head`),
+ *   with the same overlay, committed on top of base. Its diff is the diff
+ *   GitHub showed and the reviewer read, however the pull request merged.
  *
  * The reviewer reads the pull request's title and body as its intent, so the
  * measurement carries the causing pull request's own. `@` mentions, `#`
@@ -181,28 +183,20 @@ function paths(root: string, args: string[]): string[] {
 
 export interface StageInput {
   root: string;
-  mergeSha: string;
+  /**
+   * The causing pull request's own head, and the base it was opened against.
+   * The replay is its diff from the merge-base of the two, which is the diff
+   * GitHub showed and the reviewer read, however the pull request merged: a
+   * rebase merge's commit carries only its last commit.
+   */
+  headSha: string;
+  baseSha: string;
   reviewerRef: string;
   tag: string;
   /** 1-based position among this run's cases. Names the branches instead of the case. */
   index: number;
   /** The causing pull request's title: the head commit's message, defanged. */
   subject: string;
-  /**
-   * What GitHub reports for the causing pull request's whole diff. When given,
-   * the replay must change exactly these files by exactly these line counts,
-   * or it is not the pull request's diff: a rebase merge's first parent is the
-   * pull request's own previous commit, and its last commit can touch every
-   * file the pull request did.
-   */
-  listed?: Listed;
-}
-
-/** A pull request's diff as GitHub reports it: its files, and its lines added and removed. */
-export interface Listed {
-  files: string[];
-  additions: number;
-  deletions: number;
 }
 
 export interface Staged {
@@ -216,40 +210,19 @@ export interface Staged {
 
 /** Build the two measurement commits for one case, or say why it cannot be replayed. */
 export function stageCase(input: StageInput): Staged | { why: string } {
-  const { root, mergeSha } = input;
-  if (!gitIn(root, ["cat-file", "-e", `${mergeSha}^{commit}`]).ok) {
-    return { why: `the merge commit ${mergeSha} is not in this clone's history (the checkout needs fetch-depth: 0)` };
-  }
-  const parent = must(root, ["rev-parse", `${mergeSha}^1`]);
-  if (input.listed !== undefined) {
-    const replayed = paths(root, ["diff", "--name-only", parent, mergeSha]).sort();
-    const listedByGitHub = [...input.listed.files].sort();
-    if (replayed.join("\n") !== listedByGitHub.join("\n")) {
-      const only = (a: string[], b: string[]) => a.filter(x => !b.includes(x)).map(x => JSON.stringify(x)).join(", ") || "none";
-      return {
-        why:
-          `the replay from ${mergeSha}'s first parent is not the pull request's diff (only in the pull request: ` +
-          `${only(listedByGitHub, replayed)}; only in the replay: ${only(replayed, listedByGitHub)}), as a rebase merge's last commit is not`,
-      };
-    }
-    // A binary file reads "-" in numstat and 0 in GitHub's counts.
-    let added = 0;
-    let removed = 0;
-    for (const row of paths(root, ["diff", "--numstat", parent, mergeSha])) {
-      const [a, d] = row.split("\t");
-      added += a === "-" ? 0 : Number(a);
-      removed += d === "-" ? 0 : Number(d);
-    }
-    if (added !== input.listed.additions || removed !== input.listed.deletions) {
-      return {
-        why:
-          `the replay from ${mergeSha}'s first parent adds ${added} and removes ${removed} lines, and the pull request ` +
-          `lists ${input.listed.additions} added and ${input.listed.deletions} removed, as a rebase merge's last commit does not`,
-      };
+  const { root, headSha, baseSha } = input;
+  for (const [what, sha] of [["head", headSha], ["base", baseSha]] as const) {
+    if (!gitIn(root, ["cat-file", "-e", `${sha}^{commit}`]).ok) {
+      return { why: `the pull request's ${what} commit ${sha} is not in this clone's history (the checkout needs fetch-depth: 0)` };
     }
   }
+  const fork = gitIn(root, ["merge-base", baseSha, headSha]);
+  if (!fork.ok || fork.out.trim() === "") {
+    return { why: `the pull request's head ${headSha} and base ${baseSha} share no history, so there is no diff to replay` };
+  }
+  const parent = fork.out.trim();
   // --no-renames: a rename out of a dropped or overlaid path is a change to it.
-  const touched = paths(root, ["diff", "--no-renames", "--name-only", parent, mergeSha])
+  const touched = paths(root, ["diff", "--no-renames", "--name-only", parent, headSha])
     .filter(p => dropped(p) || (OVERLAY_PATHS as readonly string[]).includes(p));
   if (touched.length > 0) {
     return {
@@ -276,7 +249,7 @@ export function stageCase(input: StageInput): Staged | { why: string } {
     };
     const label = `${input.tag}-c${input.index}`;
     const base = must(root, ["commit-tree", treeOf(parent), "-p", parent, "-m", "Base"], IDENTITY);
-    const head = must(root, ["commit-tree", treeOf(mergeSha), "-p", base, "-m", defang(input.subject) || "Change"], IDENTITY);
+    const head = must(root, ["commit-tree", treeOf(headSha), "-p", base, "-m", defang(input.subject) || "Change"], IDENTITY);
 
     // The gate's own command, so the list is the one it would demote by.
     const changedFiles = paths(root, ["diff", "--name-only", base, head]);
@@ -300,16 +273,21 @@ export function stageCase(input: StageInput): Staged | { why: string } {
 
 // ── The forge ────────────────────────────────────────────────────────────
 
-export interface CausingPull extends Listed {
-  sha: string;
+export interface CausingPull {
+  /** The pull request's own head commit, as GitHub keeps it at `refs/pull/<n>/head`. */
+  headSha: string;
+  /** The commit its base branch pointed at, which GitHub diffed the head against. */
+  baseSha: string;
   title: string;
   body: string;
 }
 
 /** Everything the run asks of GitHub. Injected so a test never reaches it. */
 export interface Forge {
-  /** The causing pull request's merge commit, title, body and files, or why it has none. */
+  /** The causing pull request's head, base, title and body, or why it cannot be replayed. */
   causingPull(pr: number): Promise<CausingPull | { why: string }>;
+  /** Make the pull request's head commit present in the clone: a merged branch is often deleted. */
+  fetchHead(pr: number): Promise<void>;
   push(sha: string, branch: string): Promise<void>;
   openDraft(head: string, base: string, title: string, body: string): Promise<number>;
   reviewState(pr: number, headSha: string): Promise<"pending" | "done">;
@@ -337,13 +315,18 @@ export function githubForge(root: string, repo: string, token: string, ghBin = "
   const tagPrefix = (tag: string) => `${BRANCH_PREFIX}${tag}-`;
   return {
     async causingPull(pr) {
-      const v = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{merged_at, merge_commit_sha, title, body, additions, deletions}"]));
-      if (!v.merged_at || typeof v.merge_commit_sha !== "string") return { why: `#${pr} is not merged` };
-      const files = lines(gh(["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[].filename"]));
-      return {
-        sha: v.merge_commit_sha, title: String(v.title ?? ""), body: String(v.body ?? ""),
-        files, additions: Number(v.additions), deletions: Number(v.deletions),
-      };
+      const v = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{merged_at, head: .head.sha, base: .base.sha, title, body}"]));
+      if (!v.merged_at || typeof v.head !== "string" || typeof v.base !== "string") return { why: `#${pr} is not merged` };
+      return { headSha: v.head, baseSha: v.base, title: String(v.title ?? ""), body: String(v.body ?? "") };
+    },
+    async fetchHead(pr) {
+      const r = spawnSync(
+        "git",
+        ["-C", root, "-c", "credential.helper=", "-c", `credential.helper=!${ghBin} auth git-credential`,
+          "fetch", "-q", `https://github.com/${repo}.git`, `+refs/pull/${pr}/head:refs/rungate/pull/${pr}`],
+        { encoding: "utf-8", env },
+      );
+      if (r.status !== 0) throw new Error(`git fetch refs/pull/${pr}/head failed: ${(r.stderr ?? "").trim()}`);
     },
     async push(sha, branch) {
       // The checkout keeps no credential (persist-credentials: false), so the
@@ -516,9 +499,15 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
         miss(c, cause.why);
         continue;
       }
+      try {
+        await forge.fetchHead(c.causedBy);
+      } catch (e) {
+        miss(c, `the head of #${c.causedBy} could not be fetched: ${(e as Error).message}`);
+        continue;
+      }
       const staged = stageCase({
-        root: input.root, mergeSha: cause.sha, reviewerRef: input.reviewerRef, tag: input.tag, index: i + 1,
-        subject: cause.title, listed: { files: cause.files, additions: cause.additions, deletions: cause.deletions },
+        root: input.root, headSha: cause.headSha, baseSha: cause.baseSha, reviewerRef: input.reviewerRef, tag: input.tag,
+        index: i + 1, subject: cause.title,
       });
       if ("why" in staged) {
         miss(c, staged.why);
