@@ -37,7 +37,7 @@
 </head>
 <body>
 <main>
-  <h1>ADR-035 — Ready draws unplaced work after every placed phase, oldest first</h1>
+  <h1>ADR-035 — Ready draws unplaced work after every placed phase</h1>
   <p class="sub">Dry run for #3050, measured 2026-11-30 against <code>origin/main</code> at <code>f51da5415</code>. Nothing was written to GitHub.</p>
   <div class="legend">
     <span><span class="dot hand"></span>hand: a command someone must remember</span>
@@ -51,19 +51,22 @@
     <li style="--c:var(--judge)"><span class="tag">YOU</span>Read this dry run. Agree, or answer the three lines under <em>Needs you</em></li>
     <li style="--c:var(--judge)"><span class="tag">ME</span>Set <code>status: accepted</code> on the branch → <code>closing-references</code> stops refusing it (SC-2820)</li>
     <li style="--c:var(--judge)"><span class="tag">YOU</span>Merge → closes #3050</li>
-    <li style="--c:var(--auto)"><span class="tag">AUTO</span><code>adr-accepted.yml</code> runs <code>plan-issues --decompose --write</code> → two issues. Real dry-run output: <code>create SC-2831 Ready draws unplaced work after every placed phase and oldest first</code> / <code>create SC-2832 An issue is placed from its criterion when it is opened or edited</code></li>
-    <li style="--c:var(--auto)"><span class="tag">AUTO</span>On merge, a push touching <code>specs/</code> fires <code>specs-placed.yml</code> → <code>plan-issues --place --write</code> puts both new issues in Engine Phase 7 by their criteria <span class="sim">SIMULATED</span></li>
-    <li style="--c:var(--auto)"><span class="tag">AUTO</span><code>board-ready</code> refills on <code>milestoned</code> → both rows can enter Ready as Phase 7 work</li>
-    <li style="--c:var(--judge)"><span class="tag">ME</span>Workers build row 1 and row 2 in parallel (no shared file), each PR closing its own issue</li>
-    <li style="--c:var(--hand)"><span class="tag">HAND</span>Release, then bump the <code>rungate@0.8.51</code> pin, so row 2's closed-milestone reading reaches CI (docs/guides/RELEASING.md)</li>
+    <li style="--c:var(--auto)"><span class="tag">AUTO</span><code>adr-accepted.yml</code> runs <code>plan-issues --decompose --write</code> → three issues and one order link. Real dry-run output: <code>create SC-2831 Ready admits unplaced work after every placed phase through its one predicate</code> / <code>create SC-2831 work-status and board-mirror name the unplaced cards Ready holds</code> / <code>create SC-2832 An issue is placed from its criterion when it is opened or edited</code> / <code>order "work-status and board-mirror …" blocked by "Ready admits unplaced work …"</code></li>
+    <li style="--c:var(--auto)"><span class="tag">AUTO</span>On merge, a push touching <code>specs/</code> fires <code>specs-placed.yml</code>. It waits for <code>adr-accepted.yml</code>, then <code>plan-issues --place --write</code> puts the three new issues in Engine Phase 7 by their criteria. <code>adr-accepted.yml</code> places nothing itself (#2895) <span class="sim">SIMULATED</span></li>
+    <li style="--c:var(--auto)"><span class="tag">AUTO</span><code>board-ready</code> refills on <code>milestoned</code> → rows 1a and 2 can enter Ready as Phase 7 work. Row 1b waits for 1a</li>
+    <li style="--c:var(--judge)"><span class="tag">ME</span>Workers build rows 1a and 2 in parallel (no shared file), then row 1b. Each PR closes its own issue</li>
+    <li style="--c:var(--hand)"><span class="tag">HAND</span>Release, then bump the <code>rungate@0.8.51</code> pin, so all three rows reach CI: <code>board-ready.yml</code> and <code>criterion-label.yml</code> run the published CLI (docs/guides/RELEASING.md)</li>
   </ol>
 
   <h2>The plan, one card per issue</h2>
   <div class="cards">
-    <div class="card"><div class="sc">SC-2831 · Engine Phase 7 by criterion</div><div class="t">Ready draws unplaced work after every placed phase and oldest first</div>
-      <div class="f">lib/board-ready-rule.ts, test/board-ready-rule.test.ts, test/board-ready-fanout.test.ts, scripts/board-ready.ts, scripts/board-mirror.ts, scripts/work-status.ts, test/work-status.test.ts, scripts/status-view.ts, docs/guides/HOW-WORK-FLOWS.md</div>
-      <div class="b">Blocked by: nothing · 9 files, the cap</div></div>
-    <div class="card"><div class="sc">SC-2832 · Engine Phase 7 by criterion</div><div class="t">An issue is placed from its criterion when it is opened or edited</div>
+    <div class="card"><div class="sc">SC-2831 · row 1a · Engine Phase 7 by criterion</div><div class="t">Ready admits unplaced work after every placed phase through its one predicate</div>
+      <div class="f">lib/board-ready-rule.ts, test/board-ready-rule.test.ts, test/board-ready-fanout.test.ts, scripts/board-ready.ts, scripts/status-view.ts, test/status-view.test.ts</div>
+      <div class="b">Blocked by: nothing · 6 files</div></div>
+    <div class="card"><div class="sc">SC-2831 · row 1b · Engine Phase 7 by criterion</div><div class="t">work-status and board-mirror name the unplaced cards Ready holds</div>
+      <div class="f">scripts/work-status.ts, test/work-status.test.ts, scripts/board-mirror.ts, docs/guides/HOW-WORK-FLOWS.md</div>
+      <div class="b">Blocked by: row 1a · 4 files</div></div>
+    <div class="card"><div class="sc">SC-2832 · row 2 · Engine Phase 7 by criterion</div><div class="t">An issue is placed from its criterion when it is opened or edited</div>
       <div class="f">lib/scaffold/criterion-label-workflow.ts, .github/workflows/criterion-label.yml, test/criterion-label-workflow.test.ts, lib/issue-repair.ts, scripts/plan-issues.ts, test/plan-issues.test.ts</div>
       <div class="b">Blocked by: nothing · 6 files</div></div>
   </div>
@@ -82,8 +85,8 @@
       <div class="big">14 <span style="font-size:15px;color:var(--dim)">of 14, the same 14 first</span></div>
       <ul>
         <li><code>work-this-next</code> first (0 today), then all 29 placed issues in plan order</li>
-        <li>As placed issues run short of the depth, unplaced issues follow oldest first: #713, #1046, #1574, #2604, #2605, #2801, #2806, #2877 …</li>
-        <li>Held out: #2106, the status view (decision 8); any unplaced <code>needs-criterion</code> carrier (decision 3)</li>
+        <li>Once placed issues no longer fill the depth, unplaced issues follow by SC-2741's keys: more open issues unblocked first, then oldest. By number alone the tier starts #713, #1046, #1574, #2604, #2605, #2801 … (unblock counts not read here)</li>
+        <li>Held out: #2106, the status view, by the label <code>status-view</code> puts on it (decision 8); any unplaced <code>needs-criterion</code> carrier (decision 3)</li>
         <li>No pre-emption: an unplaced card keeps its slot when a placed issue frees up</li>
         <li>No label ranks anything: <code>p1-ship-next</code> and <code>p2-this-week</code> are on 0 open issues</li>
       </ul></div>
@@ -92,9 +95,11 @@
   <h2>Gaps found</h2>
   <ul>
     <li class="warn"><code>plan-issues --place</code> lists milestones with <code>state=all</code>, so it would move #3050 into the closed Engine Phase 6 (0 open, 55 closed). Row 2 makes a closed phase read as one with no milestone</li>
-    <li class="warn">#2106, the pinned status view, is pickable. Under row 1 it would rank third among unplaced issues. Decision 8 holds it out</li>
+    <li class="warn">#2106, the pinned status view, is pickable. Under rows 1a and 1b it would enter Ready as unplaced work. Decision 8 holds it out by a label</li>
+    <li class="warn"><code>--place</code> refuses the whole <code>--write</code> when any issue belongs in a phase with no milestone, and it always runs over every open issue. Row 2 places one issue per event and reads a closed milestone as <code>left</code></li>
+    <li>The fresh-context review found two blocking errors in the first draft: the tier's order ignored the unblock key, and SC-2832 said <code>left</code> where the code refuses. Both are fixed</li>
     <li>#3202 is placed, carries <code>needs-criterion</code> and is in Ready. Decision 3 covers only unplaced issues, so this is left under <em>Not decided here</em></li>
-    <li>35 unplaced issues name criteria from specs that are not on the board. No placement rule reaches them. Row 1 brings them in as unplaced work</li>
+    <li>35 unplaced issues name criteria from specs that are not on the board. No placement rule reaches them. Rows 1a and 1b bring them in as unplaced work</li>
     <li><code>--place</code> runs only on a push to <code>specs/**</code>, so a newly filed issue waits for the next spec change. Row 2 fixes that</li>
     <li><code>create-sc --behavioral</code> appends <code>(behavioral)</code>, which this spec forbids (its own note above SC-2615). The marker was removed from both lines by hand</li>
     <li>The tools ran from the worktree, not the primary checkout: the new criteria exist only on this branch. Both are at <code>f51da5415</code></li>
@@ -111,7 +116,7 @@
   <h2>Needs you</h2>
   <ul>
     <li>Amend ADR-013 row 8 and decision 10, and decide ADR-021's open line, as decision 1 says? yes / no</li>
-    <li>Oldest first with no label rank, which sets aside #3050's <code>p1</code>/<code>p2</code> proposal? yes / no</li>
+    <li>SC-2741's keys (unblocks, then oldest) with no label rank, which sets aside #3050's <code>p1</code>/<code>p2</code> proposal? yes / no</li>
     <li>Row 2 ships in this ADR, rather than as its own issue? yes / no</li>
   </ul>
 </main>

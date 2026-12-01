@@ -677,11 +677,11 @@ acceptance test, so it is also the honest answer to *when is the engine done*
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
-- [ ] SC-2831: Ready draws an issue with no milestone when nothing open blocks it, nobody is assigned, it does not carry `needs-criterion` and it is not the status view `scripts/status-view.ts` publishes, ranked after every eligible issue in a placed phase and oldest first among its kind; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
+- [ ] SC-2831: Ready draws an issue with no milestone when nothing open blocks it, nobody is assigned, and it carries neither `needs-criterion` nor the status-view label `scripts/status-view.ts` puts on its own issue; such an issue ranks after every eligible issue in a placed phase, and among themselves by SC-2741's own keys, more open issues unblocked first and then oldest; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
-- [ ] SC-2832: An open issue whose body names criteria an opted-in spec places in one phase is moved into that phase's milestone when the issue is opened or edited, by the same `plan-issues --place` decider the push to `specs/` runs, and a phase whose milestone is closed is treated as one with no milestone: the issue is left where it is and named, never moved into the closed milestone (ADR-035)
+- [ ] SC-2832: When an issue is opened or edited, `plan-issues --place` places that issue alone: if its body names criteria an opted-in spec places in one phase, it moves into that phase's milestone by the same decider the push to `specs/` runs, and a closed milestone is never a target, so the issue is left where it is and named rather than moved or refused (ADR-035)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
