@@ -23,7 +23,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -596,6 +596,19 @@ describe("#3105 outcome record: what each merge changed, and what reverted it", 
     expect(readOutcomeRecord(dir, WHOLE).outcomes).toHaveLength(3);
   }, CASE_TIMEOUT);
 
+  test("OR-8: an until later than the moment of reading is not believed, so nothing settles early", () => {
+    const dir = repo("outcomes-future-until");
+    for (let i = 0; i < CLEAN_OUTCOMES_PER_STEP; i++) {
+      commitFiles(dir, `Small change (#${i})`, `2026-01-01T12:${String(i).padStart(2, "0")}:00Z`, [`s${i}.txt`]);
+    }
+    const twoDaysOn = { now: () => new Date("2026-01-03T00:00:00Z") };
+    const record = readOutcomeRecord(dir, { ...WHOLE, until: "2027-01-01T00:00:00Z" }, twoDaysOn);
+    expect(record.asOf).toBe("2026-01-03T00:00:00Z");
+    expect(ceilingsFromEvidence(record).tiers.low).toEqual({ step: 0, clean: 0, outcomes: CLEAN_OUTCOMES_PER_STEP, reverts: 0 });
+    // The control: an until before the moment of reading is the record's end, as it always was.
+    expect(readOutcomeRecord(dir, { ...WHOLE, until: "2026-01-02T00:00:00Z" }, twoDaysOn).asOf).toBe("2026-01-02T00:00:00Z");
+  }, CASE_TIMEOUT);
+
   test("OR-7: read through this reader, settled clean merges loosen LOW and a git revert snaps it back", () => {
     const dir = repo("outcomes-ceilings");
     for (let i = 0; i < CLEAN_OUTCOMES_PER_STEP; i++) {
@@ -653,9 +666,9 @@ describe("CRC-E9: the tier standing is a reading — the window, N, each tier's 
     expect(r.stdout.trimEnd().split("\n")).toEqual([
       "tier-standing: MEASURED — 21 merge(s), 0 revert(s) on main since 2025-12-01T00:00:00Z until 2026-03-01T00:00:00Z, as of 2026-03-01T00:00:00Z",
       `N: ${CLEAN_OUTCOMES_PER_STEP} clean outcome(s) loosen LOW one rung; a clean outcome is a merge that stood ${SETTLE_DAYS} day(s) without a revert, and any revert snaps every tier to strict`,
-      "low: rung 1 of 2, ceiling 8 file(s) and 250 line(s) — 21 merge(s) read, 1 clean since it last moved, 0 revert(s) of its changes",
-      "medium: strict, its only rung (everything over LOW's ceiling) — 0 merge(s) read, 0 clean since it last moved, 0 revert(s) of its changes",
-      "high: strict, its only rung (CRC-E4's floor) — 0 merge(s) read, 0 clean since it last moved, 0 revert(s) of its changes",
+      "low: rung 1 of 2, ceiling 8 file(s) and 250 line(s) — 21 merge(s) read, 1 clean since its last move or revert, 0 revert(s) of its changes",
+      "medium: strict, its only rung (everything over LOW's ceiling) — 0 merge(s) read, 0 clean since its last move or revert, 0 revert(s) of its changes",
+      "high: strict, its only rung (CRC-E4's floor) — 0 merge(s) read, 0 clean since its last move or revert, 0 revert(s) of its changes",
       "owner paths: none given, so each merge is classified by its size and the CI-workflow floor alone",
       ...commands.map(c => `command: ${c}`),
     ]);
@@ -670,7 +683,7 @@ describe("CRC-E9: the tier standing is a reading — the window, N, each tier's 
     const lines = r.stdout.split("\n");
     expect(lines[0]).toStartWith("tier-standing: MEASURED — 22 merge(s), 1 revert(s) on main");
     expect(lines).toContain(
-      "low: rung 0 of 2, ceiling 5 file(s) and 150 line(s) — 21 merge(s) read, 0 clean since it last moved, 1 revert(s) of its changes",
+      "low: rung 0 of 2, ceiling 5 file(s) and 150 line(s) — 21 merge(s) read, 0 clean since its last move or revert, 1 revert(s) of its changes",
     );
     expect(lines).toContain(`revert: ${revert.slice(0, 9)} ${jan(11)} reverted ${wide.slice(0, 9)}`);
   }, CASE_TIMEOUT);
@@ -708,11 +721,32 @@ describe("CRC-E9: the tier standing is a reading — the window, N, each tier's 
     const lines = r.stdout.split("\n");
     expect(lines[0]).toStartWith("tier-standing: MEASURED — 22 merge(s), 0 revert(s) on main");
     expect(lines).toContain(
-      "low: rung 1 of 2, ceiling 8 file(s) and 250 line(s) — 21 merge(s) read, 1 clean since it last moved, 0 revert(s) of its changes",
+      "low: rung 1 of 2, ceiling 8 file(s) and 250 line(s) — 21 merge(s) read, 1 clean since its last move or revert, 0 revert(s) of its changes",
     );
     expect(lines).toContain(
-      "unclassified: 1 merge(s) count toward no tier, because the classifier refused their change (an empty change, or a path git still quotes)",
+      "unclassified: 1 merge(s) count toward no tier, because the classifier refused their change",
     );
+  }, CASE_TIMEOUT);
+
+  test("TS-7: each tier's tally is its own, and a revert naming nothing is listed and unattributed", () => {
+    const dir = repo("tiers-every-tier");
+    commitFiles(dir, "Small (#1)", jan(2), ["one.txt"]);
+    commitFiles(dir, "Nine files (#2)", jan(3), Array.from({ length: 9 }, (_, i) => `nine${i}.txt`));
+    commitFiles(dir, "Nine more (#3)", jan(4), Array.from({ length: 9 }, (_, i) => `more${i}.txt`));
+    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+    commitFiles(dir, "A workflow (#4)", jan(5), [".github/workflows/ci.yml"]);
+    const revert = commitFiles(dir, 'Revert "something" (#5)', jan(6), ["undo.txt"]);
+    const r = run([...WINDOW, "--tiers"], dir);
+    expect(r.status, r.stderr).toBe(0);
+    const lines = r.stdout.split("\n");
+    expect(lines[0]).toStartWith("tier-standing: MEASURED — 5 merge(s), 1 revert(s) on main");
+    expect(lines.slice(2, 5)).toEqual([
+      "low: rung 0 of 2, ceiling 5 file(s) and 150 line(s) — 1 merge(s) read, 0 clean since its last move or revert, 0 revert(s) of its changes",
+      "medium: strict, its only rung (everything over LOW's ceiling) — 2 merge(s) read, 0 clean since its last move or revert, 0 revert(s) of its changes",
+      "high: strict, its only rung (CRC-E4's floor) — 1 merge(s) read, 0 clean since its last move or revert, 0 revert(s) of its changes",
+    ]);
+    expect(lines).toContain(`revert: ${revert.slice(0, 9)} ${jan(6)} names no landed commit`);
+    expect(lines).toContain(`unattributed: 1 revert(s) name no change the record holds a tier for: ${revert.slice(0, 9)}`);
   }, CASE_TIMEOUT);
 
   test("TS-5: the registered usage names --tiers", () => {
