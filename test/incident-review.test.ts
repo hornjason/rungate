@@ -94,10 +94,11 @@ function readReview(doc: string): Reading {
     }
     open = null;
   };
+  let comment = false; // inside an HTML comment that spans lines
   let front = false; // inside a leading `---` front-matter block
   let first = true;
   for (const raw of doc.split("\n")) {
-    const line = raw.replace(/\r$/, "").replace(/^\uFEFF/, "");
+    let line = raw.replace(/\r$/, "").replace(/^\uFEFF/, "");
     if (first && line.trim() === "") continue; // blank lines (and a BOM) may precede the front matter
     if (first && line === "---") {
       front = true;
@@ -129,6 +130,22 @@ function readReview(doc: string): Reading {
       open?.text.push(line);
       continue;
     }
+    // An HTML comment renders as nothing: what is inside one is not a heading, a title or a row.
+    let visible = line;
+    if (comment) {
+      const end = visible.indexOf("-->");
+      if (end < 0) continue;
+      comment = false;
+      visible = visible.slice(end + 3);
+    }
+    visible = visible.replace(/<!--[\s\S]*?-->/g, "");
+    const startOpen = visible.indexOf("<!--");
+    if (startOpen >= 0) {
+      comment = true;
+      visible = visible.slice(0, startOpen);
+    }
+    if (visible !== line && visible.trim() === "") continue;
+    line = visible;
     const h2 = /^ {0,3}##(?:[ \t]+(.*))?$/.exec(line);
     if (h2 && !line.trimStart().startsWith("###")) {
       close();
@@ -465,6 +482,10 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(riskyPaths("## The risky paths\n\n* `lib/a.ts` — x\n  + `lib/b.ts` — y\n")).toEqual(["lib/a.ts", "lib/b.ts"]);
     expect(riskyPaths("## The risky paths\n\n-   `lib/a.ts` — x\n1. `lib/b.ts` — y\n2) `lib/c.ts` — z\n")).toEqual(["lib/a.ts", "lib/b.ts", "lib/c.ts"]);
     expect(reviewViolations(good.replace("| Found |", "| Found | x |\n| Found |"), skeleton, layers)).toEqual(["duplicate table row: Found"]);
+    // A heading inside a multi-line HTML comment is not a heading.
+    expect(sectionHeadings("<!--\n## Hidden\nx\n-->\n## Shown\n")).toEqual(["Shown"]);
+    expect(sectionHeadings("## A <!-- note\n## B\n--> tail\n## C\n")).toEqual(["A", "C"]);
+    expect(sectionHeadings("<!-- one line -->\n## Shown\n")).toEqual(["Shown"]);
     // Tilde fences hide a heading; an indented heading is still a heading.
     expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
     expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
