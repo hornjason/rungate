@@ -88,6 +88,19 @@
       "issue": 3230
     },
     {
+      "owner": "w/1667-rg-w21",
+      "paths": [
+        ".github/workflows/nightly-review.yml",
+        "scripts/nightly-review.ts",
+        "test/nightly-review.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "scripts/contract-parity.ts",
+        ".claude/spec-write-opaque-ratchet.json",
+        "test/bun-version-agreement.test.ts"
+      ],
+      "issue": 1667
+    },
+    {
       "owner": "w/1816-w8",
       "paths": [
         "lib/ai-review-rounds.ts",
