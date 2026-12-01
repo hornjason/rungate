@@ -15,6 +15,7 @@
  */
 import { spawnSync } from "child_process";
 
+import type { LedgerCandidate } from "../lib/ai-review-rounds";
 import { collectLedgers, pickLedgerComment, writeLedgerFiles, type LedgerFetchResult } from "../lib/review-ledger-collect";
 
 const REFUSED = 2;
@@ -66,13 +67,12 @@ const window = await collectLedgers(prs, async (pr): Promise<LedgerFetchResult> 
     return { status: "UNMEASURED", reason: `comments were not JSON: ${(err as Error).message}` };
   }
   if (!Array.isArray(pages)) return { status: "UNMEASURED", reason: "comments were not a list of pages" };
-  const bodies: string[] = [];
+  const comments: LedgerCandidate[] = [];
   for (const page of pages) {
     if (!Array.isArray(page)) return { status: "UNMEASURED", reason: "a page of comments was not a list" };
-    for (const c of page) bodies.push(typeof c?.body === "string" ? c.body : "");
+    for (const c of page) comments.push({ id: c?.id, body: c?.body, login: c?.user?.login, type: c?.user?.type });
   }
-  const body = pickLedgerComment(bodies);
-  return body === null ? { status: "NONE" } : { status: "FOUND", body };
+  return pickLedgerComment(comments);
 });
 
 if (window.status === "UNMEASURED") {

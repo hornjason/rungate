@@ -22,7 +22,12 @@
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 
-import { AI_REVIEW_LEDGER_COMMENT_MARKER } from "./ai-review-rounds";
+import {
+  AI_REVIEW_LEDGER_ABSENT,
+  AI_REVIEW_LEDGER_READ,
+  selectLedgerComment,
+  type LedgerCandidate,
+} from "./ai-review-rounds";
 
 export type LedgerFetchResult =
   | { status: "FOUND"; body: string }
@@ -36,15 +41,17 @@ export type CollectedWindow =
   | { status: "UNMEASURED"; unmeasured: Array<{ pr: string; reason: string }> };
 
 /**
- * The ledger among a pull request's comment bodies: the LAST one that opens
- * with the marker. A comment that merely quotes the marker is a person talking
- * about the ledger, not the ledger.
+ * The ledger among a pull request's comments, chosen by the same rule the
+ * reviewer uses to read its own ledger (`selectLedgerComment`): written by the
+ * workflow's bot, carrying the marker. A comment from anybody else that quotes
+ * or forges the marker is not a candidate, so it cannot put a class into an
+ * instruction file; two bot ledgers are UNMEASURED, never "the last one".
  */
-export function pickLedgerComment(bodies: readonly string[]): string | null {
-  for (let i = bodies.length - 1; i >= 0; i--) {
-    if (bodies[i]!.trimStart().startsWith(AI_REVIEW_LEDGER_COMMENT_MARKER)) return bodies[i]!;
-  }
-  return null;
+export function pickLedgerComment(comments: readonly LedgerCandidate[]): LedgerFetchResult {
+  const picked = selectLedgerComment(comments);
+  if (picked.status === AI_REVIEW_LEDGER_ABSENT) return { status: "NONE" };
+  if (picked.status === AI_REVIEW_LEDGER_READ) return { status: "FOUND", body: picked.comment.body };
+  return { status: "UNMEASURED", reason: picked.reason };
 }
 
 export async function collectLedgers(prs: readonly number[], fetch: LedgerFetch): Promise<CollectedWindow> {

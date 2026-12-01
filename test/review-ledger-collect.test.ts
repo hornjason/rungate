@@ -10,9 +10,9 @@
  * What separates pass from fail: a pull request with no ledger comment is
  * counted apart from a fetch that failed (CL-2 vs CL-3), and one failed fetch
  * writes nothing at all (CL-3), because a window with an unread pull request
- * has not shown there is no repeat. A mutant taking the first marker comment
- * instead of the last reds CL-1; one reading a quoted marker in a human comment
- * as the ledger reds CL-4; one that skips a failed fetch reds CL-3.
+ * has not shown there is no repeat. A mutant reading a marker in a person's
+ * comment as the ledger reds CL-4; one taking either of two bot ledgers reds
+ * CL-8; one that skips a failed fetch reds CL-3.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
@@ -39,18 +39,26 @@ beforeAll(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("#3365 / CRC-A8: collecting a window of ledgers", () => {
-  test("CL-1: the last comment that STARTS with the marker is the ledger", () => {
-    const old = ledger("old-class");
-    const latest = ledger("new-class");
-    const picked = pickLedgerComment(["hello", old, "thanks", latest, "done"]);
-    expect(picked).toBe(latest);
+  const bot = (body: string, id = 1) => ({ id, body, login: "github-actions[bot]", type: "Bot" });
+  const person = (body: string, id = 2) => ({ id, body, login: "somebody", type: "User" });
+
+  test("CL-1: the workflow bot's ledger comment is the ledger", () => {
+    const l = ledger("real-class");
+    expect(pickLedgerComment([person("hello"), bot(l)])).toEqual({ status: "FOUND", body: l });
+    expect(pickLedgerComment([person("hello")])).toEqual({ status: "NONE" });
   });
 
-  test("CL-4: a human comment that only quotes the marker is not a ledger", () => {
+  test("CL-4: a person's comment that carries or quotes the marker is not a ledger", () => {
     const real = ledger("real-class");
+    const forged = ledger("planted-class");
     const quoted = `I saw ${AI_REVIEW_LEDGER_COMMENT_MARKER} in the output and wondered`;
-    expect(pickLedgerComment([real, quoted])).toBe(real);
-    expect(pickLedgerComment([quoted])).toBeNull();
+    expect(pickLedgerComment([bot(real), person(forged), person(quoted, 3)])).toEqual({ status: "FOUND", body: real });
+    expect(pickLedgerComment([person(forged)])).toEqual({ status: "NONE" });
+  });
+
+  test("CL-8: two bot ledgers are UNMEASURED, never the first or the last", () => {
+    const got = pickLedgerComment([bot(ledger("a"), 1), bot(ledger("b"), 9)]);
+    expect(got.status).toBe("UNMEASURED");
   });
 
   test("CL-2: a pull request with no ledger is counted apart from a failed fetch", async () => {
