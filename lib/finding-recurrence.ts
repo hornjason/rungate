@@ -17,12 +17,11 @@
  *   blocking finding of a recurring class blocks exactly as it did. Subtracting
  *   a finding because its class is familiar would be a gate change, which
  *   AGENTS.md rule 9 sends through an ADR.
- * - **It writes no rule.** The candidate reaches `promoteCandidates` in a test;
- *   nothing yet carries a promoted one into a rule file, so CRC-A8 stays
- *   unticked.
+ * - **It writes no rule.** The candidate reaches `promoteCandidates` in a test.
+ *   The write is `lib/review-repeat-sink.ts` (#3318), which counts over a
+ *   window of ledgers instead and is run by hand, so CRC-A8 stays unticked.
  * - **The count is per pull request**, because the adjudicator reads only that
- *   pull request's threads. A cross-PR count is an offline reading over a window
- *   of ledgers.
+ *   pull request's threads. The cross-PR count is that module's.
  * - **A class is only as good as the slug the reviewer chose.** Nothing yet
  *   shows the reviewer its earlier rounds' slugs, so one kind of defect named
  *   two ways counts as two.
@@ -79,8 +78,13 @@ export interface Recurrence {
   candidate: PromotableCandidate;
 }
 
-/** A stable 8-hex hash, so one class is one candidate however many rounds ask. */
-function classHash(defectClass: string): string {
+/**
+ * A stable 8-hex hash, so one class is one candidate however many rounds ask.
+ * Exported so `lib/review-repeat-sink.ts`'s cross-PR candidate for a class has
+ * the hash of this one's: two derivations would be two deciders about whether
+ * a candidate is a duplicate.
+ */
+export function classHash(defectClass: string): string {
   return new Bun.CryptoHasher("sha1").update(`review-repeat:${defectClass}`).digest("hex").slice(0, 8);
 }
 

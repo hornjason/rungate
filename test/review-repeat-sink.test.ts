@@ -1,0 +1,179 @@
+/**
+ * #3318, toward CRC-A8 (CODE-REVIEW-CONVERGENCE-SPEC.md): the sink #3276 left
+ * open. #3276 made a class that recurs inside one pull request come back as a
+ * request. This is the cross-PR half its docblock named as an offline reading
+ * over a window of ledgers: a class that appears in three DIFFERENT pull
+ * requests' ledgers is promoted by `lib/rule-promotion.ts` and written into an
+ * instruction file, in a block the writer owns.
+ *
+ * What it does NOT do, and the tests below say so: it collects no ledgers (the
+ * caller hands them in) and nothing runs it on a schedule, so CRC-A8 stays
+ * unticked.
+ *
+ * What separates pass from fail: the same findings promote or do not depending
+ * only on how many DISTINCT pull requests carry the class (RS-1, RS-2). A mutant
+ * counting findings instead of pull requests reds RS-2; a threshold of 1 reds
+ * RS-2 and RS-3; pooling classes reds RS-3; an unreadable ledger read as empty
+ * reds RS-6 and RS-8.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+
+import { findingRecurrence } from "../lib/finding-recurrence";
+import {
+  CROSS_PR_THRESHOLD,
+  REVIEW_REPEAT_BEGIN,
+  REVIEW_REPEAT_END,
+  applyReviewRepeatBlock,
+  crossPrRepeats,
+  readLedger,
+  renderReviewRepeatBlock,
+  type LedgerReading,
+} from "../lib/review-repeat-sink";
+import { promoteCandidates } from "../lib/rule-promotion";
+
+const CLASS = "fail-open-catch";
+const DATE = "2026-12-01T12:00:00Z";
+
+function ledgerText(rounds: Array<Array<{ defectClass: string | null; summary: string }>>): string {
+  return JSON.stringify({ rounds: rounds.map((findings, i) => ({ round: i + 1, findings })) });
+}
+
+function reading(pr: string, rounds: Array<Array<{ defectClass: string | null; summary: string }>>): LedgerReading {
+  const r = readLedger(pr, ledgerText(rounds));
+  if (r.status !== "MEASURED") throw new Error(`fixture unreadable: ${r.reason}`);
+  return r;
+}
+
+const one = (defectClass: string | null, summary = "s") => [{ defectClass, summary }];
+
+describe("#3318: a class that recurs across pull requests is written into an instruction file", () => {
+  test("RS-1: the same class in three distinct pull requests is one promoted candidate naming each", () => {
+    expect(CROSS_PR_THRESHOLD).toBe(3);
+    const r = crossPrRepeats([reading("101", [one(CLASS, "a")]), reading("102", [one(CLASS, "b")]), reading("103", [one(CLASS, "c")])], { date: DATE });
+    expect(r).toHaveLength(1);
+    expect(r[0]!.defectClass).toBe(CLASS);
+    expect(r[0]!.prs).toEqual(["101", "102", "103"]);
+    expect(r[0]!.rule).toContain(CLASS);
+    expect(r[0]!.rule).toContain("#101");
+    expect(r[0]!.rule).toContain("#103");
+    expect(promoteCandidates([r[0]!.candidate], { budget: 16 }).promoted).toHaveLength(1);
+  });
+
+  test("RS-2: many findings in one pull request, plus one other, is two pull requests, not a recurrence", () => {
+    const many = reading("101", [one(CLASS), one(CLASS), one(CLASS), one(CLASS)]);
+    expect(crossPrRepeats([many, reading("102", [one(CLASS)])], { date: DATE })).toEqual([]);
+  });
+
+  test("RS-3: classes are counted apart, and a finding with no class is counted nowhere", () => {
+    const a = [reading("1", [one("a-class")]), reading("2", [one("a-class")]), reading("3", [one("b-class")])];
+    expect(crossPrRepeats(a, { date: DATE })).toEqual([]);
+    const none = [reading("1", [one(null)]), reading("2", [one(null)]), reading("3", [one(null)])];
+    expect(crossPrRepeats(none, { date: DATE })).toEqual([]);
+  });
+
+  test("RS-4: a class's cross-PR candidate and its within-PR candidate share one hash, so they never stack", () => {
+    const [cross] = crossPrRepeats([reading("1", [one(CLASS)]), reading("2", [one(CLASS)]), reading("3", [one(CLASS)])], { date: DATE });
+    const [within] = findingRecurrence(
+      [1, 2, 3].map(i => ({ defectClass: CLASS, summary: `i${i}` })),
+      [{ defectClass: CLASS, summary: "x" }],
+      { date: DATE },
+    );
+    expect(cross!.candidate.hash).toBe(within!.candidate.hash);
+    expect(cross!.candidate.evidence?.kind).toBe("review-repeat");
+  });
+
+  test("RS-5: the block is written once, replaced rather than stacked, and the rest of the file is kept", () => {
+    const rs = crossPrRepeats([reading("1", [one(CLASS, "x")]), reading("2", [one(CLASS, "y")]), reading("3", [one(CLASS, "z")])], { date: DATE });
+    const block = renderReviewRepeatBlock(rs.map(r => r.candidate));
+    expect(block.startsWith(REVIEW_REPEAT_BEGIN)).toBe(true);
+    expect(block.trimEnd().endsWith(REVIEW_REPEAT_END)).toBe(true);
+    expect(block).toContain(CLASS);
+
+    const original = "# Rules\n\n- keep me\n";
+    const once = applyReviewRepeatBlock(original, block);
+    expect(once).toContain("- keep me");
+    expect(once.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
+    expect(applyReviewRepeatBlock(once, block)).toBe(once);
+
+    const second = renderReviewRepeatBlock([...rs.map(r => r.candidate), { ...rs[0]!.candidate, rule: "Fix at the source: other.", hash: "deadbeef" }]);
+    const twice = applyReviewRepeatBlock(once, second);
+    expect(twice.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
+    expect(twice).toContain("other.");
+    expect(twice).toContain("- keep me");
+  });
+
+  test("RS-6: an unreadable ledger is UNMEASURED and named; a readable one with no findings is MEASURED and empty", () => {
+    for (const text of ["not json", "{}", '{"rounds": 7}', "null", '{"rounds":[{"findings":"x"}]}']) {
+      const r = readLedger("9", text);
+      expect(r.status, text).toBe("UNMEASURED");
+      expect(r.reason, text).toMatch(/\S/);
+    }
+    const empty = readLedger("9", ledgerText([]));
+    expect(empty.status).toBe("MEASURED");
+  });
+
+  test("RS-7: a block with no end marker is refused, not extended", () => {
+    const broken = `# Rules\n${REVIEW_REPEAT_BEGIN}\n- half\n`;
+    expect(() => applyReviewRepeatBlock(broken, renderReviewRepeatBlock([]))).toThrow(/end marker|END/i);
+  });
+});
+
+describe("#3318: the command", () => {
+  let dir = "";
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "review-repeat-sink-"));
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  function run(args: string[]): { code: number; out: string } {
+    const p = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "promote-review-repeats.ts"), ...args], {
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    return { code: p.exitCode ?? -1, out: new TextDecoder().decode(p.stdout) + new TextDecoder().decode(p.stderr) };
+  }
+
+  function ledgerFile(name: string, text: string): string {
+    const path = join(dir, name);
+    writeFileSync(path, text);
+    return path;
+  }
+
+  test("RS-8: three ledgers carrying a class are written into the target only with --write; an unreadable one refuses and writes nothing", () => {
+    const target = join(dir, "AGENTS.md");
+    writeFileSync(target, "# Rules\n\n- keep me\n");
+    const good = ["pr-1.json", "pr-2.json", "pr-3.json"].map((n, i) => ledgerFile(n, ledgerText([one(CLASS, `s${i}`)])));
+
+    const dry = run(["--into", target, "--date", DATE, ...good]);
+    expect(dry.code, dry.out).toBe(0);
+    expect(dry.out).toContain(CLASS);
+    expect(readFileSync(target, "utf-8")).toBe("# Rules\n\n- keep me\n");
+
+    const bad = ledgerFile("pr-4.json", "not json");
+    const refused = run(["--into", target, "--date", DATE, "--write", ...good, bad]);
+    expect(refused.code, refused.out).not.toBe(0);
+    expect(refused.out).toContain("UNMEASURED");
+    expect(readFileSync(target, "utf-8")).toBe("# Rules\n\n- keep me\n");
+
+    const wrote = run(["--into", target, "--date", DATE, "--write", ...good]);
+    expect(wrote.code, wrote.out).toBe(0);
+    const after = readFileSync(target, "utf-8");
+    expect(after).toContain("- keep me");
+    expect(after).toContain(CLASS);
+    expect(after).toContain(REVIEW_REPEAT_BEGIN);
+
+    // Running again changes nothing: one class is one entry.
+    expect(run(["--into", target, "--date", DATE, "--write", ...good]).code).toBe(0);
+    expect(readFileSync(target, "utf-8")).toBe(after);
+  });
+
+  test("RS-9: --write with no ledger, or with no --into, is refused rather than writing an empty block", () => {
+    const target = join(dir, "other.md");
+    writeFileSync(target, "x\n");
+    expect(run(["--into", target, "--write"]).code).not.toBe(0);
+    expect(run(["--write", ledgerFile("pr-x.json", ledgerText([]))]).code).not.toBe(0);
+    expect(readFileSync(target, "utf-8")).toBe("x\n");
+  });
+});

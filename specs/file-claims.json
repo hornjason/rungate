@@ -522,7 +522,8 @@
         "lib/review-repeat-sink.ts",
         "scripts/promote-review-repeats.ts",
         "test/review-repeat-sink.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/finding-recurrence.ts"
       ],
       "issue": 3318
     }
