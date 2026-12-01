@@ -1,0 +1,227 @@
+/**
+ * Covers CRC-M16 (CODE-REVIEW-CONVERGENCE-SPEC.md), #1816.
+ *
+ * `AGENTS.md` rule 5 says: at the third review round, stop repairing and
+ * re-scope. A push that narrows and a push that repairs are the same git
+ * operation, so no counter can tell them apart from the commits. What rule 5
+ * asks the author to do that a repair does not is SAY something — what a
+ * further round would fix that the third did not. `repairedPastStepBack`
+ * reads the round counter the reviewer's at-cap arm reads, and past the cap
+ * looks for that statement as a `Re-scoped:` line in the pull request body.
+ *
+ * What separates pass from fail: the same round reads REPAIRED or RESCOPED
+ * depending only on the body (SB-4). A mutant whose `rescopeDeclaration`
+ * always answers null reds SB-3 and SB-4; one that answers any `Re-scoped:`
+ * prefix reds SB-6 and SB-7; one that skips the cap check reds SB-1; one that
+ * reads an unreadable body as empty reds SB-9.
+ */
+import { describe, expect, test } from "bun:test";
+
+import {
+  AI_REVIEW_LEDGER_COMMENT_MARKER,
+  AI_REVIEW_LEDGER_READ,
+  AI_REVIEW_ROUND_AT_CAP,
+  AI_REVIEW_ROUND_CAP,
+  RESCOPE_DECLARATION_PREFIX,
+  STEP_BACK_NOT_REACHED,
+  STEP_BACK_REPAIRED,
+  STEP_BACK_RESCOPED,
+  STEP_BACK_UNMEASURED,
+  lastLedgerRound,
+  repairedPastStepBack,
+  rescopeDeclaration,
+  roundOutcome,
+  type LedgerReading,
+} from "../lib/ai-review-rounds";
+import { STEP_BACK_NO_LEDGER, readPull, type PullNode } from "../scripts/step-back-reading";
+
+const PAST = AI_REVIEW_ROUND_CAP + 1;
+const DECLARED = `Fixes #1\n\n${RESCOPE_DECLARATION_PREFIX} round four would chase a second defect class; filed as #2.\n`;
+const UNDECLARED = "Fixes #1\n\nFixed the round-three finding.\n";
+
+describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped", () => {
+  test("SB-1: rounds within the cap have not reached the step-back, whatever the body says", () => {
+    for (let round = 1; round <= AI_REVIEW_ROUND_CAP; round++) {
+      for (const body of [UNDECLARED, DECLARED]) {
+        const r = repairedPastStepBack(round, body);
+        expect(r.state).toBe(STEP_BACK_NOT_REACHED);
+        expect(r.round).toBe(round);
+        expect(r.reason).toBeNull();
+      }
+    }
+  });
+
+  test("SB-2: a round past the cap with no Re-scoped: line is reported as a repair, naming the round and the cap", () => {
+    const r = repairedPastStepBack(PAST, UNDECLARED);
+    expect(r.state).toBe(STEP_BACK_REPAIRED);
+    expect(r.round).toBe(PAST);
+    expect(r.declaration).toBeNull();
+    expect(r.reason).toContain(`round ${PAST}`);
+    expect(r.reason).toContain(`round ${AI_REVIEW_ROUND_CAP}`);
+    expect(r.reason).toContain(RESCOPE_DECLARATION_PREFIX);
+  });
+
+  test("SB-3: a round past the cap whose body carries a Re-scoped: line reads as a re-scope, with the statement", () => {
+    const r = repairedPastStepBack(PAST + 3, DECLARED);
+    expect(r.state).toBe(STEP_BACK_RESCOPED);
+    expect(r.round).toBe(PAST + 3);
+    expect(r.declaration).toBe("round four would chase a second defect class; filed as #2.");
+    expect(r.reason).toBeNull();
+  });
+
+  test("SB-4: the same round is distinguishable by the body alone", () => {
+    const repaired = repairedPastStepBack(PAST, UNDECLARED);
+    const rescoped = repairedPastStepBack(PAST, DECLARED);
+    expect(repaired.round).toBe(rescoped.round);
+    expect(repaired.state).not.toBe(rescoped.state);
+    expect([repaired.state, rescoped.state]).toEqual([STEP_BACK_REPAIRED, STEP_BACK_RESCOPED]);
+  });
+
+  test("SB-5: the threshold is the reviewer's own at-cap decision, not a second constant", () => {
+    for (let round = 1; round <= AI_REVIEW_ROUND_CAP + 5; round++) {
+      for (const cap of [1, 2, AI_REVIEW_ROUND_CAP, 5]) {
+        const past = repairedPastStepBack(round, UNDECLARED, cap).state === STEP_BACK_REPAIRED;
+        expect(past).toBe(roundOutcome(round, cap).decision === AI_REVIEW_ROUND_AT_CAP);
+      }
+    }
+  });
+
+  test("SB-6: a Re-scoped: line with nothing after it states nothing, and is not a declaration", () => {
+    for (const body of [`${RESCOPE_DECLARATION_PREFIX}`, `${RESCOPE_DECLARATION_PREFIX}   \n`, `x\n  ${RESCOPE_DECLARATION_PREFIX}\t\ny`]) {
+      expect(rescopeDeclaration(body)).toBeNull();
+      expect(repairedPastStepBack(PAST, body).state).toBe(STEP_BACK_REPAIRED);
+    }
+  });
+
+  test("SB-7: the prefix counts only where it opens a line, outside a code fence", () => {
+    const quoted = [
+      `The convention is a line starting \`${RESCOPE_DECLARATION_PREFIX} what changes\`.`,
+      `> ${RESCOPE_DECLARATION_PREFIX} quoted from someone else`,
+      "```text",
+      `${RESCOPE_DECLARATION_PREFIX} an example inside a fence`,
+      "```",
+      "~~~~",
+      `${RESCOPE_DECLARATION_PREFIX} inside a tilde fence`,
+      "~~~",
+      `${RESCOPE_DECLARATION_PREFIX} still inside: a shorter closer does not close a longer opener`,
+      "~~~~",
+    ].join("\n");
+    expect(rescopeDeclaration(quoted)).toBeNull();
+    expect(repairedPastStepBack(PAST, quoted).state).toBe(STEP_BACK_REPAIRED);
+
+    // CONTROL: the same body with one real declaration after the fences.
+    const real = `${quoted}\n  ${RESCOPE_DECLARATION_PREFIX} after the fence closes\r\n`;
+    expect(rescopeDeclaration(real)).toBe("after the fence closes");
+    expect(repairedPastStepBack(PAST, real).state).toBe(STEP_BACK_RESCOPED);
+  });
+
+  test("SB-8: an unreadable round is UNMEASURED, never a round inside the budget", () => {
+    for (const raw of [null, undefined, "", "0", 0, "abc", "2.5", -1, {}]) {
+      const r = repairedPastStepBack(raw, UNDECLARED);
+      expect(r.state).toBe(STEP_BACK_UNMEASURED);
+      expect(r.round).toBeNull();
+      expect(r.reason).toBeTruthy();
+    }
+  });
+
+  test("SB-9: past the cap, an unreadable body is UNMEASURED, not a repair nobody can see", () => {
+    for (const body of [null, undefined, 42, {}]) {
+      const r = repairedPastStepBack(PAST, body);
+      expect(r.state).toBe(STEP_BACK_UNMEASURED);
+      expect(r.round).toBe(PAST);
+      expect(r.reason).toContain("body");
+    }
+    // Within the cap the body is never read, so it cannot make the reading unmeasured.
+    expect(repairedPastStepBack(1, null).state).toBe(STEP_BACK_NOT_REACHED);
+  });
+
+  test("SB-10: an unreadable cap is UNMEASURED, not the reviewer's fail-closed AT_CAP read as a repair", () => {
+    // `roundOutcome` reads an unreadable cap as AT_CAP — right for the
+    // reviewer, wrong here: it would report every pull request as repaired.
+    expect(roundOutcome(1, "three").decision).toBe(AI_REVIEW_ROUND_AT_CAP);
+    for (const cap of ["three", 0, null, -3, 2.5]) {
+      const r = repairedPastStepBack(1, UNDECLARED, cap);
+      expect(r.state).toBe(STEP_BACK_UNMEASURED);
+      expect(r.reason).toContain("cap");
+    }
+  });
+});
+
+const read = (rounds: (number | null)[]): LedgerReading => ({
+  status: AI_REVIEW_LEDGER_READ,
+  truncation: { status: "AI_REVIEW_TRUNCATION_STATED", dropped: 0 },
+  rounds: rounds.map(round => ({
+    round,
+    sha: "a".repeat(40),
+    mergeSha: "",
+    turns: { status: "AI_REVIEW_TURNS_NOT_RECORDED" },
+    verdict: { status: "AI_REVIEW_VERDICT_NOT_RECORDED" },
+    measured: true,
+    keyable: true,
+    findings: [],
+  })) as never,
+});
+
+describe("#1816: the round a pull request reached, read off its ledger", () => {
+  test("SB-11: the last round is the highest recorded, in any order", () => {
+    expect(lastLedgerRound(read([1, 2, 2, 3, 5, 4]))).toBe(5);
+    expect(lastLedgerRound(read([1]))).toBe(1);
+  });
+
+  test("SB-12: a ledger with no rounds, a round it did not record, or no ledger at all has no last round", () => {
+    expect(lastLedgerRound(read([]))).toBeNull();
+    expect(lastLedgerRound(read([1, null, 3]))).toBeNull();
+    expect(lastLedgerRound({ status: "AI_REVIEW_LEDGER_ABSENT" })).toBeNull();
+    expect(lastLedgerRound({ status: "AI_REVIEW_LEDGER_UNREADABLE", reason: "x" })).toBeNull();
+  });
+});
+
+/** A ledger comment body whose rounds are the given numbers. */
+function ledgerBody(rounds: number[]): string {
+  const payload = {
+    identity: "file+text+summary@v1",
+    truncated: 0,
+    rounds: rounds.map(round => ({ round, sha: "b".repeat(40), findings: [] })),
+  };
+  return `${AI_REVIEW_LEDGER_COMMENT_MARKER}\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\`\n`;
+}
+
+function node(body: unknown, comments: { login: string; body: string }[], totalCount = comments.length): PullNode {
+  return {
+    number: 7,
+    state: "MERGED",
+    body,
+    comments: { totalCount, nodes: comments.map(c => ({ author: { login: c.login }, body: c.body })) },
+  };
+}
+
+describe("#1816: scripts/step-back-reading.ts reads one pull request", () => {
+  const bot = (rounds: number[]) => ({ login: "github-actions", body: ledgerBody(rounds) });
+
+  test("SB-13: a ledger past the cap and no declaration is a repair; the same with one is a re-scope", () => {
+    const rounds = [1, 2, 3, PAST, PAST + 1];
+    expect(readPull(node(UNDECLARED, [bot(rounds)])).state).toBe(STEP_BACK_REPAIRED);
+    expect(readPull(node(UNDECLARED, [bot(rounds)])).round).toBe(PAST + 1);
+    expect(readPull(node(DECLARED, [bot(rounds)])).state).toBe(STEP_BACK_RESCOPED);
+    expect(readPull(node(UNDECLARED, [bot([1, 2])])).state).toBe(STEP_BACK_NOT_REACHED);
+  });
+
+  test("SB-14: no ledger is its own bucket, and a human comment quoting the marker is not a ledger", () => {
+    expect(readPull(node(UNDECLARED, [])).state).toBe(STEP_BACK_NO_LEDGER);
+    const quoting = { login: "someone", body: ledgerBody([1, 2, 3, 4, 5]) };
+    expect(readPull(node(UNDECLARED, [quoting])).state).toBe(STEP_BACK_NO_LEDGER);
+  });
+
+  test("SB-15: two ledgers, a truncated comment list with none, or an unreadable ledger is UNMEASURED", () => {
+    const two = readPull(node(UNDECLARED, [bot([1]), bot([1, 2, 3, 4])]));
+    expect(two.state).toBe(STEP_BACK_UNMEASURED);
+    expect(two.reason).toContain("2");
+
+    const cut = readPull(node(UNDECLARED, [{ login: "someone", body: "hi" }], 250));
+    expect(cut.state).toBe(STEP_BACK_UNMEASURED);
+    expect(cut.reason).toContain("250");
+
+    const broken = readPull(node(UNDECLARED, [{ login: "github-actions", body: `${AI_REVIEW_LEDGER_COMMENT_MARKER}\nno fence` }]));
+    expect(broken.state).toBe(STEP_BACK_UNMEASURED);
+  });
+});
