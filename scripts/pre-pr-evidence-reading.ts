@@ -4,8 +4,9 @@
  * since a named time, and print it (#3201, ADR-033 decision 5).
  *
  * ```sh
- * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30T14:03:32Z
- * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30T14:03:32Z --repo owner/name --limit 300
+ * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30T14:03:33Z
+ * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30T14:03:33Z --until 2026-12-01T08:24:26Z
+ * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30 --repo owner/name --limit 300
  * bun scripts/pre-pr-evidence-reading.ts --from saved.json     # gh pr list's JSON, saved
  * ```
  *
@@ -17,17 +18,25 @@
  * taken: no start, a fetch that failed, a page that filled its limit, or a
  * window where nothing owed the artefact.
  *
- * ## The window is named by its start, not by a count
+ * ## The window is named by its ends, not by a count
  *
  * "The last 50" rolls as pull requests merge, so two readings of it are about
- * different cohorts. `--since` names the cohort, and a page that fills
- * `--limit` is refused rather than read as the whole window.
+ * different cohorts. `--since` and `--until` name the cohort, and a reading
+ * with no `--until` ends at the moment it was taken, so its printed span is
+ * what a re-take passes. Each bound is a date, or a date and time with an
+ * explicit zone (`windowBound`), and a page that fills `--limit` is refused
+ * rather than read as the whole window.
  */
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import { parseGhPrList, readPrePrEvidence, renderPrePrEvidenceReading } from "../lib/pre-pr-evidence-reading.ts";
+import {
+  parseGhPrList,
+  readPrePrEvidence,
+  renderPrePrEvidenceReading,
+  windowBound,
+} from "../lib/pre-pr-evidence-reading.ts";
 import { testCommandDecision } from "../lib/test-command.ts";
 
 /** The one exit code every refusal routes through. */
@@ -40,6 +49,7 @@ function refuse(message: string): never {
 
 interface Args {
   since?: string;
+  until?: string;
   from?: string;
   repo?: string;
   limit: number;
@@ -55,6 +65,7 @@ function parseArgs(argv: readonly string[]): Args {
     if (value === undefined || value.startsWith("--")) refuse(`${flag} needs a value`);
     i++;
     if (flag === "--since") out.since = value;
+    else if (flag === "--until") out.until = value;
     else if (flag === "--from") out.from = value;
     else if (flag === "--repo") out.repo = value;
     else if (flag === "--criterion") out.criterion = value;
@@ -65,8 +76,17 @@ function parseArgs(argv: readonly string[]): Args {
       out.limit = n;
     } else refuse(`unknown argument "${flag}"`);
   }
-  if (out.since !== undefined && Number.isNaN(Date.parse(out.since))) {
-    refuse(`--since must be a time GitHub can search by, such as 2026-11-30T14:03:32Z, not "${out.since}"`);
+  for (const flag of ["since", "until"] as const) {
+    const value = out[flag];
+    if (value === undefined) continue;
+    const bound = windowBound(value);
+    if (bound === null) {
+      refuse(
+        `--${flag} must be a date, or a date and time with a zone, such as 2026-11-30 or ` +
+          `2026-11-30T14:03:33Z, not "${value}"`,
+      );
+    }
+    out[flag] = bound;
   }
   if (out.from === undefined && out.since === undefined) {
     refuse("pass --since <ISO time> to name the window's start, or --from <file> to read a saved one");
@@ -77,7 +97,7 @@ function parseArgs(argv: readonly string[]): Args {
 function fetchMerged(args: Args): unknown {
   const gh = [
     "pr", "list", "--state", "merged",
-    "--search", `merged:>=${args.since}`,
+    "--search", args.until === undefined ? `merged:>=${args.since}` : `merged:${args.since}..${args.until}`,
     "-L", String(args.limit),
     "--json", "number,mergedAt,body,files,changedFiles,author",
     ...(args.repo ? ["-R", args.repo] : []),
@@ -121,6 +141,7 @@ try {
 
 const reading = readPrePrEvidence(parsed.prs, args.criterion, testCommand, {
   since: args.since,
+  until: args.until,
   // A saved file is the window as written, so only a fetched page can fall short of its start.
   limit: args.from === undefined ? args.limit : undefined,
   malformed: parsed.malformed,

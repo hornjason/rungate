@@ -23,6 +23,7 @@ import {
   parseGhPrList,
   readPrePrEvidence,
   renderPrePrEvidenceReading,
+  windowBound,
 } from "../lib/pre-pr-evidence-reading";
 
 const A1 = "CRC-A1";
@@ -133,8 +134,9 @@ describe("a reading that could not be taken says so", () => {
     expect(readPrePrEvidence([pr(1, false, SESSION_RECORD), pr(2, false, ADR_ONLY)], A1, CMD).reading).toBe("UNMEASURED");
   });
 
-  test("a criterion the body check has no rule for is UNMEASURED and named, never read as all exempt", () => {
+  test("a criterion the body check has no rule for reads every pull request exempt, so the reading is UNMEASURED and names it", () => {
     const r = readPrePrEvidence([pr(1, false), pr(2, true)], "CRC-Z9", CMD);
+    expect(r.rows.map(x => x.read)).toEqual(["exempt", "exempt"]);
     expect(r.reading).toBe("UNMEASURED");
     expect(r.reason).toContain("CRC-Z9");
   });
@@ -146,11 +148,37 @@ describe("a reading that could not be taken says so", () => {
     expect(readPrePrEvidence(window, A1, CMD, { limit: 4 }).reading).toBe("MEASURED");
   });
 
+  test("pull requests merged after the window's end are dropped, so a re-take reads the same cohort", () => {
+    const window = [pr(1, true, { mergedAt: "2026-12-01T00:00:00Z" }), pr(2, false, { mergedAt: "2026-12-02T00:00:00Z" })];
+    const r = readPrePrEvidence(window, A1, CMD, { until: "2026-12-01T00:00:00Z" });
+    expect(r.rows.map(x => x.number)).toEqual([1]);
+    expect(r.streak).toBe(1);
+  });
+
   test("pull requests merged before the window's start are dropped, whatever the source returned", () => {
     const window = [pr(1, false, { mergedAt: "2026-11-29T00:00:00Z" }), pr(2, true, { mergedAt: "2026-12-01T00:00:00Z" })];
     const r = readPrePrEvidence(window, A1, CMD, { since: "2026-11-30T00:00:00Z" });
     expect(r.rows.map(x => x.number)).toEqual([2]);
     expect(r.missing).toEqual([]);
+  });
+});
+
+describe("a window bound is one GitHub's search reads as a time", () => {
+  test("a date, or a date and time with a zone, is accepted and put in UTC whole seconds", () => {
+    expect(windowBound("2026-11-30")).toBe("2026-11-30T00:00:00Z");
+    expect(windowBound("2026-11-30T14:03:33Z")).toBe("2026-11-30T14:03:33Z");
+    expect(windowBound("2026-11-30T09:03:33-05:00")).toBe("2026-11-30T14:03:33Z");
+    expect(windowBound("2026-11-30T14:03Z")).toBe("2026-11-30T14:03:00Z");
+  });
+
+  test("what Date.parse takes and GitHub would search as text is refused", () => {
+    // A space splits the qualifier: GitHub searches the text `00:00`, and 8 of 69 came back.
+    expect(windowBound("2026-11-30 00:00")).toBeNull();
+    // No zone is read in local time by JavaScript and in UTC by nobody in particular.
+    expect(windowBound("2026-11-30T00:00:00")).toBeNull();
+    expect(windowBound("yesterday")).toBeNull();
+    expect(windowBound("Nov 30 2026")).toBeNull();
+    expect(windowBound("2026-13-45")).toBeNull();
   });
 });
 
@@ -181,6 +209,31 @@ describe("reading gh's own output", () => {
     const { prs, malformed } = parseGhPrList([gh({ number: 8, files: undefined }), gh({ number: 9 })]);
     expect(prs.map(p => p.number)).toEqual([9]);
     expect(malformed).toEqual([{ number: 8, mergedAt: "2026-12-01T00:00:00Z", detail: expect.stringContaining("files") }]);
+  });
+
+  test("a missing author is malformed, because the update bot's bump would read as owing; a null one is nobody", () => {
+    const { prs, malformed } = parseGhPrList([gh({ number: 8, author: undefined }), gh({ number: 9, author: null })]);
+    expect(malformed.map(m => m.number)).toEqual([8]);
+    expect(malformed[0]!.detail).toContain("author");
+    expect(prs.map(p => [p.number, p.author])).toEqual([[9, null]]);
+  });
+
+  test("the update bot's bump, as gh lists it, reads exempt end to end; the same change from a person owes it", () => {
+    const bump = { body: "Update dependency x", files: [{ path: "package.json" }], changedFiles: 1 };
+    const bot = parseGhPrList([gh({ ...bump, author: { id: "B", is_bot: true, login: "app/renovate", name: "" } })]);
+    const person = parseGhPrList([gh({ ...bump, author: { id: "U", is_bot: false, login: "renovate", name: "" } })]);
+    expect(readPrePrEvidence(bot.prs, A1, CMD).rows[0]!.read).toBe("exempt");
+    expect(readPrePrEvidence(person.prs, A1, CMD).rows[0]!.read).toBe("missing");
+  });
+
+  test("a malformed element with no merge time sorts newest and ends the streak, whatever its number", () => {
+    const shown = [1, 2, 3, 4].map(n => gh({ number: 100 + n, mergedAt: `2026-12-01T0${n}:00:00Z` }));
+    for (const number of [1, 999]) {
+      const { prs, malformed } = parseGhPrList([gh({ number, mergedAt: undefined }), ...shown]);
+      const r = readPrePrEvidence(prs, A1, CMD, { malformed });
+      expect(r.rows[r.rows.length - 1]!.number).toBe(number);
+      expect(r.streak).toBe(0);
+    }
   });
 
   test("a payload that is not a list is refused, not read as an empty window", () => {
@@ -245,7 +298,7 @@ describe("the script", () => {
   test("a saved window with nothing owed prints UNMEASURED and exits non-zero", () => {
     const file = saved([ghItem(1, MISSING_BODY, "2026-12-01T01:00:00Z", ["project-state.json"])]);
     const r = run("--from", file, "--project", ROOT);
-    expect(r.stdout.toString() + r.stderr.toString()).toContain("UNMEASURED");
+    expect(r.stderr.toString()).toContain("UNMEASURED: no merged pull request owed CRC-A1");
     expect(r.exitCode).not.toBe(0);
   });
 
@@ -262,9 +315,11 @@ describe("the script", () => {
     expect(r.exitCode).not.toBe(0);
   });
 
-  test("a --since that is not a time is refused before anything is fetched", () => {
-    const r = run("--since", "yesterday", "--project", ROOT);
-    expect(r.stderr.toString()).toContain("--since");
-    expect(r.exitCode).not.toBe(0);
+  test("a --since or --until GitHub would not read as a time is refused before anything is fetched", () => {
+    for (const args of [["--since", "yesterday"], ["--since", "2026-11-30 00:00"], ["--since", "2026-11-30", "--until", "soon"]]) {
+      const r = run(...args, "--project", ROOT);
+      expect(r.stderr.toString()).toContain(`${args[args.length - 2]} must be a date`);
+      expect(r.exitCode).not.toBe(0);
+    }
   });
 });

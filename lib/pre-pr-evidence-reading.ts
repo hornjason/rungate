@@ -90,6 +90,8 @@ export interface PrePrEvidenceReading {
 export interface ReadingOptions {
   /** Pull requests merged before this ISO time are dropped, whatever the source returned. */
   readonly since?: string;
+  /** Pull requests merged after this ISO time are dropped, so a reading names both ends of its cohort. */
+  readonly until?: string;
   /** The page size the source was fetched with. A page that filled it may not reach back to `since`. */
   readonly limit?: number;
   /** Elements the parser could not read; each is an unmeasured row. */
@@ -115,8 +117,30 @@ function readOne(pr: MergedPullRequest, criterion: string, testCommand: string):
   return { ...at, read: names(prePrEvidenceViolations(input), criterion) ? "missing" : "shown" };
 }
 
-const byMergeTime = (a: PullRequestReadRow, b: PullRequestReadRow): number =>
-  Date.parse(a.mergedAt) - Date.parse(b.mergedAt) || a.number - b.number;
+/**
+ * Oldest merge first. A row with no readable merge time sorts newest, so it
+ * ends the streak rather than landing wherever its number would put it.
+ */
+function byMergeTime(a: PullRequestReadRow, b: PullRequestReadRow): number {
+  const ta = Date.parse(a.mergedAt);
+  const tb = Date.parse(b.mergedAt);
+  const ka = Number.isNaN(ta) ? Infinity : ta;
+  const kb = Number.isNaN(tb) ? Infinity : tb;
+  return ka === kb ? a.number - b.number : ka < kb ? -1 : 1;
+}
+
+/**
+ * A window bound as GitHub's search reads it, or `null`. Only a date, or a
+ * date and time with an explicit zone: `Date.parse` takes far more, and
+ * `2026-11-30 00:00` pasted into `merged:>=` makes GitHub search the text
+ * `00:00` instead, which returned 8 of 69 pull requests and read MEASURED.
+ * The result is UTC and whole seconds.
+ */
+export function windowBound(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
+  const t = Date.parse(value);
+  return Number.isNaN(t) ? null : new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
 
 /** Read a window of merged pull requests for one criterion's artefact. */
 export function readPrePrEvidence(
@@ -126,7 +150,13 @@ export function readPrePrEvidence(
   options: ReadingOptions = {},
 ): PrePrEvidenceReading {
   const since = options.since === undefined ? -Infinity : Date.parse(options.since);
-  const inWindow = (mergedAt: string | undefined) => mergedAt === undefined || !(Date.parse(mergedAt) < since);
+  const until = options.until === undefined ? Infinity : Date.parse(options.until);
+  // A row with no merge time is kept: dropping it would hide a pull request nobody could read.
+  const inWindow = (mergedAt: string | undefined) => {
+    if (mergedAt === undefined) return true;
+    const t = Date.parse(mergedAt);
+    return !(t < since) && !(t > until);
+  };
 
   const rows: PullRequestReadRow[] = [
     ...prs.filter(pr => inWindow(pr.mergedAt)).map(pr => readOne(pr, criterion, testCommand)),
@@ -201,7 +231,9 @@ const isString = (v: unknown): v is string => typeof v === "string";
  * Read `gh pr list --json number,mergedAt,body,files,changedFiles,author`.
  *
  * An element missing a field is returned in `malformed`, named by its number,
- * and the rest are still read. One without a number cannot be named, and a
+ * and the rest are still read. A missing `author` is one of those: without it
+ * the update bot's bump would read as owing. A `null` author, a deleted
+ * account, is read as nobody. One without a number cannot be named, and a
  * payload that is not a list is not an empty window: both throw.
  *
  * gh writes a bot's login as `app/<name>` with `is_bot`; GraphQL, which the
@@ -217,17 +249,19 @@ export function parseGhPrList(raw: unknown): { prs: MergedPullRequest[]; malform
     if (typeof number !== "number") throw new Error(`a pull request in the list carries no number: ${JSON.stringify(item)}`);
     const mergedAt = isString(item.mergedAt) && !Number.isNaN(Date.parse(item.mergedAt)) ? item.mergedAt : undefined;
     const files = item.files;
+    const a = item.author as { login?: unknown; is_bot?: unknown } | null | undefined;
     const problems = [
       mergedAt === undefined ? "mergedAt" : null,
       isString(item.body) ? null : "body",
       Array.isArray(files) && files.every(f => isString((f as { path?: unknown })?.path)) ? null : "files",
       typeof item.changedFiles === "number" ? null : "changedFiles",
+      // Absent is a payload that never asked for it; null is a deleted account. Only null is read.
+      a === null || (a !== undefined && isString(a.login)) ? null : "author",
     ].filter(isString);
     if (problems.length > 0) {
       malformed.push({ number, mergedAt, detail: `the list gave no readable ${problems.join(", ")}` });
       continue;
     }
-    const a = item.author as { login?: unknown; is_bot?: unknown } | null | undefined;
     const author: PullRequestAuthor | null =
       a && isString(a.login)
         ? a.is_bot === true
