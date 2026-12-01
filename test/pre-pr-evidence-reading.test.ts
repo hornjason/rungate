@@ -1,0 +1,369 @@
+/**
+ * The run reading for a pre-PR artefact, over merged pull requests (#3201,
+ * ADR-033 decision 5 and "Not decided here").
+ *
+ * `prePrEvidenceViolations` judges one body. This reads a window of merged
+ * pull requests through that same function and reports, for one criterion,
+ * how many owed the artefact, how many showed it, and how many owing pull
+ * requests in a row, most recent merge first, showed it. It picks no
+ * threshold: how long a streak an observed run needs is still open.
+ *
+ * Nothing here claims the criterion. ADR-033 decision 5 says the tick comes
+ * from an observed run, so the id sits in a string constant and never in a
+ * title, as in `test/pre-pr-evidence.test.ts`.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  type MergedPullRequest,
+  parseGhPrList,
+  readPrePrEvidence,
+  renderPrePrEvidenceReading,
+  windowBound,
+} from "../lib/pre-pr-evidence-reading";
+
+const A1 = "CRC-A1";
+const CMD = "bun test";
+const FENCE = "```";
+const HUMAN = { login: "a-person", __typename: "User" };
+
+const SHOWN_BODY = `Fixes #9\n\n${FENCE}\n$ bun test test/x.test.ts\n 3 pass\n 0 fail\n${FENCE}\n`;
+const MISSING_BODY = "Fixes #9\n\nAll tests pass.\n";
+
+let clock = 0;
+/** A pull request merged one minute after the previous one built, unless `mergedAt` says otherwise. */
+function pr(number: number, shown: boolean, over: Partial<MergedPullRequest> = {}): MergedPullRequest {
+  clock += 1;
+  const changedPaths = over.changedPaths ?? ["lib/x.ts"];
+  return {
+    number,
+    mergedAt: new Date(Date.UTC(2026, 11, 1, 0, clock)).toISOString(),
+    body: shown ? SHOWN_BODY : MISSING_BODY,
+    changedPaths,
+    changedFiles: changedPaths.length,
+    author: HUMAN,
+    ...over,
+  };
+}
+
+const SESSION_RECORD = { changedPaths: ["project-state.json", "PROJECT-STATE.md"] };
+const ADR_ONLY = { changedPaths: ["docs/adr/ADR-099-x.md"] };
+
+describe("what the reading counts", () => {
+  test("each owing pull request is read shown or missing by the same function a body is judged by", () => {
+    const r = readPrePrEvidence([pr(1, true), pr(2, false), pr(3, true), pr(4, false), pr(5, true)], A1, CMD);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.owed).toBe(5);
+    expect(r.shown).toBe(3);
+    expect(r.missing).toEqual([2, 4]);
+    expect(r.rows.map(x => x.read)).toEqual(["shown", "missing", "shown", "missing", "shown"]);
+  });
+
+  test("the command is the one passed in: output under another command reads missing", () => {
+    const window = [pr(1, true), pr(2, true)];
+    expect(readPrePrEvidence(window, A1, CMD).shown).toBe(2);
+    expect(readPrePrEvidence(window, A1, "npm test").missing).toEqual([1, 2]);
+  });
+
+  test("each criterion is read by its own violation: output with no review section is shown for one and missing for the other", () => {
+    const A2 = "CRC-A2";
+    const window = [pr(1, true)];
+    expect(readPrePrEvidence(window, A1, CMD).rows[0]!.read).toBe("shown");
+    expect(readPrePrEvidence(window, A2, CMD).rows[0]!.read).toBe("missing");
+    const reviewed = [pr(2, false, { body: `${MISSING_BODY}\n## Pre-PR review\n\nNo findings.\n` })];
+    expect(readPrePrEvidence(reviewed, A1, CMD).rows[0]!.read).toBe("missing");
+    expect(readPrePrEvidence(reviewed, A2, CMD).rows[0]!.read).toBe("shown");
+  });
+
+  test("a session record and an ADR-only pull request are exempt, counted apart from the owing ones", () => {
+    const r = readPrePrEvidence([pr(1, false, SESSION_RECORD), pr(2, true), pr(3, false, ADR_ONLY)], A1, CMD);
+    expect(r.owed).toBe(1);
+    expect(r.exempt).toBe(2);
+    expect(r.missing).toEqual([]);
+    expect(r.rows.map(x => x.read)).toEqual(["exempt", "shown", "exempt"]);
+  });
+
+  test("a file list shorter than GitHub's count is unmeasured, never judged on the paths it happened to hold", () => {
+    // The first 100 paths all under docs/adr/ would read as exempt; the rest are unknown.
+    const first = pr(1, true);
+    const cut = pr(2, false, { changedPaths: ["docs/adr/ADR-099-x.md"], changedFiles: 101 });
+    const r = readPrePrEvidence([first, cut], A1, CMD);
+    expect(r.unmeasured).toEqual([2]);
+    expect(r.owed).toBe(1);
+    expect(r.exempt).toBe(0);
+    expect(r.rows[1]!.read).toBe("unmeasured");
+  });
+});
+
+describe("the streak", () => {
+  test("counts owing pull requests that showed it, most recent merge first, up to the first that did not", () => {
+    const r = readPrePrEvidence([pr(1, true), pr(2, false), pr(3, true), pr(4, true), pr(5, true)], A1, CMD);
+    expect(r.streak).toBe(3);
+  });
+
+  test("a missing most-recent pull request ends it at zero, however many came before", () => {
+    expect(readPrePrEvidence([pr(1, true), pr(2, true), pr(3, false)], A1, CMD).streak).toBe(0);
+  });
+
+  test("an exempt pull request neither extends nor breaks it", () => {
+    const r = readPrePrEvidence([pr(1, false), pr(2, true), pr(3, false, SESSION_RECORD), pr(4, true)], A1, CMD);
+    expect(r.streak).toBe(2);
+  });
+
+  test("an unmeasured pull request ends it: a run nobody read is not a run that showed it", () => {
+    const first = pr(1, true);
+    const cut = pr(2, true, { changedFiles: 101 });
+    expect(readPrePrEvidence([first, cut, pr(3, true)], A1, CMD).streak).toBe(1);
+  });
+
+  test("merge time orders it, not the pull request number or the order the window arrived in", () => {
+    // #10 merged last but has the lowest number; the window arrives newest first, as gh lists it.
+    const window = [
+      pr(10, false, { mergedAt: "2026-12-01T09:00:00Z" }),
+      pr(30, true, { mergedAt: "2026-12-01T08:00:00Z" }),
+      pr(20, true, { mergedAt: "2026-12-01T07:00:00Z" }),
+    ];
+    const r = readPrePrEvidence(window, A1, CMD);
+    expect(r.streak).toBe(0);
+    expect(r.rows.map(x => x.number)).toEqual([20, 30, 10]);
+  });
+});
+
+describe("a reading that could not be taken says so", () => {
+  test("an empty window is UNMEASURED, not a rate of nothing out of nothing", () => {
+    const r = readPrePrEvidence([], A1, CMD);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.reason).toContain("no merged pull request owed");
+  });
+
+  test("a window where every pull request is exempt is UNMEASURED", () => {
+    expect(readPrePrEvidence([pr(1, false, SESSION_RECORD), pr(2, false, ADR_ONLY)], A1, CMD).reading).toBe("UNMEASURED");
+  });
+
+  test("a criterion the body check has no rule for reads every pull request exempt, so the reading is UNMEASURED and names it", () => {
+    const r = readPrePrEvidence([pr(1, false), pr(2, true)], "CRC-Z9", CMD);
+    expect(r.rows.map(x => x.read)).toEqual(["exempt", "exempt"]);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.reason).toContain("CRC-Z9");
+  });
+
+  test("a page that reached its limit is UNMEASURED: it may not reach back to the start of the window", () => {
+    const window = [pr(1, true), pr(2, true), pr(3, true)];
+    expect(readPrePrEvidence(window, A1, CMD, { limit: 3 }).reading).toBe("UNMEASURED");
+    expect(readPrePrEvidence(window, A1, CMD, { limit: 3 }).reason).toContain("limit");
+    expect(readPrePrEvidence(window, A1, CMD, { limit: 4 }).reading).toBe("MEASURED");
+  });
+
+  test("pull requests merged after the window's end are dropped, so a re-take reads the same cohort", () => {
+    const window = [pr(1, true, { mergedAt: "2026-12-01T00:00:00Z" }), pr(2, false, { mergedAt: "2026-12-02T00:00:00Z" })];
+    const r = readPrePrEvidence(window, A1, CMD, { until: "2026-12-01T00:00:00Z" });
+    expect(r.rows.map(x => x.number)).toEqual([1]);
+    expect(r.streak).toBe(1);
+  });
+
+  test("pull requests merged before the window's start are dropped, whatever the source returned", () => {
+    const window = [pr(1, false, { mergedAt: "2026-11-29T00:00:00Z" }), pr(2, true, { mergedAt: "2026-12-01T00:00:00Z" })];
+    const r = readPrePrEvidence(window, A1, CMD, { since: "2026-11-30T00:00:00Z" });
+    expect(r.rows.map(x => x.number)).toEqual([2]);
+    expect(r.missing).toEqual([]);
+  });
+});
+
+describe("a window bound is one GitHub's search reads as a time", () => {
+  test("a date, or a date and time with a zone, is accepted and put in UTC whole seconds", () => {
+    expect(windowBound("2026-11-30")).toBe("2026-11-30T00:00:00Z");
+    expect(windowBound("2026-11-30T14:03:33Z")).toBe("2026-11-30T14:03:33Z");
+    expect(windowBound("2026-11-30T09:03:33-05:00")).toBe("2026-11-30T14:03:33Z");
+    expect(windowBound("2026-11-30T14:03Z")).toBe("2026-11-30T14:03:00Z");
+  });
+
+  test("what Date.parse takes and GitHub would search as text is refused", () => {
+    // A space splits the qualifier: GitHub searches the text `00:00`, and 8 of 69 came back.
+    expect(windowBound("2026-11-30 00:00")).toBeNull();
+    // No zone is read in local time by JavaScript and in UTC by nobody in particular.
+    expect(windowBound("2026-11-30T00:00:00")).toBeNull();
+    expect(windowBound("yesterday")).toBeNull();
+    expect(windowBound("Nov 30 2026")).toBeNull();
+    expect(windowBound("2026-13-45")).toBeNull();
+  });
+
+  test("a day the month does not have is refused, not rolled into the next month", () => {
+    // Bun's Date.parse reads 2026-02-31 as 2026-03-03: the window would start where nobody typed.
+    expect(windowBound("2026-02-31")).toBeNull();
+    expect(windowBound("2026-02-29")).toBeNull();
+    expect(windowBound("2026-04-31T10:00:00Z")).toBeNull();
+    // Hour 24 is ISO for the next day's midnight, the same roll by another name.
+    expect(windowBound("2026-11-30T24:00Z")).toBeNull();
+    expect(windowBound("2028-02-29")).toBe("2028-02-29T00:00:00Z");
+  });
+
+  test("a date-only end bound runs through the day it names, as a date-only start bound begins it", () => {
+    expect(windowBound("2026-12-01", "end")).toBe("2026-12-01T23:59:59Z");
+    expect(windowBound("2026-12-01", "start")).toBe("2026-12-01T00:00:00Z");
+    // A time the caller typed is the time they meant, at either end.
+    expect(windowBound("2026-12-01T08:44:36Z", "end")).toBe("2026-12-01T08:44:36Z");
+    const window = [pr(1, true, { mergedAt: "2026-12-01T03:00:00Z" }), pr(2, true, { mergedAt: "2026-12-02T00:00:00Z" })];
+    const r = readPrePrEvidence(window, A1, CMD, { until: windowBound("2026-12-01", "end")! });
+    expect(r.rows.map(x => x.number)).toEqual([1]);
+  });
+});
+
+describe("a bound the library cannot read is refused, never read as no bound", () => {
+  test("an unparseable since or until throws rather than keeping every row", () => {
+    const window = [pr(1, true, { mergedAt: "2020-01-01T00:00:00Z" })];
+    expect(() => readPrePrEvidence(window, A1, CMD, { since: "yesterday" })).toThrow("since");
+    expect(() => readPrePrEvidence(window, A1, CMD, { until: "soon" })).toThrow("until");
+  });
+});
+
+describe("reading gh's own output", () => {
+  const gh = (over: Record<string, unknown> = {}) => ({
+    number: 7,
+    mergedAt: "2026-12-01T00:00:00Z",
+    body: SHOWN_BODY,
+    files: [{ path: "lib/x.ts", additions: 1, deletions: 0 }],
+    changedFiles: 1,
+    author: { id: "U_x", is_bot: false, login: "a-person", name: "" },
+    ...over,
+  });
+
+  test("a person's pull request keeps its login and reads as a User", () => {
+    const { prs, malformed } = parseGhPrList([gh()]);
+    expect(malformed).toEqual([]);
+    expect(prs[0]!.author).toEqual({ login: "a-person", __typename: "User" });
+    expect(prs[0]!.changedPaths).toEqual(["lib/x.ts"]);
+  });
+
+  test("a bot reads as a Bot under the login GraphQL gives it, without gh's app/ prefix", () => {
+    const { prs } = parseGhPrList([gh({ author: { id: "B_x", is_bot: true, login: "app/renovate", name: "" } })]);
+    expect(prs[0]!.author).toEqual({ login: "renovate", __typename: "Bot" });
+  });
+
+  test("an element missing a field is kept as malformed and named, and the rest are still read", () => {
+    const { prs, malformed } = parseGhPrList([gh({ number: 8, files: undefined }), gh({ number: 9 })]);
+    expect(prs.map(p => p.number)).toEqual([9]);
+    expect(malformed).toEqual([{ number: 8, mergedAt: "2026-12-01T00:00:00Z", detail: expect.stringContaining("files") }]);
+  });
+
+  test("a missing author is malformed, because the update bot's bump would read as owing; a null one is nobody", () => {
+    const { prs, malformed } = parseGhPrList([gh({ number: 8, author: undefined }), gh({ number: 9, author: null })]);
+    expect(malformed.map(m => m.number)).toEqual([8]);
+    expect(malformed[0]!.detail).toContain("author");
+    expect(prs.map(p => [p.number, p.author])).toEqual([[9, null]]);
+  });
+
+  test("the update bot's bump, as gh lists it, reads exempt end to end; the same change from a person owes it", () => {
+    const bump = { body: "Update dependency x", files: [{ path: "package.json" }], changedFiles: 1 };
+    const bot = parseGhPrList([gh({ ...bump, author: { id: "B", is_bot: true, login: "app/renovate", name: "" } })]);
+    const person = parseGhPrList([gh({ ...bump, author: { id: "U", is_bot: false, login: "renovate", name: "" } })]);
+    expect(readPrePrEvidence(bot.prs, A1, CMD).rows[0]!.read).toBe("exempt");
+    expect(readPrePrEvidence(person.prs, A1, CMD).rows[0]!.read).toBe("missing");
+  });
+
+  test("a malformed element with no merge time sorts newest and ends the streak, whatever its number", () => {
+    const shown = [1, 2, 3, 4].map(n => gh({ number: 100 + n, mergedAt: `2026-12-01T0${n}:00:00Z` }));
+    for (const number of [1, 999]) {
+      const { prs, malformed } = parseGhPrList([gh({ number, mergedAt: undefined }), ...shown]);
+      const r = readPrePrEvidence(prs, A1, CMD, { malformed });
+      expect(r.rows[r.rows.length - 1]!.number).toBe(number);
+      expect(r.streak).toBe(0);
+    }
+  });
+
+  test("a payload that is not a list is refused, not read as an empty window", () => {
+    expect(() => parseGhPrList({ data: [] })).toThrow(/list/);
+  });
+
+  test("a malformed element reads unmeasured in the reading and ends the streak", () => {
+    const { prs, malformed } = parseGhPrList([gh({ number: 8, mergedAt: "2026-12-01T02:00:00Z", body: 5 }), gh({ number: 9 })]);
+    const r = readPrePrEvidence(prs, A1, CMD, { malformed });
+    expect(r.unmeasured).toEqual([8]);
+    expect(r.streak).toBe(0);
+  });
+});
+
+describe("what it prints", () => {
+  test("the counts, the streak, the command and every pull request's read", () => {
+    const out = renderPrePrEvidenceReading(readPrePrEvidence([pr(41, false), pr(42, true), pr(43, true)], A1, CMD));
+    expect(out).toContain(`${A1}: MEASURED`);
+    expect(out).toContain("2 of 3");
+    expect(out).toContain("streak 2");
+    expect(out).toContain("`bun test`");
+    expect(out).toMatch(/#41 \S+ missing/);
+    expect(out).toMatch(/#43 \S+ shown/);
+  });
+
+  test("an UNMEASURED reading prints its reason and no rate", () => {
+    const out = renderPrePrEvidenceReading(readPrePrEvidence([], A1, CMD));
+    expect(out).toContain(`${A1}: UNMEASURED`);
+    expect(out).not.toMatch(/\d+ of \d+/);
+  });
+});
+
+describe("the script", () => {
+  const SCRIPT = join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts");
+  const ROOT = join(import.meta.dir, "..");
+  const run = (...args: string[]) => Bun.spawnSync(["bun", SCRIPT, ...args], { cwd: ROOT, env: { ...process.env, NO_COLOR: "1" } });
+
+  const saved = (items: unknown[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "pre-pr-reading-"));
+    const path = join(dir, "prs.json");
+    writeFileSync(path, JSON.stringify(items));
+    return path;
+  };
+  const ghItem = (number: number, body: string, mergedAt: string, paths = ["lib/x.ts"]) => ({
+    number,
+    mergedAt,
+    body,
+    files: paths.map(path => ({ path })),
+    changedFiles: paths.length,
+    author: { id: "U_x", is_bot: false, login: "a-person", name: "" },
+  });
+
+  test("a saved window prints a MEASURED reading under this checkout's test command and exits 0", () => {
+    const file = saved([ghItem(2, SHOWN_BODY, "2026-12-01T02:00:00Z"), ghItem(1, MISSING_BODY, "2026-12-01T01:00:00Z")]);
+    const r = run("--from", file, "--project", ROOT);
+    expect(r.stdout.toString()).toContain(`${A1}: MEASURED`);
+    expect(r.stdout.toString()).toContain("1 of 2");
+    expect(r.stdout.toString()).toContain("streak 1");
+    expect(r.exitCode).toBe(0);
+  });
+
+  test("a saved window with nothing owed prints UNMEASURED and exits non-zero", () => {
+    const file = saved([ghItem(1, MISSING_BODY, "2026-12-01T01:00:00Z", ["project-state.json"])]);
+    const r = run("--from", file, "--project", ROOT);
+    expect(r.stderr.toString()).toContain("UNMEASURED: no merged pull request owed CRC-A1");
+    expect(r.exitCode).not.toBe(0);
+  });
+
+  test("--since drops what merged before it, from a saved window too", () => {
+    const file = saved([ghItem(2, SHOWN_BODY, "2026-12-01T02:00:00Z"), ghItem(1, MISSING_BODY, "2026-11-01T01:00:00Z")]);
+    const r = run("--from", file, "--project", ROOT, "--since", "2026-11-30T00:00:00Z");
+    expect(r.stdout.toString()).toContain("1 of 1");
+    expect(r.exitCode).toBe(0);
+  });
+
+  test("without --from it needs --since: a window with no start names no cohort", () => {
+    const r = run("--project", ROOT);
+    expect(r.stderr.toString()).toContain("--since");
+    expect(r.exitCode).not.toBe(0);
+  });
+
+  test("a --limit above GitHub's 1000-result search cap is refused: such a page could never fill, so truncation would read MEASURED", () => {
+    const r = run("--since", "2026-11-30", "--limit", "1001", "--project", ROOT);
+    expect(r.stderr.toString()).toContain("--limit must be 1000 or less");
+    expect(r.exitCode).not.toBe(0);
+  });
+
+  test("a --since or --until GitHub would not read as a time is refused before anything is fetched", () => {
+    for (const args of [["--since", "yesterday"], ["--since", "2026-11-30 00:00"], ["--since", "2026-11-30", "--until", "soon"]]) {
+      const r = run(...args, "--project", ROOT);
+      expect(r.stderr.toString()).toContain(`${args[args.length - 2]} must be a date`);
+      expect(r.exitCode).not.toBe(0);
+    }
+  });
+});

@@ -613,6 +613,61 @@ describe("CRC-N3: the ledger keeps a finding's class size, and says when there w
 });
 
 /**
+ * #3176: the ledger keeps a finding's defect class.
+ *
+ * The class is the slug the reviewer gives the KIND of defect. The ledger is
+ * the only durable copy of what every round found, so it is where a later
+ * reader counts findings of one kind across rounds. A projection that
+ * dropped the class would leave that reader nothing to count. The key is
+ * always written, `null` when the reviewer gave none, so "no class named"
+ * (`null`) and "this ledger predates the field" (no key) stay two facts, as
+ * `remedy` does below.
+ */
+describe("#3176: the ledger keeps a finding's defect class, and says when there was none", () => {
+  const CLASS = "unverified-external-claim";
+  const WITH_CLASS = { findings: [{ ...ONE_FINDING.findings[0], defectClass: CLASS }] };
+  const PROJECTED = ', defectClass: (if has("defectClass") then .defectClass else null end)';
+
+  test("#3176: a defect class reaches the ledger as written", () => {
+    const r = runPersist({ payload: WITH_CLASS });
+    expect(r.status, r.stderr).toBe(0);
+    const recorded = r.rounds?.at(-1)?.findings?.[0];
+    expect(recorded?.defectClass, "the class was dropped or changed on the way to the ledger").toBe(CLASS);
+  });
+
+  test("#3176: a finding without one is written with defectClass null — recorded, and empty", () => {
+    const r = runPersist({ payload: ONE_FINDING });
+    expect(r.status, r.stderr).toBe(0);
+    const recorded = r.rounds?.at(-1)?.findings?.[0] as Record<string, unknown>;
+    expect("defectClass" in recorded, "an absent key reads as a ledger that predates the field").toBe(true);
+    expect(recorded.defectClass).toBeNull();
+  });
+
+  test("#3176: the MUTANT — the class dropped from the projection — records none", () => {
+    const real = buildPersistScript();
+    expect(
+      real.split(PROJECTED).length - 1,
+      "the projection moved — this row mutates a string that is no longer there",
+    ).toBe(1);
+    const r = runPersist({ payload: WITH_CLASS, script: real.replace(PROJECTED, "") });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds?.at(-1)?.findings?.[0]?.defectClass).toBeUndefined();
+  });
+
+  test("#3176: a class that is not a slug is recorded as written, for the reader to refuse", () => {
+    // The recorder records; it does not judge. `.defectClass // null` would
+    // read `false` as absent, and a filter on the shape here would make a
+    // malformed class read as "no class named". Both are the reviewer's
+    // words, and a later reader decides what counts.
+    for (const written of [false, "Not A Slug", 7]) {
+      const r = runPersist({ payload: { findings: [{ ...ONE_FINDING.findings[0], defectClass: written }] } });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.rounds?.at(-1)?.findings?.[0]?.defectClass).toBe(written);
+    }
+  });
+});
+
+/**
  * #1528: the ledger keeps a finding's remedy.
  *
  * The remedy is the text the reviewer says should replace the cited line.
@@ -865,6 +920,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
       // (CRC-N3): written, and empty, so the class-size rate reads this
       // finding as one whose reviewer gave none rather than as not recorded.
       // `remedy` too (#1528): written, and empty, is "no remedy offered".
+      // `defectClass` too (#3176): written, and empty, is "no class named".
       {
         severity: "high",
         file: "lib/a.ts",
@@ -874,6 +930,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
         population: null,
         populationSearch: null,
         remedy: null,
+        defectClass: null,
       },
     ]);
     expect(r.rounds![0].round).toBe(2);

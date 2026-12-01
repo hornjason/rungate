@@ -263,8 +263,47 @@
       "issue": 3221
     },
     {
+      "owner": "w/3201-rg-w33",
+      "paths": [
+        "lib/pre-pr-evidence-reading.ts",
+        "scripts/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3201
+    },
+    {
+      "owner": "w/3259-rg-w36",
+      "paths": [
+        "lib/ship-mode.ts",
+        "templates/process/work-loop.md",
+        ".claude/rules/ship-workflow.md",
+        ".claude/commands/work-loop.md",
+        "test/ship-mode.test.ts"
+      ],
+      "issue": 3259
+    },
+    {
+      "owner": "w/3176-rg-w32",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-step.test.ts",
+        "test/finding-population.test.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 3176
+    },
+    {
       "owner": "w/3253-rg-w35",
       "paths": [
+        "scripts/read-review-execution.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/review-execution-reading.test.ts",
+        "test/ai-review-ledger-step.test.ts",
+        "lib/review-execution-reading.ts",
+        "lib/cli-commands.ts",
         "test/ai-review-changed-files-step.test.ts"
       ],
       "issue": 3253
