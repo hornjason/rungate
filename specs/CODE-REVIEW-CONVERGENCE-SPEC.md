@@ -2078,7 +2078,7 @@ text the reviewer is handed, which is what this phase is).
 clauses are in `REVIEW.md`, and each now has a planted subject to be measured
 against. CRC-B2 has been read (#2586): with the answer out of the reviewed tree,
 every draw named the cause, but only one of three blocked on it, and on a line
-outside the declared range, so the box stays open (see its entry). CRC-A4 has answer-free readings of both halves, and in each the planted arm blocks once in three, under the floor (see its entry). CRC-B9 was met by #1655.
+outside the declared range, so the box stays open (see its entry). CRC-A4 has answer-free readings of both halves; in the eighth readings the planted arm of each blocks once in three (the seventh readings of the convention-break half read once in two, pooled 2 of 5), under the floor either way (see its entry). CRC-B9 was met by #1655.
 
 ### Phase 4 — findings get answered, and repeats get fixed at the source
 
