@@ -1125,6 +1125,17 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(read().session, "a second run restamped the session").toEqual(first);
   });
 
+  it("a stamp carried from HEAD onto a new session number is restamped", () => {
+    const carried = { base: "a".repeat(40), written_at: "2026-11-01T00:00:00.000Z" };
+    put(record(11, carried));
+    g.commit("session 11 stamped");
+    put(record(12, carried));
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(read().session.base, "session 12 kept session 11's span").toBe(origin);
+    expect(read().session.written_at).not.toBe(carried.written_at);
+  });
+
   it("--check writes nothing, so it stamps nothing", () => {
     put(record(11));
     const bytes = readFileSync(join(t.root, "project-state.json"), "utf-8");

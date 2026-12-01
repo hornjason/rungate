@@ -604,25 +604,29 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
   if (s === undefined) return null;
   // Half a stamp is never completed (a span read from it would be a guess), and never silent.
   if ((s.base === undefined) !== (s.written_at === undefined)) return "the session carries only one of base and written_at";
-  if (s.base !== undefined) return null;
+  const stamped = s.base !== undefined;
   // The record is a few hundred KB and grows; a 1 MiB default buffer would truncate it to an unreadable error.
   const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024, env: withoutAmbientGitOverrides() });
   // `./` resolves against ROOT, not the repository's top level, so a root inside a larger repository reads its own record.
   const committed = git("show", "HEAD:./project-state.json");
   // Bun reports ENOBUFS with status 0 and the output intact, Node with status null: `error` is the signal in both.
   if (committed.status !== 0 || committed.error) {
+    if (stamped) return null;
     return committed.error ? `git could not read the record at HEAD (${committed.error.message})` : "no record is committed at HEAD to compare the session with";
   }
-  let previous: unknown;
+  let previous: { number?: unknown; base?: unknown } | undefined;
   try {
-    previous = (JSON.parse(committed.stdout) as { session?: { number?: unknown } }).session?.number;
+    previous = (JSON.parse(committed.stdout) as { session?: { number?: unknown; base?: unknown } }).session;
   } catch {
-    return "the record committed at HEAD is not JSON";
+    return stamped ? null : "the record committed at HEAD is not JSON";
   }
-  if (previous === s.number) return null;
+  if (previous?.number === s.number) return null;
+  // A stamp this session wrote on an earlier uncommitted run is kept; one that is HEAD's own, carried onto a new
+  // number, is the previous session's span and is restamped (round 2).
+  if (stamped && previous?.base !== s.base) return null;
   const origin = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}");
   const sha = origin.stdout.trim();
-  if (origin.status !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return "origin/main does not resolve";
+  if (origin.status !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return stamped ? "the session carries the previous session's stamp and origin/main does not resolve to restamp it" : "origin/main does not resolve";
   s.base = sha;
   s.written_at = new Date().toISOString();
   return null;
