@@ -78,21 +78,32 @@ The revert half is checked (#3127). `test/incident-case-obligation.test.ts`
 reads the branch's own commits, `origin/main..HEAD` without merges, through
 `lib/incident-case-obligation.ts`. A commit counts as a revert when git's
 `This reverts commit <sha>.` line names a commit already on `origin/main`.
-The squash suffix ` (#N)` that ends that commit's subject names the pull
-request that caused it, and the set must then hold a `revert` row whose
-`causedBy` is `N`. Until it does, the suite is red, and the failure prints
-the row to add. Three kinds owe nothing:
+That commit's subject names the pull request that caused it: the squash
+suffix ` (#N)` that ends it, or GitHub's `Merge pull request #N from …`.
+The set must then hold a `revert` row whose `causedBy` is `N`. Until it
+does, the suite is red, and the failure prints the row to add. Four kinds
+owe nothing:
 
 - a revert of the branch's own commits, which never landed;
-- a revert of a commit whose subject ends in no ` (#N)`, because no pull
+- a revert of a commit whose subject names no pull request, because no pull
   request introduced it;
-- a revert of a revert, which reapplies a change.
+- a revert of a revert, which reapplies a change, whether its subject is
+  git's form or prose;
+- a revert that a later commit on the same branch reverts again.
+
+Every other revert owes a row, a deliberate rollback included. Whether it
+undid a defect is for the person confirming the row, who deletes the row if
+it did not.
 
 On `main` the range is empty, so the check never turns `main` red after a
 merge. It reads **UNMEASURED** when the clone is shallow, when the base
 cannot be resolved, or when git cannot answer whether a commit landed. A
 `Revert "…"` subject whose git line was deleted is not read; the test holds
-that as a case.
+that as a case. A rebase-landed commit carries no GitHub mark, so its own
+trailing ` (#N)`, often an issue number, is read as the pull request; this
+repository squash-merges. A stale local `origin/main` reads a commit merged
+after the last fetch as never landed, so fetch before trusting a local
+green.
 
 A fix-forward leaves no mark in git, so nothing checks that half yet. A
 person decides that a pull request fixed what another one introduced, and
