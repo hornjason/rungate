@@ -9,7 +9,8 @@
 # evals/incident-cases/score.ts.
 #
 # A run that scored nothing reads UNMEASURED in a warning annotation and in the
-# job summary. It never reads as a pass. Today every run reads UNMEASURED: the
+# job summary. The check itself is green then, so the annotation is what tells
+# it apart from a pass. Today every run reads UNMEASURED: the
 # set holds no confirmed case, and no step below puts a case in front of the
 # reviewer under test yet. That step is #1659's: measurement pull requests
 # opened with rungate-bot's token (Jason's choice, 2026-12-01). Until it lands
@@ -36,7 +37,8 @@ on:
       - "lib/claude-code-action.ts"
       - "REVIEW.md"
       - ".github/workflows/ai-review.yml"
-      - "evals/incident-cases/**"
+      # Not evals/incident-cases/: `change` mode drops a score that holds, so
+      # a pull request that only adds an incident row would read DROP.
 
 permissions:
   contents: read
@@ -45,8 +47,9 @@ jobs:
   score-incident-cases:
     runs-on: "ubuntu-latest"
     steps:
-      # Full history, so a pull request can read the baseline from its base
-      # branch rather than from its own tree, which it could edit.
+      # Full history, so a pull request reads the baseline from its base
+      # branch. Only the baseline: cases.json and score.ts come from the pull
+      # request's own tree, which is one reason this check is not required.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
         with:
           fetch-depth: 0
@@ -62,6 +65,10 @@ jobs:
       # RUNGATE_BOT_TOKEN, because a pull request GITHUB_TOKEN opens starts no
       # workflow.
 
+      # --reviewer is the commit this run checked out: on a pull request, the
+      # merge commit, which is the reviewer under test. #1659's step records its
+      # payloads under the same id in the same job.
+      #
       # The mode is resolved in env:, not in an `if:`. A skipped step reports
       # skipped, and a skipped check reads as satisfied. base_ref reaches the
       # script through env: and is never interpolated into the shell.

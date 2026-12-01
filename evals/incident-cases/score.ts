@@ -54,7 +54,12 @@ import { appendFileSync, readFileSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 
 import { readIncidentCases, type IncidentCaseReading } from "../../lib/incident-cases";
-import { AI_REVIEW_FINDING_FIELDS, readAiReviewFindings, severityBlocks } from "../../lib/scaffold/ai-review-findings";
+import {
+  AI_REVIEW_FINDING_FIELDS,
+  escapeAnnotation,
+  readAiReviewFindings,
+  severityBlocks,
+} from "../../lib/scaffold/ai-review-findings";
 
 /** The accepted score, relative to a project root. */
 export const BASELINE_PATH = "evals/incident-cases/baseline.json";
@@ -204,15 +209,19 @@ export function compareToBaseline(current: ScoreReading, baseline: BaselineRead,
   if (baseline.state === "ABSENT") {
     return { verdict: "UNMEASURED", why: `no baseline at ${baseline.where}: there is no accepted score to compare against` };
   }
-  const was = new Set(baseline.reading.cases.map(c => c.causedBy));
-  const now = new Set(current.cases.map(c => c.causedBy));
-  const added = [...now].filter(n => !was.has(n));
-  const removed = [...was].filter(n => !now.has(n));
-  if (added.length > 0 || removed.length > 0) {
+  // Compared as sorted lists, not sets: the same cases counted a different
+  // number of times are a different denominator.
+  const wasList = baseline.reading.cases.map(c => c.causedBy).sort((a, b) => a - b);
+  const nowList = current.cases.map(c => c.causedBy).sort((a, b) => a - b);
+  if (wasList.join(",") !== nowList.join(",")) {
+    const was = new Set(wasList);
+    const now = new Set(nowList);
     const list = (ns: number[]) => (ns.length === 0 ? "none" : ns.map(n => `#${n}`).join(", "));
     return {
       verdict: "UNMEASURED",
-      why: `the baseline was scored over a different set (added ${list(added)}; removed ${list(removed)}); re-take it`,
+      why:
+        `the baseline was scored over a different set (added ${list(nowList.filter(n => !was.has(n)))}; ` +
+        `removed ${list(wasList.filter(n => !now.has(n)))}; ${wasList.length} cases then, ${nowList.length} now); re-take it`,
     };
   }
   const from = baseline.reading.score as number;
@@ -245,8 +254,8 @@ const USAGE =
   "usage: score.ts --reviewer <id> --findings <dir> [--project <root>] [--date YYYY-MM-DD] " +
   "[--baseline-ref <ref> --mode change|drift] [--out <file>] [--summary <file>] [--annotate]";
 
-/** Annotation text is one line; a newline would end the command early. */
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+/** Annotation text is one line, with the workflow-command escapes applied. */
+const oneLine = (s: string) => escapeAnnotation(s.replace(/\s+/g, " ").trim());
 
 export async function main(argv: string[]): Promise<number> {
   const opts: Record<string, string> = {};
@@ -316,7 +325,11 @@ export async function main(argv: string[]): Promise<number> {
   let verdict: Verdict | null = null;
   if (mode === "change" || mode === "drift") {
     const baseline = readBaselineAt(root, opts["baseline-ref"]!);
-    if ("problems" in baseline) return refuse(`the baseline cannot be read: ${baseline.problems.join("; ")}`);
+    if ("problems" in baseline) {
+      // The reading was taken; keep it even though no verdict can be.
+      if (opts.out !== undefined) writeFileSync(opts.out, JSON.stringify({ ...reading, verdict: null }, null, 2) + "\n");
+      return refuse(`the baseline cannot be read: ${baseline.problems.join("; ")}`);
+    }
     verdict = compareToBaseline(reading, baseline, mode);
     say(`verdict: ${verdict.verdict}: ${verdict.why}`);
   }

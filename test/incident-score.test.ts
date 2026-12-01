@@ -191,6 +191,11 @@ describe("keep or drop, against the baseline", () => {
     expect(v.why).toContain("#40");
   });
 
+  test("the same cases with a different count are a different set, not the same denominator", () => {
+    const v = compareToBaseline(measured(1, [10]), read(measured(1, [10, 10])), "change");
+    expect(v.verdict).toBe("UNMEASURED");
+  });
+
   test("a baseline that is not a measured reading is refused, not read as zero", () => {
     expect("problems" in parseBaseline("{")).toBe(true);
     expect("problems" in parseBaseline(JSON.stringify({ ...measured(1), reading: "UNMEASURED", score: null }))).toBe(true);
@@ -309,9 +314,13 @@ describe("score.ts", () => {
   test("a baseline ref git cannot read is refused, while a ref without the file is UNMEASURED", async () => {
     const { root, findings } = project(HALF.rows, HALF.payloads, null);
     const base = ["--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE, "--mode", "change"];
-    const absent = await run([...base, "--baseline-ref", "HEAD"]);
+    const out = join(root, "reading.json");
+    const absent = await run([...base, "--baseline-ref", "HEAD", "--annotate", "--out", out]);
     expect(absent.code).toBe(0);
     expect(absent.out).toContain(`no baseline at HEAD:${BASELINE_PATH}`);
+    // A MEASURED reading with no verdict is still not a pass, so it is annotated.
+    expect(absent.out).toMatch(/^::warning title=Incident eval UNMEASURED::no baseline at HEAD:/m);
+    expect(JSON.parse(readFileSync(out, "utf-8")).verdict.verdict).toBe("UNMEASURED");
     const bad = await run([...base, "--baseline-ref", "no-such-ref"]);
     expect(bad.code).toBe(REFUSAL_EXIT);
   });
@@ -385,6 +394,13 @@ describe("the workflow", () => {
     for (const p of ["lib/scaffold/ai-review-step.ts", "REVIEW.md", ".github/workflows/ai-review.yml"]) {
       expect(doc.on.pull_request.paths).toContain(p);
     }
+  });
+
+  test("a pull request that only adds an incident row is not a reviewer change", () => {
+    // `change` mode drops a score that holds, so a case-set edit filtered in
+    // here would read DROP on a pull request that left the reviewer alone.
+    const paths = doc.on.pull_request.paths as string[];
+    expect(paths.filter(p => p.startsWith("evals/"))).toEqual([]);
   });
 
   test("its run scores the set with an annotation, against the base's baseline on a pull request", () => {
