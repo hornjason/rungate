@@ -370,6 +370,17 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3262
+    },
+    {
+      "owner": "w/3140-rg-w40",
+      "paths": [
+        "docs/guides/AI-REVIEW-ROLLBACK.md",
+        "test/ai-review-review-pin.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        ".claude/rungate/config.json",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 3140
     }
   ]
 }
