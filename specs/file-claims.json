@@ -1,6 +1,16 @@
 {
   "claims": [
     {
+      "owner": "w/1667-rg-w21",
+      "paths": [
+        ".github/workflows/nightly-review.yml",
+        "scripts/nightly-review.ts",
+        "test/nightly-review.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 1667
+    },
+    {
       "owner": "w/3105-rg-w14",
       "paths": [
         "scripts/revert-rate.ts",
