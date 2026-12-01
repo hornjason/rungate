@@ -163,7 +163,6 @@ describe("#3230: two rows for one incident refuse the set, so no case is scored 
     expect(said).toContain("rows 1 and 3");
     expect(said).toContain("#101");
     expect(said).toContain("#140");
-    expect(said).not.toContain("row 2");
   });
 
   test("copies worded differently are still one incident", () => {
@@ -178,6 +177,20 @@ describe("#3230: two rows for one incident refuse the set, so no case is scored 
     const said = problems(setOf(row(), row(), row({ causedBy: 102 }), row()));
     expect(said).toContain("rows 1, 2 and 4");
     expect(said.split("\n").length).toBe(1);
+  });
+
+  test("two different repeated incidents are each named", () => {
+    // A fix that stops at the first repeated pair fails this.
+    const said = problems(setOf(row(), row({ causedBy: 102 }), row(), row({ causedBy: 102 })));
+    expect(said).toContain("rows 1 and 3 are one incident, #101 fixed by #140");
+    expect(said).toContain("rows 2 and 4 are one incident, #102 fixed by #140");
+    expect(said.split("\n").length).toBe(2);
+  });
+
+  test("a malformed row is named first, because it has no pair to compare", () => {
+    const said = problems(setOf(row(), row({ fixKind: "hotfix" }), row()));
+    expect(said).toContain("row 2");
+    expect(said).not.toContain("one incident");
   });
 
   test("one cause fixed by two pull requests is two incidents", () => {

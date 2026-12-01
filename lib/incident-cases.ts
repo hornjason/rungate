@@ -89,7 +89,10 @@ function rowProblems(raw: unknown, at: number): string[] {
  * fields say. One cause fixed by two pull requests, or one fix for two
  * causes, is two incidents. The scorer counts every confirmed row and
  * compares case lists with their multiplicity, so a repeated row would
- * weight its case double (#3230).
+ * weight its case double (#3230). It runs only on a set whose rows all
+ * passed `rowProblems`: a malformed row has no pair to compare, so a set
+ * holding both names the malformed row first and the repeat once it is
+ * fixed.
  */
 function duplicateProblems(rows: IncidentCase[]): string[] {
   const at = new Map<string, number[]>();
@@ -102,7 +105,7 @@ function duplicateProblems(rows: IncidentCase[]): string[] {
     if (where.length < 2) continue;
     const [causedBy, fixedBy] = key.split(":");
     const named = `${where.slice(0, -1).join(", ")} and ${where[where.length - 1]}`;
-    out.push(`rows ${named} are one incident, #${causedBy} fixed by #${fixedBy}: a case entered twice is scored twice`);
+    out.push(`rows ${named} are one incident, #${causedBy} fixed by #${fixedBy}: a case entered more than once is scored more than once`);
   }
   return out;
 }
