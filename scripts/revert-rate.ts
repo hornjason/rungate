@@ -34,6 +34,7 @@ import {
   CLEAN_OUTCOMES_PER_STEP,
   LOW_LADDER,
   SETTLE_DAYS,
+  STRICT_STEP,
   ceilingsFromEvidence,
   type EvidenceCeilings,
   type OutcomeRecord,
@@ -94,23 +95,24 @@ function renderTiers(window: RevertRateWindow, record: OutcomeRecord, standing: 
   } else {
     const reverts = record.outcomes.filter(o => o.reverts !== null);
     const tally = (t: EvidenceCeilings["tiers"]["low"]): string =>
-      `${t.outcomes} merge(s) read, ${t.clean} clean since it last moved, ${t.reverts} revert(s) of its changes`;
+      `${t.outcomes} merge(s) read, ${t.clean} clean since its last move or revert, ${t.reverts} revert(s) of its changes`;
+    // MEDIUM and HIGH have one rung today; read it rather than print it, so a rung added later is not misreported.
+    const only = (t: EvidenceCeilings["tiers"]["low"]): string => (t.step === STRICT_STEP ? "strict" : `rung ${t.step}`);
     lines.push(
       `tier-standing: MEASURED — ${record.outcomes.length} merge(s), ${reverts.length} revert(s) ${where}, as of ${record.asOf}`,
       `N: ${CLEAN_OUTCOMES_PER_STEP} clean outcome(s) loosen LOW one rung; a clean outcome is a merge that stood ` +
         `${SETTLE_DAYS} day(s) without a revert, and any revert snaps every tier to strict`,
       `low: rung ${standing.tiers.low.step} of ${LOW_LADDER.length - 1}, ceiling ${standing.low.maxFiles} file(s) and ` +
         `${standing.low.maxLines} line(s) — ${tally(standing.tiers.low)}`,
-      `medium: strict, its only rung (everything over LOW's ceiling) — ${tally(standing.tiers.medium)}`,
-      `high: strict, its only rung (CRC-E4's floor) — ${tally(standing.tiers.high)}`,
+      `medium: ${only(standing.tiers.medium)}, its only rung (everything over LOW's ceiling) — ${tally(standing.tiers.medium)}`,
+      `high: ${only(standing.tiers.high)}, its only rung (CRC-E4's floor) — ${tally(standing.tiers.high)}`,
       "owner paths: none given, so each merge is classified by its size and the CI-workflow floor alone",
     );
     const t = standing.tiers;
     const unclassified = record.outcomes.length - reverts.length - t.low.outcomes - t.medium.outcomes - t.high.outcomes;
     if (unclassified > 0) {
       lines.push(
-        `unclassified: ${unclassified} merge(s) count toward no tier, because the classifier refused their change ` +
-          "(an empty change, or a path git still quotes)",
+        `unclassified: ${unclassified} merge(s) count toward no tier, because the classifier refused their change`,
       );
     }
     for (const o of reverts) {
