@@ -95,10 +95,19 @@
  * population. The unit is the thread, the comment the reviewer left: a thread
  * holding several findings at one line (#2838) is answered once and counted
  * once.
+ *
+ * Each bucket is also split by who wrote its deciding reply (#3146): a person,
+ * an agent (a GitHub Bot, or a login listed in `review.agentLogins` in the
+ * rungate config of `--dir`, default `.`), or unattributed. `noiseRate` counts
+ * only the spoken replies a person wrote and is WITHHELD when none did, so a
+ * repository whose lanes reply with their operator's token reads UNMEASURED
+ * rather than as a human noise rate. With `review.agentLogins` unset, no reply
+ * is a person's, and the output says so.
  */
 import { spawnSync } from "child_process";
 import { existsSync, readFileSync } from "fs";
 
+import { readReviewAgentLogins } from "../../lib/config-readers";
 import { threadKeyFrom } from "../../lib/scaffold/ai-review-findings";
 import {
   REVIEW_OUTCOME_PLANTS,
@@ -109,6 +118,7 @@ import {
   type FindingCitation,
   type FindingThread,
   type ReviewFinding,
+  type ThreadOutcomeReading,
 } from "./outcomes";
 
 /** Non-zero for every refusal, through one constant. */
@@ -359,9 +369,14 @@ export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
         continue;
       }
       const comments = nodesOf(node.comments).map(c => {
-        const o = (c ?? {}) as { author?: { login?: unknown } | null; body?: unknown; createdAt?: unknown };
+        const o = (c ?? {}) as {
+          author?: { login?: unknown; __typename?: unknown } | null;
+          body?: unknown;
+          createdAt?: unknown;
+        };
         return {
           author: typeof o.author?.login === "string" ? o.author.login : null,
+          authorType: typeof o.author?.__typename === "string" ? o.author.__typename : null,
           body: typeof o.body === "string" ? o.body : "",
           createdAt: typeof o.createdAt === "string" ? o.createdAt : "",
         };
@@ -378,7 +393,7 @@ export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
         id,
         openedAt: epoch(first.createdAt),
         opener: first.author,
-        replies: comments.slice(1).map(c => ({ author: c.author, body: c.body })),
+        replies: comments.slice(1).map(c => ({ author: c.author, authorType: c.authorType, body: c.body })),
       });
     }
     if (findings > 0) corpus.pullsWithThreads += 1;
@@ -386,7 +401,8 @@ export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
   return corpus;
 }
 
-const MERGED_THREADS_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
+/** Exported so a test can see each comment's author TYPE is asked for: without it no reply is a person's (#3146). */
+export const MERGED_THREADS_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: MERGED, first: 20, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
@@ -394,7 +410,7 @@ const MERGED_THREADS_QUERY = `query($owner: String!, $name: String!, $cursor: St
         number
         reviewThreads(first: 100) {
           pageInfo { hasNextPage }
-          nodes { id comments(first: 30) { pageInfo { hasNextPage } nodes { author { login } body createdAt } } }
+          nodes { id comments(first: 30) { pageInfo { hasNextPage } nodes { author { __typename login } body createdAt } } }
         }
       }
     }
@@ -426,7 +442,9 @@ function readMergedPullThreads(repo: string): unknown[] {
   return pulls;
 }
 
-function mainThreads(repo: string, json: boolean): number {
+function mainThreads(repo: string, json: boolean, projectRoot: string): number {
+  // Read before the network, so a corrupt declaration refuses at once (#3146).
+  const agentLogins = readReviewAgentLogins(projectRoot);
   const corpus = threadCorpus(readMergedPullThreads(repo));
   const run_ = readThreadOutcomes(
     corpus.threads,
@@ -434,6 +452,7 @@ function mainThreads(repo: string, json: boolean): number {
       `thread(s) read, on ${corpus.pullsWithThreads} of ${corpus.pulls} merged pull request(s). A thread is one ` +
       "row, however many findings it holds, when its first comment carries the finding-key marker; its bucket " +
       "is the first word of the latest reply by anyone but its opener. UNPLANTED.",
+    agentLogins,
   );
   const s = run_.summary;
   const notRead =
@@ -464,8 +483,15 @@ function mainThreads(repo: string, json: boolean): number {
     ] as const) {
       process.stdout.write(`  ${k.padEnd(14)}${String(v).padEnd(7)}${what}\n`);
     }
+    process.stdout.write(`\n${authorshipBlock(run_, projectRoot)}`);
     process.stdout.write(`\n${notRead}\n`);
-    process.stdout.write(`declaredCoverage=${s.declaredCoverage} noiseRate=${s.noiseRate?.toFixed(3) ?? "WITHHELD"}\n`);
+    process.stdout.write(
+      `declaredCoverage=${s.declaredCoverage} (every author) noiseRate=${s.noiseRate?.toFixed(3) ?? "WITHHELD"} ` +
+        "(only replies a person wrote)\n",
+    );
+    for (const d of s.detail.filter(d => d.startsWith("noiseRate is withheld") || d.startsWith("no agent logins"))) {
+      process.stdout.write(`  ${d}\n`);
+    }
   }
 
   if (!s.usable) {
@@ -475,15 +501,46 @@ function mainThreads(repo: string, json: boolean): number {
   return 0;
 }
 
+/**
+ * Who wrote each bucket's deciding reply (#3146), as printed lines. Exported
+ * so a test can read the block a reading prints without calling GitHub.
+ */
+export function authorshipBlock(run_: ThreadOutcomeReading, projectRoot: string): string {
+  const source = `\`review.agentLogins\` in the rungate config at ${projectRoot}`;
+  const logins =
+    run_.agentLogins === null
+      ? `none declared (${source} is not set), so no reply counts as a person's`
+      : run_.agentLogins.length === 0
+        ? `none (${source} declares that no agent posts as a user)`
+        : `${run_.agentLogins.join(", ")} (${source})`;
+  const lines = [`who wrote each bucket's deciding reply. Agent logins: ${logins}. A GitHub Bot is always an agent.`];
+  for (const [k, b] of [
+    ["FIXED", run_.deciders.fixed],
+    ["WRONG", run_.deciders.wrong],
+    ["INTENTIONAL", run_.deciders.intentional],
+    ["DIDNT_MATTER", run_.deciders["didnt-matter"]],
+  ] as const) {
+    const who = Object.entries(b.byLogin)
+      .sort(([a, x], [c, y]) => y - x || a.localeCompare(c))
+      .map(([login, n]) => `${login} ${n}`)
+      .join(", ");
+    lines.push(
+      `  ${k.padEnd(14)}person ${String(b.person).padEnd(6)}agent ${String(b.agent).padEnd(6)}` +
+        `unattributed ${String(b.unattributed).padEnd(6)}${who}`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 export function main(argv: string[]): number {
   const at = argv.indexOf("--repo");
   const repo = at === -1 ? "" : (argv[at + 1] ?? "");
   if (repo === "") {
-    process.stderr.write("usage: outcomes-run.ts --repo <owner/name> [--json] [--no-plants] [--threads]\n");
+    process.stderr.write("usage: outcomes-run.ts --repo <owner/name> [--json] [--no-plants] [--threads] [--dir <project>]\n");
     return REFUSED;
   }
-  if (argv.includes("--threads")) return mainThreads(repo, argv.includes("--json"));
   const repoDir = argv.includes("--dir") ? (argv[argv.indexOf("--dir") + 1] ?? ".") : ".";
+  if (argv.includes("--threads")) return mainThreads(repo, argv.includes("--json"), repoDir);
 
   const grafted = graftedRoots(repoDir);
   if (grafted.length > 0) {

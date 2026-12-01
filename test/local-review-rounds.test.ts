@@ -163,8 +163,8 @@ describe("local review rounds (#1342)", () => {
    *
    * Round 5 of a cap of 3, and the round carries a class no earlier round
    * raised. The loop ends — five rounds that each found something is evidence
-   * about the change, which is `atCapInstruction`'s reading and not disputed
-   * here. What must NOT happen is the class disappearing with the loop: the
+   * about the change, which is the CI reviewer's at-cap reading and not
+   * disputed here. What must NOT happen is the class disappearing with the loop: the
    * reading carries it out so the caller files it instead of pushing again.
    */
   test("CONTROL-CARRY: past the cap with a new class — AT_CAP, and the class survives the cap", () => {
