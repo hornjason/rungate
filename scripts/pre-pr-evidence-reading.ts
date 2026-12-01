@@ -73,6 +73,8 @@ function parseArgs(argv: readonly string[]): Args {
     else if (flag === "--limit") {
       const n = Number(value);
       if (!Number.isInteger(n) || n < 1) refuse(`--limit must be a whole number above 0, not "${value}"`);
+      // GitHub's search returns at most 1000 results, so a larger page never fills and a truncated window reads MEASURED.
+      if (n > 1000) refuse(`--limit must be 1000 or less, GitHub's search cap, not ${n}: narrow the window with --since and --until instead`);
       out.limit = n;
     } else refuse(`unknown argument "${flag}"`);
   }

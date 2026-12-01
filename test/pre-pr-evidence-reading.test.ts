@@ -353,6 +353,12 @@ describe("the script", () => {
     expect(r.exitCode).not.toBe(0);
   });
 
+  test("a --limit above GitHub's 1000-result search cap is refused: such a page could never fill, so truncation would read MEASURED", () => {
+    const r = run("--since", "2026-11-30", "--limit", "1001", "--project", ROOT);
+    expect(r.stderr.toString()).toContain("--limit must be 1000 or less");
+    expect(r.exitCode).not.toBe(0);
+  });
+
   test("a --since or --until GitHub would not read as a time is refused before anything is fetched", () => {
     for (const args of [["--since", "yesterday"], ["--since", "2026-11-30 00:00"], ["--since", "2026-11-30", "--until", "soon"]]) {
       const r = run(...args, "--project", ROOT);
