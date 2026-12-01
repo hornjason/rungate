@@ -11,13 +11,13 @@ export interface StoredArtefact {
 }
 
 /** How many days an artefact is kept. */
-export const RETENTION_DAYS = 90;
+export const RETENTION_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The artefacts a sweep at `now` deletes. */
 export function artefactsToDelete(stored: readonly StoredArtefact[], now: number): StoredArtefact[] {
-  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);
+  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);
 }
 
 /** The sweep's log line for one artefact. */
