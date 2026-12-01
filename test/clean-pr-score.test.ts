@@ -601,6 +601,12 @@ describe("#1661: a deliberate regression makes the reader red", () => {
       expect(read(at("2026-11-01", 9, 1), at("2026-11-02", 1, 1)).verdict).toBe("REGRESSION");
     });
 
+    test("two floors tied on rate: the verdict does not depend on the order of the entries", () => {
+      // 1 of 2 and 2 of 4 are both 0.5. Either order names the 2 of 4 floor, against which 2 of 2 is two draws.
+      expect(read(at("2026-11-01", 1, 1), at("2026-11-02", 2, 2), at("2026-11-03", 0, 2)).verdict).toBe("REGRESSION");
+      expect(read(at("2026-11-01", 2, 2), at("2026-11-02", 1, 1), at("2026-11-03", 0, 2)).verdict).toBe("REGRESSION");
+    });
+
     test("the allowance is not a ratchet: it is measured against the lowest floor, so a second one-draw step is not forgiven", () => {
       // 1 of 4, then 2 of 4 (one draw: HELD), then 3 of 4 against the lowest, still 1 of 4: two draws, REGRESSION.
       expect(read(at("2026-11-01", 3, 1), at("2026-11-02", 2, 2)).verdict).toBe("HELD");

@@ -536,8 +536,11 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     for (const s of score.subjects) {
       if (measured(s) === 0) continue;
       const cur = lowest.get(s.subject);
-      // `<=`, so a tie names the more recent score. Cross-multiplied, so no rate is a float.
-      if (cur === undefined || s.fired * measured(cur.s) <= cur.s.fired * measured(s)) {
+      // Cross-multiplied, so no rate is a float. A tie on rate keeps the reading at the larger N, whatever the
+      // order of the entries; at the same N the more recent score is named.
+      const lhs = s.fired * measured(cur?.s ?? s);
+      const rhs = (cur?.s.fired ?? 0) * measured(s);
+      if (cur === undefined || lhs < rhs || (lhs === rhs && measured(s) >= measured(cur.s))) {
         lowest.set(s.subject, { s, takenOn: score.takenOn });
       }
     }
