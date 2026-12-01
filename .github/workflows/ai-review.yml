@@ -1,4 +1,4 @@
-# generated-sha: 48fd2d2b2f1da8df
+# generated-sha: a7619303c0857009
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1811,9 +1811,9 @@ jobs:
             `defectClass` is optional too: a kebab-case slug (lowercase letters,
             digits and hyphens, at most 40 characters) naming the kind of defect, not this
             instance, such as `unverified-external-claim`, `regex-over-structured-text`
-            or `fail-open-catch`. Use the same slug every time you meet the same kind,
-            in this round or a later one, and a new slug only for a new kind, so findings
-            of one kind can be counted across rounds. Leave it off when no kind fits.
+            or `fail-open-catch`. Use the same slug every time you meet the same kind
+            in this review, and a new slug only for a new kind, so findings of one kind
+            can be counted. Leave it off when no kind fits.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
@@ -2584,9 +2584,9 @@ jobs:
             `defectClass` is optional too: a kebab-case slug (lowercase letters,
             digits and hyphens, at most 40 characters) naming the kind of defect, not this
             instance, such as `unverified-external-claim`, `regex-over-structured-text`
-            or `fail-open-catch`. Use the same slug every time you meet the same kind,
-            in this round or a later one, and a new slug only for a new kind, so findings
-            of one kind can be counted across rounds. Leave it off when no kind fits.
+            or `fail-open-catch`. Use the same slug every time you meet the same kind
+            in this review, and a new slug only for a new kind, so findings of one kind
+            can be counted. Leave it off when no kind fits.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,
@@ -3357,9 +3357,9 @@ jobs:
             `defectClass` is optional too: a kebab-case slug (lowercase letters,
             digits and hyphens, at most 40 characters) naming the kind of defect, not this
             instance, such as `unverified-external-claim`, `regex-over-structured-text`
-            or `fail-open-catch`. Use the same slug every time you meet the same kind,
-            in this round or a later one, and a new slug only for a new kind, so findings
-            of one kind can be counted across rounds. Leave it off when no kind fits.
+            or `fail-open-catch`. Use the same slug every time you meet the same kind
+            in this review, and a new slug only for a new kind, so findings of one kind
+            can be counted. Leave it off when no kind fits.
 
             On a finding whose severity BLOCKS, that requirement is now read back and
             enforced: a blocking finding missing any of `file`, `line`,

@@ -4794,7 +4794,9 @@ export const AI_REVIEW_FINDING_FIELDS = {
    * class, the repair goes into a rule, a lint or an instruction file rather
    * than into a fourth finding. This member only asks for it and records it
    * in the ledger, as written; nothing reads it yet, and the reader decides
-   * what counts as a slug.
+   * what counts as a slug. A later round's reviewer cannot see an earlier
+   * round's slugs until the carry shows them, which is also that second half,
+   * so the prompt asks for consistency within one review only.
    */
   defectClass: "defectClass",
 } as const;
@@ -4803,7 +4805,9 @@ export const AI_REVIEW_FINDING_FIELDS = {
  * #3176: the longest defect class the prompt asks for, in characters. Long
  * enough for four or five words, short enough that it reads as a label and
  * not as a second summary. ONE declaring position: the prompt reads it, and
- * the reader that counts classes will refuse past it.
+ * nothing else does yet. Nothing enforces it either; the ledger records a
+ * longer class as written. A reader that counts classes should import this
+ * rather than spell a second literal.
  */
 export const AI_REVIEW_DEFECT_CLASS_MAX_LENGTH = 40;
 
@@ -7039,9 +7043,9 @@ write the fix.
 \`${f.defectClass}\` is optional too: a kebab-case slug (lowercase letters,
 digits and hyphens, at most ${AI_REVIEW_DEFECT_CLASS_MAX_LENGTH} characters) naming the kind of defect, not this
 instance, such as \`unverified-external-claim\`, \`regex-over-structured-text\`
-or \`fail-open-catch\`. Use the same slug every time you meet the same kind,
-in this round or a later one, and a new slug only for a new kind, so findings
-of one kind can be counted across rounds. Leave it off when no kind fits.
+or \`fail-open-catch\`. Use the same slug every time you meet the same kind
+in this review, and a new slug only for a new kind, so findings of one kind
+can be counted. Leave it off when no kind fits.
 
 On a finding whose severity BLOCKS, that requirement is now read back and
 enforced: a blocking finding missing any of \`${f.file}\`, \`${f.line}\`,
