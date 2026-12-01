@@ -293,6 +293,15 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 3176
+    },
+    {
+      "owner": "w/3220-rg-w38",
+      "paths": [
+        "evals/incident-cases/score.ts",
+        "test/incident-score.test.ts",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3220
     }
   ]
 }
