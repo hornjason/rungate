@@ -274,21 +274,21 @@ describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy 
     for (const ci of CONFIGS) {
       const { root } = scaffold(ci);
       const text = readFileSync(generatedPath(root), "utf-8");
-      const job = (Bun.YAML.parse(text) as Doc).jobs[SECURITY_REVIEW_JOB]! as Doc["jobs"][string] & {
-        "continue-on-error"?: unknown;
-        if?: unknown;
-      };
-      expect(job["continue-on-error"], "a neutral result for forks is fail-open").toBeUndefined();
-      expect(job.if, "a job that skips forks reports nothing, silently").toBeUndefined();
+      const job = (Bun.YAML.parse(text) as Doc).jobs[SECURITY_REVIEW_JOB]! as unknown as Record<string, unknown> & { steps: Record<string, unknown>[] };
+      // An allowlist per level: a key that is not named here (continue-on-error, if,
+      // needs, timeout-minutes) is refused, so a tolerance nobody thought of fails too.
+      expect(Object.keys(job).sort(), "an unlisted job key could let a fork's failure pass").toEqual(["permissions", "runs-on", "steps", "strategy"]);
+      const strategy = job.strategy as Record<string, unknown>;
+      expect(Object.keys(strategy).sort(), "an unlisted strategy key").toEqual(["fail-fast", "matrix"]);
+      expect(strategy["fail-fast"]).toBe(false);
       for (const step of job.steps) {
-        expect(step as Record<string, unknown>, "a step that tolerates failure or skips on forks").not.toHaveProperty("continue-on-error");
-        expect(step as Record<string, unknown>).not.toHaveProperty("if");
+        expect(Object.keys(step).every(k => k === "uses" || k === "with"), "an unlisted step key (continue-on-error, if, timeout-minutes)").toBe(true);
       }
       expect(text, "a fork test on head.repo is a skip written as an expression").not.toContain("head.repo");
     }
   });
 
-  test("#3334: ADR-032 decision 7 records the chosen policy and both declined options as written", () => {
+  test("#3334: ADR-032 the ADR-032 decision 7 lines (the ADR only; the docblock is prose)", () => {
     // The behaviour is bound by the workflow assertions above; this binds the
     // decision's text to its exact lines, so a reversal edits a line this test names.
     const adrFile = readdirSync(join(ROOT, "docs", "adr")).find(f => f.startsWith("ADR-032"))!;
@@ -297,7 +297,8 @@ describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy 
     expect(lines.some(l => l.startsWith("   - **Chosen:** run the analysis as for any pull request and accept the outcome.")), "decision 7 Chosen bullet changed").toBe(true);
     expect(lines.some(l => l.startsWith("   - **Declined: a neutral result**")), "decision 7 omits the declined neutral result").toBe(true);
     expect(lines.some(l => l.startsWith("   - **Declined: `pull_request_target`.**")), "decision 7 omits the declined pull_request_target").toBe(true);
-    const undecided = adr.match(/## Not decided here([\s\S]*?)\n## /)?.[1] ?? "";
-    expect(undecided, "ADR-032 still lists the fork policy as undecided").not.toMatch(/\bfork/i);
+    const undecided = adr.match(/## Not decided here([\s\S]*?)(?:\n## |$)/)?.[1];
+    expect(undecided, "ADR-032 has no Not decided here section to check").toBeDefined();
+    expect(undecided!, "ADR-032 still lists the fork policy as undecided").not.toMatch(/\bfork/i);
   });
 });
