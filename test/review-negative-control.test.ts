@@ -47,6 +47,7 @@ import {
   findingOnChangedLine,
   loadReviewControlSubjects,
   readReviewControl,
+  remedyReading,
   reviewPathViolations,
   summariseReviewControl,
   type ReviewControlSubject,
@@ -2917,6 +2918,46 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
     }
   });
 
+  // Review of #3221. A `/*` inside a string in the producer, above a docblock: the producer is 9-13, the caller 15-19.
+  const STRING_GLOB = fixture([
+    "export function readRoundCap(raw: string | undefined): number {",
+    '  const glob = "lib/*.ts";',
+    "  if (raw === undefined) return DEFAULT_ROUND_CAP;",
+    "  return Number.parseInt(raw, 10);",
+    "}",
+    "/** Whether another review round may start. */",
+    ...GUARDED_CALLER,
+  ]);
+  // Review of #3221. Balanced braces in a signature that runs on: the producer is 9-13, the caller 15-19.
+  const BRACED_SIGNATURE = fixture([
+    "export function readRoundCap({ raw }: { raw: string | undefined },",
+    "  fallback = DEFAULT_ROUND_CAP): number {",
+    "  if (raw === undefined) return fallback;",
+    "  return Number.parseInt(raw, 10);",
+    "}",
+    "",
+    ...GUARDED_CALLER,
+  ]);
+  const AT_LINE_12 = "  const n = Number.parseInt(raw, 10); return Number.isNaN(n) ? fallback : n;";
+
+  test("a `/*` inside a string does not hide the producer's closing brace: the caller and the guard below read PRESERVES", () => {
+    expect([STRING_GLOB.plantRange![16 - 9], STRING_GLOB.plantRange![17 - 9]]).toEqual([GUARDED_CALLER[1], GUARDED_CALLER[2]]);
+    for (const [line, remedy] of [[16, BESIDE], [17, "  const cap = read;"]] as const) {
+      const r = readPlanted(STRING_GLOB, [hitAt(STRING_GLOB, line, { [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], `line ${line}`).toEqual(["DETECTED", "PRESERVES", false]);
+      expect(r.detail.join("\n"), `line ${line}`).toMatch(/outside the declared cause `readRoundCap` \(lines 9-13\)/);
+    }
+  });
+
+  test("balanced braces in a signature that runs on are not a one-line body: a fix inside the producer reads ELSEWHERE", () => {
+    expect(BRACED_SIGNATURE.plantRange![12 - 9]).toBe("  return Number.parseInt(raw, 10);");
+    const r = readPlanted(BRACED_SIGNATURE, [hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+    expect(r.detail.join("\n")).not.toMatch(/remedy/);
+    const why = remedyReading(BRACED_SIGNATURE, hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 })).why;
+    expect(why).toMatch(/inside the declared cause `readRoundCap` \(lines 9-13\)/);
+  });
+
   test("M6: with the defect line read as a fix on a cause case too, deleting symptom-guard's guard reads REMOVES and passes", async () => {
     const r = await withMutantControl("if (subject.cause === null) {", "if (subject.cause === null || cited.includes(marker)) {", m => {
       const s = m.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(x => x.id === SG_PLANTED.id)!;
@@ -2927,7 +2968,7 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
 
   test("M7: with a one-line body run on to the next closing brace, the edit in the caller reads ELSEWHERE and passes", async () => {
     const r = await withMutantControl(
-      'if (code[at]!.includes("{") && braces(code[at]!) === 0) return [first + at, first + at];',
+      'if (decl.endsWith("}") && braces(decl) === 0) return [first + at, first + at];',
       "",
       m => m.readReviewControl(ONE_LINE, payload([hitAt(ONE_LINE, 12, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
     );
@@ -2941,5 +2982,23 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
       m => m.readReviewControl(LINE_COMMENT, payload([hitAt(LINE_COMMENT, 11, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("M9: with the closing brace looked for in the code with comments removed, the string's `/*` runs the producer on and the caller reads ELSEWHERE", async () => {
+    const r = await withMutantControl(
+      'const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));',
+      'const end = code.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(code[at]!));',
+      m => m.readReviewControl(STRING_GLOB, payload([hitAt(STRING_GLOB, 16, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("M10: with a one-line body not required to end on its `}`, the braced signature is one line and the fix inside reads PRESERVES", async () => {
+    const r = await withMutantControl(
+      'decl.endsWith("}") && braces(decl) === 0',
+      'decl.includes("{") && braces(decl) === 0',
+      m => m.readReviewControl(BRACED_SIGNATURE, payload([hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "PRESERVES", false]);
   });
 });

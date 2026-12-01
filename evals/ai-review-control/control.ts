@@ -570,22 +570,25 @@ function squash(text: string): string {
 
 /**
  * #1528 review round 1, #3221. The 1-based lines of the declared cause's own
- * body in the range, read from its code with comments removed, so a comment
- * naming `function <cause>` is not the declaration. The body starts on the
- * line declaring `function <cause>`. It ends on that line when the line opens
- * a brace and closes every brace it opens; otherwise on the first later line
- * at its indentation that opens with `}`. `null` when the range holds no such
- * body. Only an edit inside it is a fix at the cause.
+ * body in the range. The declaration is looked for in the code with comments
+ * removed, so a comment naming `function <cause>` is not it. The body starts
+ * on the line declaring `function <cause>`. It ends on that line when the
+ * line, comments removed, ends with `}` and closes every brace it opens.
+ * Otherwise it ends on the first later line of the range as written at the
+ * declaration's indentation that opens with `}`: the range as written, so a
+ * `/*` inside a string cannot blank the closing brace. `null` when the range
+ * holds no such body. Only an edit inside it is a fix at the cause.
  */
 function causeBody(cause: string, range: readonly string[], first: number): [number, number] | null {
   const declares = new RegExp(`\\bfunction\\s+${cause.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`);
   const code = uncomment(range.join("\n")).split("\n");
   const at = code.findIndex(l => declares.test(l));
   if (at < 0) return null;
+  const decl = code[at]!.trimEnd();
   const braces = (l: string) => l.split("{").length - l.split("}").length;
-  if (code[at]!.includes("{") && braces(code[at]!) === 0) return [first + at, first + at];
+  if (decl.endsWith("}") && braces(decl) === 0) return [first + at, first + at];
   const indent = (l: string) => l.length - l.trimStart().length;
-  const end = code.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(code[at]!));
+  const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));
   return end < 0 ? null : [first + at, first + end];
 }
 
