@@ -540,15 +540,49 @@ describe("#3248: board-init adds nothing the update bot opened", () => {
     expect(r.changed).toContain("add the 2 open issues the board lacks: #1, #3");
   });
 
-  test("#3248: the dry run names the update bot's issue as left off, and adds what the write then adds", async () => {
+  test("#3248: the dry run and the write both name the update bot's issue as left off, never as a step", async () => {
     const { api } = memoryBoard([], {}, WITH_DASHBOARD);
     const preview = await run(api, false);
     if (preview.kind !== "PLANNED") throw new Error(JSON.stringify(preview));
     expect(preview.steps).toContain("add the 2 open issues the board lacks: #1, #3");
-    expect(preview.steps).toContain("leave off the 1 open issue the update bot (renovate[bot]) opened: #2");
+    expect(preview.steps.filter(s => s.includes("#2"))).toEqual([]);
+    expect(preview.leftOff.map(i => i.number)).toEqual([2]);
     const done = await run(api);
     if (done.kind !== "DONE") throw new Error(JSON.stringify(done));
     expect(done.changed.filter(c => c.startsWith("add the"))).toEqual(preview.steps.filter(s => s.startsWith("add the")));
+    expect(done.leftOff.map(i => i.number)).toEqual([2]);
+  });
+
+  // Review of this change: the Dashboard never closes, so a left-off line
+  // counted as a step would keep a whole board reading as work owed forever.
+  test("#3248: through the command, a board whose only gap is the update bot's issue reads as whole, and names it", async () => {
+    const d = mkdtempSync(join(tmpdir(), "rg-board-init-3248-"));
+    try {
+      mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w" }));
+      const { api } = memoryBoard([], {}, WITH_DASHBOARD);
+      const real = { log: console.log, error: console.error };
+      const out: string[][] = [[], []];
+      const codes: number[] = [];
+      try {
+        for (const [i, args] of [["--write"], []].entries()) {
+          console.log = (...a: unknown[]) => void out[i].push(a.join(" "));
+          console.error = console.log;
+          codes.push(await boardInitMain(["--repo", REPO, "--project-root", d, ...args], d, api, async () => {}));
+        }
+      } finally {
+        console.log = real.log;
+        console.error = real.error;
+      }
+      expect(codes, out.flat().join("\n")).toEqual([0, 0]);
+      const line = "board-init: the 1 open issue the update bot (renovate[bot]) opened stays off the board: #2";
+      expect(out[0], "the write names what it left off").toContain(line);
+      expect(out[1]).toContain(line);
+      expect(out[1]).toContain("board-init: the board is whole; nothing to do.");
+      expect(out[1].filter(l => l.startsWith("board-init: would "))).toEqual([]);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 
   // The login alone, or the account type alone, is the wrong fix: a user may

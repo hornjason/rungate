@@ -140,10 +140,15 @@ export function describeAdds(issues: readonly OpenIssue[]): string {
   return `add the ${issues.length} ${noun} the board lacks: ${issues.map(i => `#${i.number}`).join(", ")}`;
 }
 
-/** The preview's line for what the update bot opened, which no path adds (#3248). */
+/**
+ * The line for what the update bot opened, which board-init never adds
+ * (#3248). Not a step: the Dependency Dashboard never closes, so counting it
+ * as one would leave a whole board reading as work owed. The preview and the
+ * write both print it, as board-intake's notice does.
+ */
 export function describeLeftOff(issues: readonly OpenIssue[]): string {
-  const noun = issues.length === 1 ? "open issue" : "open issues";
-  return `leave off the ${issues.length} ${noun} the update bot (${UPDATE_BOT_LOGIN}) opened: ${issues.map(i => `#${i.number}`).join(", ")}`;
+  const one = issues.length === 1;
+  return `the ${issues.length} ${one ? "open issue" : "open issues"} the update bot (${UPDATE_BOT_LOGIN}) opened ${one ? "stays" : "stay"} off the board: ${issues.map(i => `#${i.number}`).join(", ")}`;
 }
 
 /**
@@ -246,8 +251,8 @@ export function boardPlan(p: ProjectReading, repo: string, fresh: boolean): { st
 }
 
 export type BoardInitResult =
-  | { kind: "PLANNED"; steps: string[] }
-  | { kind: "DONE"; projectId: string; fields: { Status: string; Criteria: string }; changed: string[] }
+  | { kind: "PLANNED"; steps: string[]; leftOff: OpenIssue[] }
+  | { kind: "DONE"; projectId: string; fields: { Status: string; Criteria: string }; changed: string[]; leftOff: OpenIssue[] }
   | { kind: "UNMEASURED"; why: string; changed: string[] };
 
 async function apply(api: BoardApi, projectId: string, repo: string, s: BoardStep): Promise<void> {
@@ -281,11 +286,8 @@ async function missingIssues(api: BoardApi, repo: string, held: ReadonlySet<stri
   return { lacking: off.filter(i => !updateBotAuthored(i.author)), leftOff: off.filter(i => updateBotAuthored(i.author)) };
 }
 
-/** The preview's membership lines, from missingIssues's one list. */
-const membershipSteps = ({ lacking, leftOff }: { lacking: OpenIssue[]; leftOff: OpenIssue[] }): string[] => [
-  ...(lacking.length > 0 ? [describeAdds(lacking)] : []),
-  ...(leftOff.length > 0 ? [describeLeftOff(leftOff)] : []),
-];
+/** The preview's add step, when there is anything to add. */
+const addSteps = (lacking: readonly OpenIssue[]): string[] => (lacking.length > 0 ? [describeAdds(lacking)] : []);
 
 export async function boardInit(opts: {
   repo: string;
@@ -320,7 +322,7 @@ export async function boardInit(opts: {
           // A board not made yet holds nothing, so it lacks whatever
           // missingIssues names against an empty held set: the write's own
           // list, never a copy of it (review of #2991, #2998).
-          const membership = await missingIssues(api, repo, new Set());
+          const { lacking, leftOff } = await missingIssues(api, repo, new Set());
           return {
             kind: "PLANNED",
             steps: [
@@ -332,8 +334,9 @@ export async function boardInit(opts: {
               describeStep({ kind: "set-status-options", fieldId: "", options: [], added: [...BOARD_STATUS_OPTIONS], replace: true }, repo),
               ...(["create-criteria-field", "create-view"] as const).map(kind => describeStep({ kind }, repo)),
               ...AUTOMATIONS_OFF.map(name => `turn off the built-in automation "${name}"`),
-              ...membershipSteps(membership),
+              ...addSteps(lacking),
             ],
+            leftOff,
           };
         }
         const id = await api.createProject(await api.ownerId(owner), title);
@@ -347,8 +350,8 @@ export async function boardInit(opts: {
     const plan = boardPlan(reading, repo, fresh);
     if ("why" in plan) return no(plan.why);
     if (!write) {
-      const membership = await missingIssues(api, repo, new Set(await api.issueItems(reading.id)));
-      return { kind: "PLANNED", steps: [...plan.steps.map(s => describeStep(s, repo)), ...membershipSteps(membership)] };
+      const { lacking, leftOff } = await missingIssues(api, repo, new Set(await api.issueItems(reading.id)));
+      return { kind: "PLANNED", steps: [...plan.steps.map(s => describeStep(s, repo)), ...addSteps(lacking)], leftOff };
     }
 
     for (const s of plan.steps) {
@@ -378,7 +381,7 @@ export async function boardInit(opts: {
     // lacks is added; one GitHub refuses is named, and the read-back catches
     // an add that was accepted and did not stick — after waiting out the lag
     // in GitHub's item listing (#3202), so a slow read is not a lost add.
-    const { lacking } = await missingIssues(api, repo, new Set(await api.issueItems(after.id)));
+    const { lacking, leftOff } = await missingIssues(api, repo, new Set(await api.issueItems(after.id)));
     const added: OpenIssue[] = [];
     const refused: string[] = [];
     for (const issue of lacking) {
@@ -396,7 +399,7 @@ export async function boardInit(opts: {
       const absent = absentFrom(await readBack(() => api.issueItems(after.id), items => absentFrom(items).length === 0, sleep));
       if (absent.length > 0) return no(`after the writes ${absent.length} ${issueNoun(absent.length)} are still not on the board: ${numbers(absent)}`);
     }
-    return { kind: "DONE", projectId: after.id, fields: { Status: fieldId(after, STATUS_FIELD), Criteria: fieldId(after, CRITERIA_FIELD) }, changed };
+    return { kind: "DONE", projectId: after.id, fields: { Status: fieldId(after, STATUS_FIELD), Criteria: fieldId(after, CRITERIA_FIELD) }, changed, leftOff };
   } catch (e) {
     return no(`GitHub could not be read (${(e as Error).message})`);
   }

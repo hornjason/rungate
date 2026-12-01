@@ -21,7 +21,7 @@
  */
 import { resolve } from "path";
 
-import { boardInit, type BoardApi, type ProjectReading } from "../lib/board-init";
+import { boardInit, describeLeftOff, type BoardApi, type ProjectReading } from "../lib/board-init";
 import { readBoardProjectId } from "../lib/config-readers";
 import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
 import { createGitHubClient, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
@@ -231,6 +231,9 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
   const r = await boardInit({ repo, owner, boardId: readBoardProjectId(projectRoot), write, api: board, sleep });
   for (const c of r.kind === "PLANNED" ? [] : r.changed) console.log(`board-init: ${c}`);
   if (r.kind === "UNMEASURED") return refuse(r.why);
+  // #3248: named in the preview and the write alike, and never a step, so a
+  // board whose only gap is the Dependency Dashboard still reads as whole.
+  if (r.leftOff.length > 0) console.log(`board-init: ${describeLeftOff(r.leftOff)}`);
   if (r.kind === "PLANNED") {
     if (r.steps.length === 0) console.log("board-init: the board is whole; nothing to do.");
     for (const s of r.steps) console.log(`board-init: would ${s}`);
