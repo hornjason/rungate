@@ -14,7 +14,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -158,6 +158,42 @@ describe("a reading that could not be taken says so", () => {
     expect(readPrePrEvidence(window, A1, CMD, { limit: 4 }).reading).toBe("MEASURED");
   });
 
+  test("a limit above GitHub's 1000-result search cap is read as the cap: a page of 1000 never fills a limit of 5000, and is still cut", () => {
+    const page = (n: number) => Array.from({ length: n }, (_, i) => pr(i + 1, true));
+    const full = readPrePrEvidence(page(1000), A1, CMD, { limit: 5000 });
+    expect(full.reading).toBe("UNMEASURED");
+    expect(full.reason).toContain("GitHub's search cap of 1000");
+    // The control: one row short of the cap is a page GitHub did not cut, so the refusal above is the cap's.
+    expect(readPrePrEvidence(page(999), A1, CMD, { limit: 5000 }).reading).toBe("MEASURED");
+    // At the largest limit the script accepts, the cap is what bound the page, so the advice is not one the parser refuses.
+    const atCap = readPrePrEvidence(page(1000), A1, CMD, { limit: 1000 }).reason;
+    expect(atCap).toContain("GitHub's search cap of 1000");
+    expect(atCap).not.toContain("Raise the limit");
+  });
+
+  test("a window with a start and no page size is UNMEASURED: whether the page reaches back to its start cannot be told", () => {
+    // 30 rows is gh's default page: a library caller that names the start and not the size gets no fill check otherwise.
+    const page = Array.from({ length: 30 }, (_, i) => pr(i + 1, true));
+    const since = "2026-11-01T00:00:00Z";
+    const unsized = readPrePrEvidence(page, A1, CMD, { since });
+    expect(unsized.reading).toBe("UNMEASURED");
+    expect(unsized.reason).toContain("no page size");
+    // The control: the same page with the size it was fetched with, one above its rows, did not fill and reads MEASURED.
+    expect(readPrePrEvidence(page, A1, CMD, { since, limit: 31 }).reading).toBe("MEASURED");
+    // A window with no start has no start to fall short of, so the rows are the whole cohort the caller passed.
+    expect(readPrePrEvidence(page, A1, CMD).reading).toBe("MEASURED");
+  });
+
+  test("a filled saved page is told to be saved again, never to raise a limit that would re-read the same rows", () => {
+    const window = [pr(1, true), pr(2, true), pr(3, true)];
+    const filled = readPrePrEvidence(window, A1, CMD, { limit: 3, saved: true });
+    expect(filled.reading).toBe("UNMEASURED");
+    expect(filled.reason).toContain("Save it again with a larger limit");
+    expect(filled.reason).not.toContain("Raise the limit");
+    const capped = readPrePrEvidence(Array.from({ length: 1000 }, (_, i) => pr(i + 1, true)), A1, CMD, { limit: 1000, saved: true });
+    expect(capped.reason).toContain("Save it again over a narrower window");
+  });
+
   test("pull requests merged after the window's end are dropped, so a re-take reads the same cohort", () => {
     const window = [pr(1, true, { mergedAt: "2026-12-01T00:00:00Z" }), pr(2, false, { mergedAt: "2026-12-02T00:00:00Z" })];
     const r = readPrePrEvidence(window, A1, CMD, { until: "2026-12-01T00:00:00Z" });
@@ -167,7 +203,7 @@ describe("a reading that could not be taken says so", () => {
 
   test("pull requests merged before the window's start are dropped, whatever the source returned", () => {
     const window = [pr(1, false, { mergedAt: "2026-11-29T00:00:00Z" }), pr(2, true, { mergedAt: "2026-12-01T00:00:00Z" })];
-    const r = readPrePrEvidence(window, A1, CMD, { since: "2026-11-30T00:00:00Z" });
+    const r = readPrePrEvidence(window, A1, CMD, { since: "2026-11-30T00:00:00Z", limit: 200 });
     expect(r.rows.map(x => x.number)).toEqual([2]);
     expect(r.missing).toEqual([]);
   });
@@ -309,10 +345,11 @@ describe("the script", () => {
   const ROOT = join(import.meta.dir, "..");
   const run = (...args: string[]) => Bun.spawnSync(["bun", SCRIPT, ...args], { cwd: ROOT, env: { ...process.env, NO_COLOR: "1" } });
 
-  const saved = (items: unknown[]) => {
-    const dir = mkdtempSync(join(tmpdir(), "pre-pr-reading-"));
-    const path = join(dir, "prs.json");
-    writeFileSync(path, JSON.stringify(items));
+  const scratch = () => mkdtempSync(join(tmpdir(), "pre-pr-reading-"));
+  /** A page as `--save` writes it: gh's items with the limit and window they were fetched with. */
+  const saved = (items: unknown[], over: Record<string, unknown> = {}) => {
+    const path = join(scratch(), "prs.json");
+    writeFileSync(path, JSON.stringify({ limit: 30, since: "2026-11-01T00:00:00Z", until: null, prs: items, ...over }));
     return path;
   };
   const ghItem = (number: number, body: string, mergedAt: string, paths = ["lib/x.ts"]) => ({
@@ -340,11 +377,82 @@ describe("the script", () => {
     expect(r.exitCode).not.toBe(0);
   });
 
-  test("--since drops what merged before it, from a saved window too", () => {
-    const file = saved([ghItem(2, SHOWN_BODY, "2026-12-01T02:00:00Z"), ghItem(1, MISSING_BODY, "2026-11-01T01:00:00Z")]);
-    const r = run("--from", file, "--project", ROOT, "--since", "2026-11-30T00:00:00Z");
+  test("a saved page's own since drops what merged before it", () => {
+    const items = [ghItem(2, SHOWN_BODY, "2026-12-01T02:00:00Z"), ghItem(1, MISSING_BODY, "2026-11-01T01:00:00Z")];
+    const r = run("--from", saved(items, { since: "2026-11-30T00:00:00Z" }), "--project", ROOT);
     expect(r.stdout.toString()).toContain("1 of 1");
     expect(r.exitCode).toBe(0);
+  });
+
+  /** `n` owing pull requests that show the artefact, one an hour, the newest at 2026-11-30T23:00Z. */
+  const items = (n: number) => Array.from({ length: n }, (_, i) => ghItem(n - i, SHOWN_BODY, new Date(Date.UTC(2026, 10, 30, 23 - i)).toISOString()));
+  const savedPage = (n: number, limit = 30) => saved(items(n), { limit, since: "2026-11-23T00:00:00Z" });
+
+  test("a bare gh array is refused: it records no page size, and gh's default page is 30", () => {
+    // gh pr list --state merged --json ... with no -L: 30 rows, saved as gh printed them.
+    const path = join(scratch(), "prs.json");
+    writeFileSync(path, JSON.stringify(items(30)));
+    const r = run("--from", path, "--project", ROOT);
+    expect(r.stderr.toString()).toContain("is a bare gh array, which records no page size");
+    expect(r.stdout.toString()).not.toContain("MEASURED");
+    expect(r.exitCode).not.toBe(0);
+  });
+
+  test("--limit, --since or --until beside --from is refused: a size or window typed beside the file is only the operator's word", () => {
+    // The page was fetched with -L 30 and holds 30 rows; a typed --limit 100 used to read it MEASURED over 30.
+    for (const flag of [["--limit", "100"], ["--since", "2026-11-01"], ["--until", "2026-12-31"], ["--save", "x.json"]]) {
+      const r = run("--from", savedPage(30), ...flag, "--project", ROOT);
+      expect(r.stderr.toString()).toContain(`UNMEASURED: ${flag[0]} cannot be passed with --from`);
+      expect(r.stdout.toString()).not.toContain("MEASURED");
+      expect(r.exitCode).not.toBe(0);
+    }
+  });
+
+  test("a saved page that filled the limit it was fetched with is refused, as a fetched page is", () => {
+    const filled = run("--from", savedPage(30), "--project", ROOT);
+    expect(filled.stderr.toString()).toContain("UNMEASURED: the page held 30 pull requests, its limit of 30");
+    // A larger limit over the same file would read the same 30 rows, so the advice is to save it again.
+    expect(filled.stderr.toString()).toContain("Save it again with a larger limit");
+    expect(filled.stderr.toString()).not.toContain("Raise the limit");
+    expect(filled.exitCode).not.toBe(0);
+    // The control: one row short of the limit is a page gh did not cut, so the refusal above is the fill check's.
+    const short = run("--from", savedPage(29), "--project", ROOT);
+    expect(short.stdout.toString()).toContain(`${A1}: MEASURED over 29`);
+    expect(short.exitCode).toBe(0);
+  });
+
+  test("a saved file is refused field by field when it is not a page --save wrote", () => {
+    const cases: [Record<string, unknown>, string][] = [
+      [{ limit: undefined }, "its limit is undefined"],
+      [{ limit: 0 }, "its limit is 0"],
+      [{ limit: 1001 }, "its limit is 1001"],
+      [{ since: "2026-11-23" }, "its since is \"2026-11-23\""],
+      [{ until: "soon" }, "its until is \"soon\""],
+    ];
+    for (const [over, says] of cases) {
+      const r = run("--from", saved(items(2), over), "--project", ROOT);
+      expect(r.stderr.toString()).toContain("is not a page --save wrote");
+      expect(r.stderr.toString()).toContain(says);
+      expect(r.exitCode).not.toBe(0);
+    }
+  });
+
+  test("--save writes the page with the limit and window it was fetched with, and --from reads the same reading back", () => {
+    // A stand-in gh on PATH: it records the arguments it was given and prints a page of 29.
+    const bin = scratch();
+    writeFileSync(join(bin, "page.json"), JSON.stringify(items(29)));
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${bin}/args"\ncat "${bin}/page.json"\n`, { mode: 0o755 });
+    const env = { ...process.env, NO_COLOR: "1", PATH: `${bin}:${process.env.PATH}` };
+    const out = join(scratch(), "saved.json");
+    const fetched = Bun.spawnSync(["bun", SCRIPT, "--since", "2026-11-23", "--limit", "30", "--save", out, "--project", ROOT], { cwd: ROOT, env });
+    expect(fetched.stdout.toString()).toContain(`${A1}: MEASURED over 29`);
+    expect(fetched.exitCode).toBe(0);
+    expect(readFileSync(join(bin, "args"), "utf8")).toContain("-L\n30\n");
+    const page = JSON.parse(readFileSync(out, "utf8"));
+    expect([page.limit, page.since, page.until, page.prs.length]).toEqual([30, "2026-11-23T00:00:00Z", null, 29]);
+    const reread = run("--from", out, "--project", ROOT);
+    expect(reread.stdout.toString()).toBe(fetched.stdout.toString());
+    expect(reread.exitCode).toBe(0);
   });
 
   test("without --from it needs --since: a window with no start names no cohort", () => {
