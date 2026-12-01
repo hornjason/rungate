@@ -242,7 +242,7 @@ const CLEAN_PR_SCORES_WHAT =
   "control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited " +
   "tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above " +
   "the lowest rate an earlier compared entry measured for it by more than one draw at the larger of the two Ns, and " +
-  "never when that lowest rate is zero and the latest is not (ADR-037), or when any entry cites an UNMEASURED draw or excludes an " +
+  "always when that lowest rate is zero and the latest is not (ADR-037), or when any entry cites an UNMEASURED draw or excludes an " +
   "unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
   "clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or " +
   "nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest " +

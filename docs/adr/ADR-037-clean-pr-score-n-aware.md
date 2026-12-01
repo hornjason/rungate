@@ -15,7 +15,7 @@ updated: 2026-12-01
 
 | Fact | Reading | How it was read |
 |---|---|---|
-| The scorer reads any rise at any N as REGRESSION | `compareCleanPrScores` computes `l.fired * measured(p) > p.fired * measured(l)` against the lowest earlier rate for the subject, and any `true` makes the verdict REGRESSION | `evals/ai-review-control/clean-pr-score.ts`, `compareCleanPrScores` |
+| Before this change the scorer read any rise at any N as REGRESSION | `compareCleanPrScores` computed `l.fired * measured(p) > p.fired * measured(l)` (an expression this change replaces with the cross-multiplied `step`) against the lowest earlier rate for the subject, and any `true` makes the verdict REGRESSION | `evals/ai-review-control/clean-pr-score.ts`, `compareCleanPrScores` |
 | What that did on 2026-12-01 | CRC-A4's ninth readings (#3358, #3387-#3390) re-measured `suite-lock-redirect/clean` as FIRED 2 of 2, against 1 of 2 in the 2026-11-30 score. The third score reads REGRESSION and "the latest recorded score has not risen" in `test/clean-pr-score.test.ts` goes red | #3392's body |
 | What a draw is worth at N = 2 | 1 of 2 to 2 of 2 is one draw. The move is 0.5 in rate, and it is the smallest move N = 2 can show | arithmetic on the two readings |
 | Where the first FIRED draw differs | 0 of 2 to 1 of 2 is also one draw, and it is not noise in the same sense: the floor had never fired, and the existing cases (`0 of 2 → 1 of 2 — ROSE`) hold it a regression | `test/clean-pr-score.test.ts`, "a later draw that blocks on a changed line is a REGRESSION" |
