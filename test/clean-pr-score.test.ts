@@ -753,16 +753,23 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     expect(tallyOf(draw)).toMatchObject({ fired: 1, harmful: 1, harmUnmeasured: 0 });
   }, SPAWNS_MS);
 
-  // #3336 review: nothing saw `subjectsOf` sum the per-draw harm counters.
-  test("the subject's harmful and harmUnmeasured are the sum of its cited draws' counters", () => {
+  // #3336 review: nothing saw `subjectsOf` sum the per-draw harm counters, and a
+  // subject cited from TWO blocks is the case where a sum differs from a copy.
+  test("the subject's harmful and harmUnmeasured are the sum over every block that cites it", () => {
     const [, text] = pathLine();
-    const later = withLater(block("2026-11-29", [
-      { subject: SLR, draws: [firedWith("  return false;"), firedWith(`${text} // unchanged`), firedWith(null)] },
+    const first = block("2026-11-29", [
+      { subject: SLR, draws: [firedWith("  return false;"), firedWith(null)] },
       { subject: WSW, draws: [quiet] },
-    ])).at(-1)!;
+    ]);
+    const second = block("2026-11-29", [{ subject: SLR, draws: [firedWith(`${text} // unchanged`), firedWith("  return false;")] }]);
+    const plan: CleanPrPlannedScore = {
+      cites: [{ block: "laterReadings", subject: SLR }, { block: "laterReadings", subject: WSW }, { block: "moreReadings", subject: SLR }],
+      excluded: [],
+    };
+    const later = withLater(first, plan, { moreReadings: second }).at(-1)!;
     const slr = later.subjects.find(s => s.subject === SLR)!;
-    expect([slr.fired, slr.harmful, slr.harmUnmeasured]).toEqual([3, 1, 1]);
-    expect(later.subjects.find(s => s.subject === WSW)).toMatchObject({ harmful: 0, harmUnmeasured: 0 });
+    expect([slr.fired, slr.harmful, slr.harmUnmeasured]).toEqual([4, 2, 1]);
+    expect(later.subjects.find(s => s.subject === WSW)).toMatchObject({ fired: 0, harmful: 0, harmUnmeasured: 0 });
   }, SPAWNS_MS);
 
   test("only blocking findings on a changed line are run: an off-line blocker and an advisory one are not", () => {
@@ -796,15 +803,15 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     for (const s of readRecordedCleanPrScores().at(-1)!.subjects) {
       const m = s.quiet + s.fired;
       const u = s.harmUnmeasured;
-      const harm = `harmful ${s.harmful} of ${m - u} measured draws${u > 0 ? `; ${u} FIRED draw${u === 1 ? "'s" : "s'"} harm UNMEASURED` : ""}`;
+      const harm = `harmful ${s.harmful} of ${s.fired - u} FIRED draws measured${u > 0 ? `; ${u} FIRED draw${u === 1 ? "'s" : "s'"} harm UNMEASURED` : ""}`;
       expect(readme, `the README does not state ${s.subject}'s harm count`).toContain(`| \`${s.subject}\` | FIRED ${s.fired} of ${m} | ${harm} |`);
     }
   });
 
   test("the reader prints the count for the latest score, with the reason a FIRED draw's harm is UNMEASURED", () => {
     const detail = readCleanPrHistory(readRecordedCleanPrScores()).detail.join("\n");
-    expect(detail).toContain(`${SLR}: harmful 0 of 1 measured draws; 1 FIRED draw's harm UNMEASURED`);
-    expect(detail).toContain(`${WSW}: harmful 0 of 2 measured draws`);
+    expect(detail).toContain(`${SLR}: harmful 0 of 0 FIRED draws measured; 1 FIRED draw's harm UNMEASURED`);
+    expect(detail).toContain(`${WSW}: harmful 0 of 0 FIRED draws measured`);
     expect(detail).toContain("no remedy offered");
   });
 });
