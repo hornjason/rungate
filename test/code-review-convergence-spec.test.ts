@@ -34,7 +34,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { PLACEMENT_MEANINGS_HEADING, parsePlacementRows } from "../lib/spec-placement";
+import { PLACEMENT_MEANINGS_HEADING, outsidePhases, parsePlacementRows } from "../lib/spec-placement";
 
 const REPO = join(import.meta.dir, "..");
 const SPEC = "specs/CODE-REVIEW-CONVERGENCE-SPEC.md";
@@ -1132,13 +1132,19 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: every criterion has exactly one
   // lib/spec-placement.ts). Only the two rows whose reason concerns particular
   // criteria are read. "Not observable here" describes a class of statement,
   // and "Done" is a tick, so neither row names its members.
-  const REASONED = ["Blocked — needs a second person", "Not adopted — deliberate"];
+  // The set is derived from `outsidePhases`, the predicate the engine uses, so a
+  // new Blocked or Not adopted spelling is read without editing a list here.
+  const isReasoned = (placement: string): boolean =>
+    outsidePhases(placement) !== null &&
+    "outside" in (outsidePhases(placement) as object) &&
+    !placement.startsWith("Not observable here");
+  const REASONED = [...new Set(rows(body!).map(r => r.placement))].filter(isReasoned);
 
   /** Each criterion placed under a REASONED value whose meanings row names it neither by its whole id nor by the short form the row writes, the id without its prefix. */
   const unexplained = (src: string): string[] => {
     const reasons = meaningRows(src);
     return rows(src)
-      .filter(r => REASONED.includes(r.placement))
+      .filter(r => isReasoned(r.placement))
       .flatMap(r => {
         const reason = reasons.find(m => m.value === r.placement)?.reason ?? "";
         return r.ids.filter(
@@ -1152,7 +1158,7 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: every criterion has exactly one
       expect(meaningValues(body!), `the "${v}" meanings row is gone or renamed — rename it here too`).toContain(v);
     }
     expect(
-      rows(body!).filter(r => REASONED.includes(r.placement)).flatMap(r => r.ids).length,
+      rows(body!).filter(r => isReasoned(r.placement)).flatMap(r => r.ids).length,
       "nothing is placed under the reasoned values, so the case below is over nothing",
     ).toBeGreaterThan(3);
     expect(
@@ -1171,6 +1177,14 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: every criterion has exactly one
     );
     expect(planted, `the plant did not move ${id}`).not.toBe(body);
     expect(unexplained(planted)).toEqual([id]);
+
+    // A Blocked spelling no list here knows, defined with an empty reason, is
+    // refused too: the set comes from `outsidePhases`, not from two literals.
+    const respelled = planted
+      .replace(`placement: ${REASONED[0]}`, "placement: Blocked — waiting")
+      .replace(/^(\| \*\*Phase 5\*\* \|.*\n)/m, "$1| **Blocked — waiting** | |\n");
+    expect(respelled).not.toBe(planted);
+    expect(unexplained(respelled)).toContain(id);
   });
 
   test("a missing and a duplicated placement are both caught, so the cases above can fail", () => {
