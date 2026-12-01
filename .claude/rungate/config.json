@@ -45,6 +45,7 @@
   },
   "consumers": [],
   "ci": {
+    "reviewPin": "0.8.49",
     "reviewDepth": "standard",
     "bunVersion": "1.3.14",
     "runner": "ubuntu-24.04",
