@@ -204,7 +204,8 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
     ],
   },
   {
-    // #1661: the first reading taken without the answer key (#3089), so the
+    // #1661: the first answer-free reading of these subjects (#3089; the
+    // sixth readings were answer-free too, but of symptom-guard), so the
     // first score the reader compares (option B). described-defect/clean is
     // measured here for the first time.
     cites: [
