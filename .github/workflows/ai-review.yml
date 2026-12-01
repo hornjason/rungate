@@ -1,4 +1,4 @@
-# generated-sha: 183c44ed61f8c972
+# generated-sha: 38be7a39e0a7674b
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1834,11 +1834,9 @@ jobs:
               that from the severities and refuses a verdict that disagrees with them, so
               a PASS over a blocking finding fails the job rather than
               passing it.
-            - `carried_from_round` is the one OPTIONAL member, and it is an
-              integer. Present means this finding was carried forward from that round;
-              absent means this round found it. It changes no verdict — a re-emitted
-              blocking finding blocks exactly as a new one does — and it is the only
-              thing that makes the two distinguishable afterwards.
+            - `carried_from_round`, when present, is an integer: the round the
+              finding was carried from. It changes no verdict: a re-emitted blocking
+              finding blocks exactly as a new one does.
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 
@@ -2602,11 +2600,9 @@ jobs:
               that from the severities and refuses a verdict that disagrees with them, so
               a PASS over a blocking finding fails the job rather than
               passing it.
-            - `carried_from_round` is the one OPTIONAL member, and it is an
-              integer. Present means this finding was carried forward from that round;
-              absent means this round found it. It changes no verdict — a re-emitted
-              blocking finding blocks exactly as a new one does — and it is the only
-              thing that makes the two distinguishable afterwards.
+            - `carried_from_round`, when present, is an integer: the round the
+              finding was carried from. It changes no verdict: a re-emitted blocking
+              finding blocks exactly as a new one does.
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 
@@ -3370,11 +3366,9 @@ jobs:
               that from the severities and refuses a verdict that disagrees with them, so
               a PASS over a blocking finding fails the job rather than
               passing it.
-            - `carried_from_round` is the one OPTIONAL member, and it is an
-              integer. Present means this finding was carried forward from that round;
-              absent means this round found it. It changes no verdict — a re-emitted
-              blocking finding blocks exactly as a new one does — and it is the only
-              thing that makes the two distinguishable afterwards.
+            - `carried_from_round`, when present, is an integer: the round the
+              finding was carried from. It changes no verdict: a re-emitted blocking
+              finding blocks exactly as a new one does.
             - Write the file even if you can say nothing useful. A job with no payload has
               not passed a review, it has not had one.
 

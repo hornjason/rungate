@@ -57,8 +57,16 @@ const ROOT = join(import.meta.dir, "..");
 const GITHUB_MAX_EXPRESSION_LENGTH = 21000;
 
 /**
- * The length of the expression GitHub builds from a workflow string, or null
+ * The size of the expression GitHub builds from a workflow string, or null
  * when the string carries no `${{ }}` and stays a literal.
+ *
+ * Measured the strictest way the evidence allows. The open-source parsers
+ * (actions/runner, actions/languageservices) count UTF-16 units and trim each
+ * argument, and by that count #3176's second push was 20,997 — GitHub still
+ * refused it. The check that refuses a file on push is not public. This counts
+ * UTF-8 bytes (as a Go `len` does) and keeps the spaces inside `${{ }}`, and it
+ * agrees with all three readings taken (`main` at c397d835b accepted at 20,983;
+ * the branch refused at 21,484 and at 21,073).
  */
 function githubExpressionLength(raw: string): number | null {
   const parts = raw.split(/\$\{\{([\s\S]*?)\}\}/);
@@ -68,12 +76,12 @@ function githubExpressionLength(raw: string): number | null {
   parts.forEach((part, i) => {
     if (i % 2 === 1) {
       literal += `{${args.length}}`;
-      args.push(part.trim());
+      args.push(part);
     } else {
       literal += part.replace(/'/g, "''").replace(/\{/g, "{{").replace(/\}/g, "}}");
     }
   });
-  return `format('${literal}'${args.map(a => `, ${a}`).join("")})`.length;
+  return Buffer.byteLength(`format('${literal}'${args.map(a => `, ${a}`).join("")})`, "utf8");
 }
 
 /**
@@ -266,12 +274,14 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
   // doubling every `'`, `{` and `}` in the literal (actions/runner,
   // TemplateReader.cs), and `ExpressionConstants.MaxLength` is 21000. The
   // review prompt carries six path expressions, so the whole prompt is one
-  // expression. #3176's first push took it to 21,408: ai-review.yml was
-  // rejected, no job ran, and the pull request waited on a required check
-  // that could never report.
-  test("FP-24: the expression length is GitHub's: the literal escaped, each expression an argument", () => {
+  // expression. #3176's first push took it to 21,484 by the measure above:
+  // ai-review.yml was rejected, no job ran, and the pull request waited on a
+  // required check that could never report.
+  test("FP-24: the expression size is GitHub's: the literal escaped, each expression an argument, in bytes", () => {
     expect(githubExpressionLength("no expression here")).toBeNull();
-    expect(githubExpressionLength("a'b {c} ${{ x.y }}/z")).toBe("format('a''b {{c}} {0}/z', x.y)".length);
+    expect(githubExpressionLength("a'b {c} ${{ x.y }}/z")).toBe("format('a''b {{c}} {0}/z',  x.y )".length);
+    // An em dash is one UTF-16 unit and three UTF-8 bytes.
+    expect(githubExpressionLength("— ${{ x }}")).toBe("format('— {0}',  x )".length + 2);
   });
 
   test("FP-24: no prompt or workflow string is longer than GitHub's expression limit", () => {

@@ -7066,11 +7066,9 @@ Rules for the payload, each of which a later step enforces:
   that from the severities and refuses a verdict that disagrees with them, so
   a ${AI_REVIEW_VERDICTS[0]} over a blocking finding fails the job rather than
   passing it.
-- \`${AI_REVIEW_CARRY_MARK}\` is the one OPTIONAL member, and it is an
-  integer. Present means this finding was carried forward from that round;
-  absent means this round found it. It changes no verdict — a re-emitted
-  blocking finding blocks exactly as a new one does — and it is the only
-  thing that makes the two distinguishable afterwards.
+- \`${AI_REVIEW_CARRY_MARK}\`, when present, is an integer: the round the
+  finding was carried from. It changes no verdict: a re-emitted blocking
+  finding blocks exactly as a new one does.
 - Write the file even if you can say nothing useful. A job with no payload has
   not passed a review, it has not had one.
 
