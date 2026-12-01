@@ -550,6 +550,19 @@
         "test/status-view.test.ts"
       ],
       "issue": 3315
+    },
+    {
+      "owner": "w/2604-rg-w74",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "REVIEW.md",
+        "evals/ai-review-control/subjects/planted-cruft/subject.json",
+        "evals/ai-review-control/subjects/planted-cruft/planted.ts",
+        "evals/ai-review-control/subjects/planted-cruft/clean.ts",
+        "evals/ai-review-control/subjects/planted-cruft/baseline.ts",
+        "test/prompt-audit-lens.test.ts"
+      ],
+      "issue": 2604
     }
   ]
 }
