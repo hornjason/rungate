@@ -631,7 +631,16 @@ const UNCLAIMED_RATCHET = 150;
 // it counted, a reading of a stored data file that no registered pattern
 // expresses; the CRC-M14 describe in test/crc-reading.test.ts names it
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 233;
+// 233: CRC-C1 (#3156) ticked by `sync-sc-status --only CRC-C1` — the CodeQL
+// workflow the scaffold emits where ci.codeql is true, a reading of a
+// generated workflow's triggers, matrix and pins that no registered pattern
+// expresses; the CRC-C1 describes in test/security-review-workflow.test.ts
+// name it (2026-12-01).
+// 234: CRC-F3 (#3140) ticked by `sync-sc-status --only CRC-F3` — the rollback
+// drill's record in docs/guides/AI-REVIEW-ROLLBACK.md, a reading of a guide's
+// table that no registered pattern expresses; test/ai-review-review-pin.test.ts
+// names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 234;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

@@ -485,9 +485,11 @@ check proving it can fail against this file and not against a fixture.
 
 ### Layer 3 — security review
 
-- [ ] CRC-C1: Security review is a separate automated pass.
+- [x] CRC-C1: Security review is a separate automated pass.
       needs: test
       placement: Phase 6
+      proved-by: test/security-review-workflow.test.ts "CRC-C1: security review is a separate automated pass — CodeQL, generated beside ai-review"
+      fingerprint: f1fa00da
 - [ ] CRC-C2: A PR cannot merge while any bug-review or security-review finding is open.
       needs: test
       placement: Phase 6
@@ -1466,7 +1468,6 @@ Do not tick these, and do not count them as remaining work either.
 
 | Criterion | What exists | Why no test here can read it |
 |---|---|---|
-| CRC-C1 | The security review runs as a local Claude Code plugin an agent invokes per session. | It is not repo CI. `.github/workflows/` contains no security pass, so no artefact in this tree records that one ran. |
 | CRC-C2 | **The bug-review half holds.** `test` and `ai-review` are required contexts on `main` with `enforce_admins` on, so a blocking finding reds the check and the merge is refused. Read from the API on 2026-10-23. | Branch protection is GitHub state, not tree state. The security-review half does not hold at all — there is no security check to require. **`required_conversation_resolution` is `true`** (read 2026-10-25; this cell said `false` until then), so an open thread DOES block. **The producer has since landed** (2026-10-26): the generated workflow's step `Post this round's findings onto the diff` runs `ai-review-threads`, and #1614 carries four `github-actions`-authored review threads. The security-review half still does not hold, for its own reason — there is no security check to require — so the verdict is unchanged, but it no longer rests on the absent-producer claim. |
 | CRC-M2 | `REVIEW_OUTCOME_PLANTS` holds four findings whose outcome was established independently. | Expert confirmation is a human act, and those four grade the outcome sweep rather than an incident case set. |
 | CRC-H1, CRC-H3, CRC-H4, CRC-H5 | Statements about human judgement. | Nothing distinguishes them being honoured from them being ignored. |

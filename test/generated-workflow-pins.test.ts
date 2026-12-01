@@ -130,6 +130,9 @@ function generated(): { name: string; text: string }[] {
         {
           project: "pins-fixture",
           ci: {
+            // #3156: security-review.yml, and the two codeql-action pins in
+            // it, are emitted only where ci.codeql is true — the same trap.
+            codeql: true,
             vertex: {
               project: "fixture-vertex-project",
               workloadIdentityProvider:
