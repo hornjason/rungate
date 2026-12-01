@@ -677,7 +677,7 @@ acceptance test, so it is also the honest answer to *when is the engine done*
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
-- [ ] SC-2831: Ready draws an issue with no milestone when nothing open blocks it, nobody is assigned and it does not carry `needs-criterion`, ranked after every eligible issue in a placed phase and oldest first among its kind; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
+- [ ] SC-2831: Ready draws an issue with no milestone when nothing open blocks it, nobody is assigned, it does not carry `needs-criterion` and it is not the status view `scripts/status-view.ts` publishes, ranked after every eligible issue in a placed phase and oldest first among its kind; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
