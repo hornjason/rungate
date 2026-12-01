@@ -700,6 +700,21 @@ describe("CRC-E9: the tier standing is a reading — the window, N, each tier's 
     expect(lines.filter(l => l.startsWith("command: git "))).toHaveLength(1);
   }, CASE_TIMEOUT);
 
+  test("TS-6: a merge the classifier refuses counts toward no tier, and the reading counts it apart", () => {
+    const { dir } = climbed("tiers-unclassified");
+    git(dir, ["commit", "-q", "--allow-empty", "-m", "Nothing changed (#91)"], jan(12));
+    const r = run([...WINDOW, "--tiers"], dir);
+    expect(r.status, r.stderr).toBe(0);
+    const lines = r.stdout.split("\n");
+    expect(lines[0]).toStartWith("tier-standing: MEASURED — 22 merge(s), 0 revert(s) on main");
+    expect(lines).toContain(
+      "low: rung 1 of 2, ceiling 8 file(s) and 250 line(s) — 21 merge(s) read, 1 clean since it last moved, 0 revert(s) of its changes",
+    );
+    expect(lines).toContain(
+      "unclassified: 1 merge(s) count toward no tier, because the classifier refused their change (an empty change, or a path git still quotes)",
+    );
+  }, CASE_TIMEOUT);
+
   test("TS-5: the registered usage names --tiers", () => {
     expect(CLI_COMMANDS["revert-rate"]?.usage).toContain("[--tiers]");
   });
