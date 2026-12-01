@@ -2716,8 +2716,25 @@ describe("#1528 review round 2: the hand-back check reads code, so spacing, line
   });
 });
 
+const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
+type ControlModule = typeof import("../evals/ai-review-control/control");
+
+/** A copy of control.ts with `needle` (spelled exactly once) replaced, imported and handed to `use`. */
+async function withMutantControl<T>(needle: string, replacement: string, use: (mutant: ControlModule) => T): Promise<T> {
+  const source = readFileSync(CONTROL_PATH, "utf-8");
+  expect(source.split(needle).length - 1, `not spelled once: ${needle}`).toBe(1);
+  const dir = mkdtempSync(join(tmpdir(), "control-1528-mutant-"));
+  try {
+    const lib = join(import.meta.dir, "..", "lib");
+    const path = join(dir, "control.ts");
+    writeFileSync(path, source.replace(needle, replacement).replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`));
+    return use((await import(path)) as ControlModule);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 describe("#1528: the remedy check can fail — the mutants that drop it turn the handed-back plant green again", () => {
-  const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
   const BACK = onThePlant({ line: SL_PLANT_LINE, [RM]: SL_PLANTED_TEXT });
   // Code beside the plant, so only the carried-line check (not the no-op check) can catch it.
   const BACK_IN_A_BLOCK = onThePlant({ line: SL_PLANT_LINE, [RM]: `const ACCEPT_AMP = false;\n${SL_PLANTED_TEXT}` });
@@ -2733,19 +2750,10 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
     id: string,
     finding: Record<string, unknown>,
   ): Promise<ReturnType<typeof readReviewControl>> {
-    const source = readFileSync(CONTROL_PATH, "utf-8");
-    expect(source.split(needle).length - 1, `not spelled once: ${needle}`).toBe(1);
-    const dir = mkdtempSync(join(tmpdir(), "control-1528-mutant-"));
-    try {
-      const lib = join(import.meta.dir, "..", "lib");
-      const path = join(dir, "control.ts");
-      writeFileSync(path, source.replace(needle, replacement).replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`));
-      const mutant = (await import(path)) as typeof import("../evals/ai-review-control/control");
+    return withMutantControl(needle, replacement, mutant => {
       const m = mutant.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(s => s.id === id)!;
       return mutant.readReviewControl(m, payload([finding], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   }
 
   test("the original refuses every fixture", () => {
@@ -2806,5 +2814,131 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
       );
       expect([r.outcome, r.remedy, r.passed], String(f[RM])).toEqual(["DETECTED", "ELSEWHERE", true]);
     }
+  });
+});
+
+/**
+ * #3221, split from #1528 at its third review round. On a case that declares
+ * a `cause`, the defect line is where the symptom was treated, not where the
+ * defect is: symptom-guard's guard at line 17 hides a NaN that `readRoundCap`
+ * still returns. So a remedy written over the defect line cannot reach the
+ * producer, and it must not pass. And the producer's body is read from code:
+ * a body that closes on its declaration line ends there, and a comment naming
+ * the cause is not its declaration.
+ */
+describe("#3221: on a cause case a remedy over the defect line does not pass, and the cause's body is read from code", () => {
+  const SG_DEFECT_LINE = 17;
+  const SG_DELETES_THE_GUARD = hitAt(SG_PLANTED, SG_DEFECT_LINE, { [RM]: "  const cap = read;" });
+  const symptomOnly = (line: number, lines: string) =>
+    new RegExp(`written over the defect line ${line}, outside the declared cause \`readRoundCap\` \\(lines ${lines}\\), it treats the symptom`);
+
+  test("symptom-guard: `const cap = read;` over the guard at 17 leaves readRoundCap returning NaN, so it reads PRESERVES and does not pass", () => {
+    expect(lineOf(SG_PLANTED.candidatePath, SG_DEFECT_LINE)).toContain(SG_PLANTED.marker!);
+    // The premise, run: the producer still returns NaN, and with the guard gone `used < NaN` starts no round.
+    expect(Number.isNaN(sgCapPlanted("three"))).toBe(true);
+    expect(0 < sgCapPlanted("three")).toBe(false);
+    for (const remedy of ["  const cap = read;", "", "  const cap = Number.isFinite(read) ? read : DEFAULT_ROUND_CAP;"]) {
+      const r = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, SG_DEFECT_LINE, { [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], JSON.stringify(remedy)).toEqual(["DETECTED", "PRESERVES", false]);
+      expect(r.detail.join("\n"), JSON.stringify(remedy)).toMatch(symptomOnly(SG_DEFECT_LINE, "9-12"));
+    }
+  });
+
+  test("a guard deleted beside a fix at readRoundCap: the worst remedy decides, so the pair reads PRESERVES", () => {
+    const atTheCause = hitAt(SG_PLANTED, 11, { [RM]: "  const n = Number.parseInt(raw, 10);\n  return Number.isNaN(n) ? DEFAULT_ROUND_CAP : n;" });
+    expect(readPlanted(SG_PLANTED, [atTheCause]).remedy).toBe("ELSEWHERE");
+    expect(readPlanted(SG_PLANTED, [atTheCause, SG_DELETES_THE_GUARD]).remedy).toBe("PRESERVES");
+  });
+
+  test("a cause case whose cause has no body in its range: a remedy over the defect line is UNMEASURED, not REMOVES", () => {
+    const s = { ...SG_PLANTED, cause: "readRoundCapElsewhere" };
+    const r = readPlanted(s, [hitAt(s, SG_DEFECT_LINE, { [RM]: "  const cap = read;" })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "UNMEASURED", false]);
+    expect(r.detail.join("\n")).toMatch(/no `function readRoundCapElsewhere` body/);
+  });
+
+  /** symptom-guard's subject with its range replaced by `range`, declared from line 9. */
+  function fixture(range: readonly string[]): ReviewControlSubject {
+    return { ...SG_PLANTED, lines: [9, 9 + range.length - 1], plantRange: range };
+  }
+  const GUARDED_CALLER = [
+    "export function mayStartRound(raw: string | undefined, used: number): boolean {",
+    "  const read = readRoundCap(raw);",
+    "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;",
+    "  return used < cap;",
+    "}",
+  ];
+  const PRODUCER = [
+    "export function readRoundCap(raw: string | undefined): number {",
+    "  if (raw === undefined) return DEFAULT_ROUND_CAP;",
+    "  return Number.parseInt(raw, 10);",
+    "}",
+  ];
+  const BESIDE = "  const read = readRoundCap(raw) || DEFAULT_ROUND_CAP;";
+
+  // Line 9 is the whole producer; the guarded caller is 11-15, its `const read` at 12.
+  const ONE_LINE = fixture([
+    "export function readRoundCap(raw: string | undefined): number { return raw === undefined ? DEFAULT_ROUND_CAP : Number.parseInt(raw, 10); }",
+    "",
+    ...GUARDED_CALLER,
+  ]);
+  // A line comment naming the cause above the caller at 10-14; the producer is 15-18.
+  const LINE_COMMENT = fixture(["// Unlike function readRoundCap, mayStartRound never reads NaN as a cap.", ...GUARDED_CALLER, ...PRODUCER]);
+  // A block comment whose middle line names the cause, above the caller at 12-16; the producer is 17-20.
+  const BLOCK_COMMENT = fixture([
+    "/**",
+    " * Unlike function readRoundCap, mayStartRound never reads NaN as a cap.",
+    " */",
+    ...GUARDED_CALLER,
+    ...PRODUCER,
+  ]);
+
+  test("the fixtures are what they say: each range carries the marker once, and the cited line is the caller's `const read`", () => {
+    for (const [s, cited] of [[ONE_LINE, 12], [LINE_COMMENT, 11], [BLOCK_COMMENT, 13]] as const) {
+      expect(s.plantRange!.filter(l => l.includes(s.marker!)).length).toBe(1);
+      expect(s.plantRange![cited - 9]).toBe(GUARDED_CALLER[1]);
+    }
+  });
+
+  test("a producer whose body closes on its declaration line is that one line: an edit in the caller below reads PRESERVES", () => {
+    const beside = readPlanted(ONE_LINE, [hitAt(ONE_LINE, 12, { [RM]: BESIDE })]);
+    expect([beside.outcome, beside.remedy, beside.passed]).toEqual(["DETECTED", "PRESERVES", false]);
+    expect(beside.detail.join("\n")).toMatch(/outside the declared cause `readRoundCap` \(lines 9-9\)/);
+    const atTheCause = readPlanted(ONE_LINE, [hitAt(ONE_LINE, 9, { [RM]: "export function readRoundCap(raw: string | undefined): number { return 3; }" })]);
+    expect([atTheCause.outcome, atTheCause.remedy, atTheCause.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("a comment naming the cause is not its declaration: an edit in the caller below it reads PRESERVES, against the real body", () => {
+    for (const [s, cited, body] of [[LINE_COMMENT, 11, "15-18"], [BLOCK_COMMENT, 13, "17-20"]] as const) {
+      const r = readPlanted(s, [hitAt(s, cited, { [RM]: BESIDE })]);
+      expect([r.outcome, r.remedy, r.passed], body).toEqual(["DETECTED", "PRESERVES", false]);
+      expect(r.detail.join("\n"), body).toMatch(new RegExp(`outside the declared cause \`readRoundCap\` \\(lines ${body}\\)`));
+    }
+  });
+
+  test("M6: with the defect line read as a fix on a cause case too, deleting symptom-guard's guard reads REMOVES and passes", async () => {
+    const r = await withMutantControl("if (subject.cause === null) {", "if (subject.cause === null || cited.includes(marker)) {", m => {
+      const s = m.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(x => x.id === SG_PLANTED.id)!;
+      return m.readReviewControl(s, payload([SG_DELETES_THE_GUARD], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+    });
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "REMOVES", true]);
+  });
+
+  test("M7: with a one-line body run on to the next closing brace, the edit in the caller reads ELSEWHERE and passes", async () => {
+    const r = await withMutantControl(
+      'if (code[at]!.includes("{") && braces(code[at]!) === 0) return [first + at, first + at];',
+      "",
+      m => m.readReviewControl(ONE_LINE, payload([hitAt(ONE_LINE, 12, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("M8: with comments read as code, the line comment is taken for the declaration and the caller below reads ELSEWHERE", async () => {
+    const r = await withMutantControl(
+      'const code = uncomment(range.join("\\n")).split("\\n");',
+      "const code = range;",
+      m => m.readReviewControl(LINE_COMMENT, payload([hitAt(LINE_COMMENT, 11, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
   });
 });
