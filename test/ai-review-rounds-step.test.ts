@@ -720,10 +720,14 @@ describe("AC-S6 (#1241): the cap bounds re-litigation, never the gate", () => {
       expect(Object.keys(sh.outputs), `${name}: the step wrote no round output`).toContain(
         AI_REVIEW_ROUND_OUTPUT,
       );
+      // The CLOSED set, not the absence of one name: an at-cap output brought
+      // back under another name is the same route. A new output that some
+      // later step genuinely reads belongs in this list, beside its reader.
       expect(
-        Object.keys(sh.outputs),
-        `${name}: the rounds step published the at-cap state as a step output`,
-      ).not.toContain("at_cap");
+        Object.keys(sh.outputs).sort(),
+        `${name}: the rounds step publishes an output beyond the round and the intent — ` +
+          `if it is the at-cap state, the round file is its one route (#1168)`,
+      ).toEqual([AI_REVIEW_INTENT_OUTPUT, AI_REVIEW_ROUND_OUTPUT].sort());
     }
     // The at-cap state still reaches the reviewer, so removing the output did
     // not remove the reading.

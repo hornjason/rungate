@@ -420,9 +420,10 @@ describe("#1469 AC-5: the rounds step on a push", () => {
       // `round` cannot tell that from a step that never ran.
       const written = readFileSync(outFile, "utf8");
       expect(written).toContain(`${AI_REVIEW_ROUND_OUTPUT}=\n`);
-      // The round file is the at-cap state's one route; the step publishes no
-      // at-cap output on any branch (#1168).
-      expect(written).not.toContain("at_cap=");
+      // A closed set: the round file is the at-cap state's one route, and the
+      // step publishes no at-cap output under any name (#1168).
+      const keys = written.split("\n").filter(Boolean).map(l => l.slice(0, l.indexOf("="))).sort();
+      expect(keys).toEqual([AI_REVIEW_INTENT_OUTPUT, AI_REVIEW_ROUND_OUTPUT].sort());
       expect(
         written,
         "the intent output was not declared, so the reviewer's prompt cannot tell " +
