@@ -269,7 +269,12 @@ interface LiveShort {
  * items still short after {@link LIVE_BOARD_REREADS} rounds, each carrying the
  * last take's output.
  */
-function retakeLiveItems(short: readonly LiveShort[], exec: Exec, wait: (round: number) => void): LiveShort[] {
+function retakeLiveItems(
+  short: readonly LiveShort[],
+  exec: Exec,
+  wait: (round: number) => void,
+  onUnmeasured: (i: LiveShort) => void = () => {},
+): LiveShort[] {
   return rereadShort(
     short,
     (items) => {
@@ -278,9 +283,10 @@ function retakeLiveItems(short: readonly LiveShort[], exec: Exec, wait: (round: 
         const still: LiveShort[] = [];
         for (const i of items) {
           const r = exec(i.verify, REREAD_COMMAND_BUDGET_MS, fresh);
-          // Anything but exit 0 stays short: a kill (null) or a missing tool
-          // (127) on a re-read is not a lag that cleared.
-          if (r.status !== 0) still.push({ ...i, report: refusal(i, r) });
+          // A missing tool (127) never read the board: UNMEASURED, as on the
+          // first take. A kill (null) stays short: not a lag that cleared.
+          if (r.status === COMMAND_NOT_FOUND) onUnmeasured(i);
+          else if (r.status !== 0) still.push({ ...i, report: refusal(i, r) });
         }
         return still;
       } finally {
@@ -323,7 +329,9 @@ function verifyDoneItems(stageList: readonly Stage[], exec: Exec, wait: (ms: num
         continue;
       }
       checked.push(item.id);
-      const r = exec(item.verify!);
+      // A live-board read gets the same budget a re-read has, so a hung API
+      // call is killed (null, short, re-read) rather than blocking the case.
+      const r = readsLiveBoard(item.verify!) ? exec(item.verify!, REREAD_COMMAND_BUDGET_MS) : exec(item.verify!);
       // 127 is "the tool is not here", which is not evidence the item
       // regressed. Counted apart so it can never read as a pass either.
       if (r.status === COMMAND_NOT_FOUND) {
@@ -342,7 +350,12 @@ function verifyDoneItems(stageList: readonly Stage[], exec: Exec, wait: (ms: num
 
   // A board that stays short through every re-read is reported with the last
   // take's output, and how long it was given.
-  for (const still of retakeLiveItems(liveShort, exec, () => wait(LIVE_BOARD_REREAD_WAIT_MS))) {
+  for (const still of retakeLiveItems(
+    liveShort,
+    exec,
+    () => wait(LIVE_BOARD_REREAD_WAIT_MS),
+    i => unmeasured.push(`${i.id}: ${i.verify} (could not run on a re-read)`),
+  )) {
     failed.push(
       `${still.report}\n     (still short after ${LIVE_BOARD_REREADS} re-reads, ${LIVE_BOARD_REREAD_WAIT_MS / 1000}s apart, ` +
         `each on a board produced afresh: this is the board, not a lag — #3246)`,
@@ -476,7 +489,7 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
   test("every live-board DONE item in the plan is recognised, so none escapes the re-read", () => {
     const named = stages
       .flatMap(s => s.items)
-      .filter(i => i.done && i.verify && /bin\/rungate\.ts board-conformance/.test(i.verify) && !/--list-readings/.test(i.verify));
+      .filter(i => i.done && i.verify && /board-conformance/.test(i.verify) && /--produce/.test(i.verify));
     expect(named.length, "the plan names no live-board item, so this case witnessed nothing").toBeGreaterThan(0);
     for (const i of named) expect(readsLiveBoard(i.verify!), `${i.id} reads the board and is not re-read`).toBe(true);
   });
@@ -570,7 +583,7 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
       const r = verifyDoneItems(planted("X2", body), run, (ms) => void waits.push(ms));
       expect(r.failed.length, "a genuinely short board passed because it was re-read").toBe(1);
       expect(r.failed[0]).toContain("X2 exited 1");
-      expect(r.failed[0], "the report carries the first take's output, not the last re-read's").toMatch(new RegExp(`take\\s+${1 + LIVE_BOARD_REREADS}\\b`));
+      expect(r.failed[0], "the report must carry the last re-read's output, not the first take's").toMatch(new RegExp(`take\\s+${1 + LIVE_BOARD_REREADS}\\b`));
       expect(r.failed[0]).toContain("still short");
       expect(waits.length, "every round waits first").toBe(LIVE_BOARD_REREADS);
       expect(waits.every((ms) => ms === LIVE_BOARD_REREAD_WAIT_MS)).toBe(true);
@@ -588,12 +601,14 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
     });
   });
 
-  test("verifyDoneItems: a missing tool on the first take is UNMEASURED, and a re-read that cannot run stays short", () => {
+  test("verifyDoneItems: a missing tool on the first take is UNMEASURED, and a re-read that cannot run is UNMEASURED, not red", () => {
     expect(verifyDoneItems(planted("X4", "exit 127"), run, noWait).unmeasured.length).toBe(1);
     // First take exits 1 (short); every re-read finds no tool (127).
     let takes = 0;
     const noTool: Exec = (cmd, t, d) => (takes++ === 0 ? run(cmd, t, d) : run("exit 127", t, d));
-    expect(verifyDoneItems(planted("X5", "exit 1"), noTool, noWait).failed.length, "a re-read that could not run read as a cleared lag").toBe(1);
+    const r5 = verifyDoneItems(planted("X5", "exit 1"), noTool, noWait);
+    expect(r5.failed, "a re-read that never read the board was reported as the board being short").toEqual([]);
+    expect(r5.unmeasured.length, "a re-read that could not run vanished instead of reading UNMEASURED").toBe(1);
   });
 });
 
