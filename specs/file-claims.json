@@ -435,6 +435,13 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3289
+    },
+    {
+      "owner": "w/3257-rg-w54",
+      "paths": [
+        "test/incident-review.test.ts"
+      ],
+      "issue": 3257
     }
   ]
 }
