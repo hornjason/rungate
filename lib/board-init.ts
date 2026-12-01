@@ -136,7 +136,18 @@ export function describeAdds(issues: readonly OpenIssue[]): string {
   return `add the ${issues.length} ${noun} the board lacks: ${issues.map(i => `#${i.number}`).join(", ")}`;
 }
 
+/**
+ * The waits before each re-read of the board's items, while an add is still
+ * not shown (#3202). GitHub lists a project's items a moment behind the adds
+ * it accepted: on 2026-11-30 the read straight after missed 1 of 243 adds,
+ * then 2 of 4, and a dry run moments later read the board whole. Refusing on
+ * that first read skipped the config write on a board that was whole. An add
+ * still absent after the last wait is UNMEASURED, as before. Fifteen seconds
+ * at most, spent only while something is absent.
+ */
 export const READ_BACK_WAITS_MS = [1000, 2000, 4000, 8000] as const;
+
+const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
 
 const numbers = (issues: readonly OpenIssue[]) => issues.map(i => `#${i.number}`).join(", ");
 const issueNoun = (n: number) => (n === 1 ? "open issue" : "open issues");
@@ -249,9 +260,11 @@ export async function boardInit(opts: {
   boardId: string | null;
   write: boolean;
   api: BoardApi;
+  /** How the read-back waits; a test passes one that records instead (#3202). */
   sleep?: (ms: number) => Promise<void>;
 }): Promise<BoardInitResult> {
   const { repo, owner, boardId, write, api } = opts;
+  const sleep = opts.sleep ?? pause;
   const changed: string[] = [];
   const no = (why: string): BoardInitResult => ({ kind: "UNMEASURED", why, changed: [...changed] });
 
@@ -324,7 +337,8 @@ export async function boardInit(opts: {
 
     // #2941: membership, once the board is whole. Every open issue the board
     // lacks is added; one GitHub refuses is named, and the read-back catches
-    // an add that was accepted and did not stick.
+    // an add that was accepted and did not stick — after waiting out the lag
+    // in GitHub's item listing (#3202), so a slow read is not a lost add.
     const lacking = await missingIssues(api, repo, new Set(await api.issueItems(after.id)));
     const added: OpenIssue[] = [];
     const refused: string[] = [];
@@ -339,8 +353,13 @@ export async function boardInit(opts: {
     if (added.length > 0) changed.push(describeAdds(added));
     if (refused.length > 0) return no(`GitHub refused to add ${refused.length} ${issueNoun(refused.length)} to the board: ${refused.join(", ")}`);
     if (lacking.length > 0) {
-      const held = new Set(await api.issueItems(after.id));
-      const absent = lacking.filter(i => !held.has(i.id));
+      let absent = lacking;
+      for (let read = 0; ; read++) {
+        const held = new Set(await api.issueItems(after.id));
+        absent = absent.filter(i => !held.has(i.id));
+        if (absent.length === 0 || read === READ_BACK_WAITS_MS.length) break;
+        await sleep(READ_BACK_WAITS_MS[read]);
+      }
       if (absent.length > 0) return no(`after the writes ${absent.length} ${issueNoun(absent.length)} are still not on the board: ${numbers(absent)}`);
     }
     return { kind: "DONE", projectId: after.id, fields: { Status: fieldId(after, STATUS_FIELD), Criteria: fieldId(after, CRITERIA_FIELD) }, changed };

@@ -33,6 +33,7 @@ import {
   ADR_ACCEPTED_DISPATCH_JOB,
   ADR_ACCEPTED_JOB,
   ADR_ACCEPTED_WORKFLOW_FILE,
+  MEMBERSHIP_STEP,
   boardInput,
   buildMergedGateScript,
   mergeWorkflowWarning,
@@ -426,9 +427,6 @@ describe("SC-2744: scaffold emits adr-accepted.yml as an owned workflow", () => 
  */
 const BOARD_STEP_IF = "${{ !cancelled() && steps.accepted.outputs.any == 'true' }}";
 
-/** The step that puts every open issue the board lacks on it, the plan's own included (#3202). */
-const MEMBERSHIP_STEP = "Put every open issue the board lacks on it";
-
 describe("#2239: the board steps run whether or not an earlier step refused", () => {
   const doc = Bun.YAML.parse(generated()) as any;
   const steps: any[] = doc.jobs[ADR_ACCEPTED_JOB].steps;
@@ -604,7 +602,7 @@ describe("SC-2738: an engine input that would read as something else is never wr
   });
 });
 
-describe("a repository with no board: every board step warns and passes instead of failing every accepted ADR", () => {
+describe("a repository with no board: both board-field steps warn and pass instead of failing every accepted ADR", () => {
   const doc = Bun.YAML.parse(generated()) as any;
   const steps: any[] = doc.jobs[ADR_ACCEPTED_JOB].steps;
   const runIn = (script: string, bunx: string) => {
@@ -623,7 +621,6 @@ describe("a repository with no board: every board step warns and passes instead 
   const noBoard = 'case "$*" in *board-id*) echo "UNMEASURED: no board — set board.id in the rungate config under /x. Nothing was printed." >&2; exit 2;; esac; exit 0';
 
   for (const [name, title, write] of [
-    [MEMBERSHIP_STEP, "Board membership", "board-init --repo o/r --write"],
     ["Criteria column on the board", "Criteria column", "board-mirror --project PVT_cfg --write"],
     ["Top up Ready from the new issues", "Ready top-up", "board-ready --repo o/r --project PVT_cfg --actor someone --top-up --write"],
   ] as const) {
@@ -665,13 +662,49 @@ describe("#3202: an accepted ADR's issues are put on the board by the run that f
     expect(step.env.GITHUB_TOKEN).toBe("${{ secrets.RUNGATE_PROJECT_TOKEN }}");
   });
 
-  test("#3202: it acts only on the board the config names, never on the variable alone", () => {
+  /** Run the step's script under bash -e with a stub bunx that logs each call. */
+  const runIn = (bunx: string, env: Record<string, string> = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-adr-accepted-membership-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "bunx"), `#!/usr/bin/env bash\necho "$*" >> "${join(dir, "calls.log")}"\n${bunx}\n`, { mode: 0o755 });
+      const r = spawnSync("bash", ["-e", "-c", String(step.run)], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { PATH: `${bin}:/usr/bin:/bin`, GITHUB_REPOSITORY: "o/r", RUNNER_TEMP: dir, ...env },
+      });
+      const calls = existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf-8").trim().split("\n") : [];
+      return { code: r.status, out: `${r.stdout}${r.stderr}`, calls: calls.map(c => c.replace(/^rungate@\S+ /, "")) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const noBoard = 'case "$*" in *board-id*) echo "UNMEASURED: no board — set board.id in the rungate config under /x. Nothing was printed." >&2; exit 2;; esac; exit 0';
+
+  test("#3202: a configured board.id runs board-init, which adds what the board lacks", () => {
+    const r = runIn('case "$*" in *board-id*) echo PVT_cfg;; esac; exit 0');
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls).toStrictEqual(["board-id", "board-init --repo o/r --write"]);
+  });
+
+  test("#3202: no board.id is a warning and exit 0, and board-init never runs, even with the variable set", () => {
     // board-init reads board.id from the config; with none it looks for a
-    // board by title and makes one when it finds none. The step resolves the
-    // board through board-id, so with no board.id it warns and stops, and a
-    // RUNGATE_PROJECT_ID variable naming a board cannot make it go on.
-    expect(step.env.PROJECT_ID).toBe("");
+    // board by title and makes one. A RUNGATE_PROJECT_ID variable is not a
+    // board.id, so it cannot make the step go on.
     expect(JSON.stringify(step.env)).not.toContain("vars.");
+    const r = runIn(noBoard, { PROJECT_ID: "PVT_var" });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("::warning title=Board membership::UNMEASURED — no board.id in the rungate config");
+    expect(r.calls).toStrictEqual(["board-id"]);
+  });
+
+  test("#3202: any other board-id refusal, or a board-init refusal, keeps the step red", () => {
+    const broken = runIn('case "$*" in *board-id*) echo "UNMEASURED: the config is malformed" >&2; exit 2;; esac; exit 0');
+    expect(broken.code).toBe(2);
+    expect(broken.calls).toStrictEqual(["board-id"]);
+    const refused = runIn('case "$*" in *board-id*) echo PVT_cfg;; *board-init*) exit 1;; esac; exit 0');
+    expect(refused.code).toBe(1);
   });
 });
 

@@ -29,6 +29,7 @@
  * step reads as satisfied, and a missing family is not "nothing to place".
  */
 import { boardProjectRun } from "./board-project-step";
+import { NO_BOARD_REFUSAL } from "./board-ready-workflow";
 import { CRITERION_LABEL_WORKFLOW_FILE } from "./criterion-label-workflow";
 
 /** The file this module generates, under `.github/workflows/`. */
@@ -44,12 +45,41 @@ export const ADR_ACCEPTED_JOB = "place-the-plan";
 export const ADR_ACCEPTED_DISPATCH_JOB = "start-successor-sweep";
 
 /**
- * The five commands, in the order each needs the one before it, after the
+ * The six commands, in the order each needs the one before it, after the
  * acceptance read (`plan-issues --accepted-since`). Each must be registered in
  * `lib/cli-commands.ts`, or the workflow calls a command `bin/rungate.ts`
  * refuses (#675's defect).
  */
-export const ADR_ACCEPTED_COMMANDS = ["plan-issues", "plan-spec", "plan-deps", "board-mirror", "board-ready"] as const;
+export const ADR_ACCEPTED_COMMANDS = ["plan-issues", "plan-spec", "plan-deps", "board-init", "board-mirror", "board-ready"] as const;
+
+/**
+ * The step that puts every open issue the board lacks on it, the plan's own
+ * included (#3202).
+ */
+export const MEMBERSHIP_STEP = "Put every open issue the board lacks on it";
+
+/**
+ * The membership step's script (#3202). board-init acts on the config's
+ * `board.id`, so that is what is read first, through board-id, and its
+ * no-board refusal ends the step with a warning. `boardProjectRun` is not used:
+ * it lets the RUNGATE_PROJECT_ID variable stand for the board, and board-init
+ * never reads the variable, so with only the variable set it would look for a
+ * board by title and make one.
+ */
+export function membershipRun(cli: string): string {
+  return [
+    'err="$RUNNER_TEMP/board-id.stderr"',
+    "code=0",
+    `${cli} board-id >/dev/null 2>"$err" || code=$?`,
+    `cat "$err" >&2`,
+    `if [ "$code" -ne 0 ] && grep -q '^${NO_BOARD_REFUSAL}' "$err"; then`,
+    `  echo "::warning title=Board membership::UNMEASURED — no board.id in the rungate config, so no issue was put on the board. board-init reads board.id only, never the RUNGATE_PROJECT_ID variable. Set board.id and this runs."`,
+    "  exit 0",
+    "fi",
+    `[ "$code" -eq 0 ] || exit "$code"`,
+    `${cli} board-init --repo "$GITHUB_REPOSITORY" --write`,
+  ].join("\n");
+}
 
 /** One engine input as the generator will write it, or why it will not. */
 export type BoardInput = { value: string } | { value: null; why: string };
@@ -371,11 +401,13 @@ ${buildMergedGateScript().split("\n").map(l => `          ${l}`).join("\n")}`;
 # #2046 (ADR-014 row 3), so a consumer gets step 3 of the four-step process and
 # this repository's copy is the generated one.
 #
-# The five commands, in the order each needs the one before it:
+# The six commands, in the order each needs the one before it:
 #
 #   plan-spec      the engine spec's milestones, so every row's milestone exists
 #   plan-issues    the ADR's Decomposition rows become issues, with blocked-by
 #   plan-deps      any declared link plan-issues did not write; never phase order
+#   board-init     every open issue the board lacks goes on it, because issues
+#                  created with GITHUB_TOKEN fire no board-intake.yml run (#3202)
 #   board-mirror   the Criteria column on the board
 #   board-ready    a Ready top-up, because issues created with GITHUB_TOKEN
 #                  fire no \`issues: opened\` run of board-ready.yml
@@ -385,7 +417,7 @@ ${buildMergedGateScript().split("\n").map(l => `          ${l}`).join("\n")}`;
 #
 # CREDENTIALS, SPLIT BY STEP. The issue, milestone and edge writes use the
 # job's own GITHUB_TOKEN, passed as GITHUB_TOKEN because plan-issues drops
-# GH_TOKEN. RUNGATE_PROJECT_TOKEN reaches only the two board steps, in their
+# GH_TOKEN. RUNGATE_PROJECT_TOKEN reaches only the three board steps, in their
 # own env (#1761). The first \`bunx\` runs in the acceptance step, which holds
 # no token, so the package is fetched before any step that holds the PAT.
 name: ADR accepted — place its plan on the board
@@ -458,16 +490,31 @@ ${opts.setupBunEnv}${fetchStep}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: ${cli} plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$PREFIX" --write
 
-      # The board steps. THE SECRET IS \`RUNGATE_PROJECT_TOKEN\`: board-mirror
-      # reads it as GITHUB_TOKEN, board-ready as BOARD_PROJECT_TOKEN. An absent
-      # secret is the empty string with no error, so each command's own
-      # UNMEASURED refusal is what reports it.
+      # The board steps. THE SECRET IS \`RUNGATE_PROJECT_TOKEN\`: board-init and
+      # board-mirror read it as GITHUB_TOKEN, board-ready as BOARD_PROJECT_TOKEN.
+      # An absent secret is the empty string with no error, so each command's
+      # own UNMEASURED refusal is what reports it.
       #
       # \`!cancelled()\` (#2239): an \`if:\` with no status function means
-      # \`success() && …\`, so a refusal in any step above skipped both of these
+      # \`success() && …\`, so a refusal in any step above skipped all of these
       # for every issue the merge had just created. Each reads the whole board
       # and writes only what is missing, so it never depends on an earlier step
       # succeeding. The run is still red when one of those failed.
+      #
+      # #3202: the issues plan-issues just filed were created with GITHUB_TOKEN,
+      # so board-intake.yml never ran for them, and the two steps after this
+      # one write only items already on the board. board-init owns membership
+      # (#2941): it adds every open issue the board lacks, these among them.
+      # It reads board.id from the config, never the RUNGATE_PROJECT_ID
+      # variable, and with no board.id it would look for a board by title and
+      # make one. So board.id is read first, and none is a warning.
+      - name: ${MEMBERSHIP_STEP}
+        if: \${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
+        env:
+          GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+        run: |
+${indent(membershipRun(cli))}
+
       - name: Criteria column on the board
         if: \${{ !cancelled() && steps.accepted.outputs.any == 'true' }}
         env:
