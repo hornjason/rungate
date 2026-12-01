@@ -335,6 +335,13 @@ describe("keep or drop, against the baseline", () => {
     expect(compareToBaseline(candidate, read(baseline), "change").verdict).toBe("KEEP");
   });
 
+  test("#3220: a path holding a separator is one path, not the files it looks like", () => {
+    // Fresh-context review: keys joined with ", " read these two rows as equal.
+    const baseline = movedWhere(measured(0), 10, ["lib/a.ts, lib/b.ts"]);
+    const candidate = movedWhere(measured(1), 10, ["lib/a.ts", "lib/b.ts"]);
+    expect(compareToBaseline(candidate, read(baseline), "change").verdict).toBe("UNMEASURED");
+  });
+
   test("#3220: a duplicated cause pairs its where lists as a multiset, not by first match", () => {
     const baseline = movedWhere(measured(0, [10, 10]), 10, ["lib/a.ts"]);
     const both = { ...baseline, cases: [baseline.cases[0]!, { ...baseline.cases[1]!, where: ["lib/b.ts"] }] };
@@ -568,6 +575,9 @@ describe("#3220: which findings reader scored, and whether the live gate runs it
    * gate workflow pinning a release that is tagged the way RELEASING.md tags
    * one (annotated, `v<version>`).
    */
+  /** What the reader uses (STEP), and what it does not: the reviewer's prompt, as in the real file. */
+  const STEP_V1 = 'export const STEP = "v1";\nexport const PROMPT = "review this change";\n';
+
   function checkout(opts: { pins?: string[]; tag?: boolean } = {}): string {
     const root = tmp();
     mkdirSync(join(root, "lib/scaffold"), { recursive: true });
@@ -583,7 +593,7 @@ describe("#3220: which findings reader scored, and whether the live gate runs it
         "",
       ].join("\n"),
     );
-    writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), 'export const STEP = "v1";\n');
+    writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), STEP_V1);
     const steps = (opts.pins ?? ["1.2.3"]).map(v => `      - run: bunx rungate@${v} ai-review-findings "$F"`);
     writeFileSync(join(root, ".github/workflows/ai-review.yml"), ["jobs:", "  r:", "    steps:", ...steps, ""].join("\n"));
     git(root, "init", "-q");
@@ -593,33 +603,56 @@ describe("#3220: which findings reader scored, and whether the live gate runs it
     return root;
   }
 
-  test("a checkout whose reader is byte-identical at the gate's tag is SAME, and names every file with its blob", () => {
-    const r = readFindingsReader(checkout());
+  test("a checkout whose reader is identical at the gate's tag is SAME, and names every file with its blob", async () => {
+    const r = await readFindingsReader(checkout());
     expect([r.match, r.gate], r.why).toEqual(["SAME", "rungate@1.2.3"]);
     // The prose "imports" were not followed: only the two real modules.
     expect(Object.keys(r.files)).toEqual(["lib/scaffold/ai-review-findings.ts", "lib/scaffold/ai-review-step.ts"]);
     for (const blob of Object.values(r.files)) expect(blob).toMatch(/^[0-9a-f]{40}$/);
   });
 
-  test("a change to a module the reader imports is DIFFERENT, naming the file", () => {
+  test("a change to what the reader uses from a module it imports is DIFFERENT, naming the file", async () => {
     const root = checkout();
-    writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), 'export const STEP = "v2";\n');
-    const r = readFindingsReader(root);
+    writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), STEP_V1.replace('"v1"', '"v2"'));
+    const r = await readFindingsReader(root);
     expect(r.match).toBe("DIFFERENT");
     expect(r.why).toContain("lib/scaffold/ai-review-step.ts");
     expect(r.why).not.toContain("ai-review-findings.ts");
   });
 
-  test("a module the reader newly imports, absent at the tag, is DIFFERENT, even uncommitted", () => {
+  test("a prompt edit beside the reader's constants, or a comment in the reader, is SAME: the code it runs did not change", async () => {
+    // Fresh-context review: ai-review-step.ts holds both the reader's constants
+    // and the reviewer's prompt, so comparing its bytes read every prompt
+    // change, the thing change mode exists to score, as a reader change.
+    const root = checkout();
+    writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), STEP_V1.replace("review this change", "review this change hard") + "export const ADDED = 1;\n");
+    const reader = join(root, "lib/scaffold/ai-review-findings.ts");
+    writeFileSync(reader, "// a comment\n" + readFileSync(reader, "utf-8"));
+    const r = await readFindingsReader(root);
+    expect(r.match, r.why).toBe("SAME");
+    expect(r.why).toContain("lib/scaffold/ai-review-step.ts");
+    expect(r.why).toContain("lib/scaffold/ai-review-findings.ts");
+  });
+
+  test("a .tsx beside the reader, which Bun resolves first, is the reader that runs, and is compared", async () => {
+    // Fresh-context review: hashing the .ts the script never loads read SAME.
+    const root = checkout();
+    writeFileSync(join(root, "lib/scaffold/ai-review-findings.tsx"), 'export const read = () => "shadowed";\n');
+    const r = await readFindingsReader(root);
+    expect(r.match).toBe("DIFFERENT");
+    expect(Object.keys(r.files)).toEqual(["lib/scaffold/ai-review-findings.tsx"]);
+  });
+
+  test("a module the reader newly imports, absent at the tag, is DIFFERENT, even uncommitted", async () => {
     const root = checkout();
     writeFileSync(join(root, "lib/scaffold/demote.ts"), "export const D = 1;\n");
     writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), 'export { D as STEP } from "./demote";\n');
-    const r = readFindingsReader(root);
+    const r = await readFindingsReader(root);
     expect(r.match).toBe("DIFFERENT");
     expect(r.why).toContain("lib/scaffold/demote.ts (absent at v1.2.3)");
   });
 
-  test("no tag for the pin, no pin, two pins, or a pin that is no exact version is UNMEASURED, saying which", () => {
+  test("no tag for the pin, no pin, two pins, or a pin that is no exact version is UNMEASURED, saying which", async () => {
     const cases: [string, string][] = [
       [checkout({ tag: false }), "v1.2.3"],
       [checkout({ pins: [] }), "ai-review-findings"],
@@ -627,19 +660,19 @@ describe("#3220: which findings reader scored, and whether the live gate runs it
       [checkout({ pins: ["latest"] }), "rungate@latest is not an exact version"],
     ];
     for (const [root, named] of cases) {
-      const r = readFindingsReader(root);
+      const r = await readFindingsReader(root);
       expect(r.match, named).toBe("UNMEASURED");
       expect(r.why, named).toContain(named);
     }
   });
 
-  test("a reader importing a package, or a module that is not there, is UNMEASURED, naming it", () => {
+  test("a reader importing a package, or a module that is not there, is UNMEASURED, naming it", async () => {
     const pkg = checkout();
     writeFileSync(join(pkg, "lib/scaffold/ai-review-step.ts"), 'import { z } from "zod";\nexport const STEP = z;\n');
     const missing = checkout();
     writeFileSync(join(missing, "lib/scaffold/ai-review-step.ts"), 'export { X as STEP } from "./gone";\n');
     for (const [root, named] of [[pkg, "zod"], [missing, "./gone"]] as const) {
-      const r = readFindingsReader(root);
+      const r = await readFindingsReader(root);
       expect(r.match, named).toBe("UNMEASURED");
       expect(r.why, named).toContain(named);
     }

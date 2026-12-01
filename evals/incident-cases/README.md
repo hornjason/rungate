@@ -157,10 +157,14 @@ Every reading also names the findings reader that scored it. `score.ts`
 imports the reader from its own checkout. The live gate adjudicates with the
 release that `.github/workflows/ai-review.yml` pins
 (`bunx rungate@<version> ai-review-findings`). The reading lists the files of
-the checkout's reader with their git blob ids. It reads **SAME** when each
-file is byte-identical at the release tag `v<version>`, **DIFFERENT** when
-one is not, and UNMEASURED when it cannot compare them, for example when
-the tags were not fetched. In `change` mode a pull request is KEEP or DROP
+the checkout's reader with their git blob ids. The script bundles the reader
+with only what it uses from its imports, once from the checkout and once
+from the release tag `v<version>`. It reads **SAME** when the two bundles
+are identical, **DIFFERENT** when they are not, and UNMEASURED when it
+cannot compare them, for example when the tags were not fetched. It compares
+bundles rather than files because the reader takes its constants from
+`lib/scaffold/ai-review-step.ts`, the file that also holds the reviewer's
+prompt, and a prompt edit is not a reader change. In `change` mode a pull request is KEEP or DROP
 only when its reader is SAME and the baseline was scored by the same
 release's reader. Otherwise the verdict is UNMEASURED, because a score the
 reader moved is not the reviewer's. To score a reader change on purpose, run

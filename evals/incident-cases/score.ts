@@ -60,9 +60,13 @@
  * adjudicates with the release `.github/workflows/ai-review.yml` pins
  * (`bunx rungate@<version> ai-review-findings`). Every reading names the
  * reader that scored it: the files of the checkout's reader, each with its
- * git blob id, the gate's release, and whether every file is byte-identical
- * at that release's tag `v<version>` (SAME), is not (DIFFERENT), or could not
- * be compared (UNMEASURED). In `change` mode a verdict is reached only when
+ * git blob id, the gate's release, and whether the code the reader runs is
+ * identical to that release's (SAME), is not (DIFFERENT), or could not be
+ * compared (UNMEASURED). The code is the reader bundled, tree-shaken, with
+ * what it uses from its imports, built from the checkout and from the
+ * release's tag `v<version>`: the reader imports its constants from the file
+ * that also holds the reviewer's prompt, and a prompt edit is not a reader
+ * edit. In `change` mode a verdict is reached only when
  * the reader is SAME and the baseline was scored by the same release's
  * reader; otherwise it is UNMEASURED, because a score the reader moved is
  * not the reviewer's (#3220). `--reader-change` says the run is scoring a
@@ -80,9 +84,10 @@
  * findings payload.
  */
 import { spawnSync } from "child_process";
-import { appendFileSync, readFileSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { isBuiltin } from "module";
-import { join, posix, resolve } from "path";
+import { tmpdir } from "os";
+import { join, relative, resolve, sep } from "path";
 
 import { readIncidentCases, type IncidentCaseReading } from "../../lib/incident-cases";
 import {
@@ -97,8 +102,11 @@ import {
 /** The accepted score, relative to a project root. */
 export const BASELINE_PATH = "evals/incident-cases/baseline.json";
 
-/** The findings reader this script imports, relative to the checkout it runs from. */
-export const READER_ENTRY = "lib/scaffold/ai-review-findings.ts";
+/**
+ * The findings reader this script imports, relative to the checkout it runs
+ * from, spelled as the import spells it: Bun resolves the extension.
+ */
+export const READER_ENTRY = "lib/scaffold/ai-review-findings";
 
 /** The workflow whose adjudication step pins the release the live gate reads findings with. */
 export const GATE_WORKFLOW = ".github/workflows/ai-review.yml";
@@ -309,8 +317,11 @@ export function parseBaseline(text: string): ScoreReading | { problems: string[]
   return problems.length > 0 ? { problems } : (parsed as unknown as ScoreReading);
 }
 
-/** A row's files the way the scorer compares them: the reader's spelling, each once, sorted. */
-const filesKey = (where: string[]) => [...new Set(where.map(w => normaliseRepoPath(w) ?? JSON.stringify(w)))].sort().join(", ");
+/**
+ * A row's files the way the scorer compares them: the reader's spelling, each
+ * once, sorted. JSON, not a join: a path may hold any separator a join uses.
+ */
+const filesKey = (where: string[]) => JSON.stringify([...new Set(where.map(w => normaliseRepoPath(w) ?? w))].sort());
 
 /**
  * Keep or drop a change, or hold or flag a daily reading, against the baseline.
@@ -347,14 +358,15 @@ export function compareToBaseline(
   // cause's where lists compare as a sorted multiset, so a duplicated cause
   // pairs by content rather than by position.
   const filesOf = (cases: CaseScore[], n: number) =>
-    cases
-      .filter(c => c.causedBy === n)
-      .map(c => filesKey(c.where))
-      .sort()
-      .join(" | ");
+    JSON.stringify(
+      cases
+        .filter(c => c.causedBy === n)
+        .map(c => filesKey(c.where))
+        .sort(),
+    );
   const movedRows = [...new Set(nowList)].filter(n => filesOf(baseline.reading.cases, n) !== filesOf(current.cases, n));
   if (movedRows.length > 0) {
-    const each = movedRows.map(n => `#${n} where was [${filesOf(baseline.reading.cases, n)}], now [${filesOf(current.cases, n)}]`);
+    const each = movedRows.map(n => `#${n} where was ${filesOf(baseline.reading.cases, n)}, now ${filesOf(current.cases, n)}`);
     return {
       verdict: "UNMEASURED",
       why: `the baseline scored the same cases over different files (${each.join("; ")}); a score a where edit moved is not the reviewer's; re-take it`,
@@ -402,55 +414,71 @@ function readBaselineAt(root: string, ref: string): BaselineRead | { problems: s
 
 // ── The reader ───────────────────────────────────────────────────────────
 
-/** A relative import's file, or `null` when it names none inside the checkout. */
-function resolveModule(root: string, spec: string): string | null {
-  const base = posix.normalize(spec);
-  if (base.startsWith("../") || posix.isAbsolute(base)) return null;
-  for (const candidate of [base, `${base}.ts`, base.replace(/\.js$/, ".ts"), `${base}/index.ts`]) {
-    try {
-      if (statSync(join(root, candidate)).isFile()) return candidate;
-    } catch {
-      // Not this spelling; try the next.
-    }
+/**
+ * The reader in `root` as one module: `READER_ENTRY`, resolved the way the
+ * script's own import resolves it, bundled with everything it uses from what
+ * it imports and nothing else. Tree-shaking is the point. `ai-review-step.ts`
+ * holds the constants the reader reads and the reviewer's prompt, so
+ * comparing its bytes would call a prompt edit a reader edit; comparing the
+ * bundle compares only the code the reader runs.
+ */
+async function bundleReader(root: string): Promise<{ code: string; files: string[] } | { why: string }> {
+  let entry: string;
+  try {
+    entry = Bun.resolveSync(`./${READER_ENTRY}`, root);
+  } catch {
+    return { why: `${READER_ENTRY} resolves to no module in ${root}` };
   }
-  return null;
+  let built: Awaited<ReturnType<typeof Bun.build>>;
+  try {
+    built = await Bun.build({
+      entrypoints: [entry],
+      root,
+      target: "bun",
+      packages: "external",
+      metafile: true,
+      // Not identifiers: minified names are handed out across the whole
+      // bundle, so one real change renames the rest and the diff of two
+      // bundles stops pointing at it.
+      minify: { whitespace: true, syntax: true, identifiers: false },
+    });
+  } catch (e) {
+    // A failed build throws an AggregateError whose message is only "Bundle failed".
+    const errors = (e as AggregateError).errors;
+    const detail = Array.isArray(errors) && errors.length > 0 ? errors.map(String).join("; ") : (e as Error).message;
+    return { why: `the reader in ${root} does not build (${detail})` };
+  }
+  if (!built.success || built.outputs.length !== 1) {
+    return { why: `the reader in ${root} does not build (${built.logs.map(String).join("; ")})` };
+  }
+  const code = await built.outputs[0]!.text();
+  const packages = new Bun.Transpiler({ loader: "js" })
+    .scanImports(code)
+    .map(i => i.path)
+    .filter(p => !isBuiltin(p));
+  if (packages.length > 0) {
+    return { why: `the reader imports the package ${packages.join(", ")}, whose version is the lockfile's and is not compared here` };
+  }
+  // The bundler names its inputs relative to the working directory.
+  const files = Object.keys(built.metafile?.inputs ?? {})
+    .map(f => relative(root, resolve(f)).split(sep).join("/"))
+    .sort();
+  if (files.length === 0) return { why: `the bundler named no file it read for the reader in ${root}` };
+  return { code, files };
 }
 
 /**
  * Which findings reader a run in `root` scores with, and whether it is the one
- * the live gate runs (#3220). The reader is `READER_ENTRY` and every module it
- * imports, followed through Bun's own import scanner: a regex over this much
- * prose reads a quoted `from "./x"` in a comment as an import. A package
- * import is UNMEASURED, because its version is the lockfile's and is not
- * compared here.
+ * the live gate runs (#3220): the checkout's reader bundled, against the same
+ * reader bundled from the gate's release tag. A package import is UNMEASURED,
+ * because its version is not compared.
  */
-export function readFindingsReader(root: string): ReaderReading {
+export async function readFindingsReader(root: string): Promise<ReaderReading> {
   const files: Record<string, string> = {};
   const unmeasured = (why: string, gate: string | null = null): ReaderReading => ({ files, gate, match: "UNMEASURED", why });
-  const scanner = new Bun.Transpiler({ loader: "ts" });
-  const seen = new Set<string>();
-  const queue = [READER_ENTRY];
-  while (queue.length > 0) {
-    const file = queue.shift()!;
-    if (seen.has(file)) continue;
-    seen.add(file);
-    let source: string;
-    try {
-      source = readFileSync(join(root, file), "utf-8");
-    } catch {
-      return unmeasured(`the reader's ${file} cannot be read in ${root}`);
-    }
-    for (const { path } of scanner.scanImports(source)) {
-      if (!path.startsWith(".")) {
-        if (isBuiltin(path)) continue;
-        return unmeasured(`${file} imports the package ${path}, whose version this comparison does not read`);
-      }
-      const next = resolveModule(root, posix.join(posix.dirname(file), path));
-      if (next === null) return unmeasured(`${file} imports ${path}, which names no file in the checkout`);
-      queue.push(next);
-    }
-  }
-  for (const file of [...seen].sort()) {
+  const now = await bundleReader(root);
+  if ("why" in now) return unmeasured(now.why);
+  for (const file of now.files) {
     const hashed = spawnSync("git", ["-C", root, "hash-object", "--", file], { encoding: "utf-8" });
     if (hashed.status !== 0) return unmeasured(`git could not hash ${file} (${(hashed.stderr || "").trim()})`);
     files[file] = hashed.stdout.trim();
@@ -481,18 +509,40 @@ export function readFindingsReader(root: string): ReaderReading {
   if (tagged.status !== 0) {
     return unmeasured(`git has no tag v${version} for ${gate} (a shallow clone, or tags not fetched), so its reader cannot be compared`, gate);
   }
-  const differs: string[] = [];
+
+  // Which files changed since the tag, said beside the verdict; never the verdict itself.
+  const changed: string[] = [];
   for (const [file, blob] of Object.entries(files)) {
     // ls-tree prints nothing for a path the tag lacks, and fails only when git cannot read the tag.
     const ls = spawnSync("git", ["-C", root, "ls-tree", tag, "--", file], { encoding: "utf-8" });
     if (ls.status !== 0) return unmeasured(`git could not read ${file} at v${version} (${(ls.stderr || "").trim()})`, gate);
     const released = ls.stdout.trim().split(/\s+/)[2];
-    if (released === undefined) differs.push(`${file} (absent at v${version})`);
-    else if (released !== blob) differs.push(file);
+    if (released === undefined) changed.push(`${file} (absent at v${version})`);
+    else if (released !== blob) changed.push(file);
   }
-  return differs.length === 0
-    ? { files, gate, match: "SAME", why: `every file of the checkout's reader is byte-identical at v${version}` }
-    : { files, gate, match: "DIFFERENT", why: `the checkout's reader differs from ${gate}'s: ${differs.join(", ")} changed since v${version}` };
+
+  // The release's tree, for the directories the checkout's reader reads from,
+  // bundled the same way. A release whose reader reaches outside them does not
+  // build, and reads UNMEASURED.
+  const scratch = mkdtempSync(join(tmpdir(), "incident-reader-"));
+  try {
+    const dirs = [...new Set(now.files.map(f => f.split("/")[0]!))];
+    const tar = join(scratch, "release.tar");
+    const archived = spawnSync("git", ["-C", root, "archive", "--format=tar", "-o", tar, tag, "--", ...dirs], { encoding: "utf-8" });
+    if (archived.status !== 0) return unmeasured(`git could not archive ${dirs.join(", ")} at v${version} (${(archived.stderr || "").trim()})`, gate);
+    const tree = join(scratch, "tree");
+    mkdirSync(tree);
+    const unpacked = spawnSync("tar", ["-xf", tar, "-C", tree], { encoding: "utf-8" });
+    if (unpacked.status !== 0) return unmeasured(`tar could not unpack v${version}'s tree (${(unpacked.stderr || "").trim()})`, gate);
+    const released = await bundleReader(tree);
+    if ("why" in released) return unmeasured(`${gate}'s reader cannot be bundled: ${released.why}`, gate);
+    const since = changed.length === 0 ? "no file of it changed" : `changed since: ${changed.join(", ")}`;
+    return released.code === now.code
+      ? { files, gate, match: "SAME", why: `the code the checkout's reader runs is identical to ${gate}'s (${since})` }
+      : { files, gate, match: "DIFFERENT", why: `the code the checkout's reader runs differs from ${gate}'s (${since})` };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /** One line naming the reader, for the log and the job summary. */
@@ -512,7 +562,10 @@ const USAGE =
 const oneLine = (s: string) => escapeAnnotation(s.replace(/\s+/g, " ").trim());
 
 /** `readReader` stands in for `readFindingsReader` in tests; the default reads this script's own checkout. */
-export async function main(argv: string[], readReader: (root: string) => ReaderReading = readFindingsReader): Promise<number> {
+export async function main(
+  argv: string[],
+  readReader: (root: string) => ReaderReading | Promise<ReaderReading> = readFindingsReader,
+): Promise<number> {
   const opts: Record<string, string> = {};
   let annotate = false;
   let readerChange = false;
@@ -566,7 +619,7 @@ export async function main(argv: string[], readReader: (root: string) => ReaderR
     set: readIncidentCases(root),
     reviewer,
     date,
-    reader: readReader(SCRIPT_ROOT),
+    reader: await readReader(SCRIPT_ROOT),
     payload: n => {
       try {
         return readFileSync(join(findingsDir, `${n}.json`), "utf-8");
