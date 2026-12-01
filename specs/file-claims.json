@@ -433,7 +433,8 @@
         ".github/workflows/reviewer-eval.yml",
         "evals/incident-cases/README.md",
         "evals/incident-cases/score.ts",
-        "test/incident-score.test.ts"
+        "test/incident-score.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 1659
     }
