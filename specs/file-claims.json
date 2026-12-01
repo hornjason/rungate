@@ -526,6 +526,19 @@
       "issue": 1659
     },
     {
+      "owner": "w/3127-rg-w65",
+      "paths": [
+        "lib/incident-cases.ts",
+        "scripts/incident-candidates.ts",
+        ".github/workflows/incident-gap.yml",
+        "test/incident-gap.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3127
+    },
+    {
       "owner": "w/3315-rg-w63",
       "paths": [
         "lib/board-ready-rule.ts",
