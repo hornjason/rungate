@@ -29,7 +29,8 @@
  *
  * ## What it changes on a board it did not make
  *
- * Nothing it did not add. An adopted board keeps every field and option, with
+ * Nothing it did not add, except the built-in automations in AUTOMATIONS_OFF,
+ * which it deletes when enabled. An adopted board keeps every field and option, with
  * their ids, and gains only the missing lanes, the Criteria field, a board
  * view, and every open issue of the repository it does not hold yet (#2941),
  * except what the update bot opened (#3248). It never removes an item. GitHub's default Status options are replaced only on rungate's own
@@ -78,7 +79,8 @@ export const AUTO_ADD_AUTOMATION = "Auto-add to project";
  * `board-intake` already adds what the board should hold and skips the bot's
  * (SC-2828), so Auto-add off leaves it the one producer. It turns off only
  * when enabled; one that is already off is left as it is. Decided by default
- * on #3280, reversible by re-enabling it on the board's Workflows page and
+ * on #3280. The turn-off is a deletion (`deleteProjectV2Workflow`), so it is
+ * undone by recreating the workflow on the board's Workflows page, and by
  * removing the name here.
  */
 export const AUTOMATIONS_OFF = ["Item closed", "Pull request linked to issue", AUTO_ADD_AUTOMATION] as const;
@@ -346,9 +348,12 @@ export async function boardInit(opts: {
               describeStep({ kind: "link-repository" }, repo),
               describeStep({ kind: "set-status-options", fieldId: "", options: [], added: [...BOARD_STATUS_OPTIONS], replace: true }, repo),
               ...(["create-criteria-field", "create-view"] as const).map(kind => describeStep({ kind }, repo)),
-              // A new project lists Auto-add switched off (unverified against
-              // GitHub, #3280), so the preview names the two the write turns off.
-              ...AUTOMATIONS_OFF.filter(name => name !== AUTO_ADD_AUTOMATION).map(name => `turn off the built-in automation "${name}"`),
+              // Whether GitHub lists Auto-add enabled on a new project is
+              // unverified (#3280), so the preview names every automation the
+              // write may turn off, and says Auto-add only goes when it is on.
+              ...AUTOMATIONS_OFF.map(name => name === AUTO_ADD_AUTOMATION
+                ? `turn off the built-in automation "${name}" if it is on`
+                : `turn off the built-in automation "${name}"`),
               ...addSteps(lacking),
             ],
             leftOff,

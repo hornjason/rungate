@@ -68,7 +68,7 @@ function freshProject(id: string, title: string): ProjectReading {
  */
 function memoryBoard(
   seed: ProjectReading[] = [],
-  faults: { failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean; lagReads?: number; lagProjectReads?: number } = {},
+  faults: { autoAddOnNew?: boolean; failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean; lagReads?: number; lagProjectReads?: number } = {},
   issues: Array<{ number: number; id: string; author?: { login: string; __typename: string } | null }> = [],
   items: Record<string, string[]> = {},
 ) {
@@ -105,7 +105,9 @@ function memoryBoard(
       fault(`create-project ${title}`);
       const id = `P${++n}`;
       touch(id);
-      projects.set(id, freshProject(id, title));
+      const fresh = freshProject(id, title);
+      if (faults.autoAddOnNew) fresh.workflows.push({ id: `${id}-wf-autoadd`, name: "Auto-add to project", enabled: true });
+      projects.set(id, fresh);
       return id;
     },
     linkRepository: async (projectId, repoId) => {
@@ -273,8 +275,23 @@ describe("SC-2789: board-init makes a board and wires it", () => {
     expect(planned.kind).toBe("PLANNED");
     expect(done.kind, "why" in done ? done.why : "").toBe("DONE");
     if (planned.kind !== "PLANNED" || done.kind !== "DONE") return;
-    expect(planned.steps.slice(1)).toEqual(done.changed.slice(1));
+    // GitHub lists no Auto-add on this fixture's new project, so the preview's
+    // conditional Auto-add line is the one step the write does not report.
+    expect(planned.steps.slice(1).filter(s => !s.includes("Auto-add"))).toEqual(done.changed.slice(1));
     expect(planned.steps.join("\n")).not.toContain("create the Status field");
+  });
+
+  // Review of #3319: if GitHub does list Auto-add enabled on a new project, the
+  // write deletes it, so the preview has to have named it.
+  test("#3280: the preview of a new board names the Auto-add turn-off the write performs when GitHub enables it", async () => {
+    const planned = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: false, api: memoryBoard().api });
+    const done = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api: memoryBoard([], { autoAddOnNew: true }).api });
+    expect(planned.kind).toBe("PLANNED");
+    expect(done.kind, "why" in done ? done.why : "").toBe("DONE");
+    if (planned.kind !== "PLANNED" || done.kind !== "DONE") return;
+    const named = (steps: string[]) => steps.filter(s => s.includes("Auto-add")).map(s => s.replace(" if it is on", ""));
+    expect(named(done.changed)).toHaveLength(1);
+    expect(named(planned.steps)).toEqual(named(done.changed));
   });
 });
 
