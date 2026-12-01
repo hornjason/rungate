@@ -164,7 +164,7 @@ export function renderReviewRepeatBlock(
   const lines = [
     ...promoted.map(c => `- ${c.rule} (${c.source})`),
     ...keptWithin,
-    ...caveats.map(c => `<!-- not counted: ${c.replace(/-->/g, "")} -->`),
+    ...caveats.map(c => `<!-- not counted: ${c.replace(/[<>]/g, "")} -->`),
   ];
   return [REVIEW_REPEAT_BEGIN, ...lines, REVIEW_REPEAT_END, ""].join("\n");
 }
