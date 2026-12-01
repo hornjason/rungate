@@ -138,13 +138,20 @@ export async function readClosedLabel(repo: string, label: string, exec: GraphQl
 /** How many numbers one body query asks for. A body can run to 65,536 characters. */
 const BODIES_PER_QUERY = 50;
 
+/** What `gh` says when a number names no issue or pull request in the repository. */
+const NOT_FOUND = /Could not resolve to an issue or pull request with the number of/;
+
 /**
  * The body of each numbered pull request, `BODIES_PER_QUERY` to a query.
  * A number that is an issue maps to null: the subject's `(#N)` was not a
- * squash suffix, so there is no body to read. Throws on a call that fails
- * (one naming no issue or pull request at all fails the call), and on a
- * reply missing a number or a body, so an unread body never reads as one
- * with no `Reverts` line.
+ * squash suffix, so there is no body to read.
+ *
+ * One number naming nothing at all fails its whole query, so a query that
+ * fails is asked again a number at a time. A number that fails alone with
+ * `gh`'s not-found message maps to null like an issue: one bad subject
+ * makes one cause UNMEASURED and leaves the rest of the run listed. Any
+ * other failure throws, and so does a reply missing a number or a body, so
+ * an unread body never reads as one with no `Reverts` line.
  */
 export async function readPullRequestBodies(
   repo: string,
@@ -153,13 +160,27 @@ export async function readPullRequestBodies(
 ): Promise<Map<number, string | null>> {
   const [owner, name] = repo.split("/");
   const out = new Map<number, string | null>();
-  for (let at = 0; at < numbers.length; at += BODIES_PER_QUERY) {
-    const chunk = numbers.slice(at, at + BODIES_PER_QUERY);
+  const ask = (chunk: number[]) => {
     // Each number is an integer the subject parse produced, so it is safe
     // inside the query text; GraphQL has no variable for an alias.
     const fields = chunk.map(n => `n${n}: issueOrPullRequest(number: ${n}) { __typename ... on PullRequest { number body } }`);
     const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
-    const raw = exec(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`]);
+    return exec(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`]);
+  };
+  for (let at = 0; at < numbers.length; at += BODIES_PER_QUERY) {
+    const chunk = numbers.slice(at, at + BODIES_PER_QUERY);
+    let raw: string;
+    try {
+      raw = ask(chunk);
+    } catch (e) {
+      if (chunk.length > 1) {
+        for (const n of chunk) for (const [k, body] of await readPullRequestBodies(repo, [n], exec)) out.set(k, body);
+        continue;
+      }
+      if (!NOT_FOUND.test((e as Error).message)) throw e;
+      out.set(chunk[0]!, null);
+      continue;
+    }
     const nodes = (JSON.parse(raw) as { data?: { repository?: Record<string, { __typename?: string; body?: unknown } | null> | null } }).data
       ?.repository;
     for (const n of chunk) {

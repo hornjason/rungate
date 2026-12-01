@@ -243,18 +243,19 @@ export function revertOf(subject: string): { reverted: number | null; revertPr: 
 
 /**
  * The causes a pull request body names, in GitHub's Revert-button form: a
- * line that is exactly `Reverts <repo>#N`. The repository is matched without
- * regard to case, as GitHub's names are; one naming another repository is
- * not this one's cause, and the words inside a sentence are not the line.
- * Distinct, in the order written.
+ * line that is exactly `Reverts <owner/name>#N`, or `Reverts #N` for this
+ * repository, the short form a person writes. The repository is matched
+ * without regard to case, as GitHub's names are, and a reference to this one
+ * comes back with `repo: null` whichever way it was written. The words
+ * inside a sentence are not the line. Distinct, in the order written.
  */
-export function bodyCauses(body: string, repo: string): number[] {
-  const out: number[] = [];
+export function revertsReferences(body: string, repo: string): { repo: string | null; number: number }[] {
+  const out: { repo: string | null; number: number }[] = [];
   for (const line of body.split(/\r?\n/)) {
-    const m = /^Reverts ([^/\s]+\/[^#\s]+)#(\d+)$/.exec(line.trim());
-    if (m === null || m[1]!.toLowerCase() !== repo.toLowerCase()) continue;
-    const n = Number(m[2]);
-    if (!out.includes(n)) out.push(n);
+    const m = /^Reverts (?:([^/\s#]+\/[^#\s]+))?#(\d+)$/.exec(line.trim());
+    if (m === null) continue;
+    const ref = { repo: m[1] === undefined || m[1].toLowerCase() === repo.toLowerCase() ? null : m[1], number: Number(m[2]) };
+    if (!out.some(o => o.repo === ref.repo && o.number === ref.number)) out.push(ref);
   }
   return out;
 }
@@ -262,9 +263,10 @@ export function bodyCauses(body: string, repo: string): number[] {
 /**
  * A revert's cause: its own pull request's body first, then the subject's
  * squash suffix as a hint. A body that was not read is UNMEASURED, never "no
- * cause", and so is one naming more than one: which of them this commit
- * undid is for a person to say. A revert with no pull request of its own has
- * no body, so its subject is all there is.
+ * cause". So is one naming more than one cause, because which of them this
+ * commit undid is for a person to say, and one naming a pull request in
+ * another repository, which no row of this set can hold. A revert with no
+ * pull request of its own has no body, so its subject is all there is.
  */
 export function revertCause(
   r: { reverted: number | null; revertPr: number | null },
@@ -276,12 +278,13 @@ export function revertCause(
   const body = bodies.get(r.revertPr);
   if (body === undefined) return { from: "unmeasured", why: `the body of #${r.revertPr} was not read`, subject: r.reverted };
   if (body === null) return { from: "unmeasured", why: `#${r.revertPr} is not a pull request, so it has no body to read`, subject: r.reverted };
-  const named = bodyCauses(body, repo);
-  if (named.length === 1) return { from: "body", cause: named[0]!, subject: r.reverted };
-  if (named.length > 1) {
-    return { from: "unmeasured", why: `the body of #${r.revertPr} names ${named.map(n => `#${n}`).join(" and ")}`, subject: r.reverted };
-  }
-  return hint;
+  const refs = revertsReferences(body, repo);
+  if (refs.length === 0) return hint;
+  const [only] = refs;
+  if (refs.length === 1 && only!.repo === null) return { from: "body", cause: only!.number, subject: r.reverted };
+  const named = refs.map(o => `${o.repo ?? ""}#${o.number}`).join(" and ");
+  const why = refs.length === 1 ? `the body of #${r.revertPr} names ${named}, in another repository` : `the body of #${r.revertPr} names ${named}`;
+  return { from: "unmeasured", why, subject: r.reverted };
 }
 
 /** Closed as completed, or before GitHub recorded a reason. */

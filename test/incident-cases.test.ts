@@ -438,8 +438,22 @@ describe("#3229: a revert's cause comes from its pull request's body, and the su
   test("no suffix and no Reverts line names nothing: a person names it", () => {
     expect(one('Revert "Sweep the tree" (#15)', [[15, ""]]).cause).toEqual({ from: "none" });
   });
-  test("a Reverts line naming another repository is not this one's cause", () => {
-    expect(one('Revert "Sweep the tree (#12)" (#15)', [[15, "Reverts someone/else#11"]]).cause).toEqual({ from: "subject", cause: 12 });
+  test("a Reverts line naming another repository is UNMEASURED, naming it, and not this one's cause", () => {
+    // No row of this set can hold a pull request in another repository, and
+    // falling back to the subject would hide what the body said.
+    const c = one('Revert "Sweep the tree (#12)" (#15)', [[15, "Reverts someone/else#11"]]);
+    expect(c.cause).toMatchObject({ from: "unmeasured", subject: 12 });
+    if (c.cause.from === "unmeasured") expect(c.cause.why).toContain("someone/else#11, in another repository");
+  });
+  test("the short form a person writes, Reverts #12, names this repository's 12", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts #12"]]).cause).toEqual({ from: "body", cause: 12, subject: null });
+  });
+  test("the short and the long form naming the same number are one cause", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#12\nReverts #12"]]).cause).toEqual({
+      from: "body",
+      cause: 12,
+      subject: null,
+    });
   });
   test("the repository is matched as GitHub matches it, without regard to case", () => {
     expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts HornJason/RunGate#12"]]).cause).toEqual({ from: "body", cause: 12, subject: null });
@@ -452,7 +466,10 @@ describe("#3229: a revert's cause comes from its pull request's body, and the su
     });
   });
   test("only a line that is the Reverts line counts, not the words inside a sentence", () => {
-    expect(one('Revert "Sweep the tree" (#15)', [[15, "This partly Reverts hornjason/rungate#12 and keeps the rest."]]).cause).toEqual({ from: "none" });
+    // One sentence ends on the reference and one starts with it, so each end
+    // of the line is held by its own case.
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "This partly Reverts hornjason/rungate#12"]]).cause).toEqual({ from: "none" });
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#12 and keeps the rest."]]).cause).toEqual({ from: "none" });
   });
   test("a body naming two causes is UNMEASURED, naming both", () => {
     const c = one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#11\nReverts hornjason/rungate#12"]]);
@@ -499,6 +516,9 @@ describe("#3229: a revert whose cause came from its body is in the set only besi
     // Carried onto #3229 from PR #3233's review: a revert of #12 squash-merged
     // as #15 read held when the only row was {causedBy: 13, fixedBy: 15}.
     expect(held('Revert "Sweep the tree" (#15)', "Reverts hornjason/rungate#12", { causedBy: 13, fixedBy: 15 })).toBe(false);
+  });
+  test("a row with the same cause and another fix does not hold it", () => {
+    expect(held('Revert "Sweep the tree" (#15)', "Reverts hornjason/rungate#12", { causedBy: 12, fixedBy: 99 })).toBe(false);
   });
   test("a row with the same cause and fix holds it", () => {
     expect(held('Revert "Sweep the tree" (#15)', "Reverts hornjason/rungate#12", { causedBy: 12, fixedBy: 15 })).toBe(true);
@@ -684,6 +704,31 @@ describe("#3229: the pull request body reader", () => {
 
   test("a pull request whose body did not come back as text throws", async () => {
     await expect(readPullRequestBodies("o/r", [15], () => reply({ n15: { __typename: "PullRequest", number: 15 } }))).rejects.toThrow("#15");
+  });
+
+  test("one number naming nothing fails its query, so each is asked alone and only that one reads as no pull request", async () => {
+    const asked: number[][] = [];
+    const bodies = await readPullRequestBodies("o/r", [15, 99999, 16], args => {
+      const query = args.find(a => a.startsWith("query="))!;
+      const nums = [...query.matchAll(/issueOrPullRequest\(number: (\d+)\)/g)].map(m => Number(m[1]));
+      asked.push(nums);
+      if (nums.includes(99999)) throw new Error("gh: Could not resolve to an issue or pull request with the number of 99999.");
+      return reply(Object.fromEntries(nums.map(n => [`n${n}`, { __typename: "PullRequest", number: n, body: `b${n}` }])));
+    });
+    expect(asked).toEqual([[15, 99999, 16], [15], [99999], [16]]);
+    expect([...bodies]).toEqual([
+      [15, "b15"],
+      [99999, null],
+      [16, "b16"],
+    ]);
+  });
+
+  test("any other failure throws, even asked alone, rather than reading as no pull request", async () => {
+    await expect(
+      readPullRequestBodies("o/r", [15, 16], () => {
+        throw new Error("HTTP 502");
+      }),
+    ).rejects.toThrow("HTTP 502");
   });
 
   test("more numbers than one query holds are read in several, and every one is kept", async () => {
