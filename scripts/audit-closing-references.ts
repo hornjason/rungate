@@ -479,7 +479,10 @@ async function main(): Promise<void> {
         `(${(e as Error).message}), so whether this body shows its output was never read.`,
     );
   }
-  for (const v of prePrEvidenceViolations({ body: pr.body, changedPaths, author, testCommand })) evidenceWarning(v);
+  const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
+  for (const v of prePrEvidenceViolations({ body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted })) {
+    evidenceWarning(v);
+  }
 
   const runId = process.env.GITHUB_RUN_ID;
   const rerun = `gh run rerun ${runId ? runId : "<run-id>"} --repo ${repoNameWithOwner}`;

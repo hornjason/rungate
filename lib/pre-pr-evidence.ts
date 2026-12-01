@@ -48,6 +48,13 @@ export interface PrePrEvidenceInput {
    * rule is then not read, and the rules that do not need it still are.
    */
   readonly testCommand: string | null;
+  /**
+   * How many files the pull request changes, as GitHub counts them, or `null`
+   * when the payload did not say. GitHub sends at most 100 paths, so the
+   * docs/adr/ exemption, a claim about every changed file, is granted only
+   * when this equals `changedPaths.length`.
+   */
+  readonly filesTotal: number | null;
 }
 
 interface PrePrEvidenceRule {
@@ -94,15 +101,33 @@ function atxHeading(line: string): { level: number; text: string } | null {
 /** A line of three or more `-`, `*` or `_`, which renders as a rule. */
 const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 
+/** A list or quote marker with nothing after it, which renders as an empty item or quote. */
+const EMPTY_MARKER = /^ {0,3}(?:[-*+]|\d{1,9}[.)]|>)[ \t]*$/;
+
+/** A link reference definition, such as a template's `[//]: # (paste here)`, which renders as nothing. */
+const LINK_DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
+
+/**
+ * An HTML comment, or one that opens a line and never closes. CommonMark runs
+ * an HTML block opened by `<!--` to the end of the body when nothing closes
+ * it; an unclosed `<!--` inside a line is literal text.
+ */
+const COMMENT = /<!--[\s\S]*?-->|^ {0,3}<!--[\s\S]*/gm;
+
+/** A prose line that renders as text: not a rule, an empty marker or a link definition. */
+const rendersText = (line: string) =>
+  !THEMATIC_BREAK.test(line) && !EMPTY_MARKER.test(line) && !LINK_DEFINITION.test(line);
+
 /**
  * A review heading outside any fence, with a line under it that renders as
  * text, before the next heading of the same or a higher level. A subheading
- * stays inside the section. A heading, a fence marker, a rule and an HTML
- * comment render as no text, so a section holding only a template's
+ * stays inside the section. A heading, a fence marker, a rule, an HTML
+ * comment, an empty list or quote marker and a link reference definition
+ * render as no text, so a section holding only a template's
  * `<!-- paste the findings here -->` says nothing about what the review found.
  */
 function showsReview(body: string): boolean {
-  const lines = body.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\n]/g, "")).split("\n");
+  const lines = body.replace(COMMENT, comment => comment.replace(/[^\n]/g, "")).split("\n");
   const { roles } = readFences(lines);
   const heading = (i: number) => (roles[i] === "prose" ? atxHeading(lines[i]!) : null);
   for (let i = 0; i < lines.length; i++) {
@@ -113,7 +138,7 @@ function showsReview(body: string): boolean {
       if (next !== null && next.level <= h.level) break;
       const text = lines[j]!;
       if (next !== null || text.trim() === "") continue;
-      if (roles[j] === "code" || (roles[j] === "prose" && !THEMATIC_BREAK.test(text))) return true;
+      if (roles[j] === "code" || (roles[j] === "prose" && rendersText(text))) return true;
     }
   }
   return false;
@@ -144,11 +169,13 @@ const RULES: readonly PrePrEvidenceRule[] = [
  * Every artefact the body is missing, each starting with the prefix and naming
  * its criterion. Empty for a pull request that owes no closing reference, and
  * for one whose files are all under `docs/adr/`, because an ADR shows its dry
- * run instead (decision 3). No files is not an exemption.
+ * run instead (decision 3). No files is not an exemption, and neither is a
+ * list GitHub cut short or whose total it did not send.
  */
 export function prePrEvidenceViolations(pr: PrePrEvidenceInput): string[] {
   if (owesNoClosingReference(pr.changedPaths, pr.author)) return [];
-  if (pr.changedPaths.length > 0 && pr.changedPaths.every(p => p.startsWith("docs/adr/"))) return [];
+  const everyFileRead = pr.filesTotal === pr.changedPaths.length;
+  if (everyFileRead && pr.changedPaths.length > 0 && pr.changedPaths.every(p => p.startsWith("docs/adr/"))) return [];
   // A body edited in GitHub's web form is stored with CRLF line ends, and a
   // fence marker or a heading followed by `\r` matches neither reader.
   const read = { ...pr, body: pr.body.replace(/\r\n?/g, "\n") };
