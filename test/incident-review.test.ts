@@ -69,27 +69,50 @@ function sectionBody(doc: string, heading: string): string | null {
   return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
 }
 
+/** The skeleton's own `<…>` placeholders, so `Array<string>` in a review is not one. */
+function placeholders(skeleton: string): string[] {
+  return [...new Set([...skeleton.matchAll(/<[^>\n]+>/g)].map((m) => m[0]))];
+}
+
+/** `| label | value |` rows of the header table, outside fences, label → value. */
+function tableRows(doc: string): Map<string, string> {
+  const rows = new Map<string, string>();
+  for (const m of stripFences(doc).matchAll(/^\|([^|\n]*)\|([^|\n]*)\|\s*$/gm)) {
+    const label = m[1].trim();
+    if (label && !/^-+$/.test(label)) rows.set(label, m[2].trim());
+  }
+  return rows;
+}
+
 /**
- * Why a review fails the template, or [] when it answers every section.
+ * Why a review fails the template, or [] when it answers all of it.
  *
- * A section is blank when it is missing, empty, or still holds a `<…>`
- * placeholder from the skeleton. The layer answer must open with
- * `**<a spec layer>**`, so "a layer" and "the AI review, probably" do not pass.
+ * Every `## ` section and every table row the skeleton has must be present
+ * and non-blank, and none of the skeleton's placeholders may be left anywhere,
+ * including the title. The layer answer must open with `**<a spec layer>**`
+ * and go on to give a reason, so "a layer", "the AI review, probably" and a
+ * bare label do not pass.
  */
-function reviewViolations(review: string, required: string[], layers: string[]): string[] {
+function reviewViolations(review: string, skeleton: string, layers: string[]): string[] {
   const out: string[] = [];
-  for (const heading of required) {
+  for (const heading of sectionHeadings(skeleton)) {
     const body = sectionBody(review, heading);
     if (body === null) out.push(`missing section: ${heading}`);
     else if (body === "") out.push(`blank section: ${heading}`);
-    else if (/<[^>\n]+>/.test(body)) out.push(`placeholder left in: ${heading}`);
   }
+  const rows = tableRows(review);
+  for (const label of tableRows(skeleton).keys()) {
+    if (!rows.has(label)) out.push(`missing table row: ${label}`);
+    else if (rows.get(label) === "") out.push(`blank table row: ${label}`);
+  }
+  for (const p of placeholders(skeleton)) if (review.includes(p)) out.push(`placeholder left in: ${p}`);
   const answer = sectionBody(review, LAYER_QUESTION);
   if (answer) {
     // The bold label may end the sentence: `**Layer 2 — AI review on every PR.**`
-    const named = answer.match(/^\*\*(Layer [0-9/]+ — .+?)[.:]?\*\*/);
+    const named = answer.match(/^\*\*(Layer [0-9/]+ — .+?)[.:]?\*\*(.*)/s);
     if (!named) out.push(`the layer answer does not open with a bold layer name`);
     else if (!layers.includes(named[1])) out.push(`the layer answer names no spec layer: ${named[1]}`);
+    else if (named[2].trim() === "") out.push(`the layer answer gives no reason`);
   }
   return out;
 }
@@ -125,13 +148,15 @@ describe("IR: the incident review template asks which layer should have caught i
   });
 
   test("IR-4: every review answers every section of the template, and names a spec layer", () => {
-    const guide = readFileSync(GUIDE, "utf8");
-    const required = sectionHeadings(templateSkeleton(guide) ?? "");
-    expect(required.length).toBeGreaterThanOrEqual(4);
+    const skeleton = templateSkeleton(readFileSync(GUIDE, "utf8")) ?? "";
+    // The view itself, so a skeleton the readers stopped parsing is not an empty pass.
+    expect(sectionHeadings(skeleton).length).toBeGreaterThanOrEqual(4);
+    expect([...tableRows(skeleton).keys()]).toEqual(["Found", "Caused by", "Fixed by", "Case row"]);
+    expect(placeholders(skeleton).length).toBeGreaterThanOrEqual(5);
     const layers = specLayers(readFileSync(SPEC, "utf8"));
     const failing: Record<string, string[]> = {};
     for (const f of reviewFiles()) {
-      const v = reviewViolations(readFileSync(join(REVIEWS, f), "utf8"), required, layers);
+      const v = reviewViolations(readFileSync(join(REVIEWS, f), "utf8"), skeleton, layers);
       if (v.length) failing[f] = v;
     }
     expect(failing).toEqual({});
@@ -147,31 +172,46 @@ describe("IR: the incident review template asks which layer should have caught i
 
 describe("IR: each checker refuses what it exists to refuse (planted inputs)", () => {
   const layers = ["Layer 1 — before the PR", "Layer 2 — AI review on every PR"];
-  const required = ["What broke", LAYER_QUESTION];
-  const good = `## What broke\n\nA thing.\n\n## ${LAYER_QUESTION}\n\n**Layer 2 — AI review on every PR.** Because.\n`;
+  const skeleton =
+    `# <title>\n\n| | |\n|---|---|\n| Found | <when> |\n\n## What broke\n\n<what>\n\n` +
+    `## ${LAYER_QUESTION}\n\n**<layer>.** <why>\n`;
+  const good =
+    `# A thing broke\n\n| | |\n|---|---|\n| Found | 2026-10-28 |\n\n## What broke\n\nA thing, typed Array<string>.\n\n` +
+    `## ${LAYER_QUESTION}\n\n**Layer 2 — AI review on every PR.** Because.\n`;
 
   test("IR-6: a complete review passes, so the refusals below are not refusing everything", () => {
-    expect(reviewViolations(good, required, layers)).toEqual([]);
+    expect(reviewViolations(good, skeleton, layers)).toEqual([]);
   });
 
-  test("IR-7: a blank, missing or placeholder section is refused", () => {
-    expect(reviewViolations(good.replace("A thing.", ""), required, layers)).toEqual(["blank section: What broke"]);
-    expect(reviewViolations(good.replace("## What broke", "## Something else"), required, layers)).toEqual([
+  test("IR-7: a blank, missing or placeholder section, title or table row is refused", () => {
+    expect(reviewViolations(good.replace("A thing, typed Array<string>.", ""), skeleton, layers)).toEqual([
+      "blank section: What broke",
+    ]);
+    expect(reviewViolations(good.replace("## What broke", "## Something else"), skeleton, layers)).toEqual([
       "missing section: What broke",
     ]);
-    expect(reviewViolations(good.replace("A thing.", "<what broke>"), required, layers)).toEqual([
-      "placeholder left in: What broke",
+    expect(reviewViolations(good.replace("A thing broke", "<title>"), skeleton, layers)).toEqual([
+      "placeholder left in: <title>",
+    ]);
+    expect(reviewViolations(good.replace("| 2026-10-28 |", "|  |"), skeleton, layers)).toEqual([
+      "blank table row: Found",
+    ]);
+    expect(reviewViolations(good.replace("| Found | 2026-10-28 |\n", ""), skeleton, layers)).toEqual([
+      "missing table row: Found",
     ]);
   });
 
-  test("IR-8: a layer answer that names no spec layer, or names it without the bold label, is refused", () => {
+  test("IR-8: a layer answer that names no spec layer, has no bold label, or gives no reason is refused", () => {
     const unknown = good.replace("Layer 2 — AI review on every PR", "Layer 9 — wishful thinking");
-    expect(reviewViolations(unknown, required, layers)).toEqual([
+    expect(reviewViolations(unknown, skeleton, layers)).toEqual([
       "the layer answer names no spec layer: Layer 9 — wishful thinking",
     ]);
     const vague = good.replace("**Layer 2 — AI review on every PR.**", "Probably the AI review.");
-    expect(reviewViolations(vague, required, layers)).toEqual([
+    expect(reviewViolations(vague, skeleton, layers)).toEqual([
       "the layer answer does not open with a bold layer name",
+    ]);
+    expect(reviewViolations(good.replace(" Because.", ""), skeleton, layers)).toEqual([
+      "the layer answer gives no reason",
     ]);
   });
 

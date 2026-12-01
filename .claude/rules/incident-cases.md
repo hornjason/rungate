@@ -14,13 +14,13 @@ request put on `main` adds that incident's row to
 `bun scripts/incident-candidates.ts` lists the incidents the set does not
 hold yet. Fields and what counts: `evals/incident-cases/README.md`.
 
-## Every incident also gets a review
+## An incident review asks which layer should have caught it
 
-The same pull request writes a review into `docs/incidents/` from the
-template in `docs/guides/INCIDENT-REVIEW.md`, including for an incident no
-pull request caused, which gets a review and no row. Its question is which
-layer should have caught it. `test/incident-review.test.ts` refuses a blank
-answer.
+Write an incident's review into `docs/incidents/` from the template in
+`docs/guides/INCIDENT-REVIEW.md`. An incident no pull request caused gets a
+review and no row. `test/incident-review.test.ts` refuses a review with a
+blank section or no layer answer. Planned as ADR-004's row P6-3; nothing
+yet requires a review for every incident.
 
 ## The risky paths
 

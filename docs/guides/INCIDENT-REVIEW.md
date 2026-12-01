@@ -15,10 +15,11 @@ fix landed where it did.
 
 ## When to write one
 
-For every incident: a defect that reached `main`, or a change outside any
-pull request that broke something the repository depends on. The pull
-request that reverts it or fixes it forward writes the review. When no pull
-request fixed it, whoever found it writes the review.
+For an incident: a defect that reached `main`, or a change outside any pull
+request that broke something the repository depends on. The pull request
+that reverts it or fixes it forward is the place to write it. When no pull
+request fixed it, whoever found it writes it. Nothing yet requires a review
+for every incident; ADR-004's row P6-3 planned the template, not a gate.
 
 A review is not a row in `evals/incident-cases/cases.json`. A row records a
 defect a pull request introduced, so a reviewer can be scored against it.
@@ -48,9 +49,11 @@ Layer 4.
 ## The template
 
 Copy this into `docs/incidents/<date found>-<slug>.md` and fill in every
-section. `test/incident-review.test.ts` refuses a review that has a missing
-or blank section, or a `<…>` placeholder left in it. It also refuses a layer
-answer that does not open with one of the layer names above, in bold.
+section and every row of the table. `test/incident-review.test.ts` refuses
+a review that has a missing or blank section, a missing or blank table row,
+or any of the template's own `<…>` placeholders left in it. It also refuses
+a layer answer that does not open with one of the layer names above, in
+bold, followed by the reason.
 
 ```markdown
 ---
