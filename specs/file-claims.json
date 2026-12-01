@@ -435,6 +435,15 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3289
+    },
+    {
+      "owner": "w/3277-rg-w57",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/clean-pr-score.test.ts",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3277
     }
   ]
 }
