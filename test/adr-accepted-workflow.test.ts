@@ -15,7 +15,7 @@
  *   1. `newlyAccepted` — the one decider for "did this push accept it".
  *   2. `plan-issues --accepted-since <sha>` against a real git history, so the
  *      read of the ADR at the earlier commit is inside what is measured.
- *   3. The GENERATED workflow, parsed: the trigger, the order of the five
+ *   3. The GENERATED workflow, parsed: the trigger, the order of the six
  *      steps, and which credential each step holds — and the committed copy
  *      compared with what the generator writes.
  */
@@ -448,7 +448,7 @@ describe("#2239: the board steps run whether or not an earlier step refused", ()
   });
 });
 
-describe("SC-2738: the generated workflow runs the five steps in order", () => {
+describe("SC-2738: the generated workflow runs the six steps in order", () => {
   const doc = Bun.YAML.parse(generated()) as any;
   const job = doc.jobs[ADR_ACCEPTED_JOB];
   const steps: any[] = job.steps;
@@ -465,7 +465,7 @@ describe("SC-2738: the generated workflow runs the five steps in order", () => {
     expect(checkout.with["fetch-depth"]).toBe(0);
   });
 
-  test("SC-2738: the five board commands run in plan order, each after the acceptance read", () => {
+  test("SC-2738: the six board commands run in plan order, each after the acceptance read", () => {
     const order = [
       "plan-issues --accepted-since",
       "plan-spec ",
@@ -691,7 +691,9 @@ describe("#3202: an accepted ADR's issues are put on the board by the run that f
   test("#3202: no board.id is a warning and exit 0, and board-init never runs, even with the variable set", () => {
     // board-init reads board.id from the config; with none it looks for a
     // board by title and makes one. A RUNGATE_PROJECT_ID variable is not a
-    // board.id, so it cannot make the step go on.
+    // board.id, so it cannot make the step go on. PROJECT_ID is set below for
+    // the wrong fix: a step that resolved the board through boardProjectRun
+    // reads it, skips board-id, and runs board-init.
     expect(JSON.stringify(step.env)).not.toContain("vars.");
     const r = runIn(noBoard, { PROJECT_ID: "PVT_var" });
     expect(r.code, r.out).toBe(0);
