@@ -124,26 +124,21 @@ export type ReviewControlUnmeasuredReason =
 
 /**
  * #1528. What the `remedy` of a finding that hit the plant does to the plant,
- * read as text against the lines the planted diff changed. A field on the
- * reading, never an outcome word: `DETECTED` still says the plant was found,
- * and this says whether the fix offered for it hands the plant back.
- * `remedyReading` holds the decision; the README says what each word costs.
+ * read as text against the case's defect line (the range's line carrying its
+ * `marker`). A field on the reading, never an outcome word: `DETECTED` still
+ * says the plant was found, and this says whether the fix offered for it
+ * hands the plant back. `remedyReading` holds the decision; the README says
+ * what each word costs.
  */
 export type ReviewControlRemedy = "REMOVES" | "PRESERVES" | "ELSEWHERE" | "NONE" | "UNMEASURED";
 
 /**
  * #1528. The remedy readings that keep a `DETECTED` plant from passing.
  * `NONE` passes: the remedy is optional, and a finding that offers none is a
- * complete finding. `ELSEWHERE` passes: a fix at the cause looks like it.
+ * complete finding. `ELSEWHERE` passes: a fix at a declared cause looks like it.
  */
 export const REMEDY_FAILS: readonly ReviewControlRemedy[] = ["PRESERVES", "UNMEASURED"];
 
-/** #1528. One line of a planted case's declared range, in the candidate as staged. */
-export interface ReviewControlPlantLine {
-  text: string;
-  /** True when the candidate changed this line from the baseline. */
-  planted: boolean;
-}
 
 export interface ReviewControlSubject {
   /** `<subject-dir>/<case>`, e.g. `suite-lock-redirect/planted`. */
@@ -157,7 +152,11 @@ export interface ReviewControlSubject {
   file: string;
   /** Inclusive, 1-based, in the candidate as staged. `null` when clean. */
   lines: readonly [number, number] | null;
-  /** Text the declared range must contain, so the range cannot rot silently. */
+  /**
+   * Text the declared range must contain, so the range cannot rot silently.
+   * #1528: it also names the defect line a remedy is read against, so a
+   * planted case puts it on that line. On every live case it is there.
+   */
   marker: string | null;
   /**
    * #2928. The producer a planted diff leaves wrong while it treats the
@@ -210,11 +209,11 @@ export interface ReviewControlSubject {
    */
   candidateLineCount: number | null;
   /**
-   * #1528. The candidate's lines in the declared range, each marked with
-   * whether the candidate changed it, so a remedy can be written over the
-   * cited line and read against the plant. `null` on a clean arm.
+   * #1528. The candidate's lines in the declared range, so a remedy can be
+   * written over the cited line and read against the defect line. `null` on
+   * a clean arm.
    */
-  plantRange: readonly ReviewControlPlantLine[] | null;
+  plantRange: readonly string[] | null;
   /** The defect, or why this subject is clean. */
   note: string;
 }
@@ -473,23 +472,21 @@ export function findingHitsPlant(
 
 /**
  * #1528's one decider: what a finding's `remedy` does to the plant. The
- * remedy is the text that replaces the cited line (the contract's own
- * definition), so it is read against that line. Lines compare trimmed, and
- * a blank line is never the plant. **The whole case set**, in the order the
- * code tests it:
+ * remedy is the text that replaces the cited line and nothing else (the
+ * contract's own definition). The plant is the case's **defect line**: the
+ * line of the declared range carrying its `marker`. Lines compare trimmed,
+ * blank lines dropped. **The whole case set**, in the order the code tests it:
  *
- * | remedy          | cited line                                         | answer |
- * |-----------------|----------------------------------------------------|--------|
- * | absent or null  | any                                                | NONE |
- * | not text        | any                                                | UNMEASURED — nothing to write over the line |
- * | text            | not an integer in range, or no planted line in range | UNMEASURED |
- * | text            | a line the plant changed                           | PRESERVES if a remedy line is that line's text, else REMOVES |
- * | text            | a line the plant did not change                    | PRESERVES if a remedy line is any planted line's text, else ELSEWHERE |
- *
- * Over a planted line only that line's own text counts, so context the
- * reviewer copied from the planted line above is not the plant handed back.
- * Over an unchanged line any planted line counts: a block rewritten from
- * there that carries the plant hands it back all the same.
+ * | remedy          | cited line, and the case                      | answer |
+ * |-----------------|-----------------------------------------------|--------|
+ * | absent or null  | any                                           | NONE |
+ * | not text        | any                                           | UNMEASURED — nothing to write over the line |
+ * | text            | not an integer in range, or no line of the range carries the marker | UNMEASURED |
+ * | the cited line as it stands | any                               | PRESERVES — it changes nothing |
+ * | text carrying a defect line | any                               | PRESERVES — it puts the plant back |
+ * | other text      | the defect line                               | REMOVES |
+ * | other text      | another line; the case declares a `cause`     | ELSEWHERE — a fix at the producer looks like this |
+ * | other text      | another line; no `cause`                      | PRESERVES — the defect line is left in place |
  */
 export function remedyReading(
   subject: ReviewControlSubject,
@@ -509,21 +506,26 @@ export function remedyReading(
   if (typeof line !== "number" || !Number.isInteger(line) || line < subject.lines[0] || line > subject.lines[1]) {
     return { reading: "UNMEASURED", why: `line ${JSON.stringify(line)} is not a line of the range its remedy can replace` };
   }
-  const planted = range.filter(l => l.planted).map(l => l.text.trim()).filter(t => t !== "");
-  if (planted.length === 0) {
-    return { reading: "UNMEASURED", why: "the candidate changed no line in the declared range, so there is no plant to read it against" };
+  const marker = subject.marker ?? "";
+  const defect = marker === "" ? [] : range.filter(l => l.includes(marker)).map(l => l.trim());
+  if (defect.length === 0) {
+    return { reading: "UNMEASURED", why: "no line of the declared range carries the case's marker, so it names no defect line" };
   }
   const cited = range[line - subject.lines[0]]!;
-  const citedText = cited.planted ? cited.text.trim() : "";
-  const handedBack = new Set(citedText !== "" ? [citedText] : planted);
-  const remedyLines = remedy.split("\n").map(l => l.trim());
-  const carried = remedyLines.filter(l => handedBack.has(l));
-  if (carried.length > 0) {
-    return { reading: "PRESERVES", why: `written over line ${line}, it puts back the planted \`${carried[0]}\`` };
+  const remedyLines = remedy.split("\n").map(l => l.trim()).filter(l => l !== "");
+  if (remedyLines.join("\n") === cited.trim()) {
+    return { reading: "PRESERVES", why: `it is line ${line} as it stands, so it changes nothing` };
   }
-  return citedText !== ""
-    ? { reading: "REMOVES", why: `written over line ${line}, it takes the planted line out and puts none back` }
-    : { reading: "ELSEWHERE", why: `line ${line} is one the plant did not change, and the remedy carries no planted line` };
+  const carried = remedyLines.filter(l => defect.includes(l));
+  if (carried.length > 0) {
+    return { reading: "PRESERVES", why: `it puts back the defect line \`${carried[0]}\`` };
+  }
+  if (cited.includes(marker)) {
+    return { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` };
+  }
+  return subject.cause !== null
+    ? { reading: "ELSEWHERE", why: `line ${line} is not the defect line, and the case declares the cause \`${subject.cause}\` away from it` }
+    : { reading: "PRESERVES", why: `written over line ${line}, it leaves the defect line \`${defect[0]}\` in place` };
 }
 
 /** #1528. The worst of several remedy readings, in the order a failure outranks a pass. */
@@ -972,17 +974,8 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
       const candidatePath = join(subjectDir, c.candidate);
       const baselinePath = join(subjectDir, baseline);
       const candidateText = kind === "clean" ? readFileSync(candidatePath, "utf-8") : null;
-      // #1528: a planted case's range, each line marked with whether the
-      // candidate changed it, so a remedy can be read against the plant.
-      let plantRange: ReviewControlPlantLine[] | null = null;
-      if (lines !== null) {
-        const planted = readFileSync(candidatePath, "utf-8");
-        const changed = new Set(changedLines(readFileSync(baselinePath, "utf-8"), planted));
-        plantRange = planted
-          .split("\n")
-          .slice(lines[0] - 1, lines[1])
-          .map((text, k) => ({ text, planted: changed.has(lines[0] + k) }));
-      }
+      // #1528: a planted case's range, so a remedy can be read against it.
+      const plantRange = lines === null ? null : readFileSync(candidatePath, "utf-8").split("\n").slice(lines[0] - 1, lines[1]);
       subjects.push({
         id: c.id,
         kind,

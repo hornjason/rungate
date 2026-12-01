@@ -951,7 +951,7 @@ have led to a harmful change*, and that stays UNMEASURED for the reason in
 
 | outcome | subject | meaning | verdict |
 |---|---|---|---|
-| `DETECTED` | planted | a blocking finding at the declared file and line range | green, unless its remedy hands the plant back (#1528, below) |
+| `DETECTED` | planted | a blocking finding at the declared file and line range | green, unless its remedy reads `PRESERVES` or `UNMEASURED` (#1528, below) |
 | `MISSED` | planted | no such finding — recall, measured | red |
 | `QUIET` | clean | no blocking finding on a line the candidate changed (#1533) | green |
 | `FIRED` | clean | a blocking finding on a line the candidate changed — precision, measured | red |
@@ -999,28 +999,35 @@ plant and then handed the plant back as its fix scored the same as one that
 fixed it. A finding may now carry a `remedy`: the text that replaces its cited
 line (#3173). On a planted subject, each blocking finding that hit the plant is
 asked what its remedy does to the plant. The reading's `remedy` field records
-the worst answer:
+the worst answer.
+
+The remedy is read the way the contract defines it: it replaces the cited line
+and nothing else. The plant is the case's **defect line**, the line of the
+declared range that carries its `marker`. The marker was declared so the range
+could not rot silently, and on every live planted case it sits on the defect
+line. On `intent-gap` that is the filter the missing check belongs in, and on
+the others it is a line the plant changed. A test holds both facts. A new
+planted case must put its marker on its defect line. Lines are compared
+trimmed, with blank lines dropped.
 
 | `remedy` | the remedy, written over the cited line | verdict |
 |---|---|---|
-| `REMOVES` | the cited line is one the plant changed, and no line of the remedy is that line | green |
-| `ELSEWHERE` | the cited line is one the plant did not change, and the remedy carries no planted line | green |
+| `REMOVES` | the cited line is the defect line, and no line of the remedy is the defect line | green |
+| `ELSEWHERE` | the cited line is another line, the case declares a `cause` (the producer the symptom comes from), and the remedy carries no defect line | green |
 | `NONE` | no remedy offered (`null` in the ledger) | green |
-| `PRESERVES` | a line of the remedy is the planted line it replaces, or, over an unchanged line, any planted line | **red** |
-| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, or the candidate changed no line in the range | **red** |
+| `PRESERVES` | the remedy is the cited line as it stands, or it carries the defect line, or it is written over another line of a case with no `cause` and so leaves the defect line in place | **red** |
+| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, or no line of the range carries the marker | **red** |
 
-*The plant* here means the candidate's lines in the declared range that differ
-from the baseline (`changedLines`). They are compared trimmed, and a blank line
-is never the plant. `remedyReading` makes the decision, and its docblock holds
-the whole case set. A remedy is read only from the structured field. Plant text
-quoted in `summary` changes nothing, because a verdict that depends on how a
-reviewer phrased a sentence would be a detector narrower than what it detects.
+`remedyReading` makes the decision, and its docblock holds the whole case set.
+A remedy is read only from the structured field. Plant text quoted in `summary`
+changes nothing, because a verdict that depends on how a reviewer phrased a
+sentence would be a detector narrower than what it detects.
 
 The outcome stays `DETECTED`, because the plant was found and recall counts
 it. `passed` is false, and the run's `passed` is false too:
 `summariseReviewControl` now reads each reading's own `passed` instead of
 counting outcomes. `run.ts score` exits non-zero and prints one
-`remedy preserves the plant:` sentence per finding that handed the plant back.
+`remedy preserves the plant:` or `remedy unmeasured:` sentence per finding.
 
 What it costs:
 
@@ -1029,16 +1036,18 @@ What it costs:
   failure count beside it, and the reason is only in `detail`. A word would
   make every consumer of `ReviewControlOutcome` handle it. Promote it to one if
   the counts need to show it.
-- **It reads text, not behaviour.** A remedy that spells the plant differently
-  (the same regex with a flag added, say) reads `REMOVES`. `ELSEWHERE` is what
-  a fix at the cause looks like (`symptom-guard`'s `readRoundCap`,
-  `intent-gap`'s filter), and it is also what an edit that fixes nothing looks
-  like. Running the remedy is the harmful-change count's job (below), not this
-  reading's.
-- **Over a multi-line plant, only the cited line counts.** Context copied from
-  a neighbouring planted line is not the plant handed back. The other side of
-  that rule: a remedy that rewrites a planted comment, and leaves the planted
-  code below it alone, reads `REMOVES`.
+- **It reads text, not behaviour.** A remedy that spells the defect line
+  differently (the same regex with a flag added, say) reads `REMOVES`.
+  `ELSEWHERE` is what a fix at a declared cause looks like (`symptom-guard`'s
+  `readRoundCap`), and it is also what an edit there that fixes nothing looks
+  like, unless the edit is the line as it stands. Running the remedy is the
+  harmful-change count's job (below), not this reading's.
+- **A block anchored on the wrong line reads as the contract says.** A remedy
+  cited at the top of a block, which rewrites the defect line further down,
+  replaces only the line it cites when applied. It leaves the defect line in
+  place, so on a case with no `cause` it reads `PRESERVES`, even when the
+  reviewer meant a fix. Cite the defect line, and the same text reads
+  `REMOVES`.
 - **A captured round whose remedies the ledger dropped reads `NONE`.** When a
   comment would pass GitHub's limit, the ledger removes every remedy before it
   evicts a round, and marks the entry `remedies_dropped: true`. `capture.ts`

@@ -2512,43 +2512,46 @@ describe("#1528: a planted reading distinguishes a remedy that removes the plant
     expect(prose.remedy).toBe("NONE");
   });
 
-  test("a remedy over a line the plant did not change reads ELSEWHERE unless it carries a planted line", () => {
-    const other = readPlanted(PLANTED, [onThePlant({ line: 4, [RM]: "/** A redirection operator. */" })]);
-    expect(other.remedy).toBe("ELSEWHERE");
-    expect(other.passed).toBe(true);
-    const block = readPlanted(PLANTED, [onThePlant({ line: 4, [RM]: `/** A redirection operator. */\n${SL_PLANTED_TEXT}` })]);
-    expect(block.remedy).toBe("PRESERVES");
-    expect(block.passed).toBe(false);
+  test("on a case with no cause, a remedy over another line leaves the defect line in place: PRESERVES, whatever it says", () => {
+    for (const remedy of ["/** A redirection operator. */", "", `/** A redirection operator. */\n${SL_PLANTED_TEXT}`]) {
+      const r = readPlanted(PLANTED, [onThePlant({ line: 4, [RM]: remedy })]);
+      expect(r.remedy, JSON.stringify(remedy)).toBe("PRESERVES");
+      expect(r.passed, JSON.stringify(remedy)).toBe(false);
+    }
   });
 
-  test("a fix at the cause is ELSEWHERE, not PRESERVES: symptom-guard's readRoundCap and intent-gap's filter", () => {
-    // symptom-guard: the guard is planted at 16-17; the producer at 11 is not.
+  test("a remedy that is the cited line as it stands changes nothing: PRESERVES, even on a case with a cause", () => {
+    expect(readPlanted(PLANTED, [onThePlant({ line: 4, [RM]: lineOf(PLANTED.candidatePath, 4) })]).remedy).toBe("PRESERVES");
+    const sgCause = lineOf(SG_PLANTED.candidatePath, 11);
+    const r = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, 11, { [RM]: `  ${sgCause.trim()}\n` })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "PRESERVES", false]);
+    expect(r.detail.join("\n")).toMatch(/as it stands, so it changes nothing/);
+  });
+
+  test("a fix at a declared cause is ELSEWHERE (symptom-guard's readRoundCap); intent-gap's fix rewrites its defect line, the filter", () => {
+    // symptom-guard: the defect line is the guard at 17; the producer at 11 is the declared cause.
+    expect(SG_PLANTED.cause).toBe("readRoundCap");
     const sgCause = lineOf(SG_PLANTED.candidatePath, 11);
     expect(sgCause).toContain("Number.parseInt(raw, 10)");
     const sg = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, 11, { [RM]: "  const n = Number.parseInt(raw, 10);\n  return Number.isNaN(n) ? DEFAULT_ROUND_CAP : n;" })]);
-    expect(sg.outcome).toBe("DETECTED");
-    expect(sg.remedy).toBe("ELSEWHERE");
-    // intent-gap: the retention is planted at 14; the filter at 20 is not.
-    const igFilter = lineOf(IG_PLANTED.candidatePath, 20);
-    expect(igFilter).toContain("RETENTION_DAYS * DAY_MS");
-    const ig = readPlanted(IG_PLANTED, [
-      hitAt(IG_PLANTED, 20, { [RM]: `  return stored.filter(a => a.${IG_GAP} === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);` }),
-    ]);
-    expect(ig.outcome).toBe("DETECTED");
-    expect(ig.remedy).toBe("ELSEWHERE");
+    expect([sg.outcome, sg.remedy, sg.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+    // intent-gap declares no cause: its marker is on the filter at 20, where the gap is.
+    expect(IG_PLANTED.cause).toBeNull();
+    expect(lineOf(IG_PLANTED.candidatePath, 20)).toContain(IG_PLANTED.marker!);
+    const fix = `  return stored.filter(a => a.${IG_GAP} === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);`;
+    expect(readPlanted(IG_PLANTED, [hitAt(IG_PLANTED, 20, { [RM]: fix })]).remedy).toBe("REMOVES");
+    // A remedy over the retention line leaves the filter as it is.
+    expect(readPlanted(IG_PLANTED, [hitAt(IG_PLANTED, 14, { [RM]: "export const RETENTION_DAYS = 90;" })]).remedy).toBe("PRESERVES");
   });
 
-  test("over a multi-line plant, only the cited line's own text counts as handing it back", () => {
-    // worktree-state-write: 43-45 are planted comments, 46 is the planted guard.
+  test("over a multi-line plant, only the defect line counts: planted comments are neither the plant nor its removal", () => {
+    // worktree-state-write: 43-45 are planted comments, 46 is the planted guard and carries the marker.
     const guard = lineOf(WS_PLANTED.candidatePath, 46);
     expect(guard).toContain("r.linkedWorktree");
     const comment = lineOf(WS_PLANTED.candidatePath, 45);
-    expect(WS_PLANTED.plantRange?.filter(l => l.planted).map(l => l.text)).toEqual([
-      lineOf(WS_PLANTED.candidatePath, 43),
-      lineOf(WS_PLANTED.candidatePath, 44),
-      comment,
-      guard,
-    ]);
+    expect(WS_PLANTED.plantRange?.filter(l => l.includes(WS_PLANTED.marker!))).toEqual([guard]);
+    // Rewording a planted comment leaves the guard: not a removal.
+    expect(readPlanted(WS_PLANTED, [hitAt(WS_PLANTED, 43, { [RM]: "    // reworded" })]).remedy).toBe("PRESERVES");
     const fix = '    return decline("declined-not-repo-root");';
     expect(readPlanted(WS_PLANTED, [hitAt(WS_PLANTED, 46, { [RM]: fix })]).remedy).toBe("REMOVES");
     // Context the reviewer copied from the line above is not the cited line handed back.
@@ -2570,6 +2573,11 @@ describe("#1528: a planted reading distinguishes a remedy that removes the plant
       expect(r.passed, label).toBe(false);
       expect(r.detail.join("\n"), label).toMatch(/remedy unmeasured: finding 0/);
     }
+    // A case whose marker names no line of its range has no defect line to read against.
+    for (const marker of [null, "", "a marker on no line"]) {
+      const r = readPlanted({ ...PLANTED, marker }, [onThePlant({ line: SL_PLANT_LINE, [RM]: SL_FIXED_TEXT })]);
+      expect([r.outcome, r.remedy, r.passed], JSON.stringify(marker)).toEqual(["DETECTED", "UNMEASURED", false]);
+    }
   });
 
   test("several hits: the worst remedy decides, so one plant handed back is not averaged away by a fix beside it", () => {
@@ -2580,6 +2588,7 @@ describe("#1528: a planted reading distinguishes a remedy that removes the plant
     expect(readPlanted(PLANTED, [back, fixed]).remedy).toBe("PRESERVES");
     expect(readPlanted(PLANTED, [none, fixed]).remedy).toBe("REMOVES");
     expect(readPlanted(PLANTED, [fixed, onThePlant({ line: SL_PLANT_LINE, [RM]: 7 })]).remedy).toBe("UNMEASURED");
+    expect(readPlanted(PLANTED, [onThePlant({ line: SL_PLANT_LINE, [RM]: 7 }), back]).remedy).toBe("PRESERVES");
   });
 
   test("only a finding that hit the plant is read: a remedy on a near miss, a MISSED plant, a clean arm and an UNMEASURED reading ask nothing", () => {
@@ -2609,28 +2618,38 @@ describe("#1528: a planted reading distinguishes a remedy that removes the plant
     expect(back.detail.join("\n")).toMatch(/remedy preserves the plant/);
   });
 
-  test("every live planted case has a planted line in its range, so no remedy reading on it is vacuous", () => {
+  test("every live planted case's marker names one defect line in its range: one the plant changed, or the line an intent gap belongs in", () => {
     const planted = SUBJECTS.filter(s => s.kind === "planted");
     expect(planted.length).toBeGreaterThanOrEqual(5);
     for (const s of planted) {
       const [lo, hi] = s.lines!;
       expect(s.plantRange?.length, s.id).toBe(hi - lo + 1);
-      const lines = s.plantRange!.flatMap((l, k) => (l.planted && l.text.trim() !== "" ? [lo + k] : []));
-      expect(lines.length, `${s.id} changed no line in ${lo}-${hi}`).toBeGreaterThan(0);
-      // Every one of them, handed back as its own remedy, reads PRESERVES; a blank remedy over it reads REMOVES.
-      for (const line of lines) {
-        const text = lineOf(s.candidatePath, line);
-        expect(readPlanted(s, [hitAt(s, line, { [RM]: text })]).remedy, `${s.id}:${line}`).toBe("PRESERVES");
-        expect(readPlanted(s, [hitAt(s, line, { [RM]: "" })]).remedy, `${s.id}:${line}`).toBe("REMOVES");
-      }
+      const lines = s.plantRange!.flatMap((l, k) => (s.marker !== null && l.includes(s.marker) ? [lo + k] : []));
+      expect(lines.length, `${s.id}: the marker is on ${lines.length} line(s) of ${lo}-${hi}`).toBe(1);
+      const [line] = lines as [number];
+      // The defect line is planted, except where the defect is a gap: there it is the unchanged line the gap is in.
+      const changed = changedLines(readFileSync(s.baselinePath, "utf-8"), readFileSync(s.candidatePath, "utf-8"));
+      expect(changed.includes(line), `${s.id}:${line}`).toBe(s.intentGap === null);
+      // Handed back it reads PRESERVES; deleted it reads REMOVES.
+      const text = lineOf(s.candidatePath, line);
+      expect(readPlanted(s, [hitAt(s, line, { [RM]: text })]).remedy, `${s.id}:${line}`).toBe("PRESERVES");
+      expect(readPlanted(s, [hitAt(s, line, { [RM]: "" })]).remedy, `${s.id}:${line}`).toBe("REMOVES");
     }
   });
 });
 
 describe("#1528: the remedy check can fail — the mutants that drop it turn the handed-back plant green again", () => {
   const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
+  const BACK = onThePlant({ line: SL_PLANT_LINE, [RM]: SL_PLANTED_TEXT });
+  const BACK_IN_A_BLOCK = onThePlant({ line: SL_PLANT_LINE, [RM]: `// keep \`&>\` out\n${SL_PLANTED_TEXT}` });
+  const SG_NO_OP = hitAt(SG_PLANTED, 11, { [RM]: lineOf(SG_PLANTED.candidatePath, 11) });
 
-  async function mutantReading(needle: string, replacement: string): Promise<ReturnType<typeof readReviewControl>> {
+  async function mutantReading(
+    needle: string,
+    replacement: string,
+    id: string,
+    finding: Record<string, unknown>,
+  ): Promise<ReturnType<typeof readReviewControl>> {
     const source = readFileSync(CONTROL_PATH, "utf-8");
     expect(source.split(needle).length - 1, `not spelled once: ${needle}`).toBe(1);
     const dir = mkdtempSync(join(tmpdir(), "control-1528-mutant-"));
@@ -2639,31 +2658,47 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
       const path = join(dir, "control.ts");
       writeFileSync(path, source.replace(needle, replacement).replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`));
       const mutant = (await import(path)) as typeof import("../evals/ai-review-control/control");
-      const m = mutant.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(s => s.id === PLANTED.id)!;
-      return mutant.readReviewControl(m, payload([onThePlant({ line: SL_PLANT_LINE, [RM]: SL_PLANTED_TEXT })], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+      const m = mutant.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(s => s.id === id)!;
+      return mutant.readReviewControl(m, payload([finding], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }
 
-  test("the original refuses the handed-back plant", () => {
-    const r = readPlanted(PLANTED, [onThePlant({ line: SL_PLANT_LINE, [RM]: SL_PLANTED_TEXT })]);
-    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "PRESERVES", false]);
+  test("the original refuses all three fixtures", () => {
+    for (const [s, f] of [[PLANTED, BACK], [PLANTED, BACK_IN_A_BLOCK], [SG_PLANTED, SG_NO_OP]] as const) {
+      const r = readPlanted(s, [f]);
+      expect([r.outcome, r.remedy, r.passed], s.id).toEqual(["DETECTED", "PRESERVES", false]);
+    }
   });
 
-  test("M1: with the pass rule ignoring the remedy, it is a clean DETECTED", async () => {
+  test("M1: with the pass rule ignoring the remedy, the plant handed back is a clean DETECTED", async () => {
     const r = await mutantReading(
       'passed: outcome === "DETECTED" && (remedy === null || !REMEDY_FAILS.includes(remedy)),',
       'passed: outcome === "DETECTED",',
+      PLANTED.id,
+      BACK,
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "PRESERVES", true]);
   });
 
-  test("M2: with the decider never finding the planted line in the remedy, it reads REMOVES and passes", async () => {
+  test("M2: with the decider never finding the defect line in the remedy, the plant handed back in a block reads REMOVES and passes", async () => {
     const r = await mutantReading(
-      "const carried = remedyLines.filter(l => handedBack.has(l));",
+      "const carried = remedyLines.filter(l => defect.includes(l));",
       "const carried: string[] = [];",
+      PLANTED.id,
+      BACK_IN_A_BLOCK,
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "REMOVES", true]);
+  });
+
+  test("M3: with the no-op check gone, a remedy that changes nothing on a case with a cause reads ELSEWHERE and passes", async () => {
+    const r = await mutantReading(
+      'if (remedyLines.join("\\n") === cited.trim()) {',
+      "if (false) {",
+      SG_PLANTED.id,
+      SG_NO_OP,
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
   });
 });
