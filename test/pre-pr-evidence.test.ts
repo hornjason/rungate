@@ -1,33 +1,45 @@
 /**
- * What `prePrEvidenceViolations` reads a pull request body for (#3193,
+ * What `prePrEvidenceViolations` reads a pull request body for (#3193, #3129,
  * ADR-033 decisions 1 to 3).
  *
- * The artefact read here is the one the first Layer 1 criterion of
- * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` asks for: a fenced block holding the
- * project's test command and at least one more non-empty line, its output.
- * Nothing here claims that criterion. ADR-033 decision 5 says the tick comes
- * from an observed run, so the ids below sit in string constants and in prose,
- * never in a title or a label.
+ * The artefacts read here are the ones the first two Layer 1 criteria of
+ * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` ask for: a fenced block holding the
+ * project's test command and at least one more non-empty line, its output; and
+ * a section headed `Pre-PR review` that says what a fresh-context review of the
+ * diff found. Nothing here claims either criterion. ADR-033 decision 5 says the
+ * tick comes from an observed run, so the ids below sit in string constants and
+ * in prose, never in a title or a label.
  *
  * Each case holds the exemption inputs fixed (a person's pull request changing
  * one code file) and varies the body, or holds the body fixed and varies who
  * owes nothing, so a change that simply warned more, or less, cannot turn a
- * case green for the wrong reason.
+ * case green for the wrong reason. Each case about one artefact holds the
+ * other one shown, and asserts which criteria were named, not how many.
  */
 
 import { describe, expect, test } from "bun:test";
 import { PRE_PR_EVIDENCE_PREFIX, type PrePrEvidenceInput, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 
 const A1 = "CRC-A1";
+const A2 = "CRC-A2";
 const HUMAN = { login: "a-person", __typename: "User" };
 const RENOVATE = { login: "renovate", __typename: "Bot" };
 const FENCE = "```";
 
-/** A body whose only fenced block is `lines`. */
-const fenced = (...lines: string[]) => `Fixes #9\n\n## Suites\n\n${FENCE}\n${lines.join("\n")}\n${FENCE}\n`;
+/** The review section this repository's own pull requests carry. */
+const REVIEWED = "\n## Pre-PR review\n\nA fresh-context subagent given only the diff and the issue found nothing to fix.\n";
 
-/** The one block this repository's own pull requests carry: the command, then what it printed. */
+/** A body whose only fenced block is `lines`, with the review section shown. */
+const fenced = (...lines: string[]) => `Fixes #9\n\n## Suites\n\n${FENCE}\n${lines.join("\n")}\n${FENCE}\n${REVIEWED}`;
+
+/** The command, then what it printed: the block this repository's own pull requests carry. */
+const BLOCK = `${FENCE}\n$ bun test test/pre-pr-evidence.test.ts\n 12 pass\n 0 fail\n${FENCE}\n`;
+
+/** Both artefacts shown. */
 const SHOWN = fenced("$ bun test test/pre-pr-evidence.test.ts", " 12 pass", " 0 fail");
+
+/** The test output shown, and `review` where the review section would be. */
+const withReview = (review: string) => `Fixes #9\n\n## Suites\n\n${BLOCK}\n${review}`;
 
 const input = (over: Partial<PrePrEvidenceInput> = {}): PrePrEvidenceInput => ({
   body: SHOWN,
@@ -36,6 +48,10 @@ const input = (over: Partial<PrePrEvidenceInput> = {}): PrePrEvidenceInput => ({
   testCommand: "bun test",
   ...over,
 });
+
+/** The criterion each violation names, in order. */
+const named = (over: Partial<PrePrEvidenceInput> = {}) =>
+  prePrEvidenceViolations(input(over)).map(v => /CRC-A\d+/.exec(v)?.[0] ?? `unnamed: ${v}`);
 
 describe("the test command and its output, in one fenced block", () => {
   test("a block holding the command and what it printed owes nothing", () => {
@@ -47,7 +63,7 @@ describe("the test command and its output, in one fenced block", () => {
   });
 
   test("a body with no fenced block is named as missing the test output, under the fixed prefix", () => {
-    const v = prePrEvidenceViolations(input({ body: "Fixes #9\n\nAll tests pass.\n" }));
+    const v = prePrEvidenceViolations(input({ body: `Fixes #9\n\nAll tests pass.\n${REVIEWED}` }));
     expect(v).toHaveLength(1);
     expect(v[0]!.startsWith(PRE_PR_EVIDENCE_PREFIX)).toBe(true);
     expect(v[0]).toContain(A1);
@@ -55,30 +71,81 @@ describe("the test command and its output, in one fenced block", () => {
   });
 
   test("the command written in prose and its output in a block is not the artefact", () => {
-    const body = "Fixes #9\n\nRan `bun test test/x.test.ts`:\n\n```\n 12 pass\n 0 fail\n```\n";
-    expect(prePrEvidenceViolations(input({ body }))).toHaveLength(1);
+    const body = `Fixes #9\n\nRan \`bun test test/x.test.ts\`:\n\n${FENCE}\n 12 pass\n 0 fail\n${FENCE}\n${REVIEWED}`;
+    expect(named({ body })).toEqual([A1]);
   });
 
   test("a block holding only the command, with no output, is not the artefact", () => {
-    expect(prePrEvidenceViolations(input({ body: fenced("bun test test/x.test.ts", "", "   ") }))).toHaveLength(1);
+    expect(named({ body: fenced("bun test test/x.test.ts", "", "   ") })).toEqual([A1]);
   });
 
   test("output under another command is not the project's: the command decides", () => {
     const npm = fenced("$ npm test", "12 passing");
-    expect(prePrEvidenceViolations(input({ body: npm }))).toHaveLength(1);
+    expect(named({ body: npm })).toEqual([A1]);
     expect(prePrEvidenceViolations(input({ body: npm, testCommand: "npm test" }))).toEqual([]);
-    expect(prePrEvidenceViolations(input({ testCommand: "npm test" }))).toHaveLength(1);
+    expect(named({ testCommand: "npm test" })).toEqual([A1]);
   });
 
   test("the command in one block and output that does not name it in another is not one block that shows both", () => {
     // Bun's own first output line, `bun test v1.3.14`, names the command, so a
     // block of bun's raw output does count: it holds the command and more.
-    const body = `Fixes #9\n\n${FENCE}\nbun test test/x.test.ts\n${FENCE}\n\n${FENCE}\n12 pass\n${FENCE}\n`;
-    expect(prePrEvidenceViolations(input({ body }))).toHaveLength(1);
+    const body = `Fixes #9\n\n${FENCE}\nbun test test/x.test.ts\n${FENCE}\n\n${FENCE}\n12 pass\n${FENCE}\n${REVIEWED}`;
+    expect(named({ body })).toEqual([A1]);
   });
 
   test("a tilde fence with an info string counts: the fence is the shared reader's", () => {
-    expect(prePrEvidenceViolations(input({ body: "~~~console\n$ bun test\n3 pass\n~~~\n" }))).toEqual([]);
+    expect(prePrEvidenceViolations(input({ body: `~~~console\n$ bun test\n3 pass\n~~~\n${REVIEWED}` }))).toEqual([]);
+  });
+
+  test("a body GitHub stored with CRLF line ends reads as the same body", () => {
+    expect(prePrEvidenceViolations(input({ body: SHOWN.replace(/\n/g, "\r\n") }))).toEqual([]);
+  });
+});
+
+describe("a Pre-PR review section that says what the review found", () => {
+  test("a body showing its test output but no review section is named as missing the review, under the fixed prefix", () => {
+    const v = prePrEvidenceViolations(input({ body: withReview("") }));
+    expect(v).toHaveLength(1);
+    expect(v[0]!.startsWith(PRE_PR_EVIDENCE_PREFIX)).toBe(true);
+    expect(v[0]).toContain(A2);
+    expect(v[0]).toContain("Pre-PR review");
+  });
+
+  test("the work loop's name for the section counts as well, with or without a note after it", () => {
+    expect(named({ body: withReview("## Fresh-context review\n\nNothing to fix.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Fresh-context review (given only the diff and #9)\n\n1. A title.\n") })).toEqual([]);
+    expect(named({ body: withReview("### pre-PR Review (fresh context)\n\nNo findings.\n") })).toEqual([]);
+  });
+
+  test("a heading with nothing under it is not the review: the next heading, or the end, closes it", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\n## Notes\n\nThe review is pending.\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n   \n") })).toEqual([A2]);
+  });
+
+  test("a subheading inside the section is part of it, but is not content on its own", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\n### Findings\n\n1. A test title.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n### Findings\n\n## Notes\n\nx\n") })).toEqual([A2]);
+  });
+
+  test("findings in a fenced block are content; a fence with nothing inside is not", () => {
+    expect(named({ body: withReview(`## Pre-PR review\n\n${FENCE}\nfinding 1: a test title\n${FENCE}\n`) })).toEqual([]);
+    expect(named({ body: withReview(`## Pre-PR review\n\n${FENCE}\n\n${FENCE}\n`) })).toEqual([A2]);
+  });
+
+  test("the words in a sentence, in bold, or after other words in a heading are not the section", () => {
+    expect(named({ body: withReview("A pre-PR review found nothing.\n") })).toEqual([A2]);
+    expect(named({ body: withReview("**Pre-PR review**\n\nNothing to fix.\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## No pre-PR review was run\n\nThe CI review is the review.\n") })).toEqual([A2]);
+  });
+
+  test("a heading inside a fenced block is quoted text, not a section", () => {
+    expect(named({ body: withReview(`${FENCE}markdown\n## Pre-PR review\nNothing to fix.\n${FENCE}\n`) })).toEqual([A2]);
+  });
+
+  test("a test command that could not be read leaves the review still read", () => {
+    expect(named({ testCommand: null })).toEqual([]);
+    expect(named({ body: withReview(""), testCommand: null })).toEqual([A2]);
+    expect(named({ body: "Fixes #9\n", testCommand: null })).toEqual([A2]);
   });
 });
 
@@ -90,21 +157,19 @@ describe("who owes no evidence", () => {
     expect(prePrEvidenceViolations(input({ body: BARE, changedPaths: ["package.json", "bun.lock"], author: RENOVATE }))).toEqual([]);
   });
 
-  test("the same files from a person, or with one code file more, owe the evidence", () => {
-    expect(prePrEvidenceViolations(input({ body: BARE, changedPaths: ["package.json", "bun.lock"] }))).toHaveLength(1);
-    expect(
-      prePrEvidenceViolations(input({ body: BARE, changedPaths: ["project-state.json", "lib/x.ts"] })),
-    ).toHaveLength(1);
+  test("the same files from a person, or with one code file more, owe both artefacts", () => {
+    expect(named({ body: BARE, changedPaths: ["package.json", "bun.lock"] })).toEqual([A1, A2]);
+    expect(named({ body: BARE, changedPaths: ["project-state.json", "lib/x.ts"] })).toEqual([A1, A2]);
   });
 
-  test("a pull request whose files are all under docs/adr/ owes nothing; one more file and it owes the evidence", () => {
+  test("a pull request whose files are all under docs/adr/ owes nothing; one more file and it owes both", () => {
     const adr = "docs/adr/ADR-901-a-fixture.md";
     expect(prePrEvidenceViolations(input({ body: BARE, changedPaths: [adr, "docs/adr/notes/x.md"] }))).toEqual([]);
-    expect(prePrEvidenceViolations(input({ body: BARE, changedPaths: [adr, "lib/x.ts"] }))).toHaveLength(1);
-    expect(prePrEvidenceViolations(input({ body: BARE, changedPaths: ["docs/adrs.md"] }))).toHaveLength(1);
+    expect(named({ body: BARE, changedPaths: [adr, "lib/x.ts"] })).toEqual([A1, A2]);
+    expect(named({ body: BARE, changedPaths: ["docs/adrs.md"] })).toEqual([A1, A2]);
   });
 
   test("no changed files is not an exemption", () => {
-    expect(prePrEvidenceViolations(input({ body: BARE, changedPaths: [] }))).toHaveLength(1);
+    expect(named({ body: BARE, changedPaths: [] })).toEqual([A1, A2]);
   });
 });
