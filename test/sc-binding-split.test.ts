@@ -631,7 +631,7 @@ const UNCLAIMED_RATCHET = 150;
 // it counted, a reading of a stored data file that no registered pattern
 // expresses; the CRC-M14 describe in test/crc-reading.test.ts names it
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 232;
+const CLAIMED_UNBINDABLE = 233;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
