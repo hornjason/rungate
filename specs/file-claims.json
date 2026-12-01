@@ -470,6 +470,15 @@
       "issue": 3289
     },
     {
+      "owner": "w/3244-rg-w58",
+      "paths": [
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3244
+    },
+    {
       "owner": "w/3246-rg-w60",
       "paths": [
         "test/stage-ladder.test.ts",
