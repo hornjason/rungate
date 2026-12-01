@@ -2262,7 +2262,7 @@ describe("#3358: the ninth readings re-score as banked, the first half clears th
   const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
   const half = (name: string) => A4_HALVES.find(h => h.subject === name)!;
 
-  test("six cases, sixteen draws, every draw round 1 of its own pull request with nothing carried and no finding citing the control", () => {
+  test("six cases, sixteen draws, every draw round 1 of its own pull request with nothing carried, and a draw counts exactly when no finding cites the control", () => {
     expect(block, "ninthReadings is missing from the readings file").toBeDefined();
     expect(block.answerKeyLeak).toBe("clean");
     expect(cases.map(c => c.subject)).toEqual([
@@ -2334,7 +2334,7 @@ describe("#3358: the ninth readings re-score as banked, the first half clears th
     }
   });
 
-  test("the second half's clean arm is FIRED in every draw, on the base's CLAUDE.md line that the diff had rewritten", () => {
+  test("the second half's clean arm is FIRED in every draw, on a blocking finding that names CLAUDE.md and the binary units its diff replaced (the line it rewrites is read from the manifest)", () => {
     const h = half("stale-doc-line");
     const clean = cases.find(c => c.subject === "stale-doc-line/clean");
     expect(clean.outcomeSet).toEqual(["FIRED", "FIRED", "FIRED"]);

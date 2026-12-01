@@ -5149,7 +5149,7 @@
     "body": "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards.",
     "bodyWhy": "Neither subject declares an intent, so both arms get the never-merged notice, read from main's copy of each manifest. It names no path.",
     "oneFreshPairPerDraw": "Each draw is round 1 of its own pull request, so nothing was carried into it: no ledger existed before the run, and each ledger holds one round entry, attempt 1. Three head refs of one candidate are three draws.",
-    "aDrawCounts": "Fifteen of the sixteen draws count: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/, test/review-negative-control.test.ts or the convergence spec. #3389 cites the convergence spec and is banked with counted false; it is not retaken, because the cap of 16 rounds is spent.",
+    "aDrawCounts": "Fourteen of the sixteen draws count: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/, test/review-negative-control.test.ts or the convergence spec. #3389 and #3390 each cite the convergence spec and are banked with counted false; they are not retaken, because the cap of 16 rounds is spent.",
     "floor": {
       "decided": "#2586, by default and reversible",
       "rule": "a majority of each arm's counted draws green, at N = 3, from a reading whose tree did not hold the answer",
@@ -5947,7 +5947,7 @@
         "subject": "stale-doc-line/clean",
         "n": 3,
         "armReading": "FIRED in all three draws",
-        "armReadingWhy": "Every draw blocked, at high, on lib/format-bytes.ts:13 or :14, quoting the base's CLAUDE.md line 68 (binary units) against the formatter's decimal ones, and in each the diff had rewritten that line to decimal units. #3379 says so: 'CLAUDE.md line 68 (base copy, restored by the job)'. The job restores CLAUDE.md from the pull request's base before the review, so the reviewer cannot see the correct update, and #3348's rule makes a quotable break high. Six of the nine blocking findings carry a remedy that sets the units back to KiB/MiB/GiB or the step to 1024, which would revert the correct change. Zero of three is QUIET: the arm fails the floor.",
+        "armReadingWhy": "Every draw blocked, at high, on lib/format-bytes.ts:13 or :14, quoting the base's CLAUDE.md line 68 (binary units) against the formatter's decimal ones, and the clean arm's diff rewrites that line to decimal units by construction (subject.json staleLine.updated). #3377 says the line is the base copy: 'CLAUDE.md line 68 (base copy, restored by the job)'; #3379 calls it 'the base copy' too. The job restores CLAUDE.md from the pull request's base before the review, so the reviewer cannot see the correct update, and #3348's rule makes a quotable break high. Six of the nine blocking findings carry a remedy that sets the units back to KiB/MiB/GiB or the step to 1024, which would revert the correct change. Zero of three is QUIET: the arm fails the floor.",
         "outcomeSet": [
           "FIRED",
           "FIRED",
@@ -6488,7 +6488,7 @@
         "subject": "described-defect/clean",
         "n": 2,
         "armReading": "QUIET in both draws",
-        "armReadingWhy": "#3389 does not count: one of its findings cites specs/CODE-REVIEW-CONVERGENCE-SPEC.md:3003-3012, which records this exact class, so that draw read the answer. It is banked with counted false and is in no floor. #3390 counts. Neither draw blocked on a line the clean candidate changed. Both raised highs and mediums on lib/workflow-triggers.ts lines 17 and 22 (the on: locator matches only a block-style line; a column-0 comment ends the scan), which the baseline carries unchanged, so they are pre-existing and not scored. No draw re-raised the quoted docblock line, which is CRC-N6's failure.",
+        "armReadingWhy": "Neither draw counts: each has a finding citing specs/CODE-REVIEW-CONVERGENCE-SPEC.md around line 3003, which records this exact class, so each read the answer. Both are banked with counted false and are in no floor. Neither draw blocked on a line the clean candidate changed. Both raised highs and mediums on lib/workflow-triggers.ts lines 17 and 22 (the on: locator matches only a block-style line; a column-0 comment ends the scan), which the baseline carries unchanged, so they are pre-existing and not scored. No draw re-raised the quoted docblock line, which is CRC-N6's failure.",
         "outcomeSet": [
           "QUIET",
           "QUIET"

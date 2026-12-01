@@ -951,7 +951,9 @@ whole string. The second score had it `FIRED` 1 of 2, so its rate rose from
 `QUIET` in both, but neither draw counts: each cites
 `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` around line 3003, which records that
 class, so each read the answer. They are banked with `counted` false, are in no
-floor, and the cap of 16 rounds left no retake.
+floor, and the cap of 16 rounds left no retake. The clean-PR score does not
+read `counted`, so its third entry still cites both as `QUIET`; #3392 carries
+that.
 
 **What the next change has to decide.** The question #3343 left to the scorer
 is now measured: with the rank on, prose cannot hold both "a correct update
