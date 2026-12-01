@@ -97,6 +97,40 @@ describe("scoring the whole set", () => {
     expect(r.score).toBe(0);
   });
 
+  test("a blocking-severity finding the reader demotes is MISSED: the real gate would not have blocked on it", () => {
+    // PR #3214 review: an unrun test claim stays in `reported` but leaves
+    // `blockingReported`, so scoring `reported` by severity counted it CAUGHT.
+    const unrun = { ...finding("high", "lib/a.ts"), summary: "the test suite fails on the new branch" };
+    const r = score(setOf(row(10, ["lib/a.ts"]), row(20, ["lib/b.ts"])), {
+      10: payload("rev-a", [unrun]),
+      20: payload("rev-a", [finding("high", "lib/b.ts")]),
+    });
+    expect(r.reading).toBe("MEASURED");
+    expect(r.cases.map(c => [c.causedBy, c.verdict])).toEqual([
+      [10, "MISSED"],
+      [20, "CAUGHT"],
+    ]);
+  });
+
+  test("a file spelled the way the reader accepts still names the bug's file, on either side", () => {
+    // PR #3214 review: a raw string compare scored these MISSED while the
+    // reader, through normaliseRepoPath, counted each as blocking in that file.
+    const spellings = ["lib/a.ts:12", "Lib/A.ts", "lib/./a.ts", "/lib/a.ts"];
+    const rows = spellings.map((_, i) => row(10 + i, ["./lib/a.ts"]));
+    const payloads = Object.fromEntries(spellings.map((f, i) => [10 + i, payload("rev-a", [finding("high", f)])]));
+    const r = score(setOf(...rows), payloads);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.cases.map(c => c.verdict)).toEqual(spellings.map(() => "CAUGHT"));
+  });
+
+  test("a row whose where entry is no comparable path is UNMEASURED, naming the entry, never MISSED", () => {
+    const quoted = '"lib/\\303\\251.ts"';
+    const r = score(setOf(row(10, [quoted])), { 10: payload("rev-a", [finding("high", "lib/a.ts")]) });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.cases[0].verdict).toBe("UNMEASURED");
+    expect(r.cases[0].why).toContain(JSON.stringify(quoted));
+  });
+
   test("unconfirmed rows are not scored, and are counted", () => {
     const r = score(setOf(row(10, ["lib/a.ts"]), row(30, ["lib/c.ts"], null)), {
       10: payload("rev-a", [finding("high", "lib/a.ts")]),

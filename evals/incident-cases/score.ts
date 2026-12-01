@@ -14,10 +14,14 @@
  * `<findings>/<causedBy>.json` is the findings payload the reviewer under
  * test wrote for the pull request that caused the incident, in the contract's
  * shape, plus a `reviewer` key naming which reviewer wrote it. A case is
- * **CAUGHT** when the payload holds a blocking finding (the severity table
- * in `lib/scaffold/ai-review-step.ts`) in a file the bug lived in, and
- * **MISSED** otherwise. An advisory finding in the right file is a miss: the
- * incident reached `main`, and only a blocking finding would have stopped it.
+ * **CAUGHT** when the payload holds a finding the reviewer's own reader keeps
+ * blocking (`blockingReported` from `readAiReviewFindings`) in a file the bug
+ * lived in, and **MISSED** otherwise. An advisory finding in the right file is
+ * a miss: the incident reached `main`, and only a blocking finding would have
+ * stopped it. So is a blocking-severity finding the reader demotes, such as
+ * one claiming the outcome of a test nobody ran: the real gate does not block
+ * on it. Files compare through `normaliseRepoPath`, the reader's own spelling
+ * of a path.
  *
  * ## The whole set, or UNMEASURED
  *
@@ -57,8 +61,8 @@ import { readIncidentCases, type IncidentCaseReading } from "../../lib/incident-
 import {
   AI_REVIEW_FINDING_FIELDS,
   escapeAnnotation,
+  normaliseRepoPath,
   readAiReviewFindings,
-  severityBlocks,
 } from "../../lib/scaffold/ai-review-findings";
 
 /** The accepted score, relative to a project root. */
@@ -100,7 +104,6 @@ export interface ScoreInput {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const normalPath = (p: string) => p.replace(/^\.\//, "");
 
 function scoreCase(where: string[], causedBy: number, reviewer: string, raw: string | null): CaseScore {
   const unmeasured = (why: string): CaseScore => ({ causedBy, verdict: "UNMEASURED", why });
@@ -122,13 +125,20 @@ function scoreCase(where: string[], causedBy: number, reviewer: string, raw: str
   if (read.outcome === "UNMEASURED") {
     return unmeasured(`the findings reader could not read the payload for #${causedBy}: ${read.unmeasuredReasons.join(", ")}`);
   }
-  const files = new Set(where.map(normalPath));
-  for (const item of read.reported ?? []) {
+  const files = new Set<string>();
+  for (const entry of where) {
+    const spelled = normaliseRepoPath(entry);
+    if (spelled === null) return unmeasured(`the row for #${causedBy} lists ${JSON.stringify(entry)}, which is not a comparable repository path`);
+    files.add(spelled);
+  }
+  // `blockingReported`, never `reported` filtered by severity here: the reader
+  // decides what blocks, and a second decider would count a finding it demoted.
+  for (const item of read.blockingReported ?? []) {
     if (!isObject(item)) continue;
-    const file = item[AI_REVIEW_FINDING_FIELDS.file];
-    const severity = item[AI_REVIEW_FINDING_FIELDS.severity];
-    if (severityBlocks(severity) === true && typeof file === "string" && files.has(normalPath(file))) {
-      return { causedBy, verdict: "CAUGHT", why: `a ${String(severity)} finding in ${file}` };
+    const file = normaliseRepoPath(item[AI_REVIEW_FINDING_FIELDS.file]);
+    if (file !== null && files.has(file)) {
+      const severity = item[AI_REVIEW_FINDING_FIELDS.severity];
+      return { causedBy, verdict: "CAUGHT", why: `a ${String(severity)} finding in ${String(item[AI_REVIEW_FINDING_FIELDS.file])}` };
     }
   }
   return { causedBy, verdict: "MISSED", why: "" };
