@@ -59,7 +59,12 @@ import {
   workNextReading,
   type ReadyFileClaims,
 } from "../lib/board-ready-rule";
-import { declaredFiles } from "../lib/issue-file-overlap";
+import {
+  attachFileComments,
+  issueFilesReading,
+  markerLines,
+  type IssueComment,
+} from "../lib/issue-file-overlap";
 import { measureClosedIssues } from "../lib/board-throughput";
 // #1935: the endpoint is resolved, not hard-coded, so this script can be RUN
 // by a test rather than only read. Loopback only — it carries a PAT.
@@ -163,8 +168,51 @@ async function actorPermission(
   // 401, 403, 5xx — is unreadable and must not be flattened into it.
   if (r.status === 404) return "none";
   if (!r.ok) return null;
-  const j = (await r.json()) as { permission?: unknown };
-  return typeof j.permission === "string" ? j.permission : null;
+  const j = (await jsonOrNull(r)) as { permission?: unknown } | null;
+  return typeof j?.permission === "string" ? j.permission : null;
+}
+
+/**
+ * A response body parsed as JSON, or `null` when it is not JSON (#3250
+ * review). A proxy or captive portal answers 200 with an HTML page; `r.ok`
+ * cannot see that, and an unguarded `r.json()` ended the run with a
+ * SyntaxError instead of the caller's UNMEASURED refusal.
+ */
+async function jsonOrNull(r: Response): Promise<unknown> {
+  try {
+    return await r.json();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every comment on one issue, or `null` when they could not all be read
+ * (#3250). `null` is UNMEASURED and refuses the run.
+ *
+ * REST, because `issueFilesReading` judges a comment's author in the REST
+ * shape — `author_association`, and `user.login` with `user.type` — the same
+ * list `scripts/work-status.ts` reads. Paged by number off `base`, never by
+ * the `Link` header: that URL is the responder's choice, and this request
+ * carries a board-writing PAT.
+ */
+async function issueComments(
+  token: string,
+  base: string,
+  repo: string,
+  issue: number,
+): Promise<IssueComment[] | null> {
+  const out: IssueComment[] = [];
+  for (let page = 1; ; page++) {
+    const r = await fetch(`${base}/repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`, {
+      headers: { authorization: `bearer ${token}`, accept: "application/vnd.github+json" },
+    });
+    if (!r.ok) return null;
+    const batch = await jsonOrNull(r);
+    if (!Array.isArray(batch)) return null;
+    out.push(...(batch as IssueComment[]));
+    if (batch.length < 100) return out;
+  }
 }
 
 
@@ -623,13 +671,18 @@ async function main(): Promise<number> {
   const LABELS_QUERY = `query($o:String!,$n:String!,$c:String){repository(owner:$o,name:$n){
        issues(first:100,after:$c,states:[OPEN]){
          pageInfo{hasNextPage endCursor}
-         nodes{number milestone{title} body assignees{totalCount} labels(first:20){pageInfo{hasNextPage endCursor} nodes{name}}}}}}`;
+         nodes{number milestone{title} body assignees{totalCount} comments{totalCount} labels(first:20){pageInfo{hasNextPage endCursor} nodes{name}}}}}}`;
   const labelsOf = new Map<number, string[]>();
   // SC-2786 (#2431): every open issue's body and claim, from the SAME pass,
   // so the files an issue names and whether somebody holds it are one
   // reading. `body` and `assignees` are scalars, so the node product is
-  // unchanged (BR-46).
-  const bodyOf = new Map<number, string>();
+  // unchanged (BR-46). #3250: and its comment count, a `totalCount` with no
+  // `first:`, so `needsCommentRead` can say whether its comments are worth a
+  // request; an unreadable count is `null`, which that reads as "maybe".
+  const fileIssueOf = new Map<
+    number,
+    { number: number; body: string; comments: number | null; fileComments?: readonly IssueComment[] }
+  >();
   const claimedNumbers: number[] = [];
   // **Every open issue's milestone, from the SAME complete pass** (SC-2741).
   // The focus is the lowest engine phase with ANY open issue — claimed and
@@ -662,7 +715,11 @@ async function main(): Promise<number> {
         return EXIT_REFUSED;
       }
       openMilestones.push({ milestone: n2?.milestone?.title ?? null });
-      if (typeof n2?.body === "string") bodyOf.set(n2.number, n2.body);
+      fileIssueOf.set(n2.number, {
+        number: n2.number,
+        body: typeof n2?.body === "string" ? n2.body : "",
+        comments: typeof n2?.comments?.totalCount === "number" ? (n2.comments.totalCount as number) : null,
+      });
       // A count that could not be read holds its files: picking an issue onto
       // a file somebody may be editing is the thing SC-2786 prevents.
       const claimCount = n2?.assignees?.totalCount;
@@ -737,11 +794,52 @@ async function main(): Promise<number> {
     if (step.kind === "done") break;
     prCursor = step.cursor;
   }
+  // ── An issue's files: its body's, or a trusted marked comment's — #3250 ──
+  //
+  // `issueFilesReading`, the reading work-status prints (#3192). An issue
+  // criterion-successor files says "Not named yet", and can name its files
+  // afterwards only in a `rungate:files` comment, so a body-only reading here
+  // seated it in Ready beside an issue sharing a file. Comments are read only
+  // where `needsCommentRead` says the body cannot answer, once per issue; an
+  // untrusted author's marker is ignored and said. A read that fails is
+  // UNMEASURED and refuses: an issue whose files could not be read is not an
+  // issue that names none.
+  let unreadComments: number | null = null;
+  const readComments = async (n: number): Promise<readonly IssueComment[]> => {
+    // One failure already refuses the run, so no further request is made.
+    if (unreadComments !== null) return [];
+    const got = await issueComments(token, apiBase, repo, n);
+    if (got === null) unreadComments ??= n;
+    return got ?? [];
+  };
+  const readFilesOf = async (numbers: readonly number[]): Promise<boolean> => {
+    const issues = numbers.flatMap(n => {
+      const i = fileIssueOf.get(n);
+      return i === undefined || i.fileComments !== undefined ? [] : [i];
+    });
+    await attachFileComments([issues], readComments);
+    if (unreadComments !== null) {
+      console.log(
+        `::warning::UNMEASURED — the comments of #${unreadComments} could not be read, so the files ` +
+          "it names in a marked comment are unknown and an issue could be started onto one of them. " +
+          "Nothing written.",
+      );
+      return false;
+    }
+    for (const line of markerLines(issues)) console.log(line);
+    return true;
+  };
+  const filesOf = (n: number): string[] => {
+    const i = fileIssueOf.get(n);
+    return i === undefined ? [] : issueFilesReading(i.body, i.fileComments).files;
+  };
+
   // Then the issues somebody holds: claimed open issues, and the cards
-  // already in Ready, by the files their bodies name. First holder wins, so
-  // the message names one holder per file.
+  // already in Ready, by the files each names. First holder wins, so the
+  // message names one holder per file.
+  if (!(await readFilesOf([...claimedNumbers, ...readyIncumbents.map(c => c.number)]))) return EXIT_REFUSED;
   const holdFilesOf = (n: number, as: string) => {
-    for (const f of declaredFiles(bodyOf.get(n) ?? "")) if (!held.has(f)) held.set(f, `#${n} (${as})`);
+    for (const f of filesOf(n)) if (!held.has(f)) held.set(f, `#${n} (${as})`);
   };
   for (const n of claimedNumbers) holdFilesOf(n, "in progress");
   for (const c of readyIncumbents) holdFilesOf(c.number, "in Ready");
@@ -935,9 +1033,11 @@ async function main(): Promise<number> {
   if (scoped.outOfScope.length > 0) {
     console.log(`  ${scoped.outOfScope.length} eligible issue(s) wait because no phase milestone places them.`);
   }
-  // SC-2786: what each in-scope issue names, read from the same body pass.
+  // SC-2786: what each in-scope issue names, read from the same body pass —
+  // or, where its body names none, from its marked comment (#3250).
+  if (!(await readFilesOf(scoped.inScope.map(dec => dec.number)))) return EXIT_REFUSED;
   const claims: ReadyFileClaims = {
-    filesOf: new Map(scoped.inScope.map(dec => [dec.number, declaredFiles(bodyOf.get(dec.number) ?? "")])),
+    filesOf: new Map(scoped.inScope.map(dec => [dec.number, filesOf(dec.number)])),
     held,
   };
   const selection = selectReady(scoped.inScope, occ, engine.prefix, workNext.honoured, claims);

@@ -617,7 +617,21 @@ const UNCLAIMED_RATCHET = 150;
 // no-payload routes, a reading of a generated script's annotations that no
 // registered pattern expresses; the CRC-M13 describes in
 // test/ai-review-reviewer-read-census.test.ts name it (2026-11-30).
-const CLAIMED_UNBINDABLE = 229;
+// 230: CRC-E9 (#3105) ticked by `sync-sc-status --only CRC-E9` — the tier
+// standing read off a ref through readOutcomeRecord, a reading of a git
+// history that no registered pattern expresses; the CRC-E9 describe in
+// test/revert-rate.test.ts names it (2026-11-30).
+// 231: SC-2828 (#3113) ticked by `sync-sc-status --only SC-2828` —
+// board-intake adds nothing the update bot authored, a reading of a generated
+// script run against stub `bunx` and `gh` that no registered pattern
+// expresses; the SC-2828 describe in test/board-intake.test.ts names it
+// (2026-12-01).
+// 232: CRC-M14 (#3200) ticked by `sync-sc-status --only CRC-M14` — every
+// row in specs/crc-readings.json names a published version for every round
+// it counted, a reading of a stored data file that no registered pattern
+// expresses; the CRC-M14 describe in test/crc-reading.test.ts names it
+// (2026-12-01).
+const CLAIMED_UNBINDABLE = 232;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

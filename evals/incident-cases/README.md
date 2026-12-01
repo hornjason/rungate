@@ -38,7 +38,11 @@ first commit, is not a case: there is no change a reviewer could have read.
 | `confirmedBy` | the person who confirmed the case, or `null` until one has |
 
 `lib/incident-cases.ts` reads the set. A row with a missing or malformed
-field refuses the whole set, naming the row and the field. A set with no
+field refuses the whole set, naming the row and the field. So do two rows
+with the same `causedBy` and `fixedBy`, confirmed or not: they are one
+incident entered twice, and once confirmed the scorer would count it
+twice. The refusal names every row holding it. One cause fixed by two
+pull requests is two rows, and so is one fix for two causes. A set with no
 confirmed row reads **UNMEASURED**, whether it holds zero rows or fifty. It
 never reads as an empty pass.
 
@@ -74,6 +78,48 @@ The standing rule is `.claude/rules/incident-cases.md`: the pull request
 that reverts or fixes forward an incident adds its row here, with
 `confirmedBy: null`.
 
+The revert half is checked (#3127). `test/incident-case-obligation.test.ts`
+reads the branch's own commits, `origin/main..HEAD` without merges, through
+`lib/incident-case-obligation.ts`. A commit counts as a revert when git's
+`This reverts commit <sha>.` line names a commit already on `origin/main`.
+That commit's subject names the pull request that caused it: the squash
+suffix ` (#N)` that ends it, or GitHub's `Merge pull request #N from …`.
+The set must then hold a `revert` row whose `causedBy` is `N`. Until it
+does, the suite is red, and the failure prints the row to add. Four kinds
+owe nothing:
+
+- a revert of a commit not on `origin/main`: the branch's own work, and
+  also a merged pull request's pre-squash branch commit, which a squash
+  merge never puts on `main`. Git cannot tell the two apart, so the second
+  is an undercount;
+- a revert of a commit whose subject names no pull request, because nothing
+  on it says which pull request landed it. A rebase-landed commit with no
+  ` (#N)` is one;
+- a revert of a revert titled in git's `Revert "…"` form, which reapplies a
+  change;
+- a revert that a later commit on the same branch reverts again, while that
+  later commit is not itself reverted: in an odd chain the first still owes.
+
+Every other revert owes a row, a deliberate rollback included. So does a
+revert of a commit titled in prose, even when its body carries git's line:
+a squash body pastes every branch commit's message, so the line may come
+from one commit among several. Whether it undid a defect is for the person
+confirming the row, who deletes the row if it did not.
+
+On `main` the range is empty, so the check never turns `main` red after a
+merge. It reads **UNMEASURED** when the clone is shallow, when the base
+cannot be resolved, or when git cannot answer whether a commit landed. A
+`Revert "…"` subject whose git line was deleted is not read; the test holds
+that as a case. A rebase-landed commit carries no GitHub mark, so its own
+trailing ` (#N)`, often an issue number, is read as the pull request; this
+repository squash-merges. A stale local `origin/main` reads a commit merged
+after the last fetch as never landed, so fetch before trusting a local
+green.
+
+A fix-forward leaves no mark in git, so nothing checks that half yet. A
+person decides that a pull request fixed what another one introduced, and
+the rule asks them to add the row.
+
 ## Scoring a reviewer against it
 
 ```bash
@@ -102,7 +148,27 @@ MEASURED one there. A pull request that touches the reviewer is **KEEP**
 only when it raises that score, and **DROP** otherwise. The daily run reads
 **DRIFT** when the reviewer on `main` scores below it. A baseline scored over
 a different case list cannot be compared, so the verdict is UNMEASURED until
-the baseline is taken again. DROP, DRIFT and every refusal exit 2.
+the baseline is taken again. The same goes for a row whose `where` now lists
+different files, because the scorer reads `cases.json` from the pull
+request's tree. Each case in a reading records its `where` so this can be
+checked (#3220). DROP, DRIFT and every refusal exit 2.
+
+Every reading also names the findings reader that scored it. `score.ts`
+imports the reader from its own checkout. The live gate adjudicates with the
+release that `.github/workflows/ai-review.yml` pins
+(`bunx rungate@<version> ai-review-findings`). The reading lists the files of
+the checkout's reader with their git blob ids. The script bundles the reader
+with only what it uses from its imports, once from the checkout and once
+from the release tag `v<version>`. It reads **SAME** when the two bundles
+are identical, **DIFFERENT** when they are not, and UNMEASURED when it
+cannot compare them, for example when the tags were not fetched. It compares
+bundles rather than files because the reader takes its constants from
+`lib/scaffold/ai-review-step.ts`, the file that also holds the reviewer's
+prompt, and a prompt edit is not a reader change. In `change` mode a pull request is KEEP or DROP
+only when its reader is SAME and the baseline was scored by the same
+release's reader. Otherwise the verdict is UNMEASURED, because a score the
+reader moved is not the reviewer's. To score a reader change on purpose, run
+it by hand with `--reader-change`. So commit a baseline from a SAME reading.
 
 `.github/workflows/reviewer-eval.yml` runs it daily, on demand, and on every
 pull request touching the reviewer's files. Its reading appears in the job

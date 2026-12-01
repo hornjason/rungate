@@ -30,12 +30,13 @@
  * nothing adds the two together.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_OPTIONAL_FINDING_FIELDS,
+  AI_REVIEW_DEFECT_CLASS_MAX_LENGTH,
   buildReviewPrompt,
 } from "../lib/scaffold/ai-review-step";
 import {
@@ -51,6 +52,37 @@ import {
 import { productionSuppression } from "../lib/ai-review-suppression";
 
 const ROOT = join(import.meta.dir, "..");
+
+/** GitHub's limit on one expression, `ExpressionConstants.MaxLength` in actions/runner. */
+const GITHUB_MAX_EXPRESSION_LENGTH = 21000;
+
+/**
+ * The size of the expression GitHub builds from a workflow string, or null
+ * when the string carries no `${{ }}` and stays a literal.
+ *
+ * Measured the strictest way the evidence allows. The open-source parsers
+ * (actions/runner, actions/languageservices) count UTF-16 units and trim each
+ * argument, and by that count #3176's second push was 20,997 — GitHub still
+ * refused it. The check that refuses a file on push is not public. This counts
+ * UTF-8 bytes (as a Go `len` does) and keeps the spaces inside `${{ }}`, and it
+ * agrees with all three readings taken (`main` at c397d835b accepted at 20,983;
+ * the branch refused at 21,484 and at 21,073).
+ */
+function githubExpressionLength(raw: string): number | null {
+  const parts = raw.split(/\$\{\{([\s\S]*?)\}\}/);
+  if (parts.length === 1) return null;
+  let literal = "";
+  const args: string[] = [];
+  parts.forEach((part, i) => {
+    if (i % 2 === 1) {
+      literal += `{${args.length}}`;
+      args.push(part);
+    } else {
+      literal += part.replace(/'/g, "''").replace(/\{/g, "{{").replace(/\}/g, "}}");
+    }
+  });
+  return Buffer.byteLength(`format('${literal}'${args.map(a => `, ${a}`).join("")})`, "utf8");
+}
 
 /**
  * #1883: a cited file whose lines carry `<mark-k>` exactly k times, k = 1..12,
@@ -188,18 +220,94 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
   // module, so these three cases hold the arrangement together.
   // #1528 added `remedy` to the list: "no remedy offered" is its own reading,
   // and a required remedy would make every finding without one incomplete.
-  test("FP-12: population, its search and the remedy are optional, and nothing else became so", () => {
+  // #3176 added `defectClass` for the same reason: a reviewer that cannot name
+  // the kind of defect has still found one, and a required class would make
+  // that finding incomplete and block the round on a missing label.
+  test("FP-12: population, its search, the remedy and the defect class are optional, and nothing else became so", () => {
     // `toStrictEqual`: `toEqual` reads a trailing `undefined` as absent, so an
     // undeclared member would pass it.
     expect(AI_REVIEW_OPTIONAL_FINDING_FIELDS).toStrictEqual([
       AI_REVIEW_FINDING_FIELDS.population,
       AI_REVIEW_FINDING_FIELDS.populationSearch,
       AI_REVIEW_FINDING_FIELDS.remedy,
+      AI_REVIEW_FINDING_FIELDS.defectClass,
     ]);
     expect(AI_REVIEW_BLOCKING_REQUIRED_FIELDS).not.toContain(
       AI_REVIEW_FINDING_FIELDS.population,
     );
     expect(AI_REVIEW_BLOCKING_REQUIRED_FIELDS).not.toContain(AI_REVIEW_FINDING_FIELDS.remedy);
+    expect(AI_REVIEW_BLOCKING_REQUIRED_FIELDS).not.toContain(AI_REVIEW_FINDING_FIELDS.defectClass);
+  });
+
+  // FP-23 (#3176): the prompt asks for the defect class, says what shape it
+  // takes, and says the same slug is used for the same kind of defect. The
+  // last part is the one that matters: a later reader counts findings by
+  // class, and a reviewer that coins a fresh slug for every instance gives it
+  // nothing to count. The shape is read from the exported bound, not spelled
+  // here, so the prompt and the bound cannot drift apart.
+  test("FP-23: the prompt asks for a defect class, its shape, and the same slug for the same kind", () => {
+    const prompt = buildReviewPrompt().replace(/\s+/g, " ");
+    const f = AI_REVIEW_FINDING_FIELDS;
+    expect(prompt, "the JSON shape does not show the member").toContain(`"${f.defectClass}":`);
+    const paragraph = prompt.split(`\`${f.defectClass}\` is optional too:`)[1];
+    expect(paragraph, "the prompt has no paragraph explaining the defect class").toBeDefined();
+    // The paragraph sits just before the blocking-fields paragraph; the
+    // whitespace is already collapsed, so that sentence is the boundary.
+    const text = paragraph!.split("On a finding whose severity BLOCKS")[0];
+    expect(text).toContain("kebab-case");
+    expect(text).toContain(`at most ${AI_REVIEW_DEFECT_CLASS_MAX_LENGTH} characters`);
+    expect(text).toMatch(/kind of defect, not this instance/);
+    expect(text).toMatch(/same slug every time/);
+    // Every example the prompt shows is itself a slug the shape admits, or
+    // the reviewer is taught a shape by example that the words forbid.
+    const examples = [...text.matchAll(/`([^`]+)`/g)].map(m => m[1]).filter(e => e !== f.defectClass);
+    expect(examples.length, "the paragraph shows no example slug").toBeGreaterThan(0);
+    for (const e of examples) {
+      expect(e, `example "${e}" is not a kebab-case slug`).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+      expect(e.length).toBeLessThanOrEqual(AI_REVIEW_DEFECT_CLASS_MAX_LENGTH);
+    }
+  });
+
+  // FP-24 (#3176): GitHub refuses a whole workflow file when one string that
+  // carries a `${{ }}` becomes an expression over 21,000 characters. The
+  // template reader rewrites such a string as `format('<literal>', <expr>…)`,
+  // doubling every `'`, `{` and `}` in the literal (actions/runner,
+  // TemplateReader.cs), and `ExpressionConstants.MaxLength` is 21000. The
+  // review prompt carries six path expressions, so the whole prompt is one
+  // expression. #3176's first push took it to 21,484 by the measure above:
+  // ai-review.yml was rejected, no job ran, and the pull request waited on a
+  // required check that could never report.
+  test("FP-24: the expression size is GitHub's: the literal escaped, each expression an argument, in bytes", () => {
+    expect(githubExpressionLength("no expression here")).toBeNull();
+    expect(githubExpressionLength("a'b {c} ${{ x.y }}/z")).toBe("format('a''b {{c}} {0}/z',  x.y )".length);
+    // An em dash is one UTF-16 unit and three UTF-8 bytes.
+    expect(githubExpressionLength("— ${{ x }}")).toBe("format('— {0}',  x )".length + 2);
+  });
+
+  test("FP-24: no prompt or workflow string is longer than GitHub's expression limit", () => {
+    const prompt = githubExpressionLength(buildReviewPrompt());
+    expect(prompt, "the prompt carries no expression, so this case measures nothing").not.toBeNull();
+    expect(prompt!, "buildReviewPrompt() is past GitHub's expression limit").toBeLessThanOrEqual(GITHUB_MAX_EXPRESSION_LENGTH);
+
+    const workflowsDir = join(ROOT, ".github", "workflows");
+    const over: string[] = [];
+    let longest = 0;
+    for (const name of readdirSync(workflowsDir).filter(n => /\.ya?ml$/.test(n))) {
+      const visit = (v: unknown): void => {
+        if (typeof v === "string") {
+          const n = githubExpressionLength(v);
+          if (n === null) return;
+          longest = Math.max(longest, n);
+          if (n > GITHUB_MAX_EXPRESSION_LENGTH) over.push(`${name}: ${n}`);
+        } else if (v && typeof v === "object") {
+          Object.values(v).forEach(visit);
+        }
+      };
+      visit(Bun.YAML.parse(readFileSync(join(workflowsDir, name), "utf-8")));
+    }
+    // The walk has to reach the prompt, or an empty `over` says nothing.
+    expect(longest, "the walk never reached the review prompt").toBeGreaterThanOrEqual(prompt!);
+    expect(over).toEqual([]);
   });
 
   // FP-22 (#1528): the prompt's one sentence about which members may be left

@@ -50,6 +50,16 @@
  * - The field and option are resolved by NAME at run time, so a renamed
  *   column fails loudly rather than writing a stale id.
  *
+ * ## Nothing the update bot opens is a card (SC-2828)
+ *
+ * ADR-031 decision 3: the update bot's Dependency Dashboard is its own view
+ * of its own work, so neither that issue nor its pull requests go on the
+ * board, where `board-ready --top-up` could move the Dashboard into Ready.
+ * The add step decides it first, inside `run:` so a test can execute it,
+ * against `UPDATE_BOT_LOGIN` from `lib/github.ts`, the one spelling every
+ * generated flow reads. The author arrives through `env:` (BI-4). A notice,
+ * not a warning: this is the step doing its job, not a missing input.
+ *
  * The incidents behind each of these are in the hand-written file's history
  * (git log -- .github/workflows/board-intake.yml, before #2166).
  */
@@ -70,10 +80,16 @@ export const BOARD_ID_COMMAND = "board-id";
  */
 export { NO_BOARD_REFUSAL } from "./board-ready-workflow";
 import { NO_BOARD_REFUSAL } from "./board-ready-workflow";
+import { UPDATE_BOT_LOGIN } from "../github";
 
 /** The add step's `run:` body. Exported so a test executes THIS text. */
 export function buildBoardIntakeAddScript(version: string): string {
   return `set -euo pipefail
+# The update bot's work is not a card (SC-2828): its Dashboard lists it.
+if [ "\${AUTHOR_LOGIN:-}" = "${UPDATE_BOT_LOGIN}" ]; then
+  echo "::notice title=Board intake::${UPDATE_BOT_LOGIN} opened this, and the update bot's work is not a card — its Dependency Dashboard lists it. Nothing was added to the board."
+  exit 0
+fi
 if [ -z "\${GH_TOKEN}" ]; then
   echo "::warning title=Board intake::UNMEASURED — RUNGATE_PROJECT_TOKEN is not set, so nothing was added to the board."
   exit 0
@@ -158,8 +174,9 @@ export function buildBoardIntakeWorkflow(opts: BoardIntakeWorkflowOptions): stri
   return `# Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Every new issue and pull request goes on the board, and a pull request
-# offered for review moves to In review. Generated since #2166, and it names
-# no project id or URL: \`rungate ${BOARD_ID_COMMAND}\` reads board.id from the
+# offered for review moves to In review. What the update bot opens does not:
+# its Dependency Dashboard lists it (SC-2828). Generated since #2166, and it
+# names no project id or URL: \`rungate ${BOARD_ID_COMMAND}\` reads board.id from the
 # default branch's config, and the add uses that node id.
 #
 # Needs the RUNGATE_PROJECT_TOKEN secret: a token that can write the project
@@ -195,6 +212,7 @@ ${opts.setupBunEnv}
         env:
           GH_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           CONTENT_ID: \${{ github.event.issue.node_id || github.event.pull_request.node_id }}
+          AUTHOR_LOGIN: \${{ github.event.issue.user.login || github.event.pull_request.user.login }}
         run: |
 ${indent(buildBoardIntakeAddScript(opts.version), "          ")}
       # Only the opened -> In review edge; merged and closed stay with GitHub's

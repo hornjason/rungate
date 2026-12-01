@@ -38,13 +38,17 @@
  * The state that must stay red is **bumped and never published**: `main`
  * declaring a version no consumer can obtain, with nothing in flight that
  * will change that. It is observationally identical, at the instant you look,
- * to a release that is publishing right now. Nothing but elapsed time
- * separates them, so the separator has to be an event with a time on it.
+ * to a release that is publishing right now, so the separator has to be an
+ * event with a time on it — and one produced by somebody other than the
+ * party being gated (#1266).
  *
- * The release tag is that event. `release.yml` triggers on `push: tags: v*`,
- * so a tree carrying a version with no `v<version>` tag was never released,
- * and a tag older than the window is a release that was triggered and did not
- * land. Both are NEVER_PUBLISHED. Only "tagged, and recently" is tolerated.
+ * The release RUN is that event, as GitHub's Actions API records it.
+ * `release.yml` triggers on `push: tags: v*`, so a tree carrying a version
+ * with no release run was never released; a run that finished without
+ * succeeding is a release that did not land, the moment it ends; and a run
+ * older than the window is a release that was triggered and did not land.
+ * All three are NEVER_PUBLISHED. Only "a run that is going, or succeeded, and
+ * started recently" is tolerated.
  *
  * ## The CDN edge is a third state, and it is decided without a clock
  *
@@ -57,7 +61,6 @@
  * propagation delay therefore cannot age into NEVER_PUBLISHED however long it
  * lasts: no clock is involved in that branch.
  */
-import { execFileSync } from "child_process";
 
 /**
  * The registry's account of a package, as the two readings that answer
@@ -97,7 +100,7 @@ export const PUBLISH_WINDOW_MS = 90 * 60 * 1000;
 /**
  * `PUBLISHED` — the registry serves this version and points `latest` at it.
  * `TAG_LAG` — the registry HAS it; `latest` has not caught up. Not a defect.
- * `PUBLISH_PENDING` — absent, and its release tag is inside the window.
+ * `PUBLISH_PENDING` — absent, and its release run is going or succeeded, inside the window.
  * `NEVER_PUBLISHED` — absent, with no release in flight. A defect.
  * `UNMEASURED` — the registry was not read. Never a pass.
  */
@@ -108,13 +111,28 @@ export type PublishState =
   | "NEVER_PUBLISHED"
   | "UNMEASURED";
 
+/**
+ * The `release.yml` run GitHub recorded for a release tag (#1266).
+ *
+ * Every field is GitHub's, not the tree's: the tree can push a tag, but it
+ * cannot set when the run started or how it ended.
+ */
+export interface ReleaseRun {
+  /** `run_started_at` — when the latest attempt started, so a re-run reopens the window. */
+  startedAt: string;
+  /** `queued`, `in_progress`, `completed`, … Anything but `completed` is in flight. */
+  status: string;
+  /** `success`, `failure`, `cancelled`, …; `null` until the run completes. */
+  conclusion: string | null;
+}
+
 export interface PublishWindowReading {
   /** `package.json` `version`. */
   treeVersion: string;
   /** `null` when the registry could not be read. */
   packument: Packument | null;
-  /** ISO time of the `v<treeVersion>` tag; `null` when there is no such tag. */
-  releaseTagAt: string | null;
+  /** The release run for `v<treeVersion>`; `null` when GitHub recorded none. */
+  releaseRun: ReleaseRun | null;
   now: Date;
 }
 
@@ -128,13 +146,19 @@ export function publishState(r: PublishWindowReading): PublishState {
   if (p.versions.includes(r.treeVersion)) {
     return p.latest === r.treeVersion ? "PUBLISHED" : "TAG_LAG";
   }
-  if (r.releaseTagAt === null) return "NEVER_PUBLISHED";
-  const tagged = Date.parse(r.releaseTagAt);
-  if (Number.isNaN(tagged)) return "NEVER_PUBLISHED";
-  const elapsed = r.now.getTime() - tagged;
+  const run = r.releaseRun;
+  if (run === null) return "NEVER_PUBLISHED";
+  // A run that ended any way but `success` is a release that did not land,
+  // and it says so the moment it ends — the one thing the pushed tag could
+  // not say (#1266). Open on purpose: a conclusion GitHub adds later lands
+  // here, not in the tolerance.
+  if (run.status === "completed" && run.conclusion !== "success") return "NEVER_PUBLISHED";
+  const started = Date.parse(run.startedAt);
+  if (Number.isNaN(started)) return "NEVER_PUBLISHED";
+  const elapsed = r.now.getTime() - started;
   // A negative elapsed time is clock skew, not a window that has not opened
   // yet. Treating it as pending would hand an unbounded tolerance to any
-  // runner whose clock is behind the tagger's.
+  // runner whose clock is behind GitHub's.
   if (elapsed < 0 || elapsed > PUBLISH_WINDOW_MS) return "NEVER_PUBLISHED";
   return "PUBLISH_PENDING";
 }
@@ -213,12 +237,13 @@ export async function readPackument(
 }
 
 /**
- * A version, and nothing that is also a git option, a pathspec or a revision.
+ * A version, and nothing that is also an option, a ref name or a query.
  *
- * Checked before any git runs, and `null` on a miss. A string that is not a
- * version can never be a release tag, so refusing it costs nothing and closes
- * the door on `--all`, `HEAD`, `""` and anything else that would be read as
- * something other than a name.
+ * Checked before the Actions API is asked, and `null` on a miss. A string
+ * that is not a version can never be a release tag, so refusing it costs
+ * nothing and keeps `--all`, `HEAD`, `""` and anything else that is not a
+ * name out of the request. (Written for the git reading #1266 replaced; the
+ * property it guards carried over.)
  *
  * Written so that no input can be split more than one way. The earlier form,
  * `(?:[-+][0-9A-Za-z.-]+)*`, put `-` in both the delimiter and the class, so
@@ -231,85 +256,117 @@ export async function readPackument(
 const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+(?:\+[0-9A-Za-z.-]+)*)?$/;
 
 /**
- * When `v<version>` was tagged **on the remote**, or `null`.
+ * The workflow file whose push runs are a release. `release.yml` triggers on
+ * `push: tags: v*` and nothing else on push, which is what lets a push run on
+ * `v<version>` stand for "that tag was pushed"; `test/release-run-evidence.test.ts`
+ * asserts both that the file exists and that it has no `push: branches:`.
+ */
+export const RELEASE_WORKFLOW = "release.yml";
+
+/**
+ * `owner/name`, and nothing that is also a path segment, a query or a host.
+ * GitHub owners are letters, digits and hyphens; a repository name may also
+ * carry `_` and `.` (`.github` is one), but never be `.` or `..`.
+ */
+const REPO = /^[A-Za-z0-9-]+\/(?!\.\.?$)[A-Za-z0-9_.-]+$/;
+
+/**
+ * The `release.yml` run GitHub recorded for `v<version>`, or `null` when it
+ * recorded none (#1266).
  *
- * ## Why the remote, and not this checkout
+ * ## Why the run, and not the tag
  *
  * This reading is the entire separator between *the registry does not have it
  * YET* and *somebody bumped the version and never published*. Those states are
  * observationally identical at the instant you look, so whatever tells them
- * apart decides whether the tolerance is honest.
+ * apart decides whether the tolerance is honest, and **the separator should
+ * be produced by someone other than the thing being gated.**
  *
- * As first shipped it was `git log -1 --format=%cI v<version>` against the
- * local checkout, and that is **evidence produced by the party being
- * measured**. `release.yml` fires on tag PUSH. An unpushed local tag proves
- * nothing was ever triggered, and it bought a full `PUBLISH_WINDOW_MS` of
- * tolerance for exactly the state that has to stay red — so the exemption was
- * mintable by anyone who could run `git tag`.
+ * As first shipped (#1237) it was `git log` against the local checkout, which
+ * an unpushed tag or a branch of the same name satisfied. #1252 moved it to
+ * `ls-remote` against origin, which is outside the checkout but is still a
+ * thing the measured party can do, and which cannot tell *a release that is
+ * running* from *a release that was triggered and failed in thirty seconds*.
+ * The run can: its start time, status and conclusion are GitHub's. 0.8.50 is
+ * the instance — its run failed at 23:35:16Z, seventeen minutes in, and the
+ * tag kept it inside the tolerance until 00:48.
  *
- * Three things changed, and they are separate defects:
+ * ## The network, and how the unit cases stay offline
  *
- * - `v${version}` was an unqualified **revision-or-pathspec**: a local BRANCH
- *   named `v1.2.3` resolved it as readily as a tag, and so could a path. It is
- *   now `refs/tags/v<version>` read through `for-each-ref`, which cannot match
- *   a branch or a path.
- * - `%cI` is the **committer date of the commit the tag points at** — when the
- *   code was written, not when the release was cut. It is now
- *   `%(creatordate:iso-strict)` off the ref itself.
- * - existence is confirmed with `ls-remote` against `origin`, so the evidence
- *   comes from the remote rather than from the working copy.
+ * This is a call to a rate-limited API, which is the cost #1266 asked to have
+ * weighed. Three things bound it:
  *
- * The local date is pinned to the remote's object id. A local tag shadowing a
- * pushed one with a fresher date would otherwise extend its own window.
+ * - `fetch` is injected, as in `readPackument`, so every case in
+ *   `test/release-run-evidence.test.ts` serves a canned body and none
+ *   touches the network. `publishState` stays pure.
+ * - the one live caller, `test/distribution-standing.test.ts`, asks only when
+ *   the registry LACKS the tree's version. `ci.yml` runs on pull requests
+ *   and `main` make no call; `release.yml`'s own suite makes one per
+ *   release, before it publishes (that test file's comment says what it costs).
+ * - `token`, when given, is sent; unauthenticated, a runner shares sixty
+ *   requests an hour with every other job on its address.
  *
- * ## This is the weaker of the two available designs, deliberately
+ * ## A failed read THROWS; `null` means there is no run to find
  *
- * The stronger one asks the Actions API whether a release run exists for the
- * tag, so the separator is produced by a party other than the thing being
- * gated. That is the right principle and it is filed rather than built: it
- * puts a networked call to a rate-limited API on a path a unit test takes, and
- * this repository already carries one open flake of exactly that shape. The
- * remote ref is weaker evidence — a pushed tag is not proof a run started —
- * but it is produced outside the checkout, which is the property that was
- * missing.
+ * The git reading fell closed to `null`, which made an unreachable remote read
+ * as NEVER_PUBLISHED. That direction was safe, but it named the wrong culprit.
+ * Here a non-2xx reply or a body with no `workflow_runs` throws, naming the
+ * status — the same contract `readPackument` keeps — and `null` is reserved
+ * for the API answering that no release ran — or for a version string no tag
+ * could carry, which is refused without asking. Every route ends red; only
+ * the throw says the instrument failed rather than the tree.
  *
- * ## The bare catch falls CLOSED, and that is the point
+ * ## The filter is checked on our side too
  *
- * `.claude/rules/config-access.md` bans the fail-OPEN version of this pattern,
- * where a catch turns a failed read into "no problems found". This one falls
- * the other way: every failure path returns `null`, `null` means no release is
- * in flight, and no release in flight means `NEVER_PUBLISHED` — the red state.
- * An unreachable remote, a checkout with no tags fetched and a version nobody
- * released all land on the refusal. Do not "fix" this into a throw or a
- * fallback without reading which direction it falls in.
+ * The request filters by `branch=v<version>` and `event=push`. Measured on
+ * 2026-12-01: `branch` is honoured and `head_branch` is silently ignored,
+ * returning every run. A filter the server ignores hands this function the
+ * newest runs of other tags, so each run's `head_branch` and `event` are
+ * re-checked here, and another tag's run reads as absent rather than as this
+ * release. Of the runs that match, the one that started last wins.
  */
-export function releaseTagTime(root: string, version: string): string | null {
+export async function readReleaseRun(
+  repo: string,
+  version: string,
+  opts: { fetchImpl?: typeof fetch; token?: string } = {},
+): Promise<ReleaseRun | null> {
+  if (!REPO.test(repo)) throw new Error(`not an owner/name repository: ${JSON.stringify(repo)}`);
+  // A string that is not a version can never be a release tag, so refusing it
+  // costs nothing and keeps it out of the request.
   if (!SEMVER.test(version)) return null;
-  const ref = `refs/tags/v${version}`;
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-C", root, ...args], {
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  try {
-    // Existence, from the remote. `--exit-code` makes "no such tag" a non-zero
-    // exit rather than empty output, so an absent ref and a failed command do
-    // not have to be told apart here — both are the refusal.
-    const remote = git("ls-remote", "--tags", "--exit-code", "origin", ref);
-    const line = remote.split("\n").find(l => l.endsWith(`\t${ref}`));
-    if (line === undefined) return null;
-    const remoteOid = line.split("\t")[0]!.trim();
-    if (remoteOid === "") return null;
+  const tag = `v${version}`;
+  const url = new URL(`https://api.github.com/repos/${repo}/actions/workflows/${RELEASE_WORKFLOW}/runs`);
+  url.searchParams.set("branch", tag);
+  url.searchParams.set("event", "push");
+  url.searchParams.set("per_page", "20");
+  const headers: Record<string, string> = {
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+  };
+  if (opts.token) headers.authorization = `Bearer ${opts.token}`;
 
-    // The date, from the ref itself rather than from the commit under it, and
-    // only if the local ref is the object the remote is serving.
-    const local = git("for-each-ref", "--format=%(objectname) %(creatordate:iso-strict)", ref).trim();
-    if (local === "") return null;
-    const [localOid, ...rest] = local.split(" ");
-    if (localOid !== remoteOid) return null;
-    const when = rest.join(" ").trim();
-    return when === "" ? null : when;
-  } catch {
-    return null;
+  const res = await (opts.fetchImpl ?? fetch)(url.toString(), { headers });
+  if (!res.ok) throw new Error(`Actions API returned ${res.status} for ${repo} ${RELEASE_WORKFLOW} runs on ${tag}`);
+  const body = (await res.json()) as { workflow_runs?: unknown };
+  if (!Array.isArray(body.workflow_runs)) {
+    throw new Error(`Actions API returned no workflow_runs list for ${repo} ${RELEASE_WORKFLOW} runs on ${tag}`);
   }
+
+  let newest: { at: number; run: ReleaseRun } | null = null;
+  for (const raw of body.workflow_runs as Record<string, unknown>[]) {
+    if (raw?.head_branch !== tag || raw.event !== "push") continue;
+    if (typeof raw.run_started_at !== "string" || typeof raw.status !== "string") continue;
+    const at = Date.parse(raw.run_started_at);
+    if (Number.isNaN(at)) continue;
+    if (newest !== null && newest.at >= at) continue;
+    newest = {
+      at,
+      run: {
+        startedAt: raw.run_started_at,
+        status: raw.status,
+        conclusion: typeof raw.conclusion === "string" ? raw.conclusion : null,
+      },
+    };
+  }
+  return newest?.run ?? null;
 }

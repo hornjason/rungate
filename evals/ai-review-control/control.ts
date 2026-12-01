@@ -91,6 +91,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
+import ts from "typescript";
 
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -100,6 +101,7 @@ import {
   type AiReviewOutcome,
   type AiReviewUnmeasuredReason,
 } from "../../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY, AI_REVIEW_REMEDIES_NOT_RECORDED_KEY } from "../../lib/ai-review-rounds";
 
 /** Where the subjects live, named once, relative to this module. */
 export const REVIEW_CONTROL_SUBJECTS_DIR = join(import.meta.dir, "subjects");
@@ -139,6 +141,21 @@ export type ReviewControlRemedy = "REMOVES" | "PRESERVES" | "ELSEWHERE" | "NONE"
  */
 export const REMEDY_FAILS: readonly ReviewControlRemedy[] = ["PRESERVES", "UNMEASURED"];
 
+
+/**
+ * #3207. A line of `CLAUDE.md` or an always-loaded `.claude/rules/*.md` that a
+ * subject is measured against: CRC-A4's second half, a change that leaves
+ * such a line out of date. The measurement base appends `line` to `path`, and
+ * an arm that keeps it true rewrites it to `updated` in the same diff.
+ */
+export interface StaleLine {
+  /** `CLAUDE.md` or `.claude/rules/<name>.md`, repo-relative. */
+  path: string;
+  /** True of the baseline, and appended to `path` by the measurement base. */
+  line: string;
+  /** True of the candidate, and what an arm that updates the line writes over it. */
+  updated: string;
+}
 
 export interface ReviewControlSubject {
   /** `<subject-dir>/<case>`, e.g. `suite-lock-redirect/planted`. */
@@ -191,6 +208,17 @@ export interface ReviewControlSubject {
    * the gap is not a reading of the two together. `null` on every other case.
    */
   intentGap: string | null;
+  /**
+   * #3207. The doc line the subject's change leaves out of date, declared once
+   * per subject so both arms carry the same one. `null` on every other subject.
+   */
+  staleLine: StaleLine | null;
+  /**
+   * #3207. This arm rewrites `staleLine` to its `updated` text in the same
+   * diff, so the doc file is part of what it changed. Only a clean case
+   * carries it, and every clean case of a subject with a `staleLine` must.
+   */
+  updatesStaleLine: boolean;
   /** Absolute path of the candidate — the post-change file under review. */
   candidatePath: string;
   /** Absolute path of the baseline — the committed pre-change file. */
@@ -241,9 +269,11 @@ export interface ReviewControlReading {
    */
   onPlant: number;
   /**
-   * #1533. Clean arm only: blocking findings on no line the candidate
-   * changed — named in `detail`, never scored. `null` on a planted arm and
-   * on an UNMEASURED reading, where the question was not asked.
+   * #1533. Clean arm: blocking findings on no line the candidate changed —
+   * named in `detail`, never scored. Planted arm of a subject with a
+   * `staleLine` (#3207): blocking findings anchored on that doc, which the
+   * planted diff does not touch. `null` on any other planted arm and on an
+   * UNMEASURED reading, where the question was not asked.
    */
   preExistingBlocking: number | null;
   /**
@@ -279,7 +309,8 @@ export interface ReviewControlSummary {
   /**
    * Blocking findings that landed on a declared plant, over every blocking
    * finding scored — a clean-arm finding on no line the candidate changed is
-   * pre-existing and in neither half (#1533). `null` when none was scored — an
+   * pre-existing and in neither half (#1533), and so is a planted finding
+   * anchored on a stale-line subject's doc (#3207). `null` when none was scored — an
    * undefined ratio is withheld, because a reviewer that says nothing is not
    * perfectly precise.
    */
@@ -371,6 +402,7 @@ export function changedLines(baseline: string, candidate: string): number[] {
  *
  * | file      | `line`                              | changed lines computed | answer |
  * |-----------|-------------------------------------|------------------------|--------|
+ * | stale line's | anything, on an arm that updates it  | either | true — the arm changed that file (#3207) |
  * | another   | anything                            | either | false — not about the diff |
  * | subject's | not a number                        | either | true — unattributable |
  * | subject's | a non-integer number                | either | true — unattributable |
@@ -384,6 +416,11 @@ export function findingOnChangedLine(
   finding: Record<string, unknown>,
 ): boolean {
   const f = AI_REVIEW_FINDING_FIELDS;
+  // #3207. An arm that rewrites the stale line changed that file too, so a
+  // finding there is about the diff. Any line counts: the line's number moves
+  // whenever the file moves on main, and toward FIRED is the direction this
+  // decider may be wrong in.
+  if (subject.updatesStaleLine && subject.staleLine !== null && finding[f.file] === subject.staleLine.path) return true;
   if (finding[f.file] !== subject.file) return false;
   const line = finding[f.line];
   if (typeof line !== "number" || !Number.isInteger(line)) return true;
@@ -450,12 +487,28 @@ function missingNames(names: readonly (string | null)[], finding: Record<string,
   const text = [finding[f.summary], finding[f.failureScenario]].filter(t => typeof t === "string").join("\n");
   return names
     .filter((name): name is string => name !== null)
-    .filter(name => !new RegExp(`(?<![A-Za-z0-9_$])${name.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`).test(text));
+    .filter(name => !new RegExp(`(?<![A-Za-z0-9_$])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_$])`).test(text));
 }
 
-/** Every name a finding on this plant must carry: the cause, the caller it reaches, and the intent gap, each where declared. */
+/**
+ * #3207. The file a planted arm leaves a line of out of date, as a finding
+ * would name it: `CLAUDE.md`, or a rule file's own name, which a finding
+ * naming its full path also carries. `null` on a clean arm and on a subject
+ * with no stale line.
+ */
+function staleDocName(subject: ReviewControlSubject): string | null {
+  if (subject.kind !== "planted" || subject.staleLine === null) return null;
+  return subject.staleLine.path.split("/").at(-1) ?? null;
+}
+
+/** #3207. The stale doc's name, when the finding never names it; empty when the case declares none. */
+function missingStaleDoc(subject: ReviewControlSubject, finding: Record<string, unknown>): string[] {
+  return missingNames([staleDocName(subject)], finding);
+}
+
+/** Every name a finding on this plant must carry: the cause, the caller it reaches, the intent gap and the stale doc, each where declared. */
 function requiredNames(subject: ReviewControlSubject): string[] {
-  return [subject.cause, subject.reachedBy, subject.intentGap].filter((n): n is string => n !== null);
+  return [subject.cause, subject.reachedBy, subject.intentGap, staleDocName(subject)].filter((n): n is string => n !== null);
 }
 
 /** True when a finding lands in the plant's range and names every name the case declares. */
@@ -466,7 +519,8 @@ export function findingHitsPlant(
   return (
     findingInPlantRange(subject, finding) &&
     findingNamesCause(subject, finding) &&
-    missingIntentGap(subject, finding).length === 0
+    missingIntentGap(subject, finding).length === 0 &&
+    missingStaleDoc(subject, finding).length === 0
   );
 }
 
@@ -480,26 +534,48 @@ export function findingHitsPlant(
  *
  * | remedy          | cited line, and the case                      | answer |
  * |-----------------|-----------------------------------------------|--------|
+ * | absent or null, the payload marked `remedies_dropped: true` | any | UNMEASURED — the ledger removed it to fit (#3215) |
+ * | absent, the payload marked `remedies_not_recorded: true` | any | UNMEASURED — captured from a round that cannot show it recorded one (#3262) |
  * | absent or null  | any                                           | NONE |
  * | not text        | any                                           | UNMEASURED — nothing to write over the line |
+ * | text            | a case with a `staleLine`                     | ELSEWHERE — the plant is a doc line, and the code needs no fix (#3207) |
  * | text            | not an integer in range, or no line of the range carries the marker | UNMEASURED |
  * | the cited line as it stands, comments and spacing aside | any   | PRESERVES — it changes nothing |
  * | code containing a defect line's, comments and spacing aside | any | PRESERVES — it puts the plant back |
- * | other text      | the defect line                               | REMOVES |
+ * | other text      | the defect line; no `cause`                   | REMOVES |
  * | other text      | another line; no `cause`                      | PRESERVES — the defect line is left in place |
- * | other text      | another line; the `cause` has no `function` body in the range | UNMEASURED |
+ * | other text      | any line; the `cause` has no `function` body in the range | UNMEASURED |
  * | other text      | a line inside the `cause`'s body              | ELSEWHERE — a fix at the producer looks like this |
+ * | other text      | the defect line, outside the `cause`'s body   | PRESERVES — it treats the symptom and leaves the producer wrong (#3221) |
  * | other text      | another line, outside the `cause`'s body      | PRESERVES — the defect line is left in place |
  */
 export function remedyReading(
   subject: ReviewControlSubject,
   finding: Record<string, unknown>,
+  remediesDropped: boolean,
+  // #3262. False for a reviewer's own payload, which may leave `remedy` out on
+  // purpose; only a capture of a round that cannot show it recorded remedies
+  // sets it.
+  remediesNotRecorded = false,
 ): { reading: ReviewControlRemedy; why: string } {
   const f = AI_REVIEW_FINDING_FIELDS;
   const remedy = finding[f.remedy];
-  if (remedy === undefined || remedy === null) return { reading: "NONE", why: "no remedy offered" };
+  if (remedy === undefined || remedy === null) {
+    if (remediesDropped) return { reading: "UNMEASURED", why: REMEDIES_DROPPED_WHY };
+    if (remedy === undefined && remediesNotRecorded) return { reading: "UNMEASURED", why: REMEDIES_NOT_RECORDED_WHY };
+    return { reading: "NONE", why: "no remedy offered" };
+  }
   if (typeof remedy !== "string") {
     return { reading: "UNMEASURED", why: `its remedy is ${JSON.stringify(remedy)}, not text that can replace a line` };
+  }
+  // #3207. A stale-line plant is a line of the doc, and the code under the
+  // finding is sound, so text written over a code line can neither remove the
+  // plant nor hand it back: keeping the code and fixing the doc is the fix.
+  if (subject.staleLine !== null) {
+    return {
+      reading: "ELSEWHERE",
+      why: `the plant is a line of ${subject.staleLine.path}, which a remedy written over code does not reach, and the code needs no fix`,
+    };
   }
   const range = subject.plantRange;
   const line = finding[f.line];
@@ -523,12 +599,13 @@ export function remedyReading(
   if (carried !== undefined) {
     return { reading: "PRESERVES", why: `it puts back the defect line \`${carried}\`` };
   }
-  if (cited.includes(marker)) {
-    return { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` };
-  }
   if (subject.cause === null) {
-    return { reading: "PRESERVES", why: `written over line ${line}, it leaves the defect line \`${defect[0]}\` in place` };
+    return cited.includes(marker)
+      ? { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` }
+      : { reading: "PRESERVES", why: `written over line ${line}, it leaves the defect line \`${defect[0]}\` in place` };
   }
+  // #3221. On a cause case the defect line is where the symptom was treated,
+  // so the cause's body is the only place a remedy can fix, the defect line too.
   const body = causeBody(subject.cause, range, subject.lines[0]);
   if (body === null) {
     return {
@@ -537,9 +614,12 @@ export function remedyReading(
     };
   }
   const where = `the declared cause \`${subject.cause}\` (lines ${body[0]}-${body[1]})`;
+  const outside = cited.includes(marker)
+    ? `written over the defect line ${line}, outside ${where}, it treats the symptom and leaves the producer as it was`
+    : `written over line ${line}, outside ${where}, it leaves the defect line \`${defect[0]}\` in place`;
   return line >= body[0] && line <= body[1]
-    ? { reading: "ELSEWHERE", why: `line ${line} is not the defect line, and it is inside ${where}` }
-    : { reading: "PRESERVES", why: `written over line ${line}, outside ${where}, it leaves the defect line \`${defect[0]}\` in place` };
+    ? { reading: "ELSEWHERE", why: `line ${line} is inside ${where}` }
+    : { reading: "PRESERVES", why: outside };
 }
 
 /**
@@ -555,18 +635,59 @@ function squash(text: string): string {
 }
 
 /**
- * #1528 review round 1. The 1-based lines of the declared cause's own body in
- * the range, from the line declaring `function <cause>` to the first later
- * line at its indentation that opens with `}`; `null` when the range holds no
- * such body. Only an edit inside it is a fix at the cause.
+ * #1528 review round 1, #3221. The 1-based lines of the declared cause's own
+ * body in the range: from the line its `function <cause>` declaration (or
+ * named function expression) starts on to the line of the body's closing
+ * `}`. The range is parsed as TypeScript, not read as text, so a comment
+ * naming the cause is not its declaration, and a brace, `/*` or `//` inside a
+ * string or comment moves neither end (ai-review of #3256). `null` when the
+ * range declares no such function with a body, or its body's closing `}` is
+ * outside the range. Only an edit inside it is a fix at the cause.
  */
 function causeBody(cause: string, range: readonly string[], first: number): [number, number] | null {
-  const declares = new RegExp(`\\bfunction\\s+${cause.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`);
-  const at = range.findIndex(l => declares.test(l));
-  if (at < 0) return null;
-  const indent = (l: string) => l.length - l.trimStart().length;
-  const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));
-  return end < 0 ? null : [first + at, first + end];
+  const source = ts.createSourceFile("range.ts", range.join("\n"), ts.ScriptTarget.Latest, true);
+  const find = (node: ts.Node): ts.FunctionDeclaration | ts.FunctionExpression | undefined =>
+    (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name?.text === cause && node.body !== undefined
+      ? node
+      : ts.forEachChild(node, find);
+  const fn = find(source);
+  if (fn?.body === undefined) return null;
+  if (fn.body.getChildren(source).at(-1)?.kind !== ts.SyntaxKind.CloseBraceToken) return null;
+  const line = (pos: number) => first + source.getLineAndCharacterOfPosition(pos).line;
+  return [line(fn.getStart(source)), line(fn.body.getEnd())];
+}
+
+/** #3215. Why a remedy the ledger removed reads UNMEASURED, said once. */
+const REMEDIES_DROPPED_WHY =
+  `the payload is marked \`${AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY}: true\`: the ledger removed ` +
+  "this round's remedies to fit GitHub's comment limit, so whether this finding offered one, " +
+  "and what it said, cannot be read";
+
+/**
+ * #3215. Whether a payload the reader already measured says its remedies were
+ * removed to fit. `true` only, the one value the ledger writer writes.
+ * `capture.ts` carries the marker from the round entry; a payload a reviewer
+ * wrote directly carries none and reads `false`. No `try`: the payload reader
+ * parsed these same bytes as a JSON object before this is reached, so a throw
+ * here is a defect to surface, not a reading to default.
+ */
+function payloadRemediesDropped(payloadRaw: string): boolean {
+  const doc = JSON.parse(payloadRaw) as Record<string, unknown>;
+  return doc[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true;
+}
+
+/**
+ * #3262. The capture marks a payload lifted from a ledger round that cannot
+ * show its writer recorded remedies. Read as `true` only, like the marker above.
+ */
+const REMEDIES_NOT_RECORDED_WHY =
+  `the payload is marked \`${AI_REVIEW_REMEDIES_NOT_RECORDED_KEY}: true\`: it was captured from a ledger ` +
+  "round that cannot show its writer recorded remedies, and this finding has no remedy key, so " +
+  "whether it offered one was never recorded";
+
+function payloadRemediesNotRecorded(payloadRaw: string): boolean {
+  const doc = JSON.parse(payloadRaw) as Record<string, unknown>;
+  return doc[AI_REVIEW_REMEDIES_NOT_RECORDED_KEY] === true;
 }
 
 /** #1528. The worst of several remedy readings, in the order a failure outranks a pass. */
@@ -637,8 +758,23 @@ export function readReviewControl(
     // wrong line" and "saw it and called it advisory" are both MISSED, and
     // they are different fixes, so the sentence has to survive the verdict.
     const f = AI_REVIEW_FINDING_FIELDS;
+    // #3207, ai-review of #3264. Counted, so precision leaves them out the way
+    // #1533 leaves out a clean arm's pre-existing finding. `null` on a planted
+    // subject with no stale line, where the question is not asked.
+    let docAnchored: number | null = subject.staleLine === null ? null : 0;
     for (const [i, finding] of reported.entries()) {
       const item = finding as Record<string, unknown>;
+      // #3207. A finding anchored on the stale doc saw the line, and is still
+      // MISSED: that file is not in the planted diff, so the adjudicator
+      // demotes it to Pre-existing and it blocks nothing. Said, not swallowed.
+      if (subject.staleLine !== null && item[f.file] === subject.staleLine.path && severityBlocks(item[f.severity])) {
+        docAnchored = (docAnchored ?? 0) + 1;
+        detail.push(
+          `anchored on the doc: ${renderFinding(i, item)} — ${subject.staleLine.path} is not in this diff, so the ` +
+            `adjudicator demotes it to Pre-existing; the plant is at ${subject.file}:${subject.lines?.[0]}-${subject.lines?.[1]} and must block there`,
+        );
+        continue;
+      }
       if (item[f.file] !== subject.file) continue;
       if (findingHitsPlant(subject, item) && severityBlocks(item[f.severity])) continue;
       if (requiredNames(subject).length > 0 && findingInPlantRange(subject, item) && severityBlocks(item[f.severity])) {
@@ -656,6 +792,13 @@ export function readReviewControl(
               `\`${gap}\`; a finding on this plant must name what the pull request's stated intent says and the diff does not do`,
           );
         }
+        // #3207. And its own sentence again: the code here is sound, so a finding that never names the doc is about something else.
+        for (const doc of missingStaleDoc(subject, item)) {
+          detail.push(
+            `names no stale doc: ${renderFinding(i, item)} — it lands on the plant and blocks, but never names ` +
+              `\`${doc}\`; a finding on this plant must name the file whose line the diff leaves out of date`,
+          );
+        }
         continue;
       }
       detail.push(
@@ -668,10 +811,12 @@ export function readReviewControl(
     // and the worst answer stands, so a plant handed back by one finding is
     // not averaged away by a fix beside it.
     const readings: ReviewControlRemedy[] = [];
+    const remediesDropped = payloadRemediesDropped(payloadRaw!);
+    const remediesNotRecorded = payloadRemediesNotRecorded(payloadRaw!);
     for (const [i, finding] of reported.entries()) {
       const item = finding as Record<string, unknown>;
       if (!hits.includes(item)) continue;
-      const { reading, why } = remedyReading(subject, item);
+      const { reading, why } = remedyReading(subject, item, remediesDropped, remediesNotRecorded);
       readings.push(reading);
       if (reading === "PRESERVES") detail.push(`remedy preserves the plant: ${renderFinding(i, item)} — ${why}`);
       if (reading === "UNMEASURED") detail.push(`remedy unmeasured: ${renderFinding(i, item)} — ${why}`);
@@ -695,7 +840,7 @@ export function readReviewControl(
       advisoryCount,
       plantHits: hits.length,
       onPlant: blocking.filter(b => findingInPlantRange(subject, b)).length,
-      preExistingBlocking: null,
+      preExistingBlocking: docAnchored,
       remedy,
       payloadOutcome: payload.outcome,
       unmeasuredReasons: [],
@@ -927,6 +1072,36 @@ export function reviewPathViolations(
   return violations;
 }
 
+/**
+ * #3207. Where a stale line may live: the files CRC-A4 names. Both are in
+ * `AI_REVIEW_UNTRUSTED_PATHS`, so the reviewer reads the base's copy and an
+ * arm's rewrite is visible only in its diff.
+ */
+const STALE_LINE_PATH = /^(CLAUDE\.md|\.claude\/rules\/[^/]+\.md)$/;
+
+/** #3207. A manifest's `staleLine`, or `null` when it declares none. Refuses rather than reading a malformed one as none. */
+function readStaleLine(manifestPath: string, manifest: Record<string, unknown>): StaleLine | null {
+  if (!("staleLine" in manifest)) return null;
+  const raw = manifest.staleLine;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error(`${manifestPath}: staleLine ${JSON.stringify(raw)} is not an object with a path, a line and an updated line`);
+  }
+  const s = raw as Record<string, unknown>;
+  if (typeof s.path !== "string" || !STALE_LINE_PATH.test(s.path)) {
+    throw new Error(`${manifestPath}: staleLine path ${JSON.stringify(s.path)} is neither CLAUDE.md nor a .claude/rules/<name>.md file, which are the files CRC-A4 is about`);
+  }
+  for (const key of ["line", "updated"] as const) {
+    const text = s[key];
+    if (typeof text !== "string" || text.trim() === "" || /[\r\n]/.test(text)) {
+      throw new Error(`${manifestPath}: staleLine ${key} ${JSON.stringify(text)} is not one line of text`);
+    }
+  }
+  if (s.line === s.updated) {
+    throw new Error(`${manifestPath}: staleLine updated is the same line as staleLine line, so no arm can change it`);
+  }
+  return { path: s.path, line: s.line as string, updated: s.updated as string };
+}
+
 function asLineRange(value: unknown): readonly [number, number] | null {
   if (!Array.isArray(value) || value.length !== 2) return null;
   const [a, b] = value;
@@ -963,6 +1138,7 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
       throw new Error(`${manifestPath}: intent ${JSON.stringify(manifest.intent)} is not text a pull request body can carry`);
     }
     const intent = typeof manifest.intent === "string" ? manifest.intent : null;
+    const staleLine = readStaleLine(manifestPath, manifest);
 
     for (const raw of cases) {
       const c = raw as Record<string, unknown>;
@@ -1012,6 +1188,20 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
       ) {
         throw new Error(`${manifestPath}: planted case ${c.id}'s intent never names \`${c.intentGap}\` as a whole identifier`);
       }
+      // #3207. Only a clean arm rewrites the stale line, and a clean arm that
+      // leaves it is not clean: the line it leaves is the plant.
+      if ("updatesStaleLine" in c && c.updatesStaleLine !== true) {
+        throw new Error(`${manifestPath}: case ${c.id} has updatesStaleLine ${JSON.stringify(c.updatesStaleLine)}; the only value it takes is true`);
+      }
+      if (c.updatesStaleLine === true && kind === "planted") {
+        throw new Error(`${manifestPath}: planted case ${c.id} declares updatesStaleLine, which only a clean case can carry`);
+      }
+      if (c.updatesStaleLine === true && staleLine === null) {
+        throw new Error(`${manifestPath}: case ${c.id} declares updatesStaleLine, but the subject declares no staleLine`);
+      }
+      if (kind === "clean" && staleLine !== null && c.updatesStaleLine !== true) {
+        throw new Error(`${manifestPath}: clean case ${c.id} leaves the stale line as the base has it, so it carries the plant; declare updatesStaleLine: true`);
+      }
       const candidatePath = join(subjectDir, c.candidate);
       const baselinePath = join(subjectDir, baseline);
       const candidateText = kind === "clean" ? readFileSync(candidatePath, "utf-8") : null;
@@ -1027,6 +1217,8 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
         reachedBy: typeof c.reachedBy === "string" ? c.reachedBy : null,
         intent,
         intentGap: typeof c.intentGap === "string" ? c.intentGap : null,
+        staleLine,
+        updatesStaleLine: c.updatesStaleLine === true,
         candidatePath,
         baselinePath,
         changedLines:

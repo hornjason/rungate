@@ -84,6 +84,7 @@ import {
   reReviewDecision,
   type ReviewScope,
 } from "./security-verdict.ts";
+import { closesFence, fenceOpening, type FenceOpening } from "./markdown-fence.ts";
 
 export { REVIEW_SCOPE_DIFF, REVIEW_SCOPE_FULL, type ReviewScope };
 
@@ -1047,6 +1048,35 @@ export const AI_REVIEW_LEDGER_VERSION_KEY = "version";
  */
 export const AI_REVIEW_LEDGER_VERDICT_KEY = "verdict";
 
+/**
+ * The key marking a round entry whose findings' remedies the ledger writer
+ * removed to fit GitHub's comment limit (#3215).
+ *
+ * The writer removes every `remedy` before it evicts any round, and marks
+ * each entry it stripped with `true`. A reader that drops the marker hands on
+ * a round that looks as if its reviewer offered no remedy, when whether one
+ * was offered cannot be read. Declared in `lib/scaffold/ai-review-step.ts` as
+ * `AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD` and bound by a test in
+ * `test/review-control-capture.test.ts`, not an import, for the reason
+ * `AI_REVIEW_LEDGER_VERDICT_KEY` gives.
+ */
+export const AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY = "remedies_dropped";
+
+/**
+ * The key a CAPTURED payload carries when the ledger round it was lifted from
+ * cannot be shown to have recorded remedies (#3262): `LedgerRound`'s
+ * `remediesRecorded` is false.
+ *
+ * Not a ledger key. No writer writes it: `evals/ai-review-control/capture.ts`
+ * writes it into the payload, as `true` and nothing else, and the negative
+ * control reads it. It exists because a reviewer's own payload may leave
+ * `remedy` out on purpose ("no remedy offered"), so an absent remedy reads
+ * `NONE` unless something outside the finding says the absence means "never
+ * recorded". A round written before the writer projected `remedy` is that
+ * case, and the round, not the finding, is what can say so.
+ */
+export const AI_REVIEW_REMEDIES_NOT_RECORDED_KEY = "remedies_not_recorded";
+
 /** The round predates #1511. Nobody tried to record a verdict word. */
 export const AI_REVIEW_VERDICT_NOT_RECORDED = "AI_REVIEW_VERDICT_NOT_RECORDED";
 
@@ -1183,6 +1213,30 @@ export interface LedgerRound {
   measured: boolean;
   /** True when the entry stamped the identity rule this reader knows. */
   keyable: boolean;
+  /**
+   * True when the writer removed this entry's remedies to fit the comment
+   * (`AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY`). Read as `true` only: the
+   * writer writes nothing else, and no key is a round it did not strip.
+   */
+  remediesDropped: boolean;
+  /**
+   * True when the entry shows its writer recorded every finding's `remedy`
+   * (#3262). Two things show it: the entry carries
+   * `AI_REVIEW_LEDGER_VERSION_KEY` as a writer writes it (a non-empty string,
+   * or `null`), which dates the writer at or after #3198 (the pull request that
+   * closed #3133, the issue the key's own docblock names), a descendant of
+   * #3173, which began projecting `remedy` onto every finding as `null` where
+   * none was offered; or the entry is marked `remediesDropped`, since only a
+   * writer that recorded remedies can remove them.
+   *
+   * False is "cannot be shown", not "not recorded": every round before #3173,
+   * and a round from a workflow generated between #3173 and #3198, which
+   * projected `remedy` and stamped no version. That second kind holds `remedy: null`
+   * where none was offered, so a reader treats only an ABSENT key as unrecorded.
+   * The version's value is not read: it is the published `lib/` the job ran,
+   * not the workflow that wrote the round.
+   */
+  remediesRecorded: boolean;
   findings: ReviewFinding[];
 }
 
@@ -1653,12 +1707,22 @@ function toLedgerRound(raw: unknown): LedgerRound {
       verdict: { status: AI_REVIEW_VERDICT_NOT_RECORDED },
       measured: false,
       keyable: false,
+      remediesDropped: false,
+      // Nobody can show what an unreadable entry recorded.
+      remediesRecorded: false,
       findings: [],
     };
   }
   const e = raw as Record<string, unknown>;
   const list = e[AI_REVIEW_LEDGER_FINDINGS_KEY];
   const measured = Array.isArray(list);
+  const remediesDropped = e[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true;
+  // #3262. Strict: the writer writes the version as a non-empty string, or as
+  // null when it was handed none. Any other value is not its writing.
+  const version = e[AI_REVIEW_LEDGER_VERSION_KEY];
+  const versioned =
+    Object.hasOwn(e, AI_REVIEW_LEDGER_VERSION_KEY) &&
+    (version === null || (typeof version === "string" && version !== ""));
   return {
     round: readRoundNumber(e.round),
     sha: typeof e.sha === "string" ? e.sha : "",
@@ -1670,6 +1734,8 @@ function toLedgerRound(raw: unknown): LedgerRound {
     verdict: readRoundVerdict(e[AI_REVIEW_LEDGER_VERDICT_KEY]),
     measured,
     keyable: e.identity === AI_REVIEW_LEDGER_IDENTITY,
+    remediesDropped,
+    remediesRecorded: versioned || remediesDropped,
     findings: measured
       ? (list as unknown[]).filter(
           (f): f is ReviewFinding => typeof f === "object" && f !== null && !Array.isArray(f),
@@ -1804,3 +1870,245 @@ function describe(v: unknown): string {
 }
 
 export { SECURITY_REREVIEW_EXHAUSTED };
+
+// ---------------------------------------------------------------------------
+// After the step-back: repaired again, or re-scoped? (#1816, CRC-M16)
+// ---------------------------------------------------------------------------
+
+/**
+ * The line an author writes in the pull request body to say they re-scoped
+ * at the step-back instead of repairing past it.
+ *
+ * `AGENTS.md` rule 5: *at the third review round, stop repairing and
+ * re-scope — say what a fourth round would fix that the third did not, and if
+ * that is a different problem it is a second issue.* A push that narrows
+ * scope and a push that repairs are the same git operation, so no counter can
+ * tell them apart from the commits (#1816). What rule 5 asks for that a
+ * repair does not include is a STATEMENT, and a statement can be read. This
+ * prefix is where it goes.
+ *
+ * ONE SPELLING, matched exactly, at the start of a line indented by at most
+ * three spaces, and only where a reader of the rendered body sees it — not in
+ * a code block or an HTML comment. `Rescoped:`, `re-scoped:` or `**Re-scoped:**`
+ * is not a declaration and reads as a repair. That is the wrong direction to
+ * be wrong in only if it hides something, and it hides nothing: the reading
+ * reports a repair, names this prefix in its reason, and the author fixes it
+ * with one line. A matcher accepting several spellings would accept text
+ * nobody decided about.
+ */
+export const RESCOPE_DECLARATION_PREFIX = "Re-scoped:";
+
+/** The pull request has not been reviewed past the cap, so there is nothing to read yet. */
+export const STEP_BACK_NOT_REACHED = "STEP_BACK_NOT_REACHED";
+/** Past the cap, and the body says what the further rounds are for. */
+export const STEP_BACK_RESCOPED = "STEP_BACK_RESCOPED";
+/** Past the cap, and the body says nothing: another repair round, not a re-scope. */
+export const STEP_BACK_REPAIRED = "STEP_BACK_REPAIRED";
+/** The round, the cap or the body could not be read, so neither answer is a reading. */
+export const STEP_BACK_UNMEASURED = "STEP_BACK_UNMEASURED";
+
+export type StepBackState =
+  | typeof STEP_BACK_NOT_REACHED
+  | typeof STEP_BACK_RESCOPED
+  | typeof STEP_BACK_REPAIRED
+  | typeof STEP_BACK_UNMEASURED;
+
+export interface StepBackReading {
+  state: StepBackState;
+  /** The round the reading was taken at, or null when it could not be read. */
+  round: number | null;
+  /** The re-scope statement — the text after the prefix. Set only on RESCOPED. */
+  declaration: string | null;
+  /** Why the reading is REPAIRED or UNMEASURED. Null on the other two. */
+  reason: string | null;
+}
+
+/**
+ * The re-scope statement in a pull request body, or null when it has none.
+ *
+ * Only text a reader of the rendered body sees can declare anything, so a
+ * body that QUOTES the convention — this repository's own pull request
+ * introducing it, or a template showing an example — is not read as using
+ * it. A declaration is a line whose FIRST COLUMN holds the prefix — no
+ * leading space at all — outside an HTML comment and a fence. That is not
+ * CommonMark's block grammar, and it is not meant to be: on #3219, review
+ * rounds 2 to 4 each found a case where modelling that grammar line by line
+ * read a declaration GitHub shows only as code. A first-column line ends
+ * every container that needs indentation — a list item, a blockquote's
+ * fence, indented code — because fenced and indented code take no lazy
+ * line, so only a fence at the margin and a comment can still hide it, and
+ * those two are read here. Every disagreement with GitHub is then a shown
+ * line not read: toward REPAIRED, the direction that reports. Skipped:
+ *
+ *  - an HTML comment, where templates keep their hints. An unclosed `<!--`
+ *    hides the rest of the body, as it does when rendered. Comments are
+ *    stripped before fences are read, so a lone `<!--` shown literally inside
+ *    a code block also hides the rest — toward REPAIRED, the direction that
+ *    reports;
+ *  - a fenced code block, by `lib/markdown-fence.ts`'s grammar (#2130). A
+ *    marker opens at ANY indentation, that module's own departure, because a
+ *    fence inside a list item is indented by the item and its content need
+ *    not be. A fence opened on an indented line closes only on an indented
+ *    closer, and one opened at the margin only on a margin closer: a margin
+ *    marker after an indented fence is outside the list item, where GitHub
+ *    opens a new fence. So a literal ``` in indented code, or a closer at
+ *    an indentation this does not expect, hides what follows — toward
+ *    REPAIRED;
+ *  - any line with leading whitespace. GitHub shows a line indented one to
+ *    three spaces, and one continuing a paragraph or a list item, and none
+ *    is read: the stated cost of erring one way. No case toward hiding is
+ *    known: raw HTML does not provide one, since GitHub escapes `<script>`
+ *    and `<style>` and shows their text, and a collapsed `<details>` still
+ *    holds the line (its POST /markdown, 2026-11-30).
+ *
+ * A prefix with nothing after it states nothing and is not a declaration.
+ */
+export function rescopeDeclaration(body: string): string | null {
+  const closed = body.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\r\n]/g, ""));
+  const unclosed = closed.indexOf("<!--");
+  const shown = unclosed === -1 ? closed : closed.slice(0, unclosed);
+  let fence: FenceOpening | null = null;
+  // Whether the open fence's marker was indented; only a closer indented the same way closes it.
+  let fenceIndented = false;
+  for (const raw of shown.split(/\r?\n/)) {
+    const indented = /^( {0,3}\t| {4,})/.test(raw);
+    if (fence !== null) {
+      if (indented === fenceIndented && closesFence(raw, fence)) fence = null;
+      continue;
+    }
+    const opening = fenceOpening(raw);
+    if (opening !== null) {
+      fence = opening;
+      fenceIndented = indented;
+      continue;
+    }
+    if (!raw.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
+    const text = raw.slice(RESCOPE_DECLARATION_PREFIX.length).trim();
+    if (text !== "") return text;
+  }
+  return null;
+}
+
+/**
+ * Was this pull request repaired past the round-three step-back, or did its
+ * author re-scope?
+ *
+ * **The threshold is `roundOutcome`'s, not a second one.** Past the step-back
+ * means the round the reviewer's at-cap arm fires on or later — round
+ * `cap + 1` onward, so round 4 under a cap of 3: the first round run after
+ * three were spent, which is the round rule 5 says should not be another
+ * repair. Delegating keeps the two from being changed apart.
+ *
+ * Within the cap the body is never read. Past it, the body decides: a
+ * `RESCOPE_DECLARATION_PREFIX` line is a re-scope, its absence a repair.
+ *
+ * FAILS CLOSED TO UNMEASURED, never to either answer:
+ *
+ *  - an unreadable round — `roundOutcome` already refuses it;
+ *  - an unreadable cap — checked here FIRST, because `roundOutcome` reads a
+ *    cap it cannot parse as AT_CAP. That is right for the reviewer (a budget
+ *    nobody can read has no room left) and wrong here, where it would report
+ *    every pull request as repaired past a step-back nobody can place;
+ *  - a body that is not a string, past the cap. Reading it as empty would
+ *    report a repair on a body nobody looked at.
+ *
+ * ## What this does not see
+ *
+ * **When the line was written.** The body is read as it is now, and GitHub
+ * keeps its edit history apart from it, so a `Re-scoped:` line added after
+ * the sixth repair reads the same as one written at round three. This is a
+ * reading, not a gate: it reports whether the statement rule 5 asks for
+ * exists, and whether it is honest stays a judgement — a reviewer's, on the
+ * pull request. **Whether a re-scope is real** is the same: the reading
+ * checks that something was said, not that it narrowed anything.
+ *
+ * `scripts/step-back-reading.ts` takes the reading over a repository's pull
+ * requests, reading each one's round off its ai-review ledger.
+ */
+export function repairedPastStepBack(
+  rawRound: unknown,
+  body: unknown,
+  cap: unknown = AI_REVIEW_ROUND_CAP,
+): StepBackReading {
+  const budget = readRoundNumber(cap);
+  if (budget === null) {
+    return {
+      state: STEP_BACK_UNMEASURED,
+      round: readRoundNumber(rawRound),
+      declaration: null,
+      reason:
+        `the round cap read ${describe(cap)}, which is not a round count, so where the ` +
+        `step-back falls cannot be placed`,
+    };
+  }
+  const outcome = roundOutcome(rawRound, budget);
+  if (outcome.decision === AI_REVIEW_ROUNDS_UNMEASURED || outcome.round === null) {
+    return { state: STEP_BACK_UNMEASURED, round: null, declaration: null, reason: outcome.reason };
+  }
+  const round = outcome.round;
+  if (outcome.decision === AI_REVIEW_ROUND_OPEN) {
+    return { state: STEP_BACK_NOT_REACHED, round, declaration: null, reason: null };
+  }
+  if (typeof body !== "string") {
+    return {
+      state: STEP_BACK_UNMEASURED,
+      round,
+      declaration: null,
+      reason:
+        `review round ${round} is past the step-back, and the pull request body read ` +
+        `${describe(body)}, so whether the author re-scoped could not be looked for`,
+    };
+  }
+  const declaration = rescopeDeclaration(body);
+  if (declaration !== null) {
+    return { state: STEP_BACK_RESCOPED, round, declaration, reason: null };
+  }
+  return {
+    state: STEP_BACK_REPAIRED,
+    round,
+    declaration: null,
+    reason:
+      `review round ${round} ran after the step-back at round ${budget}, and the pull ` +
+      `request body has no \`${RESCOPE_DECLARATION_PREFIX}\` line saying what a further ` +
+      `round fixes that round ${budget} did not (AGENTS.md rule 5)`,
+  };
+}
+
+/**
+ * The highest round a pull request's ai-review ledger recorded, or null.
+ *
+ * Null when the ledger is absent or unreadable, records no rounds, or holds
+ * an entry with no readable round number. The last is a refusal and not a
+ * skip: an entry whose round is unknown could be the latest one, and the
+ * maximum of the rest would then understate the round — reading a pull
+ * request past the step-back as one inside it. A ledger truncated from the
+ * front keeps its latest entries, so truncation alone does not hide the
+ * highest round.
+ *
+ * **A round is a review run, not a push.** The counter behind the ledger's
+ * `round` counts every `pull_request` run, and a label event starts one at
+ * the same head, so a round past the cap is an UPPER BOUND on the repairs
+ * behind it — the same bound `buildRoundsScript` documents for the reviewer.
+ * Measured 2026-11-30 over the 400 newest pull requests on this repository:
+ * of 104 whose last round was past the cap, 1 (#3064, round 5) had reviewed
+ * only 3 distinct heads. The error runs toward reporting a repair that was a
+ * re-run, and it is the reviewer's own count, so the reading and the
+ * step-back cannot disagree about which round is which.
+ *
+ * **One gap runs the other way, toward hiding.** The counter counts a run when
+ * it starts; the ledger gains an entry only from a run that reaches the
+ * step persisting the round's findings. A run that stops before it — the
+ * refusal of a reviewer that modified the tree, say — leaves the ledger a
+ * round behind the counter, so a pull request whose fourth run died there
+ * reads NOT_REACHED at round 3. Reading the counter's own run list would
+ * close it at one more API call per pull request; it is not done here.
+ */
+export function lastLedgerRound(reading: LedgerReading): number | null {
+  if (reading.status !== AI_REVIEW_LEDGER_READ || reading.rounds.length === 0) return null;
+  let last = 0;
+  for (const entry of reading.rounds) {
+    if (entry.round === null) return null;
+    if (entry.round > last) last = entry.round;
+  }
+  return last;
+}

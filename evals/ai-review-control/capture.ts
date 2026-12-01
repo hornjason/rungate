@@ -71,6 +71,45 @@
  * no word in the payload. Both emit a payload with no `verdict` key, which
  * reads `VERDICT_ABSENT` — true of both, and the detail line says which.
  *
+ * ## A round whose remedies the ledger dropped (#3215)
+ *
+ * When a comment would pass GitHub's body limit, the writer removes every
+ * finding's `remedy` before it evicts any round, and marks each entry it
+ * stripped `remedies_dropped: true`. The payload carries that marker,
+ * verbatim, beside the findings, and `control.ts` reads the remedy of a
+ * finding in such a payload as UNMEASURED rather than `NONE`.
+ *
+ * The other option was to refuse the round, the way a `findings: null` round
+ * is refused. It was rejected because a stripped round has lost one field,
+ * not its findings: severity, file, line, summary and `failure_scenario` are
+ * all still there, so `DETECTED`, `MISSED`, `QUIET` and `FIRED` are still
+ * measured. Refusing would throw those away to avoid misreading one field.
+ * Carrying the marker changes exactly the reading that is unknown, and
+ * UNMEASURED fails a detected plant (`REMEDY_FAILS`), so it errs red.
+ *
+ * ## A round from before the ledger carried remedies (#3262)
+ *
+ * The writer began recording each finding's `remedy` at #3173, as `null` where
+ * none was offered, so a finding in an older round has no `remedy` key at all.
+ * Copied verbatim, that absence read as "no remedy offered", `NONE`, which
+ * passes. The truth is "never recorded".
+ *
+ * The finding cannot say which it is, because a reviewer's own payload may
+ * leave `remedy` out on purpose. The round says it: every round since #3198, a
+ * descendant of #3173, carries the `version` it ran under, and only a writer
+ * that recorded remedies can mark a round `remedies_dropped`. A round that
+ * shows neither (`remediesRecorded` false) is captured with
+ * `remedies_not_recorded: true`, and `control.ts` reads an ABSENT remedy in such
+ * a payload as UNMEASURED. A `remedy: null` is still `NONE`: only a writer that
+ * projected the key wrote one, which covers a round from a workflow generated
+ * between #3173 and #3198.
+ *
+ * Carried, not refused, for the reason a stripped round is: the round has
+ * lost one field, and refusing it would throw away the detection readings it
+ * still holds. The route needs no writer change. A new marker the writer
+ * stamps would have left every round already written since #3173 unreadable
+ * in the same way, and the version key already dates them.
+ *
  * ## Why the forge query is the caller's job
  *
  * `run.ts` already refuses to invoke a reviewer, and `rounds` already refuses
@@ -82,8 +121,11 @@
 import {
   AI_REVIEW_LEDGER_ABSENT,
   AI_REVIEW_LEDGER_READ,
+  AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY,
   AI_REVIEW_LEDGER_UNREADABLE,
   AI_REVIEW_LEDGER_VERDICT_KEY,
+  AI_REVIEW_LEDGER_VERSION_KEY,
+  AI_REVIEW_REMEDIES_NOT_RECORDED_KEY,
   AI_REVIEW_TRUNCATION_UNKNOWN,
   AI_REVIEW_VERDICT_NOT_RECORDED,
   AI_REVIEW_VERDICT_RECORDED,
@@ -236,6 +278,14 @@ export function captureRoundPayload(
     entry.verdict.status === AI_REVIEW_VERDICT_RECORDED
       ? { [AI_REVIEW_LEDGER_VERDICT_KEY]: entry.verdict.word, [AI_REVIEW_FINDINGS_KEY]: entry.findings }
       : { [AI_REVIEW_FINDINGS_KEY]: entry.findings };
+  // #3215. The marker the entry recorded, carried as recorded. Without it a
+  // round the writer stripped reads as one whose reviewer offered no remedy.
+  // An unmarked round gets no key, for the reason `verdict` gets none.
+  if (entry.remediesDropped) captured[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] = true;
+  // #3262. A round that cannot show its writer recorded remedies is marked, so
+  // a finding with no `remedy` key reads "never recorded", not "none offered".
+  // A round that can show it gets no key, for the reason `verdict` gets none.
+  if (!entry.remediesRecorded) captured[AI_REVIEW_REMEDIES_NOT_RECORDED_KEY] = true;
   const payload = `${JSON.stringify(captured, null, 2)}\n`;
   const scored = readAiReviewFindings(payload);
 
@@ -258,6 +308,25 @@ export function captureRoundPayload(
       `this round entry recorded '${AI_REVIEW_LEDGER_VERDICT_KEY}: null' — a current writer ` +
         "looked and found no word in the reviewer's payload. That is a reading, and it is " +
         "not repaired here.",
+    );
+  }
+
+  if (entry.remediesDropped) {
+    detail.push(
+      `this round entry is marked '${AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY}: true': the ledger ` +
+        "removed its findings' remedies to fit GitHub's comment limit. The marker is carried " +
+        "into the payload, so a finding that hits the plant reads its remedy UNMEASURED: " +
+        "whether one was offered, and what it said, was removed to fit and cannot be read.",
+    );
+  }
+
+  if (!entry.remediesRecorded) {
+    detail.push(
+      `this round entry carries no '${AI_REVIEW_LEDGER_VERSION_KEY}' key as a writer writes it, so it ` +
+        "cannot show its writer recorded remedies: the ledger began recording a finding's remedy at " +
+        "#3173, and every round since #3198 carries the version. The payload is marked " +
+        `'${AI_REVIEW_REMEDIES_NOT_RECORDED_KEY}: true', so a finding that hits the plant with no ` +
+        "remedy key reads its remedy UNMEASURED: whether one was offered was never recorded.",
     );
   }
 

@@ -8,7 +8,8 @@
  * it creates the project (or adopts the one `board.id` names), links it to
  * the repository, gives it the six lanes, a Criteria text field and a board
  * view, turns off the two built-in automations that write lanes `board-flow`
- * owns, puts every open issue the board lacks on it (#2941), and writes
+ * owns, puts every open issue the board lacks on it (#2941) except what the
+ * update bot opened, which it names as left off (#3248), and writes
  * `board.id` and `board.fields` into `.claude/rungate/`. A second run changes
  * nothing unless an issue opened, or left the board, since the first: then it
  * adds that issue. `lib/board-init.ts` decides; this reads, writes and reports.
@@ -21,7 +22,7 @@
  */
 import { resolve } from "path";
 
-import { boardInit, type BoardApi, type ProjectReading } from "../lib/board-init";
+import { boardInit, describeLeftOff, type BoardApi, type ProjectReading } from "../lib/board-init";
 import { readBoardProjectId } from "../lib/config-readers";
 import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
 import { createGitHubClient, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
@@ -133,19 +134,21 @@ export function liveBoardApi(client: GitHubClient): BoardApi {
     },
     // #2941. Both readers follow every page and refuse a short read: a board
     // over 248 issues is three pages, and stopping at one would add 100 and
-    // report the rest as already there.
+    // report the rest as already there. The author is read so the update
+    // bot's issues are left off (#3248); a deleted account reads as null.
     openIssues: async repo => {
       const { owner, repo: name } = parseOwnerRepo(repo);
-      return pagedWhole(`open issues in ${repo}`, async cursor => {
-        const r = await q<{ repository?: { issues?: Paged<{ number: number; id: string }> } | null }>(
+      const issues = await pagedWhole(`open issues in ${repo}`, async cursor => {
+        const r = await q<{ repository?: { issues?: Paged<{ number: number; id: string; author?: { login: string; __typename: string } | null }> } | null }>(
           `query($o: String!, $n: String!, $c: String) { repository(owner: $o, name: $n) {
-            issues(states: OPEN, first: ${PAGE}, after: $c) { totalCount pageInfo { hasNextPage endCursor } nodes { number id } }
+            issues(states: OPEN, first: ${PAGE}, after: $c) { totalCount pageInfo { hasNextPage endCursor } nodes { number id author { login __typename } } }
           } }`,
           { o: owner, n: name, c: cursor },
         );
         if (!r.repository) throw new Error(`${repo} was not found, or the token cannot read it`);
         return r.repository.issues;
       });
+      return issues.map(i => ({ number: i.number, id: i.id, author: i.author ?? null }));
     },
     issueItems: async projectId => {
       const items = await pagedWhole("items on the project", async cursor => {
@@ -195,7 +198,7 @@ async function pagedWhole<T>(what: string, page: (cursor: string | null) => Prom
   return all;
 }
 
-export async function main(argv: string[], root = process.cwd(), api?: BoardApi): Promise<number> {
+export async function main(argv: string[], root = process.cwd(), api?: BoardApi, sleep?: (ms: number) => Promise<void>): Promise<number> {
   const refuse = (why: string) => {
     console.error(`board-init: UNMEASURED — ${why}. Nothing was written to config.`);
     return REFUSAL_EXIT;
@@ -226,9 +229,12 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi)
     board = liveBoardApi(createGitHubClient());
   }
 
-  const r = await boardInit({ repo, owner, boardId: readBoardProjectId(projectRoot), write, api: board });
+  const r = await boardInit({ repo, owner, boardId: readBoardProjectId(projectRoot), write, api: board, sleep });
   for (const c of r.kind === "PLANNED" ? [] : r.changed) console.log(`board-init: ${c}`);
   if (r.kind === "UNMEASURED") return refuse(r.why);
+  // #3248: named in the preview and the write alike, and never a step, so a
+  // board whose only gap is the Dependency Dashboard still reads as whole.
+  if (r.leftOff.length > 0) console.log(`board-init: ${describeLeftOff(r.leftOff)}`);
   if (r.kind === "PLANNED") {
     if (r.steps.length === 0) console.log("board-init: the board is whole; nothing to do.");
     for (const s of r.steps) console.log(`board-init: would ${s}`);
