@@ -89,9 +89,10 @@ text the change **produces**, and hold each line to these four questions:
 
 Findings from this lens are ordinary findings, with a file, a line and a
 failure scenario that names a concrete consumer input. Rewording that removes
-none of the four is not a finding, and a line that states a count which a
-test or a generator guarantees stays true is not either: say what makes it
-stale or do not raise it.
+none of the four is not a finding, and neither is a count a test pins to the
+thing it counts, so that adding one without the other fails the suite. A count
+computed when a file is generated is not that: the file is committed, and the
+count outlives the render. Say what makes a count stale or do not raise it.
 
 ## Do not flag
 

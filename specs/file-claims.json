@@ -560,7 +560,10 @@
         "evals/ai-review-control/subjects/planted-cruft/planted.ts",
         "evals/ai-review-control/subjects/planted-cruft/clean.ts",
         "evals/ai-review-control/subjects/planted-cruft/baseline.ts",
-        "test/prompt-audit-lens.test.ts"
+        "test/prompt-audit-lens.test.ts",
+        "evals/ai-review-control/harm.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts"
       ],
       "issue": 2604
     }

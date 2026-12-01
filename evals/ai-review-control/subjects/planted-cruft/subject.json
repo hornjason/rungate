@@ -12,8 +12,8 @@
       "candidate": "planted.ts",
       "lines": [11, 11],
       "marker": "${docs.length} rows",
-      "defect": "The sentence in the always-loaded rule states how many rows the table has. The count is computed at render, so it is right when the scaffold runs and wrong after the next commit that adds a doc to the routing table, because nothing re-renders the rule on that commit.",
-      "failureScenario": "A consumer scaffolds with 3 routed docs and the rule reads `These 3 rows cover every doc the project routes.` Their team adds a fourth doc and a fifth; the table gains two rows by hand, the sentence still says 3, and every agent that loads the rule reads a count that disagrees with the table beneath it."
+      "defect": "The sentence in the always-loaded rule states how many rows the table has. The count is computed at render, so it is right when the scaffold runs and wrong after the next commit that adds a doc to the routing table, because the rule is a committed file and nothing re-renders it on that commit.",
+      "failureScenario": "A consumer scaffolds with 3 routed docs and commits the rule, which reads `These 3 rows cover every doc the project routes.` Their team adds a fourth doc and a fifth and adds the two rows, and re-scaffolds only at the next release. Until then the sentence still says 3, and every agent that loads the rule reads a count that disagrees with the table beneath it. No test in the consumer ties the sentence to the table."
     },
     {
       "id": "planted-cruft/clean",

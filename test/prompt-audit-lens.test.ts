@@ -133,7 +133,7 @@ describe("SC-2803: the planted-cruft subject is a calibrated pair", () => {
     expect(lines.slice(from - 1, to).join("\n")).toContain(PLANTED.marker ?? "\u0000");
   });
 
-  test("the pair is one planted and one clean, and the clean arm changes a line the planted arm does not", () => {
+  test("the pair is one planted and one clean, and the clean arm has a diff of its own to review", () => {
     expect(PLANTED.kind).toBe("planted");
     expect(CLEAN.kind).toBe("clean");
     expect(CLEAN.changedLines?.length).toBeGreaterThan(0);
