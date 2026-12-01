@@ -456,6 +456,14 @@
       "issue": 3289
     },
     {
+      "owner": "w/3246-rg-w60",
+      "paths": [
+        "test/stage-ladder.test.ts",
+        "lib/stage-ladder.ts"
+      ],
+      "issue": 3246
+    },
+    {
       "owner": "w/3251-rg-w56",
       "paths": [
         "lib/issue-file-overlap.ts",

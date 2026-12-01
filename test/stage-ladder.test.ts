@@ -34,6 +34,10 @@ import {
   REFUSAL_EXCERPT_CHARS,
   REFUSAL_EXCERPT_LINES,
   refusalExcerpt,
+  LIVE_BOARD_REREADS,
+  LIVE_BOARD_REREAD_WAIT_MS,
+  readsLiveBoard,
+  rereadShort,
   claimedImprovements,
   ladderViolations,
   nextStage,
@@ -233,13 +237,147 @@ const COMPLETE_STAGES = 8;
  * no `pipefail` at all; on macOS it is bash in POSIX mode, which does. The
  * same string would have been fail-closed here and fail-open in CI.
  */
-const run = (cmd: string, timeoutMs?: number) =>
+const run = (cmd: string, timeoutMs?: number, boardDir: string = BOARD_KEPT_FOR_THIS_RUN) =>
   spawnSync("bash", ["-o", "pipefail", "-c", cmd], {
     cwd: ROOT,
     encoding: "utf-8",
     timeout: timeoutMs,
-    env: { ...process.env, [BOARD_SNAPSHOT_DIR_ENV]: BOARD_KEPT_FOR_THIS_RUN },
+    env: { ...process.env, [BOARD_SNAPSHOT_DIR_ENV]: boardDir },
   });
+
+/** What running a verify command gave back. */
+type Exec = (cmd: string, timeoutMs?: number, boardDir?: string) => Pick<ReturnType<typeof run>, "status" | "stdout" | "stderr">;
+
+/** A DONE item's refusal, as the report shows it. */
+const refusal = (item: { id: string; verify: string; what: string }, r: ReturnType<Exec>): string =>
+  `${item.id} exited ${r.status}: ${item.verify}\n` +
+  `     ${item.what}\n` +
+  `     ${refusalExcerpt(r.stdout, r.stderr).split("\n").join("\n     ")}`;
+
+interface LiveShort {
+  id: string;
+  verify: string;
+  what: string;
+  /** From the LAST take, so a first take that was an API blip does not stand in for the board's own reading. */
+  report: string;
+}
+
+/**
+ * #3246: re-take the live-board items that read short, each round on a board
+ * produced afresh. The run's kept board (#2612) is the very reading that came
+ * back short, so re-reading it would see the same lag forever. Returns the
+ * items still short after {@link LIVE_BOARD_REREADS} rounds, each carrying the
+ * last take's output.
+ */
+function retakeLiveItems(
+  short: readonly LiveShort[],
+  exec: Exec,
+  wait: (round: number) => void,
+  onUnmeasured: (i: LiveShort) => void = () => {},
+): LiveShort[] {
+  return rereadShort(
+    short,
+    (items) => {
+      const fresh = mkdtempSync(join(tmpdir(), "rg-3246-reread-"));
+      try {
+        const still: LiveShort[] = [];
+        for (const i of items) {
+          const r = exec(i.verify, REREAD_COMMAND_BUDGET_MS, fresh);
+          // A missing tool (127) never read the board: UNMEASURED, as on the
+          // first take. A kill (null) stays short: not a lag that cleared.
+          if (r.status === COMMAND_NOT_FOUND) onUnmeasured(i);
+          else if (r.status !== 0) still.push({ ...i, report: refusal(i, r) });
+        }
+        return still;
+      } finally {
+        rmSync(fresh, { recursive: true, force: true });
+      }
+    },
+    wait,
+    LIVE_BOARD_REREADS,
+  );
+}
+
+/**
+ * Run every DONE item's verify command and tally the outcomes. The whole of
+ * what decides red or green for the live plan, taking `exec` and `wait` so a
+ * planted board can drive it (#3246): a live-board item that reads short is
+ * held back, re-read, and reported in `failed` only if it is still short.
+ */
+function verifyDoneItems(stageList: readonly Stage[], exec: Exec, wait: (ms: number) => void) {
+  const checked: string[] = [];
+  const failed: string[] = [];
+  const deferred: string[] = [];
+  const credentialed: string[] = [];
+  const unmeasured: string[] = [];
+  const liveShort: LiveShort[] = [];
+
+  for (const stage of stageList) {
+    for (const item of stage.items) {
+      if (!item.done) continue;
+      if (item.scope === "machine") {
+        deferred.push(item.id);
+        continue;
+      }
+      // Not run, for the same reason `machine` is not: the runner cannot
+      // reach the evidence. Counted on the DECLARATION rather than on a
+      // failure, so this case reads identically on a laptop holding a
+      // `read:project` PAT and on a CI runner holding none — a tally that
+      // differs by environment measures the environment.
+      if (item.scope === "credentialed") {
+        credentialed.push(item.id);
+        continue;
+      }
+      checked.push(item.id);
+      // A live-board read gets the same budget a re-read has, so a hung API
+      // call is killed (null, short, re-read) rather than blocking the case.
+      const r = readsLiveBoard(item.verify!) ? exec(item.verify!, REREAD_COMMAND_BUDGET_MS) : exec(item.verify!);
+      // 127 is "the tool is not here", which is not evidence the item
+      // regressed. Counted apart so it can never read as a pass either.
+      if (r.status === COMMAND_NOT_FOUND) {
+        unmeasured.push(`${item.id}: ${item.verify}`);
+      } else if (r.status !== 0) {
+        const entry = { id: item.id, verify: item.verify!, what: item.what, report: "" };
+        entry.report = refusal(entry, r);
+        // #3246: a reading of the live board that is short may be the
+        // tracker lagging its own automation. Held back and re-read below;
+        // every other item's refusal is final on the first take.
+        if (readsLiveBoard(item.verify!)) liveShort.push(entry);
+        else failed.push(entry.report);
+      }
+    }
+  }
+
+  // A board that stays short through every re-read is reported with the last
+  // take's output, and how long it was given.
+  for (const still of retakeLiveItems(
+    liveShort,
+    exec,
+    () => wait(LIVE_BOARD_REREAD_WAIT_MS),
+    i => unmeasured.push(`${i.id}: ${i.verify} (could not run on a re-read)`),
+  )) {
+    failed.push(
+      `${still.report}\n     (still short after ${LIVE_BOARD_REREADS} re-reads, ${LIVE_BOARD_REREAD_WAIT_MS / 1000}s apart, ` +
+        `each on a board produced afresh; the output above says whether the last take read a short board, was refused, or was killed — #3246)`,
+    );
+  }
+  return { checked, failed, deferred, credentialed, unmeasured };
+}
+
+/**
+ * One re-read's command budget. A live read took about 5s in 2026-11 (see
+ * LIVE_VERIFY_BUDGET_MS), so 60s bounds a HUNG command, not a normal one.
+ */
+const REREAD_COMMAND_BUDGET_MS = 60_000;
+/**
+ * The live case's ceiling with every re-round spent on a board that stays
+ * short: the first pass, then per round a wait and a re-read of the live
+ * items (about eleven, at about 5s each when the API answers, so 120s a
+ * round leaves room). A hung command is bounded one by one by
+ * REREAD_COMMAND_BUDGET_MS, and this is a ceiling for the realistic case,
+ * not a sum over that pathological one.
+ */
+const LIVE_PLAN_WORST_CASE_MS = LIVE_VERIFY_BUDGET_MS + LIVE_BOARD_REREADS * (LIVE_BOARD_REREAD_WAIT_MS + 120_000);
 
 /**
  * #2612: one board per set of inputs for the whole run. Nine done items
@@ -333,6 +471,147 @@ describe("#2612: the verify commands share one board per run", () => {
   });
 });
 
+describe("#3246: a board-automation lag is re-read before it is a verdict", () => {
+  const F2 = "bun bin/rungate.ts board-conformance --repo hornjason/rungate";
+  const B4 =
+    "bun bin/rungate.ts board-conformance --produce --spec specs/SPEC-TO-BOARD-PIPELINE-SPEC.md --repo hornjason/rungate --reading criteria-field";
+
+  test("readsLiveBoard names the commands that read the tracker, and only those", () => {
+    expect(readsLiveBoard(F2)).toBe(true);
+    expect(readsLiveBoard(B4)).toBe(true);
+    // The anti-vacuity half: none of these opens a board connection.
+    expect(readsLiveBoard("bun bin/rungate.ts board-conformance --list-readings")).toBe(false);
+    expect(readsLiveBoard('bun test test/board-conformance.test.ts -t "x" 2>&1 | grep -q pass')).toBe(false);
+    expect(readsLiveBoard("grep -q 'rungate board-conformance' SUCCESS.md")).toBe(false);
+    expect(readsLiveBoard("true")).toBe(false);
+  });
+
+  test("every live-board DONE item in the plan is recognised, so none escapes the re-read", () => {
+    const named = stages
+      .flatMap(s => s.items)
+      .filter(i => i.done && i.verify && /board-conformance/.test(i.verify) && /--produce/.test(i.verify));
+    expect(named.length, "the plan names no live-board item, so this case witnessed nothing").toBeGreaterThan(0);
+    for (const i of named) expect(readsLiveBoard(i.verify!), `${i.id} reads the board and is not re-read`).toBe(true);
+  });
+
+  test("a reading short on the first take and met on a later one is not reported", () => {
+    const takes: string[][] = [];
+    let waits = 0;
+    const still = rereadShort(
+      ["F2", "B4"],
+      (items, round) => {
+        takes.push([...items]);
+        return round >= 2 ? [] : [...items];
+      },
+      () => void waits++,
+      LIVE_BOARD_REREADS,
+    );
+    expect(still, "a lag that cleared by the second re-read was still reported red").toEqual([]);
+    expect(takes.length, "the re-read did not stop once nothing was short").toBe(2);
+    expect(waits, "each re-read waits first, so the automation has time to act").toBe(2);
+  });
+
+  test("a board that stays short is still reported, after every re-read", () => {
+    let waits = 0;
+    let takes = 0;
+    const still = rereadShort(
+      ["F2"],
+      items => {
+        takes++;
+        return [...items];
+      },
+      () => void waits++,
+      LIVE_BOARD_REREADS,
+    );
+    expect(still, "a genuinely short board passed because it was re-read").toEqual(["F2"]);
+    expect(takes).toBe(LIVE_BOARD_REREADS);
+    expect(waits).toBe(LIVE_BOARD_REREADS);
+  });
+
+  test("only the readings still short are re-read, and nothing short means no wait", () => {
+    const seen: string[][] = [];
+    const still = rereadShort(
+      ["a", "b", "c"],
+      items => {
+        seen.push([...items]);
+        return items.filter(i => i === "c");
+      },
+      () => {},
+      3,
+    );
+    expect(still).toEqual(["c"]);
+    expect(seen[0]).toEqual(["a", "b", "c"]);
+    expect(seen[1]).toEqual(["c"]);
+    let waited = false;
+    expect(rereadShort([], () => [], () => void (waited = true), 3)).toEqual([]);
+    expect(waited, "an empty set waited for nothing").toBe(false);
+  });
+
+  // The wiring the live case uses, end to end through the real runner: a
+  // planted stage whose live-board verify command is a script. `: bin/rungate.ts
+  // board-conformance` is a no-op that makes the command read as a live board.
+  const planted = (id: string, body: string): Stage[] => [
+    ok({ items: [{ id, what: "a planted live reading", done: true, verify: `: bin/rungate.ts board-conformance; ${body}` }] }),
+  ];
+  const noWait = () => {};
+  const withScratch = (fn: (scratch: string) => void) => {
+    const scratch = mkdtempSync(join(tmpdir(), "rg-3246-"));
+    try {
+      fn(scratch);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  };
+
+  test("verifyDoneItems: short on the first take, met on the second, each take on a fresh board — not reported", () => {
+    withScratch((scratch) => {
+      const body = `echo "$${BOARD_SNAPSHOT_DIR_ENV}" >> ${scratch}/dirs; [ "$(wc -l < ${scratch}/dirs)" -ge 2 ]`;
+      const r = verifyDoneItems(planted("X1", body), run, noWait);
+      expect(r.failed, "a lag that cleared was reported red").toEqual([]);
+      const dirs = readFileSync(join(scratch, "dirs"), "utf-8").trim().split("\n");
+      expect(dirs.length, "the command should have been taken twice: once short, once met").toBe(2);
+      expect(dirs[0], "the first take should have used the run's kept board").toBe(BOARD_KEPT_FOR_THIS_RUN);
+      expect(dirs[1], "the re-read reused the kept board and could not see a change").not.toBe(BOARD_KEPT_FOR_THIS_RUN);
+    });
+  });
+
+  test("verifyDoneItems: a board that stays short is reported red, with the last take's output", () => {
+    withScratch((scratch) => {
+      // Says which take it was, and never succeeds.
+      const body = `echo take >> ${scratch}/n; echo "take $(wc -l < ${scratch}/n)"; exit 1`;
+      const waits: number[] = [];
+      const r = verifyDoneItems(planted("X2", body), run, (ms) => void waits.push(ms));
+      expect(r.failed.length, "a genuinely short board passed because it was re-read").toBe(1);
+      expect(r.failed[0]).toContain("X2 exited 1");
+      expect(r.failed[0], "the report must carry the last re-read's output, not the first take's").toMatch(new RegExp(`take\\s+${1 + LIVE_BOARD_REREADS}\\b`));
+      expect(r.failed[0]).toContain("still short");
+      expect(waits.length, "every round waits first").toBe(LIVE_BOARD_REREADS);
+      expect(waits.every((ms) => ms === LIVE_BOARD_REREAD_WAIT_MS)).toBe(true);
+    });
+  });
+
+  test("verifyDoneItems: an item that does not read the board is refused on its first take, never re-read", () => {
+    withScratch((scratch) => {
+      const one: Stage[] = [ok({ items: [{ id: "X3", what: "not a board reading", done: true, verify: `echo take >> ${scratch}/n; exit 1` }] })];
+      let waited = false;
+      const r = verifyDoneItems(one, run, () => void (waited = true));
+      expect(r.failed.length).toBe(1);
+      expect(readFileSync(join(scratch, "n"), "utf-8").trim().split("\n").length, "a non-board refusal was re-read").toBe(1);
+      expect(waited).toBe(false);
+    });
+  });
+
+  test("verifyDoneItems: a missing tool on the first take is UNMEASURED, and a re-read that cannot run is UNMEASURED, not red", () => {
+    expect(verifyDoneItems(planted("X4", "exit 127"), run, noWait).unmeasured.length).toBe(1);
+    // First take exits 1 (short); every re-read finds no tool (127).
+    let takes = 0;
+    const noTool: Exec = (cmd, t, d) => (takes++ === 0 ? run(cmd, t, d) : run("exit 127", t, d));
+    const r5 = verifyDoneItems(planted("X5", "exit 1"), noTool, noWait);
+    expect(r5.failed, "a re-read that never read the board was reported as the board being short").toEqual([]);
+    expect(r5.unmeasured.length, "a re-read that could not run vanished instead of reading UNMEASURED").toBe(1);
+  });
+});
+
 describe("the live plan", () => {
   test("is internally consistent — goal, goals and stages together", () => {
     expect(ladderViolations(doc), "project-state.json's plan is malformed").toEqual([]);
@@ -417,43 +696,7 @@ describe("the live plan", () => {
     // the work regressing. A ladder item that is slow is not a ladder item
     // that failed, so the budget is stated rather than inherited — see
     // LIVE_VERIFY_BUDGET_MS for which items it covers and the measurement.
-    const checked: string[] = [];
-    const failed: string[] = [];
-    const deferred: string[] = [];
-    const credentialed: string[] = [];
-    const unmeasured: string[] = [];
-
-    for (const stage of stages) {
-      for (const item of stage.items) {
-        if (!item.done) continue;
-        if (item.scope === "machine") {
-          deferred.push(item.id);
-          continue;
-        }
-        // Not run, for the same reason `machine` is not: the runner cannot
-        // reach the evidence. Counted on the DECLARATION rather than on a
-        // failure, so this case reads identically on a laptop holding a
-        // `read:project` PAT and on a CI runner holding none — a tally that
-        // differs by environment measures the environment.
-        if (item.scope === "credentialed") {
-          credentialed.push(item.id);
-          continue;
-        }
-        checked.push(item.id);
-        const r = run(item.verify!);
-        // 127 is "the tool is not here", which is not evidence the item
-        // regressed. Counted apart so it can never read as a pass either.
-        if (r.status === COMMAND_NOT_FOUND) {
-          unmeasured.push(`${item.id}: ${item.verify}`);
-        } else if (r.status !== 0) {
-          failed.push(
-            `${item.id} exited ${r.status}: ${item.verify}\n` +
-              `     ${item.what}\n` +
-              `     ${refusalExcerpt(r.stdout, r.stderr).split("\n").join("\n     ")}`,
-          );
-        }
-      }
-    }
+    const { checked, failed, deferred, credentialed, unmeasured } = verifyDoneItems(stages, run, ms => Bun.sleepSync(ms));
 
     // A run that checked nothing is not a run that passed.
     expect(checked.length, "no repo-scoped done items were executed, so this case witnessed nothing").toBeGreaterThan(0);
@@ -489,7 +732,7 @@ describe("the live plan", () => {
         `reported as "exited null" was KILLED, not refused — raise LIVE_VERIFY_BUDGET_MS rather than ` +
         `unticking the item.`,
     ).toEqual([]);
-  }, LIVE_VERIFY_BUDGET_MS);
+  }, LIVE_PLAN_WORST_CASE_MS);
 
   test("the overall goal's command produces a VERDICT about the board, whichever verdict that is", () => {
     // **THIS CASE ASSERTED THE BOARD WAS CONFORMANT FOR ABOUT AN HOUR, AND
