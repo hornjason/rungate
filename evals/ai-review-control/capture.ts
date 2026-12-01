@@ -88,28 +88,29 @@
  * UNMEASURED fails a detected plant (`REMEDY_FAILS`), so it errs red.
  *
  * ## A round from before the ledger carried remedies (#3262)
-
-The writer began recording each finding's `remedy` at #3173, as `null` where
-none was offered, so a finding in an older round has no `remedy` key at all.
-Copied verbatim, that absence read as "no remedy offered", `NONE`, which
-passes. The truth is "never recorded".
-
-The finding cannot say which it is, because a reviewer's own payload may
-leave `remedy` out on purpose. The round says it: every round since #3198, a
-descendant of #3173, carries the `version` it ran under, and only a writer
-that recorded remedies can mark a round `remedies_dropped`. A round that
-shows neither (`remediesRecorded` false) is captured with
-`remedies_not_recorded: true`, and `control.ts` reads an ABSENT remedy in such
-a payload as UNMEASURED. A `remedy: null` is still `NONE`: only a writer that
-projected the key wrote one, which covers the hours between #3173 and #3198.
-
-Carried, not refused, for the reason a stripped round is: the round has
-lost one field, and refusing it would throw away the detection readings it
-still holds. The route needs no writer change. A new marker the writer
-stamps would have left every round already written since #3173 unreadable
-in the same way, and the version key already dates them.
-
-## Why the forge query is the caller's job
+ *
+ * The writer began recording each finding's `remedy` at #3173, as `null` where
+ * none was offered, so a finding in an older round has no `remedy` key at all.
+ * Copied verbatim, that absence read as "no remedy offered", `NONE`, which
+ * passes. The truth is "never recorded".
+ *
+ * The finding cannot say which it is, because a reviewer's own payload may
+ * leave `remedy` out on purpose. The round says it: every round since #3198, a
+ * descendant of #3173, carries the `version` it ran under, and only a writer
+ * that recorded remedies can mark a round `remedies_dropped`. A round that
+ * shows neither (`remediesRecorded` false) is captured with
+ * `remedies_not_recorded: true`, and `control.ts` reads an ABSENT remedy in such
+ * a payload as UNMEASURED. A `remedy: null` is still `NONE`: only a writer that
+ * projected the key wrote one, which covers a round from a workflow generated
+ * between #3173 and #3198.
+ *
+ * Carried, not refused, for the reason a stripped round is: the round has
+ * lost one field, and refusing it would throw away the detection readings it
+ * still holds. The route needs no writer change. A new marker the writer
+ * stamps would have left every round already written since #3173 unreadable
+ * in the same way, and the version key already dates them.
+ *
+ * ## Why the forge query is the caller's job
  *
  * `run.ts` already refuses to invoke a reviewer, and `rounds` already refuses
  * to query a tracker, for the reason stated there: a measurement that can only

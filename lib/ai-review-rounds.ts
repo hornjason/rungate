@@ -1229,8 +1229,8 @@ export interface LedgerRound {
    * writer that recorded remedies can remove them.
    *
    * False is "cannot be shown", not "not recorded": every round before #3173,
-   * and a round from the hours between #3173 and #3198, which projected
-   * `remedy` and stamped no version. That second kind holds `remedy: null`
+   * and a round from a workflow generated between #3173 and #3198, which
+   * projected `remedy` and stamped no version. That second kind holds `remedy: null`
    * where none was offered, so a reader treats only an ABSENT key as unrecorded.
    * The version's value is not read: it is the published `lib/` the job ran,
    * not the workflow that wrote the round.

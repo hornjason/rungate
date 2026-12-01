@@ -694,7 +694,7 @@ describe("#3262: a captured round from before the ledger carried remedies does n
   });
 
   test("an unversioned round whose finding recorded `remedy: null` reads NONE: only an ABSENT remedy is unrecorded", () => {
-    // The hours between #3173 and #3198: the writer projected `remedy` and
+    // A workflow generated between #3173 and #3198: it projected `remedy` and
     // stamped no version. `null` is a projected "no remedy offered", so only
     // the missing key reads UNMEASURED.
     const r = readReviewControl(PLANTED, capture(old([ledgerFinding({ remedy: null })]), 5).payload!, "probe@0");
