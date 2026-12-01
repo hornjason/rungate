@@ -271,6 +271,19 @@ describe("#3192: attachFileComments reads each list's issues, once, only where i
     expect(fileOverlapGroups([readyOnly, { number: 9, body: bodyWith(["lib/f1.ts"]) }]))
       .toEqual([{ file: "lib/f1.ts", lead: 1, blocked: [9] }]);
   });
+
+  test("a second copy of the same number gets the comments too, from one request", async () => {
+    const a = issue(7, UNNAMED, 1);
+    const copy = { ...a };
+    const asked: number[] = [];
+    await attachFileComments([[a], [copy]], async n => {
+      asked.push(n);
+      return [comment(marked(["lib/f7.ts"]), "OWNER")];
+    });
+
+    expect(asked).toEqual([7]);
+    expect(copy.fileComments).toHaveLength(1);
+  });
 });
 
 describe("#3192: work-status feeds the comments to both collision readings", () => {
