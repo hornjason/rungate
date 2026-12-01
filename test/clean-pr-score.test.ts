@@ -567,6 +567,40 @@ describe("#1661: a deliberate regression makes the reader red", () => {
     expect(readCleanPrHistory(historyOf(at("2026-11-01", 1, 1), at("2026-11-02", 3, 1))).verdict).toBe("IMPROVED");
     expect(readCleanPrHistory(historyOf(at("2026-11-01", 3, 1), at("2026-11-02", 0, 2))).verdict).toBe("REGRESSION");
   });
+
+  // #3392 / ADR-037: one draw is what N = 2 cannot tell from noise, once the floor already shows the reviewer fires.
+  describe("#3392: a one-draw move above a floor that already fired is not a regression", () => {
+    const at = (takenOn: string, q: number, f: number) => ({ takenOn, draws: { [SLR]: [...n(q, quiet), ...n(f, fired(SLR))] } });
+    const read = (...scores: ReturnType<typeof at>[]) => readCleanPrHistory(historyOf(...scores));
+
+    test("1 of 2 to 2 of 2 is one draw at N = 2: HELD, and the detail says it rose within one draw", () => {
+      const reading = read(at("2026-11-30", 1, 1), at("2026-12-01", 0, 2));
+      expect([reading.verdict, reading.passed], reading.detail.join("\n")).toEqual(["HELD", true]);
+      expect(reading.detail.join("\n")).toContain(`${SLR}: FIRED 1 of 2 → 2 of 2 — rose by one draw or less at N = 2, not read as a regression`);
+    });
+
+    test("a rise the N allows for still reads REGRESSION: more than one draw at the smaller N", () => {
+      // 1 of 4 to 3 of 4 is two draws; 1 of 3 to 3 of 3 is two draws; 1 of 4 to 2 of 2 is a rate rise of 0.75 against one draw at N = 2 (0.5).
+      expect(read(at("2026-11-01", 3, 1), at("2026-11-02", 1, 3)).verdict).toBe("REGRESSION");
+      expect(read(at("2026-11-01", 2, 1), at("2026-11-02", 0, 3)).verdict).toBe("REGRESSION");
+      expect(read(at("2026-11-01", 3, 1), at("2026-11-02", 0, 2)).verdict).toBe("REGRESSION");
+    });
+
+    test("the first FIRED draw against a floor of zero is always a rise, at any N", () => {
+      expect(read(at("2026-11-01", 2, 0), at("2026-11-02", 1, 1)).verdict).toBe("REGRESSION");
+      expect(read(at("2026-11-01", 9, 0), at("2026-11-02", 9, 1)).verdict).toBe("REGRESSION");
+    });
+
+    test("the tolerance is one draw at the smaller N, not a free pass at a larger one: 1 of 10 to 2 of 10 holds, 1 of 10 to 3 of 10 does not", () => {
+      expect(read(at("2026-11-01", 9, 1), at("2026-11-02", 8, 2)).verdict).toBe("HELD");
+      expect(read(at("2026-11-01", 9, 1), at("2026-11-02", 7, 3)).verdict).toBe("REGRESSION");
+    });
+
+    test("the allowance is not a ratchet: it is measured against the lowest floor, so a second one-draw step is not forgiven", () => {
+      // 1 of 4, then 2 of 4 (one draw: HELD), then 3 of 4 against the lowest, still 1 of 4: two draws, REGRESSION.
+      expect(read(at("2026-11-01", 3, 1), at("2026-11-02", 2, 2), at("2026-11-03", 1, 3)).verdict).toBe("REGRESSION");
+    });
+  });
 });
 
 describe("#1661, option B: only a score taken without the answer key is compared", () => {
