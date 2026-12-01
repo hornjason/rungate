@@ -670,8 +670,9 @@ export function ceilingsFromEvidence(
   for (const o of record.outcomes) {
     const sha = o !== null && typeof o === "object" ? String(o.sha) : String(o);
     if (o === null || typeof o !== "object" || o.reverts !== null) {
-      const targets = o !== null && typeof o === "object" && Array.isArray(o.reverts) ? o.reverts : [];
-      const tiers = targets.map(t => tierOf.get(t));
+      const targets: readonly unknown[] =
+        o !== null && typeof o === "object" && Array.isArray(o.reverts) ? o.reverts : [];
+      const tiers = targets.map(t => (typeof t === "string" ? tierOf.get(t) : undefined));
       if (targets.length === 0 || tiers.some(t => t === undefined || t === null)) {
         unattributed.push(sha);
         for (const t of TIERS) snap(state[t]);
