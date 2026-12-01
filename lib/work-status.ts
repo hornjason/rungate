@@ -667,6 +667,49 @@ function heldOutBy(labels: readonly string[]): string[] {
 }
 
 /**
+ * The two naming lines every reader of the Ready scope prints (SC-2831): the
+ * unplaced cards the scope lets in, in the order Ready would pull them, and the
+ * cards held out with their label. `work-status` and `board-ready` both print
+ * through this, so neither can say a count where the other names the cards.
+ * Either list empty prints nothing for it.
+ */
+export function namedScopeLines(
+  unplaced: readonly number[],
+  heldOut: readonly { number: number; labels: readonly string[] }[],
+): string[] {
+  const lines: string[] = [];
+  if (unplaced.length > 0) {
+    lines.push(
+      "  Unplaced issues eligible for Ready, in the order it would pull them (milestone due date, then what each\n" +
+        "  unblocks, then number; a dated milestone with no phase ranks its issues first):",
+      `    ${unplaced.map(n => `#${n}`).join(" ")}`,
+    );
+  }
+  if (heldOut.length > 0) {
+    lines.push(
+      "  Held out of Ready until the label is gone:",
+      `    ${heldOut.map(h => `#${h.number} (${h.labels.join(", ")})`).join(" ")}`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * `board-ready`'s reading of the same scope, from its own decisions: the
+ * candidates the scope lets in, sorted the way the writer picks them, so the
+ * unplaced ones are named in the order a run would pull them.
+ */
+export function scopeNamingLines(
+  scoped: { inScope: readonly Rankable[]; outOfScope: readonly Rankable[] },
+  enginePrefix: string | null,
+  honoured: ReadonlySet<number>,
+): string[] {
+  const drawn = [...scoped.inScope].sort(readyOrderFor(enginePrefix, honoured));
+  const unplaced = drawn.filter(r => placementOf(r, enginePrefix, honoured).tier === "UNPLACED").map(r => r.number);
+  return namedScopeLines(unplaced, scoped.outOfScope.map(r => ({ number: r.number, labels: heldOutBy(r.labels) })));
+}
+
+/**
  * ADR-035 row 1b: what Ready draws from the candidates, said the way
  * the writer decides it.
  *
@@ -701,19 +744,7 @@ export function readyScopeLines(
       `${drawn.length - unplaced.length - expedited.length} placed, ${unplaced.length} unplaced (no milestone, or a milestone with no phase in its title)); ` +
       "unplaced rank after every placed issue (ADR-035). A run moves only as many as the lane has free slots, skips one that names a file a Ready card names; one not yet on the board is counted here but waits until `board-init --write` adds it",
   ];
-  if (unplaced.length > 0) {
-    lines.push(
-      "  Unplaced issues eligible for Ready, in the order it would pull them (milestone due date, then what each\n" +
-        "  unblocks, then number; a dated milestone with no phase ranks its issues first):",
-      `    ${unplaced.map(r => `#${r.number}`).join(" ")}`,
-    );
-  }
-  if (heldOut.length > 0) {
-    lines.push(
-      "  Held out of Ready until the label is gone:",
-      `    ${heldOut.map(h => `#${h.number} (${h.labels.join(", ")})`).join(" ")}`,
-    );
-  }
+  lines.push(...namedScopeLines(unplaced.map(r => r.number), heldOut));
   return { drawn, heldOut, lines };
 }
 

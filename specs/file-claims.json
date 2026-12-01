@@ -743,7 +743,10 @@
       "paths": [
         "scripts/board-ready.ts",
         "lib/work-status.ts",
-        "test/work-status.test.ts"
+        "test/work-status.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
       ],
       "issue": 3366
     }

@@ -658,7 +658,11 @@ const UNCLAIMED_RATCHET = 150;
 // and class, a reading of a planted repository that no registered pattern
 // expresses; the SC-2814 describe in test/feature-proof.test.ts names it
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 238;
+// 239: SC-2831 (#3366) ticked by `sync-sc-status --only SC-2831` — Ready's
+// scope and ranking of unplaced work, named by every reader, a reading of
+// scripts' printed output that no registered pattern expresses; the SC-2831
+// describe in test/work-status.test.ts names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 239;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

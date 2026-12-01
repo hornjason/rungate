@@ -27,6 +27,7 @@ import {
   readyRefusal,
   readyScopeLines,
   resolveFocus,
+  scopeNamingLines,
   waitingLines,
 } from "../lib/work-status";
 import {
@@ -2078,5 +2079,53 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
     const guide = readFileSync(join(ROOT, "docs", "guides", "HOW-WORK-FLOWS.md"), "utf-8");
     expect(guide).not.toContain("An issue with no phase milestone is never Ready");
     expect(guide).toContain("ADR-035");
+  });
+});
+
+describe("SC-2831: board-ready names each unplaced card Ready would pull, through the one builder", () => {
+  const PREFIX = "Pipeline";
+  const card = (number: number, milestone: string | null, labels: string[] = [], dueOn: string | null = null): Rankable => ({
+    number,
+    milestone,
+    labels,
+    dueOn,
+    unblocks: null,
+  });
+  const FIXTURE: Rankable[] = [
+    card(10, "Pipeline Phase 7 — nothing is hand-run"),
+    card(11, null),
+    card(12, null, ["needs-criterion"]),
+    card(13, null, [STATUS_VIEW_LABEL]),
+    card(14, "Focus: hooks", [], "2026-12-10T08:00:00Z"),
+    card(15, "Backlog tidy"),
+  ];
+  const NONE = new Set<number>();
+  const scoped = scopedCandidates(FIXTURE, activeMilestone(FIXTURE, PREFIX), NONE);
+  const text = scopeNamingLines(scoped, PREFIX, NONE).join("\n");
+
+  test("SC-2831: each unplaced card is named, dated milestone first, and the placed card is not", () => {
+    expect(text).toMatch(/#14 #11 #15\b/);
+    expect(text).not.toMatch(/#10\b/);
+  });
+
+  test("SC-2831: each held-out card is named with its label, not counted", () => {
+    expect(text).toContain("#12 (needs-criterion)");
+    expect(text).toContain(`#13 (${STATUS_VIEW_LABEL})`);
+  });
+
+  test("SC-2831: a board with nothing unplaced and nothing held out prints nothing", () => {
+    const placed = [card(1, "Pipeline Phase 7 — x")];
+    expect(scopeNamingLines(scopedCandidates(placed, activeMilestone(placed, PREFIX), NONE), PREFIX, NONE)).toEqual([]);
+  });
+
+  test("SC-2831: work-status and board-ready print the same two naming lines", () => {
+    const viaStatus = readyScopeLines(FIXTURE, activeMilestone(FIXTURE, PREFIX), PREFIX, NONE, FIXTURE.length).lines;
+    expect(viaStatus.join("\n")).toContain(text);
+  });
+
+  test("SC-2831: scripts/board-ready.ts prints through scopeNamingLines, and no longer only a count", () => {
+    const code = readFileSync(join(ROOT, "scripts", "board-ready.ts"), "utf-8");
+    expect(code).toContain("scopeNamingLines(scoped,");
+    expect(code).not.toMatch(/eligible issue\(s\) are held out of Ready/);
   });
 });
