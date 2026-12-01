@@ -552,16 +552,6 @@
       "issue": 3315
     },
     {
-      "owner": "w/3316-rg-w73",
-      "paths": [
-        "scripts/work-status.ts",
-        "test/work-status.test.ts",
-        "scripts/board-mirror.ts",
-        "docs/guides/HOW-WORK-FLOWS.md"
-      ],
-      "issue": 3316
-    },
-    {
       "owner": "w/3140-rg-w40",
       "paths": [
         "docs/guides/AI-REVIEW-ROLLBACK.md",
@@ -573,6 +563,17 @@
         "test/scaffold-load-harness-config.test.ts"
       ],
       "issue": 3140
+    },
+    {
+      "owner": "w/3316-rg-w73",
+      "paths": [
+        "scripts/work-status.ts",
+        "test/work-status.test.ts",
+        "scripts/board-mirror.ts",
+        "docs/guides/HOW-WORK-FLOWS.md",
+        "lib/work-status.ts"
+      ],
+      "issue": 3316
     }
   ]
 }
