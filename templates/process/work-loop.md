@@ -43,7 +43,7 @@ remote.
    work only), given only that diff and the issue, not your notes or
    reasoning. Fix what it finds that is real, commit, and
    run {{TEST_COMMAND}} again, so the body shows the last run's output.
-   Keep its findings for the body, which puts them under `## Pre-PR review`.
+   Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the

@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 06fbfaa684dcf040
+generated-sha: 253eab7a4eec83d0
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -44,7 +44,7 @@ remote.
    work only), given only that diff and the issue, not your notes or
    reasoning. Fix what it finds that is real, commit, and
    run `bun test` again, so the body shows the last run's output.
-   Keep its findings for the body, which puts them under `## Pre-PR review`.
+   Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
