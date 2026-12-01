@@ -475,7 +475,9 @@ function roundString(raw: unknown, key: string): string | null {
  * attribute to one version, and that is `null`, never the first match.
  */
 export function pinInWorkflow(text: string): string | null {
-  const pins = new Set([...text.matchAll(/bunx rungate@([0-9][0-9A-Za-z.+-]*)/g)].map(m => m[1]));
+  const pins = new Set(
+    [...text.matchAll(/bunx rungate@(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)/g)].map(m => m[1]),
+  );
   return pins.size === 1 ? [...pins][0] : null;
 }
 
@@ -558,10 +560,12 @@ export interface Unrebuildable {
  */
 export function commentBodyAsOf(comment: HistoricComment, asOf: number): string | null | Unrebuildable {
   if (Date.parse(comment.createdAt) > asOf) return null;
-  if (comment.edits.length === 0) return comment.body;
+  // Before the empty check: a page that carried no edits of a comment that
+  // has some is not a comment that was never edited.
   if (!comment.editsComplete) {
     return { unrebuildable: "EDIT_HISTORY_TRUNCATED", detail: "the edit history page did not carry every edit" };
   }
+  if (comment.edits.length === 0) return comment.body;
   let at: CommentEdit | null = null;
   for (const e of comment.edits) {
     const t = Date.parse(e.editedAt);
@@ -646,11 +650,13 @@ const clip = (s: string): string => (s.length > 160 ? `${s.slice(0, 160)}…` : 
  *
  * `rebuilt` is the range as a reading at `asOf` would have fetched it. It is
  * scored afresh, and **every population field must equal the stored row's**,
- * or the backfill refuses, naming the fields. That is what makes a derived
- * tally a statement about the rounds the reading counted rather than about
- * whatever the ledgers hold today: an evicted round, a later round, or a
- * different instant all move one of them. A row that already names a version
- * for every round has nothing to backfill. Nothing but `versions` changes.
+ * or the backfill refuses, naming the fields. Those fields are counts: rounds
+ * per kind, each column's per-pull-request tallies and refusals, evictions,
+ * and the zero-measured list. A round evicted since, or added since, moves at
+ * least one of them, so a derived tally cannot silently describe the ledgers
+ * as they are today. What the counts cannot do is tell apart two different
+ * rounds that score the same. A row that already names a version for every
+ * round has nothing to backfill. Nothing but `versions` changes.
  */
 export function backfillVersions(
   stored: CrcReadingRow,
@@ -816,8 +822,8 @@ export function renderCrcReading(row: CrcReadingRow): string[] {
       // #3200. A derived version is not one the round recorded, and the
       // table must not read as if it were.
       lines.push(
-        `**${d.rounds} of the ${row.split.total} rounds name no version of their own, so theirs ` +
-          "is derived:** the `bunx rungate@<v>` pin in the review workflow at the round's `merge` " +
+        `**${d.rounds} of the ${row.split.total} rounds' versions are derived, not recorded:** ` +
+          "each is the `bunx rungate@<v>` pin in the review workflow at the round's `merge` " +
           `commit, read from the ledgers as they stood at ${d.asOf}, rebuilt from each ledger ` +
           "comment's edit history.",
         "",

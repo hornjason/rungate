@@ -160,8 +160,10 @@ function fetchWorkflows(
     if (!SHA_FORMAT.test(sha)) return { error: `a round's merge ${JSON.stringify(sha)} is not a commit sha` };
     const res = gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${WORKFLOW_PATH}?ref=${sha}`]);
     if (res.ok) out[sha] = res.stdout;
-    // Absent at that commit is an answer; any other failure is not, and a
-    // network error must not read as "this round names no version".
+    // 404: the file is absent at that commit, or GitHub no longer serves the
+    // commit. Either way no pin can be read and the round is not resolved.
+    // Any other failure is not an answer, and a network error must not read
+    // as "this round names no version".
     else if (/HTTP 404/.test(res.stderr)) out[sha] = null;
     else return { error: `reading ${WORKFLOW_PATH} at ${sha} failed: ${res.stderr}` };
   }

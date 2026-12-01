@@ -1341,6 +1341,12 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
       T,
     );
     expect(deleted).toEqual(expect.objectContaining({ unrebuildable: "EDIT_DELETED" }));
+    // A page that carried none of a comment's edits is not a comment never edited.
+    const none = commentBodyAsOf(comment({ body: "today", editsComplete: false }), T);
+    expect(none).toEqual(expect.objectContaining({ unrebuildable: "EDIT_HISTORY_TRUNCATED" }));
+    // Edited, created in time, and no edit by then: the creation edit is missing.
+    const late = commentBodyAsOf({ ...evicting, edits: evicting.edits.slice(0, 1) }, T);
+    expect(late).toEqual(expect.objectContaining({ unrebuildable: "NO_EDIT_BY_THEN" }));
   });
 
   test("the entry is the last bot comment carrying the marker then, and passed only if merged by then", () => {
@@ -1361,6 +1367,9 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
     expect(pinInWorkflow(workflowPinning("0.8.5", "0.8.5"))).toBe("0.8.5");
     expect(pinInWorkflow(workflowPinning("0.8.5", "0.8.6"))).toBeNull();
     expect(pinInWorkflow("      - run: bun scripts/ai-review-findings.ts")).toBeNull();
+    // Prose that ends a sentence on the pin names the same version.
+    expect(pinInWorkflow(`${workflowPinning("0.8.51")}\n# runs bunx rungate@0.8.51.`)).toBe("0.8.51");
+    expect(pinInWorkflow(workflowPinning("0.9.0-rc.1"))).toBe("0.9.0-rc.1");
   });
 
   test("a round's own version wins, a merge sha derives one, and the rest stay unrecorded", () => {
@@ -1411,6 +1420,11 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
     const refused = backfillVersions(stored, today, pinA, AS_OF);
     expect(refused).toEqual(expect.objectContaining({ refusal: "POPULATION_DIFFERS" }));
     expect("detail" in refused && refused.detail).toContain("split");
+
+    // A pull request the reading did not count, added by the rebuild.
+    const extra = [...counted, entry({ number: 1608, body: null })];
+    const wider = backfillVersions({ ...stored, hi: 1608 }, extra, pinA, AS_OF);
+    expect("detail" in wider && wider.detail).toContain("pullRequests");
   });
 
   test("the order a fetch returned refusals in is not part of the population", () => {
@@ -1448,7 +1462,7 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
     if (!("row" in ok)) throw new Error(ok.detail);
     const text = renderCrcReading(ok.row).join("\n");
     expect(text).toContain("| `0.8.5` | 2 | 100.0% |");
-    expect(text).toContain(`**2 of the 2 rounds name no version of their own, so theirs is derived:**`);
+    expect(text).toContain("**2 of the 2 rounds' versions are derived, not recorded:**");
     expect(text).toContain(AS_OF);
     const recorded = { ...ok.row, versions: { recorded: { "0.8.5": 2 }, unrecorded: 0 } };
     expect(renderCrcReading(recorded).join("\n")).not.toContain("derived");
@@ -1507,8 +1521,8 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
   });
 
   test("a range that does not reproduce the row refuses and leaves the store alone; the mutant does not refuse", () => {
-    // A history whose edit at the instant is gone from the page, so the
-    // rebuild falls back on nothing it can trust: the body today.
+    // The ledger as it stands today, with no edit history to rebuild from:
+    // the two rounds the row counted are gone, and a later one is there.
     const counted = [entry({ number: 1607, passed: false, body: ledgerBody([at(1, SHA_A), at(2, SHA_A)]) })];
     const stored = storedFrom(counted);
     const dir = rig(stored, evidenceFor(comment({ body: ledgerBody([at(3, SHA_B)], 2) })));
@@ -1562,6 +1576,10 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
       expect(rows.length).toBeGreaterThan(0);
     });
 
+    // A row `crc-reading --record` stores today carries its rounds' own
+    // versions. One over a range older than #3133, or with a round handed no
+    // version, fails here until the backfill gives it the rest; its --as-of is
+    // the instant the row was recorded, which the commit that stored it gives.
     for (const row of rows) {
       test(`the row of ${row.date} (#${row.lo}–#${row.hi}) names a version for every round it counted`, () => {
         const fix =
