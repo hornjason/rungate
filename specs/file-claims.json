@@ -515,6 +515,21 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 1659
+    },
+    {
+      "owner": "w/3317-rg-w61",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        ".github/workflows/criterion-label.yml",
+        "test/criterion-label-workflow.test.ts",
+        "lib/issue-repair.ts",
+        "scripts/plan-issues.ts",
+        "test/plan-issues.test.ts",
+        "lib/consumer-triage.ts",
+        "test/triage-consumer-issues.test.ts",
+        "lib/spec-placement.ts"
+      ],
+      "issue": 3317
     }
   ]
 }
