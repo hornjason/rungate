@@ -22,14 +22,14 @@ updated: 2026-12-01
 
 ## Decision
 
-A rise is a REGRESSION unless it is **one draw at the smaller of the two Ns, above a floor that already fired**. A floor of zero allows nothing. The reading names a forgiven rise, so a held score does not hide it: `FIRED 1 of 2 → 2 of 2 — rose by one draw or less at N = 2, not read as a regression`.
+A rise is a REGRESSION unless it is **one draw at the larger of the two Ns, above a floor that already fired**. A floor of zero allows nothing. The reading names a forgiven rise, so a held score does not hide it: `FIRED 1 of 2 → 2 of 2 — rose by one draw or less at N = 2, not read as a regression`.
 
 ## Decisions
 
-1. **The tolerance is one draw at the smaller N — the DA, by default.** For a floor `p.fired of p.n` and a later reading `l.fired of l.n`, the rise is forgiven when `l.fired * p.n - p.fired * l.n <= max(l.n, p.n)` and `p.fired > 0`. Those units are cross-multiplied so no rate is a float, and `max(l.n, p.n)` is one draw at `min(l.n, p.n)`. At N = 2: 1 of 2 to 2 of 2 holds. At N = 10: 1 of 10 to 2 of 10 holds, 1 of 10 to 3 of 10 does not. The alternative was a minimum N before any rise reads as REGRESSION. It was not chosen because it leaves every rise unread until N is large, and N = 3 is this control's own floor (#2586).
+1. **The tolerance is one draw at the larger N — the DA, by default.** For a floor `p.fired of p.n` and a later reading `l.fired of l.n`, the rise is forgiven when `l.fired * p.n - p.fired * l.n <= min(l.n, p.n)` and `p.fired > 0`. Those units are cross-multiplied so no rate is a float, and `min(l.n, p.n)` is one draw at `max(l.n, p.n)`, the finest step either reading can show. A later reading at a smaller N gets no extra room: 1 of 100 to 1 of 2 is a rise of 0.49 against one draw of 0.01, and reads REGRESSION (a fresh-context review of this PR found the first draft, one draw at the smaller N, forgave it). At N = 2: 1 of 2 to 2 of 2 holds (one draw at N = 2 is 0.5, and the rise is 0.5). At N = 10: 1 of 10 to 2 of 10 holds, 1 of 10 to 3 of 10 does not. The alternative was a minimum N before any rise reads as REGRESSION. It was not chosen because it leaves every rise unread until N is large, and N = 3 is this control's own floor (#2586).
 2. **A floor of zero allows nothing — the DA, by default.** The first FIRED draw on a subject that has never fired is new behaviour, not a re-draw of old behaviour, and the existing cases already read it as REGRESSION.
 3. **The allowance is measured against the lowest earlier rate, never the previous score — the DA, by default.** The comparison is unchanged: a rise is not cleared by appending another score at the same rate, and two one-draw steps in a row are two draws against the floor, so the second is a REGRESSION (1 of 4, then 2 of 4, then 3 of 4).
-4. **No recorded score changes — the DA, by default.** The two scores on `main` read HELD and IMPROVED as before, so `baselines/clean-pr-scores.json` is byte-identical. #3358 regenerates it with `bun evals/ai-review-control/run.ts clean-pr-scores --write` once this lands, and its third score then reads HELD.
+4. **No recorded score changes — the DA, by default.** The two scores on `main` read as before. The file's `what` sentence describes the reader's rule, so it is regenerated with the new wording and nothing else in the file moves. #3358 regenerates it with `bun evals/ai-review-control/run.ts clean-pr-scores --write` once this lands, and its third score then reads HELD.
 
 ## Not decided here
 

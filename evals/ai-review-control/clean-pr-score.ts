@@ -241,7 +241,8 @@ const CLEAN_PR_SCORES_WHAT =
   "Each cited and excluded case carries its tally: draws, and how many scored QUIET, FIRED or UNMEASURED under the " +
   "control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited " +
   "tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above " +
-  "the lowest rate an earlier compared entry measured for it, or when any entry cites an UNMEASURED draw or excludes an " +
+  "the lowest rate an earlier compared entry measured for it by more than one draw at the larger of the two Ns, and " +
+  "never when that lowest rate is zero and the latest is not (ADR-037), or when any entry cites an UNMEASURED draw or excludes an " +
   "unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
   "clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or " +
   "nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest " +
@@ -523,7 +524,7 @@ function unreadDraws(scores: CleanPrScore[]): string[] {
  * one entry that recorded it and cleared by appending another at the same
  * rate (review of #3063, round 1).
  *
- * A rise is a REGRESSION unless it is one draw at the smaller of the two Ns
+ * A rise is a REGRESSION unless it is one draw at the larger of the two Ns
  * above a floor that already fired (ADR-037, #3392): at N = 2 one draw is the
  * whole of 1 of 2 to 2 of 2, which the scorer cannot tell from noise. A floor
  * of zero allows nothing, so the first FIRED draw is always a rise.
@@ -571,9 +572,11 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     const { s: p, takenOn } = lowest.get(l.subject)!;
     const step = l.fired * measured(p) - p.fired * measured(l);
     const rateUp = step > 0;
-    // ADR-037: against a floor that already fired, a rise of one draw at the smaller N is noise.
-    // Cross-multiplied, one draw at N = min(a, b) is max(a, b) in these units. A floor of zero allows nothing.
-    const oneDraw = Math.max(measured(l), measured(p));
+    // ADR-037: against a floor that already fired, a rise of one draw at the LARGER N is noise: it is the
+    // finest step either reading can show. Cross-multiplied, one draw at N = max(a, b) is min(a, b) in these
+    // units. A floor of zero allows nothing, and a later reading at a smaller N gets no extra room (1 of 100
+    // to 1 of 2 is a rise of 0.49 against a draw of 0.01).
+    const oneDraw = Math.min(measured(l), measured(p));
     const withinNoise = rateUp && p.fired > 0 && step <= oneDraw;
     const up = rateUp && !withinNoise;
     const down = step < 0;
@@ -581,7 +584,7 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     fell ||= down;
     detail.push(
       `${l.subject}: FIRED ${p.fired} of ${measured(p)} → ${l.fired} of ${measured(l)}` +
-        `${up ? " — ROSE" : withinNoise ? ` — rose by one draw or less at N = ${Math.min(measured(l), measured(p))}, not read as a regression` : down ? " — fell" : ""} ` +
+        `${up ? " — ROSE" : withinNoise ? ` — rose by one draw or less at N = ${Math.max(measured(l), measured(p))}, not read as a regression` : down ? " — fell" : ""} ` +
         `(against the lowest rate before it, ${takenOn})`,
     );
   }

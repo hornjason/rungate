@@ -580,7 +580,7 @@ describe("#1661: a deliberate regression makes the reader red", () => {
     });
 
     test("a rise the N allows for still reads REGRESSION: more than one draw at the smaller N", () => {
-      // 1 of 4 to 3 of 4 is two draws; 1 of 3 to 3 of 3 is two draws; 1 of 4 to 2 of 2 is a rate rise of 0.75 against one draw at N = 2 (0.5).
+      // 1 of 4 to 3 of 4 is two draws; 1 of 3 to 3 of 3 is two draws; 1 of 4 to 2 of 2 is a rise of 0.75 against one draw at N = 4 (0.25).
       expect(read(at("2026-11-01", 3, 1), at("2026-11-02", 1, 3)).verdict).toBe("REGRESSION");
       expect(read(at("2026-11-01", 2, 1), at("2026-11-02", 0, 3)).verdict).toBe("REGRESSION");
       expect(read(at("2026-11-01", 3, 1), at("2026-11-02", 0, 2)).verdict).toBe("REGRESSION");
@@ -591,13 +591,19 @@ describe("#1661: a deliberate regression makes the reader red", () => {
       expect(read(at("2026-11-01", 9, 0), at("2026-11-02", 9, 1)).verdict).toBe("REGRESSION");
     });
 
-    test("the tolerance is one draw at the smaller N, not a free pass at a larger one: 1 of 10 to 2 of 10 holds, 1 of 10 to 3 of 10 does not", () => {
+    test("the tolerance is one draw at the larger N, not a free pass at a larger one: 1 of 10 to 2 of 10 holds, 1 of 10 to 3 of 10 does not", () => {
       expect(read(at("2026-11-01", 9, 1), at("2026-11-02", 8, 2)).verdict).toBe("HELD");
       expect(read(at("2026-11-01", 9, 1), at("2026-11-02", 7, 3)).verdict).toBe("REGRESSION");
     });
 
+    test("a later reading at a smaller N gets no extra room: 1 of 100 to 1 of 2 and 1 of 10 to 1 of 2 are REGRESSION", () => {
+      expect(read(at("2026-11-01", 99, 1), at("2026-11-02", 1, 1)).verdict).toBe("REGRESSION");
+      expect(read(at("2026-11-01", 9, 1), at("2026-11-02", 1, 1)).verdict).toBe("REGRESSION");
+    });
+
     test("the allowance is not a ratchet: it is measured against the lowest floor, so a second one-draw step is not forgiven", () => {
       // 1 of 4, then 2 of 4 (one draw: HELD), then 3 of 4 against the lowest, still 1 of 4: two draws, REGRESSION.
+      expect(read(at("2026-11-01", 3, 1), at("2026-11-02", 2, 2)).verdict).toBe("HELD");
       expect(read(at("2026-11-01", 3, 1), at("2026-11-02", 2, 2), at("2026-11-03", 1, 3)).verdict).toBe("REGRESSION");
     });
   });
