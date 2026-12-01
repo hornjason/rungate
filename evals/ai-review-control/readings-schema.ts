@@ -134,7 +134,8 @@ const FINDING: Shape = {
   object: {
     required: { severity: "string", file: "string", line: "number" },
     // `remedy` (#1528): the text that replaces the cited line, which the harm count runs (#3194).
-    optional: noteKeys("summary", "text", "failure_scenario", "onAChangedLine", "population", "populationSearch", "remedy"),
+    // `defectClass` (#3176): the class the reviewer named, which the ledger keeps since #3270 (#3268).
+    optional: noteKeys("summary", "text", "failure_scenario", "onAChangedLine", "population", "populationSearch", "remedy", "defectClass"),
   },
 };
 
