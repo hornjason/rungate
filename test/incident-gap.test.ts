@@ -3,9 +3,10 @@
  * not refused, it is MEASURED. A daily job runs `scripts/incident-candidates.ts`
  * and reports how many fix-forward candidates the case set does not hold.
  *
- * It enforces nothing, so this file does not tick CRC-M3: the criterion says
- * "every new incident adds a case", and a count of the ones that did not is
- * the gap, not the closing of it.
+ * It enforces nothing, so this file does not tick CRC-M3. CRC-M3 was reworded
+ * on #3354 to "every new revert adds a case; fix-forwards are counted daily",
+ * and `test/incident-case-obligation.test.ts` proves the revert half. This file
+ * covers the counted half: the count is the gap, not the closing of it.
  *
  * Two things are under test: the count the script prints as its last line,
  * and the workflow that runs it daily and puts that line where a person
