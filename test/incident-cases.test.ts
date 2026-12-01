@@ -418,6 +418,18 @@ describe("#1658: the candidate finder reports the population it searched", () =>
       ["bcd2345", false],
     ]);
   });
+
+  test("a revert with no body cause is not held by a fix-forward row that names an issue and shares its pull request (#3237)", () => {
+    const r = incidentCandidates(
+      input({
+        commits: [{ sha: "abc1234def", subject: 'Revert "Sweep the tree (#12)" (#15)' }],
+        revertBodies: new Map([[15, ""]]),
+        set: [row({ causedBy: 101, fixedBy: 15, issue: 7 }) as unknown as IncidentCase],
+      }),
+    );
+    if (r.reading === "UNMEASURED") throw new Error(r.why);
+    expect(r.candidates.map(c => [c.source, c.inSet])).toEqual([["abc1234", false]]);
+  });
 });
 
 describe("#1658: a revert subject names what it reverted", () => {

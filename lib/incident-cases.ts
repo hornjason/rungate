@@ -393,7 +393,9 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
       };
     }
   }
-  const fixedInSet = new Set(input.set.map(c => c.fixedBy));
+  // A fix-forward row that names an issue holds that issue, not every pull
+  // request it shares, so it does not hold a revert by fixing number (#3237).
+  const fixedInSet = new Set(input.set.filter(c => c.issue === undefined || c.fixKind !== "fix-forward").map(c => c.fixedBy));
   // A revert with no pull request of its own has no fixing number to match,
   // so a revert row whose cause is the commit it undid holds it instead
   // (round 2 of #3120).
