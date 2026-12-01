@@ -1,6 +1,28 @@
 {
   "claims": [
     {
+      "owner": "w/3105-rg-w14",
+      "paths": [
+        "scripts/revert-rate.ts",
+        "lib/cli-commands.ts",
+        "test/revert-rate.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "test/ticked-sc-cover.test.ts"
+      ],
+      "issue": 3105
+    },
+    {
+      "owner": "w/1816-w8",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "scripts/step-back-reading.ts",
+        "test/ai-review-step-back.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 1816
+    },
+    {
       "owner": "w/3146-w6",
       "paths": [
         "lib/finding-reply-disposition.ts",
@@ -77,16 +99,13 @@
       "issue": 3105
     },
     {
-      "owner": "w/3105-rg-w14",
+      "owner": "w/3125-rg-w12",
       "paths": [
-        "scripts/revert-rate.ts",
-        "lib/cli-commands.ts",
-        "test/revert-rate.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/sc-binding-split.test.ts",
-        "test/ticked-sc-cover.test.ts"
+        "lib/incident-cases.ts",
+        "test/incident-cases.test.ts",
+        "scripts/incident-candidates.ts"
       ],
-      "issue": 3105
+      "issue": 3125
     }
   ]
 }

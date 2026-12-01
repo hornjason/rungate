@@ -276,7 +276,7 @@ describe("#1658: the candidate finder reports the population it searched", () =>
 });
 
 describe("#1658: a revert subject names what it reverted", () => {
-  test("GitHub's revert pull request, squashed", () => {
+  test("a git revert of squash commit 12, itself squash-merged as 15", () => {
     expect(revertOf('Revert "Sweep the tree (#12)" (#15)')).toEqual({ reverted: 12, revertPr: 15 });
   });
   test("a local git revert, before any pull request", () => {
@@ -298,6 +298,41 @@ describe("#1658: a revert subject names what it reverted", () => {
   });
   test("a revert of a revert keeps its outer suffix", () => {
     expect(revertOf('Revert "Revert "Sweep the tree (#12)" (#15)" (#16)')).toEqual({ reverted: 15, revertPr: 16 });
+  });
+});
+
+describe("#3125: only a number that ends the quoted title names the cause", () => {
+  // A squash merge appends ` (#N)` to the title, so that suffix is the cause.
+  // A `(#N)` anywhere else in the title is part of the title. On main,
+  // `fix(#N): …` subjects name an issue at the start, and a local revert of
+  // one with no squash suffix used to read that issue as the cause.
+  test("a conventional-commit issue prefix is not the cause", () => {
+    expect(revertOf('Revert "fix(#1103): read the board"')).toEqual({ reverted: null, revertPr: null });
+    expect(revertOf('Revert "fix(#1103): read the board" (#1120)')).toEqual({ reverted: null, revertPr: 1120 });
+  });
+  test("with a squash suffix as well, the suffix is the cause and the prefix is not", () => {
+    expect(revertOf('Revert "fix(#1103): read the board (#1110)" (#1120)')).toEqual({ reverted: 1110, revertPr: 1120 });
+  });
+  test("a number in the middle of the title is not the cause", () => {
+    expect(revertOf('Revert "Read (#12) twice"')).toEqual({ reverted: null, revertPr: null });
+    expect(revertOf('Revert "Read (#12) twice" (#15)')).toEqual({ reverted: null, revertPr: 15 });
+  });
+  test("a number joined to the word before it is not a squash suffix", () => {
+    // GitHub writes the suffix after a space: `title (#N)`.
+    expect(revertOf('Revert "fix(#12)"')).toEqual({ reverted: null, revertPr: null });
+  });
+  test("of two suffixes, the last ends the title", () => {
+    expect(revertOf('Revert "Sweep the tree (#10) (#12)" (#15)')).toEqual({ reverted: 12, revertPr: 15 });
+  });
+  test("a local revert of a local revert names no cause", () => {
+    // The commit it undoes, `Revert "Sweep the tree (#12)"`, has no pull
+    // request of its own, so 12 is what that one reverted, not this one.
+    expect(revertOf('Revert "Revert "Sweep the tree (#12)""')).toEqual({ reverted: null, revertPr: null });
+  });
+  test("the candidate list carries the same reading", () => {
+    const r = incidentCandidates(input({ commits: [{ sha: "cde3456fab", subject: 'Revert "fix(#1103): read the board"' }] }));
+    if (r.reading === "UNMEASURED") throw new Error(r.why);
+    expect(r.candidates.map(c => [c.source, c.causedBy])).toEqual([["cde3456", null]]);
   });
 });
 
