@@ -25,7 +25,6 @@
  * - **An unreadable ledger is UNMEASURED, never an empty one.** A window with a
  *   ledger nobody could read has not shown there is no recurrence.
  */
-import { PROMOTION_BUDGET_RULES } from "./rule-promotion";
 import { classHash } from "./finding-recurrence";
 import type { CandidateEvidence } from "./failure-intake";
 import type { PromotableCandidate } from "./rule-promotion";
@@ -155,15 +154,10 @@ export function crossPrRepeats(
 /** The block a caller writes: one line per promoted candidate, between the markers. */
 export function renderReviewRepeatBlock(
   promoted: readonly PromotableCandidate[],
-  kept: readonly string[] = [],
   caveats: readonly string[] = [],
 ): string {
-  // The budget bounds the rules active at once: the oldest kept lines are evicted first.
-  const room = Math.max(0, PROMOTION_BUDGET_RULES - promoted.length);
-  const keptWithin = kept.slice(Math.max(0, kept.length - room));
   const lines = [
     ...promoted.map(c => `- ${c.rule} (${c.source})`),
-    ...keptWithin,
     ...caveats.map(c => `<!-- not counted: ${c.replace(/[<>]/g, "")} -->`),
   ];
   return [REVIEW_REPEAT_BEGIN, ...lines, REVIEW_REPEAT_END, ""].join("\n");
@@ -186,18 +180,20 @@ export function applyReviewRepeatBlock(content: string, block: string): string {
 }
 
 /**
- * The lines of `content`'s review-repeat block whose `(review:<class>)` source
- * is not in `promoted`: what an earlier window wrote and this one did not see.
- * A write keeps them, so a narrower window never erases a wider one's rule.
+ * The rule lines in `content`'s review-repeat block whose `(review:<class>)`
+ * source is not in `promoted`: what a write of `promoted` would erase. The CLI
+ * refuses such a write unless told to replace (#3318): preserving them meant
+ * re-deriving what to keep from the rendered block, and eviction order, veto
+ * retraction and preview parity each broke there.
  */
-export function keptBlockLines(content: string, promoted: readonly PromotableCandidate[]): string[] {
+export function droppedBlockLines(content: string, promoted: readonly PromotableCandidate[]): string[] {
   const start = content.indexOf(REVIEW_REPEAT_BEGIN);
   if (start === -1) return [];
   const end = content.indexOf(REVIEW_REPEAT_END, start);
   if (end === -1) return [];
-  const sources = new Set(promoted.map(c => `(${c.source})`));
+  const sources = promoted.map(c => `(${c.source})`);
   return content
     .slice(start + REVIEW_REPEAT_BEGIN.length, end)
     .split("\n")
-    .filter(l => l.startsWith("- ") && ![...sources].some(src => l.endsWith(src)));
+    .filter(l => l.startsWith("- ") && !sources.some(src => l.endsWith(src)));
 }

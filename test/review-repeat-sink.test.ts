@@ -188,30 +188,22 @@ describe("#3318: the command", () => {
     expect(readFileSync(target, "utf-8")).toBe(after);
   });
 
-  test("RS-12: a narrower window's --write keeps the earlier window's other rules", () => {
+  test("RS-12: a --write that would erase an earlier window's rule is refused unless --replace; the block never exceeds what one window promotes", () => {
     const target = join(dir, "AGENTS-merge.md");
     writeFileSync(target, "# Rules\n");
-    const mk = (cls: string, tag: string) => ["1", "2", "3"].map(n => ledgerFile(`pr-${tag}${n}.md`, ledgerText([one(cls, "s")])));
+    const mk = (cls: string, tag: string, unread = false) => ["1", "2", "3"].map((n, i) => ledgerFile(`pr-${tag}${n}.md`, ledgerText(unread && i === 0 ? [null, one(cls, "s")] : [one(cls, "s")])));
     expect(run(["--into", target, "--date", DATE, "--write", ...mk("old-class", "a")]).code).toBe(0);
-    expect(run(["--into", target, "--date", DATE, "--write", ...mk("new-class", "b")]).code).toBe(0);
+    const first = readFileSync(target, "utf-8");
+    const refused = run(["--into", target, "--date", DATE, "--write", ...mk("new-class", "b")]);
+    expect(refused.code, refused.out).toBe(2);
+    expect(refused.out).toContain("old-class");
+    expect(readFileSync(target, "utf-8")).toBe(first);
+    expect(run(["--into", target, "--date", DATE, "--write", "--replace", ...mk("new-class", "c", true)]).code).toBe(0);
     const after = readFileSync(target, "utf-8");
-    expect(after).toContain("old-class");
     expect(after).toContain("new-class");
-    expect(after.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
-  });
-
-  test("RS-13: the block never holds more rules than the budget, the oldest evicted first, and caveats are written", () => {
-    const old = Array.from({ length: 16 }, (_, i) => `- old rule ${i} (review:old${i})`);
-    const target = join(dir, "AGENTS-budget.md");
-    writeFileSync(target, `# R\n${REVIEW_REPEAT_BEGIN}\n${old.join("\n")}\n${REVIEW_REPEAT_END}\n`);
-    const files = ["1", "2", "3"].map((n, i) => ledgerFile(`pr-c${n}.md`, ledgerText(i === 0 ? [null, one("fresh", "s")] : [one("fresh", "s")])));
-    expect(run(["--into", target, "--date", DATE, "--write", ...files]).code).toBe(0);
-    const after = readFileSync(target, "utf-8");
-    expect(after.split("\n").filter(l => l.startsWith("- ")).length).toBe(16);
-    expect(after).toContain("fresh");
-    expect(after).not.toContain("old rule 0 ");
-    expect(after).toContain("old rule 15");
+    expect(after).not.toContain("old-class");
     expect(after).toContain("not counted: pull request c1");
+    expect(after.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
   });
 
   test("RS-9: --write with no ledger, or with no --into, is refused rather than writing an empty block", () => {

@@ -13,18 +13,18 @@
  * Refuses (exit 2) when any ledger is unreadable (a window with an unread
  * ledger has not shown there is no repeat), and refuses `--write` when no class
  * qualifies, because the block is the whole window's reading and an empty one
- * would erase what an earlier, wider window promoted. A non-empty write keeps the
- * block's earlier lines for classes this window did not see.
+ * would erase what an earlier, wider window promoted. A write that would drop an
+ * earlier window's rule is refused unless --replace is given.
  *
  * Thin CLI over `lib/review-repeat-sink.ts`; all decisions live there.
  */
 import { existsSync, readFileSync, writeFileSync } from "fs";
-import { basename } from "path";
+import { basename, join } from "path";
 
 import {
   applyReviewRepeatBlock,
   crossPrRepeats,
-  keptBlockLines,
+  droppedBlockLines,
   readLedgerComment,
   renderReviewRepeatBlock,
 } from "../lib/review-repeat-sink";
@@ -48,10 +48,11 @@ const flagValue = (name: string): string | null => {
 const into = flagValue("--into");
 const date = flagValue("--date");
 const write = args.includes("--write");
+const replace = args.includes("--replace");
 const valueSlots = new Set(args.flatMap((a, i) => (a === "--into" || a === "--date" ? [i + 1] : [])));
 const ledgers = args.filter((a, i) => {
   if (valueSlots.has(i)) return false;
-  if (a === "--write" || a === "--into" || a === "--date") return false;
+  if (a === "--write" || a === "--replace" || a === "--into" || a === "--date") return false;
   if (a.startsWith("--")) fail(`unknown option ${a}`);
   return true;
 });
@@ -87,8 +88,10 @@ if (unmeasured.length > 0) {
 const repeats = crossPrRepeats(readings, { date: stamp });
 // A class a maintainer vetoed in reference/rejected-constraints.md (SC-137) is not promoted again.
 const rejectedHashes = new Set<string>();
-if (existsSync("reference/rejected-constraints.md")) {
-  for (const line of readFileSync("reference/rejected-constraints.md", "utf-8").split("\n")) {
+const rejectedPath = join(import.meta.dir, "..", "reference", "rejected-constraints.md");
+if (!existsSync(rejectedPath)) console.error(`note: ${rejectedPath} not found, so no class is withheld as vetoed`);
+if (existsSync(rejectedPath)) {
+  for (const line of readFileSync(rejectedPath, "utf-8").split("\n")) {
     const m = line.match(/^\|\s*([a-f0-9]+)\s*\|/);
     if (m) rejectedHashes.add(m[1]!);
   }
@@ -98,7 +101,7 @@ const caveats = readings.flatMap(r => (r.status === "MEASURED" ? r.notes.map(n =
 for (const r of readings) {
   if (r.status === "MEASURED") for (const n of r.notes) console.error(`note: pull request ${r.pr}: ${n}`);
 }
-console.log(renderReviewRepeatBlock(promotion.promoted, [], caveats));
+console.log(renderReviewRepeatBlock(promotion.promoted, caveats));
 
 if (write) {
   if (promotion.promoted.length === 0) {
@@ -111,9 +114,13 @@ if (write) {
   } catch (err) {
     fail(`cannot read --into ${target}: ${(err as Error).message}`);
   }
+  const dropped = droppedBlockLines(before, promotion.promoted);
+  if (dropped.length > 0 && !replace) {
+    fail(`this write would erase ${dropped.length} rule(s) an earlier window promoted, so nothing is written (pass --replace to drop them):\n${dropped.join("\n")}`);
+  }
   let after: string;
   try {
-    after = applyReviewRepeatBlock(before, renderReviewRepeatBlock(promotion.promoted, keptBlockLines(before, promotion.promoted), caveats));
+    after = applyReviewRepeatBlock(before, renderReviewRepeatBlock(promotion.promoted, caveats));
   } catch (err) {
     fail((err as Error).message);
   }
