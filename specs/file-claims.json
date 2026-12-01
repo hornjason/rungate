@@ -30,6 +30,17 @@
       "issue": 1168
     },
     {
+      "owner": "w/1659-w4",
+      "paths": [
+        "evals/incident-cases/score.ts",
+        "evals/incident-cases/README.md",
+        "test/incident-score.test.ts",
+        ".github/workflows/reviewer-eval.yml",
+        "test/bun-version-agreement.test.ts"
+      ],
+      "issue": 1659
+    },
+    {
       "owner": "w/1167-w2",
       "paths": [
         "evals/ai-review-control/control.ts",
@@ -43,6 +54,16 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 1167
+    },
+    {
+      "owner": "w/1528-w9",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 1528
     },
     {
       "owner": "w/3105-w10",

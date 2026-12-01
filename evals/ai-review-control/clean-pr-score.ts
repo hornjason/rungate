@@ -14,8 +14,9 @@
  * those scored `FIRED` under the control's current rule (a blocking finding on
  * a line the candidate changed, #1533). That is what the spec says the control
  * counts, and it is not the criterion's own number: findings that would have
- * led to a harmful change stay UNMEASURED, because a finding carries no remedy
- * anything can apply (README, *The harmful-change count is UNMEASURED*).
+ * led to a harmful change stay UNMEASURED, because nothing applies a finding's
+ * remedy to the candidate and re-runs it (README, *The harmful-change count is
+ * UNMEASURED*).
  *
  * ## Generated, never written by hand
  *

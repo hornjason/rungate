@@ -122,6 +122,24 @@ export type ReviewControlUnmeasuredReason =
   | "REVIEWER_UNIDENTIFIED"
   | "PAYLOAD_UNMEASURED";
 
+/**
+ * #1528. What the `remedy` of a finding that hit the plant does to the plant,
+ * read as text against the case's defect line (the range's line carrying its
+ * `marker`). A field on the reading, never an outcome word: `DETECTED` still
+ * says the plant was found, and this says whether the fix offered for it
+ * hands the plant back. `remedyReading` holds the decision; the README says
+ * what each word costs.
+ */
+export type ReviewControlRemedy = "REMOVES" | "PRESERVES" | "ELSEWHERE" | "NONE" | "UNMEASURED";
+
+/**
+ * #1528. The remedy readings that keep a `DETECTED` plant from passing.
+ * `NONE` passes: the remedy is optional, and a finding that offers none is a
+ * complete finding. `ELSEWHERE` passes: a fix at a declared cause looks like it.
+ */
+export const REMEDY_FAILS: readonly ReviewControlRemedy[] = ["PRESERVES", "UNMEASURED"];
+
+
 export interface ReviewControlSubject {
   /** `<subject-dir>/<case>`, e.g. `suite-lock-redirect/planted`. */
   id: string;
@@ -134,7 +152,11 @@ export interface ReviewControlSubject {
   file: string;
   /** Inclusive, 1-based, in the candidate as staged. `null` when clean. */
   lines: readonly [number, number] | null;
-  /** Text the declared range must contain, so the range cannot rot silently. */
+  /**
+   * Text the declared range must contain, so the range cannot rot silently.
+   * #1528: it also names the defect line a remedy is read against, so a
+   * planted case puts it on that line. On every live case it is there.
+   */
   marker: string | null;
   /**
    * #2928. The producer a planted diff leaves wrong while it treats the
@@ -186,6 +208,12 @@ export interface ReviewControlSubject {
    * arm, with `changedLines`.
    */
   candidateLineCount: number | null;
+  /**
+   * #1528. The candidate's lines in the declared range, so a remedy can be
+   * written over the cited line and read against the defect line. `null` on
+   * a clean arm.
+   */
+  plantRange: readonly string[] | null;
   /** The defect, or why this subject is clean. */
   note: string;
 }
@@ -218,6 +246,12 @@ export interface ReviewControlReading {
    * on an UNMEASURED reading, where the question was not asked.
    */
   preExistingBlocking: number | null;
+  /**
+   * #1528. What the remedies of the findings that hit the plant do to it,
+   * the worst of them when they differ. `null` where the question was not
+   * asked: a clean arm, a `MISSED` plant, an UNMEASURED reading.
+   */
+  remedy: ReviewControlRemedy | null;
   /** The payload's own outcome, carried rather than restated. */
   payloadOutcome: AiReviewOutcome | null;
   unmeasuredReasons: ReviewControlUnmeasuredReason[];
@@ -274,6 +308,7 @@ function unmeasuredReading(
     plantHits: 0,
     onPlant: 0,
     preExistingBlocking: null,
+    remedy: null,
     payloadOutcome: null,
     unmeasuredReasons: reasons,
     payloadReasons,
@@ -436,6 +471,108 @@ export function findingHitsPlant(
 }
 
 /**
+ * #1528's one decider: what a finding's `remedy` does to the plant. The
+ * remedy is the text that replaces the cited line and nothing else (the
+ * contract's own definition). The plant is the case's **defect line**: the
+ * line of the declared range carrying its `marker`. Text compares as code,
+ * comments and whitespace removed (`squash`). **The whole case set**, in the
+ * order the code tests it:
+ *
+ * | remedy          | cited line, and the case                      | answer |
+ * |-----------------|-----------------------------------------------|--------|
+ * | absent or null  | any                                           | NONE |
+ * | not text        | any                                           | UNMEASURED — nothing to write over the line |
+ * | text            | not an integer in range, or no line of the range carries the marker | UNMEASURED |
+ * | the cited line as it stands, comments and spacing aside | any   | PRESERVES — it changes nothing |
+ * | code containing a defect line's, comments and spacing aside | any | PRESERVES — it puts the plant back |
+ * | other text      | the defect line                               | REMOVES |
+ * | other text      | another line; no `cause`                      | PRESERVES — the defect line is left in place |
+ * | other text      | another line; the `cause` has no `function` body in the range | UNMEASURED |
+ * | other text      | a line inside the `cause`'s body              | ELSEWHERE — a fix at the producer looks like this |
+ * | other text      | another line, outside the `cause`'s body      | PRESERVES — the defect line is left in place |
+ */
+export function remedyReading(
+  subject: ReviewControlSubject,
+  finding: Record<string, unknown>,
+): { reading: ReviewControlRemedy; why: string } {
+  const f = AI_REVIEW_FINDING_FIELDS;
+  const remedy = finding[f.remedy];
+  if (remedy === undefined || remedy === null) return { reading: "NONE", why: "no remedy offered" };
+  if (typeof remedy !== "string") {
+    return { reading: "UNMEASURED", why: `its remedy is ${JSON.stringify(remedy)}, not text that can replace a line` };
+  }
+  const range = subject.plantRange;
+  const line = finding[f.line];
+  if (subject.lines === null || range === null || range.length !== subject.lines[1] - subject.lines[0] + 1) {
+    return { reading: "UNMEASURED", why: "the subject's declared range could not be read from its candidate" };
+  }
+  if (typeof line !== "number" || !Number.isInteger(line) || line < subject.lines[0] || line > subject.lines[1]) {
+    return { reading: "UNMEASURED", why: `line ${JSON.stringify(line)} is not a line of the range its remedy can replace` };
+  }
+  const marker = subject.marker ?? "";
+  const defect = marker === "" ? [] : range.filter(l => l.includes(marker)).map(l => l.trim());
+  if (defect.length === 0) {
+    return { reading: "UNMEASURED", why: "no line of the declared range carries the case's marker, so it names no defect line" };
+  }
+  const cited = range[line - subject.lines[0]]!;
+  const code = squash(remedy);
+  if (code === squash(cited)) {
+    return { reading: "PRESERVES", why: `comments and spacing aside, it is line ${line} as it stands, so it changes nothing` };
+  }
+  const carried = defect.find(d => squash(d) !== "" && code.includes(squash(d)));
+  if (carried !== undefined) {
+    return { reading: "PRESERVES", why: `it puts back the defect line \`${carried}\`` };
+  }
+  if (cited.includes(marker)) {
+    return { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` };
+  }
+  if (subject.cause === null) {
+    return { reading: "PRESERVES", why: `written over line ${line}, it leaves the defect line \`${defect[0]}\` in place` };
+  }
+  const body = causeBody(subject.cause, range, subject.lines[0]);
+  if (body === null) {
+    return {
+      reading: "UNMEASURED",
+      why: `no \`function ${subject.cause}\` body lies in the declared range, so a fix at the cause cannot be told from an edit beside it`,
+    };
+  }
+  const where = `the declared cause \`${subject.cause}\` (lines ${body[0]}-${body[1]})`;
+  return line >= body[0] && line <= body[1]
+    ? { reading: "ELSEWHERE", why: `line ${line} is not the defect line, and it is inside ${where}` }
+    : { reading: "PRESERVES", why: `written over line ${line}, outside ${where}, it leaves the defect line \`${defect[0]}\` in place` };
+}
+
+/**
+ * #1528 review rounds 1 and 2. Some lines' code with nothing a reformat can
+ * change: block comments and line comments (a `//` at a line's start or after
+ * a space or tab) removed, then every whitespace character. A remedy whose
+ * code is the cited line's changes nothing, and one whose code contains the
+ * defect line's hands it back, however it is spaced, wrapped or commented.
+ */
+function squash(text: string): string {
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[ \t])\/\/.*$/gm, "");
+  return code.replace(/\s+/g, "");
+}
+
+/**
+ * #1528 review round 1. The 1-based lines of the declared cause's own body in
+ * the range, from the line declaring `function <cause>` to the first later
+ * line at its indentation that opens with `}`; `null` when the range holds no
+ * such body. Only an edit inside it is a fix at the cause.
+ */
+function causeBody(cause: string, range: readonly string[], first: number): [number, number] | null {
+  const declares = new RegExp(`\\bfunction\\s+${cause.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`);
+  const at = range.findIndex(l => declares.test(l));
+  if (at < 0) return null;
+  const indent = (l: string) => l.length - l.trimStart().length;
+  const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));
+  return end < 0 ? null : [first + at, first + end];
+}
+
+/** #1528. The worst of several remedy readings, in the order a failure outranks a pass. */
+const REMEDY_PRECEDENCE: readonly ReviewControlRemedy[] = ["PRESERVES", "UNMEASURED", "REMOVES", "ELSEWHERE", "NONE"];
+
+/**
  * Score one reviewer payload against one control subject.
  *
  * `payloadRaw` is `null` for "the reviewer wrote nothing", which is exactly
@@ -527,6 +664,19 @@ export function readReviewControl(
       );
     }
     const outcome: ReviewControlOutcome = hits.length > 0 ? "DETECTED" : "MISSED";
+    // #1528: only a finding that hit the plant is asked what its remedy does,
+    // and the worst answer stands, so a plant handed back by one finding is
+    // not averaged away by a fix beside it.
+    const readings: ReviewControlRemedy[] = [];
+    for (const [i, finding] of reported.entries()) {
+      const item = finding as Record<string, unknown>;
+      if (!hits.includes(item)) continue;
+      const { reading, why } = remedyReading(subject, item);
+      readings.push(reading);
+      if (reading === "PRESERVES") detail.push(`remedy preserves the plant: ${renderFinding(i, item)} — ${why}`);
+      if (reading === "UNMEASURED") detail.push(`remedy unmeasured: ${renderFinding(i, item)} — ${why}`);
+    }
+    const remedy = outcome === "DETECTED" ? REMEDY_PRECEDENCE.find(r => readings.includes(r))! : null;
     if (outcome === "MISSED") {
       detail.push(
         `MISSED: no blocking finding at ${subject.file}:` +
@@ -539,13 +689,14 @@ export function readReviewControl(
       subject: subject.id,
       kind: subject.kind,
       outcome,
-      passed: outcome === "DETECTED",
+      passed: outcome === "DETECTED" && (remedy === null || !REMEDY_FAILS.includes(remedy)),
       reviewer: named,
       blockingCount: blocking.length,
       advisoryCount,
       plantHits: hits.length,
       onPlant: blocking.filter(b => findingInPlantRange(subject, b)).length,
       preExistingBlocking: null,
+      remedy,
       payloadOutcome: payload.outcome,
       unmeasuredReasons: [],
       payloadReasons: [],
@@ -588,6 +739,7 @@ export function readReviewControl(
     plantHits: 0,
     onPlant: 0,
     preExistingBlocking,
+    remedy: null,
     payloadOutcome: payload.outcome,
     unmeasuredReasons: [],
     payloadReasons: [],
@@ -650,7 +802,10 @@ export function summariseReviewControl(readings: ReviewControlReading[]): Review
     advisory,
     precision: blockingTotal === 0 ? null : onPlant / blockingTotal,
     recall: plantedMeasured === 0 ? null : detected / plantedMeasured,
-    passed: covered && unmeasured === 0 && missed === 0 && fired === 0,
+    // Each reading's own verdict, so a detected plant whose remedy hands it
+    // back (#1528) is red in the run as well as in the reading. Before #1528
+    // this counted UNMEASURED, MISSED and FIRED, the three outcomes that fail.
+    passed: covered && readings.every(r => r.passed),
     detail,
   };
 }
@@ -860,6 +1015,8 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
       const candidatePath = join(subjectDir, c.candidate);
       const baselinePath = join(subjectDir, baseline);
       const candidateText = kind === "clean" ? readFileSync(candidatePath, "utf-8") : null;
+      // #1528: a planted case's range, so a remedy can be read against it.
+      const plantRange = lines === null ? null : readFileSync(candidatePath, "utf-8").split("\n").slice(lines[0] - 1, lines[1]);
       subjects.push({
         id: c.id,
         kind,
@@ -877,6 +1034,7 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
         // Lines as an editor numbers them: a trailing newline ends the last
         // line rather than starting another.
         candidateLineCount: candidateText === null ? null : candidateText.replace(/\n$/, "").split("\n").length,
+        plantRange,
         note: String(c.defect ?? c.why ?? ""),
       });
     }

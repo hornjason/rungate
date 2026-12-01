@@ -11,7 +11,7 @@ Every number this repository has about reviewer quality comes from the
 synthetic control in `evals/ai-review-control/`. That control measures
 whether a planted defect is found. This set measures something else: whether
 the defects that actually reached `main` would have been found. Scoring the
-reviewer against it is #1659.
+reviewer against it is `score.ts`, below (#3208, #1659).
 
 ## What counts as an incident
 
@@ -73,6 +73,45 @@ rather than defects a pull request introduced.
 The standing rule is `.claude/rules/incident-cases.md`: the pull request
 that reverts or fixes forward an incident adds its row here, with
 `confirmedBy: null`.
+
+## Scoring a reviewer against it
+
+```bash
+bun evals/incident-cases/score.ts --reviewer <id> --findings <dir> \
+    --baseline-ref origin/main --mode change
+```
+
+For each confirmed row, `<dir>/<causedBy>.json` is the findings payload the
+reviewer under test wrote for the pull request that caused the incident. It
+uses the contract's shape plus a `reviewer` key. A case is **CAUGHT** when
+the payload holds a blocking finding (`critical` or `high`) in a file the row's
+`where` lists. Otherwise it is **MISSED**: an advisory finding would not have
+stopped the merge either. The payload also carries `changedFiles` and
+`lineCounts` from the causing review run, so the scorer demotes what the live
+gate demotes: a finding outside the pull request, or one citing a line past
+the end of its file. Without them the case is UNMEASURED.
+
+The score covers the whole set or nothing. One confirmed row with no
+payload, an unreadable payload, or a payload recorded under a different
+reviewer makes the reading **UNMEASURED**, and the row is named. So does a
+set with no confirmed row.
+
+`baseline.json` beside this file is the accepted score. `score.ts --out`
+writes a reading in the shape the baseline takes, and a person commits a
+MEASURED one there. A pull request that touches the reviewer is **KEEP**
+only when it raises that score, and **DROP** otherwise. The daily run reads
+**DRIFT** when the reviewer on `main` scores below it. A baseline scored over
+a different case list cannot be compared, so the verdict is UNMEASURED until
+the baseline is taken again. DROP, DRIFT and every refusal exit 2.
+
+`.github/workflows/reviewer-eval.yml` runs it daily, on demand, and on every
+pull request touching the reviewer's files. Its reading appears in the job
+summary and as an artifact. When it scored nothing, a warning annotation
+says UNMEASURED. No step yet puts a case in front of the reviewer under
+test. #1659 builds that step: measurement pull requests, opened with
+rungate-bot's token, that the deployed `ai-review` job reviews. Until it
+lands each confirmed case reads "no findings payload", and no
+`baseline.json` exists.
 
 ## Where the set stands
 
