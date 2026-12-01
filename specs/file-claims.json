@@ -284,6 +284,17 @@
       "issue": 3259
     },
     {
+      "owner": "w/3176-rg-w32",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-step.test.ts",
+        "test/finding-population.test.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 3176
+    },
+    {
       "owner": "w/3220-rg-w38",
       "paths": [
         "evals/incident-cases/score.ts",
