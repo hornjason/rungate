@@ -103,7 +103,7 @@ export function refusalExcerpt(stdout: string | null | undefined, stderr: string
  * forms name the test file, which does not follow `rungate.ts `.
  */
 export function readsLiveBoard(verify: string): boolean {
-  return /\bbin\/rungate\.ts board-conformance\b(?!.*--list-readings)/.test(verify);
+  return /(?:\bbin\/rungate\.ts board-conformance\b|\bscripts\/board-conformance\.ts\b)(?!.*--list-readings)/.test(verify);
 }
 
 /** How many times a still-short live reading is re-taken, each after {@link LIVE_BOARD_REREAD_WAIT_MS}. */
