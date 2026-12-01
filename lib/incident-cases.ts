@@ -253,7 +253,7 @@ export interface LandedRevert {
   reverts: {
     sha: string;
     subject: string;
-    /** Whether this landed commit is itself a revert, as `classifyRevert` reads its whole message. */
+    /** Whether this landed commit is itself a revert: its title is git's `Revert "…"` form, as `classifyRevert` reads it. */
     revert: boolean;
   }[];
 }
@@ -268,11 +268,15 @@ export interface LandedRevert {
  *
  * - **No pull request.** Nothing names one, so no reviewer read it, and
  *   the README says a defect no pull request introduced is not a case.
- * - **A revert itself.** Reverting a revert reapplies a change. The
- *   incident was the first revert's, and its row is already owed there.
+ * - **A revert itself**, titled in git's `Revert "…"` form. Reverting a
+ *   revert reapplies a change. The incident was the first revert's, and its
+ *   row is already owed there.
  *
- * Every other revert owes a row, a deliberate rollback included: whether it
- * undid a defect is for the person confirming the row, who deletes it if not.
+ * Every other revert owes a row, a deliberate rollback included, and so does
+ * reverting a commit titled in prose that carries git's line: a squash body
+ * pastes every branch commit's message, so the line may come from one commit
+ * among several. Whether it undid a defect is for the person confirming the
+ * row, who deletes it if not.
  */
 export function unrecordedReverts(reverts: LandedRevert[], set: IncidentCase[]): string[] {
   const recorded = new Set(set.filter(c => c.fixKind === "revert").map(c => c.causedBy));

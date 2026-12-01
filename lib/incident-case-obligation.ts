@@ -30,9 +30,10 @@
  * of the base. A branch reverting its own work names a sha that never landed,
  * and owes nothing. Which pull request landed a sha is that commit's squash
  * suffix or GitHub's merge subject (`landedBy`). Whether that commit is
- * itself a revert is `classifyRevert` again, over its whole message. Which
- * reverts owe a row is `unrecordedReverts`. Both of those live in
- * `lib/incident-cases.ts`.
+ * itself a revert is `classifyRevert` again, and only its title counts: a
+ * squash body pastes every branch commit's message, so git's line there may
+ * come from one commit among several. Which reverts owe a row is
+ * `unrecordedReverts`. Both of those live in `lib/incident-cases.ts`.
  *
  * ## What this does NOT read
  *
@@ -44,7 +45,12 @@
  *   asserts it as a case rather than leaving it described here.
  * - **The right pull request for a rebase-landed commit.** It carries no
  *   GitHub mark, so its own trailing ` (#N)`, often an issue number, is read
- *   as the cause. This repository squash-merges.
+ *   as the cause, and with no suffix it names none. This repository
+ *   squash-merges.
+ * - **A revert of a merged pull request's pre-squash commit.** A squash
+ *   merge never puts the branch's own commits on the base, so a revert that
+ *   names one reads as never landed, the same as a branch reverting its own
+ *   work. Git cannot tell the two apart.
  *
  * ## UNMEASURED, by name
  *
@@ -147,7 +153,11 @@ export function readIncidentCaseObligation(
     for (const t of verdict.reverts) {
       const m = git(root, ["log", "-1", "--format=%B", t, "--"]);
       if (m.status !== 0) return unmeasured(`the message of ${t} could not be read (${m.err})`);
-      const revert = isRevert(m.out.trim()).kind === "revert";
+      // Only git's `Revert "…"` title makes a landed commit a revert. A line
+      // in its body may come from one branch commit among several, because
+      // a squash merge pastes every branch commit's message (#3238 round 1).
+      const verdict = isRevert(m.out.trim());
+      const revert = verdict.kind === "revert" && verdict.via === "subject";
       if (failure !== null) return unmeasured(failure);
       targets.push({ sha: t, subject: m.out.trim().split("\n")[0] ?? "", revert });
     }

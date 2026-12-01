@@ -88,16 +88,22 @@ The set must then hold a `revert` row whose `causedBy` is `N`. Until it
 does, the suite is red, and the failure prints the row to add. Four kinds
 owe nothing:
 
-- a revert of the branch's own commits, which never landed;
-- a revert of a commit whose subject names no pull request, because no pull
-  request introduced it;
-- a revert of a revert, which reapplies a change, whether its subject is
-  git's form or prose;
+- a revert of a commit not on `origin/main`: the branch's own work, and
+  also a merged pull request's pre-squash branch commit, which a squash
+  merge never puts on `main`. Git cannot tell the two apart, so the second
+  is an undercount;
+- a revert of a commit whose subject names no pull request, because nothing
+  on it says which pull request landed it. A rebase-landed commit with no
+  ` (#N)` is one;
+- a revert of a revert titled in git's `Revert "…"` form, which reapplies a
+  change;
 - a revert that a later commit on the same branch reverts again.
 
-Every other revert owes a row, a deliberate rollback included. Whether it
-undid a defect is for the person confirming the row, who deletes the row if
-it did not.
+Every other revert owes a row, a deliberate rollback included. So does a
+revert of a commit titled in prose, even when its body carries git's line:
+a squash body pastes every branch commit's message, so the line may come
+from one commit among several. Whether it undid a defect is for the person
+confirming the row, who deletes the row if it did not.
 
 On `main` the range is empty, so the check never turns `main` red after a
 merge. It reads **UNMEASURED** when the clone is shallow, when the base
