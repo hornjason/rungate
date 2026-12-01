@@ -361,6 +361,16 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3262
+    },
+    {
+      "owner": "w/3205-rg-w29",
+      "paths": [
+        "evals/ai-review-control/baselines/review-control-readings.json",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3205
     }
   ]
 }
