@@ -681,6 +681,14 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3354
+    },
+    {
+      "owner": "w/3385-rg-w83",
+      "paths": [
+        ".github/workflows/status-issue.yml",
+        "test/status-issue-workflow.test.ts"
+      ],
+      "issue": 3385
     }
   ]
 }
