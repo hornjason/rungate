@@ -1,6 +1,15 @@
 {
   "claims": [
     {
+      "owner": "w/3192-rg-w24",
+      "paths": [
+        "lib/issue-file-overlap.ts",
+        "scripts/work-status.ts",
+        "test/work-status-marked-files.test.ts"
+      ],
+      "issue": 3192
+    },
+    {
       "owner": "w/3113-rg-w22",
       "paths": [
         "lib/scaffold/board-intake-workflow.ts",
