@@ -127,6 +127,7 @@ import { readFileSync } from "fs";
  */
 import {
   AI_REVIEW_BLOCK_VERDICT,
+  AI_REVIEW_DEFECT_CLASS_MAX_LENGTH,
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_FINDINGS_KEY,
   AI_REVIEW_OPTIONAL_FINDING_FIELDS,
@@ -1719,10 +1720,14 @@ export function threadBody(finding: Record<string, unknown>, key?: string | null
   // population, so a later round can ask whether the author stated theirs.
   // Before the key marker, which stays last for `threadKeyFrom`.
   const population = declaredPopulation(finding[f.population]);
-  const prose =
+  const populated =
     population !== null && population >= 2
       ? `${said}\n\n<!-- ${AI_REVIEW_THREAD_POPULATION_MARKER} ${population} -->`
       : said;
+  // #3276: the class the reviewer named, so a later round can count it. Only a
+  // well-formed slug is written; anything else is no class, not a cleaned one.
+  const defectClass = defectClassSlug(finding[f.defectClass]);
+  const prose = defectClass === null ? populated : `${populated}\n\n<!-- ${AI_REVIEW_THREAD_CLASS_MARKER} ${defectClass} -->`;
   if (typeof key !== "string" || key === "") return prose;
   const payload = Buffer.from(key, "utf-8").toString("base64");
   return `${prose}\n\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${payload} -->`;
@@ -1746,6 +1751,55 @@ export function threadPopulationFrom(body: unknown): number | null {
   const n = Number(m[1]);
   return Number.isSafeInteger(n) && n >= 2 ? n : null;
 }
+
+/**
+ * #3276 (toward CRC-A8): the marker a finding's thread carries, followed by the
+ * defect class the reviewer named for it (#3176), so a later round can count
+ * the classes the earlier threads carry. Declared HERE, beside the population
+ * marker: this module reads its own thread bodies and may import nothing but
+ * `./ai-review-step`, because mutation batteries copy it into a scratch
+ * directory carrying only that. `lib/finding-recurrence.ts` re-exports it.
+ */
+export const AI_REVIEW_THREAD_CLASS_MARKER = "rungate:ai-review-class:v1";
+
+/** The annotation title a fix-at-source request is posted under. */
+export const AI_REVIEW_FIX_AT_SOURCE_TITLE = "AI review fix at source";
+/** The title the request reading's UNMEASURED state is named under. */
+export const AI_REVIEW_FIX_AT_SOURCE_UNMEASURED_TITLE = "AI review fix at source UNMEASURED";
+
+const DEFECT_CLASS_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * The class slug a value spells, or `null`. Kebab-case, at most
+ * `AI_REVIEW_DEFECT_CLASS_MAX_LENGTH` characters: the contract the prompt
+ * states. A slug is written into an HTML comment a thread keeps, so one that
+ * could close the comment or smuggle a second marker is refused, not escaped.
+ */
+export function defectClassSlug(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  if (value.length === 0 || value.length > AI_REVIEW_DEFECT_CLASS_MAX_LENGTH) return null;
+  return DEFECT_CLASS_SLUG.test(value) ? value : null;
+}
+
+/** The class a thread was posted under, or `null` when it carries none. */
+export function threadClassFrom(body: unknown): string | null {
+  if (typeof body !== "string") return null;
+  const open = `<!-- ${AI_REVIEW_THREAD_CLASS_MARKER} `;
+  const at = body.lastIndexOf(open);
+  if (at === -1) return null;
+  const m = /^([^ ]+) -->/.exec(body.slice(at + open.length));
+  return m === null ? null : defectClassSlug(m[1]);
+}
+
+/**
+ * #3276: what `main` is handed to ask whether a class recurred. Built in
+ * `lib/ai-review-suppression.ts` from the thread list, because the count lives
+ * in `lib/finding-recurrence.ts`, which this module may not import. `ask`
+ * returns the request's text, or `null` when no class recurred.
+ */
+export type AiReviewRecurrenceGate =
+  | { status: "MEASURED"; ask: (reported: readonly unknown[]) => string | null }
+  | { status: "UNMEASURED"; reason: string };
 
 /**
  * CRC-N7: whether a reply states the population — N sites, M defective — and
@@ -3256,6 +3310,10 @@ export function main(
   // CRC-B8 (#2832): which earlier finding threads no person answered, from
   // the same thread list. `null` when no list is plumbed, as for `owed`.
   unanswered: FindingsUnansweredReading | null = null,
+  // #3276 (toward CRC-A8): the classes the earlier threads carry, from the same
+  // list. `null` when no list is plumbed, as for `owed`. It adds an annotation
+  // and decides nothing: the exit code never reads it.
+  recurrence: AiReviewRecurrenceGate | null = null,
 ): number {
   const read = readArgv(argv, suppress, citedLines, lineCounts);
   // A population owed, or a finding unanswered, refuses a round that would
@@ -3376,6 +3434,19 @@ export function main(
       `::warning title=${AI_REVIEW_POPULATION_OWED_UNMEASURED_TITLE}::${escapeAnnotation(
         `Whether earlier class findings had their population stated is UNMEASURED: ${owed.reason}. ` +
           `Nothing was refused for it.`,
+      )}`,
+    );
+  }
+  // #3276: a class the reviewer keeps raising is a request to fix it at the
+  // source. A `::warning`, after the refusals and never instead of one: the
+  // finding itself is reported and blocks exactly as it would without this.
+  if (recurrence !== null && recurrence.status === "MEASURED") {
+    const asked = recurrence.ask(reading.reported ?? []);
+    if (asked !== null) console.log(`::warning title=${AI_REVIEW_FIX_AT_SOURCE_TITLE}::${escapeAnnotation(asked)}`);
+  } else if (recurrence !== null) {
+    console.log(
+      `::warning title=${AI_REVIEW_FIX_AT_SOURCE_UNMEASURED_TITLE}::${escapeAnnotation(
+        `Whether a class of finding keeps recurring is UNMEASURED: ${recurrence.reason}. Nothing was refused for it.`,
       )}`,
     );
   }
