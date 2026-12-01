@@ -322,7 +322,11 @@ export function loadHarnessConfig(root: string): any {
   }
   const p = join(root, ".claude", "rungate.json");
   if (!existsSync(p)) return null;
-  try { return JSON.parse(readFileSync(p, "utf-8")); } catch { return null; }
+  try {
+    return JSON.parse(readFileSync(p, "utf-8"));
+  } catch (err) {
+    throw new Error(`${p} could not be parsed (${(err as Error).message}), so none of its settings, ci.reviewPin included, can be read. Fix the file; the scaffold will not run on a guess.`);
+  }
 }
 
 // ── AGENTS.md generation and updates ───────────────────────────

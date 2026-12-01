@@ -23,6 +23,17 @@ describe("#3331: loadHarnessConfig on a config that does not parse", () => {
     });
   });
 
+  test("the single-file .claude/rungate.json refuses the same way", () => {
+    const root = mkdtempSync(join(tmpdir(), "load-harness-config-"));
+    try {
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate.json"), '{"ci": {"reviewPin": "0.8.48"},}');
+      expect(() => loadHarnessConfig(root)).toThrow(/rungate\.json could not be parsed.*reviewPin/s);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a well-formed config still reads, pin included", () => {
     withConfig('{"ci": {"reviewPin": "0.8.48"}}', root => {
       expect(loadHarnessConfig(root).ci.reviewPin).toBe("0.8.48");
