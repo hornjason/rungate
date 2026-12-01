@@ -217,6 +217,9 @@ export function buildSpecsPlacedWorkflow(opts: SpecsPlacedWorkflowOptions): stri
         with:
 ${opts.setupBunWith}
 ${opts.setupBunEnv}`;
+  // setup-bun reads .bun-version, so on a merge-triggered run the checkout
+  // comes first (review finding on #3383).
+  const earlyCheckout = `      - uses: ${opts.checkout}${gateIf}`;
   const specsStep =
     mergeName === null
       ? ""
@@ -277,15 +280,14 @@ concurrency:
 jobs:
   ${SPECS_PLACED_JOB}:
     runs-on: ${opts.runsOn}
-    steps:${gateStep}${mergeName === null ? "" : `${setupBun}\n`}${specsStep}
+    steps:${gateStep}${mergeName === null ? "" : `${earlyCheckout}\n${setupBun}\n`}${specsStep}
       - name: Wait for an earlier ADR placement to finish${stepIf}
         env:
           GH_TOKEN: \${{ github.token }}
         run: |${mergeWarning}
 ${indent(buildWaitScript())}
 
-      - uses: ${opts.checkout}${stepIf}
-${mergeName === null ? setupBun : "      # (bun was set up above, before the specs-changed question)"}
+${mergeName === null ? `      - uses: ${opts.checkout}${stepIf}\n${setupBun}` : "      # (checkout and bun were set up above, before the specs-changed question)"}
       # No token: the package is fetched before any step that holds one.
       - id: families${stepIf}
         name: Which specs are on the board?

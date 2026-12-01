@@ -441,8 +441,14 @@ describe("#2862: a merge made by automation runs specs-placed.yml too", () => {
     expect(runOf(steps[0])).toContain(`actions/workflows/${SPECS_PLACED_WORKFLOW_FILE}/runs?status=success`);
     // the wait, the checkout and the families read sit behind the gate AND the specs question;
     // every later step already hangs off the families read
-    const behind = steps.slice(1).filter(s => /Wait for an earlier|actions\/checkout|Which specs are on the board/.test(`${s.name} ${s.uses}`));
-    expect(behind).toHaveLength(3);
+    // The one checkout is the early one: setup-bun reads .bun-version, so the checkout precedes it
+    // and the specs question (review finding on #3383); it hangs off the gate alone.
+    const checkouts = steps.filter(s => /actions\/checkout/.test(String(s.uses)));
+    expect(checkouts).toHaveLength(1);
+    expect(String(checkouts[0].if)).toContain("steps.merged.outputs.go != 'false'");
+    expect(steps.indexOf(checkouts[0])).toBeLessThan(steps.findIndex(s => /setup-bun/.test(String(s.uses))));
+    const behind = steps.slice(1).filter(s => /Wait for an earlier|Which specs are on the board/.test(`${s.name} ${s.uses}`));
+    expect(behind).toHaveLength(2);
     for (const s of behind) {
       expect(String(s.if), String(s.name ?? s.uses)).toContain("steps.merged.outputs.go != 'false'");
       expect(String(s.if), String(s.name ?? s.uses)).toContain("steps.specs.outputs.go != 'false'");
