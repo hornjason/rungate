@@ -1,0 +1,55 @@
+# generated-sha: df8dfeb9ed518ead
+# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
+#
+# CodeQL, the separate security pass (ADR-032, #3156). It runs beside
+# ai-review, not instead of it. Every pull request gets it, with no path
+# filter: a required check whose workflow skips a pull request never reports.
+# Generated only where ci.codeql is true, because code scanning on a private
+# repository needs a paid GitHub Code Security licence.
+name: Security review — CodeQL
+
+on:
+  # NO branches: or paths: filter, deliberately. A stacked pull request based
+  # on a feature branch would run nothing (#1136), and a skipped pull request
+  # leaves a required check pending forever.
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  # No filter either: a merge queue builds a gh-readonly-queue/ ref that no
+  # branch list matches, and without this a queue waits on CodeQL forever (#765).
+  merge_group:
+  push:
+    branches:
+      - "main"
+  schedule:
+    - cron: "27 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: "ubuntu-24.04"
+    # The upload needs security-events: write. actions: read lets the analysis
+    # read this run's own workflow details.
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: javascript-typescript
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v4
+      # No queries: input, so CodeQL runs its default suite.
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: "/language:${{ matrix.language }}"

@@ -68,7 +68,9 @@ function scaffold(shards: number): string {
   writeFileSync(
     join(root, ".claude", "rungate", "config.json"),
     JSON.stringify(
-      { project: "stacked-pr-fixture", ci: { runner: "ubuntu-latest", bunVersion: "1.2.0", branches: BRANCHES, shards } },
+      // `codeql: true` so security-review.yml is generated and witnessed too
+      // (#3156); the scaffold writes it only where that is set.
+      { project: "stacked-pr-fixture", ci: { runner: "ubuntu-latest", bunVersion: "1.2.0", branches: BRANCHES, shards, codeql: true } },
       null,
       2,
     ) + "\n",
@@ -87,6 +89,8 @@ const GENERATED: Array<{ label: string; shards: number; file: string }> = [
   { label: "ci.yml (unsharded body)", shards: 1, file: "ci.yml" },
   { label: "gates.yml", shards: 4, file: "gates.yml" },
   { label: `${AI_REVIEW_WORKFLOW_FILE}`, shards: 4, file: AI_REVIEW_WORKFLOW_FILE },
+  // #3156: CodeQL, which becomes a required check where ci.codeql is true.
+  { label: "security-review.yml", shards: 4, file: "security-review.yml" },
 ];
 
 describe("#1136 witness: a generated pull_request trigger does not filter by base", () => {
@@ -110,7 +114,7 @@ describe("#1136 witness: a generated pull_request trigger does not filter by bas
 });
 
 describe("#1136 control: on.push keeps the configured branch filter", () => {
-  for (const file of ["ci.yml", "gates.yml"]) {
+  for (const file of ["ci.yml", "gates.yml", "security-review.yml"]) {
     test(`${file} still restricts push to the configured branches`, () => {
       const root = scaffold(4);
       try {
@@ -123,7 +127,7 @@ describe("#1136 control: on.push keeps the configured branch filter", () => {
 });
 
 describe("#1136 witness: this repository's own committed workflows", () => {
-  for (const file of ["ci.yml", "gates.yml", AI_REVIEW_WORKFLOW_FILE]) {
+  for (const file of ["ci.yml", "gates.yml", AI_REVIEW_WORKFLOW_FILE, "security-review.yml"]) {
     test(`.github/workflows/${file} carries no branches: under on.pull_request`, () => {
       const pr = triggersOf(parseFrom(REPO_ROOT, file)).pull_request;
       expect(pr, `${file} has no pull_request trigger at all`).toBeDefined();
