@@ -158,6 +158,15 @@ describe("a reading that could not be taken says so", () => {
     expect(readPrePrEvidence(window, A1, CMD, { limit: 4 }).reading).toBe("MEASURED");
   });
 
+  test("a limit above GitHub's 1000-result search cap is read as the cap: a page of 1000 never fills a limit of 5000, and is still cut", () => {
+    const page = (n: number) => Array.from({ length: n }, (_, i) => pr(i + 1, true));
+    const full = readPrePrEvidence(page(1000), A1, CMD, { limit: 5000 });
+    expect(full.reading).toBe("UNMEASURED");
+    expect(full.reason).toContain("GitHub's search cap of 1000");
+    // The control: one row short of the cap is a page GitHub did not cut, so the refusal above is the cap's.
+    expect(readPrePrEvidence(page(999), A1, CMD, { limit: 5000 }).reading).toBe("MEASURED");
+  });
+
   test("pull requests merged after the window's end are dropped, so a re-take reads the same cohort", () => {
     const window = [pr(1, true, { mergedAt: "2026-12-01T00:00:00Z" }), pr(2, false, { mergedAt: "2026-12-02T00:00:00Z" })];
     const r = readPrePrEvidence(window, A1, CMD, { until: "2026-12-01T00:00:00Z" });
@@ -326,7 +335,7 @@ describe("the script", () => {
 
   test("a saved window prints a MEASURED reading under this checkout's test command and exits 0", () => {
     const file = saved([ghItem(2, SHOWN_BODY, "2026-12-01T02:00:00Z"), ghItem(1, MISSING_BODY, "2026-12-01T01:00:00Z")]);
-    const r = run("--from", file, "--project", ROOT);
+    const r = run("--from", file, "--limit", "30", "--project", ROOT);
     expect(r.stdout.toString()).toContain(`${A1}: MEASURED`);
     expect(r.stdout.toString()).toContain("1 of 2");
     expect(r.stdout.toString()).toContain("streak 1");
@@ -335,16 +344,38 @@ describe("the script", () => {
 
   test("a saved window with nothing owed prints UNMEASURED and exits non-zero", () => {
     const file = saved([ghItem(1, MISSING_BODY, "2026-12-01T01:00:00Z", ["project-state.json"])]);
-    const r = run("--from", file, "--project", ROOT);
+    const r = run("--from", file, "--limit", "30", "--project", ROOT);
     expect(r.stderr.toString()).toContain("UNMEASURED: no merged pull request owed CRC-A1");
     expect(r.exitCode).not.toBe(0);
   });
 
   test("--since drops what merged before it, from a saved window too", () => {
     const file = saved([ghItem(2, SHOWN_BODY, "2026-12-01T02:00:00Z"), ghItem(1, MISSING_BODY, "2026-11-01T01:00:00Z")]);
-    const r = run("--from", file, "--project", ROOT, "--since", "2026-11-30T00:00:00Z");
+    const r = run("--from", file, "--limit", "30", "--project", ROOT, "--since", "2026-11-30T00:00:00Z");
     expect(r.stdout.toString()).toContain("1 of 1");
     expect(r.exitCode).toBe(0);
+  });
+
+  /** `n` owing pull requests that show the artefact, one an hour, the newest at 2026-11-30T23:00Z. */
+  const savedPage = (n: number) =>
+    saved(Array.from({ length: n }, (_, i) => ghItem(n - i, SHOWN_BODY, new Date(Date.UTC(2026, 10, 30, 23 - i)).toISOString())));
+
+  test("a saved page with no --limit is refused: gh's default page is 30 and the file does not say it was cut", () => {
+    // gh pr list --state merged --json ... with no -L: 30 rows, and a --since a week before the oldest of them.
+    const r = run("--from", savedPage(30), "--since", "2026-11-23T00:00:00Z", "--project", ROOT);
+    expect(r.stderr.toString()).toContain("UNMEASURED: --from needs --limit");
+    expect(r.stdout.toString()).not.toContain("MEASURED");
+    expect(r.exitCode).not.toBe(0);
+  });
+
+  test("a saved page that filled the --limit it was saved with is refused, as a fetched page is", () => {
+    const filled = run("--from", savedPage(30), "--limit", "30", "--since", "2026-11-23T00:00:00Z", "--project", ROOT);
+    expect(filled.stderr.toString()).toContain("UNMEASURED: the page held 30 pull requests, its limit of 30");
+    expect(filled.exitCode).not.toBe(0);
+    // The control: one row short of the limit is a page gh did not cut, so the refusal above is the fill check's.
+    const short = run("--from", savedPage(29), "--limit", "30", "--since", "2026-11-23T00:00:00Z", "--project", ROOT);
+    expect(short.stdout.toString()).toContain(`${A1}: MEASURED over 29`);
+    expect(short.exitCode).toBe(0);
   });
 
   test("without --from it needs --since: a window with no start names no cohort", () => {
