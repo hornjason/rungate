@@ -2107,7 +2107,7 @@ describe("ADR-035 row 1a: Ready admits unplaced work after every placed phase th
     return [...inScope].sort(readyOrderFor(ENGINE, honoured)).map(i => i.number);
   };
 
-  // Every placed phase has nothing eligible; eight unplaced cards remain, as in ADR-035's row 1a.
+  // Every placed phase has nothing eligible; seven unplaced cards remain, a subset of ADR-035's row 1a.
   const unplaced = (): Rankable[] => [
     card(1, null, ["p1-ship-next"]),
     card(2, null, [STATUS_VIEW_LABEL]),
@@ -2180,8 +2180,10 @@ describe("ADR-035 row 1a: Ready admits unplaced work after every placed phase th
 
   test("the status-view label's name is declared in exactly one file, and the status view imports it", () => {
     const root = join(import.meta.dir, "..");
+    // The literal itself, not only the declaration's spelling: a second file
+    // that wrote "status-view" inline or under another name would be a second owner.
     const declaring = sourceFiles(root, ["lib", "scripts"]).filter(f =>
-      /export const STATUS_VIEW_LABEL\s*=/.test(readFileSync(join(root, f), "utf-8")),
+      readFileSync(join(root, f), "utf-8").includes('"status-view"'),
     );
     expect(declaring).toEqual(["lib/board-ready-rule.ts"]);
     const view = readFileSync(join(root, "scripts/status-view.ts"), "utf-8");
