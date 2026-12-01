@@ -410,11 +410,15 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
       // A cause read from the body is the incident's own, so only a row for
       // that pair holds it: a row for the same fix and another cause is a
       // different incident. A subject's hint does not overrule the cause a
-      // person named in a row for the same fix (PR #3233's review).
+      // person named in a row for the same fix (PR #3233's review). An
+      // UNMEASURED cause names no incident, so no row holds it, and it stays
+      // listed for a person to settle (PR #3242's review).
       inSet:
         cause.from === "body"
           ? input.set.some(row => row.causedBy === cause.cause && row.fixedBy === r.revertPr)
-          : fixedBy.some(n => fixedInSet.has(n)) || (r.reverted !== null && revertedInSet.has(r.reverted)),
+          : cause.from === "unmeasured"
+            ? false
+            : fixedBy.some(n => fixedInSet.has(n)) || (r.reverted !== null && revertedInSet.has(r.reverted)),
     });
   }
   searched.push(

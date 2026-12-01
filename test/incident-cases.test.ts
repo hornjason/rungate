@@ -500,11 +500,11 @@ describe("#3229: a revert's cause comes from its pull request's body, and the su
 });
 
 describe("#3229: a revert whose cause came from its body is in the set only beside a row for that pair", () => {
-  const held = (subject: string, body: string, rowAt: Partial<Record<keyof IncidentCase, unknown>>) => {
+  const held = (subject: string, body: string | undefined, rowAt: Partial<Record<keyof IncidentCase, unknown>>) => {
     const r = incidentCandidates(
       input({
         commits: [{ sha: "abc1234def", subject }],
-        revertBodies: new Map([[15, body]]),
+        revertBodies: new Map(body === undefined ? [] : [[15, body]]),
         set: [row({ fixKind: "revert", ...rowAt }) as unknown as IncidentCase],
       }),
     );
@@ -526,6 +526,20 @@ describe("#3229: a revert whose cause came from its body is in the set only besi
   test("with only a subject's hint, a row a person wrote for the same fix still holds it", () => {
     // The hint does not overrule the cause a person named in the row.
     expect(held('Revert "Sweep the tree (#12)" (#15)', "", { causedBy: 13, fixedBy: 15 })).toBe(true);
+  });
+  // PR #3242's review: an UNMEASURED cause names no incident a row could
+  // hold, so a row for the same fix holds nothing. Each case keeps the
+  // subject's #12 and a row for one cause with fix #15, the shape that read
+  // held through the fix-only fallback.
+  test("a body naming two causes is not held by a row for one of them", () => {
+    const body = "Reverts hornjason/rungate#11\nReverts hornjason/rungate#13";
+    expect(held('Revert "Sweep the tree (#12)" (#15)', body, { causedBy: 11, fixedBy: 15 })).toBe(false);
+  });
+  test("a body naming another repository is not held by a row for the subject's number", () => {
+    expect(held('Revert "Sweep the tree (#12)" (#15)', "Reverts other/repo#12", { causedBy: 12, fixedBy: 15 })).toBe(false);
+  });
+  test("a body that was not read is not held by a row for the same fix", () => {
+    expect(held('Revert "Sweep the tree (#12)" (#15)', undefined, { causedBy: 12, fixedBy: 15 })).toBe(false);
   });
 });
 
