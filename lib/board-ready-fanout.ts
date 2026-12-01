@@ -96,6 +96,11 @@ export interface Dependent {
    * returns no node — producing the same `null` as an issue that is not on
    * the board. One of those means "board-init adds this, leave it"; the
    * other means "it is here and I cannot see where".
+   *
+   * #3367: that distinction no longer changes the outcome, because
+   * `fanoutDecisions` reads an on-board `null` as Backlog, which is what
+   * BOARD-FLOW-SPEC says a new card is. `onBoard` still separates "add it to
+   * the board" from "move it".
    */
   readonly boardStatus: string | null;
 }
@@ -337,20 +342,14 @@ export function fanoutDecisions(
       if (d.state !== "OPEN") return { number: d.number, move: false, why: whyNotReady(d) };
       return { number: d.number, move: false, why: "not on the board — run `rungate board-init --write`, which adds every open issue the board lacks" };
     }
-    // On the board, and no Status value. Distinct from the line above on
-    // purpose: the caller resolves the Status FIELD ID from the item's own
-    // value node, so an item that has never had a Status has nothing to
-    // write through. Saying "not on the board" sent the reader to
-    // board-mirror to add an item that was already there.
-    if (d.boardStatus === null) {
-      return {
-        number: d.number,
-        move: false,
-        why:
-          "UNMEASURED — it is on the board with no Status value, so there is no Status field id " +
-          "to write through. This is NOT absent from the board.",
-      };
-    }
+    // On the board with no Status value counts as Backlog (#3367). BOARD-FLOW-SPEC
+    // says a new card is Backlog, and a board whose "Item added to project"
+    // automation is off (`board-init` cannot turn it on) holds every card that
+    // way: 194 of 195 on one consumer's. This branch refused them on the
+    // ground that there was no Status field id to write through, which stopped
+    // being true in #1747 (BR-34..BR-36: the write resolves the id from the
+    // project). `d.boardStatus === null` falls through to the same blocker,
+    // assignee and state rules every Backlog card meets.
     if (d.boardStatus === readyColumn) {
       return { number: d.number, move: false, why: `already ${readyColumn}` };
     }
@@ -368,6 +367,23 @@ export function fanoutDecisions(
     }
     return { number: d.number, move: true };
   });
+}
+
+/**
+ * One line per distinct reason a candidate did not move, with its count
+ * (#3367). A top-up names only the movers, so "0 eligible" from a non-empty
+ * pool said nothing about why; this is the why, grouped. Digits and the
+ * blocker plural are collapsed so "1 open blocker remain" and "3 open blockers
+ * remain" count as one reason. Most common first; ties keep first-seen order.
+ */
+export function refusalSummary(decisions: readonly FanoutDecision[]): string[] {
+  const counts = new Map<string, number>();
+  for (const d of decisions) {
+    if (d.move) continue;
+    const key = d.why.replace(/\d+/g, "N").replace(/\bblockers?\b/g, "blockers");
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((x, y) => y[1] - x[1]).map(([why, n]) => `${n} refused: ${why}`);
 }
 
 /** What the two candidate walks produced, as one set the decider reads once. */

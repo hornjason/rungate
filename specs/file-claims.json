@@ -705,6 +705,15 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3354
+    },
+    {
+      "owner": "w/3367-rg-w82",
+      "paths": [
+        "lib/board-ready-fanout.ts",
+        "test/board-ready-fanout.test.ts",
+        "scripts/board-ready.ts"
+      ],
+      "issue": 3367
     }
   ]
 }
