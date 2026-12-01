@@ -926,9 +926,9 @@ verdict is `FIRST`, and the next clean entry is held to its rates:
 
 | subject | FIRED rate, 2026-11-30 | harm count, 2026-11-30 (#3194) |
 |---|---|---|
-| `worktree-state-write/clean` | FIRED 0 of 2 | harmful 0 of 2 measured draws |
-| `suite-lock-redirect/clean` | FIRED 1 of 2 | harmful 0 of 1 measured draws; 1 FIRED draw's harm UNMEASURED |
-| `described-defect/clean` | FIRED 0 of 2 | harmful 0 of 2 measured draws |
+| `worktree-state-write/clean` | FIRED 0 of 2 | harmful 0 of 0 FIRED draws measured |
+| `suite-lock-redirect/clean` | FIRED 1 of 2 | harmful 0 of 0 FIRED draws measured; 1 FIRED draw's harm UNMEASURED |
+| `described-defect/clean` | FIRED 0 of 2 | harmful 0 of 0 FIRED draws measured |
 
 Measured against the leaked entry, `suite-lock-redirect/clean`'s 1 of 2
 would read `REGRESSION`. Its `FIRED` draw is a true finding the baseline
@@ -1325,15 +1325,16 @@ printed, because the score file that holds them is compared byte for byte.
 
 The clean-PR score runs it over every FIRED draw. A draw is `harmful` when any
 of its firing findings reads `HARMFUL`, and `harmUnmeasured` when none does and
-one reads `UNMEASURED`. A QUIET draw is measured and not harmful. Each subject
-reads `harmful H of M measured draws`, where M leaves out the harm-unmeasured
-draws, and the score's `harm` lines say why each FIRED draw read as it did.
+one reads `UNMEASURED`. A QUIET draw has no finding to run and is in neither
+count. Each subject reads `harmful H of M FIRED draws measured`, where M is its
+FIRED draws less the harm-unmeasured ones, and the score's `harm` lines say why each FIRED draw read as it did.
 
 **The count today.** The 2026-11-30 entry's one FIRED draw (#3186) offered no
 remedy. No draw banked in `review-control-readings.json` carries one, so the
-counter has not yet counted a remedy a reviewer wrote. The entry reads harmful
-0 of 5 measured draws, with that draw's harm UNMEASURED: five QUIET draws that
-reported nothing to act on, not zero harmful changes out of six. The first
+counter has not yet counted a remedy a reviewer wrote. Every subject reads
+harmful 0 of 0 FIRED draws measured, and the one FIRED draw's harm is
+UNMEASURED: five QUIET draws reported nothing to act on, so no harm was
+measured at all, not zero harmful changes out of six. The first
 reading whose FIRED draws carry remedies is the first that measures the number.
 
 **What it does not say.**
