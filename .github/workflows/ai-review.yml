@@ -1,4 +1,4 @@
-# generated-sha: ba0b1b17150090de
+# generated-sha: df545a8e73650bc4
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -501,7 +501,6 @@ jobs:
 
           if [ "${AI_REVIEW_EVENT:-}" = merge_group ]; then
             echo "round=" >> "${GITHUB_OUTPUT}"
-            echo "at_cap=" >> "${GITHUB_OUTPUT}"
             echo "intent=unmeasured" >> "${GITHUB_OUTPUT}"
             echo "ai-review rounds: merge_group entry, no review and so no round"
             exit 0
@@ -509,7 +508,6 @@ jobs:
 
           if [ "${AI_REVIEW_EVENT:-}" = push ]; then
             echo "round=" >> "${GITHUB_OUTPUT}"
-            echo "at_cap=" >> "${GITHUB_OUTPUT}"
             echo "intent=unmeasured" >> "${GITHUB_OUTPUT}"
             echo "ai-review rounds: push to the default branch, no review and so no round"
             exit 0
@@ -554,7 +552,6 @@ jobs:
           fi
 
           echo "round=${round}" >> "${GITHUB_OUTPUT}"
-          echo "at_cap=${at_cap}" >> "${GITHUB_OUTPUT}"
           echo "ai-review round: ${round} (cap 3)"
 
           if [ -n "${AI_REVIEW_ROUND_PATH:-}" ]; then
