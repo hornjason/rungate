@@ -1,3 +1,14 @@
 {
-  "claims": []
+  "claims": [
+    {
+      "owner": "w/1659-w4",
+      "paths": [
+        "evals/incident-cases/score.ts",
+        "evals/incident-cases/README.md",
+        "test/incident-score.test.ts",
+        ".github/workflows/reviewer-eval.yml"
+      ],
+      "issue": 1659
+    }
+  ]
 }
