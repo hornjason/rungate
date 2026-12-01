@@ -15,6 +15,16 @@
       "issue": 3268
     },
     {
+      "owner": "w/3050-w7",
+      "paths": [
+        "docs/adr/ADR-035-ready-draws-unplaced-work-after-planned-work.md",
+        "docs/adr/ADR-035-flow.html",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3050
+    },
+    {
       "owner": "w/3215-rg-w27",
       "paths": [
         "lib/ai-review-rounds.ts",
@@ -234,6 +244,15 @@
       "issue": 1528
     },
     {
+      "owner": "w/3146-rg-w11",
+      "paths": [
+        "docs/adr/ADR-034-crc-m6-human-half-waits-on-a-second-person.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 3146
+    },
+    {
       "owner": "w/3105-w10",
       "paths": [
         "lib/risk-tier.ts",
@@ -384,6 +403,29 @@
         "docs/guides/HOW-WORK-FLOWS.md"
       ],
       "issue": 3248
+    },
+    {
+      "owner": "w/3276-rg-w47",
+      "paths": [
+        "lib/finding-recurrence.ts",
+        "lib/failure-intake.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "scripts/ai-review-findings.ts",
+        "test/finding-recurrence.test.ts",
+        "test/ai-review-finding-scope.test.ts",
+        "specs/file-claims.json"
+      ],
+      "issue": 3276
+    },
+    {
+      "owner": "w/3237-rg-w48",
+      "paths": [
+        "lib/incident-cases.ts",
+        "evals/incident-cases/README.md",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 3237
     },
     {
       "owner": "w/3262-rg-w44",
