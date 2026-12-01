@@ -765,6 +765,16 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3365
+    },
+    {
+      "owner": "w/3386-rg-w92",
+      "paths": [
+        "test/incident-review.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "specs/file-claims.json"
+      ],
+      "issue": 3386
     }
   ]
 }
