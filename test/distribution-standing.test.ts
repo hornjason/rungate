@@ -54,7 +54,7 @@ import {
   previousPublished,
   publishState,
   readPackument,
-  releaseTagTime,
+  readReleaseRun,
   type PublishState,
 } from "../lib/publish-window";
 
@@ -62,16 +62,50 @@ const ROOT = join(import.meta.dir, "..");
 const SUCCESS = readFileSync(join(ROOT, "SUCCESS.md"), "utf-8");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
 
+/** `owner/name`, from the same `repository` field npm publishes. */
+const REPO = /github\.com[/:]([\w-]+\/[\w.-]+?)(?:\.git)?$/.exec(String(PKG.repository?.url ?? ""))?.[1];
+if (REPO === undefined) throw new Error(`package.json repository.url names no GitHub repository`);
+
 /** Resolved once; every case below reads the same answer. */
 const published = await publishedVersion("rungate");
 const packument = await readPackument("rungate");
+
+/**
+ * The release run is asked for only when the registry LACKS the tree's
+ * version (#1266). It is the only question it answers, and `publishState`
+ * never reads it otherwise. Two populations, and they differ:
+ *
+ * - `ci.yml` on a pull request or on `main`: in the order
+ *   `docs/guides/RELEASING.md` documents, the package publishes (step 6)
+ *   before the release PR opens (step 8), so the version is on npm and these
+ *   runs make no Actions API call. A PR whose version is not on npm yet, opened
+ *   out of that order, does make the call, and reads NEVER_PUBLISHED until its
+ *   release run starts, as it did against the pushed tag.
+ * - `release.yml`'s own `bun test`, which runs after the preflight has
+ *   established the version is NOT on npm: EVERY release makes this call,
+ *   on the job that then publishes, and reads its own run as in progress.
+ *   It reads with `RELEASE_RUN_TOKEN`, the job's own token under the job's
+ *   `actions: read`, not the step's `GITHUB_TOKEN` (`RUNGATE_PROJECT_TOKEN`,
+ *   for the board), whose Actions scope nothing records. An Actions API
+ *   outage now stops a release before `npm publish`, where the `ls-remote`
+ *   it replaces depended on git reaching origin. Closed, and named — the
+ *   throw says which.
+ *
+ * A failed read throws, as `readPackument` does: it names the instrument, not
+ * the tree, as what went wrong.
+ */
+const releaseRun = packument.versions.includes(PKG.version)
+  ? null
+  : await readReleaseRun(REPO, PKG.version, {
+      token: process.env.RELEASE_RUN_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
+    });
 
 /** The live reading, taken the way `distributionViolations`'s caller takes it. */
 const live = {
   state: publishState({
     treeVersion: PKG.version,
     packument,
-    releaseTagAt: releaseTagTime(ROOT, PKG.version),
+    releaseRun,
     now: new Date(),
   }),
   latest: packument.latest,
@@ -139,7 +173,7 @@ describe("#366 SC-823: the recorded versions are checked, not just present", () 
     expect(
       live.state,
       `package.json says ${PKG.version}; the registry serves ${live.latest} and there is ` +
-        `no release tag for ${PKG.version} inside the publish window. Cut the release, or ` +
+        `no release run for ${PKG.version} in flight inside the publish window. Cut the release, or ` +
         `revert the bump — main is claiming a version nobody can install.`,
     ).not.toBe("NEVER_PUBLISHED");
     expect(live.state, "the registry was not read; a reading nobody took is not one that passed").not.toBe(
