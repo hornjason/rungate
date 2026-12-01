@@ -515,6 +515,16 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 1659
+    },
+    {
+      "owner": "w/3318-rg-w62",
+      "paths": [
+        "lib/review-repeat-sink.ts",
+        "scripts/promote-review-repeats.ts",
+        "test/review-repeat-sink.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3318
     }
   ]
 }
