@@ -68,16 +68,36 @@
  * to avoid. `.claude/rules/config-access.md` calls the alternative *Silent
  * Default Substitution*; in a risk classifier it is the whole failure.
  *
- * ## Where the numbers came from, and CRC-E9
+ * ## Where the numbers came from, and how they move (#3105)
  *
- * `LOW_MAX_FILES` and `LOW_MAX_LINES` start strict and are not evidence-based
- * yet — nothing in this repository has measured what size of change reaches
- * main without a defect. CRC-E9 ("tiers start strict and loosen with
- * evidence") is the criterion that makes them move, and it is deliberately
- * not implemented here: loosening needs a recorded outcome to loosen against,
- * and the ledger that would hold it does not carry tiers yet. Starting strict
- * and staying there is the honest state, and it is the direction this is
- * allowed to be wrong in.
+ * `LOW_MAX_FILES` and `LOW_MAX_LINES` are the strict rung, and they are not
+ * evidence-based: nothing measured what size of change reaches main without
+ * a defect. The tier-loosening criterion in the spec's Layer 5 is what makes
+ * them move, and `ceilingsFromEvidence` is the one place they do. Every tier
+ * starts strict. A tier loosens one rung after `CLEAN_OUTCOMES_PER_STEP`
+ * clean recorded outcomes at that tier, and snaps back to strict on any
+ * revert of a change merged at it. `classifyChange` reads the ceiling that
+ * function returns and no other, so a tier moves because of recorded
+ * outcomes, never because of an edit.
+ *
+ * Only LOW has rungs to climb. MEDIUM is everything over LOW's ceiling, so
+ * the only way to loosen it is to raise LOW's. HIGH is CRC-E4's floor, which
+ * nothing lowers, and evidence is not an exception to "nothing".
+ *
+ * The outcome record is read from git by `readOutcomeRecord` in
+ * `lib/revert-rate.ts`, the same reading the revert rate comes from. It does
+ * not carry a tier per merge, and cannot: a merge's tier depends on the
+ * ceiling in force when it landed, which depends on every outcome before it.
+ * So `ceilingsFromEvidence` replays the record oldest first, classifying each
+ * merge at the ceiling of its moment. Classified at the strict rung instead,
+ * a six-file change merged as LOW under a loosened ceiling would be recorded
+ * as MEDIUM, its revert would land on a tier with nothing to snap, and LOW
+ * would keep the ceiling that let it through.
+ *
+ * A revert whose change the record does not hold, or that names no change at
+ * all, could be a revert at any tier, so it snaps every tier. Starting strict,
+ * and falling back to strict whenever the evidence is unread, is the
+ * direction this is allowed to be wrong in.
  */
 
 import { underPrefix, normaliseRepoPath } from "./repo-path";
@@ -126,7 +146,7 @@ export const RISK_TIERS: Record<RiskTier, TierPolicy> = {
  */
 export const ALWAYS_HIGH_PREFIXES: readonly string[] = [".github/workflows"];
 
-/** Below these a change may be LOW. They start strict — see CRC-E9 above. */
+/** Below these a change may be LOW. They are the strict rung of `LOW_LADDER` (#3105). */
 export const LOW_MAX_FILES = 5;
 export const LOW_MAX_LINES = 150;
 
@@ -412,7 +432,18 @@ function admit(change: ChangeUnderReview): Admission {
  * because "HIGH, and also I could not read part of this" is a reading the
  * caller must see rather than one it should be spared.
  */
-export function classifyChange(change: ChangeUnderReview): RiskReading {
+export function classifyChange(change: ChangeUnderReview, record?: OutcomeRecord | null): RiskReading {
+  const evidence = ceilingsFromEvidence(record, change.sensitivePaths ?? []);
+  const ceiling = evidence.low;
+  return classifyAt(change, ceiling, ceilingNote(evidence));
+}
+
+/**
+ * The classification itself, at a given LOW ceiling. Not exported: the only
+ * ceilings it is handed are `ceilingsFromEvidence`'s, from `classifyChange`
+ * and from the replay inside `ceilingsFromEvidence`.
+ */
+function classifyAt(change: ChangeUnderReview, ceiling: TierCeiling, note: string | null): RiskReading {
   const detail: string[] = [];
   const admitted = admit(change);
   if (admitted.refused !== null) return admitted.refused;
@@ -443,11 +474,12 @@ export function classifyChange(change: ChangeUnderReview): RiskReading {
     );
     return at("medium", ["SIZE_UNKNOWN"], detail, second);
   }
-  if (changedFiles.length > LOW_MAX_FILES || linesChanged > LOW_MAX_LINES) {
+  if (note !== null) detail.push(note);
+  if (changedFiles.length > ceiling.maxFiles || linesChanged > ceiling.maxLines) {
     detail.push(
       `${changedFiles.length} file(s) and ${linesChanged} line(s) changed, ` +
-        `over the LOW ceiling of ${LOW_MAX_FILES} file(s) and ` +
-        `${LOW_MAX_LINES} line(s).`,
+        `over the LOW ceiling of ${ceiling.maxFiles} file(s) and ` +
+        `${ceiling.maxLines} line(s).`,
     );
     return at("medium", ["SIZE"], detail, second);
   }
@@ -496,4 +528,180 @@ function unmeasured(refusals: RiskRefusal[], detail: string[]): RiskReading {
     detail,
     secondOpinion: null,
   };
+}
+
+// ── #3105: tiers start strict and loosen with evidence ───────────
+
+/** The largest change a tier admits: over either number, the change is not in it. */
+export interface TierCeiling {
+  readonly maxFiles: number;
+  readonly maxLines: number;
+}
+
+/** Frozen, so a hand edit at run time throws instead of moving a tier. */
+const rung = (maxFiles: number, maxLines: number): TierCeiling => Object.freeze({ maxFiles, maxLines });
+
+/**
+ * LOW's rungs, strictest first. Rung 0 is the ceiling the size axis has
+ * always used. The rungs above it are a default decided on #3105, not a
+ * measurement: each is the size a change may grow to once the rung below
+ * has a clean record.
+ */
+export const LOW_LADDER: readonly TierCeiling[] = Object.freeze([
+  rung(LOW_MAX_FILES, LOW_MAX_LINES),
+  rung(8, 250),
+  rung(12, 400),
+]);
+
+/** The rung every tier starts on, and snaps back to. */
+export const STRICT_STEP = 0;
+
+/** Clean outcomes at a tier, since it last moved, that loosen it one rung. A default decided on #3105. */
+export const CLEAN_OUTCOMES_PER_STEP = 20;
+
+/** How many rungs each tier has. Only LOW climbs: see the module docblock. */
+const RUNGS: Readonly<Record<RiskTier, number>> = { low: LOW_LADDER.length, medium: 1, high: 1 };
+const TIERS: readonly RiskTier[] = ["low", "medium", "high"];
+
+/** One merge on the read ref's first-parent line, as `readOutcomeRecord` reads it. */
+export interface MergeOutcome {
+  readonly sha: string;
+  /** Every path it changed against its first parent; a rename names both sides. */
+  readonly changedFiles: readonly string[];
+  /** Lines added plus lines deleted. `null` when git could not count a file's (a binary file). */
+  readonly linesChanged: number | null;
+  /**
+   * `null` when the merge is not a revert. Otherwise the landed commits it
+   * reverted — empty for a revert that names none, such as a hand-titled
+   * `Revert "…"` with git's line removed.
+   */
+  readonly reverts: readonly string[] | null;
+}
+
+/** The outcome record: `lib/revert-rate.ts`'s `readOutcomeRecord` writes it, and nothing else should. */
+export interface OutcomeRecord {
+  readonly reading: "MEASURED" | "UNMEASURED";
+  readonly unmeasuredReasons: readonly string[];
+  /** Every git command that produced it, in the order they ran. */
+  readonly commands: readonly string[];
+  /** Oldest first. */
+  readonly outcomes: readonly MergeOutcome[];
+}
+
+/** Where one tier stands after the record is replayed. */
+export interface TierStanding {
+  /** Its rung. `STRICT_STEP` is strict. */
+  readonly step: number;
+  /** Clean outcomes at this tier since it last moved. */
+  readonly clean: number;
+  /** Outcomes the replay classified at this tier. */
+  readonly outcomes: number;
+  /** Reverts of changes merged at this tier. */
+  readonly reverts: number;
+}
+
+export interface EvidenceCeilings {
+  /**
+   * `NONE`: no record was handed over. `UNMEASURED`: one was, and it could
+   * not be read. Every tier is strict in both, and they are different facts.
+   */
+  readonly evidence: "NONE" | "MEASURED" | "UNMEASURED";
+  /** The LOW ceiling `classifyChange` classifies at. */
+  readonly low: TierCeiling;
+  readonly tiers: Readonly<Record<RiskTier, TierStanding>>;
+  /** Reverts naming no change the record holds, oldest first. Each one snapped every tier. */
+  readonly unattributedReverts: readonly string[];
+  readonly detail: readonly string[];
+}
+
+type Standing = { step: number; clean: number; outcomes: number; reverts: number };
+
+function snap(s: Standing): void { s.step = STRICT_STEP; s.clean = 0; }
+
+function tierAt(o: MergeOutcome, ceiling: TierCeiling, sensitivePaths: readonly unknown[]): RiskTier | null {
+  if (o === null || typeof o !== "object") return null;
+  const change = { changedFiles: o.changedFiles, linesChanged: o.linesChanged ?? undefined, sensitivePaths };
+  return classifyAt(change as ChangeUnderReview, ceiling, null).tier;
+}
+
+/**
+ * Replay an outcome record, oldest first, and say where each tier stands.
+ *
+ * Each merge is classified at the LOW ceiling in force when it landed. A
+ * revert snaps the tier its change merged at; a revert of a change the
+ * record does not hold, or of one whose tier could not be read, or naming
+ * none, snaps every tier. A merge whose change cannot be read counts toward
+ * no tier. With no record, or one that is not MEASURED, every tier is strict.
+ *
+ * `sensitivePaths` are the owner paths `classifyChange` is given, so a past
+ * merge is classified the way a change now would be.
+ */
+export function ceilingsFromEvidence(
+  record?: OutcomeRecord | null,
+  sensitivePaths: readonly unknown[] = [],
+): EvidenceCeilings {
+  const fresh = (): Standing => ({ step: STRICT_STEP, clean: 0, outcomes: 0, reverts: 0 });
+  const state: Record<RiskTier, Standing> = { low: fresh(), medium: fresh(), high: fresh() };
+  const unattributed: string[] = [];
+  const detail: string[] = [];
+  const result = (evidence: EvidenceCeilings["evidence"]): EvidenceCeilings => ({
+    evidence,
+    low: LOW_LADDER[state.low.step]!,
+    tiers: { low: { ...state.low }, medium: { ...state.medium }, high: { ...state.high } },
+    unattributedReverts: unattributed,
+    detail,
+  });
+
+  if (record === undefined || record === null) {
+    detail.push("No outcome record was handed over, so every tier is strict.");
+    return result("NONE");
+  }
+  if (typeof record !== "object" || !Array.isArray(record.outcomes)) {
+    detail.push("The outcome record could not be read as a record, so every tier is strict.");
+    return result("UNMEASURED");
+  }
+  if (record.reading !== "MEASURED") {
+    const why = Array.isArray(record.unmeasuredReasons) ? record.unmeasuredReasons.join("; ") : "no reason given";
+    detail.push(`The outcome record is UNMEASURED (${why}), so every tier is strict.`);
+    return result("UNMEASURED");
+  }
+
+  const tierOf = new Map<string, RiskTier | null>();
+  for (const o of record.outcomes) {
+    const sha = o !== null && typeof o === "object" ? String(o.sha) : String(o);
+    if (o === null || typeof o !== "object" || o.reverts !== null) {
+      const targets = o !== null && typeof o === "object" && Array.isArray(o.reverts) ? o.reverts : [];
+      const tiers = targets.map(t => tierOf.get(t));
+      if (targets.length === 0 || tiers.some(t => t === undefined || t === null)) {
+        unattributed.push(sha);
+        for (const t of TIERS) snap(state[t]);
+      }
+      for (const t of tiers) {
+        if (t === undefined || t === null) continue;
+        state[t].reverts += 1;
+        snap(state[t]);
+      }
+    }
+    const tier = tierAt(o, LOW_LADDER[state.low.step]!, sensitivePaths);
+    tierOf.set(sha, tier);
+    if (tier === null) continue;
+    const s = state[tier];
+    s.outcomes += 1;
+    s.clean += 1;
+    if (s.clean < CLEAN_OUTCOMES_PER_STEP || s.step >= RUNGS[tier] - 1) continue;
+    s.step += 1;
+    s.clean = 0;
+  }
+  return result("MEASURED");
+}
+
+/** The line a reading carries when its LOW ceiling is not the strict rung, saying what moved it. */
+function ceilingNote(read: EvidenceCeilings): string | null {
+  const low = read.tiers.low;
+  if (low.step === STRICT_STEP) return null;
+  return (
+    `The LOW ceiling is ${read.low.maxFiles} file(s) and ${read.low.maxLines} line(s), ` +
+    `rung ${low.step} of ${LOW_LADDER.length - 1}, loosened by recorded outcomes: ` +
+    `${low.outcomes} LOW outcome(s), ${low.reverts} revert(s), and none since it was last strict.`
+  );
 }

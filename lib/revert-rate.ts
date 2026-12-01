@@ -70,11 +70,17 @@
  */
 import { spawnSync } from "child_process";
 
+import type { MergeOutcome, OutcomeRecord } from "./risk-tier";
+
 export const NOT_A_GIT_REPOSITORY = "NOT_A_GIT_REPOSITORY";
 export const SHALLOW_HISTORY = "SHALLOW_HISTORY";
 export const GIT_LOG_FAILED = "GIT_LOG_FAILED";
 export const NO_MERGES_IN_WINDOW = "NO_MERGES_IN_WINDOW";
 export const ANCESTRY_UNREAD = "ANCESTRY_UNREAD";
+/** #3105: the ref could not be resolved to one commit to pin both reads to. */
+export const REF_UNREAD = "REF_UNREAD";
+/** #3105: the revert read and the size read counted different merges in one window. */
+export const MERGE_COUNT_DISAGREES = "MERGE_COUNT_DISAGREES";
 
 /**
  * The `--format` the log runs with. `%x1f`/`%x1e` are git's own hex escapes,
@@ -343,4 +349,110 @@ export function readRevertRate(
     }
   }
   return reading(merges.length, reverts, notCounted, undecided);
+}
+
+/**
+ * The `--format` the size read runs with: a record separator and the sha,
+ * then git's `--numstat` lines for that merge.
+ */
+export const NUMSTAT_FORMAT = "%x1e%H";
+
+/**
+ * The outcome record tier ceilings loosen against (#3105): every merge in the
+ * window, oldest first, with what it changed and what it reverted.
+ *
+ * It is the revert rate's reading, not a second detector. `readRevertRate`
+ * decides which merges are reverts and which landed commits each one names,
+ * through `classifyRevert`, and this adds one more read of the same window:
+ * each merge's changed paths and line count, against its first parent. The
+ * ref is resolved to one commit first, so both reads see one history.
+ *
+ * It carries no tier. A merge's tier depends on the ceiling in force when it
+ * landed, so `ceilingsFromEvidence` in `lib/risk-tier.ts` assigns tiers as
+ * it replays the record.
+ *
+ * `--no-renames` makes a rename two changed paths, both sides, because a move
+ * out of a sensitive directory touches it. A binary file has no line count,
+ * so its merge's `linesChanged` is `null`. A path git still quotes (a tab, a
+ * newline, a double quote) reaches the classifier quoted, which refuses it,
+ * so that merge counts toward no tier.
+ *
+ * UNMEASURED whenever the revert reading is, when the ref cannot be resolved,
+ * or when the two reads count different merges. Its outcomes are then empty,
+ * and an empty record loosens nothing.
+ */
+export function readOutcomeRecord(
+  root: string,
+  window: RevertRateWindow,
+  deps: { git?: GitRunner } = {},
+): OutcomeRecord {
+  const git = deps.git ?? runGit;
+  const commands: string[] = [];
+  const unmeasured = (reasons: string[]): OutcomeRecord => ({
+    reading: "UNMEASURED",
+    unmeasuredReasons: reasons,
+    commands,
+    outcomes: [],
+  });
+
+  const tipArgs = ["rev-parse", "--verify", `${window.ref}^{commit}`];
+  commands.push(printed(root, tipArgs));
+  const tipRead = git(root, tipArgs);
+  const tip = tipRead.out.trim();
+  if (tipRead.status !== 0 || !/^[0-9a-f]{40}$/.test(tip)) {
+    return unmeasured([`${REF_UNREAD}: ${window.ref} in ${root} — ${tipRead.err || `git exited ${tipRead.status}`}`]);
+  }
+
+  const rate = readRevertRate(root, { ...window, ref: tip }, { git });
+  commands.push(...rate.commands);
+  if (rate.reading !== "MEASURED") return unmeasured([...rate.unmeasuredReasons]);
+
+  const sizeArgs = [
+    "-c",
+    "core.quotePath=false",
+    "log",
+    "--first-parent",
+    "--diff-merges=first-parent",
+    "--no-renames",
+    `--since=${window.since}`,
+    ...(window.until ? [`--until=${window.until}`] : []),
+    `--format=${NUMSTAT_FORMAT}`,
+    "--numstat",
+    tip,
+    "--",
+  ];
+  commands.push(printed(root, sizeArgs));
+  const sizes = git(root, sizeArgs);
+  if (sizes.status !== 0) {
+    return unmeasured([`${GIT_LOG_FAILED}: ${sizes.err || `git exited ${sizes.status}`}`]);
+  }
+
+  const merges = sizes.out
+    .split("\x1e")
+    .filter(r => r.trim().length > 0)
+    .map(r => {
+      const [sha = "", ...lines] = r.split("\n");
+      const changedFiles: string[] = [];
+      let linesChanged: number | null = 0;
+      for (const line of lines) {
+        const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
+        if (!m) continue;
+        changedFiles.push(m[3]!);
+        if (m[1] === "-" || m[2] === "-") linesChanged = null;
+        else if (linesChanged !== null) linesChanged += Number(m[1]) + Number(m[2]);
+      }
+      return { sha: sha.trim(), changedFiles, linesChanged };
+    });
+
+  if (merges.length !== rate.merges) {
+    return unmeasured([
+      `${MERGE_COUNT_DISAGREES}: the revert read counted ${rate.merges} merge(s) in the window and the ` +
+        `size read ${merges.length}, over one pinned commit. A record whose two halves describe ` +
+        "different populations is not a record.",
+    ]);
+  }
+
+  const revertOf = new Map(rate.reverts.map(r => [r.sha, r.reverts]));
+  const outcomes: MergeOutcome[] = merges.reverse().map(m => ({ ...m, reverts: revertOf.get(m.sha) ?? null }));
+  return { reading: "MEASURED", unmeasuredReasons: [], commands, outcomes };
 }
