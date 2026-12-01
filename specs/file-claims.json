@@ -1,6 +1,19 @@
 {
   "claims": [
     {
+      "owner": "w/3143-rg-w17",
+      "paths": [
+        "lib/guardrail-rates.ts",
+        "scripts/guardrail-rates.ts",
+        "test/guardrail-rates.test.ts",
+        "lib/cli-commands.ts",
+        "package.json",
+        ".claude/rules/commands-routing.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3231
+    },
+    {
       "owner": "w/3125-rg-w16",
       "paths": [
         "lib/incident-cases.ts",
