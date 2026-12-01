@@ -85,6 +85,8 @@ import { generateAgentsMdContent } from "../lib/scaffold/steps";
 import { RULES_NOT_MINIMAL } from "../lib/scaffold/profiles";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { structuralCut } from "../lib/source-slice";
+import { prePrEvidenceViolations } from "../lib/pre-pr-evidence";
+import { processFiles, WORK_LOOP_COMMAND_PATH } from "../lib/scaffold/process-files";
 
 const REPO = join(import.meta.dir, "..");
 
@@ -573,4 +575,58 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
     expect(harness).not.toContain("fresh-context subagent");
     expect(harness).not.toContain("verbatim output");
   });
+});
+
+/**
+ * #3259: the two instructions that send an agent to the pre-PR review name the
+ * heading its findings go under, and it is a heading the reader behind
+ * the warning about CRC-A2 accepts (`prePrEvidenceViolations`, ADR-033
+ * decision 3).
+ * Before this, the direct rule said "put its findings in the PR body" and the
+ * work loop said "the review's findings": an agent following either exactly
+ * could do the review and still draw the warning.
+ *
+ * Each case reads the heading OFF the rendered instruction and hands it to the
+ * reader, so renaming the heading in an instruction, or narrowing the reader,
+ * turns a case red; neither can move without the other. The control case
+ * shows the reader refuses some other heading, so the acceptance below is not
+ * a reader that accepts everything.
+ */
+describe("#3259: both pre-PR review instructions name the heading closing-references reads", () => {
+  const fold = (text: string) => text.replace(/\s+/g, " ");
+  const directSteps = structuralCut(ruleFor(DIRECT), "## What to do instead", { endAnchor: "\n## " });
+  const loop = processFiles(false, undefined, "bun test").find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+  const instructions: [string, string][] = [
+    ["the direct ship rule's step 5", fold(structuralCut(directSteps, "\n5. ", { endAnchor: "\n6. " }))],
+    ["the work loop's step 5", fold(structuralCut(loop, "5. **Fresh-context review:**", { endAnchor: "\n6. " }))],
+    ["the work loop's step 6", fold(structuralCut(loop, "6. **Pull request:**", { endAnchor: "\n7. " }))],
+  ];
+
+  /** Every markdown heading a step spells as a code span, such as `## Pre-PR review`. */
+  const namedHeadings = (step: string) => [...step.matchAll(/`(#{1,6} [^`]+)`/g)].map(m => m[1]!);
+
+  /** The review warning the reader prints for a body, and nothing else it prints. */
+  const reviewWarnings = (body: string) =>
+    prePrEvidenceViolations({ body, changedPaths: ["lib/x.ts"], author: null, testCommand: null, filesTotal: 1 })
+      .filter(v => v.includes("CRC-A2"));
+
+  test("control: the reader warns on findings under some other heading", () => {
+    expect(reviewWarnings("Fixes #1\n\n## Review\n\nNo findings.\n")).toHaveLength(1);
+  });
+
+  for (const [where, step] of instructions) {
+    test(`${where} names the Pre-PR review heading, and the reader accepts it`, () => {
+      const headings = namedHeadings(step);
+      expect(headings, `${where} names no heading for the findings`).toEqual(["## Pre-PR review"]);
+      expect(reviewWarnings(`Fixes #1\n\n${headings[0]}\n\nNo findings.\n`)).toEqual([]);
+    });
+  }
+
+  // A clean review must land under the heading too: "or that it found none"
+  // read alone lets an agent write an unheaded line and still draw the warning.
+  for (const [where, step] of instructions.filter(([, s]) => s.includes("found none"))) {
+    test(`${where} puts a clean review's "found none" under that heading`, () => {
+      expect(step).toMatch(/under that heading[^.]*found none/);
+    });
+  }
 });

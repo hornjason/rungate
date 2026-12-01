@@ -273,6 +273,37 @@
       "issue": 3201
     },
     {
+      "owner": "w/3259-rg-w36",
+      "paths": [
+        "lib/ship-mode.ts",
+        "templates/process/work-loop.md",
+        ".claude/rules/ship-workflow.md",
+        ".claude/commands/work-loop.md",
+        "test/ship-mode.test.ts"
+      ],
+      "issue": 3259
+    },
+    {
+      "owner": "w/3176-rg-w32",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-step.test.ts",
+        "test/finding-population.test.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 3176
+    },
+    {
+      "owner": "w/3220-rg-w38",
+      "paths": [
+        "evals/incident-cases/score.ts",
+        "test/incident-score.test.ts",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3220
+    },
+    {
       "owner": "w/3200-rg-w37",
       "paths": [
         "lib/crc-reading.ts",
