@@ -207,6 +207,7 @@ describe("AC-2: no workflow under .github/workflows resolves Bun from a moving t
       "issue-audit.yml",
       "phase-order.yml",
       "release.yml",
+      "reviewer-eval.yml",
       "specs-placed.yml",
       "status-issue.yml",
       "suite-flake.yml",
