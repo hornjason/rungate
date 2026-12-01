@@ -172,6 +172,8 @@ describe("AC-2: no workflow under .github/workflows resolves Bun from a moving t
     // `claude-review` leaves with the trial reviewer (#2626, #2627).
     // `forge-probe` joined with #1910, which reads on the pinned bun whether
     // the forge behaviours this repository's tools rest on still hold.
+    // `brief-evals` joined with #2605, which installs bun for the script that
+    // decides which brief's eval cases a pull request owes.
     // The running counts above stopped being kept. The list below, not a
     // count in this comment, is what the case asserts (#2750 review), so no
     // count is written here to go stale (#3214 review).
@@ -197,6 +199,7 @@ describe("AC-2: no workflow under .github/workflows resolves Bun from a moving t
       "board-ready.yml",
       "board-sweep.yml",
       "board-walkthrough.yml",
+      "brief-evals.yml",
       "ci-reading.yml",
       "ci.yml",
       "closing-references.yml",
