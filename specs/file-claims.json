@@ -465,6 +465,15 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3289
+    },
+    {
+      "owner": "w/3244-rg-w58",
+      "paths": [
+        "test/crc-m15-contents.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3244
     }
   ]
 }
