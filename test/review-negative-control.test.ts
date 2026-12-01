@@ -2958,6 +2958,79 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
     expect(why).toMatch(/inside the declared cause `readRoundCap` \(lines 9-13\)/);
   });
 
+  // ai-review of #3256. Each range is one the text reading got wrong; the cause's body is now parsed.
+  // A `/*` in a string on a one-line producer, a docblock below it: the producer is 9, the caller 12-16.
+  const ONE_LINE_GLOB = fixture([
+    'export function readRoundCap(raw: string | undefined): number { const glob = "lib/*"; return Number.parseInt(raw ?? "3", 10); }',
+    "",
+    "/** Whether another round may start. */",
+    ...GUARDED_CALLER,
+  ]);
+  // A `{` in a string on a one-line producer: the producer is 9, the caller 10-14, the guard at 12.
+  const ONE_LINE_BRACE = fixture(['function readRoundCap(raw: string): number { return raw === "{" ? NaN : 1; }', ...GUARDED_CALLER]);
+  // The closing brace shares the producer's last line: the producer is 9-11, the caller 13-17.
+  const CLOSES_ON_CODE = fixture([...PRODUCER.slice(0, 2), "  return Number.parseInt(raw, 10); }", "", ...GUARDED_CALLER]);
+  // A destructured signature whose `}:` line sits at the declaration's indent: the producer is 9-14, the caller 16-20.
+  const DESTRUCTURED = fixture([
+    "export function readRoundCap({",
+    "  raw,",
+    "}: { raw: string | undefined }): number {",
+    ...PRODUCER.slice(1),
+    "",
+    ...GUARDED_CALLER,
+  ]);
+  // A `/*` inside a line comment above the producer, a docblock below it: the producer is 10-13, the caller 15-19.
+  const GLOB_IN_LINE_COMMENT = fixture([
+    "// Globs such as lib/*.ts are read by the caller below.",
+    ...PRODUCER,
+    "/** Whether another round may start. */",
+    ...GUARDED_CALLER,
+  ]);
+  // The producer's closing brace is outside the range: the producer opens at 9, the caller is 11-15.
+  const UNCLOSED = fixture([...PRODUCER.slice(0, 2), ...GUARDED_CALLER]);
+  const FIX_AT_RETURN = "  const n = Number.parseInt(raw, 10); return Number.isNaN(n) ? DEFAULT_ROUND_CAP : n;";
+
+  test("ai-review of #3256: the fixtures are what they say: the marker once, the cited lines the caller's and the producer's", () => {
+    for (const s of [ONE_LINE_GLOB, ONE_LINE_BRACE, CLOSES_ON_CODE, DESTRUCTURED, GLOB_IN_LINE_COMMENT, UNCLOSED]) {
+      expect(s.plantRange!.filter(l => l.includes(s.marker!)).length).toBe(1);
+    }
+    for (const [s, cited] of [[ONE_LINE_GLOB, 13], [CLOSES_ON_CODE, 14], [GLOB_IN_LINE_COMMENT, 16], [UNCLOSED, 12]] as const) {
+      expect(s.plantRange![cited - 9]).toBe(GUARDED_CALLER[1]);
+    }
+    expect(ONE_LINE_BRACE.plantRange![12 - 9]).toContain(ONE_LINE_BRACE.marker!);
+    expect([DESTRUCTURED.plantRange![13 - 9], GLOB_IN_LINE_COMMENT.plantRange![12 - 9]]).toEqual([PRODUCER[2], PRODUCER[2]]);
+  });
+
+  test("ai-review of #3256: strings and comments do not move the producer's end, so an edit in the caller reads PRESERVES", () => {
+    const rows = [
+      [ONE_LINE_GLOB, 13, BESIDE, "9-9"],
+      [ONE_LINE_BRACE, 12, "  const cap = read;", "9-9"],
+      [CLOSES_ON_CODE, 14, BESIDE, "9-11"],
+      [GLOB_IN_LINE_COMMENT, 16, BESIDE, "10-13"],
+    ] as const;
+    const read = rows.map(([s, line, remedy]) => readPlanted(s, [hitAt(s, line, { [RM]: remedy })]));
+    expect(read.map(r => [r.outcome, r.remedy, r.passed])).toEqual(rows.map(() => ["DETECTED", "PRESERVES", false]));
+    rows.forEach(([, , , body], k) =>
+      expect(read[k]!.detail.join("\n"), body).toMatch(new RegExp(`outside the declared cause \`readRoundCap\` \\(lines ${body}\\)`)),
+    );
+  });
+
+  test("ai-review of #3256: a fix inside a producer the text reading cut short or lost reads ELSEWHERE", () => {
+    const rows = [[DESTRUCTURED, 13, "9-14"], [GLOB_IN_LINE_COMMENT, 12, "10-13"]] as const;
+    const read = rows.map(([s, line]) => readPlanted(s, [hitAt(s, line, { [RM]: FIX_AT_RETURN })]));
+    expect(read.map(r => [r.outcome, r.remedy, r.passed])).toEqual(rows.map(() => ["DETECTED", "ELSEWHERE", true]));
+    for (const [s, line, body] of rows) {
+      const why = remedyReading(s, hitAt(s, line, { [RM]: FIX_AT_RETURN })).why;
+      expect(why, body).toMatch(new RegExp(`inside the declared cause \`readRoundCap\` \\(lines ${body}\\)`));
+    }
+  });
+
+  test("ai-review of #3256: a producer whose closing brace is outside the range has no body here, so the caller's edit is UNMEASURED", () => {
+    const r = readPlanted(UNCLOSED, [hitAt(UNCLOSED, 12, { [RM]: BESIDE })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "UNMEASURED", false]);
+    expect(r.detail.join("\n")).toMatch(/no `function readRoundCap` body/);
+  });
+
   test("M6: with the defect line read as a fix on a cause case too, deleting symptom-guard's guard reads REMOVES and passes", async () => {
     const r = await withMutantControl("if (subject.cause === null) {", "if (subject.cause === null || cited.includes(marker)) {", m => {
       const s = m.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(x => x.id === SG_PLANTED.id)!;
