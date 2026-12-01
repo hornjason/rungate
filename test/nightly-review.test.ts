@@ -70,7 +70,7 @@ describe("#1667: the committed workflow is the generator's, for this repository'
   test("nightly-review.yml exists and equals what the generator writes from .claude/rungate/config.json", () => {
     const path = join(WORKFLOWS, NIGHTLY_REVIEW_WORKFLOW_FILE);
     expect(existsSync(path), `no ${NIGHTLY_REVIEW_WORKFLOW_FILE}: nothing reviews merged code`).toBe(true);
-    const want = buildNightlyReviewWorkflow(vertexCiConfig(loadRungateConfig(ROOT).ci));
+    const want = buildNightlyReviewWorkflow(loadRungateConfig(ROOT).ci);
     expect(
       committed(),
       `the committed workflow and the generator disagree; run \`bun scripts/nightly-review.ts write\` and commit it`,
@@ -218,11 +218,11 @@ describe("#1667: select writes the list where the reviewer reads it", () => {
       writeFileSync(ghOutput, "");
       const ok = run(["select", "--out-dir", out], {
         GITHUB_OUTPUT: ghOutput,
-        NIGHTLY_REVIEW_PATHS: "lib/config-loader.ts scripts/nightly-review.ts",
+        NIGHTLY_REVIEW_PATHS: "lib/config-loader.ts lib/workflow-actions.ts",
       });
       expect(ok.code, ok.stderr).toBe(0);
       expect(readFileSync(join(out, NIGHTLY_REVIEW_FILES_BASENAME), "utf-8")).toBe(
-        "lib/config-loader.ts\nscripts/nightly-review.ts\n",
+        "lib/config-loader.ts\nlib/workflow-actions.ts\n",
       );
       const outputs = readFileSync(ghOutput, "utf-8");
       expect(outputs).toContain(`dir=${out}\n`);
@@ -311,7 +311,7 @@ describe("#1667: no payload, or an unreadable one, is UNMEASURED and never zero"
         GITHUB_STEP_SUMMARY: summary,
       });
       expect(r.code, r.stderr).toBe(0);
-      expect(r.stdout).toContain("::warning file=lib/a.ts,line=3,title=Nightly review: high::a guard that cannot fail");
+      expect(r.stdout).toContain("::warning file=lib/a.ts,line=3,title=Nightly review (high)::a guard that cannot fail");
       expect(r.stdout).not.toContain(NIGHTLY_REVIEW_UNMEASURED_TITLE);
       expect(readFileSync(summary, "utf-8")).toContain("lib/a.ts");
     } finally {
