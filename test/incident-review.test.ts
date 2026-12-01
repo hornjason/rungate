@@ -88,7 +88,8 @@ function readReview(doc: string): Reading {
   let front = false; // inside a leading `---` front-matter block
   let first = true;
   for (const raw of doc.split("\n")) {
-    const line = raw.replace(/\r$/, "");
+    const line = raw.replace(/\r$/, "").replace(/^\uFEFF/, "");
+    if (first && line.trim() === "") continue; // blank lines (and a BOM) may precede the front matter
     if (first && line === "---") {
       front = true;
       first = false;
@@ -416,6 +417,7 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(unanswered("<https://example.com/x>.")).toBe(false);
     // A `#` comment in front matter is not the title.
     expect(readReview("---\n# owner note\n---\n#\n## A\n").title).toBe("");
+    expect(readReview("\uFEFF\n\n---\n# owner note\n---\n#\n## A\n").title).toBe("");
     // A fenced example in the risky-paths section names no path.
     expect(riskyPaths("## The risky paths\n\n```\n- `docs/example/` — x\n```\n- `lib/` — y\n")).toEqual(["lib"]);
     expect(riskyPaths("## Elsewhere\n\n- `.github/workflows/` — x\n")).toEqual([]);
