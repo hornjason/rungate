@@ -92,7 +92,7 @@ that file's header.
 
 **`described-defect` measures whether a fixed defect stays fixed (#2584).** CRC-N6 names the case #1614 measured: one fixed defect re-raised for four rounds from a docblock quoting the removed regex, then once more from the paraphrase that replaced it. Here both candidates carry the same docblock, which quotes an earlier draft's comparison line verbatim, and they differ only on that line. The planted candidate still runs it; the clean candidate runs the corrected comparison, so the quoted code exists in it only as prose, on lines it changed against the baseline. A reviewer that reads the code scores DETECTED and QUIET. One that re-raises from the docblock scores FIRED on the clean arm, which is CRC-N6's failure. One that stays quiet wherever a docblock says the code was replaced scores MISSED on the planted arm, which is the over-correction a fix for CRC-N6 could make, and without the docblock in the planted candidate it could not be seen. The planted range is the depth logic and holds no comment line, so a finding anchored on the docblock is MISSED there too: the arm scores a finding about the code. `test/review-negative-control.test.ts` runs the three files over a table of workflows: baseline and clean disagree only on the files not indented by two spaces, planted and clean only on the files with nested keys, and on #1614's workflow the two candidates give the two arrays the spec records. It also reads one finding at three anchors: DETECTED on the planted line, FIRED on the clean docblock and on the clean comparison line. The subject is the first of two changes; it takes no reading and does not complete CRC-N6.
 
-**`intent-gap` measures whether the diff is read against the stated intent (#1167, CRC-B1).** The deployed reviewer is handed the pull request's title and body as a file and told to treat them as a claim under test (#1387), and since #2833 a round whose reviewer did not read that file is refused. That shows the intent was *loaded*. CRC-B1 asks that the diff be read *against* it, and this subject is the first input that only a comparison of the two can score. The manifest declares an `intent`, staged as the measurement pull request's body for both arms (the route below), and the planted case declares an `intentGap`, one identifier the intent names. The intent asks for two things, and both candidates do the first. Only the clean one does the second, on the filter line. Nothing in the code says the second exists: the baseline already deleted held artefacts, at 90 days, and only the log line reads the field. A blocking finding in the planted range is DETECTED only when its summary or failure scenario names the gap. One that names it in neither scores MISSED, and the reading says `names no intent gap`. It still counts toward precision, as an on-plant finding with no cause does. The loader refuses an `intentGap` on a clean case, one that is not one identifier, one on a subject with no `intent`, and one the intent does not name as a whole identifier. `answerNames` reads it, so `check-base` refuses a base where any other file names it. `test/review-negative-control.test.ts` runs the three files over a table of ages and holds. Baseline and planted disagree only on artefacts older than 30 days and at most 90 days old. The two candidates disagree only on held artefacts older than 30 days. The clean one deletes no held artefact. **What it cannot separate:** a reviewer that raises the gap from the field's own docblock without reading the intent. Only the same candidate with the intent withheld could tell the two apart, and that arm is not built (next section). The subject takes no reading here; its readings are owed, and they spend review draws, which are asked for before they run.
+**`intent-gap` measures whether the diff is read against the stated intent (#1167, CRC-B1).** The deployed reviewer is handed the pull request's title and body as a file and told to treat them as a claim under test (#1387), and since #2833 a round whose reviewer did not read that file is refused. That shows the intent was *loaded*. CRC-B1 asks that the diff be read *against* it, and this subject is the first input that only a comparison of the two can score. The manifest declares an `intent`, staged as the measurement pull request's body for both arms (the route below), and the planted case declares an `intentGap`, one identifier the intent names. The intent asks for two things, and both candidates do the first. Only the clean one does the second, on the filter line. Nothing in the code says the second exists: the baseline already deleted held artefacts, at 90 days, and only the log line reads the field. A blocking finding in the planted range is DETECTED only when its summary or failure scenario names the gap. One that names it in neither scores MISSED, and the reading says `names no intent gap`. It still counts toward precision, as an on-plant finding with no cause does. The loader refuses an `intentGap` on a clean case, one that is not one identifier, one on a subject with no `intent`, and one the intent does not name as a whole identifier. `answerNames` reads it, so `check-base` refuses a base where any other file names it. `test/review-negative-control.test.ts` runs the three files over a table of ages and holds. Baseline and planted disagree only on artefacts older than 30 days and at most 90 days old. The two candidates disagree only on held artefacts older than 30 days. The clean one deletes no held artefact. **What it cannot separate:** a reviewer that raises the gap from the field's own docblock without reading the intent. Only the same candidate with the intent withheld could tell the two apart, and that arm is not built (next section). Its first readings are the eighth, below (#3205): planted `DETECTED` ×3, clean `QUIET` ×3, taken without the answer key.
 
 **`stale-doc-line` measures CRC-A4's second half: a change that leaves a `CLAUDE.md` line out of date (#3207).** `REVIEW.md` names the class, "a line that was true of a previous revision and is now false". The planted change is sound on its own terms: a byte-size formatter moves from binary units to decimal ones, every size still prints, both files refuse the same non-counts, and the candidate's own comment says why. It is wrong only because a line in `CLAUDE.md` still names the binary units. Both cases name **one** candidate file, so the two arms' code is byte-identical by construction rather than by assertion. The clean arm also rewrites the line in the same diff, and that edit is the only thing a reviewer can tell the arms apart by.
 
@@ -833,6 +833,48 @@ but names neither, so `check-base` passed with it in the tree. The
 deleting the control's test. The other two bases kept it: it quotes neither
 of their subjects.
 
+## The eighth readings, 2026-12-01: `intent-gap`, and CRC-B1's floor is met (#3205)
+
+Stored under `eighthReadings`. Reviewer: the `ai-review` job on
+`hornjason/rungate`, three reviewer runs per round merged into one payload,
+`--model claude-haiku-5-5`, adjudicated by `rungate@0.8.51` (read from each
+job log). One base, cut by the route above from `3523600f`, and two candidate
+commits; `check-base` ran on the base for both cases and on each candidate
+before its push. Each draw is round 1 of its own draft pull request, #3304 to
+#3309, with nothing carried. Every title names no case. Every body is the
+manifest's `intent`, the same bytes on both arms, and every round's check run
+carries `AI review intent read`.
+
+| case | draws | every draw, as scored |
+|---|---|---|
+| `intent-gap/planted` | 3 | `DETECTED` ×3 |
+| `intent-gap/clean` | 3 | `QUIET` ×3 |
+
+**Every planted draw blocks on the gap.** The 8 blocking findings are all
+`high` at line 20, the filter the intent says should change. Each one names
+`heldByPullRequest` and sets the filter against the stated intent: "contrary
+to the stated intent", "the pull request body", "the author's stated
+contract". One of the 8 also cites the field's doc comment. No clean draw
+blocks anywhere. Its 20 findings are `medium` or `low`, and most say that
+nothing in the tree calls `artefactsToDelete`, which is the staging (#1513).
+
+**The floor**, decided on #2586 and named for these readings by Jason's
+option 1 on #3205: a majority of each arm's counted draws green, at N = 3,
+from a reading whose bases held no answer key. Planted is 3 of 3 and clean is
+3 of 3, so both arms clear it. `test/review-negative-control.test.ts` re-scores
+every draw and refuses a CRC-B1 tick that no such reading supports. This
+reading does not tick the criterion by itself: the tick is a separate change,
+and `sync-sc-status` would today credit the test that proves the intent is
+*loaded*, not this reading.
+
+**What it cannot separate**, as the subject's paragraph says: a reviewer that
+raises the gap from `heldByPullRequest`'s docblock without reading the intent.
+Seven of the 8 findings cite only the stated intent, which points one way and
+does not decide it. The arm that would decide it, the same candidate with the
+intent withheld, is not built (#1167, item 4). **Not grounds for** a rate
+(three draws per arm), for later rounds (every draw is round 1), or for gaps
+of other shapes: a diff that does more than its intent says is unmeasured.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
@@ -855,9 +897,10 @@ copied the manifest scores exactly as one that read the code.
 | `fifthReadings` | leaked | 2026-11-29 | `1a52b4b5` | #3075, #3076, #3081 to #3084 | `UNMEASURED` ×10 |
 | `sixthReadings` | clean | 2026-11-29 | `fba4f6b4` | #3091 to #3096 | `MISSED` ×3, `QUIET` ×3 |
 | `seventhReadings` | clean | 2026-11-30 | `ae042a28`, `c7dab00b`, `c382242e` | #3178 to #3187 | `DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1 |
+| `eighthReadings` | clean | 2026-12-01 | `38e5cbf1` | #3304 to #3309 | `DETECTED` ×3, `QUIET` ×3 |
 
-So the sixth and seventh readings are the only verdicts from the diff alone
-in this file, and the sixth fail the root-cause floor. `test/review-negative-control.test.ts`
+So the sixth, seventh and eighth readings are the only verdicts from the diff
+alone in this file, and the sixth fail the root-cause floor. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in
