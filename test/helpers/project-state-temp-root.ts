@@ -69,8 +69,12 @@ export interface TempRootGit {
 export function gitInitTempRoot(root: string): TempRootGit {
   const git = (...args: string[]): string => {
     // `core.hooksPath=/dev/null` and no signing: a user's global config must not reach a scratch repo.
+    // A git hook's GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE would point `-C root` at the outer repository.
+    const env = { ...process.env };
+    for (const k of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete env[k];
     const r = spawnSync("git", ["-C", root, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], {
       encoding: "utf-8",
+      env,
     });
     if (r.status !== 0) throw new Error(`git ${args.join(" ")} exited ${r.status}: ${r.stdout}${r.stderr}`);
     return r.stdout.trim();

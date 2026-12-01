@@ -600,10 +600,18 @@ if (misdated.length > 0) {
  * input to a later check, so its absence is that check's UNMEASURED to report.
  */
 function stampNewSession(s: CurrentSession | undefined): string | null {
-  if (s === undefined || s.base !== undefined || s.written_at !== undefined) return null;
-  const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8" });
-  const committed = git("show", "HEAD:project-state.json");
-  if (committed.status !== 0) return "no record is committed at HEAD to compare the session with";
+  if (s === undefined) return null;
+  // Half a stamp is never completed (a span read from it would be a guess), and never silent.
+  if ((s.base === undefined) !== (s.written_at === undefined)) return "the session carries only one of base and written_at";
+  if (s.base !== undefined) return null;
+  // The record is a few hundred KB and grows; a 1 MiB default buffer would truncate it to an unreadable error.
+  const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024 });
+  // `./` resolves against ROOT, not the repository's top level, so a root inside a larger repository reads its own record.
+  const committed = git("show", "HEAD:./project-state.json");
+  // Bun reports ENOBUFS with status 0 and the output intact, Node with status null: `error` is the signal in both.
+  if (committed.status !== 0 || committed.error) {
+    return committed.error ? `git could not read the record at HEAD (${committed.error.message})` : "no record is committed at HEAD to compare the session with";
+  }
   let previous: unknown;
   try {
     previous = (JSON.parse(committed.stdout) as { session?: { number?: unknown } }).session?.number;
@@ -620,7 +628,7 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
 }
 const unstamped = stampNewSession(state.session);
 if (unstamped !== null) {
-  console.warn(`project-state: session stamp UNMEASURED — ${unstamped}, so session.base and session.written_at are not set.`);
+  console.warn(`project-state: session stamp UNMEASURED — ${unstamped}, so the session is not stamped.`);
 }
 
 // Sync SC status from spec files (promote-only: specs can mark done, never undo)
