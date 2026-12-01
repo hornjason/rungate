@@ -859,9 +859,10 @@ every draw wrote a payload.
 
 **Neither half clears the floor, so CRC-A4 stays open.** Each planted arm
 blocked once in three. The misses are severity, not search. All six planted
-draws found the defect inside the declared range and named the rule: #296
-for the convention break at line 46, and the base's `CLAUDE.md` line for the
-units. The four that missed raised it only at `medium`, two or three times
+draws found the defect inside the declared range. Five named the file the
+rule is in: `CLAUDE.md` for the units, `.claude/rules/key-files.md` for the
+convention break at line 46. The sixth, #3292, framed the break as a
+divergence from `lib/project-state-root.ts` and named no rule file. The four that missed raised it only at `medium`, two or three times
 each, where a block needs `high`. That is how CRC-B2's sixth readings
 failed too. With the seventh readings' two draws, the convention break's
 answer-free planted draws are `DETECTED` 2 of 5, and all five located it.
@@ -894,7 +895,7 @@ of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
 `leaked` when any base held `evals/ai-review-control/subjects/` or
 `test/review-negative-control.test.ts`, the two paths `check-base` refuses;
 `clean` when every base was read for both and held neither; `unknown` when
-none was read. Read on 2026-11-30 with `gh api` from each pull request's
+none was read. Read on 2026-11-30, and the eighth readings' on 2026-12-01, with `gh api` from each pull request's
 recorded base, so none is `unknown`. Every base before the sixth readings'
 held both; `fba4f6b4` held neither. A reading that is not `clean` is `UNMEASURED` as a verdict from the
 diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
@@ -991,6 +992,13 @@ Measured against the leaked entry, `suite-lock-redirect/clean`'s 1 of 2
 would read `REGRESSION`. Its `FIRED` draw is a true finding the baseline
 shares, counted because the refactor moved the line (*The seventh readings*
 above). `described-defect/clean` is measured for the first time.
+
+The eighth readings (2026-12-01, #3268) re-measure `worktree-state-write/clean`
+and read `stale-doc-line/clean` for the first time, `QUIET` 3 of 3 each. They
+do not re-measure `suite-lock-redirect/clean` or `described-defect/clean`, so
+an entry of their own would read `UNMEASURED`. The second entry excludes both
+cases, with that reason, and the next reading that re-measures every clean
+subject can cite them.
 
 #3063 checked this file with a hand-written walk that refused the shapes it
 knew to be wrong. Each of its six review rounds found one more shape the walk

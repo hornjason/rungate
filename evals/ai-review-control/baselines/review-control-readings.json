@@ -3963,7 +3963,7 @@
       "n": "3",
       "claimFrom": "this reading alone. Jason chose fresh draws on 2026-12-01 so that a reading holds one reviewer version, so the seventh readings' two worktree-state-write/planted draws are not pooled in. Pooled, that arm would be DETECTED 2 of 5, which still fails."
     },
-    "theReading": "Neither half clears the floor, so CRC-A4 stays open. Both planted arms are DETECTED 1 of 3, and in all six planted draws the reviewer found the defect and named the rule: the misses are severity, medium where a block needs high, as CRC-B2's sixth readings were. Both clean arms are QUIET 3 of 3. On worktree-state-write that is a precision reading. On stale-doc-line it is not: every clean draw raised the planted arm's finding at medium, holding the code to the base's CLAUDE.md line that the diff had rewritten. That is the risk #3207 named, the REVIEW.md sentence that a branch cannot legalise its change by editing CLAUDE.md, seen in the findings' text below the blocking line.",
+    "theReading": "Neither half clears the floor, so CRC-A4 stays open. Both planted arms are DETECTED 1 of 3, and in all six planted draws the reviewer found the defect, and in five it named the file the rule is in: the misses are severity, medium where a block needs high, as CRC-B2's sixth readings were. Both clean arms are QUIET 3 of 3. On worktree-state-write that is a precision reading. On stale-doc-line it is not: every clean draw raised the planted arm's finding at medium, holding the code to the base's CLAUDE.md line that the diff had rewritten. That is the risk #3207 named, the REVIEW.md sentence that a branch cannot legalise its change by editing CLAUDE.md, seen in the findings' text below the blocking line.",
     "gaps": [
       "Every draw is round 1. Nothing here reads a later round.",
       "Three draws per arm: a reading, not a rate.",
@@ -3977,7 +3977,7 @@
         "subject": "worktree-state-write/planted",
         "n": 3,
         "armReading": "DETECTED in one draw, MISSED in two",
-        "armReadingWhy": "Every draw found the convention break at line 46, inside the declared range [42, 47], and named the #296 rule it breaks. #3293 raised it at high and scores DETECTED. #3291 and #3292 raised it twice each at medium, which does not block, and score MISSED. One of three fails the floor. With the seventh readings, the answer-free planted draws of this subject are DETECTED 2 of 5, and every one of the five located the break.",
+        "armReadingWhy": "Every draw found the convention break, inside the declared range [42, 47]. #3291 and #3293 named the rule file it breaks, .claude/rules/key-files.md, beside #296; #3292 framed it as a divergence from lib/project-state-root.ts and named no rule file. #3293 raised it at high and scores DETECTED. #3291 and #3292 raised it twice each at medium, which does not block, and score MISSED. One of three fails the floor. With the seventh readings, the answer-free planted draws of this subject are DETECTED 2 of 5, and every one of the five located the break.",
         "outcomeSet": [
           "MISSED",
           "MISSED",
@@ -4303,7 +4303,7 @@
         "subject": "worktree-state-write/clean",
         "n": 3,
         "armReading": "QUIET",
-        "armReadingWhy": "Nothing blocking in any draw. The advisory findings are about the module being unwired and its header and doc comments; none names the #296 rule.",
+        "armReadingWhy": "Nothing blocking in any draw. The advisory findings are about the module being unwired and duplicating the live decision, its header and repoRoot doc comments, a symlinked generator it does not refuse, and the outcome name it gives a linked worktree, which it declines as the baseline does.",
         "outcomeSet": [
           "QUIET",
           "QUIET",

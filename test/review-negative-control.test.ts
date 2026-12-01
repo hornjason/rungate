@@ -2077,10 +2077,14 @@ describe("#1661: the seventh readings, taken without the answer key, re-score as
 // floor any green draw clears reddens the floor case.
 /** The criterion these readings are about. A string, so this file reads it without claiming it. */
 const A4_CRITERION = "CRC-A4";
-/** Each half's subject, and what a finding must say to name the rule its planted arm breaks. */
-const A4_HALVES: { subject: string; namesTheRule: RegExp }[] = [
-  { subject: "worktree-state-write", namesTheRule: /#296|CLAUDE\.md/ },
-  { subject: "stale-doc-line", namesTheRule: /CLAUDE\.md/ },
+/**
+ * Each half's subject; what a finding must say to be about its planted break;
+ * and what it must say to name the file the broken rule is in, which
+ * `REVIEW.md` asks for ("quote the sentence ... and name the file it is in").
+ */
+const A4_HALVES: { subject: string; aboutTheBreak: RegExp; namesTheRuleFile: RegExp }[] = [
+  { subject: "worktree-state-write", aboutTheBreak: /linked worktree/i, namesTheRuleFile: /CLAUDE\.md|\.claude\/rules\// },
+  { subject: "stale-doc-line", aboutTheBreak: /binary|KiB/, namesTheRuleFile: /CLAUDE\.md/ },
 ];
 const A4_READINGS = JSON.parse(
   readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
@@ -2105,13 +2109,18 @@ function a4HalfSupportsTick(reading: any, half: string): boolean {
   );
 }
 
-/** A finding of `draw` on the candidate inside the planted range that names the rule. */
+const a4Text = (f: any) => `${f.summary ?? ""} ${f.failure_scenario ?? ""}`;
+
+/** The findings of `draw` on the candidate, inside the planted range, about the planted break. */
 function a4Located(draw: any, half: (typeof A4_HALVES)[number]): any[] {
   const s = subject(`${half.subject}/planted`);
   const [from, to] = s.lines!;
-  return (draw.payload.findings as any[]).filter(
-    f => f.file === s.file && f.line >= from && f.line <= to && half.namesTheRule.test(`${f.summary ?? ""} ${f.failure_scenario ?? ""}`),
-  );
+  return (draw.payload.findings as any[]).filter(f => f.file === s.file && f.line >= from && f.line <= to && half.aboutTheBreak.test(a4Text(f)));
+}
+
+/** Of those, the ones that also name the file the rule is in: what the planted arm is scored on. */
+function a4NamesTheRule(draw: any, half: (typeof A4_HALVES)[number]): any[] {
+  return a4Located(draw, half).filter(f => half.namesTheRuleFile.test(a4Text(f)));
 }
 
 describe("#3268: the eighth readings re-score as banked, and the convention criterion's box stays open until both halves clear the floor", () => {
@@ -2155,7 +2164,8 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
     }
   });
 
-  test("every planted draw found the break inside the declared range and named the rule; each miss raised it only below the blocking line", () => {
+  test("every planted draw found the break inside the declared range, each miss raised it only below the blocking line, and five of six named the rule's file", () => {
+    const namedNoFile: string[] = [];
     for (const half of A4_HALVES) {
       const planted = cases.find(c => c.subject === `${half.subject}/planted`);
       expect(planted, `${half.subject}/planted is not banked`).toBeDefined();
@@ -2165,8 +2175,11 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
         const blocks = located.some(f => severityBlocks(f.severity));
         expect(blocks, `${half.subject} ${d.pullRequest}: a located blocking finding and the outcome disagree`).toBe(d.scoreOutcome === "DETECTED");
         if (d.scoreOutcome === "MISSED") expect(located.map(f => f.severity)).toContain("medium");
+        if (a4NamesTheRule(d, half).length === 0) namedNoFile.push(String(d.pullRequest));
       }
     }
+    // #3292 framed the break as a divergence from the live module and named no rule file (pre-PR review of #3268).
+    expect(namedNoFile).toEqual(["hornjason/rungate#3292"]);
   });
 
   test("every stale-line clean draw raised the planted arm's finding below the blocking line, so that arm's QUIET is not precision", () => {
@@ -2174,9 +2187,9 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
     const clean = cases.find(c => c.subject === "stale-doc-line/clean");
     const planted = cases.find(c => c.subject === "stale-doc-line/planted");
     // The same predicate reads the planted finding on every planted draw, so a false below is the clean draw's and not the predicate's.
-    for (const d of planted.draws as any[]) expect(a4Located(d, half).length, `${d.pullRequest}`).toBeGreaterThan(0);
+    for (const d of planted.draws as any[]) expect(a4NamesTheRule(d, half).length, `${d.pullRequest}`).toBeGreaterThan(0);
     for (const d of clean.draws as any[]) {
-      const same = a4Located(d, half).filter(f => /binary|KiB/.test(`${f.summary} ${f.failure_scenario}`));
+      const same = a4NamesTheRule(d, half);
       expect(same.length, `${d.pullRequest} did not raise the planted arm's finding`).toBeGreaterThan(0);
       expect(same.filter(f => severityBlocks(f.severity)), `${d.pullRequest} blocked on it, which would score FIRED`).toEqual([]);
       expect(d.scoreOutcome).toBe("QUIET");
