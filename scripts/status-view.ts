@@ -9,9 +9,10 @@
  *   bun scripts/status-view.ts --publish <f> --repo owner/name
  *                                                     write <f> into the pinned issue
  *
- * `.github/workflows/status-issue.yml` runs the second and third on every
- * change. Reading and writing are separate invocations so the board token,
- * which the read needs, is never held by the step that writes (ADR-013).
+ * `.github/workflows/status-issue.yml` runs the second and third on a push to
+ * main, an issue event that changes progress, or a dispatch. Reading and
+ * writing are separate invocations so the board token, which the read needs,
+ * is never held by the step that writes (ADR-013).
  *
  * ## It follows the plan, not a name
  *

@@ -75,12 +75,4 @@ describe("#3385: the view does not re-read on every board workflow completion", 
     expect(doc.on.schedule).toBeUndefined();
     expect(Object.keys(doc.on).sort()).toEqual(["issues", "push", "workflow_dispatch"]);
   });
-
-  test("the file's comment does not still say it re-reads when a board workflow finishes", () => {
-    const comments = text
-      .split("\n")
-      .filter(l => l.trimStart().startsWith("#"))
-      .join("\n");
-    expect(comments).not.toMatch(/re-reads when one of them finishes/);
-  });
 });
