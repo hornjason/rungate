@@ -40,7 +40,13 @@ import {
   readRevertRate,
   runGit,
   windowStart,
+  READS_DISAGREE,
+  NUMSTAT_FORMAT,
+  REF_UNREAD,
+  readOutcomeRecord,
+  type GitRunner,
 } from "../lib/revert-rate";
+import { CLEAN_OUTCOMES_PER_STEP, SETTLE_DAYS, ceilingsFromEvidence, classifyChange } from "../lib/risk-tier";
 import { EXIT_REFUSED } from "../scripts/revert-rate";
 
 const ROOT = join(import.meta.dir, "..");
@@ -456,3 +462,164 @@ describe("#1660 revert rate: the command", () => {
   }, CASE_TIMEOUT);
 });
 
+
+// ── #3105: the outcome record tier ceilings loosen against ───────
+
+/** One commit writing `files` (each `lines` lines long) at a fixed instant. Returns its sha. */
+function commitFiles(dir: string, message: string, date: string, files: readonly string[], lines = 1): string {
+  for (const f of files) writeFileSync(join(dir, f), `${"x\n".repeat(lines)}${fileSeq++}\n`);
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "-m", message], date);
+  return git(dir, ["rev-parse", "HEAD"]);
+}
+
+describe("#3105 outcome record: what each merge changed, and what reverted it", () => {
+  test("OR-1: each merge's files, lines and reverts, oldest first, with the commands that read them", () => {
+    const dir = repo("outcomes");
+    const one = commitFiles(dir, "One file (#1)", jan(2), ["a.txt"], 2);
+    const two = commitFiles(dir, "Two files (#2)", jan(3), ["b.txt", "c.txt"], 4);
+    git(dir, ["revert", "--no-edit", one], jan(4));
+    const rev = git(dir, ["rev-parse", "HEAD"]);
+    const tip = rev;
+
+    const r = readOutcomeRecord(dir, WHOLE, { now: () => new Date("2026-02-01T00:00:00Z") });
+    expect(r.unmeasuredReasons).toEqual([]);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.outcomes.map(({ date, ...o }) => ({ ...o, at: Date.parse(date) }))).toEqual([
+      { sha: one, changedFiles: ["a.txt"], linesChanged: 3, reverts: null, at: Date.parse(jan(2)) },
+      { sha: two, changedFiles: ["b.txt", "c.txt"], linesChanged: 10, reverts: null, at: Date.parse(jan(3)) },
+      { sha: rev, changedFiles: ["a.txt"], linesChanged: 3, reverts: [one], at: Date.parse(jan(4)) },
+    ]);
+    // With no `until`, the record is read as of the moment of reading; with one, as of it.
+    expect(r.asOf).toBe("2026-02-01T00:00:00Z");
+    expect(readOutcomeRecord(dir, { ...WHOLE, until: jan(3) }).asOf).toBe(jan(3));
+    // The ref is pinned first, so both reads see one window of one history.
+    expect(r.commands[0]).toBe(`git -C ${dir} rev-parse --verify 'main^{commit}'`);
+    expect(r.commands).toContain(
+      `git -C ${dir} log --first-parent --since=${WHOLE.since} --format=${LOG_FORMAT} ${tip} --`,
+    );
+    expect(r.commands.at(-1)).toBe(
+      `git -C ${dir} -c core.quotePath=false log --first-parent --diff-merges=first-parent --no-renames ` +
+        `--since=${WHOLE.since} --format=${NUMSTAT_FORMAT} --numstat ${tip} --`,
+    );
+  }, CASE_TIMEOUT);
+
+  test("OR-2: a binary file's lines are unknown, and a rename names both paths", () => {
+    const dir = repo("binary-rename");
+    commitFiles(dir, "Base (#1)", jan(2), ["old.txt"], 3);
+    writeFileSync(join(dir, "blob.bin"), Buffer.from([0, 1, 2, 0, 255]));
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "A binary (#2)"], jan(3));
+    git(dir, ["mv", "old.txt", "new.txt"]);
+    git(dir, ["commit", "-q", "-m", "A rename (#3)"], jan(4));
+
+    const r = readOutcomeRecord(dir, WHOLE);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.outcomes.map(o => [o.changedFiles, o.linesChanged])).toEqual([
+      [["old.txt"], 4],
+      [["blob.bin"], null],
+      // A move out of a sensitive directory touches it: both sides are changed paths.
+      [["new.txt", "old.txt"], 8],
+    ]);
+  }, CASE_TIMEOUT);
+
+  test("OR-3: a merge commit's change is what it brought in, read against its first parent", () => {
+    const dir = repo("merge-commit");
+    commitFiles(dir, "Base (#1)", jan(2), ["base.txt"]);
+    git(dir, ["checkout", "-q", "-b", "feature"]);
+    commitFiles(dir, "part one", jan(3), ["p1.txt"]);
+    commitFiles(dir, "part two", jan(4), ["p2.txt"]);
+    git(dir, ["checkout", "-q", "main"]);
+    git(dir, ["merge", "-q", "--no-ff", "-m", "Merge pull request #2 from fixture/feature", "feature"], jan(5));
+
+    const r = readOutcomeRecord(dir, WHOLE);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.outcomes.map(o => o.changedFiles)).toEqual([["base.txt"], ["p1.txt", "p2.txt"]]);
+  }, CASE_TIMEOUT);
+
+  test("OR-4: a subject-only revert is a revert that names nothing", () => {
+    const dir = repo("subject-only");
+    commitFiles(dir, "The change (#1)", jan(2), ["a.txt"]);
+    commitFiles(dir, 'Revert "The change (#1)" (#2)', jan(3), ["a.txt"]);
+    const r = readOutcomeRecord(dir, WHOLE);
+    expect(r.outcomes.map(o => o.reverts)).toEqual([null, []]);
+  }, CASE_TIMEOUT);
+
+  test("OR-5: a history the revert reading could not read is an UNMEASURED record with no outcomes", () => {
+    const notRepo = scratchDir("outcomes-not-a-repo");
+    const unknownRef = repo("outcomes-unknown-ref");
+    commitFiles(unknownRef, "One (#1)", jan(2), ["a.txt"]);
+    const empty = repo("outcomes-no-merges");
+    commitFiles(empty, "Before the window (#1)", "2025-06-01T12:00:00Z", ["a.txt"]);
+    for (const [dir, ref, reason] of [
+      [notRepo, "main", REF_UNREAD],
+      [unknownRef, "no-such-branch", REF_UNREAD],
+      [empty, "main", NO_MERGES_IN_WINDOW],
+    ] as const) {
+      const r = readOutcomeRecord(dir, { ...WHOLE, ref });
+      expect(r.reading, dir).toBe("UNMEASURED");
+      expect(r.outcomes, dir).toEqual([]);
+      expect(r.unmeasuredReasons.join("\n"), dir).toContain(reason);
+    }
+  }, CASE_TIMEOUT);
+
+  test("OR-6: when the two reads of the window disagree on its merges, the record is UNMEASURED", () => {
+    const dir = repo("outcomes-disagree");
+    const one = commitFiles(dir, "One (#1)", jan(2), ["a.txt"]);
+    commitFiles(dir, "Two (#2)", jan(3), ["b.txt"]);
+    git(dir, ["revert", "--no-edit", one], jan(4));
+    const rev = git(dir, ["rev-parse", "HEAD"]);
+    /** The real runner, with the size read's output rewritten. */
+    const sizeRead = (rewrite: (records: string[]) => string[]): GitRunner => (root, args) => {
+      const r = runGit(root, args);
+      if (!args.includes("--numstat")) return r;
+      return { ...r, out: rewrite(r.out.split("\x1e").filter(Boolean)).map(x => `\x1e${x}`).join("") };
+    };
+    // The size read loses its newest merge, as a ref moving between reads would.
+    const fewer = readOutcomeRecord(dir, WHOLE, { git: sizeRead(recs => recs.slice(1)) });
+    // Same count, but the revert is not among the size read's merges: replayed,
+    // it would be a clean merge, and the count alone cannot see it.
+    const swapped = readOutcomeRecord(dir, WHOLE, {
+      git: sizeRead(recs => [recs[0]!.replace(rev, "f".repeat(40)), ...recs.slice(1)]),
+    });
+    // A line git printed that is not a --numstat line: the change was read in part.
+    const garbled = readOutcomeRecord(dir, WHOLE, {
+      git: sizeRead(recs => [`${recs[0]!}not a numstat line\n`, ...recs.slice(1)]),
+    });
+    for (const [r, reason] of [[fewer, READS_DISAGREE], [swapped, READS_DISAGREE], [garbled, GIT_LOG_FAILED]] as const) {
+      expect(r.reading).toBe("UNMEASURED");
+      expect(r.outcomes).toEqual([]);
+      expect(r.unmeasuredReasons.join("\n")).toContain(reason);
+    }
+    expect(swapped.unmeasuredReasons.join("\n")).toContain(rev);
+    // The control: the same repository, read straight, is MEASURED.
+    expect(readOutcomeRecord(dir, WHOLE).outcomes).toHaveLength(3);
+  }, CASE_TIMEOUT);
+
+  test("OR-7: read through this reader, settled clean merges loosen LOW and a git revert snaps it back", () => {
+    const dir = repo("outcomes-ceilings");
+    for (let i = 0; i < CLEAN_OUTCOMES_PER_STEP; i++) {
+      commitFiles(dir, `Small change (#${i})`, `2026-01-01T12:${String(i).padStart(2, "0")}:00Z`, [`s${i}.txt`]);
+    }
+    // Landed after every small change has stood SETTLE_DAYS, so LOW has
+    // loosened by then and six files merge at LOW.
+    expect(Date.parse(jan(10)) - Date.parse("2026-01-01T12:19:00Z")).toBeGreaterThan(SETTLE_DAYS * 86_400_000);
+    const six = Array.from({ length: 6 }, (_, i) => `wide${i}.txt`);
+    const wide = commitFiles(dir, "Six files (#90)", jan(10), six);
+    const change = { changedFiles: six, linesChanged: 12 };
+    const asOf = { now: () => new Date("2026-03-01T00:00:00Z") };
+
+    const before = ceilingsFromEvidence(readOutcomeRecord(dir, WHOLE, asOf));
+    expect([before.evidence, before.tiers.low.step, before.tiers.low.outcomes]).toEqual([
+      "MEASURED",
+      1,
+      CLEAN_OUTCOMES_PER_STEP + 1,
+    ]);
+    expect(classifyChange(change, readOutcomeRecord(dir, WHOLE, asOf)).tier).toBe("low");
+
+    git(dir, ["revert", "--no-edit", wide], jan(11));
+    const after = ceilingsFromEvidence(readOutcomeRecord(dir, WHOLE, asOf));
+    expect([after.tiers.low.step, after.tiers.low.reverts, after.unattributedReverts]).toEqual([0, 1, []]);
+    expect(classifyChange(change, readOutcomeRecord(dir, WHOLE, asOf)).tier).toBe("medium");
+  }, CASE_TIMEOUT);
+});
