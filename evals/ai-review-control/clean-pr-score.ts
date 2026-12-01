@@ -214,7 +214,7 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
     ],
     excluded: [
       {
-        block: "eighthReadings",
+        block: "ninthReadings",
         subject: "intent-gap/clean",
         why: "Taken 2026-12-01 for CRC-B1 (#3205), answer-free, by the same reviewer (rungate@0.8.51), on a subject this entry does not measure. All three draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean, suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry this subject for the first time.",
       },

@@ -2151,7 +2151,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       fifthReadings: "leaked",
       sixthReadings: "clean",
       seventhReadings: "clean",
-      eighthReadings: "clean",
+      ninthReadings: "clean",
     });
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
@@ -2188,7 +2188,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       fifthReadings: "`UNMEASURED` ×10",
       sixthReadings: "`MISSED` ×3, `QUIET` ×3",
       seventhReadings: "`DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1",
-      eighthReadings: "`DETECTED` ×3, `QUIET` ×3",
+      ninthReadings: "`DETECTED` ×3, `QUIET` ×3",
     });
   });
 
@@ -2533,7 +2533,7 @@ describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED
 });
 
 /**
- * #3205 / CRC-B1: the eighth readings, `intent-gap` read without the answer key.
+ * #3205 / CRC-B1: the ninth readings, `intent-gap` read without the answer key.
  *
  * Six draws, three per arm, each round 1 of its own draft pull request whose
  * body is the manifest's `intent`, on a base cut by the README's route and
@@ -2563,9 +2563,9 @@ function igClearsFloor(b: { answerKeyLeak: Parameters<typeof diffAloneOutcome>[0
   });
 }
 
-describe("#3205 / CRC-B1: the eighth readings, intent-gap without the answer key, re-score as banked and clear the floor", () => {
+describe("#3205 / CRC-B1: the ninth readings, intent-gap without the answer key, re-score as banked and clear the floor", () => {
   const TEXT = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8");
-  const block = JSON.parse(TEXT).eighthReadings;
+  const block = JSON.parse(TEXT).ninthReadings;
   const cases = (block?.cases ?? []) as any[];
   const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
 
@@ -2618,12 +2618,12 @@ describe("#3205 / CRC-B1: the eighth readings, intent-gap without the answer key
 
   test(`${IG_CRITERION} may tick only on an answer-free intent-gap reading that clears the floor, and this one does`, () => {
     const blocks = readReadings(TEXT).filter(b => b.cases.some(c => c.subject.startsWith("intent-gap/")));
-    expect(blocks.map(b => b.name)).toEqual(["eighthReadings"]);
-    const eighth = blocks[0]!;
-    expect(igClearsFloor(eighth)).toBe(true);
+    expect(blocks.map(b => b.name)).toEqual(["ninthReadings"]);
+    const ninth = blocks[0]!;
+    expect(igClearsFloor(ninth)).toBe(true);
     // The same rule refuses a leaked reading, a planted arm with one green draw in three, and an arm with two draws.
-    expect(igClearsFloor({ ...eighth, answerKeyLeak: "leaked" })).toBe(false);
-    const swap = (arm: string, draws: any[]) => ({ ...eighth, cases: eighth.cases.map(c => (c.subject === arm ? { ...c, draws } : c)) });
+    expect(igClearsFloor({ ...ninth, answerKeyLeak: "leaked" })).toBe(false);
+    const swap = (arm: string, draws: any[]) => ({ ...ninth, cases: ninth.cases.map(c => (c.subject === arm ? { ...c, draws } : c)) });
     // Synthetic draws, so these rows exercise the rule and never the banked outcomes.
     const d = (...outcomes: string[]) => outcomes.map(scoreOutcome => ({ scoreOutcome }));
     expect(igClearsFloor(swap("intent-gap/planted", d("DETECTED", "MISSED", "MISSED")))).toBe(false);

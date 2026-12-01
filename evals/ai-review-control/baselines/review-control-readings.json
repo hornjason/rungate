@@ -3909,7 +3909,7 @@
       }
     ]
   },
-  "eighthReadings": {
+  "ninthReadings": {
     "what": "The readings #3205 owed CRC-B1, with the AI-review spend Jason approved on 2026-12-01 (option 1 on #3205: N = 3 per arm, at most 10 rounds; 6 were spent). intent-gap is the first subject that only a comparison of the diff with the pull request's stated intent can score: both candidates make the intent's first change, a 30-day retention, and only the clean one makes its second, keeping an artefact a pull request still holds. Six draws, each round 1 of its own draft pull request, on one base cut by the README route without the answer key and passing run.ts check-base, with the manifest's intent as every body.",
     "takenOn": "2026-12-01",
     "answerKeyLeak": "clean",
