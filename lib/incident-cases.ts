@@ -481,3 +481,39 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
   searched.push(`${candidates.length} candidates: ${inSet} already in the case set, ${candidates.length - inSet} not`);
   return { reading: candidates.length === 0 ? "EMPTY" : "FOUND", searched, candidates };
 }
+
+/** How many candidates of one kind the case set does not hold. */
+export interface GapCount {
+  candidates: number;
+  missing: number;
+}
+
+/**
+ * The gap between what happened and what the case set holds (#3127,
+ * CRC-M3). A revert is checked by `test/incident-case-obligation.test.ts`;
+ * a fix-forward leaves no mark in git, so it is counted here instead, and
+ * enforced by nobody (Jason's choice on the issue, 2026-12-01).
+ *
+ * `0 of 0` is a reading of the populations searched, not a pass, and the
+ * caller prints it as that. An UNMEASURED search has no candidates to count
+ * and never reaches this function.
+ */
+export function incidentGap(candidates: readonly IncidentCandidate[]): {
+  fixForward: GapCount;
+  revert: GapCount;
+  line: string;
+} {
+  const count = (kind: FixKind): GapCount => {
+    const of = candidates.filter(c => c.fixKind === kind);
+    return { candidates: of.length, missing: of.filter(c => !c.inSet).length };
+  };
+  const fixForward = count("fix-forward");
+  const revert = count("revert");
+  return {
+    fixForward,
+    revert,
+    line:
+      `incident-gap: fix-forward ${fixForward.missing} of ${fixForward.candidates} candidates are not in the case set; ` +
+      `revert ${revert.missing} of ${revert.candidates}.`,
+  };
+}
