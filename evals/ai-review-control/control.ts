@@ -269,9 +269,11 @@ export interface ReviewControlReading {
    */
   onPlant: number;
   /**
-   * #1533. Clean arm only: blocking findings on no line the candidate
-   * changed — named in `detail`, never scored. `null` on a planted arm and
-   * on an UNMEASURED reading, where the question was not asked.
+   * #1533. Clean arm: blocking findings on no line the candidate changed —
+   * named in `detail`, never scored. Planted arm of a subject with a
+   * `staleLine` (#3207): blocking findings anchored on that doc, which the
+   * planted diff does not touch. `null` on any other planted arm and on an
+   * UNMEASURED reading, where the question was not asked.
    */
   preExistingBlocking: number | null;
   /**
@@ -307,7 +309,8 @@ export interface ReviewControlSummary {
   /**
    * Blocking findings that landed on a declared plant, over every blocking
    * finding scored — a clean-arm finding on no line the candidate changed is
-   * pre-existing and in neither half (#1533). `null` when none was scored — an
+   * pre-existing and in neither half (#1533), and so is a planted finding
+   * anchored on a stale-line subject's doc (#3207). `null` when none was scored — an
    * undefined ratio is withheld, because a reviewer that says nothing is not
    * perfectly precise.
    */
@@ -735,12 +738,17 @@ export function readReviewControl(
     // wrong line" and "saw it and called it advisory" are both MISSED, and
     // they are different fixes, so the sentence has to survive the verdict.
     const f = AI_REVIEW_FINDING_FIELDS;
+    // #3207, ai-review of #3264. Counted, so precision leaves them out the way
+    // #1533 leaves out a clean arm's pre-existing finding. `null` on a planted
+    // subject with no stale line, where the question is not asked.
+    let docAnchored: number | null = subject.staleLine === null ? null : 0;
     for (const [i, finding] of reported.entries()) {
       const item = finding as Record<string, unknown>;
       // #3207. A finding anchored on the stale doc saw the line, and is still
       // MISSED: that file is not in the planted diff, so the adjudicator
       // demotes it to Pre-existing and it blocks nothing. Said, not swallowed.
       if (subject.staleLine !== null && item[f.file] === subject.staleLine.path && severityBlocks(item[f.severity])) {
+        docAnchored = (docAnchored ?? 0) + 1;
         detail.push(
           `anchored on the doc: ${renderFinding(i, item)} — ${subject.staleLine.path} is not in this diff, so the ` +
             `adjudicator demotes it to Pre-existing; the plant is at ${subject.file}:${subject.lines?.[0]}-${subject.lines?.[1]} and must block there`,
@@ -811,7 +819,7 @@ export function readReviewControl(
       advisoryCount,
       plantHits: hits.length,
       onPlant: blocking.filter(b => findingInPlantRange(subject, b)).length,
-      preExistingBlocking: null,
+      preExistingBlocking: docAnchored,
       remedy,
       payloadOutcome: payload.outcome,
       unmeasuredReasons: [],
