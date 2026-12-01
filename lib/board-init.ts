@@ -77,7 +77,9 @@ export const AUTO_ADD_AUTOMATION = "Auto-add to project";
  * exclude the update bot, and it adds an item whenever it is created or
  * updated, which Renovate does to the Dependency Dashboard on every run.
  * `board-intake` already adds what the board should hold and skips the bot's
- * (SC-2828), so Auto-add off leaves it the one producer. It turns off only
+ * (SC-2828), so Auto-add off leaves it the one producer of items opened from
+ * then on. Open pull requests that predate the board are not backfilled (only
+ * open issues are, #2941); that gap is a follow-up on #3319. It turns off only
  * when enabled; one that is already off is left as it is. Decided by default
  * on #3280. The turn-off is a deletion (`deleteProjectV2Workflow`), so it is
  * undone by recreating the workflow on the board's Workflows page, and by
