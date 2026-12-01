@@ -165,6 +165,7 @@ const reading = readPrePrEvidence(parsed.prs, args.criterion, testCommand, {
   until: args.until,
   // A saved page is checked against the -L it was saved with, as a fetched page is against the one it asked for.
   limit: args.limit ?? DEFAULT_LIMIT,
+  saved: args.from !== undefined,
   malformed: parsed.malformed,
 });
 process.stdout.write(renderPrePrEvidenceReading(reading));

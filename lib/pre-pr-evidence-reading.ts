@@ -103,6 +103,12 @@ export interface ReadingOptions {
    * filled `GITHUB_SEARCH_CAP` when the limit is larger, may not reach back to `since`.
    */
   readonly limit?: number;
+  /**
+   * The page was read from a saved file, not fetched. Only the advice a filled
+   * page prints changes: a larger limit over the same file reads the same rows,
+   * so it must be saved again.
+   */
+  readonly saved?: boolean;
   /** Elements the parser could not read; each is an unmeasured row. */
   readonly malformed?: readonly MalformedPullRequest[];
 }
@@ -211,14 +217,21 @@ export function readPrePrEvidence(
   const capped = options.limit !== undefined && options.limit >= GITHUB_SEARCH_CAP;
   const fill = options.limit === undefined ? undefined : Math.min(options.limit, GITHUB_SEARCH_CAP);
   if (fill !== undefined && total >= fill) {
+    // Every row the page holds counts, whatever the window keeps, so a saved page is fixed only by saving it again.
+    const advice = capped
+      ? options.saved
+        ? "Save it again over a narrower window, with gh's --search merged:<start>..<end>."
+        : "Narrow the window with its start and end."
+      : options.saved
+        ? "Save it again with a larger -L, and pass that as the limit: a larger limit over the same file reads the same rows."
+        : "Raise the limit.";
+    const held = capped
+      ? `GitHub's search cap of ${GITHUB_SEARCH_CAP} (the limit was ${options.limit})`
+      : `its limit of ${options.limit}`;
     return {
       ...counted,
       reading: "UNMEASURED",
-      reason: capped
-        ? `the page held ${total} pull requests, GitHub's search cap of ${GITHUB_SEARCH_CAP} (the limit was ` +
-          `${options.limit}), so it may not reach back to the start of the window. Narrow the window with its start and end.`
-        : `the page held ${total} pull requests, its limit of ${options.limit}, so it may not reach back to the ` +
-          `start of the window. Raise the limit.`,
+      reason: `the page held ${total} pull requests, ${held}, so it may not reach back to the start of the window. ${advice}`,
     };
   }
   if (owed === 0) {

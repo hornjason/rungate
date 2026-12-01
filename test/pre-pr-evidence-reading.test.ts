@@ -165,6 +165,20 @@ describe("a reading that could not be taken says so", () => {
     expect(full.reason).toContain("GitHub's search cap of 1000");
     // The control: one row short of the cap is a page GitHub did not cut, so the refusal above is the cap's.
     expect(readPrePrEvidence(page(999), A1, CMD, { limit: 5000 }).reading).toBe("MEASURED");
+    // At the largest limit the script accepts, the cap is what bound the page, so the advice is not one the parser refuses.
+    const atCap = readPrePrEvidence(page(1000), A1, CMD, { limit: 1000 }).reason;
+    expect(atCap).toContain("GitHub's search cap of 1000");
+    expect(atCap).not.toContain("Raise the limit");
+  });
+
+  test("a filled saved page is told to be saved again, never to raise a limit that would re-read the same rows", () => {
+    const window = [pr(1, true), pr(2, true), pr(3, true)];
+    const filled = readPrePrEvidence(window, A1, CMD, { limit: 3, saved: true });
+    expect(filled.reading).toBe("UNMEASURED");
+    expect(filled.reason).toContain("Save it again with a larger -L");
+    expect(filled.reason).not.toContain("Raise the limit");
+    const capped = readPrePrEvidence(Array.from({ length: 1000 }, (_, i) => pr(i + 1, true)), A1, CMD, { limit: 1000, saved: true });
+    expect(capped.reason).toContain("Save it again over a narrower window");
   });
 
   test("pull requests merged after the window's end are dropped, so a re-take reads the same cohort", () => {
@@ -371,6 +385,9 @@ describe("the script", () => {
   test("a saved page that filled the --limit it was saved with is refused, as a fetched page is", () => {
     const filled = run("--from", savedPage(30), "--limit", "30", "--since", "2026-11-23T00:00:00Z", "--project", ROOT);
     expect(filled.stderr.toString()).toContain("UNMEASURED: the page held 30 pull requests, its limit of 30");
+    // Raising --limit over the same file would read the same 30 rows MEASURED, so that is not the advice.
+    expect(filled.stderr.toString()).toContain("Save it again with a larger -L");
+    expect(filled.stderr.toString()).not.toContain("Raise the limit");
     expect(filled.exitCode).not.toBe(0);
     // The control: one row short of the limit is a page gh did not cut, so the refusal above is the fill check's.
     const short = run("--from", savedPage(29), "--limit", "30", "--since", "2026-11-23T00:00:00Z", "--project", ROOT);
