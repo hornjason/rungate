@@ -253,8 +253,8 @@ Among unplaced cards the order is the milestone's due date, then how many open
 issues each unblocks, then the lowest number, and `work-this-next` still ranks
 first. To focus a set of unplaced work, put it in a dated milestone whose title
 has no phase, such as "Focus: hooks"; clearing that date drops the focus.
-`work-status` lists the unplaced issues eligible for Ready, in the writer's order (a run moves only as many as the lane has free slots, skips file collisions, and ignores issues not on the board), and
-`board-mirror --ready` prints each Ready card's milestone as "unplaced" when
+`work-status` lists the unplaced issues eligible for Ready, in the writer's order (a run moves only as many as the lane has free slots, skips file collisions, and leaves an issue not yet on the board until `board-init --write` adds it), and
+`board-mirror --ready` prints the milestone of each card it moves, or holds, as "unplaced" when
 none places it.
 
 **Do not give a triage milestone a `Phase <n>` name to make it score.** It
