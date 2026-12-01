@@ -1834,7 +1834,12 @@ export const AI_REVIEW_ROUND_OUTPUT = "round";
 // cannot see, and that is how a round-number `diff` reached the reviewer in
 // #1241. When the adjudicator exists it computes the scope and writes it; the
 // counting step reports the round and nothing else.
-export const AI_REVIEW_AT_CAP_OUTPUT = "at_cap";
+//
+// Nor is there an at-cap output (#1168). The step used to publish one and no
+// step read it: the cap's annotation reads the shell variable, and the
+// reviewer reads `round_budget_spent` out of its round file. An output with
+// no reader is a route by which the cap could later reach a verdict, which
+// #1241 forbids, so the round file is the one place the at-cap state goes.
 
 /**
  * The env var naming the file the reviewer reads its round state out of.
@@ -5500,7 +5505,6 @@ escape_annotation() {
 # taken FIRST for the same reason — none of the readings below can hold here.
 if [ "\${${AI_REVIEW_EVENT_VAR}:-}" = merge_group ]; then
   echo "${AI_REVIEW_ROUND_OUTPUT}=" >> "\${GITHUB_OUTPUT}"
-  echo "${AI_REVIEW_AT_CAP_OUTPUT}=" >> "\${GITHUB_OUTPUT}"
   # CRC-B1. A merge_group entry carries no pull request, so there is no
   # intent and the reader must be told that rather than left to infer it
   # from an absent output.
@@ -5518,7 +5522,6 @@ fi
 # apply.
 ${aiReviewPushBranch(
   `  echo "${AI_REVIEW_ROUND_OUTPUT}=" >> "\${GITHUB_OUTPUT}"
-  echo "${AI_REVIEW_AT_CAP_OUTPUT}=" >> "\${GITHUB_OUTPUT}"
   echo "${AI_REVIEW_INTENT_OUTPUT}=${AI_REVIEW_INTENT_NONE}" >> "\${GITHUB_OUTPUT}"
   echo "ai-review rounds: push to the default branch, no review and so no round"
   exit 0
@@ -5622,7 +5625,6 @@ fi
 # floor: #1241 verbatim. This step reports the round.
 
 echo "${AI_REVIEW_ROUND_OUTPUT}=\${round}" >> "\${GITHUB_OUTPUT}"
-echo "${AI_REVIEW_AT_CAP_OUTPUT}=\${at_cap}" >> "\${GITHUB_OUTPUT}"
 echo "ai-review round: \${round} (cap ${cap})"
 
 # The reviewer's copy. A FILE and not a prompt interpolation — see

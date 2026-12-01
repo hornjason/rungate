@@ -4,7 +4,9 @@
  * Three mechanisms, and one of them is a precondition for another:
  *
  *  - AC-1  a round cap, failing CLOSED on a budget nobody can read
- *  - AC-2  the cap SPEAKS — it is not a silencer
+ *  - AC-2  the cap SPEAKS — it is not a silencer. Asserted on the prompt the
+ *          reviewer is given, in test/ai-review-rounds-step.test.ts: the
+ *          library copy it used to test here had no production caller (#1168)
  *  - AC-3  diff-only re-review from round 3, and only over a held PASS
  *  - AC-4  no repeats, keyed on CONTENT and not on a line number
  *  - AC-5  unresolved earlier findings are carried forward
@@ -25,7 +27,6 @@ import {
   AI_REVIEW_ROUND_OPEN,
   REVIEW_SCOPE_DIFF,
   REVIEW_SCOPE_FULL,
-  atCapInstruction,
   carryForward,
   carryKey,
   noRepeatsInstruction,
@@ -121,31 +122,6 @@ describe("AC-1: the round cap, and a budget nobody can read", () => {
       spellings,
       "AI_REVIEW_ROUNDS_UNMEASURED must appear exactly once as a string literal",
     ).toBe(1);
-  });
-});
-
-describe("AC-2: the cap speaks", () => {
-  test("AC-2: the at-cap instruction asks for an approach assessment, not silence", () => {
-    const text = atCapInstruction(4);
-    expect(text).toContain("REVIEW ROUND 4");
-    expect(text).toContain("APPROACH");
-    // The failure mode this is written against: a reviewer that says nothing
-    // hands over a green check on a pull request three reviews could not
-    // settle.
-    expect(text.toLowerCase()).toContain("silent");
-    expect(text).toContain("non-blocking severity");
-  });
-
-  test("AC-2: it names the cap it was given, not a hardcoded three", () => {
-    expect(atCapInstruction(9, 8)).toContain("already had 8 rounds");
-  });
-
-  test("AC-2: it never tells the reviewer to stop writing a payload", () => {
-    // A cap that suppresses the payload is UNMEASURED dressed as a pass: the
-    // adjudicator reads the payload, and no payload is "has not had a review".
-    const text = atCapInstruction(4).toLowerCase();
-    expect(text).toContain("write one finding");
-    expect(text).not.toContain("do not write");
   });
 });
 

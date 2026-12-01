@@ -616,7 +616,7 @@ const ABSENCE_PROSE: Record<AbsenceKind, string> = {
 /**
  * The two attempts got the SAME prompt.
  *
- * Unequal rounds switch `atCapInstruction`, so the input differed and the pair
+ * Unequal rounds switch the prompt's at-cap arm, so the input differed and the pair
  * measures nothing about the verifier. rg-1187-jury proposed this confound for
  * all three pairs; the resolved round lines show it applies to exactly one, and
  * that one carries by far the largest turn spread.

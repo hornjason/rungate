@@ -43,7 +43,7 @@
  * the reading **carries the new classes out** in `newClasses`. The cap bounds
  * the LOOP, never the INFORMATION — what changes past the cap is that a new
  * class is filed rather than fixed-pushed-and-re-reviewed. That is the same
- * shape `atCapInstruction` takes for the CI reviewer (it keeps speaking, it
+ * shape the CI reviewer's at-cap prompt arm takes (it keeps speaking, it
  * stops enumerating) and the same shape `record-security-verdict.ts` gives
  * `EXHAUSTED` (its own verdict, because a spent cap is neither a pass nor a
  * finding).
