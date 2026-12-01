@@ -1080,7 +1080,7 @@ export interface LiveMilestone {
    * `closed` is a milestone no issue is placed into (SC-2832). Absent reads as
    * open: only the tracker reads that carry it (`plan-issues`'s) say otherwise.
    */
-  state?: "open" | "closed";
+  state?: string;
 }
 
 /**
