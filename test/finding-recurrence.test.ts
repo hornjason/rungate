@@ -25,7 +25,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { populationOwedFromThreads, recurrenceFromThreads } from "../lib/ai-review-suppression";
+import { populationOwedFromThreads, productionSuppression, recurrenceFromThreads } from "../lib/ai-review-suppression";
 import {
   AI_REVIEW_THREAD_CLASS_MARKER,
   FINDING_CLASS_THRESHOLD,
@@ -202,5 +202,16 @@ describe("#3276: a class that keeps recurring becomes a request to fix it at the
     const n = recurrenceNotice(rs)!;
     expect(n).toContain(CLASS);
     expect(n).toContain("b-class");
+  });
+
+  test("FR-13: the production assembly hands the wrapper a recurrence reading, from the same thread list", () => {
+    const list = join(SCRATCH, "threads.json");
+    writeFileSync(list, threadsOf(3));
+    const built = productionSuppression(list, SCRATCH);
+    expect(built.recurrence?.status).toBe("MEASURED");
+    const r = captured(() => main([payload(CLASS)], null, null, null, undefined, null, null, built.recurrence));
+    expect(r.lines.some(l => l.includes("title=AI review fix at source") && l.includes(CLASS))).toBe(true);
+    // No list plumbed is no reading, which is not the same as a reading that found nothing.
+    expect(productionSuppression(undefined, SCRATCH).recurrence).toBeNull();
   });
 });
