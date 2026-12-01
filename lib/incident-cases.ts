@@ -151,7 +151,7 @@ export interface IncidentCandidate {
   fixKind: FixKind;
   fixedBy: number[];
   /**
-   * For a revert, the number in its quoted title when the title carries one.
+   * For a revert, the number ending its quoted title as ` (#N)`, when it does.
    * Otherwise, and for every fix-forward, null: a person names it.
    */
   causedBy: number | null;
@@ -168,15 +168,22 @@ export type CandidateReading =
  * imperative subject such as `Revert the timeout to 30s` changes a setting
  * and undoes no commit (round 1 of #3120).
  *
- * `Revert "<subject> (#12)" (#15)` is GitHub's revert pull request after a
- * squash: 12 was reverted by 15. A local `git revert` has no trailing number.
- * Nothing else may follow the closing quote, so `Revert "flag" removal (#30)`
- * is not a revert (round 2 of #3120).
+ * `Revert "<subject> (#12)" (#15)` is a `git revert` of squash commit 12,
+ * itself squash-merged as 15: 12 was reverted by 15. A local `git revert`
+ * not yet merged has no trailing number. Nothing else may follow the closing
+ * quote, so `Revert "flag" removal (#30)` is not a revert (round 2 of #3120).
+ *
+ * The cause is read from the same squash suffix inside the quotes, ` (#12)`
+ * ending the title, and from nowhere else in it. `fix(#1103): …` names an
+ * issue, and a revert of such a commit with no suffix names no cause (#3125).
+ * GitHub's Revert button quotes the pull request's title, which carries no
+ * number, and names the cause only in its body (`Reverts owner/repo#12`), so
+ * its revert reads no cause here and a person names it.
  */
 export function revertOf(subject: string): { reverted: number | null; revertPr: number | null } | null {
   const m = /^Revert "(.*)"(?: \(#(\d+)\))?$/.exec(subject);
   if (m === null) return null;
-  const inner = [...m[1]!.matchAll(/\(#(\d+)\)/g)].pop();
+  const inner = / \(#(\d+)\)$/.exec(m[1]!);
   return { reverted: inner ? Number(inner[1]) : null, revertPr: m[2] === undefined ? null : Number(m[2]) };
 }
 
