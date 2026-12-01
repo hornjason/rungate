@@ -1057,7 +1057,7 @@ export interface MilestoneAction {
    */
   reword?: true;
   /** Set for everything but `create`: the live milestone this matched. */
-  existing?: { number: number; title: string; description: string | null };
+  existing?: LiveMilestone;
 }
 
 export interface LiveMilestone {
@@ -1076,6 +1076,11 @@ export interface LiveMilestone {
    * it is a different fact from `""`.
    */
   description: string | null;
+  /**
+   * `closed` is a milestone no issue is placed into (SC-2832). Absent reads as
+   * open: only the tracker reads that carry it (`plan-issues`'s) say otherwise.
+   */
+  state?: string;
 }
 
 /**
@@ -1170,7 +1175,11 @@ export function milestonePlan(
   const liveByPhase = new Map<number, LiveMilestone>();
   for (const l of live) {
     const n = phaseOf(l.title);
-    if (n !== null) liveByPhase.set(n, l);
+    if (n === null) continue;
+    // Two milestones for one phase: an open one is never displaced by a closed
+    // one, or issues for that phase would be left rather than placed (SC-2832).
+    if (l.state === "closed" && liveByPhase.get(n)?.state !== "closed" && liveByPhase.has(n)) continue;
+    liveByPhase.set(n, l);
   }
   const previousByPhase = new Map<number, LiveMilestone>();
   if (renameFrom !== undefined) {

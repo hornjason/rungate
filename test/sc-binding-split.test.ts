@@ -645,7 +645,11 @@ const UNCLAIMED_RATCHET = 150;
 // drill's record in docs/guides/AI-REVIEW-ROLLBACK.md, a reading of a guide's
 // table that no registered pattern expresses; test/ai-review-review-pin.test.ts
 // names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 235;
+// 236: SC-2832 (#3317) ticked by `sync-sc-status --only SC-2832` — placement on
+// issue open/edit is a generated-workflow step plus a CLI flag, which no
+// registered pattern expresses; the SC-2832 describe in
+// test/criterion-label-workflow.test.ts names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 236;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
