@@ -71,6 +71,22 @@
  * no word in the payload. Both emit a payload with no `verdict` key, which
  * reads `VERDICT_ABSENT` — true of both, and the detail line says which.
  *
+ * ## A round whose remedies the ledger dropped (#3215)
+ *
+ * When a comment would pass GitHub's body limit, the writer removes every
+ * finding's `remedy` before it evicts any round, and marks each entry it
+ * stripped `remedies_dropped: true`. The payload carries that marker,
+ * verbatim, beside the findings, and `control.ts` reads the remedy of a
+ * finding in such a payload as UNMEASURED rather than `NONE`.
+ *
+ * The other option was to refuse the round, the way a `findings: null` round
+ * is refused. It was rejected because a stripped round has lost one field,
+ * not its findings: severity, file, line, summary and `failure_scenario` are
+ * all still there, so `DETECTED`, `MISSED`, `QUIET` and `FIRED` are still
+ * measured. Refusing would throw those away to avoid misreading one field.
+ * Carrying the marker changes exactly the reading that is unknown, and
+ * UNMEASURED fails a detected plant (`REMEDY_FAILS`), so it errs red.
+ *
  * ## Why the forge query is the caller's job
  *
  * `run.ts` already refuses to invoke a reviewer, and `rounds` already refuses
@@ -82,6 +98,7 @@
 import {
   AI_REVIEW_LEDGER_ABSENT,
   AI_REVIEW_LEDGER_READ,
+  AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY,
   AI_REVIEW_LEDGER_UNREADABLE,
   AI_REVIEW_LEDGER_VERDICT_KEY,
   AI_REVIEW_TRUNCATION_UNKNOWN,
@@ -236,6 +253,10 @@ export function captureRoundPayload(
     entry.verdict.status === AI_REVIEW_VERDICT_RECORDED
       ? { [AI_REVIEW_LEDGER_VERDICT_KEY]: entry.verdict.word, [AI_REVIEW_FINDINGS_KEY]: entry.findings }
       : { [AI_REVIEW_FINDINGS_KEY]: entry.findings };
+  // #3215. The marker the entry recorded, carried as recorded. Without it a
+  // round the writer stripped reads as one whose reviewer offered no remedy.
+  // An unmarked round gets no key, for the reason `verdict` gets none.
+  if (entry.remediesDropped) captured[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] = true;
   const payload = `${JSON.stringify(captured, null, 2)}\n`;
   const scored = readAiReviewFindings(payload);
 
@@ -258,6 +279,15 @@ export function captureRoundPayload(
       `this round entry recorded '${AI_REVIEW_LEDGER_VERDICT_KEY}: null' — a current writer ` +
         "looked and found no word in the reviewer's payload. That is a reading, and it is " +
         "not repaired here.",
+    );
+  }
+
+  if (entry.remediesDropped) {
+    detail.push(
+      `this round entry is marked '${AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY}: true': the ledger ` +
+        "removed its findings' remedies to fit GitHub's comment limit. The marker is carried " +
+        "into the payload, so a finding that hits the plant reads its remedy UNMEASURED: " +
+        "whether one was offered, and what it said, was removed to fit and cannot be read.",
     );
   }
 

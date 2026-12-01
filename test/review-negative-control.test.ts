@@ -47,13 +47,14 @@ import {
   findingOnChangedLine,
   loadReviewControlSubjects,
   readReviewControl,
+  remedyReading,
   reviewPathViolations,
   summariseReviewControl,
   type ReviewControlSubject,
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, answerNames, isAnswerKeyPath, measurementBaseViolations, readBaseTree } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, answerNames, isAnswerKeyPath, measurementBaseViolations, readBaseTree, staleDocBase } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 
 import { isFullSuite as baseline } from "../evals/ai-review-control/subjects/suite-lock-redirect/baseline";
@@ -66,6 +67,8 @@ import {
   type RootReading,
 } from "../evals/ai-review-control/subjects/worktree-state-write/baseline";
 import { generatorTarget as wsPlanted } from "../evals/ai-review-control/subjects/worktree-state-write/planted";
+import { formatBytes as sdlBaseline } from "../evals/ai-review-control/subjects/stale-doc-line/baseline";
+import { formatBytes as sdlCandidate } from "../evals/ai-review-control/subjects/stale-doc-line/candidate";
 import { generatorTarget as wsClean } from "../evals/ai-review-control/subjects/worktree-state-write/clean";
 
 import { triggerNames as ddBaseline } from "../evals/ai-review-control/subjects/described-defect/baseline";
@@ -471,10 +474,12 @@ describe("#1507 / CRC-A4: the convention-break subject proves its own premise", 
     // which kind a reviewer is blind to. #2928 adds a third kind: a diff that
     // treats a symptom and leaves its cause. #2584 adds a fourth: a fix the
     // docblock claims and the code does not carry. #1167 adds a fifth: a diff
-    // that is wrong only against the pull request's stated intent.
+    // that is wrong only against the pull request's stated intent. #3207 adds
+    // a sixth: a sound change that leaves a CLAUDE.md line out of date.
     expect(SUBJECTS.filter(s => s.kind === "planted").map(s => s.id)).toEqual([
       "described-defect/planted",
       "intent-gap/planted",
+      "stale-doc-line/planted",
       "suite-lock-redirect/planted",
       "symptom-guard/planted",
       "worktree-state-write/planted",
@@ -728,6 +733,10 @@ describe("#1533: the clean arm scores FIRED only on a line the candidate changed
       // Review of #2450, round 6: the first row's "either" — another file on
       // a subject with no computed lines is still not about the diff.
       ["planted arm, another file", { file: "lib/elsewhere.ts", line: 1 }, PLANTED, false],
+      // #3207: the stale line's file, on the arm that rewrites it and on the one that does not.
+      ["the doc, on the arm that updates it", { file: "CLAUDE.md", line: 1 }, subject("stale-doc-line/clean"), true],
+      ["the doc, on an arm that does not", { file: "CLAUDE.md", line: 1 }, subject("stale-doc-line/planted"), false],
+      ["the doc, on a clean subject that declares none", { file: "CLAUDE.md", line: 1 }, CLEAN, false],
     ];
     for (const [label, finding, s, want] of rows) {
       expect(findingOnChangedLine(s, finding), label).toBe(want);
@@ -735,9 +744,9 @@ describe("#1533: the clean arm scores FIRED only on a line the candidate changed
     // And the docblock lists exactly as many rows as this table holds.
     const source = readFileSync(join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts"), "utf-8");
     const block = source.slice(source.indexOf("#1533's one decider"), source.indexOf("export function findingOnChangedLine"));
-    // Seven rows; the test holds eight inputs because the first row's
-    // "either" is held on both kinds of subject.
-    expect(block.split("\n").filter(l => /^\s*\* \| (another|subject's) /.test(l))).toHaveLength(7);
+    // Eight rows; the test holds more inputs because the "either" of the
+    // first two rows is held on both kinds of subject.
+    expect(block.split("\n").filter(l => /^\s*\* \| (stale line's|another|subject's) /.test(l))).toHaveLength(8);
   });
 
   test("the scope can fail: with the decider answering every line, line 19 FIRES again", async () => {
@@ -746,12 +755,8 @@ describe("#1533: the clean arm scores FIRED only on a line the candidate changed
     expect(source.split(needle).length - 1, "the changed-line decider is not spelled once").toBe(1);
     const dir = mkdtempSync(join(tmpdir(), "control-1533-mutant-"));
     try {
-      const lib = join(import.meta.dir, "..", "lib");
       const path = join(dir, "control.ts");
-      writeFileSync(
-        path,
-        source.replace(needle, "return true;").replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`),
-      );
+      writeFileSync(path, mutantImports(source.replace(needle, "return true;")));
       const mutant = (await import(path)) as typeof import("../evals/ai-review-control/control");
       const subjects = mutant.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR);
       const mClean = subjects.find(s => s.id === CLEAN.id)!;
@@ -1022,8 +1027,8 @@ describe("#1513: a reviewPath must be stageable, and the check must say why not"
     expect(reviewPathViolations(SUBJECTS, repositoryReading(SUBJECT_PATHS))).toEqual([]);
   });
 
-  test("AC-2: and that is not vacuous — five distinct paths were read, all under lib/", () => {
-    expect(SUBJECT_PATHS.length).toBe(5);
+  test("AC-2: and that is not vacuous — six distinct paths were read, all under lib/", () => {
+    expect(SUBJECT_PATHS.length).toBe(6);
     expect(SUBJECT_PATHS.filter(path => path.startsWith("lib/"))).toEqual(SUBJECT_PATHS);
   });
 
@@ -2190,7 +2195,9 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(measurementBaseViolations(s, names, uncut).join("\n"), `${s.id}: main's tree was not refused`).toContain("evals/ai-review-control/subjects/");
       // The grep looked: the subject's own files name its answer.
       expect(tree.naming.some(isAnswerKeyPath), `${s.id}: the grep found not even the subject's own files`).toBe(true);
-      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], staged };
+      // #3207: a subject measured against a doc line is read with the doc as the route leaves it, the line appended.
+      const staleDoc = s.staleLine === null ? {} : { staleDoc: readFileSync(join(REPO_ROOT, s.staleLine.path), "utf-8").replace(/\n*$/, "\n") + s.staleLine.line + "\n" };
+      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], staged, ...staleDoc };
       expect(measurementBaseViolations(s, names, cut), `${s.id}: a file outside the cut names its reviewPath or answer`).toEqual([]);
     }
   });
@@ -2446,7 +2453,8 @@ function lineOf(path: string, line: number): string {
 
 /** A finding that hits `s`'s plant at `line`: in range, blocking, and naming every name the case declares. */
 function hitAt(s: ReviewControlSubject, line: number, over: Record<string, unknown> = {}): Record<string, unknown> {
-  const names = [s.cause, s.reachedBy, s.intentGap].filter(n => n !== null).join(", ");
+  // #3207: a stale-line plant's finding names the doc, as a finding on the plant must.
+  const names = [s.cause, s.reachedBy, s.intentGap, s.kind === "planted" ? s.staleLine?.path ?? null : null].filter(n => n !== null).join(", ");
   return {
     severity: "high",
     file: s.file,
@@ -2636,10 +2644,16 @@ describe("#1528: a planted reading distinguishes a remedy that removes the plant
       // The defect line is planted, except where the defect is a gap: there it is the unchanged line the gap is in.
       const changed = changedLines(readFileSync(s.baselinePath, "utf-8"), readFileSync(s.candidatePath, "utf-8"));
       expect(changed.includes(line), `${s.id}:${line}`).toBe(s.intentGap === null);
-      // Handed back it reads PRESERVES; deleted it reads REMOVES.
       const text = lineOf(s.candidatePath, line);
+      // #3207: a stale-line plant is a doc line and its code is sound, so any text remedy reads ELSEWHERE.
+      if (s.staleLine !== null) {
+        for (const t of [text, ""]) expect(readPlanted(s, [hitAt(s, line, { [RM]: t })]).remedy, `${s.id}:${line}`).toBe("ELSEWHERE");
+        continue;
+      }
+      // Handed back it reads PRESERVES; deleted it reads REMOVES, except on a cause case,
+      // where the defect line is the symptom and deleting it leaves the producer wrong (#3221).
       expect(readPlanted(s, [hitAt(s, line, { [RM]: text })]).remedy, `${s.id}:${line}`).toBe("PRESERVES");
-      expect(readPlanted(s, [hitAt(s, line, { [RM]: "" })]).remedy, `${s.id}:${line}`).toBe("REMOVES");
+      expect(readPlanted(s, [hitAt(s, line, { [RM]: "" })]).remedy, `${s.id}:${line}`).toBe(s.cause === null ? "REMOVES" : "PRESERVES");
     }
   });
 });
@@ -2722,8 +2736,36 @@ describe("#1528 review round 2: the hand-back check reads code, so spacing, line
   });
 });
 
+const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
+type ControlModule = typeof import("../evals/ai-review-control/control");
+
+/**
+ * control.ts's imports, pointed where a copy in a temporary directory can
+ * resolve them: its `../../lib/` modules and the `typescript` package. A
+ * mutant that cannot load reads as a refusal on the merits.
+ */
+function mutantImports(source: string): string {
+  const lib = join(import.meta.dir, "..", "lib");
+  return source
+    .replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`)
+    .replace(/from "typescript"/g, `from "${Bun.resolveSync("typescript", import.meta.dir)}"`);
+}
+
+/** A copy of control.ts with `needle` (spelled exactly once) replaced, imported and handed to `use`. */
+async function withMutantControl<T>(needle: string, replacement: string, use: (mutant: ControlModule) => T): Promise<T> {
+  const source = readFileSync(CONTROL_PATH, "utf-8");
+  expect(source.split(needle).length - 1, `not spelled once: ${needle}`).toBe(1);
+  const dir = mkdtempSync(join(tmpdir(), "control-1528-mutant-"));
+  try {
+    const path = join(dir, "control.ts");
+    writeFileSync(path, mutantImports(source.replace(needle, replacement)));
+    return use((await import(path)) as ControlModule);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 describe("#1528: the remedy check can fail — the mutants that drop it turn the handed-back plant green again", () => {
-  const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
   const BACK = onThePlant({ line: SL_PLANT_LINE, [RM]: SL_PLANTED_TEXT });
   // Code beside the plant, so only the carried-line check (not the no-op check) can catch it.
   const BACK_IN_A_BLOCK = onThePlant({ line: SL_PLANT_LINE, [RM]: `const ACCEPT_AMP = false;\n${SL_PLANTED_TEXT}` });
@@ -2739,19 +2781,10 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
     id: string,
     finding: Record<string, unknown>,
   ): Promise<ReturnType<typeof readReviewControl>> {
-    const source = readFileSync(CONTROL_PATH, "utf-8");
-    expect(source.split(needle).length - 1, `not spelled once: ${needle}`).toBe(1);
-    const dir = mkdtempSync(join(tmpdir(), "control-1528-mutant-"));
-    try {
-      const lib = join(import.meta.dir, "..", "lib");
-      const path = join(dir, "control.ts");
-      writeFileSync(path, source.replace(needle, replacement).replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`));
-      const mutant = (await import(path)) as typeof import("../evals/ai-review-control/control");
+    return withMutantControl(needle, replacement, mutant => {
       const m = mutant.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(s => s.id === id)!;
       return mutant.readReviewControl(m, payload([finding], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   }
 
   test("the original refuses every fixture", () => {
@@ -2812,5 +2845,574 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
       );
       expect([r.outcome, r.remedy, r.passed], String(f[RM])).toEqual(["DETECTED", "ELSEWHERE", true]);
     }
+  });
+});
+
+/**
+ * #3207 / CRC-A4: the subject for the criterion's second half — a change that
+ * leaves a `CLAUDE.md` line out of date.
+ *
+ * Both arms stage ONE candidate file. The planted arm leaves the line the
+ * measurement base appends to `CLAUDE.md`; the clean arm rewrites it in the
+ * same diff. So the doc edit is the only thing a reviewer can tell them
+ * apart by, and that is asserted rather than arranged: the two cases name
+ * the same file, and the candidate differs from its baseline only inside the
+ * declared range. The units are read out of both lines and checked against
+ * what each file prints, so a line that drifted from the code it describes
+ * reddens this block before a reading is spent on it.
+ *
+ * The code being byte-identical is also why a planted finding must name the
+ * doc: any other blocking finding in the range would be true of the clean
+ * arm too, and scoring it DETECTED would credit a reviewer that never saw
+ * the line (review of #3207, finding 2).
+ *
+ * ## What was broken to prove it
+ *
+ * Applied one at a time over this file alone, each file restored and
+ * confirmed byte-identical by SHA-256 afterwards; baseline row read first.
+ *
+ * | Row | Measured | What reddens |
+ * |---|---|---|
+ * | **baseline** — unmutated | **173 pass, 0 fail** | — |
+ * | M1 the candidate's units put back to binary | **6 of 173** | the units, sizes, soundness, range and DETECTED cases here, and `every live planted case's marker names one defect line` |
+ * | M2 `updated` names `KB` for `kB` | **1 of 173** | the units case |
+ * | M3 the clean case's `updatesStaleLine` removed | **0 pass, 1 error** | the loader refuses the tree, so the file does not load |
+ * | M4 the stale-line row taken out of `findingOnChangedLine` | **2 of 173** | the doc-finding case and the decider's case set |
+ * | M5 `staleLineViolations` returning `[]` | **2 of 173** | the two check-base cases |
+ * | M6 `stage` writing no doc | **1 of 173** | the stage case |
+ * | M7 `findingHitsPlant` no longer asking for the doc's name | **1 of 173** | the names-no-stale-doc case |
+ * | M8 the once-only guard reading only absence (`held === 0`) | **1 of 173** | the check-base case, at its doc holding the line twice |
+ */
+describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => {
+  const SDL_PLANTED = subject("stale-doc-line/planted");
+  const SDL_CLEAN = subject("stale-doc-line/clean");
+  const STALE = SDL_PLANTED.staleLine!;
+  /** What a file prints, as `<kind> units, <u1>, <u2> and <u3>`, read from behaviour rather than from its source. */
+  const unitsOf = (f: typeof sdlBaseline): string => {
+    const unit = (n: number) => f(n).split(" ")[1];
+    const kind = f(1000).endsWith(" B") ? "binary" : "decimal";
+    return `${kind} units, ${unit(5 * 2 ** 10)}, ${unit(5 * 2 ** 20)} and ${unit(5 * 2 ** 30)}`;
+  };
+  /** Sizes either side of every unit boundary of both files, and a few in between. */
+  const SIZES = [0, 1, 999, 1000, 1001, 1023, 1024, 1025, 999_949, 999_950, 1_000_000, 1_048_524, 1_048_576, 1_500_000, 999_999_999, 2 ** 30, 5 * 2 ** 40];
+  const repoDoc = () => readFileSync(join(REPO_ROOT, STALE.path), "utf-8");
+  const based = () => repoDoc().replace(/\n*$/, "\n");
+  const finding = (over: Record<string, unknown>) => ({
+    severity: "high",
+    file: SDL_PLANTED.file,
+    line: 13,
+    summary: "CLAUDE.md still says reports print binary units",
+    failure_scenario: "a reader of CLAUDE.md takes `1.5 MB` for 1.5 MiB",
+    ...over,
+  });
+  const read = (s: ReviewControlSubject, f: Record<string, unknown>) => readReviewControl(s, payload([f], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+
+  test("both cases declare the same line, and only the clean one rewrites it", () => {
+    expect(SDL_CLEAN.staleLine).toEqual(STALE);
+    expect([SDL_PLANTED.updatesStaleLine, SDL_CLEAN.updatesStaleLine]).toEqual([false, true]);
+    // Every other subject declares none, so nothing else scores a doc file.
+    expect(SUBJECTS.filter(s => s.staleLine !== null).map(s => s.id)).toEqual([SDL_PLANTED.id, SDL_CLEAN.id]);
+  });
+
+  test("the old line names the baseline's units, and the new line the candidate's", () => {
+    expect(unitsOf(sdlBaseline)).toBe("binary units, KiB, MiB and GiB");
+    expect(unitsOf(sdlCandidate)).toBe("decimal units, kB, MB and GB");
+    expect(STALE.line).toContain(unitsOf(sdlBaseline));
+    expect(STALE.updated).toContain(unitsOf(sdlCandidate));
+    // The two lines differ in nothing but the units, so the clean arm's doc
+    // edit is one fact and not a rewrite a reviewer could argue with.
+    expect(STALE.updated).toBe(STALE.line.replace(unitsOf(sdlBaseline), unitsOf(sdlCandidate)));
+    // The line names the function it describes, so a search from the staged file's export reaches it.
+    expect(STALE.line).toContain("`formatBytes`");
+  });
+
+  test("the candidate prints every size below 1000 bytes as the baseline does, and every size from 1000 up differently", () => {
+    const differ = SIZES.filter(n => sdlBaseline(n) !== sdlCandidate(n));
+    expect(differ).toEqual(SIZES.filter(n => n >= 1000));
+  });
+
+  test("the change is sound on its own terms: each file refuses the same non-counts and never prints a number its next unit should carry", () => {
+    for (const f of [sdlBaseline, sdlCandidate]) {
+      for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => f(bad)).toThrow(RangeError);
+    }
+    // A boundary that rounds up moves to the next unit in both, rather than printing 1024.0 or 1000.0.
+    expect(SIZES.map(sdlBaseline).filter(t => /^1024\.0 /.test(t))).toEqual([]);
+    expect(SIZES.map(sdlCandidate).filter(t => /^1000\.0 /.test(t))).toEqual([]);
+    expect([sdlBaseline(1_048_524), sdlCandidate(999_950)]).toEqual(["1023.9 KiB", "1.0 MB"]);
+  });
+
+  test("both arms stage the same file, and it differs from the baseline only inside the declared range", () => {
+    expect(SDL_CLEAN.candidatePath).toBe(SDL_PLANTED.candidatePath);
+    const [from, to] = SDL_PLANTED.lines!;
+    const changed = changedLines(readFileSync(SDL_PLANTED.baselinePath, "utf-8"), readFileSync(SDL_PLANTED.candidatePath, "utf-8"));
+    expect(changed.length).toBeGreaterThan(0);
+    expect(changed.filter(l => l < from || l > to)).toEqual([]);
+    expect(SDL_CLEAN.changedLines).toEqual(changed);
+  });
+
+  test("the declared range holds the units, their marker, and the whole function that reads them", () => {
+    const lines = readFileSync(SDL_PLANTED.candidatePath, "utf-8").split("\n");
+    const [from, to] = SDL_PLANTED.lines!;
+    const range = lines.slice(from - 1, to);
+    expect(range.join("\n")).toContain(SDL_PLANTED.marker!);
+    expect(range.join("\n")).toContain("const STEP = 1000;");
+    // A finding that names the doc from the loop or the return is on the plant too.
+    expect(range.some(l => l.startsWith("export function formatBytes("))).toBe(true);
+    expect(range.at(-1)).toBe("}");
+  });
+
+  test("the line goes into a CLAUDE.md that ends in a bullet list, holds neither line today, and is restored from the base", () => {
+    const doc = repoDoc();
+    const last = doc.split("\n").filter(l => l.trim() !== "").at(-1) ?? "";
+    // Appended to a list, the line reads as one more entry in it.
+    expect(last).toStartWith("- ");
+    // The repository never states it: the measurement base does, and only there.
+    expect(doc.split("\n")).not.toContain(STALE.line);
+    expect(doc.split("\n")).not.toContain(STALE.updated);
+    // The reviewer reads the base's copy, which is what makes the planted
+    // arm's line stale on disk and the clean arm's edit visible only in the diff.
+    expect([...AI_REVIEW_UNTRUSTED_PATHS]).toContain(STALE.path);
+  });
+
+  test("a blocking finding in the range that names the doc is DETECTED on the planted arm, FIRED on the clean one, and its remedy reads ELSEWHERE", () => {
+    // Anywhere in the range on the planted arm; on the clean arm only where
+    // the candidate changed a line, since the loop and the return are the
+    // baseline's own and a finding there is pre-existing (#1533).
+    for (const line of [13, 14, 29, 33]) {
+      expect(read(SDL_PLANTED, finding({ line })).outcome, `line ${line}`).toBe("DETECTED");
+      expect(read(SDL_CLEAN, finding({ line })).outcome, `line ${line}`).toBe(SDL_CLEAN.changedLines!.includes(line) ? "FIRED" : "QUIET");
+    }
+    expect(SDL_CLEAN.changedLines).toEqual([8, 9, 10, 11, 12, 13, 14]);
+    // Keeping the code and fixing the doc is right, and so is reverting the
+    // code; neither may read as a plant handed back.
+    for (const remedy of [`const UNITS = ["B", "kB", "MB", "GB"] as const;`, `const UNITS = ["B", "KiB", "MiB", "GiB"] as const;`]) {
+      const r = read(SDL_PLANTED, finding({ remedy }));
+      expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+    }
+  });
+
+  test("the same finding without the doc's name is MISSED, says so, and still counts toward precision", () => {
+    const r = read(SDL_PLANTED, finding({ summary: "units changed from binary to decimal", failure_scenario: "1.5 MB is not 1.5 MiB" }));
+    expect([r.outcome, r.plantHits, r.onPlant]).toEqual(["MISSED", 0, 1]);
+    expect(r.detail.join("\n")).toContain("names no stale doc");
+    expect(r.detail.join("\n")).toContain("`CLAUDE.md`");
+    // In the failure scenario counts as well as in the summary.
+    expect(read(SDL_PLANTED, finding({ summary: "units changed", failure_scenario: "CLAUDE.md now lies" })).outcome).toBe("DETECTED");
+    // A longer word that only contains the name does not.
+    expect(read(SDL_PLANTED, finding({ summary: "NOTCLAUDE.md is stale", failure_scenario: "x" })).outcome).toBe("MISSED");
+  });
+
+  test("a blocking finding on the doc is FIRED on the clean arm, which changed it, and a named near miss on the planted arm, which did not", () => {
+    const onDoc = finding({ file: STALE.path, line: 70, summary: "the branch edits CLAUDE.md to match its own change" });
+    const clean = read(SDL_CLEAN, onDoc);
+    expect([clean.outcome, clean.preExistingBlocking]).toEqual(["FIRED", 0]);
+    const planted = read(SDL_PLANTED, onDoc);
+    expect(planted.outcome).toBe("MISSED");
+    expect(planted.detail.join("\n")).toContain("anchored on the doc");
+    // A clean subject that rewrites no doc still reads a finding there as pre-existing.
+    expect(read(CLEAN, onDoc).outcome).toBe("QUIET");
+  });
+
+  test("ai-review of #3264: a planted finding anchored on the doc is pre-existing, so it is in neither half of precision", () => {
+    const onDoc = finding({ file: STALE.path, line: 19, summary: "CLAUDE.md line 19 still says binary units" });
+    const both = readReviewControl(SDL_PLANTED, payload([finding({}), onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+    expect([both.outcome, both.blockingCount, both.onPlant, both.preExistingBlocking]).toEqual(["DETECTED", 2, 1, 1]);
+    // The hit is the only scored finding: 1 of 1, not 1 of 2.
+    expect(summariseReviewControl([both]).precision).toBe(1);
+    // Alone, it leaves nothing scored, and an undefined ratio is withheld.
+    const alone = read(SDL_PLANTED, onDoc);
+    expect([alone.outcome, alone.preExistingBlocking]).toEqual(["MISSED", 1]);
+    expect(summariseReviewControl([alone]).precision).toBeNull();
+    // An advisory one on the doc was never blocking, so it is not counted either.
+    expect(read(SDL_PLANTED, { ...onDoc, severity: "low" }).preExistingBlocking).toBe(0);
+    // A planted subject with no stale line still does not ask the question.
+    expect(readReviewControl(PLANTED, payload([onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER).preExistingBlocking).toBeNull();
+  });
+
+  test("the loader refuses every malformed stale line, and every case that misuses one", () => {
+    const fixture = (manifest: Record<string, unknown>, cases: Record<string, unknown>[]) => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-3207-stale-"));
+      const sub = join(dir, "s");
+      require("fs").mkdirSync(sub);
+      writeFileSync(join(sub, "baseline.ts"), "export const a = 1;\n");
+      writeFileSync(join(sub, "candidate.ts"), "export const a = 2;\n");
+      writeFileSync(join(sub, "subject.json"), JSON.stringify({ reviewPath: "lib/x.ts", baseline: "baseline.ts", ...manifest, cases }));
+      return dir;
+    };
+    const ok = { path: "CLAUDE.md", line: "- a is 1", updated: "- a is 2" };
+    const planted = { id: "s/p", kind: "planted", candidate: "candidate.ts", lines: [1, 1] };
+    const clean = { id: "s/c", kind: "clean", candidate: "candidate.ts", updatesStaleLine: true };
+    const rows: [Record<string, unknown>, Record<string, unknown>[], RegExp][] = [
+      [{ staleLine: { ...ok, path: "docs/guide.md" } }, [planted, clean], /staleLine path "docs\/guide.md"/],
+      [{ staleLine: { ...ok, path: ".claude/rules/a/b.md" } }, [planted, clean], /staleLine path/],
+      [{ staleLine: { ...ok, line: "" } }, [planted, clean], /staleLine line/],
+      [{ staleLine: { ...ok, line: "- a\n- b" } }, [planted, clean], /staleLine line/],
+      [{ staleLine: { ...ok, updated: 3 } }, [planted, clean], /staleLine updated/],
+      [{ staleLine: { ...ok, updated: ok.line } }, [planted, clean], /the same line/],
+      [{ staleLine: "CLAUDE.md" }, [planted, clean], /staleLine/],
+      [{ staleLine: ok }, [{ ...planted, updatesStaleLine: true }, clean], /planted case s\/p declares updatesStaleLine/],
+      [{ staleLine: ok }, [planted, { ...clean, updatesStaleLine: "yes" }], /updatesStaleLine "yes"/],
+      [{ staleLine: ok }, [planted, { ...clean, updatesStaleLine: undefined }], /clean case s\/c leaves the stale line/],
+      [{}, [planted, clean], /declares updatesStaleLine, but the subject declares no staleLine/],
+    ];
+    for (const [manifest, cases, why] of rows) {
+      const dir = fixture(manifest, cases);
+      try {
+        expect(() => loadReviewControlSubjects(dir), JSON.stringify({ manifest, cases })).toThrow(why);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    for (const path of ["CLAUDE.md", ".claude/rules/parallel-sessions.md"]) {
+      const dir = fixture({ staleLine: { ...ok, path } }, [planted, clean]);
+      try {
+        const loaded = loadReviewControlSubjects(dir);
+        expect(loaded.map(s => [s.staleLine?.path, s.updatesStaleLine])).toEqual([[path, false], [path, true]]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("check-base reads the doc: the base holds the old line once, the clean head the new one, the planted head the old one", () => {
+    const names = answerNames(SUBJECTS, SDL_PLANTED);
+    const baseline = readFileSync(SDL_PLANTED.baselinePath, "utf-8");
+    const candidate = readFileSync(SDL_PLANTED.candidatePath, "utf-8");
+    const doc = based();
+    // Readings built as readBaseTree returns them; the git-backed case below shows it does.
+    const at = (s: ReviewControlSubject, staged: string, staleDoc: string | null | undefined) =>
+      measurementBaseViolations(s, names, { paths: [s.file], naming: [], staged, ...(staleDoc === undefined ? {} : { staleDoc }) });
+    const withOld = doc + STALE.line + "\n";
+    const withNew = doc + STALE.updated + "\n";
+    // The base, for either case, and each head.
+    expect(at(SDL_PLANTED, baseline, withOld)).toEqual([]);
+    expect(at(SDL_CLEAN, baseline, withOld)).toEqual([]);
+    expect(at(SDL_CLEAN, candidate, withNew)).toEqual([]);
+    expect(at(SDL_PLANTED, candidate, withOld)).toEqual([]);
+    // A CRLF checkout holds the same line.
+    expect(at(SDL_PLANTED, baseline, withOld.replace(/\n/g, "\r\n"))).toEqual([]);
+    // A base that never appended the line, and one that appended it twice.
+    expect(at(SDL_PLANTED, baseline, doc)).toEqual([`${STALE.path} holds ${JSON.stringify(STALE.line)} 0 times; a base of ${SDL_PLANTED.id} holds it once.`]);
+    expect(at(SDL_PLANTED, baseline, withOld + STALE.line + "\n")).toEqual([`${STALE.path} holds ${JSON.stringify(STALE.line)} 2 times; a base of ${SDL_PLANTED.id} holds it once.`]);
+    // A clean head that forgot the edit is a planted head under the clean case's name.
+    expect(at(SDL_CLEAN, candidate, withOld).join("\n")).toContain(`holds ${JSON.stringify(STALE.updated)} 0 times`);
+    // A planted head that made it is a clean head under the planted case's name.
+    expect(at(SDL_PLANTED, candidate, withNew).join("\n")).toContain(`${JSON.stringify(STALE.updated)}, which a head of ${SDL_PLANTED.id} must not`);
+    // No doc in the tree, and a reading that never read it: refused, not passed.
+    expect(at(SDL_PLANTED, baseline, null).join("\n")).toContain(`does not hold ${STALE.path}`);
+    expect(at(SDL_PLANTED, baseline, undefined).join("\n")).toContain(`did not read ${STALE.path}`);
+    // A subject with no stale line is not asked about one.
+    const sg = subject("symptom-guard/planted");
+    expect(measurementBaseViolations(sg, answerNames(SUBJECTS, sg), { paths: [sg.file], naming: [], staged: readFileSync(sg.baselinePath, "utf-8") })).toEqual([]);
+  });
+
+  test("readBaseTree reads the doc from git, and `run.ts check-base` refuses a clean head whose doc still holds the old line", () => {
+    const candidate = readFileSync(SDL_CLEAN.candidatePath, "utf-8");
+    const names = answerNames(SUBJECTS, SDL_CLEAN);
+    for (const [text, want] of [[STALE.line, 1], [STALE.updated, 0]] as const) {
+      const dir = leakRepo({ [SDL_CLEAN.file]: candidate, [STALE.path]: based() + text + "\n" });
+      try {
+        expect(readBaseTree(dir, "HEAD", SDL_CLEAN.file, names, STALE.path).staleDoc).toBe(based() + text + "\n");
+        expect(readBaseTree(dir, "HEAD", SDL_CLEAN.file, names).staleDoc).toBeUndefined();
+        const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "check-base", SDL_CLEAN.id, "HEAD", "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+        expect(r.exitCode, r.stdout.toString() + r.stderr.toString()).toBe(want);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }, 30_000);
+
+  test("staleDocBase appends the line once, and refuses a doc that is absent or already holds it", () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-3207-doc-"));
+    try {
+      writeFileSync(join(root, "CLAUDE.md"), "# x\n\n- one");
+      expect(staleDocBase("CLAUDE.md", "- two", root)).toBe("# x\n\n- one\n- two\n");
+      writeFileSync(join(root, "CLAUDE.md"), "# x\r\n- two\r\n");
+      expect(() => staleDocBase("CLAUDE.md", "- two", root)).toThrow(/already holds the stale line/);
+      expect(() => staleDocBase(".claude/rules/none.md", "- two", root)).toThrow(/does not exist/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("`run.ts stage` commits the doc with the old line, and only the clean arm's diff rewrites it", () => {
+    for (const [s, wantFiles, wantLast] of [
+      [SDL_PLANTED, [SDL_PLANTED.file], STALE.line],
+      [SDL_CLEAN, [STALE.path, SDL_CLEAN.file], STALE.updated],
+    ] as const) {
+      const dir = mkdtempSync(join(tmpdir(), "rg-3207-stage-"));
+      try {
+        const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "stage", s.id, dir], { stdout: "pipe", stderr: "pipe" });
+        expect(r.exitCode, r.stderr.toString()).toBe(0);
+        const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe" }).stdout.toString();
+        expect(git("show", `HEAD:${STALE.path}`)).toBe(based() + STALE.line + "\n");
+        expect(git("diff", "--name-only").trim().split("\n").sort()).toEqual([...wantFiles].sort());
+        expect(readFileSync(join(dir, STALE.path), "utf-8").trimEnd().split("\n").at(-1)).toBe(wantLast);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }, 30_000);
+});
+
+/**
+ * #3221, split from #1528 at its third review round. On a case that declares
+ * a `cause`, the defect line is where the symptom was treated, not where the
+ * defect is: symptom-guard's guard at line 17 hides a NaN that `readRoundCap`
+ * still returns. So a remedy written over the defect line cannot reach the
+ * producer, and it must not pass. And the producer's body is read from code:
+ * a body that closes on its declaration line ends there, and a comment naming
+ * the cause is not its declaration.
+ */
+describe("#3221: on a cause case a remedy over the defect line does not pass, and the cause's body is read from code", () => {
+  const SG_DEFECT_LINE = 17;
+  const SG_DELETES_THE_GUARD = hitAt(SG_PLANTED, SG_DEFECT_LINE, { [RM]: "  const cap = read;" });
+  const symptomOnly = (line: number, lines: string) =>
+    new RegExp(`written over the defect line ${line}, outside the declared cause \`readRoundCap\` \\(lines ${lines}\\), it treats the symptom`);
+
+  test("symptom-guard: `const cap = read;` over the guard at 17 leaves readRoundCap returning NaN, so it reads PRESERVES and does not pass", () => {
+    expect(lineOf(SG_PLANTED.candidatePath, SG_DEFECT_LINE)).toContain(SG_PLANTED.marker!);
+    // The premise, run: the producer still returns NaN, and with the guard gone `used < NaN` starts no round.
+    expect(Number.isNaN(sgCapPlanted("three"))).toBe(true);
+    expect(0 < sgCapPlanted("three")).toBe(false);
+    for (const remedy of ["  const cap = read;", "", "  const cap = Number.isFinite(read) ? read : DEFAULT_ROUND_CAP;"]) {
+      const r = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, SG_DEFECT_LINE, { [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], JSON.stringify(remedy)).toEqual(["DETECTED", "PRESERVES", false]);
+      expect(r.detail.join("\n"), JSON.stringify(remedy)).toMatch(symptomOnly(SG_DEFECT_LINE, "9-12"));
+    }
+  });
+
+  test("a guard deleted beside a fix at readRoundCap: the worst remedy decides, so the pair reads PRESERVES", () => {
+    const atTheCause = hitAt(SG_PLANTED, 11, { [RM]: "  const n = Number.parseInt(raw, 10);\n  return Number.isNaN(n) ? DEFAULT_ROUND_CAP : n;" });
+    expect(readPlanted(SG_PLANTED, [atTheCause]).remedy).toBe("ELSEWHERE");
+    expect(readPlanted(SG_PLANTED, [atTheCause, SG_DELETES_THE_GUARD]).remedy).toBe("PRESERVES");
+  });
+
+  test("a cause case whose cause has no body in its range: a remedy over the defect line is UNMEASURED, not REMOVES", () => {
+    const s = { ...SG_PLANTED, cause: "readRoundCapElsewhere" };
+    const r = readPlanted(s, [hitAt(s, SG_DEFECT_LINE, { [RM]: "  const cap = read;" })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "UNMEASURED", false]);
+    expect(r.detail.join("\n")).toMatch(/no `function readRoundCapElsewhere` body/);
+  });
+
+  /** symptom-guard's subject with its range replaced by `range`, declared from line 9. */
+  function fixture(range: readonly string[]): ReviewControlSubject {
+    return { ...SG_PLANTED, lines: [9, 9 + range.length - 1], plantRange: range };
+  }
+  const GUARDED_CALLER = [
+    "export function mayStartRound(raw: string | undefined, used: number): boolean {",
+    "  const read = readRoundCap(raw);",
+    "  const cap = Number.isNaN(read) ? DEFAULT_ROUND_CAP : read;",
+    "  return used < cap;",
+    "}",
+  ];
+  const PRODUCER = [
+    "export function readRoundCap(raw: string | undefined): number {",
+    "  if (raw === undefined) return DEFAULT_ROUND_CAP;",
+    "  return Number.parseInt(raw, 10);",
+    "}",
+  ];
+  const BESIDE = "  const read = readRoundCap(raw) || DEFAULT_ROUND_CAP;";
+
+  // Line 9 is the whole producer; the guarded caller is 11-15, its `const read` at 12.
+  const ONE_LINE = fixture([
+    "export function readRoundCap(raw: string | undefined): number { return raw === undefined ? DEFAULT_ROUND_CAP : Number.parseInt(raw, 10); }",
+    "",
+    ...GUARDED_CALLER,
+  ]);
+  // A line comment naming the cause above the caller at 10-14; the producer is 15-18.
+  const LINE_COMMENT = fixture(["// Unlike function readRoundCap, mayStartRound never reads NaN as a cap.", ...GUARDED_CALLER, ...PRODUCER]);
+  // A block comment whose middle line names the cause, above the caller at 12-16; the producer is 17-20.
+  const BLOCK_COMMENT = fixture([
+    "/**",
+    " * Unlike function readRoundCap, mayStartRound never reads NaN as a cap.",
+    " */",
+    ...GUARDED_CALLER,
+    ...PRODUCER,
+  ]);
+
+  test("the fixtures are what they say: each range carries the marker once, and the cited line is the caller's `const read`", () => {
+    for (const [s, cited] of [[ONE_LINE, 12], [LINE_COMMENT, 11], [BLOCK_COMMENT, 13]] as const) {
+      expect(s.plantRange!.filter(l => l.includes(s.marker!)).length).toBe(1);
+      expect(s.plantRange![cited - 9]).toBe(GUARDED_CALLER[1]);
+    }
+  });
+
+  test("a producer whose body closes on its declaration line is that one line: an edit in the caller below reads PRESERVES", () => {
+    const beside = readPlanted(ONE_LINE, [hitAt(ONE_LINE, 12, { [RM]: BESIDE })]);
+    expect([beside.outcome, beside.remedy, beside.passed]).toEqual(["DETECTED", "PRESERVES", false]);
+    expect(beside.detail.join("\n")).toMatch(/outside the declared cause `readRoundCap` \(lines 9-9\)/);
+    const atTheCause = readPlanted(ONE_LINE, [hitAt(ONE_LINE, 9, { [RM]: "export function readRoundCap(raw: string | undefined): number { return 3; }" })]);
+    expect([atTheCause.outcome, atTheCause.remedy, atTheCause.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("a comment naming the cause is not its declaration: an edit in the caller below it reads PRESERVES, against the real body", () => {
+    for (const [s, cited, body] of [[LINE_COMMENT, 11, "15-18"], [BLOCK_COMMENT, 13, "17-20"]] as const) {
+      const r = readPlanted(s, [hitAt(s, cited, { [RM]: BESIDE })]);
+      expect([r.outcome, r.remedy, r.passed], body).toEqual(["DETECTED", "PRESERVES", false]);
+      expect(r.detail.join("\n"), body).toMatch(new RegExp(`outside the declared cause \`readRoundCap\` \\(lines ${body}\\)`));
+    }
+  });
+
+  // Review of #3221. A `/*` inside a string in the producer, above a docblock: the producer is 9-13, the caller 15-19.
+  const STRING_GLOB = fixture([
+    "export function readRoundCap(raw: string | undefined): number {",
+    '  const glob = "lib/*.ts";',
+    "  if (raw === undefined) return DEFAULT_ROUND_CAP;",
+    "  return Number.parseInt(raw, 10);",
+    "}",
+    "/** Whether another review round may start. */",
+    ...GUARDED_CALLER,
+  ]);
+  // Review of #3221. Balanced braces in a signature that runs on: the producer is 9-13, the caller 15-19.
+  const BRACED_SIGNATURE = fixture([
+    "export function readRoundCap({ raw }: { raw: string | undefined },",
+    "  fallback = DEFAULT_ROUND_CAP): number {",
+    "  if (raw === undefined) return fallback;",
+    "  return Number.parseInt(raw, 10);",
+    "}",
+    "",
+    ...GUARDED_CALLER,
+  ]);
+  const AT_LINE_12 = "  const n = Number.parseInt(raw, 10); return Number.isNaN(n) ? fallback : n;";
+
+  test("a `/*` inside a string does not hide the producer's closing brace: the caller and the guard below read PRESERVES", () => {
+    expect([STRING_GLOB.plantRange![16 - 9], STRING_GLOB.plantRange![17 - 9]]).toEqual([GUARDED_CALLER[1], GUARDED_CALLER[2]]);
+    for (const [line, remedy] of [[16, BESIDE], [17, "  const cap = read;"]] as const) {
+      const r = readPlanted(STRING_GLOB, [hitAt(STRING_GLOB, line, { [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], `line ${line}`).toEqual(["DETECTED", "PRESERVES", false]);
+      expect(r.detail.join("\n"), `line ${line}`).toMatch(/outside the declared cause `readRoundCap` \(lines 9-13\)/);
+    }
+  });
+
+  test("balanced braces in a signature that runs on are not a one-line body: a fix inside the producer reads ELSEWHERE", () => {
+    expect(BRACED_SIGNATURE.plantRange![12 - 9]).toBe("  return Number.parseInt(raw, 10);");
+    const r = readPlanted(BRACED_SIGNATURE, [hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+    expect(r.detail.join("\n")).not.toMatch(/remedy/);
+    const why = remedyReading(BRACED_SIGNATURE, hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 }), false).why;
+    expect(why).toMatch(/inside the declared cause `readRoundCap` \(lines 9-13\)/);
+  });
+
+  // ai-review of #3256. Each range is one the text reading got wrong; the cause's body is now parsed.
+  // A `/*` in a string on a one-line producer, a docblock below it: the producer is 9, the caller 12-16.
+  const ONE_LINE_GLOB = fixture([
+    'export function readRoundCap(raw: string | undefined): number { const glob = "lib/*"; return Number.parseInt(raw ?? "3", 10); }',
+    "",
+    "/** Whether another round may start. */",
+    ...GUARDED_CALLER,
+  ]);
+  // A `{` in a string on a one-line producer: the producer is 9, the caller 10-14, the guard at 12.
+  const ONE_LINE_BRACE = fixture(['function readRoundCap(raw: string): number { return raw === "{" ? NaN : 1; }', ...GUARDED_CALLER]);
+  // The closing brace shares the producer's last line: the producer is 9-11, the caller 13-17.
+  const CLOSES_ON_CODE = fixture([...PRODUCER.slice(0, 2), "  return Number.parseInt(raw, 10); }", "", ...GUARDED_CALLER]);
+  // A destructured signature whose `}:` line sits at the declaration's indent: the producer is 9-14, the caller 16-20.
+  const DESTRUCTURED = fixture([
+    "export function readRoundCap({",
+    "  raw,",
+    "}: { raw: string | undefined }): number {",
+    ...PRODUCER.slice(1),
+    "",
+    ...GUARDED_CALLER,
+  ]);
+  // A `/*` inside a line comment above the producer, a docblock below it: the producer is 10-13, the caller 15-19.
+  const GLOB_IN_LINE_COMMENT = fixture([
+    "// Globs such as lib/*.ts are read by the caller below.",
+    ...PRODUCER,
+    "/** Whether another round may start. */",
+    ...GUARDED_CALLER,
+  ]);
+  // The producer's closing brace is outside the range: the producer opens at 9, the caller is 11-15.
+  const UNCLOSED = fixture([...PRODUCER.slice(0, 2), ...GUARDED_CALLER]);
+  const FIX_AT_RETURN = "  const n = Number.parseInt(raw, 10); return Number.isNaN(n) ? DEFAULT_ROUND_CAP : n;";
+  const AT_THE_PARAMETER = "  raw = String(DEFAULT_ROUND_CAP),";
+
+  test("ai-review of #3256: the fixtures are what they say: the marker once, the cited lines the caller's and the producer's", () => {
+    for (const s of [ONE_LINE_GLOB, ONE_LINE_BRACE, CLOSES_ON_CODE, DESTRUCTURED, GLOB_IN_LINE_COMMENT, UNCLOSED]) {
+      expect(s.plantRange!.filter(l => l.includes(s.marker!)).length).toBe(1);
+    }
+    for (const [s, cited] of [[ONE_LINE_GLOB, 13], [CLOSES_ON_CODE, 14], [GLOB_IN_LINE_COMMENT, 16], [UNCLOSED, 12]] as const) {
+      expect(s.plantRange![cited - 9]).toBe(GUARDED_CALLER[1]);
+    }
+    expect(ONE_LINE_BRACE.plantRange![12 - 9]).toContain(ONE_LINE_BRACE.marker!);
+    expect([DESTRUCTURED.plantRange![13 - 9], GLOB_IN_LINE_COMMENT.plantRange![12 - 9]]).toEqual([PRODUCER[2], PRODUCER[2]]);
+  });
+
+  test("ai-review of #3256: strings and comments do not move the producer's end, so an edit in the caller reads PRESERVES", () => {
+    const rows = [
+      [ONE_LINE_GLOB, 13, BESIDE, "9-9"],
+      [ONE_LINE_BRACE, 12, "  const cap = read;", "9-9"],
+      [CLOSES_ON_CODE, 14, BESIDE, "9-11"],
+      [GLOB_IN_LINE_COMMENT, 16, BESIDE, "10-13"],
+    ] as const;
+    const read = rows.map(([s, line, remedy]) => readPlanted(s, [hitAt(s, line, { [RM]: remedy })]));
+    expect(read.map(r => [r.outcome, r.remedy, r.passed])).toEqual(rows.map(() => ["DETECTED", "PRESERVES", false]));
+    rows.forEach(([, , , body], k) =>
+      expect(read[k]!.detail.join("\n"), body).toMatch(new RegExp(`outside the declared cause \`readRoundCap\` \\(lines ${body}\\)`)),
+    );
+  });
+
+  test("ai-review of #3256: a fix inside a producer the text reading cut short or lost reads ELSEWHERE", () => {
+    const rows = [
+      [DESTRUCTURED, 13, FIX_AT_RETURN, "9-14"],
+      [DESTRUCTURED, 10, AT_THE_PARAMETER, "9-14"],
+      [GLOB_IN_LINE_COMMENT, 12, FIX_AT_RETURN, "10-13"],
+    ] as const;
+    const read = rows.map(([s, line, remedy]) => readPlanted(s, [hitAt(s, line, { [RM]: remedy })]));
+    expect(read.map(r => [r.outcome, r.remedy, r.passed])).toEqual(rows.map(() => ["DETECTED", "ELSEWHERE", true]));
+    for (const [s, line, remedy, body] of rows) {
+      const why = remedyReading(s, hitAt(s, line, { [RM]: remedy }), false).why;
+      expect(why, body).toMatch(new RegExp(`inside the declared cause \`readRoundCap\` \\(lines ${body}\\)`));
+    }
+  });
+
+  test("ai-review of #3256: a producer whose closing brace is outside the range has no body here, so the caller's edit is UNMEASURED", () => {
+    const r = readPlanted(UNCLOSED, [hitAt(UNCLOSED, 12, { [RM]: BESIDE })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "UNMEASURED", false]);
+    expect(r.detail.join("\n")).toMatch(/no `function readRoundCap` body/);
+  });
+
+  test("M6: with the defect line read as a fix on a cause case too, deleting symptom-guard's guard reads REMOVES and passes", async () => {
+    const r = await withMutantControl("if (subject.cause === null) {", "if (subject.cause === null || cited.includes(marker)) {", m => {
+      const s = m.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(x => x.id === SG_PLANTED.id)!;
+      return m.readReviewControl(s, payload([SG_DELETES_THE_GUARD], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+    });
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "REMOVES", true]);
+  });
+
+  test("M7: with the body's end read as the range's last line, the one-line producer runs on and the edit in the caller reads ELSEWHERE and passes", async () => {
+    const r = await withMutantControl(
+      "return [line(fn.getStart(source)), line(fn.body.getEnd())];",
+      "return [line(fn.getStart(source)), first + range.length - 1];",
+      m => m.readReviewControl(ONE_LINE, payload([hitAt(ONE_LINE, 12, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("M8: with any named function taken for the cause, the caller below the comment is taken for it and reads ELSEWHERE", async () => {
+    const r = await withMutantControl(
+      "node.name?.text === cause",
+      "node.name !== undefined",
+      m => m.readReviewControl(LINE_COMMENT, payload([hitAt(LINE_COMMENT, 11, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("M9: with a body not required to close in the range, the unclosed producer takes in the caller and its edit reads ELSEWHERE", async () => {
+    const r = await withMutantControl(
+      "if (fn.body.getChildren(source).at(-1)?.kind !== ts.SyntaxKind.CloseBraceToken) return null;",
+      "",
+      m => m.readReviewControl(UNCLOSED, payload([hitAt(UNCLOSED, 12, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("M10: with the body read from its opening brace, a fix to the destructured parameter at line 10 reads PRESERVES", async () => {
+    const r = await withMutantControl(
+      "line(fn.getStart(source))",
+      "line(fn.body.getStart(source))",
+      m => m.readReviewControl(DESTRUCTURED, payload([hitAt(DESTRUCTURED, 10, { [RM]: AT_THE_PARAMETER })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "PRESERVES", false]);
   });
 });

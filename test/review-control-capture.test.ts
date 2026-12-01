@@ -23,7 +23,7 @@
  * never applied.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -34,6 +34,8 @@ import {
 import {
   AI_REVIEW_LEDGER_COMMENT_MARKER,
   AI_REVIEW_LEDGER_IDENTITY,
+  AI_REVIEW_LEDGER_READ,
+  AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY,
   ledgerUnreadable,
   readLedger,
 } from "../lib/ai-review-rounds";
@@ -43,6 +45,7 @@ import {
   REVIEW_CONTROL_SUBJECTS_DIR,
 } from "../evals/ai-review-control/control";
 import { readAiReviewFindings } from "../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD } from "../lib/scaffold/ai-review-step";
 
 const SUBJECTS = loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR);
 const PLANTED = SUBJECTS.find(s => s.id === "suite-lock-redirect/planted")!;
@@ -416,5 +419,161 @@ describe("#1509 AC-5: the unmeasured-round refusal is load-bearing", () => {
     // like the assertion above.
     const measured = ledgerBody([round(2, [])]);
     expect(mutant.captureRoundPayload(readLedger(measured), 2, null).status).toBe("CAPTURED");
+  });
+});
+
+describe("#3215: a round whose remedies the ledger dropped does not read as no remedy offered", () => {
+  /**
+   * The ledger writer (`buildPersistScript`, #3173) removes every `remedy`
+   * from a comment that would pass GitHub's body limit, before it evicts any
+   * round, and marks each entry it stripped with this key. The fixture takes
+   * the key from the WRITER's constant, so it is the key the writer writes and
+   * not a spelling this file chose.
+   *
+   * Before #3215 the reader had no field for the marker and the capture
+   * copied `findings` alone, so a stripped round reached the control as a
+   * round whose reviewer offered no remedy: `NONE`, which passes. The truth
+   * is "whether one was offered, and what it said, cannot be read", which is
+   * `UNMEASURED`, which does not.
+   */
+  const MARK = AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD;
+  const unmarked = () => ledgerBody([round(3, [ledgerFinding()])]);
+  const marked = () => ledgerBody([round(3, [ledgerFinding()], { [MARK]: true })]);
+
+  function firstRound(body: string) {
+    const r = readLedger(body);
+    if (r.status !== AI_REVIEW_LEDGER_READ) throw new Error(`the fixture did not read: ${r.status}`);
+    return r.rounds[0]!;
+  }
+
+  test("the ledger reader carries the marker, and only `true` sets it", () => {
+    // `true` is the one value the writer writes. Every other value, and no
+    // key at all, is a round the writer did not strip.
+    const rows: [string, unknown, boolean][] = [
+      ["true", true, true],
+      ["false", false, false],
+      ['the string "true"', "true", false],
+      ["1", 1, false],
+      ["null", null, false],
+    ];
+    for (const [label, value, want] of rows) {
+      expect(firstRound(ledgerBody([round(1, [], { [MARK]: value })])).remediesDropped, label).toBe(want);
+    }
+    expect(firstRound(ledgerBody([round(1, [])])).remediesDropped, "no key").toBe(false);
+    expect(firstRound(ledgerBody([42])).remediesDropped, "an entry that is not an object").toBe(false);
+  });
+
+  test("THE PAIR: the same plant-hitting finding reads NONE unmarked and UNMEASURED marked", () => {
+    // One input, one difference: the marker on the round entry.
+    const plain = readReviewControl(PLANTED, capture(unmarked(), 3).payload!, "probe@0");
+    expect([plain.outcome, plain.remedy, plain.passed]).toEqual(["DETECTED", "NONE", true]);
+
+    const stripped = readReviewControl(PLANTED, capture(marked(), 3).payload!, "probe@0");
+    // The detection is still measured: the ledger kept every finding whole
+    // and removed only the remedy, so the plant was found either way.
+    expect(stripped.outcome).toBe("DETECTED");
+    // The issue's sentence, as written: it does not score `remedy: "NONE"`.
+    expect(stripped.remedy).not.toBe("NONE");
+    expect(stripped.remedy).toBe("UNMEASURED");
+    expect(stripped.passed).toBe(false);
+    // And the sentence says which of the UNMEASURED causes it was.
+    const said = stripped.detail.join(" ");
+    expect(said).toContain("remedy unmeasured:");
+    expect(said).toContain(MARK);
+  });
+
+  test("the capture carries the marker verbatim and invents nothing else", () => {
+    const got = capture(marked(), 3);
+    expect(got.status).toBe("CAPTURED");
+    const parsed = JSON.parse(got.payload!) as Record<string, unknown> & { findings: Record<string, unknown>[] };
+    expect(parsed[MARK]).toBe(true);
+    // The finding is the one the ledger recorded. No remedy is put back.
+    expect(parsed.findings).toEqual([ledgerFinding()]);
+    expect("remedy" in parsed.findings[0]!).toBe(false);
+    // The extra key costs the payload reader nothing.
+    expect(got.scoreReading).toEqual({ outcome: "BLOCKED", unmeasuredReasons: [] });
+    expect(got.detail.join(" ")).toContain("removed to fit");
+
+    // An unmarked round gets no marker key, true or false.
+    expect(Object.keys(JSON.parse(capture(unmarked(), 3).payload!))).toEqual(["verdict", "findings"]);
+  });
+
+  test("a stripped round is captured and scored, not refused: a clean subject still reads QUIET", () => {
+    // Guards the other option the issue offered, refusing a marked round,
+    // which would leave no payload to score. The marker cannot change this
+    // outcome either way: no remedy is read on a finding that hit no plant.
+    const body = ledgerBody([round(4, [ledgerFinding({ severity: "low" })], { verdict: "PASS", [MARK]: true })]);
+    const r = readReviewControl(CLEAN, capture(body, 4).payload!, "probe@0");
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["QUIET", null, true]);
+  });
+});
+
+describe("#3215: the marker check can fail — the mutants that drop it read the stripped round NONE again", () => {
+  const MARK = AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD;
+  const marked = ledgerBody([round(3, [ledgerFinding()], { [MARK]: true })]);
+  const unmarked = ledgerBody([round(3, [ledgerFinding()])]);
+
+  test("the reader's key is the writer's key", () => {
+    // Bound here, not by an import: `lib/ai-review-rounds.ts` must stay
+    // import-free (see `AI_REVIEW_LEDGER_VERDICT_KEY`). The writer's own suite
+    // proves it writes this key as `true` on a stripped entry.
+    expect(AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY).toBe(AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD);
+  });
+
+  /**
+   * A copy of one module with `needle` replaced, its `../../lib/` specifiers
+   * made absolute, and its bare package specifiers (`typescript`, since
+   * #3221) resolved from this repository — a temp directory has no
+   * `node_modules`. The needle must be spelled exactly once, so the mutation
+   * cannot silently apply to nothing, and a copy that fails to load throws
+   * rather than reading like a check that held.
+   */
+  async function mutant<T>(file: string, needle: string, replacement: string): Promise<T> {
+    const source = readFileSync(join(import.meta.dir, "..", "evals", "ai-review-control", file), "utf-8");
+    expect(source.split(needle).length - 1, `not spelled once in ${file}: ${needle}`).toBe(1);
+    const lib = join(import.meta.dir, "..", "lib");
+    const dir = mkdtempSync(join(tmpdir(), "rg-3215-mutant-"));
+    try {
+      const path = join(dir, file);
+      const copied = source
+        .replace(needle, replacement)
+        .replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`)
+        .replace(/from "([^./"][^"]*)"/g, (_, pkg: string) => `from "${Bun.resolveSync(pkg, import.meta.dir)}"`);
+      writeFileSync(path, copied);
+      return (await import(path)) as T;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("M1: with the capture dropping the marker, the stripped round reads NONE and passes", async () => {
+    const m = await mutant<typeof import("../evals/ai-review-control/capture")>(
+      "capture.ts",
+      "  if (entry.remediesDropped) captured[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] = true;",
+      "",
+    );
+    const real = readReviewControl(PLANTED, capture(marked, 3).payload!, "probe@0");
+    const mutated = readReviewControl(PLANTED, m.captureRoundPayload(readLedger(marked), 3, null).payload!, "probe@0");
+    expect([real.remedy, real.passed]).toEqual(["UNMEASURED", false]);
+    // The defect #3215 names, put back and observed.
+    expect([mutated.outcome, mutated.remedy, mutated.passed]).toEqual(["DETECTED", "NONE", true]);
+    // The mutant is not broken: on an unmarked round it writes the same bytes.
+    expect(m.captureRoundPayload(readLedger(unmarked), 3, null).payload).toBe(capture(unmarked, 3).payload);
+  });
+
+  test("M2: with the control ignoring the marker, the stripped round reads NONE and passes", async () => {
+    const m = await mutant<typeof import("../evals/ai-review-control/control")>(
+      "control.ts",
+      '    if (remediesDropped) return { reading: "UNMEASURED", why: REMEDIES_DROPPED_WHY };',
+      "",
+    );
+    const payload = capture(marked, 3).payload!;
+    const subject = m.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(s => s.id === PLANTED.id)!;
+    expect(readReviewControl(PLANTED, payload, "probe@0").remedy).toBe("UNMEASURED");
+    expect(m.readReviewControl(subject, payload, "probe@0")).toMatchObject({
+      outcome: "DETECTED",
+      remedy: "NONE",
+      passed: true,
+    });
   });
 });

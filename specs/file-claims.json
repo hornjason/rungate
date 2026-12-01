@@ -1,6 +1,19 @@
 {
   "claims": [
     {
+      "owner": "w/3215-rg-w27",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "evals/ai-review-control/capture.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "lib/scaffold/ai-review-step.ts",
+        "test/review-control-capture.test.ts",
+        "test/rounds-to-pass.test.ts"
+      ],
+      "issue": 3215
+    },
+    {
       "owner": "w/3202-rg-w23",
       "paths": [
         "lib/board-init.ts",
@@ -216,6 +229,38 @@
         "scripts/incident-candidates.ts"
       ],
       "issue": 3125
+    },
+    {
+      "owner": "w/3207-rg-w30",
+      "paths": [
+        "evals/ai-review-control/subjects/stale-doc-line/subject.json",
+        "evals/ai-review-control/subjects/stale-doc-line/baseline.ts",
+        "evals/ai-review-control/subjects/stale-doc-line/candidate.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3207
+    },
+    {
+      "owner": "w/3263-rg-w31",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "test/pre-pr-evidence.test.ts"
+      ],
+      "issue": 3263
+    },
+    {
+      "owner": "w/3221-rg-w28",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/subjects/symptom-guard/subject.json"
+      ],
+      "issue": 3221
     },
     {
       "owner": "w/3176-rg-w32",
