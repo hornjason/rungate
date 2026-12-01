@@ -261,6 +261,16 @@
         "evals/ai-review-control/subjects/symptom-guard/subject.json"
       ],
       "issue": 3221
+    },
+    {
+      "owner": "w/3201-rg-w33",
+      "paths": [
+        "lib/pre-pr-evidence-reading.ts",
+        "scripts/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3201
     }
   ]
 }
