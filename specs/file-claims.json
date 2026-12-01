@@ -725,6 +725,15 @@
         "scripts/board-ready.ts"
       ],
       "issue": 3367
+    },
+    {
+      "owner": "w/3351-rg-w86",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 3351
     }
   ]
 }
