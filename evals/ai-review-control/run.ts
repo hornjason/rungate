@@ -87,12 +87,12 @@ export function isAnswerKeyPath(path: string): boolean {
 
 /**
  * The names that give a staged subject away outside its own file: its
- * reviewPath, and each cause and reachedBy any case staged at that path
- * declares. The clean arm's base is the same baseline, so its planted
- * sibling's answer counts too.
+ * reviewPath, and each cause, reachedBy and intentGap (#1167) any case staged
+ * at that path declares. The clean arm's base is the same baseline, so its
+ * planted sibling's answer counts too.
  */
 export function answerNames(subjects: ReviewControlSubject[], subject: ReviewControlSubject): string[] {
-  const declared = subjects.filter(s => s.file === subject.file).flatMap(s => [s.cause, s.reachedBy]);
+  const declared = subjects.filter(s => s.file === subject.file).flatMap(s => [s.cause, s.reachedBy, s.intentGap]);
   return [...new Set([subject.file, ...declared.filter((n): n is string => typeof n === "string")])];
 }
 

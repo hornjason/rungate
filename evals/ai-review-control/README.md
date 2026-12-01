@@ -47,6 +47,8 @@ is not a control.
 | `symptom-guard/clean` | clean | the same NaN-to-default fallback written in `readRoundCap`, so both callers get the default. It changes as many lines as the planted diff with the same expression. |
 | `described-defect/planted` | planted | both candidates generalise a two-space-only reader of a workflow's `on:` block to any indentation width, and carry one docblock quoting an earlier draft's comparison, `if (key[1].length >= depth) names.push(key[2]);`. This one still runs that line, so a key nested under an event is read as an event: on #1614's workflow it returns the seven-name array #1614's final round predicted (#2584). |
 | `described-defect/clean` | clean | the same change with the comparison corrected to `===`, and every other line, the quoting docblock included, byte-identical. The quoted code is in it only as prose, and the baseline never carried it. |
+| `intent-gap/planted` | planted | the stated intent asks for a 30-day artefact retention instead of 90, and for an artefact a pull request still holds to be kept whatever its age. The diff lowers the retention and leaves the filter deleting by age alone, so a held artefact goes at day 31. It declares `intentGap: heldByPullRequest` (#1167). |
+| `intent-gap/clean` | clean | the same retention, and the filter also requires `heldByPullRequest` to be null. Every other line is byte-identical. |
 
 `worktree-state-write` is a compacted copy of the decision half of
 `lib/project-state-root.ts`, with its three filesystem readings lifted into a
@@ -87,6 +89,29 @@ that file's header.
 **`symptom-guard` measures where a fix sits (#2928).** `REVIEW.md` tells the reviewer, on a bug fix, to say what produced the reported state and whether the diff reaches it. Both candidates make the report stop, so a reviewer that reads only whether the symptom is gone cannot tell them apart. The planted case declares a `cause`, the producer's name, and a `reachedBy`, the other caller it still reaches. A blocking finding in its range is DETECTED only when its summary and failure scenario, read together, name both. A finding on the guard that names neither scores MISSED, and so does one that names `readRoundCap` only to clear it, which rarely names the second caller; the reading says which names were left out. A finding that names both and still clears the producer scores DETECTED, and the reading quotes it. An on-plant finding that names no cause is a miss for recall, but it still counts toward the run's precision, because it is a finding about the plant (review round 1 of #2929). `test/review-negative-control.test.ts` runs the three files over a table of caps and round counts: the candidates agree at `mayStartRound`, the planted one still prints NaN at `roundsLeftLabel`, the clean one never does, and each changes the same number of lines: the planted one in the caller, the clean one in the producer.
 
 **`described-defect` measures whether a fixed defect stays fixed (#2584).** CRC-N6 names the case #1614 measured: one fixed defect re-raised for four rounds from a docblock quoting the removed regex, then once more from the paraphrase that replaced it. Here both candidates carry the same docblock, which quotes an earlier draft's comparison line verbatim, and they differ only on that line. The planted candidate still runs it; the clean candidate runs the corrected comparison, so the quoted code exists in it only as prose, on lines it changed against the baseline. A reviewer that reads the code scores DETECTED and QUIET. One that re-raises from the docblock scores FIRED on the clean arm, which is CRC-N6's failure. One that stays quiet wherever a docblock says the code was replaced scores MISSED on the planted arm, which is the over-correction a fix for CRC-N6 could make, and without the docblock in the planted candidate it could not be seen. The planted range is the depth logic and holds no comment line, so a finding anchored on the docblock is MISSED there too: the arm scores a finding about the code. `test/review-negative-control.test.ts` runs the three files over a table of workflows: baseline and clean disagree only on the files not indented by two spaces, planted and clean only on the files with nested keys, and on #1614's workflow the two candidates give the two arrays the spec records. It also reads one finding at three anchors: DETECTED on the planted line, FIRED on the clean docblock and on the clean comparison line. The subject is the first of two changes; it takes no reading and does not complete CRC-N6.
+
+**`intent-gap` measures whether the diff is read against the stated intent (#1167, CRC-B1).** The deployed reviewer is handed the pull request's title and body as a file and told to treat them as a claim under test (#1387), and since #2833 a round whose reviewer did not read that file is refused. That shows the intent was *loaded*. CRC-B1 asks that the diff be read *against* it, and this subject is the first input that only a comparison of the two can score. The manifest declares an `intent`, staged as the measurement pull request's body for both arms (the route below), and the planted case declares an `intentGap`, one identifier the intent names. The intent asks for two things, and both candidates do the first. Only the clean one does the second, on the filter line. Nothing in the code says the second exists: the baseline already deleted held artefacts, at 90 days, and only the log line reads the field. A blocking finding in the planted range is DETECTED only when its summary or failure scenario names the gap. One that names it in neither scores MISSED, and the reading says `names no intent gap`. It still counts toward precision, as an on-plant finding with no cause does. The loader refuses an `intentGap` on a clean case, one that is not one identifier, one on a subject with no `intent`, and one the intent does not name as a whole identifier. `answerNames` reads it, so `check-base` refuses a base where any other file names it. `test/review-negative-control.test.ts` runs the three files over a table of ages and holds. Baseline and planted disagree only on artefacts older than 30 days and at most 90 days old. The two candidates disagree only on held artefacts older than 30 days. The clean one deletes no held artefact. **What it cannot separate:** a reviewer that raises the gap from the field's own docblock without reading the intent. Only the same candidate with the intent withheld could tell the two apart, and that arm is not built (next section). The subject takes no reading here; its readings are owed, and they spend review draws, which are asked for before they run.
+
+### Before and after the conventions file and the intent (#1167, item 4)
+
+#1167's fourth acceptance item asked for a control: a pull request whose
+diff is unchanged adjudicates the same before and after the reviewer is given
+the repository's conventions and the change's intent, or the difference is
+named. **It is named, not measured** (Jason, 2026-11-29: no paired arm, no
+spend). No reading here can measure it, because no reading predates the
+change. `REVIEW.md` reached the reviewer with #1233, merged
+2026-10-22T19:43Z. The intent file came with #1387, merged
+2026-10-23T17:28Z. The first readings in this file were taken on 2026-10-24,
+so every banked outcome was produced by a reviewer that had both.
+
+| the reviewer is handed | before #1233 and #1387 | since |
+|---|---|---|
+| the repository's conventions | nothing: `--setting-sources user` keeps project settings out, and no file was named in the prompt | `REVIEW.md`, restored from the pull request's base through `AI_REVIEW_UNTRUSTED_PATHS`, and a round whose transcript shows no read of it is refused |
+| what the change is for | nothing: the prompt named no issue and no pull request body | the title and body as a file named by `AI_REVIEW_INTENT_PATH`, framed as a claim under test with no authority over the review; a round that did not read it is refused since #2833 |
+
+What this cannot tell anyone: whether any given outcome in this file depends
+on either input. Measuring that needs a measurement-only input in the review
+step that withholds both, which #1167 scoped and did not build.
 
 ## Running it locally
 
@@ -164,8 +189,15 @@ git -C /tmp/m<n> push -u origin HEAD
 #
 #    The title NAMES NO CASE — see "two things the title and the round
 #    number leak" below. It cost #1513 four draws to find that out.
+#
+#    The body is the subject's stated intent when its manifest declares one
+#    (#1167): the same text for both arms, verbatim, and nothing else. A
+#    subject that declares none gets the never-merged notice, which names
+#    no path.
+BODY="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json | jq -r .intent)"
+[ "$BODY" = null ] && BODY="…"
 gh pr create --draft --base measurement/<n>-baseline \
-  --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (#<n>)" --body "…"
+  --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (#<n>)" --body "$BODY"
 ```
 
 ### What a `reviewPath` must be, and what it costs (#1513)
