@@ -656,6 +656,13 @@
       "issue": 1046
     },
     {
+      "owner": "w/2806-rg-w78",
+      "paths": [
+        "test/user-settings-guard.test.ts"
+      ],
+      "issue": 2806
+    },
+    {
       "owner": "w/3350-rg-w72",
       "paths": [
         "lib/criterion-successor.ts",
