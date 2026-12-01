@@ -36,6 +36,10 @@ function parseCodeowners(text: string): Rule[] {
 function ownersOf(rules: Rule[], file: string): string[] {
   let owners: string[] = [];
   for (const { pattern, owners: o } of rules) {
+    // This matcher models literal paths and trailing-slash directories only.
+    // A glob could override /docs/adr/ in a way it cannot see, so refuse
+    // rather than answer: an unmodelled pattern is UNMEASURED, not "no owner".
+    if (/[*?!\[\\]/.test(pattern)) throw new Error(`unmodelled CODEOWNERS pattern: ${pattern}`);
     const path = pattern.replace(/^\//, "");
     const covers = pattern.endsWith("/") ? file.startsWith(path) : file === path;
     if (covers) owners = o;
@@ -71,5 +75,10 @@ describe("CODEOWNERS covers docs/adr/ (#3369)", () => {
     expect(ownersOf(commented, "docs/adr/TEMPLATE.md")).toEqual([]);
     const overridden = parseCodeowners("/docs/adr/ @hornjason\n/docs/adr/\n");
     expect(ownersOf(overridden, "docs/adr/TEMPLATE.md")).toEqual([]);
+  });
+
+  test("a glob override is refused, not read as 'no override'", () => {
+    const globbed = parseCodeowners("/docs/adr/ @hornjason\n*.md @someone-else\n");
+    expect(() => ownersOf(globbed, "docs/adr/TEMPLATE.md")).toThrow(/unmodelled/);
   });
 });
