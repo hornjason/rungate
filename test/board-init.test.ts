@@ -16,6 +16,7 @@ import { join } from "path";
 import {
   AUTOMATIONS_OFF,
   BOARD_STATUS_OPTIONS,
+  READ_BACK_WAITS_MS,
   boardInit,
   boardTitle,
   type BoardApi,
@@ -59,10 +60,15 @@ function freshProject(id: string, title: string): ProjectReading {
  * An in-memory board. `writes` records every mutation in order. `issues` are
  * the repository's open issues; `items` the issue ids already on each project.
  * `dropAdds` accepts an add and keeps nothing, for the read-back.
+ * `lagReads` keeps every add, and the first that many reads of the board's
+ * items after one still show the board as it was before it (#3202).
+ * `lagProjectReads` keeps every write, and the first that many reads of a
+ * project after one still show it as it was before it: a project just made
+ * reads as none (review of #3255).
  */
 function memoryBoard(
   seed: ProjectReading[] = [],
-  faults: { failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean } = {},
+  faults: { failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean; lagReads?: number; lagProjectReads?: number } = {},
   issues: Array<{ number: number; id: string }> = [],
   items: Record<string, string[]> = {},
 ) {
@@ -70,6 +76,16 @@ function memoryBoard(
   const onBoard = new Map<string, Set<string>>(Object.entries(items).map(([k, v]) => [k, new Set(v)]));
   const writes: string[] = [];
   let n = 0;
+  /** The items each project showed before its first add, served while reads lag. */
+  const beforeAdds = new Map<string, string[]>();
+  let staleReads = faults.lagReads ?? 0;
+  /** Each project as it read before its first write, served while project reads lag. */
+  const beforeWrites = new Map<string, ProjectReading | null>();
+  let staleProjectReads = faults.lagProjectReads ?? 0;
+  const touch = (projectId: string | undefined) => {
+    if (projectId !== undefined && !beforeWrites.has(projectId)) beforeWrites.set(projectId, structuredClone(projects.get(projectId) ?? null));
+  };
+  const holding = (has: (p: ProjectReading) => boolean) => [...projects.values()].find(has)?.id;
   const fault = (what: string) => {
     writes.push(what);
     if (faults.failOn && what.startsWith(faults.failOn)) throw new Error(`refused: ${what}`);
@@ -77,19 +93,28 @@ function memoryBoard(
   const api: BoardApi = {
     ownerId: async login => `owner:${login}`,
     repositoryId: async repo => `repo:${repo}`,
-    project: async id => (projects.has(id) ? structuredClone(projects.get(id)!) : null),
+    project: async id => {
+      if (beforeWrites.has(id) && staleProjectReads > 0) {
+        staleProjectReads--;
+        return structuredClone(beforeWrites.get(id)!);
+      }
+      return projects.has(id) ? structuredClone(projects.get(id)!) : null;
+    },
     ownerProjects: async (_owner, title) => [...projects.values()].filter(p => p.title === title).map(p => ({ id: p.id, title: p.title })),
     createProject: async (_owner, title) => {
       fault(`create-project ${title}`);
       const id = `P${++n}`;
+      touch(id);
       projects.set(id, freshProject(id, title));
       return id;
     },
     linkRepository: async (projectId, repoId) => {
+      touch(projectId);
       fault(`link ${repoId}`);
       projects.get(projectId)!.linkedRepositories.push(repoId.replace(/^repo:/, ""));
     },
     createField: async (projectId, name, dataType, options) => {
+      touch(projectId);
       fault(`create-field ${name}`);
       projects.get(projectId)!.fields.push({
         id: `${projectId}-field-${name}`,
@@ -99,6 +124,7 @@ function memoryBoard(
       });
     },
     setOptions: async (fieldId, options) => {
+      touch(holding(p => p.fields.some(f => f.id === fieldId)));
       fault(`set-options ${options.map(o => o.name).join(",")}`);
       if (faults.ignoreOptions) return;
       for (const p of projects.values()) {
@@ -107,17 +133,26 @@ function memoryBoard(
       }
     },
     createView: async (projectId, name) => {
+      touch(projectId);
       fault(`create-view ${name}`);
       projects.get(projectId)!.views.push({ id: `${projectId}-view-${name}`, name, layout: "BOARD_LAYOUT" });
     },
     deleteWorkflow: async workflowId => {
+      touch(holding(p => p.workflows.some(w => w.id === workflowId)));
       fault(`delete-workflow ${workflowId}`);
       for (const p of projects.values()) p.workflows = p.workflows.filter(w => w.id !== workflowId);
     },
     openIssues: async () => issues.map(i => ({ ...i })),
-    issueItems: async projectId => [...(onBoard.get(projectId) ?? [])],
+    issueItems: async projectId => {
+      if (beforeAdds.has(projectId) && staleReads > 0) {
+        staleReads--;
+        return [...beforeAdds.get(projectId)!];
+      }
+      return [...(onBoard.get(projectId) ?? [])];
+    },
     addItem: async (projectId, contentId) => {
       const n = issues.find(i => i.id === contentId)?.number;
+      if (!beforeAdds.has(projectId)) beforeAdds.set(projectId, [...(onBoard.get(projectId) ?? [])]);
       fault(`add-item #${n}`);
       if (faults.dropAdds) return;
       if (!onBoard.has(projectId)) onBoard.set(projectId, new Set());
@@ -350,9 +385,60 @@ describe("#2941: board setup adds every open issue the board lacks", () => {
 
   test("#2941: an add GitHub accepts and does not keep is caught by the read-back", async () => {
     const { api } = memoryBoard([], { dropAdds: true }, ISSUES);
-    const r = await run(api);
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api, sleep: async ms => void waits.push(ms) });
     expect(r.kind).toBe("UNMEASURED");
     if (r.kind === "UNMEASURED") expect(r.why).toContain("3 open issues are still not on the board: #1, #2, #3");
+    // #3202: refused only after every wait the read-back allows, not on the first read.
+    expect(waits).toEqual([...READ_BACK_WAITS_MS]);
+  });
+
+  test("#3202: adds the board shows only after a slow read-back are waited for, and the run is DONE", async () => {
+    // Measured on 2026-11-30: the read straight after the adds missed 1 of 243,
+    // then 2 of 4, and a dry run moments later read the board whole.
+    const { api, onBoard } = memoryBoard([], { lagReads: 2 }, ISSUES);
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api, sleep: async ms => void waits.push(ms) });
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    if (r.kind !== "DONE") return;
+    expect([...onBoard.get(r.projectId)!].sort()).toEqual(["I_1", "I_2", "I_3"]);
+    expect(r.changed).toContain("add the 3 open issues the board lacks: #1, #2, #3");
+    // The first read lagged, so it waited once before each of the next two reads.
+    expect(waits).toEqual(READ_BACK_WAITS_MS.slice(0, 2));
+  });
+
+  test("#3202: a read-back that shows every add at once waits for nothing", async () => {
+    const { api } = memoryBoard([], {}, ISSUES);
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api, sleep: async ms => void waits.push(ms) });
+    expect(r.kind).toBe("DONE");
+    expect(waits).toEqual([]);
+  });
+
+  test("#3202: through the command, a slow read-back still writes the board ids in one run", async () => {
+    const d = mkdtempSync(join(tmpdir(), "rg-board-init-3202-"));
+    try {
+      mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w" }));
+      const { api } = memoryBoard([], { lagReads: 1 }, ISSUES);
+      const real = { log: console.log, error: console.error };
+      const out: string[] = [];
+      console.log = (...a: unknown[]) => void out.push(a.join(" "));
+      console.error = (...a: unknown[]) => void out.push(a.join(" "));
+      let code: number;
+      try {
+        code = await boardInitMain(["--repo", REPO, "--project-root", d, "--write"], d, api, async () => {});
+      } finally {
+        console.log = real.log;
+        console.error = real.error;
+      }
+      expect(code, out.join("\n")).toBe(0);
+      const board = JSON.parse(readFileSync(join(d, ".claude", "rungate", "config.json"), "utf8")).board;
+      expect(typeof board.id).toBe("string");
+      expect(Object.keys(board.fields).sort()).toEqual(["Criteria", "Status"]);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 
   test("#2941: through the command, a refused add exits non-zero and writes no board ids", async () => {
@@ -449,9 +535,31 @@ describe("SC-2789: what cannot be created or read is UNMEASURED, and no config f
 
   test("SC-2789: a write that is accepted and does not stick is caught by the re-read", async () => {
     const { api } = memoryBoard([], { ignoreOptions: true });
-    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api });
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api, sleep: async ms => void waits.push(ms) });
     expect(r.kind).toBe("UNMEASURED");
     expect("why" in r && r.why).toContain("Backlog");
+    // Refused only after every wait the read-back allows (review of #3255).
+    expect(waits).toEqual([...READ_BACK_WAITS_MS]);
+  });
+
+  test("#3202: structural writes a project lists only after a slow read-back are waited for, and the run is DONE", async () => {
+    // Review of #3255: the read after the board writes lags as the item read does.
+    const mine = freshProject("MINE", "Our own board");
+    const { api, writes } = memoryBoard([mine], { lagProjectReads: 2 });
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: "MINE", write: true, api, sleep: async ms => void waits.push(ms) });
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    expect(writes.some(w => w.startsWith("create-field Criteria"))).toBe(true);
+    expect(waits).toEqual(READ_BACK_WAITS_MS.slice(0, 2));
+  });
+
+  test("#3202: a project just created that GitHub lists late is waited for, and the run is DONE", async () => {
+    const { api } = memoryBoard([], { lagProjectReads: 1 });
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api, sleep: async ms => void waits.push(ms) });
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    expect(waits).toEqual(READ_BACK_WAITS_MS.slice(0, 1));
   });
 
   test("SC-2789: a Criteria field that exists and is not text is refused, not replaced", async () => {
