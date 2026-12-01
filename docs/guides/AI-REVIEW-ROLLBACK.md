@@ -89,11 +89,27 @@ version's commands run the way the job runs them, from an empty directory.
 | `rungate@0.8.48 ai-review-findings` | clean payload: exit 0, `outcome: CLEAN`; blocking payload: exit 1, `outcome: BLOCKED` |
 | edit to exercised | 5.4 s |
 | forward again (delete the key, `scaffold . --fix`) | 2.2 s, `ai-review.yml` and the config back to the committed bytes |
-| CI run id | **none.** No review run on GitHub has used a pin |
+| CI run id | none on the laptop; the GitHub run is recorded below |
 
-**What the drill does not show.** It ran on a laptop, and its times stop at
-the regenerated file. No review run on GitHub has used a pin yet, so there is
-no run id. Measuring it takes a pull request that carries the pin: its
-`ai-review` run is the first at the pinned version, and that run's id and the
-minutes from the edit to its verdict are the missing row. That costs one paid
-review run, and it is the step this drill still owes.
+**What the laptop drill does not show.** It ran on a laptop, and its times stop at
+the regenerated file. The review run on GitHub at a pin is recorded below.
+
+### On GitHub
+
+Run 2026-12-01 on pull request #3310, head `e45a269e9`, the commit that added
+`ci.reviewPin: "0.8.49"` to a generator at 0.8.51. The `ai-review` job on that
+head ran every package command at the pin and none at the generating version.
+
+| | |
+|---|---|
+| pull request | #3310 |
+| from | 0.8.51 (the generating version) |
+| to | 0.8.49 (two releases back; `--help` was not checked first, the run is the check: the job completed and posted a verdict) |
+| CI run id | https://github.com/hornjason/rungate/actions/runs/46646891802 |
+| `bunx rungate@` in the job log | 10 at 0.8.49, 0 at 0.8.51; read with `gh run view 46646891802 --log` |
+| edit to verdict | 4.4 min, from the commit at 12:30:39Z to the ledger round at 12:35:03Z; the job itself took 4.2 min |
+
+**What it does not show.** The run reported a verdict, so the pinned commands
+accepted the arguments the 0.8.51 workflow passed them. It was one run, one
+pair of versions, and the forward step (delete the key, `scaffold . --fix`) was
+exercised on the laptop in the drill above, not on GitHub.

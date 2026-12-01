@@ -63,6 +63,7 @@ const UNPINNED = "UNPINNED";
 // #2305 added specs-placed.yml, which runs the published engine commands on a push that changes specs/.
 // #2342 added consumer-intake.yml, which runs the published consumer-triage on issue events and daily.
 // #2481 added board-flow.yml, which runs the published board-flow on issue and pull request events.
+// #1046 added ci-reading.yml, which runs the published ci-reading on pull_request_target closed.
 const GENERATED = [
   "adr-accepted.yml",
   "ai-review-unmeasured.yml",
@@ -70,6 +71,7 @@ const GENERATED = [
   "board-flow.yml",
   "board-intake.yml",
   "board-ready.yml",
+  "ci-reading.yml",
   "closing-references.yml",
   "consumer-intake.yml",
   "criterion-label.yml",

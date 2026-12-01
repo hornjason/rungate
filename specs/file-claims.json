@@ -526,6 +526,21 @@
       "issue": 1659
     },
     {
+      "owner": "w/3317-rg-w61",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        ".github/workflows/criterion-label.yml",
+        "test/criterion-label-workflow.test.ts",
+        "lib/issue-repair.ts",
+        "scripts/plan-issues.ts",
+        "test/plan-issues.test.ts",
+        "lib/consumer-triage.ts",
+        "test/triage-consumer-issues.test.ts",
+        "lib/spec-placement.ts"
+      ],
+      "issue": 3317
+    },
+    {
       "owner": "w/3127-rg-w65",
       "paths": [
         "lib/incident-cases.ts",
@@ -566,6 +581,42 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 2604
+    },
+    {
+      "owner": "w/1574-rg-w71",
+      "paths": [
+        ".claude/rules/checks-must-be-able-to-fail.md"
+      ],
+      "issue": 1574
+    },
+    {
+      "owner": "w/3140-rg-w40",
+      "paths": [
+        "docs/guides/AI-REVIEW-ROLLBACK.md",
+        "test/ai-review-review-pin.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "specs/file-claims.json",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-load-harness-config.test.ts"
+      ],
+      "issue": 3140
+    },
+    {
+      "owner": "w/1046-rg-w70",
+      "paths": [
+        "lib/scaffold/ci-reading-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".github/workflows/ci-reading.yml",
+        ".claude/rules/harness-managed.md",
+        "test/ci-reading-workflow.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 1046
     }
   ]
 }
