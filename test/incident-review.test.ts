@@ -59,7 +59,7 @@ interface Reading {
   sections: Map<string, { body: string; text: string; prose: string }>;
   /** `| label | value |` rows before the first `## ` heading and outside fences: the header table, not a section body. */
   rows: Map<string, string>;
-  /** Every line outside a fence, joined: what a line-pattern read should see. */
+  /** Every line outside a fence, joined, except the title and `## ` heading lines: what a line-pattern read of the body should see. */
   prose: string;
   /** Each fence's info string and body (its lines, without the fence lines). */
   fences: { info: string; body: string }[];
@@ -334,7 +334,8 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
         "blank section: What broke",
       ]);
     }
-    // A later table's row of the same label does not answer the header's blank one.
+    // The header's blank row still reads as blank when a later row repeats the label. That later row
+    // is not read at all, which IR-9's tableRows assertion is what guards.
     const later = `${good.replace("| 2026-10-28 |", "|  |")}\n| | |\n|---|---|\n| Found | 2026-10-28 |\n`;
     expect(reviewViolations(later, skeleton, layers)).toEqual(["blank table row: Found"]);
   });
