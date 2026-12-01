@@ -39,7 +39,7 @@ import { activeMilestone } from "./board-ready-rule";
 import { criterionAnswer } from "./board-mirror";
 import { duplicateCollisions, type Finding } from "./finding-arbiter";
 import { readPlannedIssue } from "./issue-decomposition";
-import { declaredFiles, sharedFiles } from "./issue-file-overlap";
+import { type IssueComment as FileComment, issueFilesReading, sharedFiles } from "./issue-file-overlap";
 import { issuePlacement, type PlacingFamily } from "./issue-repair";
 
 /** The label a consumer's report carries — the one the reporting rule tells consumers to set. */
@@ -58,6 +58,10 @@ export interface TriageIssue {
   readonly labels?: readonly string[];
   /** True when the label list was cut at a page boundary, so an absent label is unread. */
   readonly labelsTruncated?: boolean;
+  /** GitHub's comment count, when read. Absent reads as "maybe", never zero (`needsCommentRead`). */
+  readonly comments?: number | null;
+  /** Comments read for a `rungate:files` marker, for an issue whose body names no file (#3251). */
+  readonly fileComments?: readonly FileComment[];
 }
 
 /** An open pull request: its changed files are what it shares. */
@@ -164,10 +168,10 @@ export function triageVerdict(issue: TriageIssue, ctx: TriageContext): Triage {
 function unplacedVerdict(issue: TriageIssue, ctx: TriageContext): Extract<Triage, { kind: "OVERLAPS" | "ACTIVE" | "REFUSED" }> {
   // 3. OVERLAPS — shared declared/changed files, or a shared named criterion.
   const stated = [...new Set(ctx.families.flatMap(f => f.stated))];
-  const mineFiles = declaredFiles(issue.body ?? "");
+  const mineFiles = issueFilesReading(issue.body, issue.fileComments).files;
   const mineCriteria = criterionAnswer(issue, stated).names;
   const others: { item: TriageIssue; kind: "issue" | "pull request"; files: readonly string[] }[] = [
-    ...ctx.openIssues.filter(o => o.number !== issue.number).map(o => ({ item: o, kind: "issue" as const, files: declaredFiles(o.body ?? "") })),
+    ...ctx.openIssues.filter(o => o.number !== issue.number).map(o => ({ item: o, kind: "issue" as const, files: issueFilesReading(o.body, o.fileComments).files })),
     ...ctx.openPulls.map(p => ({ item: p as TriageIssue, kind: "pull request" as const, files: p.files })),
   ].sort((a, b) => a.item.number - b.item.number);
   for (const o of others) {

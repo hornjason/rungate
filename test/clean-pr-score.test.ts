@@ -396,7 +396,11 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
       ["seventhReadings", SLR, 2, 1, 1, 0, 0],
       ["seventhReadings", "described-defect/clean", 2, 2, 0, 0, 0],
     ]);
-    expect(second.excluded).toEqual([]);
+    // #3268: the eighth readings re-measure two clean subjects and not the other two, so they are excluded here.
+    expect(second.excluded.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
+      ["eighthReadings", WSW, 3, 3, 0, 0, 0],
+      ["eighthReadings", "stale-doc-line/clean", 3, 3, 0, 0, 0],
+    ]);
   });
 
   // #3063 rounds 3-6 (TUev part 1, TWkE, TWlr, TWnM, gm7d): an excluded case

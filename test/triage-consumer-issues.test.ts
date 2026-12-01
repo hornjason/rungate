@@ -244,6 +244,7 @@ function fakeGitHub(over: Partial<TriageGitHub> = {}): { gh: TriageGitHub; wrote
     setMilestone: async (_repo, number, value) => void wrote.push({ op: "milestone", number, value }),
     addLabel: async (_repo, number, value) => void wrote.push({ op: "label", number, value }),
     families: () => ({ families: [FAMILY], refusals: [] }),
+    fileComments: async () => [],
     ...over,
   };
   return { gh, wrote };
@@ -508,5 +509,78 @@ describe("#2415: an issue plan-issues filed reads LEFT, never a verdict", () => 
   test("the footer plan-issues writes starts with the one exported prefix triage reads", () => {
     const body = decomposedBody(ROW("Anything at all here") as never, "Criteria this serves", "docs/adr/ADR-9999-x.md");
     expect(body).toContain(`${PLANNED_ISSUE_FOOTER}docs/adr/ADR-9999-x.md\``);
+  });
+});
+
+/**
+ * #3251 — OVERLAPS reads an open issue's files the way work-status does: the
+ * body's, or else the newest trusted marked comment's. An issue
+ * `criterion-successor` filed with "Not named yet" names its files only there.
+ */
+describe("#3251: OVERLAPS reads an open issue's files from a trusted marked comment too", () => {
+  const MARKER = "<!-- rungate:files -->";
+  const NOT_NAMED = "## Files this will change\n\nNot named yet — name the files before starting.\n";
+  const fileComment = (association: string, login = "someone", type = "User") => ({
+    body: `Named by the lane.\n\n${MARKER}\n- \`lib/engine-d.ts\`\n`,
+    author_association: association,
+    user: { login, type },
+    created_at: "2026-01-01T00:00:00Z",
+  });
+  const silent = (comments: readonly ReturnType<typeof fileComment>[]): TriageIssue =>
+    ({ number: 105, title: "Names its files in a comment", body: NOT_NAMED, milestone: P10, comments: comments.length, fileComments: comments }) as TriageIssue;
+
+  test("a trusted marked comment's file meets the consumer's, and it joins that issue's milestone", () => {
+    const t = triageVerdict(consumer(220, files("lib/engine-d.ts")), ctx({ openIssues: [ACTIVE_WORK, silent([fileComment("OWNER")])] }));
+    expect(t).toMatchObject({ kind: "OVERLAPS", of: 105, milestone: P10, shared: ["lib/engine-d.ts"] });
+  });
+
+  test("CONTROL: the same marker from an untrusted author overlaps nothing", () => {
+    const t = triageVerdict(consumer(221, files("lib/engine-d.ts")), ctx({ openIssues: [ACTIVE_WORK, silent([fileComment("NONE", "drive-by")])] }));
+    expect(t.kind).toBe("ACTIVE");
+  });
+
+  test("the command reads comments only where the body names no file and the issue may have some", async () => {
+    const asked: number[] = [];
+    const base = fakeGitHub().gh;
+    const open = await base.openIssues("o/r");
+    const withSilent = [
+      ...open.map(i => ({ ...i, comments: 0 })),
+      { number: 105, title: "Names its files in a comment", body: NOT_NAMED, milestone: P10, labels: ["engine"], comments: 2 },
+      { number: 106, title: "Silent and uncommented", body: NOT_NAMED, milestone: P10, labels: ["engine"], comments: 0 },
+    ];
+    const { gh } = fakeGitHub({
+      openIssues: async () => withSilent,
+      fileComments: async (_repo, n) => {
+        asked.push(n);
+        return [fileComment("OWNER")];
+      },
+    });
+    const withFile = withSilent.map(i => (i.number === 301 ? { ...i, body: files("lib/engine-d.ts"), comments: 0 } : i));
+    const r = await run([], { ...gh, openIssues: async () => withFile });
+    expect(asked).toEqual([105]);
+    expect(r.out).toMatch(/#301 {2}OVERLAPS #105/);
+  });
+
+  test("the command says an untrusted marker was ignored, and does not overlap on it", async () => {
+    const open = await fakeGitHub().gh.openIssues("o/r");
+    const withSilent = [
+      ...open.map(i => (i.number === 301 ? { ...i, body: files("lib/engine-d.ts") } : { ...i, comments: 0 })),
+      { number: 105, title: "Names its files in a comment", body: NOT_NAMED, milestone: P10, labels: ["engine"], comments: 1 },
+    ];
+    const { gh } = fakeGitHub({ openIssues: async () => withSilent, fileComments: async () => [fileComment("NONE", "drive-by")] });
+    const r = await run([], gh);
+    expect(r.out).not.toMatch(/#301 {2}OVERLAPS/);
+    expect(r.out).toContain(`ignored a ${MARKER} comment by drive-by (NONE)`);
+  });
+
+  test("--json says an untrusted marker was ignored too", async () => {
+    const open = await fakeGitHub().gh.openIssues("o/r");
+    const withSilent = [
+      ...open.map(i => ({ ...i, comments: 0 })),
+      { number: 105, title: "Names its files in a comment", body: NOT_NAMED, milestone: P10, labels: ["engine"], comments: 1 },
+    ];
+    const { gh } = fakeGitHub({ openIssues: async () => withSilent, fileComments: async () => [fileComment("NONE", "drive-by")] });
+    const r = await run(["--json"], gh);
+    expect(JSON.parse(r.out).ignoredMarkers.join("\n")).toContain("drive-by (NONE)");
   });
 });

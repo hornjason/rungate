@@ -501,6 +501,8 @@ export interface OpenIssue {
   /** The author's login and account type (`User`, `Bot`), verbatim; absent when the API gave none (#2901). */
   authorLogin?: string;
   authorType?: string;
+  /** GitHub's comment count, verbatim; absent when the API gave none. */
+  comments?: number;
 }
 
 /**
@@ -660,6 +662,7 @@ export async function listOpenIssues(
       authorAssociation: typeof row.author_association === "string" ? row.author_association : "",
       authorLogin: typeof row.user?.login === "string" ? row.user.login : undefined,
       authorType: typeof row.user?.type === "string" ? row.user.type : undefined,
+      ...(typeof row.comments === "number" ? { comments: row.comments as number } : {}),
     });
   }
   // `>=` and not `>`: a full page is the only observation available, and the
@@ -684,6 +687,23 @@ export async function listIssueComments(
   repoSlug: string,
   issueNumber: number,
 ): Promise<{ created_at: string }[]> {
+  const out: { created_at: string }[] = [];
+  for (const row of await listIssueCommentRows(client, repoSlug, issueNumber)) {
+    if (typeof row.created_at === "string") out.push({ created_at: row.created_at as string });
+  }
+  return out;
+}
+
+/**
+ * Every comment on one issue, whole, paged to the end — what a reader of the
+ * comments' TEXT and AUTHORS needs (#3251), where `listIssueComments` keeps
+ * only the timestamps. The walk and its page ceiling are the one above's.
+ */
+export async function listIssueCommentRows(
+  client: GitHubClient,
+  repoSlug: string,
+  issueNumber: number,
+): Promise<Record<string, any>[]> {
   const { owner, repo } = parseOwnerRepo(repoSlug);
   const perPage = 100;
   // AN UNBOUNDED PAGE WALK IS NOT A READING, IT IS A HANG. This loop used to
@@ -697,7 +717,7 @@ export async function listIssueComments(
   // 100 pages is 10,000 comments on one issue. Reaching it means the
   // assumption is wrong, which is UNMEASURED rather than a long answer.
   const maxPages = 100;
-  const out: { created_at: string }[] = [];
+  const out: Record<string, any>[] = [];
   for (let page = 1; ; page++) {
     if (page > maxPages) {
       throw new Error(
@@ -733,9 +753,7 @@ export async function listIssueComments(
     }
     const rows = response.data;
     for (const row of rows) {
-      if (row !== null && typeof row === "object" && typeof row.created_at === "string") {
-        out.push({ created_at: row.created_at as string });
-      }
+      if (row !== null && typeof row === "object") out.push(row);
     }
     if (rows.length < perPage) return out;
   }

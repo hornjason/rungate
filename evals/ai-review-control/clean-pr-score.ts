@@ -204,7 +204,8 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
     ],
   },
   {
-    // #1661: the first reading taken without the answer key (#3089), so the
+    // #1661: the first answer-free reading of these subjects (#3089; the
+    // sixth readings were answer-free too, but of symptom-guard), so the
     // first score the reader compares (option B). described-defect/clean is
     // measured here for the first time.
     cites: [
@@ -212,7 +213,18 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
       { block: "seventhReadings", subject: SLR },
       { block: "seventhReadings", subject: "described-defect/clean" },
     ],
-    excluded: [],
+    excluded: [
+      {
+        block: "eighthReadings",
+        subject: WSW,
+        why: "Taken 2026-12-01 for CRC-A4 (#3268), answer-free, by the same reviewer package (rungate@0.8.51) under a newer workflow prompt. All three draws re-score QUIET. An entry citing it must also re-measure suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry it.",
+      },
+      {
+        block: "eighthReadings",
+        subject: "stale-doc-line/clean",
+        why: "Taken 2026-12-01 for CRC-A4 (#3268), answer-free, the subject's first reading. All three draws re-score QUIET, and each raised the planted arm's finding at medium (README, the eighth readings), so its QUIET rests on severity rather than precision. It cannot be its own entry for the reason the worktree-state-write/clean exclusion beside it gives.",
+      },
+    ],
   },
 ];
 
