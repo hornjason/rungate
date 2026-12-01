@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-035 — Ready draws unplaced work after every placed phase (dry run)</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ee; --dim:#8b93a7;
+          --hand:#f0b429; --auto:#3ecf8e; --judge:#7aa2f7; --warn:#f7768e; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:32px 0 12px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; }
+  .sub { color:var(--dim); margin:0 0 18px; }
+  .legend { display:flex; gap:18px; flex-wrap:wrap; font-size:13px; color:var(--dim); }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+  .hand{background:var(--hand)} .auto{background:var(--auto)} .judge{background:var(--judge)}
+  ol.timeline { list-style:none; padding:0; margin:0; border-left:2px solid var(--line); }
+  ol.timeline li { position:relative; padding:8px 0 14px 22px; }
+  ol.timeline li::before { content:""; position:absolute; left:-7px; top:14px; width:12px; height:12px; border-radius:50%; background:var(--c); }
+  .tag { font-size:11px; font-weight:700; padding:1px 7px; border-radius:9px; margin-right:8px; color:#0f1115; background:var(--c); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card .sc { font-size:12px; color:var(--judge); font-weight:700; }
+  .card .t { font-weight:600; margin:4px 0 8px; }
+  .card .f { font-size:12px; color:var(--dim); font-family:ui-monospace, Menlo, monospace; word-break:break-all; }
+  .card .b { font-size:12px; color:var(--hand); margin-top:8px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:720px) { .cols { grid-template-columns:1fr; } }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .box h3 { margin:0 0 8px; font-size:14px; }
+  .big { font-size:30px; font-weight:700; } .warn { color:var(--warn); } .ok { color:var(--auto); }
+  ul { margin:6px 0 0; padding-left:18px; } li { margin:3px 0; }
+  .sim { font-size:11px; color:var(--hand); border:1px solid var(--hand); border-radius:6px; padding:0 6px; margin-left:6px; }
+  code { font-family:ui-monospace, Menlo, monospace; font-size:12.5px; color:#c0caf5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ADR-035 — Ready draws unplaced work after every placed phase</h1>
+  <p class="sub">Dry run for #3050, measured 2026-11-30 against <code>origin/main</code> at <code>f51da5415</code>. Nothing was written to GitHub.</p>
+  <div class="legend">
+    <span><span class="dot hand"></span>hand: a command someone must remember</span>
+    <span><span class="dot auto"></span>auto: a workflow fires on an event</span>
+    <span><span class="dot judge"></span>judgement: Jason decides or merges, or an agent writes</span>
+  </div>
+
+  <h2>The run</h2>
+  <ol class="timeline">
+    <li style="--c:var(--judge)"><span class="tag">ME</span>Draft ADR-035 with SC-2831 and SC-2832 in the Engine spec, placed in Phase 7, and SC-2831..2832 reserved → this draft PR</li>
+    <li style="--c:var(--judge)"><span class="tag">YOU</span>Read this dry run. Agree, or answer the three lines under <em>Needs you</em></li>
+    <li style="--c:var(--judge)"><span class="tag">ME</span>Set <code>status: accepted</code> on the branch → <code>closing-references</code> stops refusing it (SC-2820)</li>
+    <li style="--c:var(--judge)"><span class="tag">YOU</span>Merge → closes #3050</li>
+    <li style="--c:var(--auto)"><span class="tag">AUTO</span><code>adr-accepted.yml</code> runs <code>plan-issues --decompose --write</code> → three issues and one order link. Real dry-run output: <code>create SC-2831 Ready admits unplaced work after every placed phase through its one predicate</code> / <code>create SC-2831 work-status and board-mirror name the unplaced cards Ready holds</code> / <code>create SC-2832 An issue is placed from its criterion when it is opened or edited</code> / <code>order "work-status and board-mirror …" blocked by "Ready admits unplaced work …"</code></li>
+    <li style="--c:var(--auto)"><span class="tag">AUTO</span>On merge, a push touching <code>specs/</code> fires <code>specs-placed.yml</code>. It waits for <code>adr-accepted.yml</code>, then <code>plan-issues --place --write</code> puts the three new issues in Engine Phase 7 by their criteria. <code>adr-accepted.yml</code> places nothing itself (#2895) <span class="sim">SIMULATED</span></li>
+    <li style="--c:var(--auto)"><span class="tag">AUTO</span><code>board-ready</code> refills on <code>milestoned</code> → rows 1a and 2 can enter Ready as Phase 7 work. Row 1b waits for 1a</li>
+    <li style="--c:var(--judge)"><span class="tag">ME</span>Workers build rows 1a and 2 in parallel (no shared file), then row 1b. Each PR closes its own issue</li>
+    <li style="--c:var(--hand)"><span class="tag">HAND</span>Release, then bump the <code>rungate@0.8.51</code> pin, so all three rows reach CI: <code>board-ready.yml</code> and <code>criterion-label.yml</code> run the published CLI (docs/guides/RELEASING.md)</li>
+  </ol>
+
+  <h2>The plan, one card per issue</h2>
+  <div class="cards">
+    <div class="card"><div class="sc">SC-2831 · row 1a · Engine Phase 7 by criterion</div><div class="t">Ready admits unplaced work after every placed phase through its one predicate</div>
+      <div class="f">lib/board-ready-rule.ts, test/board-ready-rule.test.ts, test/board-ready-fanout.test.ts, scripts/board-ready.ts, scripts/status-view.ts, test/status-view.test.ts</div>
+      <div class="b">Blocked by: nothing · 6 files</div></div>
+    <div class="card"><div class="sc">SC-2831 · row 1b · Engine Phase 7 by criterion</div><div class="t">work-status and board-mirror name the unplaced cards Ready holds</div>
+      <div class="f">scripts/work-status.ts, test/work-status.test.ts, scripts/board-mirror.ts, docs/guides/HOW-WORK-FLOWS.md</div>
+      <div class="b">Blocked by: row 1a · 4 files</div></div>
+    <div class="card"><div class="sc">SC-2832 · row 2 · Engine Phase 7 by criterion</div><div class="t">An issue is placed from its criterion when it is opened or edited</div>
+      <div class="f">lib/scaffold/criterion-label-workflow.ts, .github/workflows/criterion-label.yml, test/criterion-label-workflow.test.ts, lib/issue-repair.ts, scripts/plan-issues.ts, test/plan-issues.test.ts</div>
+      <div class="b">Blocked by: nothing · 6 files</div></div>
+  </div>
+
+  <h2>What reaches Ready</h2>
+  <div class="cols">
+    <div class="box"><h3>Today (real: <code>work-status</code>)</h3>
+      <div class="big">14 <span style="font-size:15px;color:var(--dim)">of 14 at depth 14</span></div>
+      <ul>
+        <li>63 pickable: <span class="ok">29 in a placed phase</span>, <span class="warn">34 unplaced, which Ready never draws</span></li>
+        <li>Focus: Engine Phase 7, the lowest Engine phase with an open issue</li>
+        <li>When placed work runs out of eligible issues, Ready goes empty and the coordinator hand-picks from the 34</li>
+        <li>#3202 carries <code>needs-criterion</code> and sits in Ready because it is placed</li>
+      </ul></div>
+    <div class="box"><h3>After row 1 <span class="sim">SIMULATED</span></h3>
+      <div class="big">14 <span style="font-size:15px;color:var(--dim)">of 14, the same 14 first</span></div>
+      <ul>
+        <li><code>work-this-next</code> first (0 today), then all 29 placed issues in plan order</li>
+        <li>Once placed issues no longer fill the depth, unplaced issues follow by SC-2741's keys: a dated milestone with no phase first (decision 10), then more open issues unblocked, then lowest number. By number alone the tier starts #713, #1046, #1574, #2604, #2605, #2801 … (unblock counts not read here)</li>
+        <li>Held out: #2106, the status view, by the label row 1a makes <code>status-view</code> put on it at its next publish (decision 8); any unplaced <code>needs-criterion</code> carrier (decision 3)</li>
+        <li>No pre-emption: an unplaced card keeps its slot when a placed issue frees up</li>
+        <li>No label ranks anything: <code>p1-ship-next</code> and <code>p2-this-week</code> are on 0 open issues</li>
+      </ul></div>
+  </div>
+
+  <h2>Gaps found</h2>
+  <ul>
+    <li class="warn"><code>plan-issues --place</code> lists milestones with <code>state=all</code>, so it would move #3050 into the closed Engine Phase 6 (0 open, 55 closed). Row 2 makes a closed phase read as one with no milestone</li>
+    <li class="warn">#2106, the pinned status view, is pickable. Under rows 1a and 1b it would enter Ready as unplaced work. Decision 8 holds it out by a label</li>
+    <li class="warn"><code>--place</code> refuses the whole <code>--write</code> when any issue belongs in a phase with no milestone, and it always runs over every open issue. Row 2 places one issue per event and reads a closed milestone as <code>left</code></li>
+    <li>The fresh-context review found two blocking errors in the first draft: the tier's order ignored the unblock key, and SC-2832 said <code>left</code> where the code refuses. Both are fixed</li>
+    <li>#3202 is placed, carries <code>needs-criterion</code> and is in Ready. Decision 3 covers only unplaced issues, so this is left under <em>Not decided here</em></li>
+    <li>35 unplaced issues name criteria from specs that are not on the board. No placement rule reaches them. Rows 1a and 1b bring them in as unplaced work</li>
+    <li><code>--place</code> runs only on a push to <code>specs/**</code>, so a newly filed issue waits for the next spec change. Row 2 fixes that</li>
+    <li><code>create-sc --behavioral</code> appends <code>(behavioral)</code>, which this spec forbids (its own note above SC-2615). The marker was removed from both lines by hand</li>
+    <li>The tools ran from the worktree, not the primary checkout: the new criteria exist only on this branch. Both are at <code>f51da5415</code></li>
+  </ul>
+
+  <h2>Improves going forward</h2>
+  <ul>
+    <li>The coordinator stops hand-picking lanes from unplaced work when Ready runs dry</li>
+    <li>Ready is empty only when nothing is pickable, never while 34 pickable issues wait</li>
+    <li>An issue naming a placed criterion gets its milestone when it is filed, not at the next spec push</li>
+    <li><code>--place</code> stops putting work into finished, closed phases</li>
+  </ul>
+
+  <h2>Decided by Jason, 2026-12-01</h2>
+  <ul>
+    <li>Amend ADR-013 row 8 and decision 10, and decide ADR-021's open line, as decision 1 says? <strong>yes</strong></li>
+    <li>SC-2741's keys with no label rank, which sets aside #3050's <code>p1</code>/<code>p2</code> proposal? <strong>yes</strong>, then refined: a dated milestone with no phase focuses unplaced work (decision 10)</li>
+    <li>Row 2 ships in this ADR, rather than as its own issue? <strong>yes</strong></li>
+  </ul>
+</main>
+</body>
+</html>

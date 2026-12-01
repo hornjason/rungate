@@ -88,6 +88,12 @@
       "from": 2819,
       "to": 2819,
       "note": "ADR-029 criterion (#2882)"
+    },
+    {
+      "owner": "w/3050-w7",
+      "from": 2831,
+      "to": 2832,
+      "note": "ADR-035 criteria (#3050); above SC-2830, the highest id on main 2026-11-30"
     }
   ]
 }
