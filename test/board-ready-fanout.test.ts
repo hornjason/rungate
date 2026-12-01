@@ -1297,8 +1297,9 @@ describe("BR-34..BR-36: the Status field id comes from the project, not from the
  * read one. Caught in review of #1747.
  *
  * This is the same defect, in the same shape, that round 8 of #1740 fixed in
- * `scripts/work-status.ts`, which is why the population — **both** credentialed
- * fetches in this script — is asserted rather than the one site named.
+ * `scripts/work-status.ts`, which is why the population — **every** credentialed
+ * fetch in this script, two then and three since #3250 — is asserted rather
+ * than the one site named.
  * `actorPermission` already checked; `gql` did not.
  */
 describe("BR-38..BR-39: every credentialed fetch reads its status before its body", () => {
@@ -1314,9 +1315,9 @@ describe("BR-38..BR-39: every credentialed fetch reads its status before its bod
     // helpers were renamed and BR-39 is ranging over nothing.
     expect(
       SITES.length,
-      "expected exactly two `await fetch(` sites in scripts/board-ready.ts — " +
-        "`gql` and `actorPermission`. A new one must carry its own status check.",
-    ).toBe(2);
+      "expected exactly three `await fetch(` sites in scripts/board-ready.ts — " +
+        "`gql`, `actorPermission` and `issueComments` (#3250). A new one must carry its own status check.",
+    ).toBe(3);
   });
 
   test("BR-42: a --write run with nothing to move resolves no Status field", () => {
@@ -2086,7 +2087,7 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
-  // #3250 (SC-2625): board-ready reads an issue's files the way work-status
+  // #3250: board-ready reads an issue's files the way work-status
   // does — the body's, or else the newest trusted `rungate:files` comment's
   // (#3192). Held fixed: candidate #101 in the focus naming lib/a.ts, a depth
   // of 2, and one other issue whose body names NO file and whose only list is
