@@ -417,6 +417,15 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3262
+    },
+    {
+      "owner": "w/3289-rg-w50",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/harm.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3289
     }
   ]
 }
