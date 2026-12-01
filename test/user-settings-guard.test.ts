@@ -21,7 +21,7 @@ import ts from "typescript";
 
 const TEST_DIR = import.meta.dir;
 const HELPER = "helpers/user-settings.ts";
-const HOME_EXPR = /^(?:(?:\w+\.)?homedir\(\)|(?:process|Bun)\.env\.HOME)$/;
+const HOME_EXPR = /^(?:(?:\w+\.)?homedir\(\)|(?:process|Bun)\.env(?:\.HOME|\["HOME"\]))$/;
 const SETTINGS = /settings(?:\.local)?\.json/;
 const HOME_SETTINGS_LITERAL = /^~\/\.claude\/settings(?:\.local)?\.json$/;
 
@@ -33,7 +33,7 @@ export function homeSettingsReads(file: string, src: string): number[] {
   /** Whether any node under `n`, itself included, passes `pred`: code and literal text are told apart this way. */
   const some = (n: ts.Node, pred: (x: ts.Node) => boolean): boolean => pred(n) || ts.forEachChild(n, c => some(c, pred) || undefined) === true;
   const isHome = (x: ts.Node) =>
-    (ts.isCallExpression(x) && x.arguments.length === 0) || ts.isPropertyAccessExpression(x) ? HOME_EXPR.test(x.getText(sf)) : false;
+    (ts.isCallExpression(x) && x.arguments.length === 0) || ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x) ? HOME_EXPR.test(x.getText(sf)) : false;
   const isSettingsText = (x: ts.Node) =>
     (ts.isStringLiteralLike(x) && SETTINGS.test(x.text)) || ((ts.isTemplateHead(x) || ts.isTemplateMiddle(x) || ts.isTemplateTail(x)) && SETTINGS.test(x.text));
   const visit = (n: ts.Node): void => {
@@ -66,7 +66,7 @@ function readsUnder(dir: string, helper: string): { reads: string[]; scanned: nu
     scanned++;
     for (const line of homeSettingsReads(p, readFileSync(p, "utf-8"))) reads.push(`${rel}:${line}`);
   }
-  return { reads, scanned };
+  return { reads: reads.sort(), scanned };
 }
 
 describe("#2806 no test reads a home settings file except through the helper", () => {
@@ -95,6 +95,7 @@ describe("#2806 no test reads a home settings file except through the helper", (
     ["join from homedir", `const p = join(homedir(), ".claude", "settings.json");`],
     ["os.homedir member call", `const p = os.homedir() + "/.claude/settings.local.json";`],
     ["template from HOME", "const p = `${process.env.HOME}/.claude/settings.json`;"],
+    ["bracket HOME", `readFileSync(join(process.env["HOME"]!, ".claude", "settings.json"));`],
     ["Bun.env.HOME", `readFileSync(resolve(Bun.env.HOME!, ".claude", "settings.json"));`],
     ["tilde literal", `const p = "~/.claude/settings.json";`],
   ])("a planted read is refused by line: %s", (_name, body) => {
