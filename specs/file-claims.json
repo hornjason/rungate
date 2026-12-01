@@ -453,6 +453,19 @@
       "issue": 3262
     },
     {
+      "owner": "w/3205-rg-w29",
+      "paths": [
+        "evals/ai-review-control/baselines/review-control-readings.json",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3205
+    },
+    {
       "owner": "w/3280-rg-w51",
       "paths": [
         "lib/board-init.ts",
@@ -629,6 +642,26 @@
       "issue": 3140
     },
     {
+      "owner": "w/2801-rg-w77",
+      "paths": [
+        "scripts/update-project-state.ts",
+        "test/helpers/project-state-temp-root.ts",
+        "test/update-project-state.test.ts"
+      ],
+      "issue": 2801
+    },
+    {
+      "owner": "w/2605-rg-w76",
+      "paths": [
+        "scripts/brief-eval-cases.ts",
+        "test/brief-eval-cases.test.ts",
+        ".github/workflows/brief-evals.yml",
+        "test/bun-version-agreement.test.ts",
+        "evals/README.md"
+      ],
+      "issue": 2605
+    },
+    {
       "owner": "w/3316-rg-w73",
       "paths": [
         "scripts/work-status.ts",
@@ -656,6 +689,18 @@
       "issue": 1046
     },
     {
+      "owner": "w/2877-rg-w80",
+      "paths": [
+        "lib/scaffold/adr-accepted-workflow.ts",
+        "lib/scaffold/specs-placed-workflow.ts",
+        "scripts/specs-changed.ts",
+        "lib/cli-commands.ts",
+        "test/specs-placed-workflow.test.ts",
+        "test/adr-accepted-workflow.test.ts"
+      ],
+      "issue": 2877
+    },
+    {
       "owner": "w/2806-rg-w78",
       "paths": [
         "test/user-settings-guard.test.ts"
@@ -670,6 +715,17 @@
         "test/criterion-successor.test.ts"
       ],
       "issue": 3350
+    },
+    {
+      "owner": "w/2890-rg-w81",
+      "paths": [
+        "lib/feature-proof.ts",
+        "test/feature-proof.test.ts",
+        "lib/hand-typed-scan.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 2890
     },
     {
       "owner": "w/3354-rg-w75",
@@ -690,6 +746,15 @@
         "scripts/status-view.ts"
       ],
       "issue": 3385
+    },
+    {
+      "owner": "w/3367-rg-w82",
+      "paths": [
+        "lib/board-ready-fanout.ts",
+        "test/board-ready-fanout.test.ts",
+        "scripts/board-ready.ts"
+      ],
+      "issue": 3367
     }
   ]
 }
