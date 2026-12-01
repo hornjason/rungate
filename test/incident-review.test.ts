@@ -61,6 +61,8 @@ interface Reading {
   rows: Map<string, string>;
   /** Every line outside a fence, joined, except the title and `## ` heading lines: what a line-pattern read of the body should see. */
   prose: string;
+  /** Labels that head more than one header-table row. */
+  dupRows: string[];
   /** Each fence's info string and body (its lines, without the fence lines). */
   fences: { info: string; body: string }[];
 }
@@ -80,7 +82,7 @@ interface Reading {
  * fenced example.
  */
 function readReview(doc: string): Reading {
-  const reading: Reading = { title: null, headings: [], sections: new Map(), rows: new Map(), prose: "", fences: [] };
+  const reading: Reading = { title: null, headings: [], sections: new Map(), rows: new Map(), prose: "", fences: [], dupRows: [] };
   const prose: string[] = [];
   let cur: { info: string; body: string[] } | null = null;
   let fence = 0; // length of the open fence's markers; 0 when none is open
@@ -148,7 +150,10 @@ function readReview(doc: string): Reading {
     const row = /^\|([^|\n]*)\|([^|\n]*)(?:\|.*)?$/.exec(line); // a third cell is allowed; the value is the second
     if (row) {
       const label = row[1].trim();
-      if (label && !/^-+$/.test(label) && !reading.rows.has(label)) reading.rows.set(label, row[2].trim());
+      if (label && !/^-+$/.test(label)) {
+        if (reading.rows.has(label)) reading.dupRows.push(label);
+        else reading.rows.set(label, row[2].trim());
+      }
     }
   }
   close();
@@ -217,7 +222,8 @@ function reviewViolations(review: string, skeleton: string, layers: string[]): s
   }
   for (const label of tableRows(skeleton).keys()) {
     const value = read.rows.get(label);
-    if (value === undefined) out.push(`missing table row: ${label}`);
+    if (read.dupRows.includes(label)) out.push(`duplicate table row: ${label}`);
+    else if (value === undefined) out.push(`missing table row: ${label}`);
     else if (blank(value)) out.push(`blank table row: ${label}`);
   }
   for (const p of left) if (review.includes(p)) out.push(`placeholder left in: ${p}`);
@@ -458,6 +464,7 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(reviewViolations(good.replace("## What broke", "## What broke\n\nx\n\n## What broke\n"), skeleton, layers)).toEqual(["duplicate section: What broke"]);
     expect(riskyPaths("## The risky paths\n\n* `lib/a.ts` — x\n  + `lib/b.ts` — y\n")).toEqual(["lib/a.ts", "lib/b.ts"]);
     expect(riskyPaths("## The risky paths\n\n-   `lib/a.ts` — x\n1. `lib/b.ts` — y\n2) `lib/c.ts` — z\n")).toEqual(["lib/a.ts", "lib/b.ts", "lib/c.ts"]);
+    expect(reviewViolations(good.replace("| Found |", "| Found | x |\n| Found |"), skeleton, layers)).toEqual(["duplicate table row: Found"]);
     // Tilde fences hide a heading; an indented heading is still a heading.
     expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
     expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
