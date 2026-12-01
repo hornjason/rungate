@@ -515,6 +515,19 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 1659
+    },
+    {
+      "owner": "w/3315-rg-w63",
+      "paths": [
+        "lib/board-ready-rule.ts",
+        "lib/board-ready-fanout.ts",
+        "test/board-ready-rule.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "scripts/board-ready.ts",
+        "scripts/status-view.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 3315
     }
   ]
 }
