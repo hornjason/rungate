@@ -679,7 +679,7 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 7
       proved-by: test/board-intake.test.ts "SC-2828: board-intake adds nothing the update bot authored"
       fingerprint: c294e21c
-- [ ] SC-2831: Ready draws an issue with no milestone when nothing open blocks it, nobody is assigned, and it carries neither `needs-criterion` nor the status-view label `scripts/status-view.ts` puts on its own issue; such an issue ranks after every eligible issue in a placed phase, and among themselves by SC-2741's own keys, more open issues unblocked first and then lowest number; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
+- [ ] SC-2831: Ready draws an issue no phase milestone places, whether it has no milestone or one with no phase in its title, when nothing open blocks it, nobody is assigned, and it carries neither `needs-criterion` nor the status-view label `scripts/status-view.ts` puts on its own issue; such an issue ranks after every eligible issue in a placed phase, and among themselves by SC-2741's own keys: its milestone's due date first, earliest first and undated last, so a dated milestone with no phase focuses the work in it, then more open issues unblocked, then lowest number; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
