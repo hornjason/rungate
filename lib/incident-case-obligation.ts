@@ -14,6 +14,13 @@
  * base is `origin/main`, so this is the branch's commits and nothing else. On
  * `main` itself the range is empty, so this can never turn `main` red after
  * the fact. The obligation lands on the pull request that does the revert.
+ * Two readings follow from the base being a ref. A pull request into a
+ * branch other than `main` brings that branch's commits into the range. A
+ * stale local `origin/main` reads a commit merged after the last fetch as
+ * never landed, so a run can be green locally and red in CI.
+ *
+ * A revert that a later commit on the same branch reverts again owes nothing:
+ * the branch as a whole undoes nothing.
  *
  * ## The detector — `classifyRevert`, not a second one
  *
@@ -22,7 +29,9 @@
  * `This reverts commit <sha>.` lines, kept only when the sha is an ancestor
  * of the base. A branch reverting its own work names a sha that never landed,
  * and owes nothing. Which pull request landed a sha is that commit's squash
- * suffix, and which reverts owe a row is `unrecordedReverts`; both live in
+ * suffix or GitHub's merge subject (`landedBy`). Whether that commit is
+ * itself a revert is `classifyRevert` again, over its whole message. Which
+ * reverts owe a row is `unrecordedReverts`. Both of those live in
  * `lib/incident-cases.ts`.
  *
  * ## What this does NOT read
@@ -33,6 +42,9 @@
  * - **A `Revert "…"` subject with git's line removed.** No sha means no landed
  *   commit to name. This undercounts, and `test/incident-case-obligation.test.ts`
  *   asserts it as a case rather than leaving it described here.
+ * - **The right pull request for a rebase-landed commit.** It carries no
+ *   GitHub mark, so its own trailing ` (#N)`, often an issue number, is read
+ *   as the cause. This repository squash-merges.
  *
  * ## UNMEASURED, by name
  *
@@ -42,7 +54,7 @@
  * REFUSED, never treated as holding no rows.
  */
 import { readIncidentCases, unrecordedReverts, type LandedRevert } from "./incident-cases";
-import { BRANCH_FORMAT, classifyRevert, runGit, type GitRunner } from "./revert-rate";
+import { BRANCH_FORMAT, classifyRevert, revertLines, runGit, type GitRunner } from "./revert-rate";
 
 /** What the branch is compared against, unless the caller names another ref. */
 export const DEFAULT_BASE = "origin/main";
@@ -100,31 +112,47 @@ export function readIncidentCaseObligation(
     const seen = known.get(sha);
     if (seen !== undefined) return seen;
     let answer = false;
-    // A sha this full clone does not hold is not on the base.
-    if (git(root, ["cat-file", "-e", `${sha}^{commit}`]).status === 0) {
+    // A sha this full clone does not hold is not on the base: rev-parse
+    // exits 1 for it. Any other exit is git failing, not an answer.
+    const held = git(root, ["rev-parse", "--verify", "--quiet", `${sha}^{commit}`]);
+    if (held.status === 0) {
       const a = git(root, ["merge-base", "--is-ancestor", sha, base]);
       if (a.status === 0) answer = true;
       else if (a.status !== 1) failure ??= `git merge-base --is-ancestor ${sha} ${base} exited ${a.status} (${a.err})`;
+    } else if (held.status !== 1) {
+      failure ??= `git rev-parse --verify ${sha} exited ${held.status} (${held.err})`;
     }
     known.set(sha, answer);
     return answer;
   };
 
-  const reverts: LandedRevert[] = [];
-  for (const record of records) {
+  const commits = records.map(record => {
     const [sha = "", message = ""] = record.split("\x1f");
+    return { sha, message };
+  });
+  // A revert a later commit on this branch reverts again is undone before
+  // it lands, so the branch as a whole reverts nothing there.
+  const undone = new Set(commits.flatMap(c => revertLines(c.message)));
+  const isRevert = (message: string) => {
     const [subject = "", ...rest] = message.split("\n");
-    const verdict = classifyRevert(subject, rest.join("\n"), landed);
+    return classifyRevert(subject, rest.join("\n"), landed);
+  };
+
+  const reverts: LandedRevert[] = [];
+  for (const { sha, message } of commits) {
+    const verdict = isRevert(message);
     if (failure !== null) return unmeasured(failure);
-    if (verdict.kind !== "revert" || verdict.reverts.length === 0) continue;
+    if (verdict.kind !== "revert" || verdict.reverts.length === 0 || undone.has(sha)) continue;
     const targets: LandedRevert["reverts"] = [];
     for (const t of verdict.reverts) {
-      const s = git(root, ["log", "-1", "--format=%s", t, "--"]);
-      if (s.status !== 0) return unmeasured(`the subject of ${t} could not be read (${s.err})`);
-      targets.push({ sha: t, subject: s.out.trim() });
+      const m = git(root, ["log", "-1", "--format=%B", t, "--"]);
+      if (m.status !== 0) return unmeasured(`the message of ${t} could not be read (${m.err})`);
+      const revert = isRevert(m.out.trim()).kind === "revert";
+      if (failure !== null) return unmeasured(failure);
+      targets.push({ sha: t, subject: m.out.trim().split("\n")[0] ?? "", revert });
     }
-    reverts.push({ sha, subject, reverts: targets });
+    reverts.push({ sha, subject: message.split("\n")[0] ?? "", reverts: targets });
   }
 
-  return { reading: "READ", base, commits: records.length, reverts, missing: unrecordedReverts(reverts, set.rows) };
+  return { reading: "READ", base, commits: commits.length, reverts, missing: unrecordedReverts(reverts, set.rows) };
 }

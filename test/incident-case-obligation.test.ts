@@ -23,7 +23,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { INCIDENT_CASES_PATH, squashSuffix, unrecordedReverts, type IncidentCase } from "../lib/incident-cases";
+import { INCIDENT_CASES_PATH, landedBy, squashSuffix, unrecordedReverts, type IncidentCase } from "../lib/incident-cases";
 import { readIncidentCaseObligation } from "../lib/incident-case-obligation";
 import { runGit, type GitRunner } from "../lib/revert-rate";
 
@@ -119,13 +119,19 @@ describe("#3127 the squash suffix names the pull request that landed a commit", 
     expect(squashSuffix("A mid-title (#12) is part of the title")).toBeNull();
     expect(squashSuffix("Initial commit")).toBeNull();
   });
+
+  test("IO-1b: a GitHub merge commit names its pull request in its subject, and a squash commit in its suffix", () => {
+    expect(landedBy("Merge pull request #20 from owner/feature")).toBe(20);
+    expect(landedBy("The sweep reads the list (#12)")).toBe(12);
+    expect(landedBy("Merge branch 'main' into feature")).toBeNull();
+  });
 });
 
 describe("#3127 which reverts owe a row", () => {
-  const reverting = (target: string, over: { sha?: string; subject?: string } = {}) => ({
-    sha: over.sha ?? "a".repeat(40),
-    subject: over.subject ?? `Revert "${target}"`,
-    reverts: [{ sha: "b".repeat(40), subject: target }],
+  const reverting = (target: string, revert = false) => ({
+    sha: "a".repeat(40),
+    subject: `Revert "${target}"`,
+    reverts: [{ sha: "b".repeat(40), subject: target, revert }],
   });
 
   test("IO-2: a revert of merged pull request 12 with no revert row for 12 is named, with the row to add", () => {
@@ -150,7 +156,10 @@ describe("#3127 which reverts owe a row", () => {
   });
 
   test("IO-5: reapplying a reverted change undoes a revert, not a defect, so it owes nothing", () => {
-    expect(unrecordedReverts([reverting('Revert "The sweep reads the list (#12)" (#15)')], [])).toEqual([]);
+    expect(unrecordedReverts([reverting('Revert "The sweep reads the list (#12)" (#15)', true)], [])).toEqual([]);
+    // The flag decides, not the subject: a landed revert titled in prose is still a revert.
+    expect(unrecordedReverts([reverting("Back out the sweep (#15)", true)], [])).toEqual([]);
+    expect(unrecordedReverts([reverting("Back out the sweep (#15)")], [])).toHaveLength(1);
   });
 
   test("IO-6: one commit reverting two merged pull requests owes a row for each", () => {
@@ -158,8 +167,8 @@ describe("#3127 which reverts owe a row", () => {
       sha: "c".repeat(40),
       subject: "Back out the sweep and the cache",
       reverts: [
-        { sha: "d".repeat(40), subject: "The sweep reads the list (#12)" },
-        { sha: "e".repeat(40), subject: "The cache keys on the head (#14)" },
+        { sha: "d".repeat(40), subject: "The sweep reads the list (#12)", revert: false },
+        { sha: "e".repeat(40), subject: "The cache keys on the head (#14)", revert: false },
       ],
     };
     const missing = unrecordedReverts([both], [revertRow(12)]);
@@ -233,6 +242,9 @@ describe("#3127 a branch that reverts a merged pull request adds its row", () =>
     const r = read(dir);
     expect(r.reading).toBe("READ");
     if (r.reading !== "READ") return;
+    // The commit was read and judged, not missed.
+    expect(r.commits).toBe(1);
+    expect(r.reverts).toEqual([]);
     expect(r.missing).toEqual([]);
   }, CASE_TIMEOUT);
 
@@ -265,6 +277,67 @@ describe("#3127 a branch that reverts a merged pull request adds its row", () =>
       args.includes("--is-ancestor") ? { status: 128, out: "", err: "fatal: simulated" } : runGit(root, args);
 
     const r = read(dir, failAncestry);
+    expect(r.reading).toBe("UNMEASURED");
+    if (r.reading !== "UNMEASURED") return;
+    expect(r.why).toContain("simulated");
+  }, CASE_TIMEOUT);
+
+  test("IO-17: reverting a landed revert owes nothing, even when its subject was written in prose", () => {
+    const { dir, merged } = repoWithMergedPr("landed-revert");
+    git(dir, ["checkout", "-q", "main"]);
+    revert(dir, merged);
+    git(dir, ["commit", "-q", "--amend", "-m", `Back out the sweep change (#15)\n\nThis reverts commit ${merged}.`]);
+    const backout = git(dir, ["rev-parse", "HEAD"]);
+    git(dir, ["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, ["checkout", "-q", "-B", "work"]);
+    revert(dir, backout);
+
+    const r = read(dir);
+    expect(r.reading).toBe("READ");
+    if (r.reading !== "READ") return;
+    expect(r.reverts).toHaveLength(1);
+    expect(r.reverts[0]!.reverts[0]!.revert).toBe(true);
+    expect(r.missing).toEqual([]);
+  }, CASE_TIMEOUT);
+
+  test("IO-18: a revert the same branch reverts again owes nothing — the branch undoes nothing", () => {
+    const { dir, merged } = repoWithMergedPr("undone");
+    const first = revert(dir, merged);
+    revert(dir, first);
+
+    const r = read(dir);
+    expect(r.reading).toBe("READ");
+    if (r.reading !== "READ") return;
+    expect(r.commits).toBe(2);
+    expect(r.missing).toEqual([]);
+  }, CASE_TIMEOUT);
+
+  test("IO-19: `git revert -m 1` of a GitHub merge commit owes the row for the pull request it merged", () => {
+    const { dir } = repoWithMergedPr("merge-commit");
+    git(dir, ["checkout", "-q", "main"]);
+    git(dir, ["checkout", "-q", "-b", "feature"]);
+    commit(dir, "The cache keys on the head");
+    git(dir, ["checkout", "-q", "main"]);
+    git(dir, ["merge", "-q", "--no-ff", "-m", "Merge pull request #20 from owner/feature", "feature"]);
+    const merge = git(dir, ["rev-parse", "HEAD"]);
+    git(dir, ["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, ["checkout", "-q", "-B", "work"]);
+    git(dir, ["revert", "--no-edit", "-m", "1", merge]);
+
+    const r = read(dir);
+    expect(r.reading).toBe("READ");
+    if (r.reading !== "READ") return;
+    expect(r.missing).toHaveLength(1);
+    expect(r.missing[0]).toContain("#20");
+  }, CASE_TIMEOUT);
+
+  test("IO-20: git failing to say whether it holds a sha is UNMEASURED, never 'not landed'", () => {
+    const { dir, merged } = repoWithMergedPr("held");
+    revert(dir, merged);
+    const failHeld: GitRunner = (root, args) =>
+      args.includes(`${merged}^{commit}`) ? { status: -1, out: "", err: "spawn timed out (simulated)" } : runGit(root, args);
+
+    const r = read(dir, failHeld);
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "UNMEASURED") return;
     expect(r.why).toContain("simulated");

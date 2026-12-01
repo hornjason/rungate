@@ -199,33 +199,56 @@ export function squashSuffix(subject: string): number | null {
 
 // ── Every new incident adds a case: the revert half (#3127) ───────────────
 
-/** A commit that reverts commits already on the base, and those commits' subjects. */
+/** GitHub's merge-commit subject, which names the pull request it merged. */
+const GITHUB_MERGE_SUBJECT = /^Merge pull request #(\d+) from \S+$/;
+
+/**
+ * The pull request that put a commit on the base, read from its subject: a
+ * GitHub merge commit's `Merge pull request #N from …`, or the squash suffix.
+ * A rebase-landed commit carries neither GitHub mark, so its own trailing
+ * ` (#N)`, often an issue number, reads as the pull request. This repository
+ * squash-merges, and the README names that limit.
+ */
+export function landedBy(subject: string): number | null {
+  const merge = GITHUB_MERGE_SUBJECT.exec(subject);
+  return merge !== null ? Number(merge[1]) : squashSuffix(subject);
+}
+
+/** A commit that reverts commits already on the base, and those commits. */
 export interface LandedRevert {
   sha: string;
   subject: string;
-  reverts: { sha: string; subject: string }[];
+  reverts: {
+    sha: string;
+    subject: string;
+    /** Whether this landed commit is itself a revert, as `classifyRevert` reads its whole message. */
+    revert: boolean;
+  }[];
 }
 
 /**
  * The reverts that owe a row and have none, one line each, naming the row to
  * add. An empty list means every one is recorded.
  *
- * A reverted commit owes a row when a pull request put it on the base, read
- * from its squash suffix, and the set holds no `revert` row whose `causedBy`
- * is that pull request. Two kinds owe nothing:
+ * A reverted commit owes a row when a pull request put it on the base
+ * ({@link landedBy}), and the set holds no `revert` row whose `causedBy` is
+ * that pull request. Two kinds owe nothing:
  *
- * - **No suffix.** No pull request landed it, so no reviewer read it, and
+ * - **No pull request.** Nothing names one, so no reviewer read it, and
  *   the README says a defect no pull request introduced is not a case.
  * - **A revert itself.** Reverting a revert reapplies a change. The
  *   incident was the first revert's, and its row is already owed there.
+ *
+ * Every other revert owes a row, a deliberate rollback included: whether it
+ * undid a defect is for the person confirming the row, who deletes it if not.
  */
 export function unrecordedReverts(reverts: LandedRevert[], set: IncidentCase[]): string[] {
   const recorded = new Set(set.filter(c => c.fixKind === "revert").map(c => c.causedBy));
   const out: string[] = [];
   for (const r of reverts) {
     for (const t of r.reverts) {
-      if (revertOf(t.subject) !== null) continue;
-      const cause = squashSuffix(t.subject);
+      if (t.revert) continue;
+      const cause = landedBy(t.subject);
       if (cause === null || recorded.has(cause)) continue;
       out.push(
         `${r.sha.slice(0, 7)} reverts #${cause} (${t.sha.slice(0, 7)} "${t.subject}"), and ` +
