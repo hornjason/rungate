@@ -101,7 +101,13 @@
  * "nobody recorded whether there was noise" are different facts.
  */
 
-import { threadDisposition, type ReplyDisposition, type ThreadDisposition, type ThreadReply } from "../../lib/finding-reply-disposition";
+import {
+  replyAuthorship,
+  threadDecision,
+  type ReplyDisposition,
+  type ThreadDisposition,
+  type ThreadReply,
+} from "../../lib/finding-reply-disposition";
 
 /**
  * What a responder declared: the three verbal categories, or "fixed" (#3137).
@@ -562,37 +568,117 @@ export interface FindingThread {
  * because UNDECLARED and UNANSWERED both declare nothing and are different
  * facts.
  */
-export function findingFromThread(t: FindingThread): { finding: ReviewFinding; reply: ThreadDisposition } {
-  const reply = threadDisposition(t.opener, t.replies);
+export function findingFromThread(t: FindingThread): {
+  finding: ReviewFinding;
+  reply: ThreadDisposition;
+  decider: ThreadReply | null;
+} {
+  const { disposition: reply, decider } = threadDecision(t.opener, t.replies);
   const declared = reply === "UNDECLARED" || reply === "UNANSWERED" ? null : reply;
   return {
     finding: { id: t.id, filedAt: t.openedAt, closed: true, citations: [], closedInFavourOf: [], declared },
     reply,
+    decider,
   };
+}
+
+/** Who wrote one bucket's deciding replies (#3146). The three counts add up to the bucket. */
+export interface BucketAuthors {
+  person: number;
+  agent: number;
+  unattributed: number;
+  /** Each deciding reply's login as GitHub returned it; `(no author)` when it returned none. */
+  byLogin: Record<string, number>;
 }
 
 /** A thread corpus scored, with the two ways of declaring nothing kept apart. */
 export interface ThreadOutcomeReading {
+  /**
+   * The rolled-up counts. For threads, `noiseRate` counts only the spoken
+   * replies a person wrote (#3146), and is withheld when no person wrote one;
+   * `declaredCoverage` still counts every spoken reply, whoever wrote it.
+   */
   summary: FindingOutcomeSummary;
   /** Threads with a reply whose first word names no bucket. */
   undeclared: number;
   /** Threads nobody but the opener replied to. */
   unanswered: number;
+  /** Each bucket split by who wrote the reply that decided it. */
+  deciders: Record<ReplyDisposition, BucketAuthors>;
+  /** The logins agents post as, as given. `null` when none were declared, so no reply is a person's. */
+  agentLogins: readonly string[] | null;
   /** Each thread's id and where its reply put it. */
   threads: { id: string; reply: ThreadDisposition; outcome: FindingOutcome }[];
 }
 
-/** Score finding threads. `filter` says what the corpus is, as `summariseFindingOutcomes` requires. */
-export function readThreadOutcomes(threads: readonly FindingThread[], filter: string): ThreadOutcomeReading {
+/** The spoken buckets: the noise side, which a person has to have said. */
+const SPOKEN: readonly ReplyDisposition[] = ["wrong", "intentional", "didnt-matter"];
+
+/**
+ * Score finding threads. `filter` says what the corpus is, as
+ * `summariseFindingOutcomes` requires. `agentLogins` are the logins agents
+ * post as (`replyAuthorship`); it is required, with no default, because the
+ * default would decide whether an agent counts as a person.
+ */
+export function readThreadOutcomes(
+  threads: readonly FindingThread[],
+  filter: string,
+  agentLogins: readonly string[] | null,
+): ThreadOutcomeReading {
   const rows = threads.map(findingFromThread);
   const readings = readFindingOutcomes(
     rows.map(r => r.finding),
     new Set(),
   );
+  const summary = summariseFindingOutcomes(readings, filter);
+
+  const empty = (): BucketAuthors => ({ person: 0, agent: 0, unattributed: 0, byLogin: {} });
+  const deciders: Record<ReplyDisposition, BucketAuthors> = {
+    fixed: empty(),
+    wrong: empty(),
+    intentional: empty(),
+    "didnt-matter": empty(),
+  };
+  for (const r of rows) {
+    if (r.decider === null || r.reply === "UNDECLARED" || r.reply === "UNANSWERED") continue;
+    const bucket = deciders[r.reply];
+    bucket[replyAuthorship(r.decider, agentLogins)] += 1;
+    const login = r.decider.author ?? "(no author)";
+    bucket.byLogin[login] = (bucket.byLogin[login] ?? 0) + 1;
+  }
+
+  // The share of closed threads a PERSON called wrong, intentional or
+  // unimportant. Spoken replies an agent wrote are the lane answering its own
+  // reviewer, and counting them printed 0.006 on a repository where no person
+  // had written one (#3146).
+  const personNoise = SPOKEN.reduce((n, b) => n + deciders[b].person, 0);
+  const detail = [...summary.detail];
+  if (agentLogins === null) {
+    detail.push(
+      "no agent logins were given, so a person's reply cannot be told from an agent's posted as a user: " +
+        "no reply is counted as a person's.",
+    );
+  }
+  if (personNoise === 0 && summary.declaredCoverage > 0) {
+    const spoken = SPOKEN.map(b => deciders[b]);
+    const agent = spoken.reduce((n, b) => n + b.agent, 0);
+    const unattributed = spoken.reduce((n, b) => n + b.unattributed, 0);
+    detail.push(
+      `noiseRate is withheld: ${summary.declaredCoverage} thread(s) were called wrong, intentional or ` +
+        `unimportant, and no person wrote any of those replies (${agent} by an agent, ${unattributed} ` +
+        "unattributed), so the rate would be the agents' and not what people did with the comments.",
+    );
+  }
   return {
-    summary: summariseFindingOutcomes(readings, filter),
+    summary: {
+      ...summary,
+      noiseRate: personNoise === 0 || summary.closed === 0 ? null : personNoise / summary.closed,
+      detail,
+    },
     undeclared: rows.filter(r => r.reply === "UNDECLARED").length,
     unanswered: rows.filter(r => r.reply === "UNANSWERED").length,
+    deciders,
+    agentLogins,
     threads: rows.map((r, i) => ({ id: r.finding.id, reply: r.reply, outcome: readings[i]!.outcome })),
   };
 }

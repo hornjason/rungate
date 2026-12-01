@@ -23,7 +23,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { buildCorpus, graftedRoots, threadCorpus } from "../evals/ai-review-control/outcomes-run";
+import { authorshipBlock, buildCorpus, graftedRoots, threadCorpus } from "../evals/ai-review-control/outcomes-run";
 import {
   REVIEW_OUTCOME_PLANTS,
   compareReviewOutcomes,
@@ -1016,6 +1016,32 @@ describe("#3146: each bucket says who wrote its deciding reply, and noiseRate co
   });
 });
 
+describe("#3146: the printed reading says whose replies filled each bucket", () => {
+  const t = (id: string, body: string, author: string): FindingThread => ({
+    id,
+    openedAt: T,
+    opener: "github-actions",
+    replies: [{ author, authorType: "User", body }],
+  });
+
+  test("each bucket's line names person, agent and unattributed counts and every login, most first", () => {
+    const run = readThreadOutcomes(
+      [t("1/a", "Wrong.", "hornjason"), t("1/b", "Wrong.", "hornjason"), t("1/c", "Wrong.", "alice")],
+      "fixture",
+      ["hornjason"],
+    );
+    const block = authorshipBlock(run, "/p");
+    expect(block).toContain("Agent logins: hornjason (`review.agentLogins` in the rungate config at /p)");
+    expect(block).toMatch(/WRONG\s+person 1\s+agent 2\s+unattributed 0\s+hornjason 2, alice 1/);
+  });
+
+  test("an undeclared list is printed as undeclared, and an empty one as a declaration", () => {
+    const one = [t("1/a", "Wrong.", "alice")];
+    expect(authorshipBlock(readThreadOutcomes(one, "f", null), "/p")).toContain("none declared");
+    expect(authorshipBlock(readThreadOutcomes(one, "f", []), "/p")).toContain("declares that no agent posts as a user");
+  });
+});
+
 describe("#3146: the logins agents post as are read from the rungate config, and absent is not empty", () => {
   function project(config: unknown): string {
     const dir = mkdtempSync(join(tmpdir(), "rg-agent-logins-"));
@@ -1041,7 +1067,7 @@ describe("#3146: the logins agents post as are read from the rungate config, and
   });
 
   test("no review section, or no agentLogins in it, reads as null", () => {
-    expect(read({ project: { name: "x" } })).toBeNull();
+    expect(read({ project: "x" })).toBeNull();
     expect(read({ review: {} })).toBeNull();
   });
 

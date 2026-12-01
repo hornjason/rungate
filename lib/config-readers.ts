@@ -324,6 +324,38 @@ export function readPipelineSince(projectRoot: string): string | null {
   return readBoardLabel(projectRoot, "pipelineSince");
 }
 
+/**
+ * The logins agents post review-thread replies as, or `null` (#3146).
+ *
+ * `evals/ai-review-control/outcomes-run.ts --threads` credits a reply to a
+ * person only when its author is a User whose login is not listed here. A
+ * lane that replies with its operator's token has the operator's login, so
+ * that login belongs on the list too. `[]` declares that no agent posts as a
+ * user. `null` is a tree that never said, and the reading then credits no
+ * reply to a person: substituting `[]` would make every agent a person.
+ *
+ * Strict where the board labels are lenient, because this list decides
+ * whether a noise rate is printed as a human reading: a value that is not a
+ * list of non-blank logins throws, naming the key. A corrupt declaration is
+ * not an absent one.
+ */
+export function readReviewAgentLogins(projectRoot: string): string[] | null {
+  const review = (tryLoadRungateConfig(projectRoot) as Record<string, unknown> | null)?.review;
+  if (review === undefined || review === null) return null;
+  if (typeof review !== "object" || Array.isArray(review)) {
+    throw new Error(`the rungate config's \`review\` is ${JSON.stringify(review)}, not an object`);
+  }
+  const logins = (review as Record<string, unknown>).agentLogins;
+  if (logins === undefined) return null;
+  if (!Array.isArray(logins) || !logins.every(l => typeof l === "string" && l.trim() !== "")) {
+    throw new Error(
+      `the rungate config's \`review.agentLogins\` is ${JSON.stringify(logins)}: it must be a list of ` +
+        "GitHub logins, each a non-blank string",
+    );
+  }
+  return logins.map(l => (l as string).trim());
+}
+
 /** One `board.<key>` label: absent, blank and non-string are all `null`. */
 function readBoardLabel(projectRoot: string, key: string): string | null {
   return boardLabelIn(tryLoadRungateConfig(projectRoot), key);

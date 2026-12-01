@@ -28,8 +28,20 @@
  *
  * What the person said they did, not whether the finding was right. A person
  * who replies **Wrong** to a true finding is still counted as having said it
- * was wrong. Nor does it know who typed the reply: a lane agent that replies
- * with its operator's token has the operator's login.
+ * was wrong.
+ *
+ * ## Who wrote the reply (#3146)
+ *
+ * The bucket is decided by the reply whatever its author, so the counts do not
+ * move when a login is reclassified. `replyAuthorship` then says whether that
+ * reply was a person's. GitHub returns nothing that tells a person's reply from
+ * an agent's posted with the same token: a lane that replies as its operator
+ * has the operator's login. So the logins agents post as are DECLARED, and a
+ * reply is a person's only when its author is a `User` whose login is not one
+ * of them. A `Bot`, a declared agent login, a reply with no author and a
+ * reading given no declaration are never a person's. The rule may be wrong only
+ * toward not crediting a person, because crediting one is what lets a noise
+ * rate be printed as a human reading.
  */
 
 /** The four buckets, in Anthropic's order. */
@@ -82,7 +94,19 @@ export function replyDisposition(body: string): ReplyDisposition | typeof UNDECL
 /** One comment after a thread's first, as GitHub returns it. */
 export interface ThreadReply {
   author: string | null;
+  /**
+   * GitHub's type for the author (`User`, `Bot`, `Mannequin`, ...), when the
+   * source asked for it. Absent or null is not `User`.
+   */
+  authorType?: string | null;
   body: string;
+}
+
+/** Where a thread lands, and the reply that put it there. */
+export interface ThreadDecision {
+  disposition: ThreadDisposition;
+  /** The reply whose first word named the bucket. Null for UNDECLARED and UNANSWERED. */
+  decider: ThreadReply | null;
 }
 
 /**
@@ -93,14 +117,41 @@ export interface ThreadReply {
  * the thread is UNANSWERED. Otherwise the LATEST reply whose first word names a
  * bucket decides, so a person who first said "Wrong" and later "Fixed" is read
  * as having fixed it, and a population line posted after "Fixed" does not
- * erase the fix. Replies that all name no bucket are UNDECLARED.
+ * erase the fix. Replies that all name no bucket are UNDECLARED. The deciding
+ * reply is returned beside the bucket, whoever wrote it (#3146).
  */
-export function threadDisposition(opener: string | null, replies: readonly ThreadReply[]): ThreadDisposition {
+export function threadDecision(opener: string | null, replies: readonly ThreadReply[]): ThreadDecision {
   const answers = replies.filter(r => r.author !== opener && r.body.trim() !== "");
-  if (answers.length === 0) return UNANSWERED;
+  if (answers.length === 0) return { disposition: UNANSWERED, decider: null };
   for (let i = answers.length - 1; i >= 0; i--) {
     const bucket = replyDisposition(answers[i]!.body);
-    if (bucket !== UNDECLARED) return bucket;
+    if (bucket !== UNDECLARED) return { disposition: bucket, decider: answers[i]! };
   }
-  return UNDECLARED;
+  return { disposition: UNDECLARED, decider: null };
+}
+
+/** Where a thread lands: `threadDecision`'s bucket, so the two can never disagree. */
+export function threadDisposition(opener: string | null, replies: readonly ThreadReply[]): ThreadDisposition {
+  return threadDecision(opener, replies).disposition;
+}
+
+/** Who wrote a reply, as far as a reading can tell (#3146). */
+export type ReplyAuthorship = "person" | "agent" | "unattributed";
+
+/**
+ * Whether a reply was a person's.
+ *
+ * `agentLogins` are the logins agents post as, compared case-insensitively
+ * (GitHub logins are). `[]` declares that no agent posts as a user; `null`
+ * means nobody declared it, so a person cannot be told from an agent and no
+ * reply is a person's. Only a `User` can be a person: a `Bot` is an agent, and
+ * a reply with no author or an author of any other type is unattributed.
+ */
+export function replyAuthorship(reply: ThreadReply, agentLogins: readonly string[] | null): ReplyAuthorship {
+  const login = reply.author;
+  if (login === null) return "unattributed";
+  if (reply.authorType === "Bot") return "agent";
+  if (agentLogins?.some(a => a.toLowerCase() === login.toLowerCase())) return "agent";
+  if (agentLogins === null || reply.authorType !== "User") return "unattributed";
+  return "person";
 }
