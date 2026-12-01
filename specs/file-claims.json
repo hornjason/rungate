@@ -316,6 +316,16 @@
         "evals/incident-cases/README.md"
       ],
       "issue": 3220
+    },
+    {
+      "owner": "w/3268-rg-w45",
+      "paths": [
+        "evals/ai-review-control/baselines/review-control-readings.json",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3268
     }
   ]
 }
