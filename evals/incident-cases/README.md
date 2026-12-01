@@ -74,6 +74,30 @@ The standing rule is `.claude/rules/incident-cases.md`: the pull request
 that reverts or fixes forward an incident adds its row here, with
 `confirmedBy: null`.
 
+The revert half is checked (#3127). `test/incident-case-obligation.test.ts`
+reads the branch's own commits, `origin/main..HEAD` without merges, through
+`lib/incident-case-obligation.ts`. A commit counts as a revert when git's
+`This reverts commit <sha>.` line names a commit already on `origin/main`.
+The squash suffix ` (#N)` that ends that commit's subject names the pull
+request that caused it, and the set must then hold a `revert` row whose
+`causedBy` is `N`. Until it does, the suite is red, and the failure prints
+the row to add. Three kinds owe nothing:
+
+- a revert of the branch's own commits, which never landed;
+- a revert of a commit whose subject ends in no ` (#N)`, because no pull
+  request introduced it;
+- a revert of a revert, which reapplies a change.
+
+On `main` the range is empty, so the check never turns `main` red after a
+merge. It reads **UNMEASURED** when the clone is shallow, when the base
+cannot be resolved, or when git cannot answer whether a commit landed. A
+`Revert "…"` subject whose git line was deleted is not read; the test holds
+that as a case.
+
+A fix-forward leaves no mark in git, so nothing checks that half yet. A
+person decides that a pull request fixed what another one introduced, and
+the rule asks them to add the row.
+
 ## Scoring a reviewer against it
 
 ```bash

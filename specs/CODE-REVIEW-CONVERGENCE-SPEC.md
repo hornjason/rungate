@@ -1817,7 +1817,7 @@ instance of it.
 - **CRC-F4** No incident review asks which layer should have caught it.
 - **CRC-F5** No circuit breaker. The source admits this as a gap on their side too.
 - **CRC-M1** Two subject directories since #1507, holding two authored plants of different kinds — a behavioural defect and a convention break — and three clean variants. Still not a case set drawn from past incident-causing pull requests, and every subject is a single file. #2928's `symptom-guard` staged `CRC-B2`'s symptom-only fix by putting the producer and both callers in one file. A fix whose producer sits in a different file from the guard still has no shape to be staged in.
-- **CRC-M3** Nothing adds a case when an incident happens.
+- **CRC-M3** **Half checked, so the box stays open.** A revert adds its case: since #3127, `test/incident-case-obligation.test.ts` reads the branch's own commits through `lib/incident-case-obligation.ts`. Any commit whose `This reverts commit <sha>.` line names a commit on `origin/main` keeps the suite red until `evals/incident-cases/cases.json` holds a `revert` row for the pull request that landed it. A fix-forward is not checked. It leaves no mark in git, and only the person fixing it knows that another pull request introduced the defect, so that half is still the prose rule in `.claude/rules/incident-cases.md`.
 - **CRC-M4** Nothing rescores the whole set when the reviewer's prompt, tools or model change.
 - **CRC-M5** No schedule runs the eval. The only crons in the tree are `.github/workflows/issue-audit.yml` daily and `.github/workflows/action-pins.yml` weekly.
 - **CRC-M6** One bucket of four is derived from evidence. The other three report UNMEASURED unless hand-declared, and `noiseRate` is `null`.

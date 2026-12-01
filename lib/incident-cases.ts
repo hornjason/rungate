@@ -228,7 +228,7 @@ export function unrecordedReverts(reverts: LandedRevert[], set: IncidentCase[]):
       const cause = squashSuffix(t.subject);
       if (cause === null || recorded.has(cause)) continue;
       out.push(
-        `${r.sha.slice(0, 7)} "${r.subject}" reverts #${cause} (${t.sha.slice(0, 7)} "${t.subject}"), and ` +
+        `${r.sha.slice(0, 7)} reverts #${cause} (${t.sha.slice(0, 7)} "${t.subject}"), and ` +
           `${INCIDENT_CASES_PATH} holds no revert row whose causedBy is ${cause}. Add one in this pull request: ` +
           `{"causedBy": ${cause}, "incident": "<what broke>", "where": ["<file>"], "fixedBy": <this pull request>, ` +
           `"fixKind": "revert", "confirmedBy": null}. Never fill in confirmedBy yourself ` +
