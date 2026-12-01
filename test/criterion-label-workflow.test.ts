@@ -267,3 +267,10 @@ describe("SC-2832: an issue is placed from its criterion when it is opened or ed
     expect(doc().permissions.issues).toBe("write");
   });
 });
+
+describe("SC-2832: the placement step's probe reads text the CLI really prints", () => {
+  test("SC-2832: plan-issues --help names --issue, so the probe in the generated step can match", () => {
+    const r = Bun.spawnSync(["bun", "bin/rungate.ts", "plan-issues", "--help"], { cwd: join(import.meta.dir, "..") });
+    expect(new TextDecoder().decode(r.stdout)).toContain("--issue");
+  });
+});
