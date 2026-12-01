@@ -82,7 +82,7 @@ export const WRITE_FAILED_EXIT = 1;
 export interface SuccessorGitHub {
   /** A spec as the default branch holds it now, or null when it cannot be read there (#3350). */
   specOnDefaultBranch: (repo: string, path: string) => Promise<string | null>;
-  issue: (repo: string, n: number) => Promise<{ number: number; state: string; title: string; body: string | null; stateReason?: string | null }>;
+  issue: (repo: string, n: number) => Promise<{ number: number; state: string; title: string; body: string | null; stateReason?: string | null; authorAssociation?: string; authorIsBot?: boolean }>;
   openIssues: (repo: string) => Promise<{ number: number; title: string; body: string | null }[]>;
   /** The open milestones. */
   milestones: (repo: string) => Promise<SuccessorMilestone[]>;
@@ -111,12 +111,14 @@ export const LIVE_GITHUB: SuccessorGitHub = {
     }
   },
   issue: async (repo, n) => {
-    const r = JSON.parse(gh(["api", `repos/${repo}/issues/${n}`, "--jq", "{number, state, title, body, stateReason: .state_reason}"])) as {
+    const r = JSON.parse(gh(["api", `repos/${repo}/issues/${n}`, "--jq", "{number, state, title, body, stateReason: .state_reason, authorAssociation: .author_association, authorIsBot: (.user.type == \"Bot\")}"])) as {
       number: number;
       state: string;
       title: string;
       body: string | null;
       stateReason: string | null;
+      authorAssociation: string;
+      authorIsBot: boolean;
     };
     return { ...r, state: String(r.state).toUpperCase() };
   },
@@ -232,7 +234,7 @@ export async function main(
               .map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names }))
               .sort((a, b) => b.closedAt.localeCompare(a.closedAt));
       for (const id of [...new Set(owed.map(o => o.id))]) {
-        // A "duplicate" is not work and not a decision, so it is skipped. A
+        // Any other reason is ignored on purpose. A "duplicate" is not work and not a decision, so it is skipped. A
         // "not planned" is a decision (#3351): when it is the newest close that
         // names the criterion, it is the latest word on it, and nothing older
         // may outvote it. A completed close after it is a newer word still.
@@ -252,7 +254,7 @@ export async function main(
         return 0;
       }
       const owed = await owedNow();
-      plan = planSuccessors({ number: closed.number, names, declined: closed.stateReason === "not_planned" }, owed, specText, await api.milestones(repo));
+      plan = planSuccessors({ number: closed.number, names, declined: closed.stateReason === "not_planned" && (closed.authorIsBot === true || TRUSTED_ASSOCIATIONS.includes(closed.authorAssociation ?? "")) }, owed, specText, await api.milestones(repo));
     }
     if ("why" in plan) return refuse(plan.why);
 

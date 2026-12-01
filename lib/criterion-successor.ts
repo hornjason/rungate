@@ -46,7 +46,7 @@ export interface ClosedIssue {
 
 /** The reason a declined close leaves a criterion, said once for both modes. */
 export function deferredWhy(n: number): string {
-  return `#${n} was closed as not planned, which is the decision to leave it as it is for now: no successor is filed, and declared-work still reports it as a gap`;
+  return `#${n} was closed as not planned, which is the decision to leave what it names as it is for now: no successor is filed, and an unticked criterion it names stays a gap in declared-work`;
 }
 
 /** An owed criterion, as `declaredWorkUnaccounted` reports it. */
@@ -205,7 +205,8 @@ export function planSuccessors(
 /**
  * Every owed criterion's successor, for a run with no single close to ask
  * about (#2541). `lastNamer` maps an owed id to the most recent issue that
- * named it and was closed as completed, read by the caller. An owed id with
+ * named it and was closed as completed (or before GitHub recorded a reason),
+ * read by the caller. An owed id with
  * no entry has nothing to succeed, and declared-work already reports it as a
  * gap, so it is left rather than filed. `deferred` maps an owed id to the
  * issue whose not-planned close is its latest decision (#3351): it is left
