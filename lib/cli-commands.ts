@@ -443,6 +443,15 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate revert-rate [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] [--ref <ref>] [--project-root <dir>] [--json]   " +
       "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)",
   },
+  // #3231: CRC-M10's two rates over two windows, and whether either rose.
+  // Reads `git log` and the case set under `process.cwd()`, as `revert-rate` does.
+  "guardrail-rates": {
+    script: "scripts/guardrail-rates.ts",
+    summary: "Revert and incident rates over a window and the one before it, and whether either rose",
+    usage:
+      "rungate guardrail-rates [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] [--ref <ref>] [--project-root <dir>] [--json]   " +
+      "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)",
+  },
   // Reads a `gh pr view`-shaped payload on stdin, which the dispatcher passes
   // through (`stdio: "inherit"`), or `--fixture` offline.
   "audit-closing-references": {

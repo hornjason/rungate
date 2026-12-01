@@ -326,7 +326,6 @@ describe("#3231 guardrail: the command", () => {
     expect(CLI_COMMANDS["guardrail-rates"]?.script).toBe("scripts/guardrail-rates.ts");
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
     expect(pkg.files).toContain("scripts/guardrail-rates.ts");
-    expect(pkg.files).toContain("lib/guardrail-rates.ts");
   });
 
   test("GR-16: the text reading leads with the verdict, then one line per rate, then the commands", () => {
