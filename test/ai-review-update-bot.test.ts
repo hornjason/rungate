@@ -66,6 +66,9 @@ const COMMITTED = readFileSync(
   "utf-8",
 );
 
+/** What a condition keyed to who started the run would contain. */
+const ACTOR_CONDITION = /github\.actor|github\.triggering_actor|sender|user\.type|pull_request\.user|\[bot\]/;
+
 /** The parsed review job's reviewer action steps, one per run, presence established first. */
 function reviewerSteps(text: string): any[] {
   const doc = Bun.YAML.parse(text) as any;
@@ -110,16 +113,20 @@ describe("CRC-B17: the review action is told the update bot is allowed, and no o
   test("CRC-B17: no step or job is skipped by who started the run, so the round is measured as for any pull request", () => {
     const doc = Bun.YAML.parse(GENERATED) as any;
     const job = doc.jobs?.[AI_REVIEW_JOB];
-    const conditions: string[] = [
-      String(job?.if ?? ""),
-      ...(job?.steps ?? []).map((s: any) => String(s?.if ?? "")),
-    ];
-    expect(conditions.length, "the case read no conditions").toBeGreaterThan(1);
+    const steps: any[] = job?.steps ?? [];
+    // Presence first: a job with no steps has no conditions, and an empty
+    // list of violations over it would read as clean.
+    expect(steps.length, "the case read no steps").toBeGreaterThan(1);
+    const conditions: string[] = [String(job?.if ?? ""), ...steps.map(s => String(s?.if ?? ""))];
     for (const c of conditions) {
-      expect(c, "a condition keyed to the actor would skip the bot's pull request").not.toMatch(
-        /github\.actor|github\.triggering_actor|sender|user\.type|pull_request\.user|\[bot\]/,
-      );
+      expect(c, "a condition keyed to the actor would skip the bot's pull request").not.toMatch(ACTOR_CONDITION);
     }
+  });
+
+  test("CRC-B17 CONTROL: the actor-condition detector catches a planted condition", () => {
+    expect("github.actor != 'renovate[bot]'").toMatch(ACTOR_CONDITION);
+    expect("github.event.pull_request.user.type == 'User'").toMatch(ACTOR_CONDITION);
+    expect("github.event_name == 'pull_request'").not.toMatch(ACTOR_CONDITION);
   });
 
   test("CRC-B17 CONTROL: a job whose reviewer steps lose the input reads as refused", () => {
