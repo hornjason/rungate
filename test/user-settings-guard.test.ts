@@ -9,19 +9,20 @@
  * The scan is the basic one, by Jason's narrowing of this issue: a path built
  * from home (`homedir()`, `process.env.HOME`, `Bun.env.HOME`) that names
  * `settings.json` or `settings.local.json` in the same expression, or the
- * literal path `~/.claude/settings.json`. Aliased imports, destructured HOME
- * and symlink chains are not scanned: nothing in the repo writes them.
+ * literal path `~/.claude/settings.json`. The name may be split across `+` or
+ * held in a `const` of the same file. Aliased imports and destructured HOME
+ * are not scanned: nothing in the repo writes them.
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, relative } from "path";
 import ts from "typescript";
 
 const TEST_DIR = import.meta.dir;
 const HELPER = "helpers/user-settings.ts";
-const HOME_EXPR = /^(?:(?:\w+\.)?homedir\(\)|(?:process|Bun)\.env(?:\.HOME|\["HOME"\]))$/;
+const HOME_EXPR = /^(?:(?:\w+\.)?homedir\(\)|(?:process|Bun)\.env(?:\??\.HOME|\??\.?\[["']HOME["']\]))$/;
 const SETTINGS = /settings(?:\.local)?\.json/;
 const HOME_SETTINGS_LITERAL = /^~\/\.claude\/settings(?:\.local)?\.json$/;
 
@@ -29,17 +30,40 @@ const HOME_SETTINGS_LITERAL = /^~\/\.claude\/settings(?:\.local)?\.json$/;
 export function homeSettingsReads(file: string, src: string): number[] {
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
   const lines = new Set<number>();
-  const hasFunction = (n: ts.Node): boolean => ts.isFunctionLike(n) || ts.forEachChild(n, hasFunction) === true;
-  /** Whether any node under `n`, itself included, passes `pred`: code and literal text are told apart this way. */
-  const some = (n: ts.Node, pred: (x: ts.Node) => boolean): boolean => pred(n) || ts.forEachChild(n, c => some(c, pred) || undefined) === true;
+  /** Whether any node under `n`, itself included, passes `pred`, stopping at a function body: a callback is a separate scope, scanned on its own. */
+  const some = (n: ts.Node, pred: (x: ts.Node) => boolean): boolean =>
+    pred(n) || (!ts.isFunctionLike(n) && ts.forEachChild(n, c => some(c, pred) || undefined) === true);
+  /** The text of a string literal or a `+` of them, else undefined: `"settings" + ".json"` is one name. */
+  const staticText = (x: ts.Node): string | undefined => {
+    if (ts.isStringLiteralLike(x)) return x.text;
+    if (ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const l = staticText(x.left);
+      const r = staticText(x.right);
+      return l !== undefined && r !== undefined ? l + r : undefined;
+    }
+    return undefined;
+  };
+  /** Names of top-level-or-nested `const NAME = "...settings.json..."`, so a read through the constant is seen. */
+  const settingsConsts = new Set<string>();
+  const collect = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      const t = staticText(n.initializer);
+      if (t !== undefined && SETTINGS.test(t)) settingsConsts.add(n.name.text);
+    }
+    ts.forEachChild(n, collect);
+  };
+  collect(sf);
   const isHome = (x: ts.Node) =>
     (ts.isCallExpression(x) && x.arguments.length === 0) || ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x) ? HOME_EXPR.test(x.getText(sf)) : false;
   const isSettingsText = (x: ts.Node) =>
-    (ts.isStringLiteralLike(x) && SETTINGS.test(x.text)) || ((ts.isTemplateHead(x) || ts.isTemplateMiddle(x) || ts.isTemplateTail(x)) && SETTINGS.test(x.text));
+    (ts.isStringLiteralLike(x) && SETTINGS.test(x.text)) ||
+    (ts.isIdentifier(x) && settingsConsts.has(x.text)) ||
+    (ts.isBinaryExpression(x) && SETTINGS.test(staticText(x) ?? "")) ||
+    ((ts.isTemplateHead(x) || ts.isTemplateMiddle(x) || ts.isTemplateTail(x)) && SETTINGS.test(x.text));
   const visit = (n: ts.Node): void => {
     const pathExpr = ts.isCallExpression(n) || ts.isTemplateExpression(n) || (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken);
     const hit =
-      (pathExpr && !hasFunction(n) && some(n, isHome) && some(n, isSettingsText)) ||
+      (pathExpr && some(n, isHome) && some(n, isSettingsText)) ||
       (ts.isStringLiteralLike(n) && HOME_SETTINGS_LITERAL.test(n.text));
     if (hit) lines.add(sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1);
     ts.forEachChild(n, visit);
@@ -48,11 +72,17 @@ export function homeSettingsReads(file: string, src: string): number[] {
   return [...lines].sort((a, b) => a - b);
 }
 
-function* testFiles(dir: string): Generator<string> {
+/** Every script bun test can run: `.ts .tsx .js .jsx .mts .cts .mjs .cjs`, through symlinks, each real directory once. */
+function* testFiles(dir: string, seen = new Set<string>()): Generator<string> {
+  const real = realpathSync(dir);
+  if (seen.has(real)) return;
+  seen.add(real);
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
-    if (e.isDirectory()) yield* testFiles(p);
-    else if (e.name.endsWith(".ts")) yield p;
+    const st = e.isSymbolicLink() ? statSync(p, { throwIfNoEntry: false }) : e;
+    if (!st) continue;
+    if (st.isDirectory()) yield* testFiles(p, seen);
+    else if (/\.[cm]?[jt]sx?$/.test(e.name)) yield p;
   }
 }
 
@@ -70,7 +100,7 @@ function readsUnder(dir: string, helper: string): { reads: string[]; scanned: nu
 }
 
 describe("#2806 no test reads a home settings file except through the helper", () => {
-  test("every .ts file under test/, fixtures included, reads none", () => {
+  test("every script under test/, fixtures included, reads none", () => {
     const { reads, scanned } = readsUnder(TEST_DIR, HELPER);
     expect(scanned, "the scan found no test files to read").toBeGreaterThan(100);
     expect(reads, "a test reads a home settings file; go through test/helpers/user-settings.ts").toEqual([]);
@@ -85,7 +115,15 @@ describe("#2806 no test reads a home settings file except through the helper", (
       writeFileSync(join(dir, "fixtures", "deep", "a.ts"), read);
       writeFileSync(join(dir, "b.test.ts"), read);
       writeFileSync(join(dir, HELPER), read);
-      expect(readsUnder(dir, HELPER)).toEqual({ reads: ["b.test.ts:1", "fixtures/deep/a.ts:1"].sort(), scanned: 2 });
+      writeFileSync(join(dir, "legacy.test.js"), read);
+      const outside = mkdtempSync(join(tmpdir(), "rg-2806-linked-"));
+      try {
+        writeFileSync(join(outside, "c.ts"), read);
+        symlinkSync(outside, join(dir, "linked"));
+        expect(readsUnder(dir, HELPER)).toEqual({ reads: ["b.test.ts:1", "fixtures/deep/a.ts:1", "legacy.test.js:1", "linked/c.ts:1"].sort(), scanned: 4 });
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -97,6 +135,11 @@ describe("#2806 no test reads a home settings file except through the helper", (
     ["template from HOME", "const p = `${process.env.HOME}/.claude/settings.json`;"],
     ["bracket HOME", `readFileSync(join(process.env["HOME"]!, ".claude", "settings.json"));`],
     ["Bun.env.HOME", `readFileSync(resolve(Bun.env.HOME!, ".claude", "settings.json"));`],
+    ["single-quoted bracket HOME", `readFileSync(join(process.env['HOME']!, ".claude", "settings.json"));`],
+    ["optional-chained HOME", `readFileSync(join(process.env?.HOME ?? "", ".claude", "settings.json"));`],
+    ["a function elsewhere in the same call", `const p = join(homedir(), ".claude", ["settings.json"].find(f => exists(f)));`],
+    ["a name split across +", `const p = join(homedir(), ".claude", "settings" + ".json");`],
+    ["a name held in a constant", `const NAME = "settings.json"; const p = join(homedir(), ".claude", NAME);`],
     ["tilde literal", `const p = "~/.claude/settings.json";`],
   ])("a planted read is refused by line: %s", (_name, body) => {
     expect(homeSettingsReads("planted.ts", `// line 1\n${body}\n`)).toEqual([2]);
