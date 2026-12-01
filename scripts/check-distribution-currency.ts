@@ -4,8 +4,14 @@
  * when they do not (#875).
  *
  * ```
- * bun scripts/check-distribution-currency.ts [--project-root <dir>]
+ * bun scripts/check-distribution-currency.ts [--project-root <dir>] [--release [--pending-ok]]
  * ```
+ *
+ * `--release` (#3347, CRC-M15) compares the tree with the tarball of ITS OWN
+ * version, not the registry's `latest`: `release.yml` runs it right after
+ * `npm publish`, where the two must be the same bytes. `--pending-ok` turns
+ * "the registry does not serve that version yet" into a warning; a differing
+ * byte still exits non-zero (`releaseCurrencyVerdict`).
  *
  * Reads only: `npm pack --dry-run --json` against the tree, a GET for the
  * registry's `latest`, a GET for that version's tarball, and `git rev-list`.
@@ -19,6 +25,7 @@
  * file contains no second opinion about what is acceptable.
  */
 import { spawnSync } from "child_process";
+import { readFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 import {
@@ -26,6 +33,7 @@ import {
   currencyRefusal,
   currencyReportLines,
   distributionCurrency,
+  releaseCurrencyVerdict,
 } from "../lib/distribution-currency";
 import { measureArtifactStanding, type RunCommand } from "../lib/published-artifact";
 import { publishedVersion } from "../lib/distribution-standing";
@@ -42,17 +50,27 @@ const run: RunCommand = (cmd, cwd) => {
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 };
 
+const release = argv.includes("--release");
+const pendingOk = argv.includes("--pending-ok");
+
+/** `--release`: the version this tree names, which is the one just published. */
+const treeVersion = async (): Promise<string> =>
+  (JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as { version: string }).version;
+
 const standing = await measureArtifactStanding({
   pkg: "rungate",
   root,
   run,
-  latestVersion: publishedVersion,
+  latestVersion: release ? treeVersion : publishedVersion,
 });
 const currency = distributionCurrency(standing);
 
 for (const line of currencyReportLines(currency)) console.log(line);
 
-const refusal = currencyRefusal(currency);
+const { refusal, warning } = release
+  ? releaseCurrencyVerdict(currency, { pendingOk })
+  : { refusal: currencyRefusal(currency), warning: null };
+if (warning !== null) console.log(`::warning title=Distribution content UNMEASURED::${warning}`);
 if (refusal !== null) {
   console.error(`\n${refusal}`);
   process.exit(DISTRIBUTION_STALE_EXIT);

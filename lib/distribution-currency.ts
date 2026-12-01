@@ -234,3 +234,32 @@ export function currencyReportLines(c: DistributionCurrency): string[] {
     `  files npm still has      ${c.removedFiles.length}`,
   ];
 }
+
+/**
+ * The verdict the release job takes on the version it has just published (#3347).
+ *
+ * `--pending-ok` excuses ONE state: the registry not yet serving the version,
+ * seen as an UNMEASURED reading whose every cause is `REGISTRY`. Propagation
+ * took 16 minutes on v0.8.1, and a red job after `npm publish` is read by
+ * `scripts/release-wait.ts` as SPENT for a version that shipped. That state is
+ * returned as a `warning` naming UNMEASURED, never as silence. `STALE` — the
+ * comparison was taken and the bytes differ — is refused whatever the flag
+ * says, and so is any unmeasured reading with a cause other than the registry.
+ */
+export function releaseCurrencyVerdict(
+  c: DistributionCurrency,
+  opts: { pendingOk: boolean },
+): { refusal: string | null; warning: string | null } {
+  const refusal = currencyRefusal(c);
+  if (refusal === null) return { refusal: null, warning: null };
+  const pending =
+    opts.pendingOk && c.reading === "UNMEASURED" && c.causes.length > 0 && c.causes.every(x => x === "REGISTRY");
+  if (!pending) return { refusal, warning: null };
+  return {
+    refusal: null,
+    warning:
+      `UNMEASURED: the registry did not serve this release's tarball when asked, so its contents were not ` +
+      `compared with the tree — ${c.unmeasuredReasons.join("; ")}. Not a pass: re-run ` +
+      `\`bun scripts/check-distribution-currency.ts --release\` once \`npm view rungate version\` shows it.`,
+  };
+}

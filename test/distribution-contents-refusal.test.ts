@@ -29,8 +29,8 @@
  * registry reading. They differ in one file's hash.
  *
  * Every input is passed in, so the file is offline. What it does NOT cover:
- * `scripts/check-distribution-currency.ts` is run by nothing in CI today, and
- * the live reading is `test/published-artifact.test.ts`'s.
+ * the live reading is `test/published-artifact.test.ts`'s. The wiring into
+ * `release.yml` (#3347) is the last describe block below.
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -81,7 +81,7 @@ function ask(treeVersion: string, treeFiles: ArtifactFile[]) {
 
 // "At the published version" and "bumped past it" are both acceptable to the
 // version check; the bump is the cheapest repair for a red, and must not clear this.
-describe("the content refusal fires where the version check is silent (not yet wired into CI)", () => {
+describe("the content refusal fires where the version check is silent", () => {
   for (const treeVersion of [PUBLISHED_VERSION, "1.3.0"]) {
     test(`tree ${treeVersion}, version acceptable, contents differ → refused, naming rungate@${PUBLISHED_VERSION}`, () => {
       const { versionCheck, contentCheck } = ask(treeVersion, TREE_DIFFERS);

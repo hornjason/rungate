@@ -277,3 +277,14 @@ jobs:
       # log body.
       - name: Postflight — what the registry says about this version
         run: bun scripts/release-guard.ts --phase postflight --publish-log "$RUNNER_TEMP/publish.log"
+
+      # CRC-M15 (#3347): the criterion's own sentence, run where it has a clean
+      # answer. The tarball the registry serves for the version just published
+      # must be this tree, byte for byte; a differing file exits non-zero. A
+      # registry that does not serve the version yet is a named UNMEASURED
+      # warning, not a failure (--pending-ok): propagation took 16 minutes on
+      # v0.8.1 and release-wait.ts reads a red job as a SPENT version. It is
+      # not a merge gate on purpose — STALE is this tree's normal state
+      # between releases (lib/distribution-currency.ts).
+      - name: Content check — the published tarball is this tree
+        run: bun scripts/check-distribution-currency.ts --release --pending-ok
