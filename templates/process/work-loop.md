@@ -48,7 +48,8 @@ remote.
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
    test command with its verbatim output, and the review's findings under
-   the heading `## Pre-PR review`, or that it found none.
+   the heading `## Pre-PR review`, or a line under that heading saying it
+   found none.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.

@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 253eab7a4eec83d0
+generated-sha: 1fa60e2aa249b256
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -49,7 +49,8 @@ remote.
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
    test command with its verbatim output, and the review's findings under
-   the heading `## Pre-PR review`, or that it found none.
+   the heading `## Pre-PR review`, or a line under that heading saying it
+   found none.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
