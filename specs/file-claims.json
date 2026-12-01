@@ -620,6 +620,16 @@
         "test/release-guard.test.ts"
       ],
       "issue": 1046
+    },
+    {
+      "owner": "w/3358-rg-w79",
+      "paths": [
+        "evals/ai-review-control/baselines/review-control-readings.json",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3358
     }
   ]
 }
