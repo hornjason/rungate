@@ -93,6 +93,12 @@ describe("#3137: which reply decides a thread", () => {
     expect(threadDisposition(BOT, [reply("Fixed in abc.", BOT)])).toBe("UNANSWERED");
   });
 
+  test("review of #3209: when the opener's account is deleted, a deleted account's reply still answers", () => {
+    // Both authors are null. null === null must not read as "the opener
+    // answering itself", or the reply is dropped and the thread reads UNANSWERED.
+    expect(threadDisposition(null, [reply("Fixed in abc.", null)])).toBe("fixed");
+  });
+
   test("a blank reply is not a reply", () => {
     expect(threadDisposition(BOT, [reply("  ")])).toBe("UNANSWERED");
   });

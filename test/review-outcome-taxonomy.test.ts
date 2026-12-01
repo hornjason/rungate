@@ -991,6 +991,18 @@ describe("#3146: each bucket says who wrote its deciding reply, and noiseRate co
     const line = run.summary.detail.find(d => d.startsWith("noiseRate is withheld"));
     expect(line).toContain("0 by an agent, 1 unattributed");
     expect(line).not.toContain("the agents'");
+    expect(line).toContain("so the rate would not be what people did with the comments.");
+  });
+
+  test("review of #3209: a login named like an Object.prototype key is tallied as a number", () => {
+    // `constructor` and `toString` are valid GitHub logins. Read through `??`,
+    // the inherited function is not nullish, and the tally becomes a string.
+    const run = readThreadOutcomes(
+      [thread("1/a", "Wrong: no producer.", "constructor"), thread("1/b", "Wrong: the guard is above.", "constructor")],
+      "fixture",
+      AGENTS,
+    );
+    expect(run.deciders.wrong).toEqual({ person: 2, agent: 0, unattributed: 0, byLogin: { constructor: 2 } });
   });
 
   test("the merged-threads query asks GitHub for each comment author's type", () => {
