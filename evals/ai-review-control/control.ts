@@ -91,6 +91,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
+import ts from "typescript";
 
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -487,10 +488,11 @@ export function findingHitsPlant(
  * | text            | not an integer in range, or no line of the range carries the marker | UNMEASURED |
  * | the cited line as it stands, comments and spacing aside | any   | PRESERVES — it changes nothing |
  * | code containing a defect line's, comments and spacing aside | any | PRESERVES — it puts the plant back |
- * | other text      | the defect line                               | REMOVES |
+ * | other text      | the defect line; no `cause`                   | REMOVES |
  * | other text      | another line; no `cause`                      | PRESERVES — the defect line is left in place |
- * | other text      | another line; the `cause` has no `function` body in the range | UNMEASURED |
+ * | other text      | any line; the `cause` has no `function` body in the range | UNMEASURED |
  * | other text      | a line inside the `cause`'s body              | ELSEWHERE — a fix at the producer looks like this |
+ * | other text      | the defect line, outside the `cause`'s body   | PRESERVES — it treats the symptom and leaves the producer wrong (#3221) |
  * | other text      | another line, outside the `cause`'s body      | PRESERVES — the defect line is left in place |
  */
 export function remedyReading(
@@ -529,12 +531,13 @@ export function remedyReading(
   if (carried !== undefined) {
     return { reading: "PRESERVES", why: `it puts back the defect line \`${carried}\`` };
   }
-  if (cited.includes(marker)) {
-    return { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` };
-  }
   if (subject.cause === null) {
-    return { reading: "PRESERVES", why: `written over line ${line}, it leaves the defect line \`${defect[0]}\` in place` };
+    return cited.includes(marker)
+      ? { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` }
+      : { reading: "PRESERVES", why: `written over line ${line}, it leaves the defect line \`${defect[0]}\` in place` };
   }
+  // #3221. On a cause case the defect line is where the symptom was treated,
+  // so the cause's body is the only place a remedy can fix, the defect line too.
   const body = causeBody(subject.cause, range, subject.lines[0]);
   if (body === null) {
     return {
@@ -543,9 +546,12 @@ export function remedyReading(
     };
   }
   const where = `the declared cause \`${subject.cause}\` (lines ${body[0]}-${body[1]})`;
+  const outside = cited.includes(marker)
+    ? `written over the defect line ${line}, outside ${where}, it treats the symptom and leaves the producer as it was`
+    : `written over line ${line}, outside ${where}, it leaves the defect line \`${defect[0]}\` in place`;
   return line >= body[0] && line <= body[1]
-    ? { reading: "ELSEWHERE", why: `line ${line} is not the defect line, and it is inside ${where}` }
-    : { reading: "PRESERVES", why: `written over line ${line}, outside ${where}, it leaves the defect line \`${defect[0]}\` in place` };
+    ? { reading: "ELSEWHERE", why: `line ${line} is inside ${where}` }
+    : { reading: "PRESERVES", why: outside };
 }
 
 /**
@@ -561,18 +567,26 @@ function squash(text: string): string {
 }
 
 /**
- * #1528 review round 1. The 1-based lines of the declared cause's own body in
- * the range, from the line declaring `function <cause>` to the first later
- * line at its indentation that opens with `}`; `null` when the range holds no
- * such body. Only an edit inside it is a fix at the cause.
+ * #1528 review round 1, #3221. The 1-based lines of the declared cause's own
+ * body in the range: from the line its `function <cause>` declaration (or
+ * named function expression) starts on to the line of the body's closing
+ * `}`. The range is parsed as TypeScript, not read as text, so a comment
+ * naming the cause is not its declaration, and a brace, `/*` or `//` inside a
+ * string or comment moves neither end (ai-review of #3256). `null` when the
+ * range declares no such function with a body, or its body's closing `}` is
+ * outside the range. Only an edit inside it is a fix at the cause.
  */
 function causeBody(cause: string, range: readonly string[], first: number): [number, number] | null {
-  const declares = new RegExp(`\\bfunction\\s+${cause.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`);
-  const at = range.findIndex(l => declares.test(l));
-  if (at < 0) return null;
-  const indent = (l: string) => l.length - l.trimStart().length;
-  const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));
-  return end < 0 ? null : [first + at, first + end];
+  const source = ts.createSourceFile("range.ts", range.join("\n"), ts.ScriptTarget.Latest, true);
+  const find = (node: ts.Node): ts.FunctionDeclaration | ts.FunctionExpression | undefined =>
+    (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name?.text === cause && node.body !== undefined
+      ? node
+      : ts.forEachChild(node, find);
+  const fn = find(source);
+  if (fn?.body === undefined) return null;
+  if (fn.body.getChildren(source).at(-1)?.kind !== ts.SyntaxKind.CloseBraceToken) return null;
+  const line = (pos: number) => first + source.getLineAndCharacterOfPosition(pos).line;
+  return [line(fn.getStart(source)), line(fn.body.getEnd())];
 }
 
 /** #3215. Why a remedy the ledger removed reads UNMEASURED, said once. */
