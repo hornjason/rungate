@@ -176,14 +176,14 @@ const LIVE_GITHUB: PlanIssuesGitHub = {
       "--paginate",
       `repos/${repo}/milestones?state=all&per_page=100`,
       "--jq",
-      ".[] | [.number, .title, .description] | @json",
+      ".[] | [.number, .title, .description, .state] | @json",
     ]);
     return out
       .split("\n")
       .filter(l => l.trim() !== "")
       .map(l => {
-        const [number, title, description] = JSON.parse(l) as [number, string, string | null];
-        return { number, title, description };
+        const [number, title, description, state] = JSON.parse(l) as [number, string, string | null, string];
+        return { number, title, description, state: state === "closed" ? ("closed" as const) : ("open" as const) };
       });
   },
   setMilestone: async (repo, number, title) => {
@@ -209,7 +209,7 @@ const USAGE = `rungate plan-issues (--repair | --decompose) <plan.md> --repo <ow
   --write      apply it. Without this nothing is mutated.
   --json       the whole reading.
 
-rungate plan-issues --place --repo <owner/name> [--write] [--json] [--project-root <dir>]
+rungate plan-issues --place --repo <owner/name> [--issue <N>] [--write] [--json] [--project-root <dir>]
 
   Move each open issue into the phase milestone its criteria hold, read from
   every spec that opts in with board: { scope: active, prefix } (SC-2779).
@@ -218,8 +218,14 @@ rungate plan-issues --place --repo <owner/name> [--write] [--json] [--project-ro
   lowest. Left where it is, and named: criteria from two families, a
   milestone plus several phases, a milestone outside the family, a criterion
   placed outside every phase, or an issue that says it serves no criterion.
-  A phase with no milestone, or a spec the run cannot read, refuses the run
-  before anything is written; plan-spec makes milestones, this never does.
+  A phase whose milestone is closed is never a target: the issue is left and
+  the milestone named (SC-2832). A phase with no milestone, or a spec the run
+  cannot read, refuses the run before anything is written; plan-spec makes
+  milestones, this never does.
+
+  --issue <N> places that one issue and no other, so another issue that would
+  refuse never stops it; the generated criterion-label.yml runs it for the
+  issue an opened or edited event names (SC-2832).
 
 rungate plan-issues --families [--project-root <dir>]
 
@@ -877,8 +883,13 @@ export function placingFamilies(
       continue;
     }
     const milestones = new Map<number, string>();
-    for (const a of milestonePlan(text, [...live], prefix).actions) if (a.existing) milestones.set(a.phase, a.existing.title);
-    families.push({ prefix, stated: placement.criteria, placements: placementsById(text), milestones });
+    const closedPhases = new Set<number>();
+    for (const a of milestonePlan(text, [...live], prefix).actions) {
+      if (!a.existing) continue;
+      milestones.set(a.phase, a.existing.title);
+      if (a.existing.state === "closed") closedPhases.add(a.phase);
+    }
+    families.push({ prefix, stated: placement.criteria, placements: placementsById(text), milestones, closedPhases });
     paths.push(`${prefix}: ${spec.path}`);
     specs.push(spec.path);
   }
@@ -886,7 +897,7 @@ export function placingFamilies(
 }
 
 /** `--place`: the run SC-2780 calls, after `plan-spec` and before `plan-deps`. */
-async function place(gh4: PlaceGitHub, root: string, repo: string, write: boolean, json: boolean): Promise<number> {
+async function place(gh4: PlaceGitHub, root: string, repo: string, write: boolean, json: boolean, only?: number): Promise<number> {
   // Both tracker reads refuse the way `decompose` does (review of #2315): a
   // rate limit or a network blip is an unreadable tracker, reported as such.
   const unreadable = (e: unknown): number => {
@@ -911,6 +922,14 @@ async function place(gh4: PlaceGitHub, root: string, repo: string, write: boolea
     issues = (await gh4.openIssues(repo)).sort((a, b) => a.number - b.number);
   } catch (e) {
     return unreadable(e);
+  }
+  // SC-2832: one issue alone, so another issue that would refuse never stops it.
+  if (only !== undefined) {
+    issues = issues.filter(i => i.number === only);
+    if (issues.length === 0) {
+      console.log(`plan-issues --place: #${only} is not an open issue, so there is nothing to place.`);
+      return 0;
+    }
   }
   const moves: { issue: number; move: IssueMove }[] = issues.map(i => ({ issue: i.number, move: issuePlacement(i, read.families) }));
   const refused = moves.filter(m => m.move.kind === "refuse");
@@ -984,6 +1003,7 @@ export async function main(
         "milestone-prefix": { type: "string" },
         spec: { type: "string" },
         place: { type: "boolean", default: false },
+        issue: { type: "string" },
         families: { type: "boolean", default: false },
       },
       allowPositionals: true,
@@ -1009,6 +1029,10 @@ export async function main(
     for (const [i, fam] of read.families.entries()) console.log(`${fam.prefix}\t${read.specs[i]}`);
     return 0;
   }
+  if (values.issue !== undefined && !values.place) {
+    console.error(`plan-issues: --issue names the one issue --place places — pass it with --place\n\n${USAGE}`);
+    return REFUSAL_EXIT;
+  }
   if (values.place) {
     // A third plan, read from the specs rather than from a file: one at a time.
     if (values.repair || values.decompose || values["accepted-since"] !== undefined || values["accepted-since-last-run"] !== undefined || values["milestone-prefix"] !== undefined || values.spec !== undefined) {
@@ -1020,7 +1044,15 @@ export async function main(
       console.error(`plan-issues: --repo is required (or set GITHUB_REPOSITORY)\n\n${USAGE}`);
       return REFUSAL_EXIT;
     }
-    return await place(gh4, values["project-root"] ?? process.cwd(), placeRepo, values.write, values.json);
+    let only: number | undefined;
+    if (values.issue !== undefined) {
+      if (!/^[1-9][0-9]*$/.test(values.issue)) {
+        console.error(`plan-issues: --issue takes an issue number, not "${values.issue}"\n\n${USAGE}`);
+        return REFUSAL_EXIT;
+      }
+      only = Number(values.issue);
+    }
+    return await place(gh4, values["project-root"] ?? process.cwd(), placeRepo, values.write, values.json, only);
   }
   const lastRun = values["accepted-since-last-run"];
   if (lastRun !== undefined) {

@@ -477,6 +477,15 @@
       "issue": 3257
     },
     {
+      "owner": "w/3244-rg-w58",
+      "paths": [
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3244
+    },
+    {
       "owner": "w/3246-rg-w60",
       "paths": [
         "test/stage-ladder.test.ts",
@@ -522,6 +531,83 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 1659
+    },
+    {
+      "owner": "w/3317-rg-w61",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        ".github/workflows/criterion-label.yml",
+        "test/criterion-label-workflow.test.ts",
+        "lib/issue-repair.ts",
+        "scripts/plan-issues.ts",
+        "test/plan-issues.test.ts",
+        "lib/consumer-triage.ts",
+        "test/triage-consumer-issues.test.ts",
+        "lib/spec-placement.ts"
+      ],
+      "issue": 3317
+    },
+    {
+      "owner": "w/3127-rg-w65",
+      "paths": [
+        "lib/incident-cases.ts",
+        "scripts/incident-candidates.ts",
+        ".github/workflows/incident-gap.yml",
+        "test/incident-gap.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3127
+    },
+    {
+      "owner": "w/3315-rg-w63",
+      "paths": [
+        "lib/board-ready-rule.ts",
+        "lib/board-ready-fanout.ts",
+        "test/board-ready-rule.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "scripts/board-ready.ts",
+        "scripts/status-view.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 3315
+    },
+    {
+      "owner": "w/1574-rg-w71",
+      "paths": [
+        ".claude/rules/checks-must-be-able-to-fail.md"
+      ],
+      "issue": 1574
+    },
+    {
+      "owner": "w/3140-rg-w40",
+      "paths": [
+        "docs/guides/AI-REVIEW-ROLLBACK.md",
+        "test/ai-review-review-pin.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "specs/file-claims.json",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-load-harness-config.test.ts"
+      ],
+      "issue": 3140
+    },
+    {
+      "owner": "w/1046-rg-w70",
+      "paths": [
+        "lib/scaffold/ci-reading-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".github/workflows/ci-reading.yml",
+        ".claude/rules/harness-managed.md",
+        "test/ci-reading-workflow.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 1046
     }
   ]
 }

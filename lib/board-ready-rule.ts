@@ -256,6 +256,15 @@ export function familyRank(milestone: string | null, enginePrefix: string | null
 /** Which source placed an issue — or that nothing did. */
 export type PlacementTier = "NEXT" | "PHASE" | "UNPLACED";
 
+/**
+ * The label `scripts/status-view.ts` puts on the issue it publishes (ADR-035
+ * decision 8). The pinned status view is open, unplaced and unassigned but it
+ * is not work, so the one scope predicate holds an unplaced card carrying it
+ * out of Ready. Declared here, imported by the status view: the name is
+ * rungate's own artifact and must exist in exactly one file.
+ */
+export const STATUS_VIEW_LABEL = "status-view";
+
 /** What the expedite label did, and why — `UNCONFIGURED` when the tree names none. */
 export type WorkNextStatus = "NONE" | "HONOURED" | "OVER_BOUND" | "UNMEASURED" | "UNCONFIGURED" | "REFUSED";
 
@@ -671,10 +680,14 @@ function unpromotedPlacement(
     family: 0,
     rank: Number.POSITIVE_INFINITY,
     why:
-      r.labels.length === 0
-        ? "no milestone and no label at all — nothing in the repository says where this belongs"
-        : `no milestone, and a label (${r.labels.join(", ")}) places nothing — ` +
-          "label-only work enters Ready only through the expedite label (SC-2741)",
+      (r.milestone === null
+        ? "unplaced: it has no milestone, so it ranks after every issue in a placed phase (ADR-035)"
+        : `unplaced: milestone "${r.milestone}" has no phase in its title, so it ranks after every ` +
+          "issue in a placed phase, by its milestone's due date first (ADR-035)") +
+      (r.labels.length === 0
+        ? ""
+        : `; its label${r.labels.length === 1 ? "" : "s"} (${r.labels.join(", ")}) place nothing — ` +
+          "only the expedite label ranks one"),
   };
 }
 
@@ -775,8 +788,8 @@ export function placementCensus(
  * The one focus Ready refills from — SC-2741, ADR-013 row 8.
  *
  * `title` is the milestone, or `null` when no open issue sits in any phase
- * milestone at all — and then Ready stays empty, because nothing pickable is
- * an answer, not a reason to reach for something else.
+ * milestone at all. Since ADR-035 that no longer empties Ready: unplaced work
+ * is drawn after placed work, so a missing focus is a reading, not a gate.
  */
 export interface ActiveMilestone {
   readonly title: string | null;
@@ -839,7 +852,7 @@ export function activeMilestone(
   }
   return {
     title: null,
-    why: "no open issue sits in any phase milestone, so nothing is pickable and Ready stays empty",
+    why: "no open issue sits in any phase milestone, so no phase is the focus; unplaced work is drawn after it in its own order (ADR-035)",
   };
 }
 
@@ -853,22 +866,36 @@ export function activeMilestone(
  * (`readyOrderFor`). Until #2430 this read "the active milestone exactly",
  * which held 31 of 37 Convergence issues back behind nothing anyone wrote.
  *
+ * ADR-035 (SC-2831): **unplaced work enters too, after every placed phase.**
+ * A card no phase milestone places — no milestone, or one with no `Phase N`
+ * in its title — may be in Ready when it is eligible, and `readyOrderFor`
+ * ranks it after every placed card (tier), then by its milestone's due date,
+ * then by what it unblocks, then by number. This amends ADR-013 row 8 ("label-only
+ * issues never enter Ready") and ADR-021's "not decided here"; the phase is still
+ * only how Ready SORTS.
+ *
+ * Two labels hold an UNPLACED card out, and only an unplaced one (ADR-035
+ * decision 3): `needs-criterion`, whose pull request `closing-references`
+ * would refuse, and `STATUS_VIEW_LABEL`, because the pinned status issue is
+ * not work. A placed card carrying `needs-criterion` is untouched; that is a
+ * separate question the ADR leaves open.
+ *
  * `expedited` is the caller's reading of the expedite lane: an honoured
  * promotion on the way in, carrying the configured label for a card already
- * in Ready. Everything else must sit in a phase milestone. An issue with no
- * milestone still stays out (ADR-021, "not decided here").
+ * in Ready. It enters from anywhere, held-out labels included, as it always did.
  *
  * `active` is no longer read here. It stays in the signature because every
  * caller already holds it and reports it as the focus; the decision no longer
  * depends on it.
  */
 export function inReadyScope(
-  r: { readonly milestone: string | null },
+  r: { readonly milestone: string | null; readonly labels: readonly string[] },
   _active: ActiveMilestone,
   expedited: boolean,
 ): boolean {
   if (expedited) return true;
-  return phaseOf(r.milestone) !== null;
+  if (phaseOf(r.milestone) !== null) return true;
+  return !r.labels.includes(NEEDS_CRITERION_LABEL) && !r.labels.includes(STATUS_VIEW_LABEL);
 }
 
 /**
