@@ -1822,7 +1822,7 @@ instance of it.
 - **CRC-M4** Nothing rescores the whole set when the reviewer's prompt, tools or model change.
 - **CRC-M5** No schedule runs the eval. The only crons in the tree are `.github/workflows/issue-audit.yml` daily and `.github/workflows/action-pins.yml` weekly.
 - **CRC-M6** One bucket of four is derived from evidence. The other three report UNMEASURED unless hand-declared, and `noiseRate` is `null`.
-- **CRC-M7** The control exists and counts `FIRED` on clean subjects. The criterion's own number — findings that *would have led to a harmful change* — is declared UNMEASURED by the control's README, because a finding carries no remedy anything can apply. A tripwire in `test/review-negative-control.test.ts` reds the day the contract grows one.
+- **CRC-M7** **Counted since #3194, and nothing counted yet.** The control counts `FIRED` on clean subjects, and since #3194 it also counts the criterion's own number. `remedyHarm` (`evals/ai-review-control/harm.ts`) writes a FIRED finding's `remedy` (#1528) over the clean candidate and runs the subject's behaviour table, the rows its premise tests run, over the candidate and the remedied copy. A flipped row makes the finding HARMFUL. The clean-PR score counts `harmful` and `harmUnmeasured` FIRED draws per subject and prints them, comparing them with nothing. The 2026-11-30 entry reads harmful 0 of 5 measured draws, and its one FIRED draw (#3186) offered no remedy, so that draw's harm is UNMEASURED. No banked draw carries a remedy. HARMLESS means only that no row of a sampled table flipped (README, *The harmful-change count*). **Promotion condition**: a clean entry whose FIRED draws carry remedies, so that every FIRED draw's harm is measured and none reads `harmUnmeasured`, recorded through `run.ts clean-pr-scores --write` with N stated.
 - **CRC-M10** Both rates have a reader, and the incident half reads UNMEASURED. `rungate revert-rate` (#1660) reads reverts per merge. `rungate guardrail-rates` (#3231) reads that rate and the incident rate over a window and over the window of the same length before it, pins all four readings and the case set to one commit, and trips when either measured rate rose. The incident rate counts confirmed rows of `evals/incident-cases/cases.json` whose fixing pull request merged in the window, over the window's merges. A window holding an unconfirmed row reads UNMEASURED, because confirmation lags and counting that row as no incident would read a rise as a fall. The set holds no rows, so it reads `NO_CONFIRMED_CASES` rather than zero. Read on 2026-11-30 at fa997275b over the 30 days to that date: reverts 0/787, against 0/958 in the 30 days before, so HELD; incidents UNMEASURED; guardrail UNMEASURED. It is a reading, not a gate: nothing refuses a merge on a rise. **Promotion condition**: at least one case a person confirmed (CRC-M2), then a reading of `main` through `guardrail-rates` with both windows, both rates and the commands printed.
 - **CRC-M14** No reading names its published version. CI pins `bunx rungate@<pin>`, so a merged `lib/` change is dormant until a release while a merged generated workflow is live on merge — two different latencies behind one number, and the stored readings record neither.
 - **CRC-M15** `lib/distribution-standing.ts` checks `standing.published` — the version a consumer can install — for membership in `[registry.latest, registry.previous]`, so one release of lag is permitted unconditionally, and checks `standing.tree` against `package.json`'s version only. Neither reads the published artefact. A tarball whose version is acceptable and whose contents differ from the tree passes, which is how an earlier increment stayed dormant behind a green check. Two earlier drafts of this bullet were wrong about which field is compared to what — the first said SIZE, the second named a field (`standing.taken`) the module does not have — both corrected on 2026-10-28 after the module was read, in review rounds 5 and 6. #1226 is adjacent and unassigned.
@@ -2085,8 +2085,8 @@ CRC-B8 (every finding answered — CRC-C3 from Phase 0 is half of it), CRC-A8
 
 CRC-M6 (four outcome buckets; one of four is evidence-derived today),
 CRC-M10 (revert and incident rates), CRC-M1/M3/M4/M5 (an incident case set
-and a daily rescore), CRC-M7 (a finding carries no remedy, so the control's
-own number is UNMEASURED), CRC-E9 (built by #3105, and ticked on a reading
+and a daily rescore), CRC-M7 (counted since #3194 by running each FIRED
+finding's remedy, but no banked draw carries one yet), CRC-E9 (built by #3105, and ticked on a reading
 of `main` through `readOutcomeRecord`, `revert-rate --tiers`). CRC-E3, the second classifier placed here beside it, shipped with
 #1662.
 
@@ -2644,9 +2644,9 @@ ordered against a premise that did not hold. Say so and stop, rather than
 proceeding to Phase 4 because it is next on a list.
 
 That control is the only false-positive instrument this repository owns, and
-it is a weaker one than the sentence above makes it sound: **CRC-M7 declares
-the criterion's own number UNMEASURED**, because a finding carries no remedy
-anything can apply. So two things have to be true before the reading means
+it is a weaker one than the sentence above makes it sound: **the criterion's
+own number, CRC-M7's harm count, holds no measured remedy yet**. Since #3194
+it runs each FIRED finding's remedy, and no banked draw carries one. So two things have to be true before the reading means
 anything. **Take the `FIRED` count BEFORE the quorum lands**, on the same
 subject set — a post-quorum number alone is uninterpretable. And **state N**:
 the reviewer is a sampled instrument (CRC-B3), so one clean subject scoring

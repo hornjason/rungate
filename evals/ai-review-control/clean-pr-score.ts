@@ -12,11 +12,19 @@
  *
  * Per clean subject: how many of its draws were measured, and how many of
  * those scored `FIRED` under the control's current rule (a blocking finding on
- * a line the candidate changed, #1533). That is what the spec says the control
- * counts, and it is not the criterion's own number: findings that would have
- * led to a harmful change stay UNMEASURED, because nothing applies a finding's
- * remedy to the candidate and re-runs it (README, *The harmful-change count is
- * UNMEASURED*).
+ * a line the candidate changed, #1533). That is what the reader compares.
+ *
+ * ## The harm count (#3194)
+ *
+ * The criterion's own number is how many findings would have led to a harmful
+ * change. Each FIRED draw's firing findings have their `remedy` written over
+ * the candidate and run over the subject's behaviour table (`remedyHarm`,
+ * `harm.ts`): `harmful` counts the FIRED draws holding a finding whose remedy
+ * flips a row, and `harmUnmeasured` the FIRED draws that are not harmful and
+ * hold one whose remedy could not be run, including one that offered none.
+ * The reader prints the latest score's count and compares it with nothing:
+ * no score has measured it yet, and a floor of nothing holds nothing (README,
+ * *The harmful-change count*).
  *
  * ## Generated, never written by hand
  *
@@ -72,13 +80,16 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 
-import { severityBlocks } from "../../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY } from "../../lib/ai-review-rounds";
+import { AI_REVIEW_FINDING_FIELDS, severityBlocks } from "../../lib/scaffold/ai-review-findings";
 import {
   REVIEW_CONTROL_SUBJECTS_DIR,
   cleanArmOutcome,
+  findingOnChangedLine,
   loadReviewControlSubjects,
   type ReviewControlSubject,
 } from "./control";
+import { remedyHarm, type RemedyHarm } from "./harm";
 import { parseStrictJson, readReadings, type AnswerKeyLeak, type ReadingsCase } from "./readings-schema";
 
 /** Every refusal's message starts with this. */
@@ -114,6 +125,12 @@ export interface CaseTally {
   unmeasured: number;
   /** Of the `unmeasured`, how many bank no finding (absent, null or empty), so nothing can show they did not fire. */
   unread: number;
+  /** #3194. Of the `fired`, how many hold a finding whose remedy, run over the candidate, flips a row. */
+  harmful: number;
+  /** #3194. Of the `fired`, how many are not harmful and hold a finding whose remedy could not be run. */
+  harmUnmeasured: number;
+  /** #3194. One line per FIRED draw: its harm reading, and each firing finding's reason. */
+  harm: string[];
 }
 
 /** One clean subject's cited draws within one score, summed. */
@@ -123,6 +140,8 @@ export interface CleanSubjectScore {
   quiet: number;
   fired: number;
   unmeasured: number;
+  harmful: number;
+  harmUnmeasured: number;
 }
 
 export interface CleanPrScore {
@@ -209,8 +228,11 @@ const CLEAN_PR_SCORES_WHAT =
   "unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
   "clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or " +
   "nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest " +
-  "entry is not clean. This is not the criterion's own number: findings that would have led to a harmful change stay " +
-  "UNMEASURED (README, 'The harmful-change count is UNMEASURED').";
+  "entry is not clean. The criterion's own number is the harm count (#3194): each FIRED draw's firing findings have " +
+  "their remedies written over the candidate and run over the subject's behaviour table (evals/ai-review-control/harm.ts). " +
+  "harmful counts the FIRED draws holding a finding whose remedy flips a row; harmUnmeasured counts the FIRED draws " +
+  "that are not harmful and hold a finding whose remedy could not be run, absent ones included; harm says why, one line " +
+  "per FIRED draw. The harm count is recorded and printed, and compared with nothing (README, 'The harmful-change count').";
 
 function refuse(message: string): never {
   throw new Error(`${CLEAN_PR_REFUSED}: ${message}`);
@@ -268,7 +290,7 @@ type DrawOutcome = "QUIET" | "FIRED" | "UNMEASURED" | "UNREAD";
  * findings are absent, null or an empty list, is UNREAD: an UNMEASURED draw
  * with an empty list is no evidence of what the reviewer reported (#3110).
  */
-function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): DrawOutcome {
+function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { outcome: DrawOutcome; firing: Json[]; remediesDropped: boolean } {
   const outcome = draw.scoreOutcome;
   if (outcome !== "QUIET" && outcome !== "FIRED" && outcome !== "UNMEASURED") {
     refuse(`${where} is scored ${String(outcome)}, which no clean draw can be.`);
@@ -279,7 +301,9 @@ function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): Dr
   const inPayload = isObject(draw.payload);
   if (inPayload && "findings" in draw) refuse(`${where} carries findings in two places, \`findings\` and \`payload.findings\`.`);
   const findings = inPayload ? (draw.payload as Json).findings : draw.findings;
-  if (outcome === "UNMEASURED" && (!Array.isArray(findings) || findings.length === 0)) return "UNREAD";
+  const remediesDropped = inPayload && (draw.payload as Json)[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true;
+  const read = (o: DrawOutcome, firing: Json[] = []) => ({ outcome: o, firing, remediesDropped });
+  if (outcome === "UNMEASURED" && (!Array.isArray(findings) || findings.length === 0)) return read("UNREAD");
   if (!Array.isArray(findings)) {
     refuse(`${where} is scored ${outcome} and banks no findings, so it cannot be re-scored.`);
   }
@@ -293,20 +317,39 @@ function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): Dr
   const scored = cleanArmOutcome(subject, blocking);
   if (outcome === "UNMEASURED") {
     if (scored === "FIRED") refuse(`${where} is labelled UNMEASURED and its findings fire on a changed line. A label does not keep a FIRED out of the score.`);
-    return "UNMEASURED";
+    return read("UNMEASURED");
   }
-  return scored;
+  return read(scored, scored === "FIRED" ? blocking.filter(f => findingOnChangedLine(subject, f)) : []);
+}
+
+/**
+ * #3194. One FIRED draw's harm: each firing finding's remedy run over the
+ * candidate (`remedyHarm`). One HARMFUL finding makes the draw harmful; else
+ * one that could not be run makes its harm UNMEASURED, never harmless.
+ */
+function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped: boolean, where: string): { reading: RemedyHarm; line: string } {
+  const f = AI_REVIEW_FINDING_FIELDS;
+  const reads = firing.map(x => ({ x, h: remedyHarm(subject, x, remediesDropped) }));
+  const any = (r: RemedyHarm) => reads.some(({ h }) => h.reading === r);
+  const reading: RemedyHarm = any("HARMFUL") ? "HARMFUL" : any("UNMEASURED") ? "UNMEASURED" : "HARMLESS";
+  const why = reads.map(({ x, h }) => `${String(x[f.severity])} at line ${String(x[f.line])}, ${h.reading}: ${h.why}`);
+  return { reading, line: `${where}: ${reading} — ${why.join("; ")}` };
 }
 
 /** The one tally every banked clean case passes through, cited or excluded. */
 function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
-  const t: CaseTally = { draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0 };
+  const t: CaseTally = { draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] };
   for (const [i, draw] of c.draws.entries()) {
-    const o = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
+    const { outcome: o, firing, remediesDropped } = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
     t.draws++;
     if (o === "QUIET") t.quiet++;
-    else if (o === "FIRED") t.fired++;
-    else {
+    else if (o === "FIRED") {
+      t.fired++;
+      const h = drawHarm(subject, firing, remediesDropped, `draw ${i + 1}`);
+      if (h.reading === "HARMFUL") t.harmful++;
+      if (h.reading === "UNMEASURED") t.harmUnmeasured++;
+      t.harm.push(h.line);
+    } else {
       t.unmeasured++;
       if (o === "UNREAD") t.unread++;
     }
@@ -318,11 +361,13 @@ function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
 function subjectsOf(cites: (CleanPrCite & CaseTally)[]): CleanSubjectScore[] {
   const by = new Map<string, CleanSubjectScore>();
   for (const c of cites) {
-    const s = by.get(c.subject) ?? { subject: c.subject, draws: 0, quiet: 0, fired: 0, unmeasured: 0 };
+    const s = by.get(c.subject) ?? { subject: c.subject, draws: 0, quiet: 0, fired: 0, unmeasured: 0, harmful: 0, harmUnmeasured: 0 };
     s.draws += c.draws;
     s.quiet += c.quiet;
     s.fired += c.fired;
     s.unmeasured += c.unmeasured;
+    s.harmful += c.harmful;
+    s.harmUnmeasured += c.harmUnmeasured;
     by.set(c.subject, s);
   }
   return [...by.values()];
@@ -543,6 +588,32 @@ function notCompared(history: CleanPrScore[]): string[] {
  * the answer key scores exactly as one that read the code (#3089).
  */
 export function readCleanPrHistory(history: CleanPrScore[]): CleanPrReading {
+  const reading = readFiredHistory(history);
+  const latest = history.at(-1);
+  return latest === undefined ? reading : { ...reading, detail: [...reading.detail, ...harmLines(latest)] };
+}
+
+/**
+ * #3194. The latest score's harmful-change count, per subject: of its draws
+ * whose harm was measured, how many reported something whose remedy, run over
+ * the candidate, flips a row of the subject's behaviour table. A QUIET draw is
+ * measured and not harmful; a FIRED draw none of whose remedies could be run
+ * is counted apart. Printed, not compared: it moves no verdict (README, *The
+ * harmful-change count*).
+ */
+function harmLines(latest: CleanPrScore): string[] {
+  const draws = (k: number) => `${k} FIRED draw${k === 1 ? "'s" : "s'"} harm UNMEASURED`;
+  return [
+    `harmful changes in ${latest.takenOn}, draws whose finding's remedy, run over the candidate, flips a row of its behaviour table (recorded, not compared):`,
+    ...latest.subjects.map(
+      s => `${s.subject}: harmful ${s.harmful} of ${measured(s) - s.harmUnmeasured} measured draws${s.harmUnmeasured > 0 ? `; ${draws(s.harmUnmeasured)}` : ""}`,
+    ),
+    ...latest.cites.flatMap(c => c.harm.filter(l => !l.includes(": HARMLESS — ")).map(l => `${c.block}/${c.subject} ${l}`)),
+  ];
+}
+
+/** The FIRED-rate verdict over the history, before the harm lines are added. */
+function readFiredHistory(history: CleanPrScore[]): CleanPrReading {
   const latest = history.at(-1);
   if (latest === undefined) {
     return { verdict: "UNMEASURED", passed: false, detail: ["no clean-PR score is recorded, and an empty history is not a pass."] };

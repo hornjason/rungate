@@ -273,6 +273,20 @@
       "issue": 3201
     },
     {
+      "owner": "w/3194-rg-w34",
+      "paths": [
+        "evals/ai-review-control/harm.ts",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "evals/ai-review-control/readings-schema.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "test/clean-pr-score.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3194
+    },
+    {
       "owner": "w/3259-rg-w36",
       "paths": [
         "lib/ship-mode.ts",
@@ -293,6 +307,15 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 3176
+    },
+    {
+      "owner": "w/3220-rg-w38",
+      "paths": [
+        "evals/incident-cases/score.ts",
+        "test/incident-score.test.ts",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3220
     },
     {
       "owner": "w/3253-rg-w35",
