@@ -516,3 +516,35 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     ]);
   });
 });
+
+/**
+ * Covers CRC-F4: incident reviews ask which layer should have caught it (#3386).
+ *
+ * IR-1..IR-5 read the real tree and IR-6..IR-12 plant inputs; this one holds
+ * the two together on one claim. The template asks the question, a review was
+ * run and answers it with a layer the spec has, and the checker that says so
+ * is seen refusing a review whose answer is missing, so a pass over the real
+ * review is not a checker that stopped looking.
+ */
+describe("CRC-F4: incident reviews ask which layer should have caught it", () => {
+  test("CRC-F4: the template asks it, a review answers it with a spec layer, and a review that does not is refused", () => {
+    const layers = specLayers(readFileSync(SPEC, "utf8"));
+    const skeleton = templateSkeleton(readFileSync(GUIDE, "utf8"));
+    expect(skeleton, "the template has no skeleton to ask from").not.toBeNull();
+    expect(sectionHeadings(skeleton!)).toContain(LAYER_QUESTION);
+
+    const reviews = reviewFiles();
+    expect(reviews.length, "no incident review has been run").toBeGreaterThanOrEqual(1);
+    for (const f of reviews) {
+      const text = readFileSync(join(REVIEWS, f), "utf8");
+      expect(reviewViolations(text, skeleton!, layers), f).toEqual([]);
+      // The answer is read from the review itself: the question is a heading in it.
+      expect(sectionHeadings(text), f).toContain(LAYER_QUESTION);
+      expect(layers.some((l) => text.includes(l)), `${f} names no spec layer`).toBe(true);
+
+      // Break it: drop the answer's layer name from this very review, and the checker must refuse.
+      const broken = layers.reduce((t, l) => t.split(l).join("a layer"), text);
+      expect(reviewViolations(broken, skeleton!, layers), `${f} with its layer removed`).not.toEqual([]);
+    }
+  });
+});
