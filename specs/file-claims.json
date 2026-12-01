@@ -216,6 +216,17 @@
         "scripts/incident-candidates.ts"
       ],
       "issue": 3125
+    },
+    {
+      "owner": "w/3176-rg-w32",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-step.test.ts",
+        "test/finding-population.test.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 3176
     }
   ]
 }
