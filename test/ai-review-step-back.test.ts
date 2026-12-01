@@ -215,11 +215,11 @@ describe("#1816: scripts/step-back-reading.ts reads one pull request", () => {
   test("SB-15: two ledgers, a truncated comment list with none, or an unreadable ledger is UNMEASURED", () => {
     const two = readPull(node(UNDECLARED, [bot([1]), bot([1, 2, 3, 4])]));
     expect(two.state).toBe(STEP_BACK_UNMEASURED);
-    expect(two.reason).toContain("2");
+    expect(two.detail).toContain("2 comments carry the ledger marker");
 
     const cut = readPull(node(UNDECLARED, [{ login: "someone", body: "hi" }], 250));
     expect(cut.state).toBe(STEP_BACK_UNMEASURED);
-    expect(cut.reason).toContain("250");
+    expect(cut.detail).toContain("of 250 comments");
 
     const broken = readPull(node(UNDECLARED, [{ login: "github-actions", body: `${AI_REVIEW_LEDGER_COMMENT_MARKER}\nno fence` }]));
     expect(broken.state).toBe(STEP_BACK_UNMEASURED);

@@ -1804,3 +1804,191 @@ function describe(v: unknown): string {
 }
 
 export { SECURITY_REREVIEW_EXHAUSTED };
+
+// ---------------------------------------------------------------------------
+// After the step-back: repaired again, or re-scoped? (#1816, CRC-M16)
+// ---------------------------------------------------------------------------
+
+/**
+ * The line an author writes in the pull request body to say they re-scoped
+ * at the step-back instead of repairing past it.
+ *
+ * `AGENTS.md` rule 5: *at the third review round, stop repairing and
+ * re-scope — say what a fourth round would fix that the third did not, and if
+ * that is a different problem it is a second issue.* A push that narrows
+ * scope and a push that repairs are the same git operation, so no counter can
+ * tell them apart from the commits (#1816). What rule 5 asks for that a
+ * repair does not include is a STATEMENT, and a statement can be read. This
+ * prefix is where it goes.
+ *
+ * ONE SPELLING, matched exactly, at the start of a line (after indentation)
+ * and outside a code fence. `Rescoped:`, `re-scoped:` or `**Re-scoped:**`
+ * is not a declaration and reads as a repair. That is the wrong direction to
+ * be wrong in only if it hides something, and it hides nothing: the reading
+ * reports a repair, names this prefix in its reason, and the author fixes it
+ * with one line. A matcher accepting several spellings would accept text
+ * nobody decided about.
+ */
+export const RESCOPE_DECLARATION_PREFIX = "Re-scoped:";
+
+/** The pull request has not been reviewed past the cap, so there is nothing to read yet. */
+export const STEP_BACK_NOT_REACHED = "STEP_BACK_NOT_REACHED";
+/** Past the cap, and the body says what the further rounds are for. */
+export const STEP_BACK_RESCOPED = "STEP_BACK_RESCOPED";
+/** Past the cap, and the body says nothing: another repair round, not a re-scope. */
+export const STEP_BACK_REPAIRED = "STEP_BACK_REPAIRED";
+/** The round, the cap or the body could not be read, so neither answer is a reading. */
+export const STEP_BACK_UNMEASURED = "STEP_BACK_UNMEASURED";
+
+export type StepBackState =
+  | typeof STEP_BACK_NOT_REACHED
+  | typeof STEP_BACK_RESCOPED
+  | typeof STEP_BACK_REPAIRED
+  | typeof STEP_BACK_UNMEASURED;
+
+export interface StepBackReading {
+  state: StepBackState;
+  /** The round the reading was taken at, or null when it could not be read. */
+  round: number | null;
+  /** The re-scope statement — the text after the prefix. Set only on RESCOPED. */
+  declaration: string | null;
+  /** Why the reading is REPAIRED or UNMEASURED. Null on the other two. */
+  reason: string | null;
+}
+
+/**
+ * The re-scope statement in a pull request body, or null when it has none.
+ *
+ * Lines inside a fenced code block are skipped, so a body that QUOTES the
+ * convention — this repository's own pull request introducing it, or a
+ * template showing an example — is not read as using it. A fence closes on
+ * a line of the same character, at least as long as the opener, with nothing
+ * after it (CommonMark's rule). A prefix with nothing after it states nothing
+ * and is not a declaration.
+ */
+export function rescopeDeclaration(body: string): string | null {
+  let fence: { ch: string; len: number } | null = null;
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim();
+    const marker = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    if (marker) {
+      const run = marker[1];
+      if (fence === null) {
+        fence = { ch: run[0], len: run.length };
+      } else if (run[0] === fence.ch && run.length >= fence.len && marker[2].trim() === "") {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence !== null || !line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
+    const text = line.slice(RESCOPE_DECLARATION_PREFIX.length).trim();
+    if (text !== "") return text;
+  }
+  return null;
+}
+
+/**
+ * Was this pull request repaired past the round-three step-back, or did its
+ * author re-scope?
+ *
+ * **The threshold is `roundOutcome`'s, not a second one.** Past the step-back
+ * means the round the reviewer's at-cap arm fires on or later — round
+ * `cap + 1` onward, so round 4 under a cap of 3: the first round run after
+ * three were spent, which is the round rule 5 says should not be another
+ * repair. Delegating keeps the two from being changed apart.
+ *
+ * Within the cap the body is never read. Past it, the body decides: a
+ * `RESCOPE_DECLARATION_PREFIX` line is a re-scope, its absence a repair.
+ *
+ * FAILS CLOSED TO UNMEASURED, never to either answer:
+ *
+ *  - an unreadable round — `roundOutcome` already refuses it;
+ *  - an unreadable cap — checked here FIRST, because `roundOutcome` reads a
+ *    cap it cannot parse as AT_CAP. That is right for the reviewer (a budget
+ *    nobody can read has no room left) and wrong here, where it would report
+ *    every pull request as repaired past a step-back nobody can place;
+ *  - a body that is not a string, past the cap. Reading it as empty would
+ *    report a repair on a body nobody looked at.
+ *
+ * ## What this does not see
+ *
+ * **When the line was written.** The body is read as it is now, and GitHub
+ * keeps its edit history apart from it, so a `Re-scoped:` line added after
+ * the sixth repair reads the same as one written at round three. This is a
+ * reading, not a gate: it reports whether the statement rule 5 asks for
+ * exists, and whether it is honest stays a judgement — a reviewer's, on the
+ * pull request. **Whether a re-scope is real** is the same: the reading
+ * checks that something was said, not that it narrowed anything.
+ *
+ * `scripts/step-back-reading.ts` takes the reading over a repository's pull
+ * requests, reading each one's round off its ai-review ledger.
+ */
+export function repairedPastStepBack(
+  rawRound: unknown,
+  body: unknown,
+  cap: unknown = AI_REVIEW_ROUND_CAP,
+): StepBackReading {
+  const budget = readRoundNumber(cap);
+  if (budget === null) {
+    return {
+      state: STEP_BACK_UNMEASURED,
+      round: readRoundNumber(rawRound),
+      declaration: null,
+      reason:
+        `the round cap read ${describe(cap)}, which is not a round count, so where the ` +
+        `step-back falls cannot be placed`,
+    };
+  }
+  const outcome = roundOutcome(rawRound, budget);
+  if (outcome.decision === AI_REVIEW_ROUNDS_UNMEASURED || outcome.round === null) {
+    return { state: STEP_BACK_UNMEASURED, round: null, declaration: null, reason: outcome.reason };
+  }
+  const round = outcome.round;
+  if (outcome.decision === AI_REVIEW_ROUND_OPEN) {
+    return { state: STEP_BACK_NOT_REACHED, round, declaration: null, reason: null };
+  }
+  if (typeof body !== "string") {
+    return {
+      state: STEP_BACK_UNMEASURED,
+      round,
+      declaration: null,
+      reason:
+        `review round ${round} is past the step-back, and the pull request body read ` +
+        `${describe(body)}, so whether the author re-scoped could not be looked for`,
+    };
+  }
+  const declaration = rescopeDeclaration(body);
+  if (declaration !== null) {
+    return { state: STEP_BACK_RESCOPED, round, declaration, reason: null };
+  }
+  return {
+    state: STEP_BACK_REPAIRED,
+    round,
+    declaration: null,
+    reason:
+      `review round ${round} ran after the step-back at round ${budget}, and the pull ` +
+      `request body has no \`${RESCOPE_DECLARATION_PREFIX}\` line saying what a further ` +
+      `round fixes that round ${budget} did not (AGENTS.md rule 5)`,
+  };
+}
+
+/**
+ * The highest round a pull request's ai-review ledger recorded, or null.
+ *
+ * Null when the ledger is absent or unreadable, records no rounds, or holds
+ * an entry with no readable round number. The last is a refusal and not a
+ * skip: an entry whose round is unknown could be the latest one, and the
+ * maximum of the rest would then understate the round — reading a pull
+ * request past the step-back as one inside it. A ledger truncated from the
+ * front keeps its latest entries, so truncation alone does not hide the
+ * highest round.
+ */
+export function lastLedgerRound(reading: LedgerReading): number | null {
+  if (reading.status !== AI_REVIEW_LEDGER_READ || reading.rounds.length === 0) return null;
+  let last = 0;
+  for (const entry of reading.rounds) {
+    if (entry.round === null) return null;
+    if (entry.round > last) last = entry.round;
+  }
+  return last;
+}
