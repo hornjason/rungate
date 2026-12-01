@@ -465,6 +465,15 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3289
+    },
+    {
+      "owner": "w/3334-rg-w59",
+      "paths": [
+        "docs/adr/ADR-032-codeql-is-the-separate-security-pass.md",
+        "lib/scaffold/security-review-workflow.ts",
+        "test/security-review-workflow.test.ts"
+      ],
+      "issue": 3334
     }
   ]
 }
