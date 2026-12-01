@@ -1,6 +1,17 @@
 {
   "claims": [
     {
+      "owner": "w/3202-rg-w23",
+      "paths": [
+        "lib/board-init.ts",
+        "lib/scaffold/adr-accepted-workflow.ts",
+        ".github/workflows/adr-accepted.yml",
+        "test/board-init.test.ts",
+        "test/adr-accepted-workflow.test.ts"
+      ],
+      "issue": 3202
+    },
+    {
       "owner": "w/3105-rg-w14",
       "paths": [
         "scripts/revert-rate.ts",
