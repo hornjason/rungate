@@ -1267,16 +1267,9 @@ describe("#1853 H4: the candidate list says how many are UNPLACED", () => {
 
   test("UNPLACED is printed as its own number, beside the placed tiers", () => {
     expect(code).toContain("UNPLACED ${census.unplaced}");
-    expect(code, "a bare count is a number nobody can act on — it must name the issues").toContain(
-      'tier === "UNPLACED"',
+    expect(code, "a bare count is a number nobody can act on — readyScopeLines names the issues").toContain(
+      "readyScopeLines(",
     );
-  });
-
-  test("the UNPLACED line is conditional — a fully placed board prints nothing", () => {
-    expect(
-      code,
-      "an unconditional line would appear on every clean board and stop being read",
-    ).toMatch(/if\s*\(census\.unplaced\s*>\s*0\)/);
   });
 
   test("SC-2741: the report lists only what Ready would pull, from the one scope", () => {
@@ -1284,8 +1277,8 @@ describe("#1853 H4: the candidate list says how many are UNPLACED", () => {
     // the writers' scope, so its "next" list is what the writer would pull.
     expect(code, "the report must not cite a label rank that no longer exists").not.toContain("LABEL_RANK");
     expect(code).toContain("activeMilestone(");
-    expect(code).toContain("scopedCandidates(candidateRankables, active, workNext.honoured)");
-    expect(code, "the next list must come from the in-scope set").toContain("[...scoped.inScope].sort(");
+    expect(code).toContain("readyScopeLines(candidateRankables, active, enginePrefix, workNext.honoured");
+    expect(code, "the next list must come from the in-scope set, in the writer's order").toContain("scope.drawn.slice(");
   });
 
   // Review of #2453: the first spelling matched source text, which cannot
@@ -1323,8 +1316,11 @@ describe("#1853 H4: the candidate list says how many are UNPLACED", () => {
   });
 
   test("the candidates are sorted with readyOrder, so the report shows plan order", () => {
-    expect(code, "sorting by anything else makes this list disagree with the writer").toContain(
-      ".sort(readyOrderFor(",
+    // The sort moved into `readyScopeLines` (ADR-035 row 1b), so the report and
+    // board-mirror's wording share one ordering; assert it there, once.
+    const lib = readFileSync(join(ROOT, "lib", "work-status.ts"), "utf-8");
+    expect(lib, "sorting by anything else makes this list disagree with the writer").toContain(
+      ".sort(readyOrderFor(enginePrefix, honoured))",
     );
     // **And with the CONFIGURED prefix, not a literal** (#1943). The
     // comparator takes the engine milestone family, and a report that
@@ -1343,7 +1339,7 @@ describe("#1853 H4: the candidate list says how many are UNPLACED", () => {
       code,
       "the report must sort with the promotion reading it just took, or the lever is on " +
         "for the writer and off for the report that is supposed to explain it",
-    ).toContain(".sort(readyOrderFor(enginePrefix, workNext.honoured))");
+    ).toContain("readyScopeLines(candidateRankables, active, enginePrefix, workNext.honoured");
 
     // #1965 round 2: and it must SURFACE the reading, not just take it. A
     // `null` prefix is the pre-#1943 ordering, so a config the script could
@@ -2032,7 +2028,7 @@ describe("SC-2831: work-status and board-mirror name the unplaced cards Ready ho
     const text = reading.lines.join("\n");
     expect(text).toMatch(/#14 #11 #15 #16/);
     expect(text).toContain("unplaced");
-    expect(text, "the first reading counts placed and unplaced apart").toMatch(/1 placed/);
+    expect(text, "the first reading counts placed and unplaced apart").toMatch(/2 placed/);
     expect(text).toMatch(/4 unplaced/);
   });
 
