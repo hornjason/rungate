@@ -1,3 +1,18 @@
 {
-  "claims": []
+  "claims": [
+    {
+      "owner": "w/1168-w3",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "lib/local-review-rounds.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-rounds.test.ts",
+        "test/ai-review-rounds-step.test.ts",
+        "test/local-review-rounds.test.ts",
+        "evals/ai-review-control/variance-capture.ts"
+      ],
+      "issue": 1168
+    }
+  ]
 }
