@@ -35,6 +35,7 @@ first commit, is not a case: there is no change a reviewer could have read.
 | `where` | the files the bug lived in, as a list |
 | `fixedBy` | the number of the pull request that fixed it forward or reverted the cause |
 | `fixKind` | `fix-forward` or `revert` |
+| `issue` | optional: the number of the issue this row records. A fix-forward candidate is an issue, and one pull request can close several, so a row naming an issue holds only that issue. A row without it holds the issues its `fixedBy` closed, as before. Present, it must be a positive integer |
 | `confirmedBy` | the person who confirmed the case, or `null` until one has |
 
 `lib/incident-cases.ts` reads the set. A row with a missing or malformed

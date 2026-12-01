@@ -372,6 +372,15 @@
       "issue": 3248
     },
     {
+      "owner": "w/3237-rg-w48",
+      "paths": [
+        "lib/incident-cases.ts",
+        "evals/incident-cases/README.md",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 3237
+    },
+    {
       "owner": "w/3262-rg-w44",
       "paths": [
         "lib/ai-review-rounds.ts",
