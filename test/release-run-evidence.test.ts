@@ -183,11 +183,15 @@ describe("#1266 a failed read throws and names its cause; it is never 'no run'",
     await expect(readReleaseRun(REPO, "1.2.3", { fetchImpl: impl })).rejects.toThrow("workflow_runs");
   });
 
-  test("a repository that is not owner/name throws before any request", async () => {
+  test("a repository that is not owner/name throws, and makes no request", async () => {
     const { impl, calls } = serve({ workflow_runs: [] });
     await expect(readReleaseRun("../../users", "1.2.3", { fetchImpl: impl })).rejects.toThrow();
     await expect(readReleaseRun("hornjason/rungate?x=1", "1.2.3", { fetchImpl: impl })).rejects.toThrow();
-    expect(calls).toHaveLength(0);
+    await expect(readReleaseRun("hornjason/..", "1.2.3", { fetchImpl: impl })).rejects.toThrow();
+    await expect(readReleaseRun("api.github.com@evil/x", "1.2.3", { fetchImpl: impl })).rejects.toThrow();
+    // ...and a real name with a dot in it is not refused.
+    await readReleaseRun("hornjason/.github", "1.2.3", { fetchImpl: impl });
+    expect(calls).toHaveLength(1);
   });
 
   test("a string that is not a version is null before any request — no tag can carry it", async () => {

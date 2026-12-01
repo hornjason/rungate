@@ -63,7 +63,7 @@ const SUCCESS = readFileSync(join(ROOT, "SUCCESS.md"), "utf-8");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
 
 /** `owner/name`, from the same `repository` field npm publishes. */
-const REPO = /github\.com[/:]([\w.-]+\/[\w-]+?)(?:\.git)?$/.exec(String(PKG.repository?.url ?? ""))?.[1];
+const REPO = /github\.com[/:]([\w-]+\/[\w.-]+?)(?:\.git)?$/.exec(String(PKG.repository?.url ?? ""))?.[1];
 if (REPO === undefined) throw new Error(`package.json repository.url names no GitHub repository`);
 
 /** Resolved once; every case below reads the same answer. */
@@ -157,7 +157,7 @@ describe("#366 SC-823: the recorded versions are checked, not just present", () 
     expect(
       live.state,
       `package.json says ${PKG.version}; the registry serves ${live.latest} and there is ` +
-        `no release tag for ${PKG.version} inside the publish window. Cut the release, or ` +
+        `no release run for ${PKG.version} in flight inside the publish window. Cut the release, or ` +
         `revert the bump — main is claiming a version nobody can install.`,
     ).not.toBe("NEVER_PUBLISHED");
     expect(live.state, "the registry was not read; a reading nobody took is not one that passed").not.toBe(
