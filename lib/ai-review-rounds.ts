@@ -1223,7 +1223,8 @@ export interface LedgerRound {
    * True when the entry shows its writer recorded every finding's `remedy`
    * (#3262). Two things show it: the entry carries
    * `AI_REVIEW_LEDGER_VERSION_KEY` as a writer writes it (a non-empty string,
-   * or `null`), which dates the writer at or after #3198, a descendant of
+   * or `null`), which dates the writer at or after #3198 (the pull request that
+   * closed #3133, the issue the key's own docblock names), a descendant of
    * #3173, which began projecting `remedy` onto every finding as `null` where
    * none was offered; or the entry is marked `remediesDropped`, since only a
    * writer that recorded remedies can remove them.
