@@ -12,11 +12,14 @@ updated: 2026-11-30
 **Accepted by Jason on 2026-11-30: option 1 on #3146.** The question was how
 CRC-M6 proves a reply was written by a person when lane agents reply under the
 same login he does. The three options are in
-https://github.com/hornjason/rungate/issues/3146#issuecomment-7294975523. His
-decision is
+https://github.com/hornjason/rungate/issues/3146#issuecomment-7294975523. The
+decision is recorded at
 https://github.com/hornjason/rungate/issues/3146#issuecomment-7295964411
-(2026-12-01T00:07Z), and it replaced the option-2 answer he gave at 23:43Z.
-Jason merges this ADR.
+(2026-12-01T00:07Z), and it replaced an option-2 answer recorded at 23:43Z.
+Both comments are posted as `hornjason` and written in the third person
+("Decided by Jason"), so nothing on GitHub says whether he typed them or a
+session relayed him. That is the same attribution gap this ADR is about. His merge of this ADR is the record that
+he accepted it.
 
 ## Context
 
@@ -25,7 +28,7 @@ Jason merges this ADR.
 | The reply convention reaches threads | `9e3b70876` (#3138) is in v0.8.51, and this repository's `ai-review` runs `bunx rungate@0.8.51` | `git merge-base --is-ancestor 9e3b70876 v0.8.51`; `.github/workflows/ai-review.yml` |
 | The four buckets | 3155 finding threads on 528 of 1645 merged pull requests: FIXED 996, WRONG 7, INTENTIONAL 14, DIDNT_MATTER 26, UNDECLARED 1988, UNANSWERED 124. Nothing was cut by paging | `bun evals/ai-review-control/outcomes-run.ts --repo hornjason/rungate --threads`, 2026-12-01T03:35Z, reader at `b8cee0fac` |
 | Who posted the 47 spoken-bucket replies | 38 as `hornjason` and 9 as `rungate-bot`. Person 0 in every bucket. `noiseRate=WITHHELD` | the same reading, its *who wrote each bucket's deciding reply* block |
-| Why no reply counts as a person's | `review.agentLogins` in `.claude/rungate/config.json` lists `hornjason` and `rungate-bot`. `hornjason` is Jason's own login, and lanes that use his `gh` token reply under it as well. The v2 coordinator starts its workers as `rungate-bot`, but other lanes still post as `hornjason`. GitHub returns no field that separates a person's reply from an agent's posted with the same token | #3203 (PR #3209); `.claude/commands/work-loop.md`; the comments on #3146 |
+| Why no reply counts as a person's | `review.agentLogins` in `.claude/rungate/config.json` lists `hornjason` and `rungate-bot`. `hornjason` is Jason's own login, and lanes that use his `gh` token reply under it as well. The v2 coordinator starts its workers as `rungate-bot`, but other lanes still post as `hornjason`. GitHub returns no field that separates a person's reply from an agent's posted with the same token | #3203 (PR #3209); the reading's per-login split above (hornjason 980, 3, 11, 24); agent-workbench `4059a31c` (the dispatcher's `--as rungate-bot`), as the comments on #3146 record |
 | What the reading printed before #3203 | `noiseRate=0.006` from 18 spoken replies, all posted as `hornjason` by lanes, with nothing on the line saying so | the first comment on #3146, 2026-11-30 |
 | What the spec asks | Phase 5 exits when "each of CRC-M6's four buckets [is] non-zero, each traced to a human-authored disposition". Phase 4 exits when threads are resolved with "no resolving actor a person", so in this repository dispositions come from agents by design | the phase exit table, `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` |
 
@@ -43,7 +46,7 @@ does not name.
 
 ## Decisions
 
-1. **CRC-M6 is placed *Blocked — needs a second person* — Jason, 2026-11-30 (option 1).** While one login answers for the person and for the agents, no reply here can be traced to a person, so the human-authored half is vacuous rather than unbuilt. That is the reason E6 and M9 sit in the same row.
+1. **CRC-M6 is placed *Blocked — needs a second person* — Jason, 2026-11-30 (option 1).** While one login answers for the person and for the agents, no reply here can be traced to a person, so the human-authored half is vacuous rather than unbuilt. That is the same kind of reason E6 and M9 sit in that row, though not the same reason: for them no approval can exist, and here no reply can be told apart.
 2. **The criterion's text and its Phase 5 exit condition are unchanged — the DA, by default.** The condition is right. What is missing is a person whose replies the reader can tell apart from an agent's. Criterion text is Jason's in any case.
 3. **The reader is #3203's, and this ADR adds nothing to it — the DA, by default.** A reply is a person's only when GitHub types its author `User` and the login is not in `review.agentLogins`. A `Bot`, a listed login and a deleted account never count, and with the key absent no reply counts. `noiseRate` counts only a person's spoken replies and is `WITHHELD` when there are none. This repository's reading is therefore UNMEASURED for the human half rather than 0.006.
 4. **Each criterion placed Blocked or Not adopted is named in its meanings row — the DA, by default.** Once a criterion is placed outside every phase, `criterion-coverage` and `declared-work` stop asking for an issue (`DECLARED_OUTSIDE_PHASES`, `lib/spec-placement.ts`). Only the row's reason then says why it waits. The test `every criterion placed Blocked or Not adopted is named in its meanings row's reason` in `test/code-review-convergence-spec.test.ts` holds the row to that. It found CRC-E5 and CRC-E7 placed there with no reason given, and the row now names them by citing Phase 0, which already recorded their constraint.
