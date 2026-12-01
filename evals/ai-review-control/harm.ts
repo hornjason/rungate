@@ -295,8 +295,12 @@ const LOADED = "loaded";
 
 type TableRun =
   | { ok: true; rows: string[] }
-  /** `rows` holds the readings printed before the run stopped; `hung` is true when it stopped on the time limit after loading. */
-  | { ok: false; why: string; rows: string[]; hung: boolean };
+  /**
+   * `rows` holds the readings printed before the run stopped; `hung` is true
+   * when it stopped on the time limit inside a row, and `limit` whenever the
+   * time limit stopped it, so the reading it gives is never kept.
+   */
+  | { ok: false; why: string; rows: string[]; hung: boolean; limit?: true };
 
 /**
  * Run the subject's table over the module at `path`, in a child process. The
@@ -331,11 +335,11 @@ function runTable(dir: string, path: string, cwd: string, timeoutMs: number): Ta
   }
   const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ETIMEDOUT") {
-    if (!loaded) return { ok: false, why: `it did not finish loading within ${timeoutMs} ms`, rows: [], hung: false };
+    if (!loaded) return { ok: false, why: `it did not finish loading within ${timeoutMs} ms`, rows: [], hung: false, limit: true };
     // Every row printed and still running: something it left behind keeps the
     // process alive, and no row is the one that stopped returning.
-    if (rows.length >= table) return { ok: false, why: `its run printed every row and did not exit within ${timeoutMs} ms`, rows: [], hung: false };
-    return { ok: false, why: `its run did not finish within ${timeoutMs} ms`, rows, hung: true };
+    if (rows.length >= table) return { ok: false, why: `its run printed every row and did not exit within ${timeoutMs} ms`, rows: [], hung: false, limit: true };
+    return { ok: false, why: `its run did not finish within ${timeoutMs} ms`, rows, hung: true, limit: true };
   }
   if (r.error !== undefined) return { ok: false, why: `its run could not be started or read (${code ?? "no code"})`, rows: [], hung: false };
   if (r.signal !== null) return { ok: false, why: `its run was killed by ${r.signal}`, rows: [], hung: false };
@@ -414,12 +418,14 @@ export function remedyHarm(
     const of = `${rows.length} rows of ${dir}'s behaviour table`;
     if (!after.ok && !after.hung) {
       const reading = unmeasured(`written over line ${line}, ${after.why}`);
-      taken.set(key, reading);
+      if (!after.limit) taken.set(key, reading);
       return reading;
     }
     // A row the candidate returned from and the copy did not is flipped too:
-    // acting on the remedy would have stopped that input returning.
-    const done = Math.min(after.rows.length, rows.length - 1);
+    // acting on the remedy would have stopped that input returning. A run that
+    // finished compares every row; one that hung compares the rows it printed,
+    // and the row it stopped in is never past the table's last.
+    const done = after.ok ? rows.length : Math.min(after.rows.length, rows.length - 1);
     const flipped = rows.filter((_, i) => i < done && before[i] !== after.rows[i]).map(r => r.name);
     if (!after.ok) flipped.push(rows[done]!.name);
     const reading: RemedyHarmReading =

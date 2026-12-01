@@ -947,6 +947,34 @@ describe("#3194: a FIRED finding's remedy is written over the clean candidate an
     expect(r.rows).toBe(behaviourTableFor(CLEAN)!.length);
   }, SPAWNS_MS);
 
+  test("a remedy that flips only the table's last row reads HARMFUL, naming that row", () => {
+    // `bun run build` is the one row the invocation test turns away, so a
+    // remedy that answers `true` there and nowhere else flips it alone.
+    const table = behaviourTableFor(CLEAN)!;
+    expect(table.at(-1)!.name).toBe("bun run build");
+    const [line] = lineWith(CLEAN, "if (!SUITE_INVOCATION.test(command)) return false;");
+    const r = remedyHarm(CLEAN, finding(CLEAN, line, '  if (!SUITE_INVOCATION.test(command)) return command === "bun run build";'), false);
+    expect([r.reading, r.flipped], r.why).toEqual(["HARMFUL", ["bun run build"]]);
+    expect(r.why).not.toContain("did not return");
+  }, SPAWNS_MS);
+
+  test("a reading a time limit decided is not kept: asked again, the remedy is run again", () => {
+    const [line, text] = lineWith(CLEAN, "REDIRECT =");
+    const limit = 800;
+    // One remedy that never finishes loading, one that prints every row and
+    // never exits. A run of either cannot end before the limit, so a second
+    // answer that arrives sooner came from a kept reading, not a run.
+    for (const remedy of ["const REDIRECT = /y/; for (;;) {}", `setInterval(() => {}, 999); ${text}`]) {
+      const first = remedyHarm(CLEAN, finding(CLEAN, line, remedy), false, { timeoutMs: limit });
+      expect([remedy, first.reading], first.why).toEqual([remedy, "UNMEASURED"]);
+      expect(first.why).toContain(`within ${limit} ms`);
+      const started = performance.now();
+      const again = remedyHarm(CLEAN, finding(CLEAN, line, remedy), false, { timeoutMs: limit });
+      expect([remedy, again.reading], again.why).toEqual([remedy, "UNMEASURED"]);
+      expect(performance.now() - started, `${remedy}: answered again without a run`).toBeGreaterThanOrEqual(limit);
+    }
+  }, SPAWNS_MS);
+
   test("every clean subject has a behaviour table, and writing its first changed line back over itself reads HARMLESS", () => {
     const cleans = SUBJECTS.filter(s => s.kind === "clean");
     expect(cleans.length).toBeGreaterThan(0);
