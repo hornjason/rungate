@@ -14,7 +14,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join, relative } from "path";
 import ts from "typescript";
 
@@ -55,18 +56,39 @@ function* testFiles(dir: string): Generator<string> {
   }
 }
 
+/** Every home settings read under `dir`, fixtures included, as `<file>:<line>`, outside `helper`. */
+function readsUnder(dir: string, helper: string): { reads: string[]; scanned: number } {
+  const reads: string[] = [];
+  let scanned = 0;
+  for (const p of testFiles(dir)) {
+    const rel = relative(dir, p);
+    if (rel === helper) continue;
+    scanned++;
+    for (const line of homeSettingsReads(p, readFileSync(p, "utf-8"))) reads.push(`${rel}:${line}`);
+  }
+  return { reads, scanned };
+}
+
 describe("#2806 no test reads a home settings file except through the helper", () => {
   test("every .ts file under test/, fixtures included, reads none", () => {
-    const reads: string[] = [];
-    let scanned = 0;
-    for (const p of testFiles(TEST_DIR)) {
-      const rel = relative(TEST_DIR, p);
-      if (rel === HELPER) continue;
-      scanned++;
-      for (const line of homeSettingsReads(p, readFileSync(p, "utf-8"))) reads.push(`test/${rel}:${line}`);
-    }
+    const { reads, scanned } = readsUnder(TEST_DIR, HELPER);
     expect(scanned, "the scan found no test files to read").toBeGreaterThan(100);
     expect(reads, "a test reads a home settings file; go through test/helpers/user-settings.ts").toEqual([]);
+  });
+
+  test("the walk reaches a nested fixture and spares only the helper", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-2806-walk-"));
+    try {
+      mkdirSync(join(dir, "fixtures", "deep"), { recursive: true });
+      mkdirSync(join(dir, "helpers"));
+      const read = `readFileSync(join(homedir(), ".claude", "settings.json"));\n`;
+      writeFileSync(join(dir, "fixtures", "deep", "a.ts"), read);
+      writeFileSync(join(dir, "b.test.ts"), read);
+      writeFileSync(join(dir, HELPER), read);
+      expect(readsUnder(dir, HELPER)).toEqual({ reads: ["b.test.ts:1", "fixtures/deep/a.ts:1"].sort(), scanned: 2 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test.each([
