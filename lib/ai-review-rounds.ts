@@ -1871,8 +1871,15 @@ export interface StepBackReading {
  *    stripped before fences are read, so a lone `<!--` shown literally inside
  *    a code block also hides the rest — toward REPAIRED, the direction that
  *    reports;
- *  - a fenced code block, by `lib/markdown-fence.ts`'s grammar (#2130), with
- *    CommonMark's three-space limit on the marker;
+ *  - a fenced code block, by `lib/markdown-fence.ts`'s grammar (#2130). A
+ *    marker opens at ANY indentation, that module's own departure, because a
+ *    fence inside a list item is indented by the item and its content need
+ *    not be. A fence opened on an indented line closes only on an indented
+ *    closer, and one opened at the margin only on a margin closer: a margin
+ *    marker after an indented fence is outside the list item, where GitHub
+ *    opens a new fence. So a literal ``` in indented code, or a closer at
+ *    an indentation this does not expect, hides what follows — toward
+ *    REPAIRED;
  *  - an indented code block: a line indented four columns or by a tab. Three
  *    spaces is still a line the author wrote. **Every** indented line is read
  *    as code, although CommonMark lets one continue a paragraph or a list
@@ -1890,18 +1897,21 @@ export function rescopeDeclaration(body: string): string | null {
   const unclosed = closed.indexOf("<!--");
   const shown = unclosed === -1 ? closed : closed.slice(0, unclosed);
   let fence: FenceOpening | null = null;
+  // Whether the open fence's marker was indented; only a closer indented the same way closes it.
+  let fenceIndented = false;
   for (const raw of shown.split(/\r?\n/)) {
     const indented = /^( {0,3}\t| {4,})/.test(raw);
     if (fence !== null) {
-      if (!indented && closesFence(raw, fence)) fence = null;
+      if (indented === fenceIndented && closesFence(raw, fence)) fence = null;
       continue;
     }
-    if (indented) continue;
     const opening = fenceOpening(raw);
     if (opening !== null) {
       fence = opening;
+      fenceIndented = indented;
       continue;
     }
+    if (indented) continue;
     const line = raw.trim();
     if (!line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
     const text = line.slice(RESCOPE_DECLARATION_PREFIX.length).trim();

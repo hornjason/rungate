@@ -127,11 +127,12 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
       `    ${RESCOPE_DECLARATION_PREFIX} an indented code block`,
       `\t${RESCOPE_DECLARATION_PREFIX} a tab-indented code block`,
       "    ```",
-      `${RESCOPE_DECLARATION_PREFIX} an indented fence opens nothing, but this line is not indented`,
+      `${RESCOPE_DECLARATION_PREFIX} after an indented fence marker, read as inside its fence`,
     ].join("\n");
-    // The last line IS shown — four-space "```" is code, not a fence — so it declares.
-    expect(rescopeDeclaration(hidden)).toBe("an indented fence opens nothing, but this line is not indented");
-    expect(rescopeDeclaration(hidden.split("\n").slice(0, -1).join("\n"))).toBeNull();
+    // GitHub shows the last line (the four-space "```" is indented code), but
+    // an indented marker opens a fence here, because inside a list item it is
+    // one (SB-18). A stated limit, toward REPAIRED.
+    expect(rescopeDeclaration(hidden)).toBeNull();
 
     // An unclosed comment hides everything after it, as GitHub renders it.
     expect(rescopeDeclaration(`<!-- never closed\n${RESCOPE_DECLARATION_PREFIX} hidden`)).toBeNull();
@@ -168,6 +169,13 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
       .toBeNull();
     expect(rescopeDeclaration(`- Step one\n    \`\`\`\n    x\n    \`\`\`\n${RESCOPE_DECLARATION_PREFIX} after the list fence`))
       .toBe("after the list fence");
+    // A security review of the round-3 re-scope: the fence's content under a
+    // list item need not be indented four, so the fence itself must be
+    // opened, or a two-space line inside it declares. GitHub shows it as code.
+    expect(rescopeDeclaration(`- Step one\n    \`\`\`\n  ${RESCOPE_DECLARATION_PREFIX} x\n    \`\`\``)).toBeNull();
+    // A margin marker does not close an indented fence: it is outside the
+    // list item, and GitHub opens a NEW fence on it.
+    expect(rescopeDeclaration(`- Step one\n    \`\`\`\n    x\n\`\`\`\n${RESCOPE_DECLARATION_PREFIX} y`)).toBeNull();
     // Inside a fence opened at the margin, an indented marker is content, not a close.
     expect(rescopeDeclaration(`\`\`\`\n    \`\`\`\n${RESCOPE_DECLARATION_PREFIX} still in the fence\n\`\`\``)).toBeNull();
 
