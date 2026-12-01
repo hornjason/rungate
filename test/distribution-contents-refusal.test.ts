@@ -1,7 +1,7 @@
 /**
- * Covers CRC-M15 (CODE-REVIEW-CONVERGENCE-SPEC.md) — #3244, successor to #1266.
+ * Evidence toward the criterion in CODE-REVIEW-CONVERGENCE-SPEC.md named in #3244, successor to #1266.
  *
- * CRC-M15: the staleness check reads contents, not a version string. Met when
+ * The criterion: the staleness check reads contents, not a version string. Met when
  * a package whose version is acceptable and whose contents differ from the
  * tree is refused, by name.
  *
@@ -81,9 +81,9 @@ function ask(treeVersion: string, treeFiles: ArtifactFile[]) {
 
 // "At the published version" and "bumped past it" are both acceptable to the
 // version check; the bump is the cheapest repair for a red, and must not clear this.
-describe("CRC-M15: the staleness check reads contents, not a version string", () => {
+describe("the content refusal fires where the version check is silent (the check behind CRC-M15, not yet wired)", () => {
   for (const treeVersion of [PUBLISHED_VERSION, "1.3.0"]) {
-    test(`CRC-M15: tree ${treeVersion}, version acceptable, contents differ → refused, naming rungate@${PUBLISHED_VERSION}`, () => {
+    test(`tree ${treeVersion}, version acceptable, contents differ → refused, naming rungate@${PUBLISHED_VERSION}`, () => {
       const { versionCheck, contentCheck } = ask(treeVersion, TREE_DIFFERS);
       expect(versionCheck, "the version check must be silent, or this proves nothing about contents").toEqual([]);
       expect(contentCheck, "a merged change dormant behind an acceptable version went unreported").not.toBeNull();

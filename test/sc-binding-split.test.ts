@@ -636,11 +636,11 @@ const UNCLAIMED_RATCHET = 150;
 // generated workflow's triggers, matrix and pins that no registered pattern
 // expresses; the CRC-C1 describes in test/security-review-workflow.test.ts
 // name it (2026-12-01).
-// 234: CRC-M15 (#3244) ticked by `sync-sc-status --only CRC-M15` — a
-// published version the version check accepts over contents that differ from
-// the tree, a reading of two pure functions' joint output that no registered
-// pattern expresses; the CRC-M15 describe in test/crc-m15-contents.test.ts
-// names it (2026-12-01).
+// 234: CRC-M7 (#3277) ticked by `sync-sc-status --only CRC-M7` after Jason
+// re-scoped its promotion condition to "counted" — the clean-PR control counts
+// each FIRED draw's harm and the spec says what is not yet measured, a reading
+// of a score file and a spec line that no registered pattern expresses; the
+// CRC-M7 describe in test/clean-pr-score.test.ts names it (2026-12-01).
 const CLAIMED_UNBINDABLE = 234;
 
 function split() {
