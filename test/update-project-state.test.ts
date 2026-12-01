@@ -1172,6 +1172,27 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(read().session, "a second run moved the first-write instant").toEqual(first);
   });
 
+  it("a null session does not crash the writer", () => {
+    put({ ...record(11), session: null });
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+  });
+
+  it("a stamped session whose HEAD record cannot be read is reported UNMEASURED, not silently kept", () => {
+    const bare = makeProjectStateTempRoot("ps-stamp-bare2-");
+    try {
+      const stamp = { base: "a".repeat(40), written_at: "2026-11-01T00:00:00.000Z" };
+      writeFileSync(join(bare.root, "project-state.json"), JSON.stringify(record(11, stamp), null, 2));
+      const r = spawnSync("bun", [bare.script], { cwd: bare.root, encoding: "utf-8", timeout: 20000 });
+      const out = (r.stdout ?? "") + (r.stderr ?? "");
+      expect(r.status, out).toBe(0);
+      expect(out).toContain("UNMEASURED");
+      expect(JSON.parse(readFileSync(join(bare.root, "project-state.json"), "utf-8")).session.base).toBe(stamp.base);
+    } finally {
+      bare.cleanup();
+    }
+  });
+
   it("--check writes nothing, so it stamps nothing", () => {
     put(record(11));
     const bytes = readFileSync(join(t.root, "project-state.json"), "utf-8");

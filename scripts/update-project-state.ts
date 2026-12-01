@@ -601,7 +601,8 @@ if (misdated.length > 0) {
  * input to a later check, so its absence is that check's UNMEASURED to report.
  */
 function stampNewSession(s: CurrentSession | undefined): string | null {
-  if (s === undefined) return null;
+  // The shape check accepts a null session as absent, as render does (round 5).
+  if (s === undefined || s === null) return null;
   // Half a stamp is never completed (a span read from it would be a guess), and never silent.
   if ((s.base === undefined) !== (s.written_at === undefined)) return "the session carries only one of base and written_at";
   let stamped = s.base !== undefined;
@@ -618,14 +619,13 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
   const committed = git("show", "HEAD:./project-state.json");
   // Bun reports ENOBUFS with status 0 and the output intact, Node with status null: `error` is the signal in both.
   if (committed.status !== 0 || committed.error) {
-    if (stamped) return null;
     return committed.error ? `git could not read the record at HEAD (${committed.error.message})` : "no record is committed at HEAD to compare the session with";
   }
   let previous: { number?: unknown; base?: unknown; written_at?: unknown } | undefined;
   try {
     previous = (JSON.parse(committed.stdout) as { session?: { number?: unknown; base?: unknown; written_at?: unknown } }).session;
   } catch {
-    return stamped ? null : "the record committed at HEAD is not JSON";
+    return "the record committed at HEAD is not JSON";
   }
   if (previous?.number === s.number) return null;
   // A stamp this session wrote on an earlier uncommitted run is kept; one that is HEAD's own, carried onto a new
@@ -646,7 +646,7 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
 }
 const unstamped = stampNewSession(state.session);
 if (unstamped !== null) {
-  console.warn(`project-state: session stamp UNMEASURED — ${unstamped}, so the session is not stamped.`);
+  console.warn(`project-state: session stamp UNMEASURED — ${unstamped}, so the session is ${state.session?.base === undefined ? "not stamped" : "left as it is"}.`);
 }
 
 // Sync SC status from spec files (promote-only: specs can mark done, never undo)
