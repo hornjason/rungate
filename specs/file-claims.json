@@ -526,6 +526,17 @@
       "issue": 1659
     },
     {
+      "owner": "w/3318-rg-w62",
+      "paths": [
+        "lib/review-repeat-sink.ts",
+        "scripts/promote-review-repeats.ts",
+        "test/review-repeat-sink.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/finding-recurrence.ts"
+      ],
+      "issue": 3318
+    },
+    {
       "owner": "w/3317-rg-w61",
       "paths": [
         "lib/scaffold/criterion-label-workflow.ts",
@@ -567,6 +578,14 @@
       "issue": 3315
     },
     {
+      "owner": "w/3343-rg-w66",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-convention-rank.test.ts"
+      ],
+      "issue": 3343
+    },
+    {
       "owner": "w/1574-rg-w71",
       "paths": [
         ".claude/rules/checks-must-be-able-to-fail.md"
@@ -595,6 +614,22 @@
         ".github/workflows/incident-gap.yml"
       ],
       "issue": 3354
+    },
+    {
+      "owner": "w/1046-rg-w70",
+      "paths": [
+        "lib/scaffold/ci-reading-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".github/workflows/ci-reading.yml",
+        ".claude/rules/harness-managed.md",
+        "test/ci-reading-workflow.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 1046
     }
   ]
 }
