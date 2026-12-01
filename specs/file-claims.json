@@ -8,7 +8,8 @@
         ".github/workflows/adr-accepted.yml",
         "test/board-init.test.ts",
         "test/adr-accepted-workflow.test.ts",
-        "scripts/board-init.ts"
+        "scripts/board-init.ts",
+        "evals/incident-cases/cases.json"
       ],
       "issue": 3202
     },
