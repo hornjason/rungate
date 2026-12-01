@@ -565,6 +565,19 @@
         "test/status-view.test.ts"
       ],
       "issue": 3315
+    },
+    {
+      "owner": "w/3140-rg-w40",
+      "paths": [
+        "docs/guides/AI-REVIEW-ROLLBACK.md",
+        "test/ai-review-review-pin.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "specs/file-claims.json",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-load-harness-config.test.ts"
+      ],
+      "issue": 3140
     }
   ]
 }
