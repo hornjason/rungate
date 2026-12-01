@@ -53,9 +53,25 @@ const finding = (severity: string, file: string) => ({
   summary: `a ${severity} finding in ${file}`,
   failure_scenario: "input x reaches the branch and returns the wrong value",
 });
-function payload(reviewer: string | undefined, findings: unknown[] | null): string {
+/**
+ * A payload as #1659's driver will record it. By default `changedFiles`
+ * names every file a finding names, and `lineCounts` is empty, so the gate's
+ * scope and past-the-end demotions touch nothing unless a case says otherwise.
+ */
+function payload(
+  reviewer: string | undefined,
+  findings: unknown[] | null,
+  gate: { changedFiles?: unknown; lineCounts?: unknown } = {},
+): string {
   const blocks = (findings ?? []).some(f => ["critical", "high"].includes((f as { severity: string }).severity));
-  return JSON.stringify({ ...(reviewer === undefined ? {} : { reviewer }), verdict: blocks ? "BLOCK" : "PASS", findings });
+  const named = (findings ?? []).map(f => (f as { file: string }).file);
+  return JSON.stringify({
+    ...(reviewer === undefined ? {} : { reviewer }),
+    verdict: blocks ? "BLOCK" : "PASS",
+    findings,
+    changedFiles: "changedFiles" in gate ? gate.changedFiles : ["lib/a.ts", ...named],
+    lineCounts: "lineCounts" in gate ? gate.lineCounts : {},
+  });
 }
 
 function score(set: ReturnType<typeof setOf>, payloads: Record<number, string>, reviewer = "rev-a"): ScoreReading {
@@ -123,6 +139,41 @@ describe("scoring the whole set", () => {
     expect(r.cases.map(c => c.verdict)).toEqual(spellings.map(() => "CAUGHT"));
   });
 
+  test("a blocking finding the live gate demotes, outside the diff or past the end of its file, is MISSED", () => {
+    // PR #3214 review, round 2: the reader demotes these only when handed the
+    // run's changed files and line counts, so the payload carries both.
+    const r = score(setOf(row(10, ["lib/a.ts"]), row(20, ["lib/a.ts"]), row(30, ["lib/a.ts"])), {
+      10: payload("rev-a", [finding("high", "lib/a.ts")], { changedFiles: ["lib/b.ts"] }),
+      20: payload("rev-a", [{ ...finding("high", "lib/a.ts"), line: 900 }], { lineCounts: { "lib/a.ts": 120 } }),
+      30: payload("rev-a", [{ ...finding("high", "lib/a.ts"), line: 90 }], { lineCounts: { "./lib/a.ts": 120 } }),
+    });
+    expect(r.reading).toBe("MEASURED");
+    expect(r.cases.map(c => [c.causedBy, c.verdict])).toEqual([
+      [10, "MISSED"],
+      [20, "MISSED"],
+      [30, "CAUGHT"],
+    ]);
+  });
+
+  test("a payload without the gate's inputs is UNMEASURED, naming which, never scored without them", () => {
+    const cases: [Record<string, unknown>, string][] = [
+      [{ changedFiles: undefined }, "changedFiles"],
+      [{ changedFiles: "lib/a.ts" }, "changedFiles"],
+      [{ lineCounts: undefined }, "lineCounts"],
+      [{ lineCounts: { "lib/a.ts": "120" } }, "lineCounts"],
+      [{ lineCounts: { "lib/a.ts": 1.5 } }, "lineCounts"],
+    ];
+    for (const [gate, named] of cases) {
+      const r = score(setOf(row(10, ["lib/a.ts"])), { 10: payload("rev-a", [finding("high", "lib/a.ts")], gate) });
+      expect(r.reading, JSON.stringify(gate)).toBe("UNMEASURED");
+      expect(r.cases[0]!.why, JSON.stringify(gate)).toContain(named);
+    }
+    // An empty list is a lost diff, and the reader refuses it under its own reason.
+    const empty = score(setOf(row(10, ["lib/a.ts"])), { 10: payload("rev-a", [finding("high", "lib/a.ts")], { changedFiles: [] }) });
+    expect(empty.reading).toBe("UNMEASURED");
+    expect(empty.cases[0]!.why).toContain("CHANGED_FILES_EMPTY");
+  });
+
   test("a row whose where entry is no comparable path is UNMEASURED, naming the entry, never MISSED", () => {
     const quoted = '"lib/\\303\\251.ts"';
     const r = score(setOf(row(10, [quoted])), { 10: payload("rev-a", [finding("high", "lib/a.ts")]) });
@@ -166,7 +217,7 @@ describe("scoring the whole set", () => {
   });
 
   test("a payload the findings reader calls UNMEASURED carries the reader's reason", () => {
-    const r = score(setOf(row(10, ["lib/a.ts"])), { 10: JSON.stringify({ reviewer: "rev-a", verdict: "PASS", findings: null }) });
+    const r = score(setOf(row(10, ["lib/a.ts"])), { 10: JSON.stringify({ reviewer: "rev-a", verdict: "PASS", findings: null, changedFiles: ["lib/a.ts"], lineCounts: {} }) });
     expect(r.reading).toBe("UNMEASURED");
     expect(r.cases[0]!.why).toContain("FINDINGS_KEY_NOT_A_LIST");
   });
@@ -236,6 +287,14 @@ describe("keep or drop, against the baseline", () => {
     expect("problems" in parseBaseline(JSON.stringify({ ...measured(1), score: "0.5" }))).toBe(true);
     const ok = parseBaseline(JSON.stringify(measured(1)));
     expect("problems" in ok ? ok.problems : ok.score).toBe(0.5);
+  });
+
+  test("a baseline whose numbers disagree with its own cases is refused, so a hand edit cannot move the bar", () => {
+    // PR #3214 review, round 2: only the 0..1 range was checked.
+    for (const edit of [{ score: 0 }, { score: 1 }, { caught: 2 }, { scored: 3 }]) {
+      const r = parseBaseline(JSON.stringify({ ...measured(1), ...edit }));
+      expect("problems" in r ? r.problems.join(" ") : "accepted", JSON.stringify(edit)).toContain("do not match its own cases");
+    }
   });
 });
 
@@ -448,6 +507,15 @@ describe("the workflow", () => {
     expect(s.env.MODE).toContain("github.event_name == 'pull_request'");
     expect(s.env.BASELINE_REF).toContain("github.base_ref");
     expect(s.if).toBeUndefined();
+  });
+
+  test("the reading's artifact is named per attempt, so a re-run does not collide with the first upload", () => {
+    // PR #3214 review, round 2: a name keyed on run_id alone is taken by attempt 1.
+    const steps = Object.values(doc.jobs).flatMap((j: any) => j.steps) as any[];
+    const uploads = steps.filter(s => typeof s.uses === "string" && s.uses.startsWith("actions/upload-artifact@"));
+    expect(uploads.length).toBe(1);
+    expect(uploads[0].with.name).toContain("${{ github.run_id }}");
+    expect(uploads[0].with.name).toContain("${{ github.run_attempt }}");
   });
 
   test("every action is pinned to a commit", () => {

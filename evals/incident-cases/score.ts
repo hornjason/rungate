@@ -23,6 +23,13 @@
  * on it. Files compare through `normaliseRepoPath`, the reader's own spelling
  * of a path.
  *
+ * The live gate also demotes a blocking finding that names a file outside the
+ * pull request, or cites a line past the end of its file. To apply the same
+ * demotions, the payload carries the inputs the causing review run had:
+ * `changedFiles` (the paths it changed) and `lineCounts` (path to line count).
+ * A payload without them reads UNMEASURED, because scoring without them would
+ * count CAUGHT a finding the gate let through.
+ *
  * ## The whole set, or UNMEASURED
  *
  * The score is CAUGHT over the confirmed rows. If any confirmed row has no
@@ -63,6 +70,8 @@ import {
   escapeAnnotation,
   normaliseRepoPath,
   readAiReviewFindings,
+  scopeMeasured,
+  type AiReviewLineCountReading,
 } from "../../lib/scaffold/ai-review-findings";
 
 /** The accepted score, relative to a project root. */
@@ -105,6 +114,23 @@ export interface ScoreInput {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/**
+ * The payload's `lineCounts` as the reader takes them, or `null` when they
+ * are absent or a count is not a whole number. Keyed like
+ * `readAiReviewLineCounts`: a path `normaliseRepoPath` cannot spell gets no
+ * entry, and two spellings of one file keep the larger count.
+ */
+function lineCountsFrom(value: unknown): AiReviewLineCountReading | null {
+  if (!isObject(value)) return null;
+  const counts = new Map<string, number>();
+  for (const [path, n] of Object.entries(value)) {
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return null;
+    const key = normaliseRepoPath(path);
+    if (key !== null) counts.set(key, Math.max(counts.get(key) ?? 0, n));
+  }
+  return { status: "MEASURED", counts, reason: null, detail: `${counts.size} line count(s) carried by the payload` };
+}
+
 function scoreCase(where: string[], causedBy: number, reviewer: string, raw: string | null): CaseScore {
   const unmeasured = (why: string): CaseScore => ({ causedBy, verdict: "UNMEASURED", why });
   if (raw === null) return unmeasured(`no findings payload for #${causedBy}`);
@@ -121,7 +147,16 @@ function scoreCase(where: string[], causedBy: number, reviewer: string, raw: str
   if (recorded !== reviewer) {
     return unmeasured(`the payload for #${causedBy} was recorded under reviewer ${recorded}, and this reading scores ${reviewer}`);
   }
-  const read = readAiReviewFindings(raw);
+  const obj = parsed as Record<string, unknown>;
+  const changed = obj.changedFiles;
+  if (!Array.isArray(changed) || !changed.every(f => typeof f === "string")) {
+    return unmeasured(`the payload for #${causedBy} carries no changedFiles list, so the gate's demotion of a finding outside the pull request cannot be applied`);
+  }
+  const counts = lineCountsFrom(obj.lineCounts);
+  if (counts === null) {
+    return unmeasured(`the payload for #${causedBy} carries no readable lineCounts, so the gate's demotion of a line past the end of a file cannot be applied`);
+  }
+  const read = readAiReviewFindings(raw, scopeMeasured(changed), null, null, counts);
   if (read.outcome === "UNMEASURED") {
     return unmeasured(`the findings reader could not read the payload for #${causedBy}: ${read.unmeasuredReasons.join(", ")}`);
   }
@@ -207,6 +242,13 @@ export function parseBaseline(text: string): ScoreReading | { problems: string[]
   const cases = parsed.cases;
   if (!Array.isArray(cases) || cases.length === 0 || !cases.every(c => isObject(c) && Number.isInteger(c.causedBy))) {
     problems.push("the baseline does not list the cases it was scored over");
+  } else {
+    // The score is recomputed from the baseline's own cases, so a hand edit to
+    // one number cannot hide a DRIFT or force a KEEP.
+    const caught = cases.filter(c => c.verdict === "CAUGHT").length;
+    if (parsed.caught !== caught || parsed.scored !== cases.length || score !== caught / cases.length) {
+      problems.push(`the baseline's score, caught and scored do not match its own cases (${caught} of ${cases.length} CAUGHT)`);
+    }
   }
   return problems.length > 0 ? { problems } : (parsed as unknown as ScoreReading);
 }

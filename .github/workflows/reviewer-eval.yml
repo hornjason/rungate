@@ -92,6 +92,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, dereferenced 2026-11-30
         with:
-          name: incident-eval-${{ github.run_id }}
+          # The attempt too: a re-run uploads again in the same run, and a
+          # name already taken in the run is refused.
+          name: incident-eval-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/incident-eval.json
           if-no-files-found: warn

@@ -86,7 +86,10 @@ reviewer under test wrote for the pull request that caused the incident. It
 uses the contract's shape plus a `reviewer` key. A case is **CAUGHT** when
 the payload holds a blocking finding (`critical` or `high`) in a file the row's
 `where` lists. Otherwise it is **MISSED**: an advisory finding would not have
-stopped the merge either.
+stopped the merge either. The payload also carries `changedFiles` and
+`lineCounts` from the causing review run, so the scorer demotes what the live
+gate demotes: a finding outside the pull request, or one citing a line past
+the end of its file. Without them the case is UNMEASURED.
 
 The score covers the whole set or nothing. One confirmed row with no
 payload, an unreadable payload, or a payload recorded under a different
