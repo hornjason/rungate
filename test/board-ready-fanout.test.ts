@@ -2269,6 +2269,38 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
+  // #3250 review, round 2: a 200 whose body is not JSON — a proxy's or captive
+  // portal's page — is unreadable too. It refused only for a non-2xx status;
+  // a 200 reached an unguarded `r.json()`, and the SyntaxError ended the run
+  // with a stack trace instead of this file's refusal. Both REST reads that
+  // answer `null` for UNMEASURED are held to it.
+  test("#3250: a comment read answered 200 with an HTML page is UNMEASURED, and nothing is written", async () => {
+    const fake = startFakeGitHub({ ...besideReady([OWNER_A]), htmlFor: "comments" });
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(out).not.toContain("SyntaxError");
+      expect(code, out).toBe(2);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain("UNMEASURED — the comments of #95 could not be read");
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("#3250: a permission read answered 200 with an HTML page refuses as UNMEASURED", async () => {
+    const fake = startFakeGitHub({ ...besideReady([OWNER_A]), htmlFor: "permission" });
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(out).not.toContain("SyntaxError");
+      expect(code, out).toBe(2);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain('permission "UNMEASURED"');
+      expect(fake.commentReads, out).toEqual([]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
   test("#3250: a marker past the first page of comments is read", async () => {
     // A hundred unmarked comments, then the trusted marker as the 101st, so
     // only a read that pages finds it.

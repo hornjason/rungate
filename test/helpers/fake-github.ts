@@ -69,6 +69,8 @@ export interface FakePlan {
   readonly openPullRequests?: readonly FakePullRequest[];
   /** Answer every issue-comments read with this status instead of the list (#3250). */
   readonly commentReadStatus?: number;
+  /** Answer this REST read with a 200 whose body is an HTML page, not JSON (#3250 review). */
+  readonly htmlFor?: "permission" | "comments";
 }
 
 /** One `updateProjectV2ItemFieldValue` the script actually sent. */
@@ -152,6 +154,14 @@ function boardNode(plan: FakePlan, item: FakeItem): Record<string, unknown> {
  * `port: 0` rather than a fixed number, because two suites on one machine
  * binding the same port is a flake that reads as a product defect.
  */
+/** A proxy's or captive portal's answer: 200, and a body that is not JSON. */
+function htmlPage(): Response {
+  return new Response("<html><body>Sign in to continue</body></html>", {
+    status: 200,
+    headers: { "content-type": "text/html" },
+  });
+}
+
 export function startFakeGitHub(plan: FakePlan): FakeGitHub {
   const writes: RecordedWrite[] = [];
   const unknownQueries: string[] = [];
@@ -165,6 +175,7 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
 
       // The trust gate's REST read, taken before any GraphQL.
       if (url.pathname.endsWith("/permission")) {
+        if (plan.htmlFor === "permission") return htmlPage();
         return Response.json({ permission: plan.permission ?? "admin" });
       }
 
@@ -177,6 +188,7 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
         if (plan.commentReadStatus !== undefined) {
           return Response.json({ message: "fixture failure" }, { status: plan.commentReadStatus });
         }
+        if (plan.htmlFor === "comments") return htmlPage();
         const perPage = Number(url.searchParams.get("per_page") ?? "30");
         const page = Number(url.searchParams.get("page") ?? "1");
         const all = plan.items.find(i => i.number === number)?.comments ?? [];
