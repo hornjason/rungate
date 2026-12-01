@@ -3093,6 +3093,12 @@ export type CorpusReading =
        * a corpus that carries none reads as before, every silent issue asked.
        */
       commentCounts?: Readonly<Record<string, number>>;
+      /**
+       * True when the corpus came from the GitHub tracker, whether or not any
+       * row carried a count. A corpus from another tracker (RUNGATE_OPEN_FINDINGS)
+       * has numbers that mean nothing on GitHub, so no comment is read for them.
+       */
+      fromTracker?: true;
     }
   | { reading: "UNMEASURED"; why: string; dropped: readonly CorpusDrop[] };
 
@@ -3107,6 +3113,7 @@ export function measuredCorpus(
     findings,
     dropped,
     ...(commentCounts !== undefined && Object.keys(commentCounts).length > 0 ? { commentCounts } : {}),
+    ...(commentCounts !== undefined ? { fromTracker: true as const } : {}),
   };
 }
 
@@ -4278,11 +4285,11 @@ export async function filingGate(
             : [];
         });
         const unread: number[] = [];
-        // Only a corpus that carries GitHub's comment counts came from the
+        // Only a corpus read from the GitHub tracker (`fromTracker`) is the
         // tracker the comments are read from: a RUNGATE_OPEN_FINDINGS file
         // from another tracker has numbers that mean nothing on GitHub, so
         // reading #7's comments there would match an unrelated issue's marker.
-        if (corpus.commentCounts !== undefined && declaredFiles(finding.body).length > 0) {
+        if (corpus.fromTracker === true && declaredFiles(finding.body).length > 0) {
           await attachFileComments([rows], async n => {
             const key = `${attempt.repo ?? ""}#${n}`;
             let read = commentReads.get(key);
