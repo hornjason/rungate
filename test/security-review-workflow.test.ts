@@ -300,6 +300,7 @@ describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy 
     // The declined options are what make it a policy rather than a heading.
     expect(adr, "ADR-032 decision 7 omits the declined neutral result").toMatch(/Declined: a neutral result/);
     expect(adr, "ADR-032 decision 7 omits the declined pull_request_target").toMatch(/Declined: `pull_request_target`/);
-    expect(adr, "ADR-032 still lists the fork policy as undecided").not.toMatch(/## Not decided here[\s\S]*A pull request from a fork\.[\s\S]*## Steps/);
+    const undecided = adr.match(/## Not decided here([\s\S]*?)\n## /)?.[1] ?? "";
+    expect(undecided, "ADR-032 still lists the fork policy as undecided").not.toMatch(/\bfork/i);
   });
 });
