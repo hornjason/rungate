@@ -607,10 +607,8 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
   const half = (s.base === undefined) !== (s.written_at === undefined);
   let stamped = s.base !== undefined && !half;
   const validStamp = (b: unknown, at: unknown) => typeof b === "string" && /^[0-9a-f]{40}$/.test(b) && typeof at === "string" && !Number.isNaN(Date.parse(at));
-  let malformed = false;
   // A null or non-sha stamp is a non-measurement, not a span to keep: it is cleared, and the session is stamped afresh if it is new (round 4).
   if (stamped && !validStamp(s.base, s.written_at)) {
-    malformed = true;
     s.base = undefined;
     s.written_at = undefined;
     stamped = false;
@@ -632,13 +630,23 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
   }
   if (previous?.number === s.number) {
     // The session HEAD already carries keeps HEAD's span: a malformed edit is put back, not erased (round 6).
-    if ((malformed || half) && validStamp(previous?.base, previous?.written_at)) {
+    if (!validStamp(s.base, s.written_at) && validStamp(previous?.base, previous?.written_at)) {
       s.base = previous?.base as string;
       s.written_at = previous?.written_at as string;
     }
-    return half && !validStamp(s.base, s.written_at) ? "the session carries only one of base and written_at" : null;
+    if (!validStamp(s.base, s.written_at) && half) {
+      s.base = undefined;
+      s.written_at = undefined;
+      return "the session carries only one of base and written_at, which were dropped";
+    }
+    return null;
   }
-  if (half) return "the session carries only one of base and written_at";
+  if (half) {
+    // A half span is a guess, so it is not written (round 9).
+    s.base = undefined;
+    s.written_at = undefined;
+    return "the session carries only one of base and written_at, which were dropped";
+  }
   // A stamp this session wrote on an earlier uncommitted run is kept; one that is HEAD's own, carried onto a new
   // number, is the previous session's span and is restamped (round 2).
   if (stamped && (previous?.base !== s.base || previous?.written_at !== s.written_at)) return null;

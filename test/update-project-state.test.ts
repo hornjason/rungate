@@ -1179,6 +1179,16 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(read().session.written_at).toBe(stamp.written_at);
   });
 
+  it("a session HEAD already stamps, rewritten with no stamp, gets HEAD's span back", () => {
+    const stamp = { base: "a".repeat(40), written_at: "2026-11-01T00:00:00.000Z" };
+    put(record(11, stamp));
+    g.commit("session 11 stamped");
+    put(record(11));
+    expect(run().status).toBe(0);
+    expect(read().session.base).toBe(stamp.base);
+    expect(read().session.written_at).toBe(stamp.written_at);
+  });
+
   it("a stamp this session wrote on an earlier uncommitted run keeps its first instant", () => {
     // HEAD has session 10 stamped with origin's sha, the same base the new session will take.
     put(record(10, { base: origin, written_at: "2026-11-01T00:00:00.000Z" }));
@@ -1244,12 +1254,13 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(read().session.written_at, "a half stamp: written_at without base").toBeUndefined();
   });
 
-  it("half a stamp is left as it is and named, never completed", () => {
+  it("half a stamp is named and dropped, never completed or written", () => {
     put(record(11, { base: "a".repeat(40) }));
     const r = run();
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("only one of base and written_at");
     expect(read().session.written_at, "the writer completed a half stamp").toBeUndefined();
+    expect(read().session.base, "the writer persisted half a stamp").toBeUndefined();
   });
 
   it("the record is read relative to the root, and a record past 1 MiB still reads", () => {
