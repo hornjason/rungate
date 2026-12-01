@@ -82,7 +82,7 @@ export const WRITE_FAILED_EXIT = 1;
 export interface SuccessorGitHub {
   /** A spec as the default branch holds it now, or null when it cannot be read there (#3350). */
   specOnDefaultBranch: (repo: string, path: string) => Promise<string | null>;
-  issue: (repo: string, n: number) => Promise<{ number: number; state: string; title: string; body: string | null; stateReason?: string | null; authorAssociation?: string; authorIsBot?: boolean }>;
+  issue: (repo: string, n: number) => Promise<{ number: number; state: string; title: string; body: string | null; stateReason?: string | null; closedAt?: string | null; authorAssociation?: string; authorIsBot?: boolean }>;
   openIssues: (repo: string) => Promise<{ number: number; title: string; body: string | null }[]>;
   /** The open milestones. */
   milestones: (repo: string) => Promise<SuccessorMilestone[]>;
@@ -111,12 +111,13 @@ export const LIVE_GITHUB: SuccessorGitHub = {
     }
   },
   issue: async (repo, n) => {
-    const r = JSON.parse(gh(["api", `repos/${repo}/issues/${n}`, "--jq", "{number, state, title, body, stateReason: .state_reason, authorAssociation: .author_association, authorIsBot: (.user.type == \"Bot\")}"])) as {
+    const r = JSON.parse(gh(["api", `repos/${repo}/issues/${n}`, "--jq", "{number, state, title, body, stateReason: .state_reason, closedAt: .closed_at, authorAssociation: .author_association, authorIsBot: (.user.type == \"Bot\")}"])) as {
       number: number;
       state: string;
       title: string;
       body: string | null;
       stateReason: string | null;
+      closedAt: string | null;
       authorAssociation: string;
       authorIsBot: boolean;
     };
@@ -217,58 +218,53 @@ export async function main(
   };
 
   try {
+    // One decision for both modes (#3351): the newest trusted close that names
+    // a criterion is its latest word. "Not planned" leaves it, a completed
+    // close is the one to succeed, and "duplicate" is neither. The close event
+    // adds its own issue to the listing, which lags behind the event.
+    const isTrusted = (x: { authorIsBot?: boolean; authorAssociation?: string }) => x.authorIsBot === true || TRUSTED_ASSOCIATIONS.includes(x.authorAssociation ?? "");
+    const decide = (
+      closes: readonly { number: number; closedAt: string; stateReason: string | null; title: string; body: string | null; authorIsBot?: boolean; authorAssociation?: string }[],
+      wanted: readonly string[],
+    ) => {
+      const lastNamer = new Map<string, number>();
+      const deferred = new Map<string, number>();
+      const trusted = closes
+        .filter(isTrusted)
+        .map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names }))
+        .sort((a, b) => b.closedAt.localeCompare(a.closedAt));
+      for (const id of new Set(wanted)) {
+        const newest = trusted.find(i => i.names.includes(id) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"));
+        if (newest === undefined) continue;
+        if (newest.stateReason === "not_planned") deferred.set(id, newest.number);
+        else lastNamer.set(id, newest.number);
+      }
+      return { lastNamer, deferred };
+    };
     let plan: SuccessorPlan;
     if (sweep) {
       const owed = await owedNow();
       // The closed issues are read in full before anything is planned, in one
       // read, and not at all when nothing is owed (#2546). A read that fails
       // files nothing.
-      const lastNamer = new Map<string, number>();
-      const deferred = new Map<string, number>();
-      const trusted =
-        owed.length === 0
-          ? []
-          : (await api.closedIssues(repo))
-              // A trusted author only: see the header.
-              .filter(i => i.authorIsBot || TRUSTED_ASSOCIATIONS.includes(i.authorAssociation))
-              .map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names }))
-              .sort((a, b) => b.closedAt.localeCompare(a.closedAt));
-      for (const id of [...new Set(owed.map(o => o.id))]) {
-        // Any other reason is ignored on purpose. A "duplicate" is not work and not a decision, so it is skipped. A
-        // "not planned" is a decision (#3351): when it is the newest close that
-        // names the criterion, it is the latest word on it, and nothing older
-        // may outvote it. A completed close after it is a newer word still.
-        const named = trusted.filter(i => i.names.includes(id) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"));
-        const newest = named[0];
-        if (newest === undefined) continue;
-        if (newest.stateReason === "not_planned") deferred.set(id, newest.number);
-        else lastNamer.set(id, newest.number);
-      }
+      const { lastNamer, deferred } = decide(owed.length === 0 ? [] : await api.closedIssues(repo), owed.map(o => o.id));
       plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo), deferred);
     } else {
       const closed = await api.issue(repo, Number(issueArg));
       if (closed.state !== "CLOSED") return refuse(`#${closed.number} is ${closed.state.toLowerCase()}, not closed`);
-      const isTrusted = (x: { authorIsBot?: boolean; authorAssociation?: string }) => x.authorIsBot === true || TRUSTED_ASSOCIATIONS.includes(x.authorAssociation ?? "");
-      // Same rule as the sweep: only a trusted author's issue is a citation.
-      const named = isTrusted(closed) ? criterionAnswer({ title: closed.title, body: closed.body }, ids).names : [];
-      // And the newest trusted close naming a criterion decides it, so a late
-      // event for an older close cannot overturn a newer "not planned" (#3351).
-      const newerClosed = named.length === 0 ? [] : (await api.closedIssues(repo))
-        .filter(i => isTrusted(i) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"))
-        .map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names }))
-        .sort((x, y) => y.closedAt.localeCompare(x.closedAt));
-      const names = named.filter(id => {
-        const newest = newerClosed.find(i => i.names.includes(id));
-        const by = newest === undefined ? (closed.stateReason === "not_planned" ? closed.number : null) : newest.stateReason === "not_planned" ? newest.number : null;
-        if (by !== null) console.log(`criterion-successor: leave ${id}: #${by} was closed as not planned`);
-        return by === null;
-      });
+      // Only a trusted author's issue is a citation, as in the sweep.
+      const names = isTrusted(closed) ? criterionAnswer({ title: closed.title, body: closed.body }, ids).names : [];
       if (names.length === 0) {
-        console.log(`criterion-successor: #${closed.number} leaves no criterion owed (it names none, is not a trusted author's, or a newer not-planned close left it). Nothing to file.`);
+        console.log(`criterion-successor: #${closed.number} names no criterion a trusted author cited, so it left none owed. Nothing to file.`);
         return 0;
       }
-      const owed = await owedNow();
-      plan = planSuccessors({ number: closed.number, names }, owed, specText, await api.milestones(repo));
+      const listed = await api.closedIssues(repo);
+      // The event itself always cites unless it is a not-planned decision: a duplicate close files as it always did.
+      const self = { number: closed.number, closedAt: closed.closedAt ?? "9999", stateReason: closed.stateReason === "not_planned" ? "not_planned" : "completed", title: closed.title, body: closed.body, authorIsBot: closed.authorIsBot, authorAssociation: closed.authorAssociation };
+      const { lastNamer, deferred } = decide([...listed.filter(i => i.number !== closed.number), self], names);
+      // Only what the event's issue names is in play; the rest is the sweep's.
+      const owed = (await owedNow()).filter(o => names.includes(o.id));
+      plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo), deferred, closed.number);
     }
     if ("why" in plan) return refuse(plan.why);
 

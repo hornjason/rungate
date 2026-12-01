@@ -37,11 +37,6 @@ export interface ClosedIssue {
   number: number;
   /** The criteria it names, by `criterionAnswer` — the one decider of what an issue names. */
   names: readonly string[];
-  /**
-   * Closed as not planned by a trusted author (#3351): a decision to leave its
-   * criteria as they are, not work that failed to finish. It files nothing.
-   */
-  declined?: boolean;
 }
 
 /** The reason a declined close leaves a criterion, said once for both modes. */
@@ -145,10 +140,6 @@ export function planSuccessors(
   const leave: { id: string; why: string }[] = [];
   const refusals: string[] = [];
   for (const id of closed.names) {
-    if (closed.declined === true) {
-      leave.push({ id, why: deferredWhy(closed.number) });
-      continue;
-    }
     const owners = owedById.get(id) ?? [];
     if (owners.length > 1) {
       refusals.push(`${id}: ${owners.map(o => o.source).join(" and ")} both state it, so which phase its successor belongs in cannot be decided`);
@@ -219,6 +210,8 @@ export function sweepSuccessors(
   specText: (path: string) => string | null,
   milestones: readonly SuccessorMilestone[],
   deferred: ReadonlyMap<string, number> = new Map(),
+  /** The issue whose close event this run answers, cited as "close"; any other is a "sweep" citation. */
+  eventNumber?: number,
 ): SuccessorPlan {
   const byIssue = new Map<number, string[]>();
   const leave: { id: string; why: string }[] = [];
@@ -241,7 +234,7 @@ export function sweepSuccessors(
   const file: Successor[] = [];
   const refusals: string[] = [];
   for (const [number, names] of byIssue) {
-    const plan = planSuccessors({ number, names }, owed, specText, milestones, "sweep");
+    const plan = planSuccessors({ number, names }, owed, specText, milestones, number === eventNumber ? "close" : "sweep");
     if ("why" in plan) {
       refusals.push(plan.why);
       continue;

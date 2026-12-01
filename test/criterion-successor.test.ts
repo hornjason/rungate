@@ -545,7 +545,7 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     const created: unknown[] = [];
     const api: SuccessorGitHub = {
       specOnDefaultBranch: async () => SPEC,
-      issue: async () => ({ number: 5, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: "completed", authorAssociation: "OWNER", authorIsBot: false }),
+      issue: async () => ({ number: 5, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: "completed", closedAt: "2026-11-10T00:00:00Z", authorAssociation: "OWNER", authorIsBot: false }),
       openIssues: async () => [],
       milestones: async () => MILESTONES,
       closedIssues: async () => [
@@ -561,6 +561,27 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     expect(r.code, r.out).toBe(0);
     expect(created).toEqual([]);
     expect(r.out).toMatch(/leave TST-1: #12 was closed as not planned/);
+  });
+
+  test("#3351: a close event whose own issue the listing lags on still decides (not planned over an older completed, and the reverse)", async () => {
+    for (const [reason, older, filed, cited] of [["not_planned", "completed", 0, ""], ["completed", "not_planned", 1, "#12"]] as const) {
+      const created: { body: string }[] = [];
+      const api: SuccessorGitHub = {
+        specOnDefaultBranch: async () => SPEC,
+        issue: async () => ({ number: 12, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: reason, closedAt: "2026-11-20T00:00:00Z", authorAssociation: "OWNER", authorIsBot: false }),
+        openIssues: async () => [],
+        milestones: async () => MILESTONES,
+        closedIssues: async () => [{ number: 7, title: "TST-1", body: serves("TST-1"), closedAt: "2026-11-10T00:00:00Z", stateReason: older, ...OWNER }],
+        createIssue: async (_r, i) => {
+          created.push(i);
+          return 400;
+        },
+      };
+      const r = await run(["--issue", "12", "--repo", "o/n", "--write"], tree(), api);
+      expect(r.code, r.out).toBe(0);
+      expect(created.length, `${reason}: ${r.out}`).toBe(filed);
+      if (filed === 1) expect(created[0]!.body).toContain(cited);
+    }
   });
 
   test("#3351: the close event of an issue closed as not planned files no successor", async () => {
