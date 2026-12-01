@@ -72,7 +72,7 @@ import {
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
-import { fileOverlapGroups, overlapLines } from "../lib/issue-file-overlap";
+import { attachFileComments, fileOverlapGroups, markerLines, overlapLines } from "../lib/issue-file-overlap";
 import { resolveRepo } from "./status-view";
 import { readFileSync } from "fs";
 import { join, resolve } from "path";
@@ -748,6 +748,14 @@ const pickable = open.filter((i: any) =>
 // deciders about one question, and a board whose Ready column disagreed
 // with the rule would print as agreeing.
 const readyNow = open.filter((i: any) => status.get(i.number) === "Ready");
+// #3192: an issue whose body names no files may name them in a marked comment
+// from a trusted author — the only way to name a criterion-successor issue's
+// files without a hand edit to its body. Read for the two lists the collision
+// rows cover, and only where the body names nothing and GitHub counts a
+// comment, so an issue that names its files costs no request. Attached to the
+// issue objects, which are this script's own copies, so both readings below
+// see the same comments.
+await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
 if (readyNow.length === 0) {
   console.log("  NOTHING IS READY. Promote before starting — see the candidates below.");
 } else {
@@ -756,6 +764,7 @@ if (readyNow.length === 0) {
 // #1976, SC-2761: which of these collide on a file, so two sessions do not
 // start two issues that rewrite the same one.
 for (const line of overlapLines(fileOverlapGroups(readyNow), readyNow.length)) console.log(line);
+for (const line of markerLines(readyNow)) console.log(line);
 // #1842: say what this reading could not see. A draft has no issue number,
 // so it is invisible to every tool here while still occupying a slot the
 // depth rule budgeted for workable items. Reporting `1` on a column holding
@@ -778,6 +787,7 @@ console.log(
     "  starting one directly is how the board stops describing the work.",
 );
 for (const line of overlapLines(fileOverlapGroups(pickable), pickable.length)) console.log(line);
+for (const line of markerLines(pickable)) console.log(line);
 
 // ## What places each candidate — #1853
 //
