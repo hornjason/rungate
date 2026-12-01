@@ -94,6 +94,11 @@ describe("the test command and its output, in one fenced block", () => {
     expect(named({ body })).toEqual([A1]);
   });
 
+  test("a block inside an HTML comment renders as nothing, so it is not the artefact", () => {
+    const hidden = `Fixes #9\n\n<!--\n${FENCE}bash\n$ bun test\n 1 pass\n${FENCE}\n-->\n${REVIEWED}`;
+    expect(named({ body: hidden })).toEqual([A1]);
+  });
+
   test("a tilde fence with an info string counts: the fence is the shared reader's", () => {
     expect(prePrEvidenceViolations(input({ body: `~~~console\n$ bun test\n3 pass\n~~~\n${REVIEWED}` }))).toEqual([]);
   });
@@ -140,6 +145,12 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here\n") })).toEqual([A2]);
     expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here\nNothing to fix.\n") })).toEqual([A2]);
     expect(named({ body: withReview("## Pre-PR review\n\nNothing to fix. <!-- see the thread\n") })).toEqual([]);
+  });
+
+  test("a comment marker inside a fenced block is code, so it hides nothing after the block", () => {
+    const block = `${FENCE}\n$ bun test x\n 1 pass\n<!-- unclosed sample\n${FENCE}\n`;
+    expect(named({ body: `Fixes #9\n\n${block}\n## Pre-PR review\n\nNothing to fix.\n` })).toEqual([]);
+    expect(named({ body: `Fixes #9\n\n${block}\n## Pre-PR review\n\n<!-- paste the findings here -->\n` })).toEqual([A2]);
   });
 
   test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {
