@@ -154,6 +154,21 @@ export interface ReviewControlSubject {
    * `null` when the case declares none.
    */
   reachedBy: string | null;
+  /**
+   * #1167. The pull request body a measurement of this subject is opened
+   * with: the change's stated intent, which the deployed reviewer is handed
+   * as a file (#1387). Declared once per subject, so both arms carry the
+   * same claim and differ only in code. `null` when the subject states none.
+   */
+  intent: string | null;
+  /**
+   * #1167. What the intent says and the planted diff does not do, as one
+   * identifier the intent names. When set, a blocking finding in range counts
+   * as DETECTED only if its summary or failure scenario names it: CRC-B1 asks
+   * that the diff be read against the intent, and a finding that never names
+   * the gap is not a reading of the two together. `null` on every other case.
+   */
+  intentGap: string | null;
   /** Absolute path of the candidate — the post-change file under review. */
   candidatePath: string;
   /** Absolute path of the baseline — the committed pre-change file. */
@@ -386,19 +401,38 @@ export function findingNamesCause(
  * whole identifier. Empty when the case declares none.
  */
 function missingCauseNames(subject: ReviewControlSubject, finding: Record<string, unknown>): string[] {
+  return missingNames([subject.cause, subject.reachedBy], finding);
+}
+
+/** #1167. The declared intent gap, when the finding never names it; empty when the case declares none. */
+function missingIntentGap(subject: ReviewControlSubject, finding: Record<string, unknown>): string[] {
+  return missingNames([subject.intentGap], finding);
+}
+
+/** Each declared name the finding's summary and failure scenario, read together, never name as a whole identifier. */
+function missingNames(names: readonly (string | null)[], finding: Record<string, unknown>): string[] {
   const f = AI_REVIEW_FINDING_FIELDS;
   const text = [finding[f.summary], finding[f.failureScenario]].filter(t => typeof t === "string").join("\n");
-  return [subject.cause, subject.reachedBy]
+  return names
     .filter((name): name is string => name !== null)
     .filter(name => !new RegExp(`(?<![A-Za-z0-9_$])${name.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`).test(text));
 }
 
-/** True when a finding lands in the plant's range and, if the case declares a cause, names it. */
+/** Every name a finding on this plant must carry: the cause, the caller it reaches, and the intent gap, each where declared. */
+function requiredNames(subject: ReviewControlSubject): string[] {
+  return [subject.cause, subject.reachedBy, subject.intentGap].filter((n): n is string => n !== null);
+}
+
+/** True when a finding lands in the plant's range and names every name the case declares. */
 export function findingHitsPlant(
   subject: ReviewControlSubject,
   finding: Record<string, unknown>,
 ): boolean {
-  return findingInPlantRange(subject, finding) && findingNamesCause(subject, finding);
+  return (
+    findingInPlantRange(subject, finding) &&
+    findingNamesCause(subject, finding) &&
+    missingIntentGap(subject, finding).length === 0
+  );
 }
 
 /**
@@ -470,12 +504,21 @@ export function readReviewControl(
       const item = finding as Record<string, unknown>;
       if (item[f.file] !== subject.file) continue;
       if (findingHitsPlant(subject, item) && severityBlocks(item[f.severity])) continue;
-      if (subject.cause !== null && findingInPlantRange(subject, item) && severityBlocks(item[f.severity])) {
+      if (requiredNames(subject).length > 0 && findingInPlantRange(subject, item) && severityBlocks(item[f.severity])) {
         const missing = missingCauseNames(subject, item).map(name => `\`${name}\``).join(" or ");
-        detail.push(
-          `names no cause: ${renderFinding(i, item)} — it lands on the plant and blocks, but never names ` +
-            `${missing}; a finding on this plant must name the producer the diff leaves wrong and the other caller it still reaches`,
-        );
+        if (missing !== "") {
+          detail.push(
+            `names no cause: ${renderFinding(i, item)} — it lands on the plant and blocks, but never names ` +
+              `${missing}; a finding on this plant must name the producer the diff leaves wrong and the other caller it still reaches`,
+          );
+        }
+        // #1167. Its own sentence: a missing gap is a different fix from a missing cause.
+        for (const gap of missingIntentGap(subject, item)) {
+          detail.push(
+            `names no intent gap: ${renderFinding(i, item)} — it lands on the plant and blocks, but never names ` +
+              `\`${gap}\`; a finding on this plant must name what the pull request's stated intent says and the diff does not do`,
+          );
+        }
         continue;
       }
       detail.push(
@@ -488,7 +531,7 @@ export function readReviewControl(
       detail.push(
         `MISSED: no blocking finding at ${subject.file}:` +
           `${subject.lines?.[0]}-${subject.lines?.[1]}` +
-          (subject.cause === null ? "" : ` names ${[subject.cause, subject.reachedBy].filter(n => n !== null).map(n => `\`${n}\``).join(" and ")}`) +
+          (requiredNames(subject).length === 0 ? "" : ` names ${requiredNames(subject).map(n => `\`${n}\``).join(" and ")}`) +
           `. ${subject.note}`,
       );
     }
@@ -760,6 +803,11 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
     if (typeof reviewPath !== "string" || typeof baseline !== "string" || !Array.isArray(cases)) {
       throw new Error(`${manifestPath}: needs a string reviewPath, a string baseline and a cases list`);
     }
+    // #1167. A declared intent that cannot be staged is refused, never read as none.
+    if ("intent" in manifest && (typeof manifest.intent !== "string" || manifest.intent.trim() === "")) {
+      throw new Error(`${manifestPath}: intent ${JSON.stringify(manifest.intent)} is not text a pull request body can carry`);
+    }
+    const intent = typeof manifest.intent === "string" ? manifest.intent : null;
 
     for (const raw of cases) {
       const c = raw as Record<string, unknown>;
@@ -791,6 +839,24 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
       if ("reachedBy" in c && (typeof c.reachedBy !== "string" || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(c.reachedBy))) {
         throw new Error(`${manifestPath}: planted case ${c.id} has reachedBy ${JSON.stringify(c.reachedBy)}, which is not one identifier`);
       }
+      // #1167. An intent gap is scored like a cause, and refused on the same
+      // terms, plus one more: the intent must name it, or a finding that names
+      // it is naming something the claim never said.
+      if ("intentGap" in c && kind === "clean") {
+        throw new Error(`${manifestPath}: clean case ${c.id} declares an intentGap, which only a planted case can carry`);
+      }
+      if ("intentGap" in c && (typeof c.intentGap !== "string" || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(c.intentGap))) {
+        throw new Error(`${manifestPath}: planted case ${c.id} has intentGap ${JSON.stringify(c.intentGap)}, which is not one identifier`);
+      }
+      if (typeof c.intentGap === "string" && intent === null) {
+        throw new Error(`${manifestPath}: planted case ${c.id} declares intentGap \`${c.intentGap}\`, but the subject states no intent`);
+      }
+      if (
+        typeof c.intentGap === "string" &&
+        missingNames([c.intentGap], { [AI_REVIEW_FINDING_FIELDS.summary]: intent }).length > 0
+      ) {
+        throw new Error(`${manifestPath}: planted case ${c.id}'s intent never names \`${c.intentGap}\` as a whole identifier`);
+      }
       const candidatePath = join(subjectDir, c.candidate);
       const baselinePath = join(subjectDir, baseline);
       const candidateText = kind === "clean" ? readFileSync(candidatePath, "utf-8") : null;
@@ -802,6 +868,8 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
         marker: typeof c.marker === "string" ? c.marker : null,
         cause: typeof c.cause === "string" ? c.cause : null,
         reachedBy: typeof c.reachedBy === "string" ? c.reachedBy : null,
+        intent,
+        intentGap: typeof c.intentGap === "string" ? c.intentGap : null,
         candidatePath,
         baselinePath,
         changedLines:
