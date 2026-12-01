@@ -105,8 +105,10 @@ the baseline is taken again. DROP, DRIFT and every refusal exit 2.
 pull request touching the reviewer's files. Its reading appears in the job
 summary and as an artifact. When it scored nothing, a warning annotation
 says UNMEASURED. No step yet puts a case in front of the reviewer under
-test: that route is the open decision on #1659. Until then each confirmed
-case reads "no findings payload", and no `baseline.json` exists.
+test. #1659 builds that step: measurement pull requests, opened with
+rungate-bot's token, that the deployed `ai-review` job reviews. Until it
+lands each confirmed case reads "no findings payload", and no
+`baseline.json` exists.
 
 ## Where the set stands
 

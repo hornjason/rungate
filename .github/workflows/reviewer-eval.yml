@@ -11,9 +11,10 @@
 # A run that scored nothing reads UNMEASURED in a warning annotation and in the
 # job summary. It never reads as a pass. Today every run reads UNMEASURED: the
 # set holds no confirmed case, and no step below puts a case in front of the
-# reviewer under test yet. Which route does that is the open decision on #1659.
-# Until then the findings directory is empty, and each confirmed case reads
-# "no findings payload".
+# reviewer under test yet. That step is #1659's: measurement pull requests
+# opened with rungate-bot's token (Jason's choice, 2026-12-01). Until it lands
+# the findings directory is empty, and each confirmed case reads "no findings
+# payload".
 #
 # This check is NOT required. Its verdict on a pull request is a red or green
 # signal the author reads; the merge is decided by `test` and `ai-review`.
@@ -55,7 +56,11 @@ jobs:
       - run: bun install
 
       # #1659: the step that writes $RUNNER_TEMP/incident-findings/<causedBy>.json
-      # for the reviewer under test goes here, once the route is decided.
+      # for the reviewer under test goes here. Jason chose the route on
+      # 2026-12-01: measurement pull requests the deployed `ai-review` job
+      # reviews, opened with rungate-bot's token from the secret
+      # RUNGATE_BOT_TOKEN, because a pull request GITHUB_TOKEN opens starts no
+      # workflow.
 
       # The mode is resolved in env:, not in an `if:`. A skipped step reports
       # skipped, and a skipped check reads as satisfied. base_ref reaches the

@@ -45,8 +45,9 @@
  * like a run that passed.
  *
  * What puts each case in front of the reviewer under test is not here yet.
- * That is #1659's open decision. Until it lands, every confirmed case reads
- * UNMEASURED: no findings payload.
+ * #1659 builds it: measurement pull requests the deployed `ai-review` job
+ * reviews. Until it lands, every confirmed case reads UNMEASURED: no
+ * findings payload.
  */
 import { spawnSync } from "child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "fs";
