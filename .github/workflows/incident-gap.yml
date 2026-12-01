@@ -1,7 +1,7 @@
 # Not managed by rungate: this file belongs to this repository and is not
 # generated into consumers.
 #
-# #3127, CRC-M3 ("Every new revert adds a case; fix-forwards are counted daily"). A revert is checked on the
+# #3127, CRC-M3 ("Every new incident adds a case"). A revert is checked on the
 # pull request: git writes `This reverts commit <sha>.`, so
 # test/incident-case-obligation.test.ts can see it. A fix-forward leaves no
 # mark, and only the person fixing it knows another pull request caused the
