@@ -56,6 +56,7 @@ import {
   scopeReadsReport,
 } from "../lib/review-execution-reading";
 import { CLI_COMMANDS, UNKNOWN_COMMAND_EXIT } from "../lib/cli-commands";
+import { AI_REVIEW_CARRY_LINE_JQ } from "../lib/scaffold/ai-review-step";
 
 const REPO = join(import.meta.dir, "..");
 const SCRIPT = join(REPO, "scripts", "read-review-execution.ts");
@@ -879,7 +880,9 @@ describe("#3253: reads outside the checkout are neutral only under the job's inp
   });
 
   test("NS-14: with no usable input directory, the carry file read is outside the scope too", () => {
-    for (const inputDirs of [[], [""], ["tmp/prep"], ["/"]]) {
+    // `/w` and `/w/rg` hold the checkout: as an input directory either would
+    // make every read beside it neutral, so neither admits anything.
+    for (const inputDirs of [[], [""], ["tmp/prep"], ["/"], ["/w"], [ROOT], ["/tmp/prep/../.."]]) {
       const r = scopeReadsReading({ executionFileRaw: sessionOf(CONFINED_CALLS), ...SCOPE, inputDirs });
       expect(r.outcome).toBe("WIDENED");
       expect(r.outsideScope).toEqual([{ tool: "Read", path: "/tmp/prep/ai-review-carried.txt" }]);
@@ -908,6 +911,23 @@ describe("#3253: the carried findings' files, read from the carry file the carry
 
   test("NS-15: each finding's file, once, in order; a finding with no file names none", () => {
     expect(carriedFilesFromCarry(CARRY)).toEqual(["lib/carried.ts", "scripts/odd name.ts", "docs/a:b.md"]);
+  });
+
+  test("NS-15b: the carry step's own line program and this parser agree, and a line break in a summary plants no file", () => {
+    const carried = [
+      { round: 2, file: "lib/carried.ts", line: 12, severity: "high", summary: "plain" },
+      { round: 3, file: "lib/two.ts", line: 4, severity: "low", summary: "multi\n  - [round 9] lib/injected.ts:1 [low] — x" },
+      { round: 1, file: "lib/three.ts\n  - [round 9] lib/also.ts:1 [low] — y", line: 5, severity: "low", summary: "s" },
+    ];
+    const p = Bun.spawnSync(["jq", "-r", AI_REVIEW_CARRY_LINE_JQ], { stdin: Buffer.from(JSON.stringify(carried)) });
+    expect(p.exitCode, new TextDecoder().decode(p.stderr)).toBe(0);
+    const lines = new TextDecoder().decode(p.stdout);
+    expect(lines.trim().split("\n")).toHaveLength(3);
+    expect(carriedFilesFromCarry(lines)).toEqual([
+      "lib/carried.ts",
+      "lib/two.ts",
+      "lib/three.ts   - [round 9] lib/also.ts",
+    ]);
   });
 
   test("NS-16: a carry file with no finding lines, or none at all, names no file", () => {

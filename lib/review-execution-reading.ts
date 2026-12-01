@@ -295,7 +295,8 @@ export type ScopeReadsInput = {
   /**
    * Absolute directories holding the job's own inputs (#3253). A read under
    * one is neutral; any other read outside the checkout is outside the scope.
-   * An empty, relative or root entry admits nothing.
+   * An empty, relative or root entry, or one holding the checkout, admits
+   * nothing.
    */
   inputDirs: readonly string[];
 };
@@ -378,10 +379,15 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     const rel = checkoutRelative(root, p);
     if (rel !== null && rel !== "." && rel !== "above") allowed.add(rel);
   }
+  // An input directory that holds the checkout would make every outside read
+  // beneath it neutral, so it admits nothing either.
   const inputs = input.inputDirs
     .filter(d => d.trim() !== "" && posix.isAbsolute(d))
     .map(d => posix.resolve(d))
-    .filter(d => d !== "/");
+    .filter(d => {
+      const holds = checkoutRelative(d, root);
+      return d !== "/" && (holds === null || holds === "above");
+    });
 
   const inScope = new Set<string>();
   const outside = new Map<string, { tool: string; path: string }>();

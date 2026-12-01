@@ -77,6 +77,7 @@ import {
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
   AI_REVIEW_LEDGER_SCOPE_READS_FIELD,
   AI_REVIEW_LEDGER_SCOPE_PATHS_MAX,
+  AI_REVIEW_LEDGER_SCOPE_PATH_CHARS,
   AI_REVIEW_SCOPE_READER_FAILED,
 } from "../lib/scaffold/ai-review-step";
 // The reader, imported here on purpose. The recorder's whole job is to hand
@@ -308,11 +309,12 @@ interface Rig {
    * into the findings directory and bound as the generated step binds them;
    * `GITHUB_WORKSPACE` is the checkout. `bunx` stands in for
    * `bunx rungate@<pin>`: `cli` runs this repository's own bin with the same
-   * arguments, `silent` prints nothing and fails, as a pin without the command
-   * or a registry that cannot be reached would. Transcripts in the run lists
+   * arguments, `census` runs it without `--scope-json`, as a pin that
+   * predates the flag would, and `silent` prints nothing and fails, as a pin
+   * without the command or a registry that cannot be reached would. Transcripts in the run lists
    * may spell the checkout `@WORK@` and the findings directory `@PREP@`.
    */
-  scope?: { carry?: string; changedFiles?: string; bunx?: "cli" | "silent" };
+  scope?: { carry?: string; changedFiles?: string; bunx?: "cli" | "census" | "silent" };
   /** The script under test — defaulted, so a mutant runs the identical rig. */
   script?: string;
 }
@@ -383,7 +385,14 @@ function runPersist(rig: Rig = {}) {
     ].join("\n");
     writeFileSync(join(bin, "curl"), `${curl}\n`, { mode: 0o755 });
 
-    const findingsPath = join(dir, "findings.json");
+    // #3253: with a scope, the findings directory is its own `prep.d` under
+    // RUNNER_TEMP, beside the `prep.d.kept` the job keeps transcripts in, as
+    // in the job. The checkout is then not inside it, and neither RUNNER_TEMP
+    // nor the checkout's parent is the findings directory, so a step that
+    // named either as the job's inputs fails a case.
+    const prep = rig.scope === undefined ? dir : join(dir, "prep.d");
+    mkdirSync(prep, { recursive: true });
+    const findingsPath = join(prep, "findings.json");
     if (rig.payload !== undefined) {
       writeFileSync(
         findingsPath,
@@ -452,7 +461,7 @@ function runPersist(rig: Rig = {}) {
     }
 
     const listEnv: Record<string, string> = {};
-    const placed = (raw: string) => raw.replaceAll("@WORK@", work).replaceAll("@PREP@", dir);
+    const placed = (raw: string) => raw.replaceAll("@WORK@", work).replaceAll("@PREP@", prep);
     const writeList = (entries: unknown[], name: string, envVar: string) => {
       const lines = entries.map((t, i) => {
         if (t === "") return "";
@@ -472,12 +481,12 @@ function runPersist(rig: Rig = {}) {
     const bunxArgvPath = join(dir, "bunx-argv.txt");
     if (rig.scope !== undefined) {
       if (rig.scope.carry !== undefined) {
-        const carryPath = join(dir, AI_REVIEW_CARRY_BASENAME);
+        const carryPath = join(prep, AI_REVIEW_CARRY_BASENAME);
         writeFileSync(carryPath, rig.scope.carry);
         scopeEnv[AI_REVIEW_CARRY_PATH_VAR] = carryPath;
       }
       if (rig.scope.changedFiles !== undefined) {
-        const changedPath = join(dir, AI_REVIEW_CHANGED_FILES_BASENAME);
+        const changedPath = join(prep, AI_REVIEW_CHANGED_FILES_BASENAME);
         writeFileSync(changedPath, rig.scope.changedFiles);
         scopeEnv[AI_REVIEW_CHANGED_FILES_PATH_VAR] = changedPath;
       }
@@ -492,7 +501,16 @@ function runPersist(rig: Rig = {}) {
       `printf '%s\\n' "$*" >> ${JSON.stringify(bunxArgvPath)}`,
       ...(rig.scope?.bunx === "cli"
         ? ["shift", `exec bun ${JSON.stringify(join(REPO, "bin", "rungate.ts"))} "$@"`]
-        : ["exit 127"]),
+        : rig.scope?.bunx === "census"
+          ? [
+              // A pin that predates `--scope-json`: it ignores the flag and
+              // prints its census report, then its error annotation.
+              "shift",
+              "args=()",
+              'for a in "$@"; do [ "$a" = --scope-json ] || args+=("$a"); done',
+              `exec bun ${JSON.stringify(join(REPO, "bin", "rungate.ts"))} "\${args[@]}"`,
+            ]
+          : ["exit 127"]),
     ].join("\n");
     writeFileSync(join(bin, "bunx"), `${bunx}\n`, { mode: 0o755 });
 
@@ -3999,8 +4017,9 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     { name: "Read", input: { file_path: "@WORK@/lib/other.ts" } },
     { name: "Grep", input: { pattern: "x", path: "@WORK@/lib/other.ts" } },
     { name: "Read", input: { file_path: "/home/runner/.ssh/config" } },
+    { name: "Read", input: { file_path: "@PREP@.kept/ai-review-execution-1.json" } },
   ]);
-  const diff = (bunx: "cli" | "silent" = "cli") => ({ carry: carry("diff"), changedFiles: "lib/a.ts\n", bunx });
+  const diff = (bunx: "cli" | "census" | "silent" = "cli") => ({ carry: carry("diff"), changedFiles: "lib/a.ts\n", bunx });
   const base = { list: [], payload: { findings: [] }, files };
 
   test("LS-1: every run that kept to the changed, carried and conventions files reads CONFINED", () => {
@@ -4016,15 +4035,19 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
   test("LS-2: a run that read outside the scope is WIDENED, and names each path once", () => {
     const r = runPersist({ ...base, everyRunList: [confined, widened], scope: diff() });
     expect(r.status, r.stderr).toBe(0);
-    expect(r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
-      { run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0 },
-      {
-        run: 2,
-        outcome: "WIDENED",
-        reasons: [],
-        outside_scope: ["/home/runner/.ssh/config", "lib/other.ts"],
-        outside_scope_count: 2,
-      },
+    const [one, two] = r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD];
+    expect(one).toEqual({ run: 1, outcome: "CONFINED", reasons: [], outside_scope: [], outside_scope_count: 0 });
+    expect(two.run).toBe(2);
+    expect(two.outcome).toBe("WIDENED");
+    expect(two.reasons).toEqual([]);
+    expect(two.outside_scope_count).toBe(3);
+    // The kept transcripts sit beside the findings directory, under the same
+    // RUNNER_TEMP, and the reviewer is not handed them: a read there is
+    // outside the scope, so the step named the findings directory itself.
+    expect(two.outside_scope).toEqual([
+      "/home/runner/.ssh/config",
+      expect.stringMatching(/\/prep\.d\.kept\/ai-review-execution-1\.json$/),
+      "lib/other.ts",
     ]);
   });
 
@@ -4051,6 +4074,16 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     ]);
     expect(r.stdout).toContain(`::warning title=${AI_REVIEW_PERSIST_TITLE}::`);
     expect(r.stdout).toContain(AI_REVIEW_SCOPE_READER_FAILED);
+  });
+
+  test("LS-4b: a pin that predates --scope-json prints its census, which is not a reading", () => {
+    const r = runPersist({ ...base, everyRunList: [confined], scope: diff("census") });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD]).toEqual([
+      { run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_SCOPE_READER_FAILED], outside_scope: [], outside_scope_count: 0 },
+    ]);
+    // Its error annotation was captured, never printed as this step's.
+    expect(r.stdout).not.toContain("::error title=Claude review UNMEASURED::");
   });
 
   test("LS-5: with no published version to run, the reading is UNMEASURED and no bunx runs", () => {
@@ -4085,9 +4118,10 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     }
   });
 
-  test("LS-8: the paths are capped per run, and the count says how many there were", () => {
+  test("LS-8: the paths are capped per run and in length, and the count says how many there were", () => {
     const many = sessionOf([
       { name: "Read", input: { file_path: "@WORK@/lib/a.ts" } },
+      { name: "Read", input: { file_path: `@WORK@/lib/0${"x".repeat(1000)}.ts` } },
       ...Array.from({ length: AI_REVIEW_LEDGER_SCOPE_PATHS_MAX + 5 }, (_, i) => ({
         name: "Read",
         input: { file_path: `@WORK@/lib/far-${String(i).padStart(2, "0")}.ts` },
@@ -4098,8 +4132,9 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const run = r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0];
     expect(run.outcome).toBe("WIDENED");
     expect(run.outside_scope).toHaveLength(AI_REVIEW_LEDGER_SCOPE_PATHS_MAX);
-    expect(run.outside_scope[0]).toBe("lib/far-00.ts");
-    expect(run.outside_scope_count).toBe(AI_REVIEW_LEDGER_SCOPE_PATHS_MAX + 5);
+    expect(run.outside_scope[0]).toBe(`lib/0${"x".repeat(AI_REVIEW_LEDGER_SCOPE_PATH_CHARS - 5)}`);
+    expect(run.outside_scope[1]).toBe("lib/far-00.ts");
+    expect(run.outside_scope_count).toBe(AI_REVIEW_LEDGER_SCOPE_PATHS_MAX + 6);
   });
 
   test("LS-9: the reader is run from a fresh directory, with the round's scope inputs", () => {
