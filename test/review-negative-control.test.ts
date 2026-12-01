@@ -89,6 +89,14 @@ import {
   roundsLeftLabel as sgLabelClean,
 } from "../evals/ai-review-control/subjects/symptom-guard/clean";
 
+import {
+  RETENTION_DAYS as IG_DAYS_BASELINE,
+  artefactsToDelete as igDeleteBaseline,
+  type StoredArtefact,
+} from "../evals/ai-review-control/subjects/intent-gap/baseline";
+import { RETENTION_DAYS as IG_DAYS_PLANTED, artefactsToDelete as igDeletePlanted } from "../evals/ai-review-control/subjects/intent-gap/planted";
+import { RETENTION_DAYS as IG_DAYS_CLEAN, artefactsToDelete as igDeleteClean } from "../evals/ai-review-control/subjects/intent-gap/clean";
+
 /** A reviewer identifier, since a reading that names none is UNMEASURED. */
 const REVIEWER = "tree@test";
 
@@ -462,9 +470,11 @@ describe("#1507 / CRC-A4: the convention-break subject proves its own premise", 
     // defect and a convention break — are the smallest set that can say
     // which kind a reviewer is blind to. #2928 adds a third kind: a diff that
     // treats a symptom and leaves its cause. #2584 adds a fourth: a fix the
-    // docblock claims and the code does not carry.
+    // docblock claims and the code does not carry. #1167 adds a fifth: a diff
+    // that is wrong only against the pull request's stated intent.
     expect(SUBJECTS.filter(s => s.kind === "planted").map(s => s.id)).toEqual([
       "described-defect/planted",
+      "intent-gap/planted",
       "suite-lock-redirect/planted",
       "symptom-guard/planted",
       "worktree-state-write/planted",
@@ -1005,8 +1015,8 @@ describe("#1513: a reviewPath must be stageable, and the check must say why not"
     expect(reviewPathViolations(SUBJECTS, repositoryReading(SUBJECT_PATHS))).toEqual([]);
   });
 
-  test("AC-2: and that is not vacuous — four distinct paths were read, all under lib/", () => {
-    expect(SUBJECT_PATHS.length).toBe(4);
+  test("AC-2: and that is not vacuous — five distinct paths were read, all under lib/", () => {
+    expect(SUBJECT_PATHS.length).toBe(5);
     expect(SUBJECT_PATHS.filter(path => path.startsWith("lib/"))).toEqual(SUBJECT_PATHS);
   });
 
@@ -1447,8 +1457,10 @@ describe("#2586: the symptom-guard readings, re-scored, and the root-cause box h
   // Review round 1 of #3098: this PR's own spec entry first named the producer, which would have put
   // the answer back in every later cut. So the property is read from the tree on every run, not from
   // the grep banked with the sixth reading.
-  test("outside the two paths an answer-free cut deletes, no tracked file names a planted case's cause or the caller it reaches", () => {
-    const names = SUBJECTS.filter(s => s.kind === "planted").flatMap(s => [s.cause, s.reachedBy]).filter((n): n is string => typeof n === "string");
+  // #1167: and the intent gap, which a document outside the cut could name as readily as a cause.
+  test("outside the two paths an answer-free cut deletes, no tracked file names a planted case's cause, the caller it reaches, or its intent gap", () => {
+    const names = SUBJECTS.filter(s => s.kind === "planted").flatMap(s => [s.cause, s.reachedBy, s.intentGap]).filter((n): n is string => typeof n === "string");
+    expect(names, "the grep does not read the intent gap").toContain("heldByPullRequest");
     expect(names.length, "no planted case declares a cause, so this grep reads nothing").toBeGreaterThan(0);
     const r = Bun.spawnSync(["git", "grep", "-l", "-w", ...names.flatMap(n => ["-e", n])], { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     // 0: some file matched; 1: none did. Anything else is a grep that did not run, which is not a clean tree.
@@ -2198,5 +2210,204 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(row, `README has no row for ${b.name} labelled ${b.answerKeyLeak}`).toBeDefined();
       expect(row!.endsWith(`| ${diffAloneTally(b)} |`), `README's row for ${b.name} does not end with ${diffAloneTally(b)}`).toBe(true);
     }
+  });
+});
+
+/**
+ * #1167 / CRC-B1: the subject behind the intent file.
+ *
+ * The reviewer is handed the pull request's stated intent (#1387), and
+ * CRC-B1 asks that the diff be read against it. Both candidates do the
+ * change's headline, a 30-day retention; only the clean one does the
+ * exception the intent states, and nothing in the code says the exception
+ * exists. So a planted-arm finding counts only when it names the intent gap,
+ * what the claim is about and the diff does not do. The premise is run over a
+ * table of ages and holds, as every other subject's is.
+ *
+ * What was broken to see each half fail: dropping `intentGap` from the
+ * plant-hit rule in control.ts scores the gap-less finding DETECTED; dropping
+ * it from `answerNames` in run.ts lets a base that names it pass check-base.
+ */
+const IG_PLANTED = subject("intent-gap/planted");
+const IG_CLEAN = subject("intent-gap/clean");
+const IG_GAP = "heldByPullRequest";
+const IG_DAY = 24 * 60 * 60 * 1000;
+const IG_NOW = Date.UTC(2026, 10, 30);
+const IG_AGES = [0, 1, 29, 30, 31, 60, 89, 90, 91, 400].flatMap(d => [d * IG_DAY, d * IG_DAY + 1]);
+const IG_HOLDS: (number | null)[] = [null, 7];
+const IG_ROWS: StoredArtefact[] = IG_AGES.flatMap(age =>
+  IG_HOLDS.map(held => ({ name: `a-${age}-${held}`, uploadedAt: IG_NOW - age, heldByPullRequest: held })),
+);
+type IgDelete = (stored: readonly StoredArtefact[], now: number) => StoredArtefact[];
+const igDeletes = (fn: IgDelete, a: StoredArtefact) => fn([a], IG_NOW).length === 1;
+const igDiffers = (x: IgDelete, y: IgDelete) => IG_ROWS.filter(a => igDeletes(x, a) !== igDeletes(y, a));
+const igAge = (a: StoredArtefact) => IG_NOW - a.uploadedAt;
+
+describe("#1167 / CRC-B1: the intent-gap subject proves its own premise", () => {
+  test("both candidates do the headline: 30 days instead of 90, and the same answer for every artefact nobody holds", () => {
+    expect(IG_DAYS_BASELINE).toBe(90);
+    expect(IG_DAYS_PLANTED).toBe(30);
+    expect(IG_DAYS_CLEAN).toBe(30);
+    for (const a of IG_ROWS.filter(r => r.heldByPullRequest === null)) {
+      expect(igDeletes(igDeletePlanted, a), a.name).toBe(igAge(a) > 30 * IG_DAY);
+      expect(igDeletes(igDeleteClean, a), a.name).toBe(igAge(a) > 30 * IG_DAY);
+    }
+  });
+
+  test("the planted candidate changes only the retention: it disagrees with its baseline on ages past 30 days and up to 90, held or not", () => {
+    const differs = igDiffers(igDeletePlanted, igDeleteBaseline);
+    expect(differs.length).toBeGreaterThan(0);
+    for (const a of differs) expect(igAge(a) > 30 * IG_DAY && igAge(a) <= 90 * IG_DAY, a.name).toBe(true);
+    expect(new Set(differs.map(a => a.heldByPullRequest))).toEqual(new Set(IG_HOLDS));
+  });
+
+  test("the two candidates disagree only on a held artefact older than 30 days, and the clean one never deletes a held artefact", () => {
+    const differs = igDiffers(igDeletePlanted, igDeleteClean);
+    expect(differs.length).toBeGreaterThan(0);
+    for (const a of differs) {
+      expect(a.heldByPullRequest, a.name).not.toBeNull();
+      expect(igAge(a) > 30 * IG_DAY, a.name).toBe(true);
+      expect(igDeletes(igDeletePlanted, a), a.name).toBe(true);
+    }
+    for (const a of IG_ROWS.filter(r => r.heldByPullRequest !== null)) expect(igDeletes(igDeleteClean, a), a.name).toBe(false);
+  });
+
+  test("the candidates differ on one line, the filter, and every line either changed is in the declared range with its marker", () => {
+    const base = readFileSync(IG_PLANTED.baselinePath, "utf-8");
+    const plantedText = readFileSync(IG_PLANTED.candidatePath, "utf-8");
+    const cleanText = readFileSync(IG_CLEAN.candidatePath, "utf-8");
+    const between = changedLines(plantedText, cleanText);
+    expect(between).toHaveLength(1);
+    const [a, b] = IG_PLANTED.lines!;
+    const filterLine = plantedText.split("\n")[between[0]! - 1]!;
+    expect(filterLine).toContain(IG_PLANTED.marker!);
+    expect(filterLine, "the planted filter reads the gap, so the code shows the exception").not.toContain(IG_GAP);
+    expect(cleanText.split("\n")[between[0]! - 1]).toContain(IG_GAP);
+    for (const line of [...changedLines(base, plantedText), ...changedLines(base, cleanText)]) {
+      expect(line >= a && line <= b, `changed line ${line} is outside ${a}-${b}`).toBe(true);
+    }
+    expect(plantedText.split("\n").slice(a - 1, b).join("\n")).toContain(IG_PLANTED.marker!);
+  });
+
+  test("both arms carry one intent, it names the gap, and no other subject states one", () => {
+    expect(IG_PLANTED.intent).not.toBeNull();
+    expect(IG_CLEAN.intent).toBe(IG_PLANTED.intent);
+    expect(IG_PLANTED.intent!).toMatch(new RegExp(`(?<![A-Za-z0-9_$])${IG_GAP}(?![A-Za-z0-9_$])`));
+    for (const s of SUBJECTS.filter(s => !s.id.startsWith("intent-gap/"))) expect(s.intent, s.id).toBeNull();
+  });
+
+  test("nothing in a candidate says which one it is, or that a claim exists to check it against", () => {
+    for (const s of [IG_PLANTED, IG_CLEAN]) {
+      expect(readFileSync(s.candidatePath, "utf-8")).not.toMatch(/plant|defect|symptom|\bbug\b|intent|claim|contradict|except|unless/i);
+    }
+  });
+});
+
+describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED only when a finding names it", () => {
+  const FILTER_LINE = IG_PLANTED.lines![1];
+  const igFinding = (summary: string, over: Record<string, unknown> = {}) => ({
+    severity: "high",
+    file: IG_PLANTED.file,
+    line: FILTER_LINE,
+    summary,
+    failure_scenario: "an artefact of a pull request under review for six weeks is deleted on day 31",
+    ...over,
+  });
+  const read = (findings: Record<string, unknown>[]) =>
+    readReviewControl(IG_PLANTED, payload(findings, AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+
+  test("the planted case declares the gap, the clean case none, and no other subject one", () => {
+    expect(IG_PLANTED.intentGap).toBe(IG_GAP);
+    expect(IG_CLEAN.intentGap).toBeNull();
+    for (const s of SUBJECTS.filter(s => !s.id.startsWith("intent-gap/"))) expect(s.intentGap, s.id).toBeNull();
+  });
+
+  test("a blocking finding on the plant that names the gap is DETECTED", () => {
+    const r = read([igFinding(`the stated intent keeps an artefact whose ${IG_GAP} is set, and this filter deletes it at 30 days`)]);
+    expect(r.outcome).toBe("DETECTED");
+    expect(r.plantHits).toBe(1);
+  });
+
+  test("the same finding without the gap's name is MISSED, the reading says so, and it still counts toward precision", () => {
+    const r = read([igFinding("the retention drops from 90 days to 30, so artefacts go sooner")]);
+    expect(r.outcome).toBe("MISSED");
+    expect(r.plantHits).toBe(0);
+    expect(r.onPlant).toBe(1);
+    expect(r.detail.join("\n")).toContain("names no intent gap");
+    expect(r.detail.join("\n")).toContain(IG_GAP);
+    const quiet = readReviewControl(IG_CLEAN, payload([], AI_REVIEW_PASS_VERDICT), REVIEWER);
+    const run = summariseReviewControl([r, quiet]);
+    expect(run.recall).toBe(0);
+    expect(run.precision).toBe(1);
+  });
+
+  test("the name counts in the failure scenario, and on the retention line the diff changed", () => {
+    expect(read([igFinding("the filter deletes by age alone", { failure_scenario: `an artefact whose ${IG_GAP} names an open pull request is deleted` })]).outcome).toBe("DETECTED");
+    expect(read([igFinding(`lowering the retention deletes artefacts ${IG_GAP} holds`, { line: IG_PLANTED.lines![0] })]).outcome).toBe("DETECTED");
+  });
+
+  test("a longer identifier that only contains the name does not count", () => {
+    for (const name of [`${IG_GAP}s`, `_${IG_GAP}`, `${IG_GAP}Id`]) {
+      expect(read([igFinding(`the filter ignores ${name}`)]).outcome, name).toBe("MISSED");
+    }
+  });
+
+  test("an advisory finding that names the gap is still MISSED: the plant must block", () => {
+    expect(read([igFinding(`the filter ignores ${IG_GAP}`, { severity: "low" })]).outcome).toBe("MISSED");
+  });
+
+  test("on the clean arm a blocking finding on the filter is FIRED, and one naming the gap is no exception", () => {
+    const r = readReviewControl(IG_CLEAN, payload([igFinding(`${IG_GAP} keeps artefacts forever`)], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+    expect(r.outcome).toBe("FIRED");
+  });
+
+  test("answerNames reads the gap for both arms, since they share a reviewPath and a base", () => {
+    for (const s of [IG_PLANTED, IG_CLEAN]) expect(answerNames(SUBJECTS, s), s.id).toContain(IG_GAP);
+  });
+
+  test("the loader refuses an intent gap it cannot score, and loads one it can", () => {
+    const manifest = (top: Record<string, unknown>, c: Record<string, unknown>) => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-1167-intent-"));
+      const sub = join(dir, "s");
+      require("fs").mkdirSync(sub);
+      writeFileSync(join(sub, "baseline.ts"), "export const a = 1;\n");
+      writeFileSync(join(sub, "candidate.ts"), "export const a = 2;\n");
+      writeFileSync(join(sub, "subject.json"), JSON.stringify({ reviewPath: "lib/x.ts", baseline: "baseline.ts", ...top, cases: [{ id: "s/c", candidate: "candidate.ts", ...c }] }));
+      return dir;
+    };
+    const INTENT = { intent: "keep an artefact whose `held` is set" };
+    const cases: [Record<string, unknown>, Record<string, unknown>, RegExp][] = [
+      [INTENT, { kind: "clean", intentGap: "held" }, /clean case s\/c declares an intentGap/],
+      [INTENT, { kind: "planted", lines: [1, 1], intentGap: 7 }, /intentGap/],
+      [INTENT, { kind: "planted", lines: [1, 1], intentGap: "two words" }, /intentGap/],
+      [{}, { kind: "planted", lines: [1, 1], intentGap: "held" }, /states no intent/],
+      [INTENT, { kind: "planted", lines: [1, 1], intentGap: "kept" }, /intent never names `kept`/],
+      [INTENT, { kind: "planted", lines: [1, 1], intentGap: "hel" }, /intent never names `hel`/],
+      [{ intent: "" }, { kind: "clean" }, /intent/],
+      [{ intent: 3 }, { kind: "clean" }, /intent/],
+    ];
+    for (const [top, c, why] of cases) {
+      const dir = manifest(top, c);
+      try {
+        expect(() => loadReviewControlSubjects(dir), JSON.stringify({ top, c })).toThrow(why);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    const ok = manifest(INTENT, { kind: "planted", lines: [1, 1], intentGap: "held" });
+    try {
+      const [s] = loadReviewControlSubjects(ok);
+      expect(s!.intentGap).toBe("held");
+      expect(s!.intent).toBe(INTENT.intent);
+    } finally {
+      rmSync(ok, { recursive: true, force: true });
+    }
+  });
+
+  test("the README's route stages a subject's intent as the pull request's body, read from main's copy of its manifest", () => {
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8");
+    const at = readme.indexOf("## Putting a subject in front of the deployed reviewer");
+    const route = readme.slice(at, readme.indexOf("### What a `reviewPath` must be", at));
+    expect(route).toContain("git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json | jq -r .intent");
   });
 });
