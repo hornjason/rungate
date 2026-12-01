@@ -26,6 +26,7 @@ import {
   readIncidentCases,
   revertOf,
   type CandidateInput,
+  type CandidateReading,
   type IncidentCase,
   type LabelPopulation,
 } from "../lib/incident-cases";
@@ -35,6 +36,7 @@ import {
   REFUSAL_EXIT,
   main,
   readClosedLabel,
+  readPullRequestBodies,
   type CandidateSources,
 } from "../scripts/incident-candidates";
 
@@ -226,9 +228,11 @@ const pop = (label: string, issues: ReturnType<typeof issue>[], totalCount = iss
 });
 const input = (over: Partial<CandidateInput> = {}): CandidateInput => ({
   ref: "origin/main",
+  repo: "hornjason/rungate",
   commits: Array.from({ length: 10 }, (_, i) => ({ sha: `${i}`.repeat(40), subject: `change ${i} (#${i + 1})` })),
   labels: [pop("bug", []), pop("from-consumer", [])],
   set: [],
+  revertBodies: new Map(),
   ...over,
 });
 
@@ -250,7 +254,7 @@ describe("#1658: the candidate finder reports the population it searched", () =>
     expect(r.reading).toBe("FOUND");
     if (r.reading === "UNMEASURED") return;
     expect(r.candidates).toEqual([
-      { source: "#7", title: "issue 7", fixKind: "fix-forward", fixedBy: [1007], causedBy: null, inSet: false },
+      { source: "#7", title: "issue 7", fixKind: "fix-forward", fixedBy: [1007], cause: { from: "none" }, inSet: false },
     ]);
   });
 
@@ -287,12 +291,13 @@ describe("#1658: the candidate finder reports the population it searched", () =>
           { sha: "fff0000aaa", subject: 'Fix how Revert "Sweep the tree (#12)" is read (#20)' },
           { sha: "eee1111bbb", subject: "Revert the sweep timeout to 30s (#40)" },
         ],
+        revertBodies: new Map([[15, ""]]),
       }),
     );
     if (r.reading === "UNMEASURED") throw new Error(r.why);
     expect(r.searched.join("\n")).toContain('3 commits on origin/main: 1 git revert, subject Revert "<title>"');
     expect(r.candidates).toEqual([
-      { source: "abc1234", title: 'Revert "Sweep the tree (#12)" (#15)', fixKind: "revert", fixedBy: [15], causedBy: 12, inSet: false },
+      { source: "abc1234", title: 'Revert "Sweep the tree (#12)" (#15)', fixKind: "revert", fixedBy: [15], cause: { from: "subject", cause: 12 }, inSet: false },
     ]);
   });
 
@@ -392,7 +397,149 @@ describe("#3125: only a number that ends the quoted title names the cause", () =
   test("the candidate list carries the same reading", () => {
     const r = incidentCandidates(input({ commits: [{ sha: "cde3456fab", subject: 'Revert "fix(#1103): read the board"' }] }));
     if (r.reading === "UNMEASURED") throw new Error(r.why);
-    expect(r.candidates.map(c => [c.source, c.causedBy])).toEqual([["cde3456", null]]);
+    expect(r.candidates.map(c => [c.source, c.cause])).toEqual([["cde3456", { from: "none" }]]);
+  });
+});
+
+describe("#3229: a revert's cause comes from its pull request's body, and the subject is only a hint", () => {
+  // A squash suffix ` (#12)` and a parenthesised issue number a person wrote
+  // are the same characters, so no subject parse can tell them apart. GitHub's
+  // Revert button writes the cause as structured text in the pull request
+  // body, `Reverts owner/repo#12`, and that is read first.
+  const one = (subject: string, bodies: [number, string | null][] = []) => {
+    const r: CandidateReading = incidentCandidates(input({ commits: [{ sha: "abc1234def", subject }], revertBodies: new Map(bodies) }));
+    if (r.reading === "UNMEASURED") throw new Error(r.why);
+    expect(r.candidates.length).toBe(1);
+    return r.candidates[0]!;
+  };
+
+  test("a title with no suffix, whose pull request body says Reverts hornjason/rungate#12, reads 12 from the body", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#12"]]).cause).toEqual({ from: "body", cause: 12, subject: null });
+  });
+  test("with no Reverts line, the subject's suffix is kept and labelled a hint", () => {
+    expect(one('Revert "Sweep the tree (#12)" (#15)', [[15, "The sweep deleted a live worktree."]]).cause).toEqual({ from: "subject", cause: 12 });
+  });
+  test("a body naming #11 beside a suffix naming #12 reads 11, and keeps 12 beside it", () => {
+    expect(one('Revert "Sweep the tree (#12)" (#15)', [[15, "Reverts hornjason/rungate#11"]]).cause).toEqual({ from: "body", cause: 11, subject: 12 });
+  });
+  test("a body that was not read is UNMEASURED: not no cause, and not the subject's hint", () => {
+    const c = one('Revert "Sweep the tree (#12)" (#15)');
+    expect(c.cause).toMatchObject({ from: "unmeasured", subject: 12 });
+    if (c.cause.from === "unmeasured") expect(c.cause.why).toContain("#15");
+  });
+  test("a number that is an issue, not a pull request, has no body: UNMEASURED", () => {
+    const c = one('Revert "Sweep the tree" (#15)', [[15, null]]);
+    expect(c.cause).toMatchObject({ from: "unmeasured", subject: null });
+    if (c.cause.from === "unmeasured") expect(c.cause.why).toContain("#15");
+  });
+  test("a local revert has no pull request and so no body: its subject is a hint", () => {
+    expect(one('Revert "Sweep the tree (#12)"').cause).toEqual({ from: "subject", cause: 12 });
+  });
+  test("no suffix and no Reverts line names nothing: a person names it", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, ""]]).cause).toEqual({ from: "none" });
+  });
+  test("a Reverts line naming another repository is UNMEASURED, naming it, and not this one's cause", () => {
+    // No row of this set can hold a pull request in another repository, and
+    // falling back to the subject would hide what the body said.
+    const c = one('Revert "Sweep the tree (#12)" (#15)', [[15, "Reverts someone/else#11"]]);
+    expect(c.cause).toMatchObject({ from: "unmeasured", subject: 12 });
+    if (c.cause.from === "unmeasured") expect(c.cause.why).toContain("someone/else#11, in another repository");
+  });
+  test("the short form a person writes, Reverts #12, names this repository's 12", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts #12"]]).cause).toEqual({ from: "body", cause: 12, subject: null });
+  });
+  test("the short and the long form naming the same number are one cause", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#12\nReverts #12"]]).cause).toEqual({
+      from: "body",
+      cause: 12,
+      subject: null,
+    });
+  });
+  test("the repository is matched as GitHub matches it, without regard to case", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts HornJason/RunGate#12"]]).cause).toEqual({ from: "body", cause: 12, subject: null });
+  });
+  test("the line is read under GitHub's CRLF line endings", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#12\r\n\r\nIt deleted a live worktree.\r\n"]]).cause).toEqual({
+      from: "body",
+      cause: 12,
+      subject: null,
+    });
+  });
+  test("only a line that is the Reverts line counts, not the words inside a sentence", () => {
+    // One sentence ends on the reference and one starts with it, so each end
+    // of the line is held by its own case.
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "This partly Reverts hornjason/rungate#12"]]).cause).toEqual({ from: "none" });
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#12 and keeps the rest."]]).cause).toEqual({ from: "none" });
+  });
+  test("a body naming two causes is UNMEASURED, naming both", () => {
+    const c = one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#11\nReverts hornjason/rungate#12"]]);
+    expect(c.cause.from).toBe("unmeasured");
+    if (c.cause.from === "unmeasured") expect(c.cause.why).toMatch(/#11.*#12/);
+  });
+  test("the same cause written twice is one cause", () => {
+    expect(one('Revert "Sweep the tree" (#15)', [[15, "Reverts hornjason/rungate#12\nReverts hornjason/rungate#12"]]).cause).toEqual({
+      from: "body",
+      cause: 12,
+      subject: null,
+    });
+  });
+  test("the population line counts how many causes came from a body and how many are UNMEASURED", () => {
+    const r = incidentCandidates(
+      input({
+        commits: [
+          { sha: "a".repeat(40), subject: 'Revert "One" (#15)' },
+          { sha: "b".repeat(40), subject: 'Revert "Two (#13)" (#16)' },
+          { sha: "c".repeat(40), subject: 'Revert "Three (#14)"' },
+        ],
+        revertBodies: new Map([[15, "Reverts hornjason/rungate#12"]]),
+      }),
+    );
+    if (r.reading === "UNMEASURED") throw new Error(r.why);
+    expect(r.searched.join("\n")).toContain("2 with a pull request of their own: 1 named its cause in the body, 1 UNMEASURED");
+  });
+});
+
+describe("#3229: a revert whose cause came from its body is in the set only beside a row for that pair", () => {
+  const held = (subject: string, body: string | undefined, rowAt: Partial<Record<keyof IncidentCase, unknown>>) => {
+    const r = incidentCandidates(
+      input({
+        commits: [{ sha: "abc1234def", subject }],
+        revertBodies: new Map(body === undefined ? [] : [[15, body]]),
+        set: [row({ fixKind: "revert", ...rowAt }) as unknown as IncidentCase],
+      }),
+    );
+    if (r.reading === "UNMEASURED") throw new Error(r.why);
+    return r.candidates[0]!.inSet;
+  };
+
+  test("a row with the same fix and another cause does not hold it", () => {
+    // Carried onto #3229 from PR #3233's review: a revert of #12 squash-merged
+    // as #15 read held when the only row was {causedBy: 13, fixedBy: 15}.
+    expect(held('Revert "Sweep the tree" (#15)', "Reverts hornjason/rungate#12", { causedBy: 13, fixedBy: 15 })).toBe(false);
+  });
+  test("a row with the same cause and another fix does not hold it", () => {
+    expect(held('Revert "Sweep the tree" (#15)', "Reverts hornjason/rungate#12", { causedBy: 12, fixedBy: 99 })).toBe(false);
+  });
+  test("a row with the same cause and fix holds it", () => {
+    expect(held('Revert "Sweep the tree" (#15)', "Reverts hornjason/rungate#12", { causedBy: 12, fixedBy: 15 })).toBe(true);
+  });
+  test("with only a subject's hint, a row a person wrote for the same fix still holds it", () => {
+    // The hint does not overrule the cause a person named in the row.
+    expect(held('Revert "Sweep the tree (#12)" (#15)', "", { causedBy: 13, fixedBy: 15 })).toBe(true);
+  });
+  // PR #3242's review: an UNMEASURED cause names no incident a row could
+  // hold, so a row for the same fix holds nothing. Each case keeps the
+  // subject's #12 and a row for one cause with fix #15, the shape that read
+  // held through the fix-only fallback.
+  test("a body naming two causes is not held by a row for one of them", () => {
+    const body = "Reverts hornjason/rungate#11\nReverts hornjason/rungate#13";
+    expect(held('Revert "Sweep the tree (#12)" (#15)', body, { causedBy: 11, fixedBy: 15 })).toBe(false);
+  });
+  test("a body naming another repository is not held by a row for the subject's number", () => {
+    expect(held('Revert "Sweep the tree (#12)" (#15)', "Reverts other/repo#12", { causedBy: 12, fixedBy: 15 })).toBe(false);
+  });
+  test("a body that was not read is not held by a row for the same fix", () => {
+    expect(held('Revert "Sweep the tree (#12)" (#15)', undefined, { causedBy: 12, fixedBy: 15 })).toBe(false);
   });
 });
 
@@ -401,6 +548,7 @@ describe("#3125: only a number that ends the quoted title names the cause", () =
 const fakeSources = (over: Partial<CandidateSources> = {}): CandidateSources => ({
   closedIssues: async (_repo, label) => pop(label, label === "bug" ? [issue(7)] : []),
   history: async () => [1, 2, 3].map(n => ({ sha: `${n}`.repeat(40), subject: `change ${n}` })),
+  pullRequestBodies: async (_repo, numbers) => new Map(numbers.map(n => [n, ""])),
   ...over,
 });
 
@@ -484,6 +632,131 @@ describe("#1658: scripts/incident-candidates.ts", () => {
   test("a repository that is not owner/name is refused", async () => {
     const r = await capture(() => main(["--repo", "nope"], rootWithSet(setOf()), fakeSources()));
     expect(r.code).toBe(REFUSAL_EXIT);
+  });
+});
+
+describe("#3229: the script reads each revert's pull request body and says where every cause came from", () => {
+  const history = async () => [
+    { sha: "a".repeat(40), subject: "Sweep the tree (#12)" },
+    { sha: "b".repeat(40), subject: 'Revert "Sweep the tree (#12)" (#15)' },
+    { sha: "c".repeat(40), subject: 'Revert "Read the board (#13)" (#16)' },
+    { sha: "d".repeat(40), subject: 'Revert "Read the tracker (#14)"' },
+  ];
+  const run = (pullRequestBodies: CandidateSources["pullRequestBodies"]) =>
+    capture(() => main(["--repo", "hornjason/rungate"], rootWithSet(setOf()), fakeSources({ history, pullRequestBodies })));
+
+  test("it asks for the bodies of the reverts' own pull requests, and no others", async () => {
+    const asked: number[][] = [];
+    const r = await run(async (repo, numbers) => {
+      expect(repo).toBe("hornjason/rungate");
+      asked.push([...numbers]);
+      return new Map(numbers.map(n => [n, ""]));
+    });
+    expect(r.code).toBe(0);
+    expect(asked).toEqual([[15, 16]]);
+  });
+
+  test("a body's cause, a subject's hint and an unread body are each labelled so", async () => {
+    const r = await run(async () => new Map([[15, "Reverts hornjason/rungate#11"]]));
+    expect(r.code).toBe(0);
+    const line = (sha: string) => r.out.split("\n").find(l => l.includes(`  ${sha}  `)) ?? "";
+    // The body wins over the suffix, and the listing shows both.
+    expect(line("bbbbbbb")).toContain("cause: #11, from #15's body");
+    expect(line("bbbbbbb")).toContain("its subject names #12");
+    // #16 was asked for and not returned: its cause is unknown, not absent.
+    expect(line("ccccccc")).toContain("cause: UNMEASURED");
+    expect(line("ccccccc")).toContain("subject names #13");
+    expect(line("ccccccc")).not.toContain("a person names it");
+    // A local revert has no pull request, so its subject is all there is.
+    expect(line("ddddddd")).toContain("cause: #14, a hint from the subject");
+  });
+
+  test("a body source that cannot be read is UNMEASURED, and nothing is listed", async () => {
+    const r = await run(async () => {
+      throw new Error("HTTP 502");
+    });
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.err).toContain("UNMEASURED");
+    expect(r.err).toContain("HTTP 502");
+    expect(r.out).not.toContain("bbbbbbb");
+  });
+});
+
+describe("#3229: the pull request body reader", () => {
+  const reply = (nodes: Record<string, unknown>) => JSON.stringify({ data: { repository: nodes } });
+
+  test("asks for every number in one query and maps a pull request to its body and an issue to null", async () => {
+    const queries: string[] = [];
+    const bodies = await readPullRequestBodies("o/r", [15, 16], args => {
+      queries.push(args.join(" "));
+      return reply({
+        n15: { __typename: "PullRequest", number: 15, body: "Reverts o/r#12" },
+        n16: { __typename: "Issue" },
+      });
+    });
+    expect(queries.length).toBe(1);
+    expect(queries[0]).toContain("owner=o");
+    expect(queries[0]).toContain("name=r");
+    expect([...bodies]).toEqual([
+      [15, "Reverts o/r#12"],
+      [16, null],
+    ]);
+  });
+
+  test("no numbers makes no call", async () => {
+    const bodies = await readPullRequestBodies("o/r", [], () => {
+      throw new Error("called");
+    });
+    expect(bodies.size).toBe(0);
+  });
+
+  test("a number the reply leaves out throws, rather than reading as a pull request with no body", async () => {
+    await expect(readPullRequestBodies("o/r", [15, 16], () => reply({ n15: { __typename: "PullRequest", number: 15, body: "" } }))).rejects.toThrow(
+      "#16",
+    );
+  });
+
+  test("a pull request whose body did not come back as text throws", async () => {
+    await expect(readPullRequestBodies("o/r", [15], () => reply({ n15: { __typename: "PullRequest", number: 15 } }))).rejects.toThrow("#15");
+  });
+
+  test("one number naming nothing fails its query, so each is asked alone and only that one reads as no pull request", async () => {
+    const asked: number[][] = [];
+    const bodies = await readPullRequestBodies("o/r", [15, 99999, 16], args => {
+      const query = args.find(a => a.startsWith("query="))!;
+      const nums = [...query.matchAll(/issueOrPullRequest\(number: (\d+)\)/g)].map(m => Number(m[1]));
+      asked.push(nums);
+      if (nums.includes(99999)) throw new Error("gh: Could not resolve to an issue or pull request with the number of 99999.");
+      return reply(Object.fromEntries(nums.map(n => [`n${n}`, { __typename: "PullRequest", number: n, body: `b${n}` }])));
+    });
+    expect(asked).toEqual([[15, 99999, 16], [15], [99999], [16]]);
+    expect([...bodies]).toEqual([
+      [15, "b15"],
+      [99999, null],
+      [16, "b16"],
+    ]);
+  });
+
+  test("any other failure throws, even asked alone, rather than reading as no pull request", async () => {
+    await expect(
+      readPullRequestBodies("o/r", [15, 16], () => {
+        throw new Error("HTTP 502");
+      }),
+    ).rejects.toThrow("HTTP 502");
+  });
+
+  test("more numbers than one query holds are read in several, and every one is kept", async () => {
+    let calls = 0;
+    const numbers = Array.from({ length: 120 }, (_, i) => i + 1);
+    const bodies = await readPullRequestBodies("o/r", numbers, args => {
+      calls++;
+      const query = args.find(a => a.startsWith("query="))!;
+      const asked = [...query.matchAll(/n(\d+): issueOrPullRequest\(number: (\d+)\)/g)].map(m => Number(m[2]));
+      return reply(Object.fromEntries(asked.map(n => [`n${n}`, { __typename: "PullRequest", number: n, body: `b${n}` }])));
+    });
+    expect(calls).toBeGreaterThan(1);
+    expect(bodies.size).toBe(120);
+    expect(bodies.get(120)).toBe("b120");
   });
 });
 
