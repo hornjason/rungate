@@ -1,6 +1,20 @@
 {
   "claims": [
     {
+      "owner": "w/3268-rg-w45",
+      "paths": [
+        "evals/ai-review-control/baselines/review-control-readings.json",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "evals/ai-review-control/readings-schema.ts",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3268
+    },
+    {
       "owner": "w/3215-rg-w27",
       "paths": [
         "lib/ai-review-rounds.ts",
@@ -175,6 +189,15 @@
       "issue": 1168
     },
     {
+      "owner": "w/3250-rg-w43",
+      "paths": [
+        "scripts/board-ready.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3250
+    },
+    {
       "owner": "w/1659-w4",
       "paths": [
         "evals/incident-cases/score.ts",
@@ -318,18 +341,63 @@
       "issue": 3220
     },
     {
-      "owner": "w/3268-rg-w45",
+      "owner": "w/3253-rg-w35",
       "paths": [
-        "evals/ai-review-control/baselines/review-control-readings.json",
-        "evals/ai-review-control/README.md",
-        "test/review-negative-control.test.ts",
+        "scripts/read-review-execution.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/review-execution-reading.test.ts",
+        "test/ai-review-ledger-step.test.ts",
+        "lib/review-execution-reading.ts",
+        "lib/cli-commands.ts",
+        "test/ai-review-changed-files-step.test.ts"
+      ],
+      "issue": 3253
+    },
+    {
+      "owner": "w/3200-rg-w37",
+      "paths": [
+        "lib/crc-reading.ts",
+        "scripts/crc-version-backfill.ts",
+        "test/crc-reading.test.ts",
+        "specs/crc-readings.json",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3200
+    },
+    {
+      "owner": "w/3269-rg-w46",
+      "paths": [
+        "lib/pre-pr-evidence-reading.ts",
+        "scripts/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts"
+      ],
+      "issue": 3269
+    },
+    {
+      "owner": "w/3248-rg-w42",
+      "paths": [
+        "lib/board-init.ts",
+        "test/board-init.test.ts",
+        "scripts/board-init.ts",
+        "docs/guides/HOW-WORK-FLOWS.md"
+      ],
+      "issue": 3248
+    },
+    {
+      "owner": "w/3262-rg-w44",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "evals/ai-review-control/capture.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
         "evals/ai-review-control/readings-schema.ts",
-        "evals/ai-review-control/clean-pr-score.ts",
-        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "test/review-control-capture.test.ts",
+        "test/rounds-to-pass.test.ts",
         "test/clean-pr-score.test.ts"
       ],
-      "issue": 3268
+      "issue": 3262
     }
   ]
 }

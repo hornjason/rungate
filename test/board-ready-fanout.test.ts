@@ -48,9 +48,12 @@ import {
 } from "../lib/scaffold/board-ready-workflow";
 import {
   startFakeGitHub,
+  type FakeComment,
   type FakeGitHub,
+  type FakeItem,
   type FakePlan,
 } from "./helpers/fake-github";
+import { FILES_MARKER } from "../lib/issue-file-overlap";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -1294,8 +1297,9 @@ describe("BR-34..BR-36: the Status field id comes from the project, not from the
  * read one. Caught in review of #1747.
  *
  * This is the same defect, in the same shape, that round 8 of #1740 fixed in
- * `scripts/work-status.ts`, which is why the population — **both** credentialed
- * fetches in this script — is asserted rather than the one site named.
+ * `scripts/work-status.ts`, which is why the population — **every** credentialed
+ * fetch in this script, two then and three since #3250 — is asserted rather
+ * than the one site named.
  * `actorPermission` already checked; `gql` did not.
  */
 describe("BR-38..BR-39: every credentialed fetch reads its status before its body", () => {
@@ -1311,9 +1315,9 @@ describe("BR-38..BR-39: every credentialed fetch reads its status before its bod
     // helpers were renamed and BR-39 is ranging over nothing.
     expect(
       SITES.length,
-      "expected exactly two `await fetch(` sites in scripts/board-ready.ts — " +
-        "`gql` and `actorPermission`. A new one must carry its own status check.",
-    ).toBe(2);
+      "expected exactly three `await fetch(` sites in scripts/board-ready.ts — " +
+        "`gql`, `actorPermission` and `issueComments` (#3250). A new one must carry its own status check.",
+    ).toBe(3);
   });
 
   test("BR-42: a --write run with nothing to move resolves no Status field", () => {
@@ -2079,6 +2083,264 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
       expect(fake.writes, out).toEqual([]);
       expect(out).toContain("which #90 (in progress) holds");
     } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  // #3250: board-ready reads an issue's files the way work-status
+  // does — the body's, or else the newest trusted `rungate:files` comment's
+  // (#3192). Held fixed: candidate #101 in the focus naming lib/a.ts, a depth
+  // of 2, and one other issue whose body names NO file and whose only list is
+  // a marked comment. What varies is where that issue sits, what its comment
+  // names, and who wrote it.
+  const UNNAMED = "## Files this will change\n\nNot named yet.\n";
+  const markedComment = (login: string, association: string, type: "User" | "Bot", ...files: string[]): FakeComment => ({
+    body: `${FILES_MARKER}\n${files.map(f => `- \`${f}\``).join("\n")}\n`,
+    association,
+    login,
+    type,
+  });
+  const OWNER_A = markedComment("hornjason", "OWNER", "User", "lib/a.ts");
+  const BOT_A = markedComment("github-actions[bot]", "NONE", "Bot", "lib/a.ts");
+  const DRIVE_BY_A = markedComment("drive-by", "NONE", "User", "lib/a.ts");
+  const readyHolder = (comments: readonly FakeComment[]): FakeItem => ({
+    itemId: "PVTI_r",
+    number: 95,
+    status: "Ready",
+    blockedBy: 0,
+    assignees: 0,
+    milestone: FOCUS,
+    body: UNNAMED,
+    comments,
+  });
+  const besideReady = (comments: readonly FakeComment[], extra: readonly FakeItem[] = []): FakePlan =>
+    plan({
+      items: [readyHolder(comments), card("PVTI_a", 101, naming("lib/a.ts")), ...extra],
+      openIssues: [95, 101, ...extra.map(i => i.number)],
+      delivered: 60,
+    });
+
+  test("#3250: control — a Ready card's marked comment naming another file leaves the candidate promotable", async () => {
+    // The room exists: without this, the blocked case below could be a full
+    // lane rather than a held file.
+    const fake = startFakeGitHub(besideReady([markedComment("hornjason", "OWNER", "User", "lib/b.ts")]));
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(fake.writes.map(w => w.itemId), out).toEqual(["PVTI_a"]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("#3250: a Ready card whose files are named only in a trusted marked comment blocks a candidate sharing one", async () => {
+    // Both trusted authors: a maintainer, and the workflow bot whose
+    // association reads NONE and is trusted by login and type together.
+    for (const comment of [OWNER_A, BOT_A]) {
+      const fake = startFakeGitHub(besideReady([comment]));
+      try {
+        const { code, out } = await run(fake, ["--top-up", "--write"]);
+        expect(code, out).toBe(0);
+        expect(fake.writes, `${comment.login}\n${out}`).toEqual([]);
+        expect(out, comment.login).toContain(
+          "#101 eligible but passed over: it names lib/a.ts, which #95 (in Ready) holds",
+        );
+        expect(fake.commentReads, `${comment.login}: comments read`).toEqual([95]);
+      } finally {
+        await fake.stop();
+      }
+    }
+  }, 60_000);
+
+  test("#3250: the same marker from an untrusted author does not block it, and the output says it was ignored", async () => {
+    const fake = startFakeGitHub(besideReady([DRIVE_BY_A]));
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(fake.writes.map(w => w.itemId), out).toEqual(["PVTI_a"]);
+      expect(out).toContain(`#95: ignored a ${FILES_MARKER} comment by drive-by (NONE)`);
+      // Read, then refused by author — not skipped unread, which would print
+      // nothing and reach the same write.
+      expect(fake.commentReads).toEqual([95]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("#3250: every list board-ready holds files for reads the marker — in progress, and the candidate itself", async () => {
+    // Three lists decide a held file: Ready cards (above), claimed issues, and
+    // the candidates being picked. Each is wired separately, so each is run.
+    const claimedHolder: FakeItem = {
+      itemId: "PVTI_w",
+      number: 90,
+      status: "In progress",
+      blockedBy: 0,
+      assignees: 1,
+      milestone: FOCUS,
+      body: UNNAMED,
+      comments: [OWNER_A],
+    };
+    const inProgress = startFakeGitHub(
+      plan({ items: [claimedHolder, card("PVTI_a", 101, naming("lib/a.ts"))], openIssues: [90, 101], delivered: 60 }),
+    );
+    try {
+      const { code, out } = await run(inProgress, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(inProgress.writes, out).toEqual([]);
+      expect(out).toContain("#101 eligible but passed over: it names lib/a.ts, which #90 (in progress) holds");
+    } finally {
+      await inProgress.stop();
+    }
+    const candidate = startFakeGitHub(
+      plan({
+        items: [
+          { ...claimedHolder, body: naming("lib/a.ts"), comments: [] },
+          { ...card("PVTI_c", 102, UNNAMED), comments: [OWNER_A] },
+        ],
+        openIssues: [90, 102],
+        delivered: 60,
+      }),
+    );
+    try {
+      const { code, out } = await run(candidate, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(candidate.writes, out).toEqual([]);
+      expect(out).toContain("#102 eligible but passed over: it names lib/a.ts, which #90 (in progress) holds");
+    } finally {
+      await candidate.stop();
+    }
+  }, 60_000);
+
+  test("#3250: comments are read only for an issue whose body names no file and that has comments", async () => {
+    // #95 needs a read. #101 names its files in the body and has a comment;
+    // #96 names nothing and has no comment. Neither is worth a request.
+    const fake = startFakeGitHub(
+      besideReady(
+        [OWNER_A],
+        [{ itemId: "PVTI_q", number: 96, status: "Ready", blockedBy: 0, assignees: 0, milestone: FOCUS, body: UNNAMED }],
+      ),
+    );
+    try {
+      const { code, out } = await run(fake, ["--top-up"]);
+      expect(code, out).toBe(0);
+      expect(fake.commentReads, out).toEqual([95]);
+    } finally {
+      await fake.stop();
+    }
+    const commented = startFakeGitHub(
+      plan({
+        items: [readyHolder([OWNER_A]), { ...card("PVTI_a", 101, naming("lib/a.ts")), comments: [OWNER_A] }],
+        openIssues: [95, 101],
+        delivered: 60,
+      }),
+    );
+    try {
+      const { code, out } = await run(commented, ["--top-up"]);
+      expect(code, out).toBe(0);
+      expect(commented.commentReads, `a body naming files was read for comments anyway:\n${out}`).toEqual([95]);
+    } finally {
+      await commented.stop();
+    }
+  }, 60_000);
+
+  test("#3250: a comment read that fails is UNMEASURED, and nothing is written", async () => {
+    // Two issues need a read: claimed #90 first, then Ready card #95.
+    const claimedUnnamed: FakeItem = {
+      itemId: "PVTI_w",
+      number: 90,
+      status: "In progress",
+      blockedBy: 0,
+      assignees: 1,
+      milestone: FOCUS,
+      body: UNNAMED,
+      comments: [OWNER_A],
+    };
+    const fake = startFakeGitHub({ ...besideReady([OWNER_A], [claimedUnnamed]), commentReadStatus: 502 });
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      // 2 is `EXIT_REFUSED`; the script runs `main` on import, so it is spelled here.
+      expect(code, out).toBe(2);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain("UNMEASURED — the comments of #90 could not be read");
+      // The first failure ends the reading: no request is spent on #95.
+      expect(fake.commentReads, out).toEqual([90]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  // #3250 review, round 2: a 200 whose body is not JSON — a proxy's or captive
+  // portal's page — is unreadable too. It refused only for a non-2xx status;
+  // a 200 reached an unguarded `r.json()`, and the SyntaxError ended the run
+  // with a stack trace instead of this file's refusal. Both REST reads that
+  // answer `null` for UNMEASURED are held to it.
+  test("#3250: a comment read answered 200 with an HTML page is UNMEASURED, and nothing is written", async () => {
+    const fake = startFakeGitHub({ ...besideReady([OWNER_A]), htmlFor: "comments" });
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(out).not.toContain("SyntaxError");
+      expect(code, out).toBe(2);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain("UNMEASURED — the comments of #95 could not be read");
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("#3250: a permission read answered 200 with an HTML page refuses as UNMEASURED", async () => {
+    const fake = startFakeGitHub({ ...besideReady([OWNER_A]), htmlFor: "permission" });
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(out).not.toContain("SyntaxError");
+      expect(code, out).toBe(2);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain('permission "UNMEASURED"');
+      expect(fake.commentReads, out).toEqual([]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("#3250: a marker past the first page of comments is read", async () => {
+    // A hundred unmarked comments, then the trusted marker as the 101st, so
+    // only a read that pages finds it.
+    const chatter: FakeComment[] = Array.from({ length: 100 }, (_, k) => ({
+      body: `note ${k}`,
+      association: "OWNER",
+      login: "hornjason",
+      createdAt: `2026-11-30T00:${String(Math.floor(k / 60)).padStart(2, "0")}:${String(k % 60).padStart(2, "0")}Z`,
+    }));
+    const fake = startFakeGitHub(besideReady([...chatter, { ...OWNER_A, createdAt: "2026-12-01T00:00:00Z" }]));
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain("#101 eligible but passed over: it names lib/a.ts, which #95 (in Ready) holds");
+      expect(fake.commentReads, "two pages of #95's comments").toEqual([95, 95]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("#3250: a mutant that drops the comment read lets the candidate through", async () => {
+    // The script's own wiring, mutated and observed: the reader answers no
+    // comments, so #95 reads as naming nothing and #101 is promoted beside it
+    // on the board the real script refuses to seat it on.
+    const src = readFileSync(join(ROOT, "scripts", "board-ready.ts"), "utf-8");
+    const site = "issueComments(token, apiBase, repo, n)";
+    expect(src.split(site).length - 1, "the comment read moved; re-point this mutation at it").toBe(1);
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), "board-ready-comments-mutant-")));
+    const fake = startFakeGitHub(besideReady([OWNER_A]));
+    try {
+      mkdirSync(join(tmp, "scripts"));
+      writeFileSync(join(tmp, "scripts", "board-ready.ts"), src.replace(site, "Promise.resolve([])"));
+      symlinkSync(join(ROOT, "lib"), join(tmp, "lib"));
+      const { code, out } = await run(fake, ["--top-up", "--write"], ROOT, join(tmp, "scripts", "board-ready.ts"));
+      expect(code, `the mutant did not run to completion:\n${out}`).toBe(0);
+      // It wrote — so it loaded, read the board and selected.
+      expect(fake.writes.map(w => w.itemId), out).toEqual(["PVTI_a"]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
       await fake.stop();
     }
   }, 60_000);

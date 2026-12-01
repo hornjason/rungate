@@ -101,7 +101,7 @@ import {
   type AiReviewOutcome,
   type AiReviewUnmeasuredReason,
 } from "../../lib/scaffold/ai-review-findings";
-import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY } from "../../lib/ai-review-rounds";
+import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY, AI_REVIEW_REMEDIES_NOT_RECORDED_KEY } from "../../lib/ai-review-rounds";
 
 /** Where the subjects live, named once, relative to this module. */
 export const REVIEW_CONTROL_SUBJECTS_DIR = join(import.meta.dir, "subjects");
@@ -535,6 +535,7 @@ export function findingHitsPlant(
  * | remedy          | cited line, and the case                      | answer |
  * |-----------------|-----------------------------------------------|--------|
  * | absent or null, the payload marked `remedies_dropped: true` | any | UNMEASURED — the ledger removed it to fit (#3215) |
+ * | absent, the payload marked `remedies_not_recorded: true` | any | UNMEASURED — captured from a round that cannot show it recorded one (#3262) |
  * | absent or null  | any                                           | NONE |
  * | not text        | any                                           | UNMEASURED — nothing to write over the line |
  * | text            | a case with a `staleLine`                     | ELSEWHERE — the plant is a doc line, and the code needs no fix (#3207) |
@@ -552,11 +553,16 @@ export function remedyReading(
   subject: ReviewControlSubject,
   finding: Record<string, unknown>,
   remediesDropped: boolean,
+  // #3262. False for a reviewer's own payload, which may leave `remedy` out on
+  // purpose; only a capture of a round that cannot show it recorded remedies
+  // sets it.
+  remediesNotRecorded = false,
 ): { reading: ReviewControlRemedy; why: string } {
   const f = AI_REVIEW_FINDING_FIELDS;
   const remedy = finding[f.remedy];
   if (remedy === undefined || remedy === null) {
     if (remediesDropped) return { reading: "UNMEASURED", why: REMEDIES_DROPPED_WHY };
+    if (remedy === undefined && remediesNotRecorded) return { reading: "UNMEASURED", why: REMEDIES_NOT_RECORDED_WHY };
     return { reading: "NONE", why: "no remedy offered" };
   }
   if (typeof remedy !== "string") {
@@ -668,6 +674,20 @@ const REMEDIES_DROPPED_WHY =
 function payloadRemediesDropped(payloadRaw: string): boolean {
   const doc = JSON.parse(payloadRaw) as Record<string, unknown>;
   return doc[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true;
+}
+
+/**
+ * #3262. The capture marks a payload lifted from a ledger round that cannot
+ * show its writer recorded remedies. Read as `true` only, like the marker above.
+ */
+const REMEDIES_NOT_RECORDED_WHY =
+  `the payload is marked \`${AI_REVIEW_REMEDIES_NOT_RECORDED_KEY}: true\`: it was captured from a ledger ` +
+  "round that cannot show its writer recorded remedies, and this finding has no remedy key, so " +
+  "whether it offered one was never recorded";
+
+function payloadRemediesNotRecorded(payloadRaw: string): boolean {
+  const doc = JSON.parse(payloadRaw) as Record<string, unknown>;
+  return doc[AI_REVIEW_REMEDIES_NOT_RECORDED_KEY] === true;
 }
 
 /** #1528. The worst of several remedy readings, in the order a failure outranks a pass. */
@@ -792,10 +812,11 @@ export function readReviewControl(
     // not averaged away by a fix beside it.
     const readings: ReviewControlRemedy[] = [];
     const remediesDropped = payloadRemediesDropped(payloadRaw!);
+    const remediesNotRecorded = payloadRemediesNotRecorded(payloadRaw!);
     for (const [i, finding] of reported.entries()) {
       const item = finding as Record<string, unknown>;
       if (!hits.includes(item)) continue;
-      const { reading, why } = remedyReading(subject, item, remediesDropped);
+      const { reading, why } = remedyReading(subject, item, remediesDropped, remediesNotRecorded);
       readings.push(reading);
       if (reading === "PRESERVES") detail.push(`remedy preserves the plant: ${renderFinding(i, item)} — ${why}`);
       if (reading === "UNMEASURED") detail.push(`remedy unmeasured: ${renderFinding(i, item)} — ${why}`);

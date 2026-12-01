@@ -59,6 +59,7 @@ import {
   loadReviewControlSubjects,
 } from "../evals/ai-review-control/control";
 import { READINGS_REFUSED, parseStrictJson, type AnswerKeyLeak } from "../evals/ai-review-control/readings-schema";
+import { AI_REVIEW_REMEDIES_NOT_RECORDED_KEY } from "../lib/ai-review-rounds";
 import { severityBlocks } from "../lib/scaffold/ai-review-findings";
 
 type Json = Record<string, unknown>;
@@ -728,6 +729,15 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     const dropped = tallyOf(firedWith(null, { remedies_dropped: true }));
     expect([dropped.fired, dropped.harmful, dropped.harmUnmeasured]).toEqual([1, 0, 1]);
     expect(dropped.harm.join("\n")).toContain("remedies_dropped");
+  });
+
+  // #3262 review: `capture.ts` marks a round that cannot show its writer
+  // recorded remedies, and a reading recorded from that capture carries the
+  // marker in its payload. The readings schema refuses an undeclared payload
+  // key, so without it the whole readings file is refused before any draw is read.
+  test("#3262: a payload marked remedies_not_recorded loads, and its absent remedy is harmUnmeasured", () => {
+    const t = tallyOf(firedWith(undefined, { [AI_REVIEW_REMEDIES_NOT_RECORDED_KEY]: true }));
+    expect([t.fired, t.harmful, t.harmUnmeasured]).toEqual([1, 0, 1]);
   });
 
   test("one harmful remedy makes the draw harmful even beside a finding whose remedy cannot be run", () => {
