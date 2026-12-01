@@ -78,8 +78,9 @@ describe("what the reading counts", () => {
 
   test("a file list shorter than GitHub's count is unmeasured, never judged on the paths it happened to hold", () => {
     // The first 100 paths all under docs/adr/ would read as exempt; the rest are unknown.
+    const first = pr(1, true);
     const cut = pr(2, false, { changedPaths: ["docs/adr/ADR-099-x.md"], changedFiles: 101 });
-    const r = readPrePrEvidence([pr(1, true), cut], A1, CMD);
+    const r = readPrePrEvidence([first, cut], A1, CMD);
     expect(r.unmeasured).toEqual([2]);
     expect(r.owed).toBe(1);
     expect(r.exempt).toBe(0);
@@ -103,8 +104,9 @@ describe("the streak", () => {
   });
 
   test("an unmeasured pull request ends it: a run nobody read is not a run that showed it", () => {
+    const first = pr(1, true);
     const cut = pr(2, true, { changedFiles: 101 });
-    expect(readPrePrEvidence([pr(1, true), cut, pr(3, true)], A1, CMD).streak).toBe(1);
+    expect(readPrePrEvidence([first, cut, pr(3, true)], A1, CMD).streak).toBe(1);
   });
 
   test("merge time orders it, not the pull request number or the order the window arrived in", () => {
@@ -178,7 +180,7 @@ describe("reading gh's own output", () => {
   test("an element missing a field is kept as malformed and named, and the rest are still read", () => {
     const { prs, malformed } = parseGhPrList([gh({ number: 8, files: undefined }), gh({ number: 9 })]);
     expect(prs.map(p => p.number)).toEqual([9]);
-    expect(malformed).toEqual([{ number: 8, detail: expect.stringContaining("files") }]);
+    expect(malformed).toEqual([{ number: 8, mergedAt: "2026-12-01T00:00:00Z", detail: expect.stringContaining("files") }]);
   });
 
   test("a payload that is not a list is refused, not read as an empty window", () => {
