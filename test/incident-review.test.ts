@@ -544,7 +544,8 @@ describe("CRC-F4: incident reviews ask which layer should have caught it", () =>
 
       // Break it: drop the answer's layer name from this very review, and the checker must refuse.
       const broken = layers.reduce((t, l) => t.split(l).join("a layer"), text);
-      expect(reviewViolations(broken, skeleton!, layers), `${f} with its layer removed`).not.toEqual([]);
+      const refused = reviewViolations(broken, skeleton!, layers);
+      expect(refused.some((v) => v.startsWith("the layer answer")), `${f} with its layer removed: ${refused}`).toBe(true);
     }
   });
 });
