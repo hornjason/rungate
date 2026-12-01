@@ -470,6 +470,13 @@
       "issue": 3289
     },
     {
+      "owner": "w/3257-rg-w54",
+      "paths": [
+        "test/incident-review.test.ts"
+      ],
+      "issue": 3257
+    },
+    {
       "owner": "w/3244-rg-w58",
       "paths": [
         "test/distribution-contents-refusal.test.ts",
