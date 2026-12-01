@@ -6,7 +6,7 @@
  * tokens, the same way test/phase-order-workflow.test.ts reads its own.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, readdirSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 
 const PATH = join(import.meta.dir, "..", ".github", "workflows", "status-issue.yml");
@@ -66,15 +66,21 @@ describe("#2097: the status workflow", () => {
   });
 });
 
-describe("#2097 review round 2: Ready changes reach the view", () => {
-  test("it re-reads when a workflow that writes Ready finishes, and every one it names exists", () => {
-    const names = doc.on.workflow_run?.workflows ?? [];
-    expect(doc.on.workflow_run?.types).toEqual(["completed"]);
-    expect(names.length, "no Ready-writing workflow is listed").toBeGreaterThan(0);
-    const dir = join(import.meta.dir, "..", ".github", "workflows");
-    const declared = readdirSync(dir)
-      .filter(f => f.endsWith(".yml"))
-      .map(f => (Bun.YAML.parse(readFileSync(join(dir, f), "utf-8")) as any)?.name);
-    for (const n of names) expect(declared, `no workflow is named "${n}", so this trigger never fires`).toContain(n);
+describe("#3385: the view does not re-read on every board workflow completion", () => {
+  // Measured 2026-12-01: 230 runs in 2.09h, 168 from workflow_run, 206 cancelled.
+  // One read costs ~8 GraphQL + 22 REST calls on rungate-bot's token, the pool
+  // every v2 coordinator, worker and shepherd shares; it ran out three times.
+  test("there is no workflow_run trigger, and no schedule either (a cron is what this repository is removing)", () => {
+    expect(doc.on.workflow_run, "a board workflow finishing would re-run the board-token read").toBeUndefined();
+    expect(doc.on.schedule).toBeUndefined();
+    expect(Object.keys(doc.on).sort()).toEqual(["issues", "push", "workflow_dispatch"]);
+  });
+
+  test("the file's comment does not still say it re-reads when a board workflow finishes", () => {
+    const comments = text
+      .split("\n")
+      .filter(l => l.trimStart().startsWith("#"))
+      .join("\n");
+    expect(comments).not.toMatch(/re-reads when one of them finishes/);
   });
 });
