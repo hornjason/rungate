@@ -231,6 +231,20 @@
       "issue": 3125
     },
     {
+      "owner": "w/3207-rg-w30",
+      "paths": [
+        "evals/ai-review-control/subjects/stale-doc-line/subject.json",
+        "evals/ai-review-control/subjects/stale-doc-line/baseline.ts",
+        "evals/ai-review-control/subjects/stale-doc-line/candidate.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3207
+    },
+    {
       "owner": "w/3263-rg-w31",
       "paths": [
         "lib/pre-pr-evidence.ts",
