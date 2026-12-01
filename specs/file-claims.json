@@ -757,6 +757,16 @@
         "evals/ai-review-control/README.md"
       ],
       "issue": 3392
+    },
+    {
+      "owner": "w/3365-rg-w87",
+      "paths": [
+        "lib/review-ledger-collect.ts",
+        "scripts/collect-review-ledgers.ts",
+        "test/review-ledger-collect.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3365
     }
   ]
 }
