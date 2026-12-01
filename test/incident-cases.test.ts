@@ -111,6 +111,32 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
       expect(parseIncidentCases(setOf(row(over))).reading).toBe("REFUSED");
     });
   }
+
+  // #3237: `issue` is optional, so an absent one keeps every existing row
+  // valid, but a PRESENT one that names no issue refuses the set.
+  test("a row with no issue field is read, so the rows already in the set keep their meaning", () => {
+    expect(parseIncidentCases(setOf(row())).reading).toBe("UNMEASURED");
+  });
+  test("a row naming an issue is read", () => {
+    expect(parseIncidentCases(setOf(row({ issue: 7 }))).reading).toBe("UNMEASURED");
+  });
+  const badIssues: [string, unknown][] = [
+    ["zero", 0],
+    ["a negative number", -3],
+    ["a fraction", 7.5],
+    ["a string", "#7"],
+    ["null", null],
+  ];
+  for (const [what, issue] of badIssues) {
+    test(`an issue that is ${what} refuses the set, naming the row and the field`, () => {
+      const r = parseIncidentCases(setOf(row({ confirmedBy: "a person" }), row({ issue, fixedBy: 141 })));
+      expect(r.reading, `an issue of ${what} was read`).toBe("REFUSED");
+      if (r.reading === "REFUSED") {
+        expect(r.problems.join("\n")).toContain("row 2");
+        expect(r.problems.join("\n")).toContain("issue");
+      }
+    });
+  }
 });
 
 describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass", () => {
@@ -318,6 +344,60 @@ describe("#1658: the candidate finder reports the population it searched", () =>
     expect(r.searched.join("\n")).toContain("1 already in the case set, 1 not");
   });
 
+  describe("#3237: a fix-forward candidate is held by a row for its own issue", () => {
+    // Issues #7 and #8 are both closed by pull request 1007.
+    const shared = { prs: [{ number: 1007, mergedAt: "2026-11-01T00:00:00Z" }] };
+    const asRow = (over: Record<string, unknown>) => row({ causedBy: 101, fixedBy: 1007, ...over }) as unknown as IncidentCase;
+    const held = (set: IncidentCase[]) => {
+      const r = incidentCandidates(input({ labels: [pop("bug", [issue(7, shared), issue(8, shared)]), pop("from-consumer", [])], set }));
+      if (r.reading === "UNMEASURED") throw new Error(r.why);
+      return r.candidates.map(c => [c.source, c.inSet]);
+    };
+
+    test("two issues closed by one pull request, with a row for only one: the other is missing", () => {
+      expect(held([asRow({ issue: 7 })])).toEqual([
+        ["#7", true],
+        ["#8", false],
+      ]);
+    });
+
+    test("the row holds the issue it names, whichever issue comes first", () => {
+      expect(held([asRow({ issue: 8 })])).toEqual([
+        ["#7", false],
+        ["#8", true],
+      ]);
+    });
+
+    test("a row naming no issue still holds a candidate by its fixing pull request", () => {
+      expect(held([asRow({})])).toEqual([
+        ["#7", true],
+        ["#8", true],
+      ]);
+    });
+
+    test("a row for each issue holds both", () => {
+      expect(held([asRow({ issue: 7 }), asRow({ issue: 8, causedBy: 102 })])).toEqual([
+        ["#7", true],
+        ["#8", true],
+      ]);
+    });
+
+    test("a row naming another issue does not hold one that shares its fixing pull request", () => {
+      expect(held([asRow({ issue: 99 })])).toEqual([
+        ["#7", false],
+        ["#8", false],
+      ]);
+    });
+
+    test("the summary counts the missing one", () => {
+      const r = incidentCandidates(
+        input({ labels: [pop("bug", [issue(7, shared), issue(8, shared)]), pop("from-consumer", [])], set: [asRow({ issue: 7 })] }),
+      );
+      if (r.reading === "UNMEASURED") throw new Error(r.why);
+      expect(r.searched.join("\n")).toContain("1 already in the case set, 1 not");
+    });
+  });
+
   test("a revert with no pull request of its own is in the set when a revert row names what it reverted", () => {
     // Round 2 of #3120: `git revert` pushed with no squash suffix has no
     // fixing number to match, so the row it matches is the one whose cause
@@ -337,6 +417,18 @@ describe("#1658: the candidate finder reports the population it searched", () =>
       ["abc1234", true],
       ["bcd2345", false],
     ]);
+  });
+
+  test("a revert with no body cause is not held by a fix-forward row that names an issue and shares its pull request (#3237)", () => {
+    const r = incidentCandidates(
+      input({
+        commits: [{ sha: "abc1234def", subject: 'Revert "Sweep the tree (#12)" (#15)' }],
+        revertBodies: new Map([[15, ""]]),
+        set: [row({ causedBy: 101, fixedBy: 15, issue: 7 }) as unknown as IncidentCase],
+      }),
+    );
+    if (r.reading === "UNMEASURED") throw new Error(r.why);
+    expect(r.candidates.map(c => [c.source, c.inSet])).toEqual([["abc1234", false]]);
   });
 });
 

@@ -1,6 +1,16 @@
 {
   "claims": [
     {
+      "owner": "w/3050-w7",
+      "paths": [
+        "docs/adr/ADR-035-ready-draws-unplaced-work-after-planned-work.md",
+        "docs/adr/ADR-035-flow.html",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3050
+    },
+    {
       "owner": "w/3215-rg-w27",
       "paths": [
         "lib/ai-review-rounds.ts",
@@ -184,17 +194,6 @@
       "issue": 3250
     },
     {
-      "owner": "w/1659-w4",
-      "paths": [
-        "evals/incident-cases/score.ts",
-        "evals/incident-cases/README.md",
-        "test/incident-score.test.ts",
-        ".github/workflows/reviewer-eval.yml",
-        "test/bun-version-agreement.test.ts"
-      ],
-      "issue": 1659
-    },
-    {
       "owner": "w/1167-w2",
       "paths": [
         "evals/ai-review-control/control.ts",
@@ -218,6 +217,15 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 1528
+    },
+    {
+      "owner": "w/3146-rg-w11",
+      "paths": [
+        "docs/adr/ADR-034-crc-m6-human-half-waits-on-a-second-person.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 3146
     },
     {
       "owner": "w/3105-w10",
@@ -327,6 +335,20 @@
       "issue": 3220
     },
     {
+      "owner": "w/3253-rg-w35",
+      "paths": [
+        "scripts/read-review-execution.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/review-execution-reading.test.ts",
+        "test/ai-review-ledger-step.test.ts",
+        "lib/review-execution-reading.ts",
+        "lib/cli-commands.ts",
+        "test/ai-review-changed-files-step.test.ts"
+      ],
+      "issue": 3253
+    },
+    {
       "owner": "w/3200-rg-w37",
       "paths": [
         "lib/crc-reading.ts",
@@ -339,6 +361,15 @@
       "issue": 3200
     },
     {
+      "owner": "w/3269-rg-w46",
+      "paths": [
+        "lib/pre-pr-evidence-reading.ts",
+        "scripts/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts"
+      ],
+      "issue": 3269
+    },
+    {
       "owner": "w/3248-rg-w42",
       "paths": [
         "lib/board-init.ts",
@@ -347,6 +378,29 @@
         "docs/guides/HOW-WORK-FLOWS.md"
       ],
       "issue": 3248
+    },
+    {
+      "owner": "w/3276-rg-w47",
+      "paths": [
+        "lib/finding-recurrence.ts",
+        "lib/failure-intake.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "scripts/ai-review-findings.ts",
+        "test/finding-recurrence.test.ts",
+        "test/ai-review-finding-scope.test.ts",
+        "specs/file-claims.json"
+      ],
+      "issue": 3276
+    },
+    {
+      "owner": "w/3237-rg-w48",
+      "paths": [
+        "lib/incident-cases.ts",
+        "evals/incident-cases/README.md",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 3237
     },
     {
       "owner": "w/3262-rg-w44",
@@ -361,6 +415,15 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3262
+    },
+    {
+      "owner": "w/3289-rg-w50",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/harm.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3289
     },
     {
       "owner": "w/1659-w4-driver",
