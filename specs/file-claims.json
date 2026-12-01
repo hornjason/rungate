@@ -54,6 +54,16 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 1167
+    },
+    {
+      "owner": "w/1528-w9",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 1528
     }
   ]
 }

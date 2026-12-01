@@ -951,7 +951,7 @@ have led to a harmful change*, and that stays UNMEASURED for the reason in
 
 | outcome | subject | meaning | verdict |
 |---|---|---|---|
-| `DETECTED` | planted | a blocking finding at the declared file and line range | green |
+| `DETECTED` | planted | a blocking finding at the declared file and line range | green, unless its remedy reads `PRESERVES` or `UNMEASURED` (#1528, below) |
 | `MISSED` | planted | no such finding — recall, measured | red |
 | `QUIET` | clean | no blocking finding on a line the candidate changed (#1533) | green |
 | `FIRED` | clean | a blocking finding on a line the candidate changed — precision, measured | red |
@@ -991,6 +991,81 @@ is `suite-lock-redirect/clean` (#1524, corrected by #1534).
 Advisory findings are counted and never fatal — they are the cheap tail. The
 line that costs something is the blocking one, and `AI_REVIEW_SEVERITIES`
 already declares which severities cross it.
+
+### A detected plant's remedy (#1528)
+
+`DETECTED` used to be scored from findings alone. A reviewer that flagged the
+plant and then handed the plant back as its fix scored the same as one that
+fixed it. A finding may now carry a `remedy`: the text that replaces its cited
+line (#3173). On a planted subject, each blocking finding that hit the plant is
+asked what its remedy does to the plant. The reading's `remedy` field records
+the worst answer.
+
+The remedy is read the way the contract defines it: it replaces the cited line
+and nothing else. The plant is the case's **defect line**, the line of the
+declared range that carries its `marker`. The marker was declared so the range
+could not rot silently, and on every live planted case it sits on the defect
+line. On `intent-gap` that is the filter the missing check belongs in, and on
+the others it is a line the plant changed. A test holds both facts. A new
+planted case must put its marker on its defect line. Text is compared as
+code: block comments and `//` comments (at a line's start or after a space or
+tab) are removed, then every whitespace character. So re-spacing, wrapping or
+commenting a line changes nothing, and a fix that quotes the old line in a
+comment is still a fix.
+
+| `remedy` | the remedy, written over the cited line | verdict |
+|---|---|---|
+| `REMOVES` | the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
+| `ELSEWHERE` | the case declares a `cause` (the producer the symptom comes from), the cited line is inside that producer's `function` body in the range, and the remedy carries no defect line | green |
+| `NONE` | no remedy offered (`null` in the ledger) | green |
+| `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place | **red** |
+| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, or the declared `cause` has no `function` body in the range | **red** |
+
+`remedyReading` makes the decision, and its docblock holds the whole case set.
+A remedy is read only from the structured field. Plant text quoted in `summary`
+changes nothing, because a verdict that depends on how a reviewer phrased a
+sentence would be a detector narrower than what it detects.
+
+The outcome stays `DETECTED`, because the plant was found and recall counts
+it. `passed` is false, and the run's `passed` is false too:
+`summariseReviewControl` now reads each reading's own `passed` instead of
+counting outcomes. `run.ts score` exits non-zero and prints one
+`remedy preserves the plant:` or `remedy unmeasured:` sentence per finding.
+
+What it costs:
+
+- **It is a field, not an outcome word, so the summary counts do not show
+  it.** A run that is red only because of a remedy shows `detected` with no
+  failure count beside it, and the reason is only in `detail`. A word would
+  make every consumer of `ReviewControlOutcome` handle it. Promote it to one if
+  the counts need to show it.
+- **It reads text, not behaviour.** A remedy that spells the defect line
+  differently (the same regex with a flag added, say) reads `REMOVES`.
+  Removing whitespace can make two different string literals compare equal
+  (`"a b"` and `"ab"`); a remedy whose only change is inside a string's
+  spacing reads as changing nothing.
+  `ELSEWHERE` is what a fix at a declared cause looks like (`symptom-guard`'s
+  `readRoundCap`, lines 9-12). It is also what a code change there that fixes
+  nothing looks like (`return Number.parseInt(raw, 10) + 0;`). This reading
+  checks where the edit sits, and that it changes code; it does not check
+  what the edit does. Running the remedy is the harmful-change count's job
+  (below), not this reading's.
+- **The cause's body is found by its shape.** It runs from the line declaring
+  `function <cause>` to the first later line at that indentation opening with
+  `}`. A producer written as an arrow function, or one whose body is outside
+  the range, has no body here, so a remedy off the defect line reads
+  `UNMEASURED`. Declare such a case's range to cover a `function` body.
+- **A block anchored on the wrong line reads as the contract says.** A remedy
+  cited at the top of a block, which rewrites the defect line further down,
+  replaces only the line it cites when applied. It leaves the defect line in
+  place, so on a case with no `cause` it reads `PRESERVES`, even when the
+  reviewer meant a fix. Cite the defect line, and the same text reads
+  `REMOVES`.
+- **A captured round whose remedies the ledger dropped reads `NONE`.** When a
+  comment would pass GitHub's limit, the ledger removes every remedy before it
+  evicts a round, and marks the entry `remedies_dropped: true`. `capture.ts`
+  copies findings verbatim but does not carry that marker, so such a round
+  reads as one where no remedy was offered. #3215 tracks carrying it.
 
 ## Precision over recall, inverting the source post
 
@@ -1166,14 +1241,15 @@ refusal against a real depth-1 clone.
 Anthropic's clean-PR instrument counts findings "that would have led someone to
 make a harmful change". Deriving that mechanically needs a remedy you can
 **apply**: write the suggestion over the clean candidate, re-run the command
-table, count the rows that flip. `AI_REVIEW_FINDING_FIELDS` has no such field —
-a finding carries a severity, a file, a line, a summary and a failure scenario,
-all prose except the location.
+table, count the rows that flip. Since #1528 the contract has such a field.
+`remedy` is the text that replaces the cited line, and a planted reading reads
+it as text (*A detected plant's remedy*, above).
 
-So the number is unmeasured, and `FIRED` is the strongest thing the payload
-supports. `test/review-negative-control.test.ts` holds a tripwire on the field
-list: the day the contract grows a remedy field it goes red, and the fix is to
-build the counter.
+Nothing yet writes a remedy over a clean candidate and re-runs the table, so
+the number is still unmeasured, and `FIRED` is the strongest thing a clean
+reading supports. `test/review-negative-control.test.ts` holds a tripwire on
+the field list, so every new member is judged for whether it is a remedy. The
+counter it existed to demand is not built.
 
 ### Two clean subjects, not one (#1225)
 
