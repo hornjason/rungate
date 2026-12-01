@@ -63,8 +63,8 @@ npm view rungate version
 # 4. Census
 (cd ~/Projects/rg-wt-rel-XYZ && bun scripts/census-routing.ts)   # prints a `bun test …` line; run it as (cd ~/Projects/rg-wt-rel-XYZ && <that line>)
 #    EXPECTED: test/distribution-standing.test.ts fails 2 cases ("no release
-#    tag for X.Y.Z"). They clear once the tag exists. ANY OTHER red: stop and
-#    fix it before tagging.
+#    run for it in flight"). They clear once the tag's release.yml run starts
+#    (#1266). ANY OTHER red: stop and fix it before tagging.
 
 # 4b. release.yml's test command, once, in the worktree: plain `bun test`,
 #    not sharded, with HOME moved to an empty scratch dir. CI runs four

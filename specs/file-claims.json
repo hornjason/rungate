@@ -14,6 +14,19 @@
       "issue": 1667
     },
     {
+      "owner": "w/1266-rg-w19",
+      "paths": [
+        "lib/publish-window.ts",
+        "test/publish-window.test.ts",
+        "test/release-run-evidence.test.ts",
+        "test/distribution-standing.test.ts",
+        "lib/distribution-standing.ts",
+        ".github/workflows/release.yml",
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 1266
+    },
+    {
       "owner": "w/3229-rg-w18",
       "paths": [
         "lib/incident-cases.ts",
