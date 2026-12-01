@@ -237,13 +237,43 @@ const COMPLETE_STAGES = 8;
  * no `pipefail` at all; on macOS it is bash in POSIX mode, which does. The
  * same string would have been fail-closed here and fail-open in CI.
  */
-const run = (cmd: string, timeoutMs?: number) =>
+const run = (cmd: string, timeoutMs?: number, boardDir: string = BOARD_KEPT_FOR_THIS_RUN) =>
   spawnSync("bash", ["-o", "pipefail", "-c", cmd], {
     cwd: ROOT,
     encoding: "utf-8",
     timeout: timeoutMs,
-    env: { ...process.env, [BOARD_SNAPSHOT_DIR_ENV]: BOARD_KEPT_FOR_THIS_RUN },
+    env: { ...process.env, [BOARD_SNAPSHOT_DIR_ENV]: boardDir },
   });
+
+/**
+ * #3246: re-take the live-board items that read short, each round on a board
+ * produced afresh. The run's kept board (#2612) is the very reading that came
+ * back short, so re-reading it would see the same lag forever. Returns the
+ * items still short after {@link LIVE_BOARD_REREADS} rounds.
+ */
+function retakeLiveItems<T extends { id: string; verify: string }>(short: readonly T[], wait: (round: number) => void): T[] {
+  return rereadShort(
+    short,
+    (items) => {
+      const fresh = mkdtempSync(join(tmpdir(), "rg-3246-reread-"));
+      try {
+        return items.filter((i) => {
+          const r = run(i.verify, REREAD_COMMAND_BUDGET_MS, fresh);
+          return r.status !== 0 && r.status !== COMMAND_NOT_FOUND;
+        });
+      } finally {
+        rmSync(fresh, { recursive: true, force: true });
+      }
+    },
+    wait,
+    LIVE_BOARD_REREADS,
+  );
+}
+
+/** One re-read's command budget: a live read took about 5s in 2026-11 (see LIVE_VERIFY_BUDGET_MS). */
+const REREAD_COMMAND_BUDGET_MS = 60_000;
+/** The live case's budget with every re-round spent: the first pass, plus a wait and a re-read per round. */
+const LIVE_PLAN_WORST_CASE_MS = LIVE_VERIFY_BUDGET_MS + LIVE_BOARD_REREADS * (LIVE_BOARD_REREAD_WAIT_MS + REREAD_COMMAND_BUDGET_MS);
 
 /**
  * #2612: one board per set of inputs for the whole run. Nine done items
@@ -526,6 +556,8 @@ describe("the live plan", () => {
     const deferred: string[] = [];
     const credentialed: string[] = [];
     const unmeasured: string[] = [];
+    const liveShort: { id: string; verify: string; report: string }[] = [];
+    const sleepSync = (ms: number) => Bun.sleepSync(ms);
 
     for (const stage of stages) {
       for (const item of stage.items) {
@@ -550,13 +582,26 @@ describe("the live plan", () => {
         if (r.status === COMMAND_NOT_FOUND) {
           unmeasured.push(`${item.id}: ${item.verify}`);
         } else if (r.status !== 0) {
-          failed.push(
+          const report =
             `${item.id} exited ${r.status}: ${item.verify}\n` +
-              `     ${item.what}\n` +
-              `     ${refusalExcerpt(r.stdout, r.stderr).split("\n").join("\n     ")}`,
-          );
+            `     ${item.what}\n` +
+            `     ${refusalExcerpt(r.stdout, r.stderr).split("\n").join("\n     ")}`;
+          // #3246: a reading of the live board that is short may be the
+          // tracker lagging its own automation. Held back and re-read below;
+          // every other item's refusal is final on the first take.
+          if (readsLiveBoard(item.verify!)) liveShort.push({ id: item.id, verify: item.verify!, report });
+          else failed.push(report);
         }
       }
+    }
+
+    // A board that stays short through every re-read is reported exactly as
+    // it was on the first take, with how long it was given.
+    for (const still of retakeLiveItems(liveShort, () => sleepSync(LIVE_BOARD_REREAD_WAIT_MS))) {
+      failed.push(
+        `${still.report}\n     (still short after ${LIVE_BOARD_REREADS} re-reads, ${LIVE_BOARD_REREAD_WAIT_MS / 1000}s apart, ` +
+          `each on a board produced afresh: this is the board, not a lag — #3246)`,
+      );
     }
 
     // A run that checked nothing is not a run that passed.
@@ -593,7 +638,7 @@ describe("the live plan", () => {
         `reported as "exited null" was KILLED, not refused — raise LIVE_VERIFY_BUDGET_MS rather than ` +
         `unticking the item.`,
     ).toEqual([]);
-  }, LIVE_VERIFY_BUDGET_MS);
+  }, LIVE_PLAN_WORST_CASE_MS);
 
   test("the overall goal's command produces a VERDICT about the board, whichever verdict that is", () => {
     // **THIS CASE ASSERTED THE BOARD WAS CONFORMANT FOR ABOUT AN HOUR, AND

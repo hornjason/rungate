@@ -87,6 +87,53 @@ export function refusalExcerpt(stdout: string | null | undefined, stderr: string
 }
 
 /**
+ * #3246: a stage item whose `verify` reads the LIVE project board.
+ *
+ * The board is a tracker, and the tracker lags its own automation: an issue
+ * is on the board a moment before `board-mirror` writes its Criteria field,
+ * and an ADR merge opens that window for every criterion it adds. Five pull
+ * requests that touched no board went red on 2026-12-01 through four
+ * different readings. A reading short inside that window is not yet a
+ * verdict, so the plan's runner re-reads it ({@link rereadShort}) before
+ * reporting it.
+ *
+ * Recognised by the command, not declared per item, because
+ * `project-state.json` is DA-owned and a flag there is a second decider. The
+ * `--list-readings` form opens no connection; the `bun test … board-conformance`
+ * forms name the test file, which does not follow `rungate.ts `.
+ */
+export function readsLiveBoard(verify: string): boolean {
+  return /\bbin\/rungate\.ts board-conformance\b(?!.*--list-readings)/.test(verify);
+}
+
+/** How many times a still-short live reading is re-taken, each after {@link LIVE_BOARD_REREAD_WAIT_MS}. */
+export const LIVE_BOARD_REREADS = 4;
+/** What a re-read waits first, so the automation has time to act: 4 x 30s is two minutes in all. */
+export const LIVE_BOARD_REREAD_WAIT_MS = 30_000;
+
+/**
+ * Re-take `short` up to `rounds` times, waiting before each, and return what is
+ * STILL short. Only the readings still short are retaken, it stops the moment
+ * none is, and it returns the last round's list — so a board that stays short
+ * is reported red after the automation has had every round to act, and a lag
+ * that clears is not reported at all. `retake(items, round)` returns the
+ * subset of `items` that is still short; `round` counts from 1.
+ */
+export function rereadShort<T>(
+  short: readonly T[],
+  retake: (items: readonly T[], round: number) => T[],
+  wait: (round: number) => void,
+  rounds: number,
+): T[] {
+  let pending = [...short];
+  for (let round = 1; round <= rounds && pending.length > 0; round++) {
+    wait(round);
+    pending = retake(pending, round);
+  }
+  return pending;
+}
+
+/**
  * Where a `verify` can be run — see {@link StageItem.scope} for each.
  *
  * Declared as the list rather than only as a union so the validator's
