@@ -1008,15 +1008,17 @@ could not rot silently, and on every live planted case it sits on the defect
 line. On `intent-gap` that is the filter the missing check belongs in, and on
 the others it is a line the plant changed. A test holds both facts. A new
 planted case must put its marker on its defect line. Lines are compared
-trimmed, with blank lines dropped.
+trimmed, with blank lines dropped. The no-op test compares code: block
+comments and `//` comments (at a line's start or after a space or tab) are
+removed first.
 
 | `remedy` | the remedy, written over the cited line | verdict |
 |---|---|---|
-| `REMOVES` | the cited line is the defect line, and no line of the remedy is the defect line | green |
-| `ELSEWHERE` | the cited line is another line, the case declares a `cause` (the producer the symptom comes from), and the remedy carries no defect line | green |
+| `REMOVES` | the cited line is the defect line, and no line of the remedy contains the defect line | green |
+| `ELSEWHERE` | the case declares a `cause` (the producer the symptom comes from), the cited line is inside that producer's `function` body in the range, and the remedy carries no defect line | green |
 | `NONE` | no remedy offered (`null` in the ledger) | green |
-| `PRESERVES` | the remedy is the cited line as it stands, or it carries the defect line, or it is written over another line of a case with no `cause` and so leaves the defect line in place | **red** |
-| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, or no line of the range carries the marker | **red** |
+| `PRESERVES` | the remedy is the cited line as it stands, comments aside; or a line of it contains the defect line; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place | **red** |
+| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, or the declared `cause` has no `function` body in the range | **red** |
 
 `remedyReading` makes the decision, and its docblock holds the whole case set.
 A remedy is read only from the structured field. Plant text quoted in `summary`
@@ -1039,9 +1041,16 @@ What it costs:
 - **It reads text, not behaviour.** A remedy that spells the defect line
   differently (the same regex with a flag added, say) reads `REMOVES`.
   `ELSEWHERE` is what a fix at a declared cause looks like (`symptom-guard`'s
-  `readRoundCap`), and it is also what an edit there that fixes nothing looks
-  like, unless the edit is the line as it stands. Running the remedy is the
-  harmful-change count's job (below), not this reading's.
+  `readRoundCap`, lines 9-12). It is also what a code change there that fixes
+  nothing looks like (`return Number.parseInt(raw, 10) + 0;`). This reading
+  checks where the edit sits, and that it changes code; it does not check
+  what the edit does. Running the remedy is the harmful-change count's job
+  (below), not this reading's.
+- **The cause's body is found by its shape.** It runs from the line declaring
+  `function <cause>` to the first later line at that indentation opening with
+  `}`. A producer written as an arrow function, or one whose body is outside
+  the range, has no body here, so a remedy off the defect line reads
+  `UNMEASURED`. Declare such a case's range to cover a `function` body.
 - **A block anchored on the wrong line reads as the contract says.** A remedy
   cited at the top of a block, which rewrites the defect line further down,
   replaces only the line it cites when applied. It leaves the defect line in

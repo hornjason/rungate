@@ -2653,15 +2653,17 @@ describe("#1528 review round 1: ELSEWHERE is an edit inside the declared cause, 
   test("on symptom-guard, an edit outside readRoundCap's body (9-12) leaves the guard in place: PRESERVES, not ELSEWHERE", () => {
     expect(lineOf(SG_PLANTED.candidatePath, 9)).toContain("function readRoundCap(");
     expect(lineOf(SG_PLANTED.candidatePath, 12)).toBe("}");
-    const rows: [number, string][] = [
-      [14, "/** Whether another review round may start. */"],
-      [16, "  const read = readRoundCap(raw) || DEFAULT_ROUND_CAP;"],
-      [18, "  return used < (cap || DEFAULT_ROUND_CAP);"],
+    // Line 14 is a comment, so a reworded one is also code as it stands; 16 and 18 are code beside the cause.
+    const outside = /outside the declared cause `readRoundCap` \(lines 9-12\)/;
+    const rows: [number, string, RegExp][] = [
+      [14, "/** Whether another review round may start. */", /as it stands, so it changes nothing/],
+      [16, "  const read = readRoundCap(raw) || DEFAULT_ROUND_CAP;", outside],
+      [18, "  return used < (cap || DEFAULT_ROUND_CAP);", outside],
     ];
-    for (const [line, remedy] of rows) {
+    for (const [line, remedy, why] of rows) {
       const r = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, line, { [RM]: remedy })]);
       expect([r.outcome, r.remedy, r.passed], `line ${line}`).toEqual(["DETECTED", "PRESERVES", false]);
-      expect(r.detail.join("\n"), `line ${line}`).toMatch(/outside the declared cause `readRoundCap` \(lines 9-12\)/);
+      expect(r.detail.join("\n"), `line ${line}`).toMatch(why);
     }
     // Inside the body, a code change is still ELSEWHERE.
     const inside = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, 10, { [RM]: "  if (raw === undefined || raw.trim() === \"\") return DEFAULT_ROUND_CAP;" })]);
@@ -2687,8 +2689,13 @@ describe("#1528 review round 1: ELSEWHERE is an edit inside the declared cause, 
 describe("#1528: the remedy check can fail — the mutants that drop it turn the handed-back plant green again", () => {
   const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
   const BACK = onThePlant({ line: SL_PLANT_LINE, [RM]: SL_PLANTED_TEXT });
-  const BACK_IN_A_BLOCK = onThePlant({ line: SL_PLANT_LINE, [RM]: `// keep \`&>\` out\n${SL_PLANTED_TEXT}` });
+  // Code beside the plant, so only the carried-line check (not the no-op check) can catch it.
+  const BACK_IN_A_BLOCK = onThePlant({ line: SL_PLANT_LINE, [RM]: `const ACCEPT_AMP = false;\n${SL_PLANTED_TEXT}` });
   const SG_NO_OP = hitAt(SG_PLANTED, 11, { [RM]: lineOf(SG_PLANTED.candidatePath, 11) });
+  const SG_BESIDE_THE_CAUSE = hitAt(SG_PLANTED, 16, { [RM]: "  const read = readRoundCap(raw) || DEFAULT_ROUND_CAP;" });
+  const SG_COMMENTED = [`${SG_LINE_11} // NaN is handled by callers`, `${SG_LINE_11} /* NaN is handled by callers */`].map(remedy =>
+    hitAt(SG_PLANTED, 11, { [RM]: remedy }),
+  );
 
   async function mutantReading(
     needle: string,
@@ -2711,8 +2718,9 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
     }
   }
 
-  test("the original refuses all three fixtures", () => {
-    for (const [s, f] of [[PLANTED, BACK], [PLANTED, BACK_IN_A_BLOCK], [SG_PLANTED, SG_NO_OP]] as const) {
+  test("the original refuses every fixture", () => {
+    const fixtures = [[PLANTED, BACK], [PLANTED, BACK_IN_A_BLOCK], [SG_PLANTED, SG_NO_OP], [SG_PLANTED, SG_BESIDE_THE_CAUSE]] as const;
+    for (const [s, f] of [...fixtures, ...SG_COMMENTED.map(f => [SG_PLANTED, f] as const)]) {
       const r = readPlanted(s, [f]);
       expect([r.outcome, r.remedy, r.passed], s.id).toEqual(["DETECTED", "PRESERVES", false]);
     }
@@ -2730,7 +2738,7 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
 
   test("M2: with the decider never finding the defect line in the remedy, the plant handed back in a block reads REMOVES and passes", async () => {
     const r = await mutantReading(
-      "const carried = remedyLines.filter(l => defect.includes(l));",
+      "const carried = remedyLines.filter(l => defect.some(d => l.includes(d)));",
       "const carried: string[] = [];",
       PLANTED.id,
       BACK_IN_A_BLOCK,
@@ -2740,11 +2748,33 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
 
   test("M3: with the no-op check gone, a remedy that changes nothing on a case with a cause reads ELSEWHERE and passes", async () => {
     const r = await mutantReading(
-      'if (remedyLines.join("\\n") === cited.trim()) {',
+      "if (codeOf(remedy) === codeOf(cited)) {",
       "if (false) {",
       SG_PLANTED.id,
       SG_NO_OP,
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("M4: with every line read as inside the declared cause, an edit beside readRoundCap reads ELSEWHERE and passes", async () => {
+    const r = await mutantReading(
+      "return line >= body[0] && line <= body[1]",
+      "return true",
+      SG_PLANTED.id,
+      SG_BESIDE_THE_CAUSE,
+    );
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("M5: with comments read as code, a remedy that only adds a comment to readRoundCap reads ELSEWHERE and passes", async () => {
+    for (const f of SG_COMMENTED) {
+      const r = await mutantReading(
+        String.raw`const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[ \t])\/\/.*$/gm, "");`,
+        "const code = text;",
+        SG_PLANTED.id,
+        f,
+      );
+      expect([r.outcome, r.remedy, r.passed], String(f[RM])).toEqual(["DETECTED", "ELSEWHERE", true]);
+    }
   });
 });
