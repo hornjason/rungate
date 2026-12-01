@@ -406,6 +406,7 @@ describe("BR-17..BR-20: UNMEASURED never moves, and the reads do not truncate", 
     );
     const lines = refusalSummary(decisions);
     expect(lines).toHaveLength(3);
+    expect(lines[0], "most common reason first").toBe("2 refused: N open blockers remain");
     const text = lines.join("\n");
     expect(text).toContain("2 refused: N open blockers remain");
     expect(text).toContain("1 refused: not on the board");
@@ -1311,6 +1312,15 @@ describe("BR-34..BR-36: the Status field id comes from the project, not from the
       code.slice(code.indexOf("if (!d.repository?.issue)")),
       "the refusal must return EXIT_REFUSED, like every other unreadable state here",
     ).toMatch(/if\s*\(!d\.repository\?\.issue\)[\s\S]{0,400}?return EXIT_REFUSED;/);
+  });
+
+  // #3367, requirement 2, at the call site: a unit test of refusalSummary cannot
+  // see the script stop printing it.
+  test("BR-28d: a top-up prints refusalSummary's lines", () => {
+    expect(
+      code,
+      "a top-up must print `refusalSummary(decisions)`, or `0 eligible` from a non-empty pool says nothing about why",
+    ).toMatch(/if\s*\(topUp\)\s*for\s*\(const line of refusalSummary\(decisions\)\)\s*console\.log/);
   });
 
   test("BR-36: the field id is resolved from the project by name, exactly once", () => {

@@ -97,8 +97,10 @@ export interface Dependent {
    * the board. One of those means "board-init adds this, leave it"; the
    * other means "it is here and I cannot see where".
    *
-   * #3367: `fanoutDecisions` reads an on-board `null` as Backlog, which is
-   * what BOARD-FLOW-SPEC says a new card is.
+   * #3367: that distinction no longer changes the outcome, because
+   * `fanoutDecisions` reads an on-board `null` as Backlog, which is what
+   * BOARD-FLOW-SPEC says a new card is. `onBoard` still separates "add it to
+   * the board" from "move it".
    */
   readonly boardStatus: string | null;
 }
