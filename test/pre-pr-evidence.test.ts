@@ -46,6 +46,7 @@ const input = (over: Partial<PrePrEvidenceInput> = {}): PrePrEvidenceInput => ({
   changedPaths: ["lib/x.ts"],
   author: HUMAN,
   testCommand: "bun test",
+  filesTotal: (over.changedPaths ?? ["lib/x.ts"]).length,
   ...over,
 });
 
@@ -135,6 +136,20 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n- a test title\n") })).toEqual([]);
   });
 
+  test("an unclosed comment that opens a line hides the rest of the body; one inside a line is literal text", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here\nNothing to fix.\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\nNothing to fix. <!-- see the thread\n") })).toEqual([]);
+  });
+
+  test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\n[//]: # (paste the findings here)\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n-\n\n>\n\n1.\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n> Nothing to fix.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n1. A test title.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n[x] reviewed: nothing to fix\n") })).toEqual([]);
+  });
+
   test("findings in a fenced block are content; a fence with nothing inside is not", () => {
     expect(named({ body: withReview(`## Pre-PR review\n\n${FENCE}\nfinding 1: a test title\n${FENCE}\n`) })).toEqual([]);
     expect(named({ body: withReview(`## Pre-PR review\n\n${FENCE}\n\n${FENCE}\n`) })).toEqual([A2]);
@@ -175,6 +190,13 @@ describe("who owes no evidence", () => {
     expect(prePrEvidenceViolations(input({ body: BARE, changedPaths: [adr, "docs/adr/notes/x.md"] }))).toEqual([]);
     expect(named({ body: BARE, changedPaths: [adr, "lib/x.ts"] })).toEqual([A1, A2]);
     expect(named({ body: BARE, changedPaths: ["docs/adrs.md"] })).toEqual([A1, A2]);
+  });
+
+  test("a docs/adr/ list GitHub cut short, or whose total was never sent, grants no exemption", () => {
+    const adr = "docs/adr/ADR-901-a-fixture.md";
+    expect(named({ body: BARE, changedPaths: [adr], filesTotal: 101 })).toEqual([A1, A2]);
+    expect(named({ body: BARE, changedPaths: [adr], filesTotal: null })).toEqual([A1, A2]);
+    expect(prePrEvidenceViolations(input({ body: BARE, changedPaths: [adr], filesTotal: 1 }))).toEqual([]);
   });
 
   test("no changed files is not an exemption", () => {
