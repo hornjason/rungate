@@ -435,6 +435,17 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3289
+    },
+    {
+      "owner": "w/3251-rg-w56",
+      "paths": [
+        "lib/issue-file-overlap.ts",
+        "lib/issue-filing-gate.ts",
+        "lib/consumer-triage.ts",
+        "test/issue-file-overlap.test.ts",
+        "test/triage-consumer-issues.test.ts"
+      ],
+      "issue": 3251
     }
   ]
 }
