@@ -36,6 +36,7 @@ const FILES: Record<string, string> = {
   "lib/beta.ts": "export const beta = 2;\n",
   "lib/quiet.ts": "export const quiet = 3;\n",
   "lib/orphan.ts": "export const orphan = 4;\n",
+  "test/lonely.test.ts": "export const lonely = 5;\n",
   // Alpha's ADR rows: 9001 is tested, 9002 has a row and no test, 9004 is in a table that has a generator marker and a test checking it.
   "docs/adr/ADR-900-alpha.md": `# ADR-900\n\n${HEADER}\n| SC-9001 | alpha has a proof chain | lib/alpha.ts | — | — |\n| SC-9002 | alpha is never tested by anyone | lib/helper.ts, lib/quiet.ts | — | — |\n| SC-9003 | beta has a proof chain too | lib/beta.ts | — | — |\n`,
   // A generated ADR with a test that names it and its generator: its rows are checked.
@@ -65,6 +66,8 @@ const FEATURES = [
   { name: "beta", entryFiles: ["lib/beta.ts"] },
   { name: "unattached", entryFiles: ["lib/quiet.ts"] },
   { name: "orphan", entryFiles: ["lib/orphan.ts"] },
+  // A feature whose own entry is a test file: a test is not evidence for itself.
+  { name: "self", entryFiles: ["test/lonely.test.ts"] },
 ];
 
 function measured(root: string, opts = {}): FeatureProofReading {
@@ -138,6 +141,10 @@ describe("SC-2814: each feature's proof chain and ADR links are derived", () => 
 
     test("a feature nothing loads has no tests, so its absence is visible", () => {
       expect(feature(all, "orphan").tests).toEqual([]);
+    });
+
+    test("a test that is itself a file of the feature is not a test of it", () => {
+      expect(feature(all, "self").tests).toEqual([]);
     });
 
     test("a test's import edge is generated-checked: computed here, nothing stored", () => {

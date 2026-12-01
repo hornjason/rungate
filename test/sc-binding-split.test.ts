@@ -649,7 +649,12 @@ const UNCLAIMED_RATCHET = 150;
 // issue open/edit is a generated-workflow step plus a CLI flag, which no
 // registered pattern expresses; the SC-2832 describe in
 // test/criterion-label-workflow.test.ts names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 236;
+// 237: SC-2814 (#2890) ticked by `sync-sc-status --only SC-2814` — the
+// proof chain and ADR links derived per feature, with each link's source row
+// and class, a reading of a planted repository that no registered pattern
+// expresses; the SC-2814 describe in test/feature-proof.test.ts names it
+// (2026-12-01).
+const CLAIMED_UNBINDABLE = 237;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
