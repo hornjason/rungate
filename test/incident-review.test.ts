@@ -51,7 +51,7 @@ function templateSkeleton(guide: string): string | null {
 
 /** What the one reader makes of a review: its title, header-table rows and `## ` sections. */
 interface Reading {
-  /** The first `# ` line outside a fence, trimmed; null when there is none. */
+  /** The first `# ` line outside a fence and before the first `## ` heading, trimmed; null when there is none. */
   title: string | null;
   /** `## ` headings outside fences, in order. */
   headings: string[];
@@ -175,7 +175,9 @@ const AUTOLINK = /^<(?:(?:https?|ftp|mailto|file):[^\s<>]+|[^\s<>@]+@[^\s<>]+)>[
  * fence-free text, which is what the reader's `text` is.
  */
 function unanswered(text: string): boolean {
-  return text.split("\n").every((line) => {
+  // An HTML comment renders as nothing, however many lines it spans or whether it closes.
+  const shown = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  return shown.split("\n").every((line) => {
     const bare = line
       .trim()
       .replace(/^(?:(?:[-*+>]|\d+[.)])\s*)+/, "")
@@ -447,6 +449,9 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(unanswered("<what:happened>")).toBe(true);
     expect(unanswered("<https://example.com/x>")).toBe(false);
     expect(tableRows("# T\n\n| Found | 2026-10-28 | by CI |\n").get("Found")).toBe("2026-10-28");
+    expect(unanswered("<!--\nthe real answer is commented out\n-->")).toBe(true);
+    expect(unanswered("<!-- unclosed\nstill hidden")).toBe(true);
+    expect(unanswered("<!-- note -->\nAn answer.")).toBe(false);
     // Tilde fences hide a heading; an indented heading is still a heading.
     expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
     expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
