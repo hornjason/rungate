@@ -440,7 +440,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     script: "scripts/revert-rate.ts",
     summary: "Reverts per merge over a window, beside the git command",
     usage:
-      "rungate revert-rate [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] [--ref <ref>] [--project-root <dir>] [--json]   " +
+      "rungate revert-rate [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] [--ref <ref>] [--project-root <dir>] [--tiers] [--json]   " +
       "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)",
   },
   // #3231: CRC-M10's two rates over two windows, and whether either rose.
