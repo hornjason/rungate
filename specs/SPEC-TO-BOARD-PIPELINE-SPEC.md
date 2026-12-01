@@ -677,3 +677,11 @@ acceptance test, so it is also the honest answer to *when is the engine done*
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
+- [ ] SC-2831: Ready draws an issue with no milestone when nothing open blocks it, nobody is assigned and it does not carry `needs-criterion`, ranked after every eligible issue in a placed phase and oldest first among its kind; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      needs: test
+      placement: Phase 7
+- [ ] SC-2832: An open issue whose body names criteria an opted-in spec places in one phase is moved into that phase's milestone when the issue is opened or edited, by the same `plan-issues --place` decider the push to `specs/` runs, and a phase whose milestone is closed is treated as one with no milestone: the issue is left where it is and named, never moved into the closed milestone (ADR-035)
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      needs: test
+      placement: Phase 7
