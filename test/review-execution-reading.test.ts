@@ -44,7 +44,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -897,7 +897,7 @@ describe("#3253: reads outside the checkout are neutral only under the job's inp
   // scope by absolute path, as a Read or a Grep there would be. A pattern that
   // climbs out (absolute, or a `..` segment) cannot be placed from its path, so
   // its reach is unresolved.
-  test("NS-18: a Glob is names only inside the checkout or the inputs, and outside the scope anywhere else", () => {
+  test("NS-14b: a Glob is names only inside the checkout or the inputs, and outside the scope anywhere else", () => {
     const inside = scopeReadsReading({
       executionFileRaw: sessionOf([
         ...CONFINED_CALLS,
@@ -1112,6 +1112,37 @@ describe("#3253: the CLI takes a narrowed round's scope, through the bin", () =>
     const noRoot = json(["--execution-file", confinedRun, ...withoutRoot]);
     expect(noRoot.reading.outcome).toBe("UNMEASURED");
     expect(noRoot.reading.reasons).toEqual(["CHECKOUT_ROOT_UNUSABLE"]);
+  });
+
+  // PR #3279 review, round 2: the reader is pure over path strings, so a
+  // changed file that is a symlink — or that sits under a symlinked directory —
+  // would read as the changed file while the Read returned whatever the link
+  // points at. The CLI has the checkout, so it drops every scope entry whose
+  // real path is not its own path, and a read of it is outside the scope. The
+  // checkout itself sits under macOS's /var -> /private/var link, so the root's
+  // own real path is not mistaken for a link in the entry.
+  test("NS-24: a scope entry reached through a symlink admits nothing, so a read of it is WIDENED", () => {
+    const secret = join(base, "outside-secret");
+    writeFileSync(secret, "s\n");
+    mkdirSync(join(base, "outside-dir"));
+    writeFileSync(join(base, "outside-dir", "y.ts"), "y\n");
+    symlinkSync(secret, join(checkout, "lib", "link.ts"));
+    symlinkSync(join(base, "outside-dir"), join(checkout, "linkdir"));
+    const linked = join(prep, "linked-changed.txt");
+    writeFileSync(linked, "lib/a.ts\nlib/link.ts\nlinkdir/y.ts\n");
+    const run = transcript("linked.json", [
+      { name: "Read", input: { file_path: join(checkout, "lib/a.ts") } },
+      { name: "Read", input: { file_path: join(checkout, "lib/link.ts") } },
+      { name: "Read", input: { file_path: join(checkout, "linkdir/y.ts") } },
+    ]);
+    const args = scopeArgs.map((a, i) => (scopeArgs[i - 1] === "--changed-files" ? linked : a));
+    const r = json(["--execution-file", run, ...args]);
+    expect(r.reading.outcome).toBe("WIDENED");
+    expect(r.reading.inScope).toEqual(["lib/a.ts"]);
+    expect(r.reading.outsideScope).toEqual([
+      { tool: "Read", path: "lib/link.ts" },
+      { tool: "Read", path: "linkdir/y.ts" },
+    ]);
   });
 
   test("NS-22: without --scope-json, the report gains the scope reading after the census", () => {

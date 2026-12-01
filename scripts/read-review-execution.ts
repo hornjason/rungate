@@ -68,12 +68,14 @@
  * census's. Without it the report gains the scope lines after the census.
  *
  * The reader is pure over path strings, so it cannot tell `lib` the directory
- * from a file. This script has the checkout, so it drops every scope entry
- * that is a directory there before the call (review of #3254).
+ * from a file, nor a file from a symlink to one outside the checkout. This
+ * script has the checkout, so before the call it drops every scope entry that
+ * is a directory there (review of #3254) or that is reached through a symlink
+ * (review of #3279).
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import {
   REVIEW_UNMEASURED_EXIT,
   carriedFilesFromCarry,
@@ -154,7 +156,30 @@ const scope =
             return false;
           }
         };
-        const files = (list: string[]) => list.filter(p => !isDirectory(p));
+        // A Read follows a symlink, so an entry reached through one — the
+        // file itself or any directory above it — would read as the changed
+        // file while returning whatever the link points at (PR #3279 review).
+        // Such an entry admits nothing. The root's own real path is taken
+        // first, so a checkout under a linked directory (macOS's /var) is not
+        // mistaken for a link in the entry. A path that does not exist (a
+        // file the diff deleted) has nothing to follow and is kept; any other
+        // failure to resolve drops the entry, which errs toward WIDENED.
+        const realRoot = (() => {
+          try {
+            return root === "" ? "" : realpathSync(root);
+          } catch {
+            return "";
+          }
+        })();
+        const reachedThroughALink = (p: string) => {
+          if (realRoot === "") return false;
+          try {
+            return realpathSync(resolve(root, p)) !== resolve(realRoot, relative(resolve(root), resolve(root, p)));
+          } catch (e) {
+            return (e as NodeJS.ErrnoException).code !== "ENOENT";
+          }
+        };
+        const files = (list: string[]) => list.filter(p => !isDirectory(p) && !reachedThroughALink(p));
         const changedRaw = readOrNull(flag("changed-files"));
         const changed = changedRaw === null ? null : changedRaw.split(/\r?\n/).filter(l => l !== "");
         return scopeReadsReading({
