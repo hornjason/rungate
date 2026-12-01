@@ -39,7 +39,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-describe("#3365 / CRC-A8: collecting a window of ledgers", () => {
+describe("#3365: collecting a window of ledgers", () => {
   const bot = (body: string, id = 1) => ({ id, body, login: "github-actions[bot]", type: "Bot" });
   const person = (body: string, id = 2) => ({ id, body, login: "somebody", type: "User" });
 
@@ -122,6 +122,15 @@ describe("#3365 / CRC-A8: collecting a window of ledgers", () => {
     expect(() => writeLedgerFiles(out, [{ pr: "2", body: ledger("new") }])).toThrow(/already holds 1 ledger file/);
     expect(readdirSync(out)).toEqual(["pr-1.md"]);
   });
+
+  test("CL-8: a write that fails partway leaves none of this call's files behind", () => {
+    const out = join(dir, "partial");
+    mkdirSync(out, { recursive: true });
+    // pr-2.md is a directory, so the second write throws after pr-1.md is on disk.
+    mkdirSync(join(out, "pr-2.md"));
+    expect(() => writeLedgerFiles(out, [{ pr: "1", body: ledger("a") }, { pr: "2", body: ledger("b") }])).toThrow();
+    expect(readdirSync(out)).toEqual(["pr-2.md"]);
+  });
 });
 
 /**
@@ -129,7 +138,7 @@ describe("#3365 / CRC-A8: collecting a window of ledgers", () => {
  * (`--slurp` pages), the bot rule, and "a failed fetch writes nothing" are
  * properties of the script's own flow, so they are observed there.
  */
-describe("#3365 / CRC-A8: scripts/collect-review-ledgers.ts", () => {
+describe("#3365: scripts/collect-review-ledgers.ts", () => {
   const SCRIPT = join(import.meta.dir, "..", "scripts", "collect-review-ledgers.ts");
   let fake: string;
   beforeAll(() => {
@@ -186,6 +195,18 @@ esac
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("UNMEASURED");
     expect(r.stderr).toContain("11");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("CS-3: a flag given as --name=value is refused, not read as absent", () => {
+    const fix = setup("eq", [10], { 10: [[comment(ledger("a"))]] });
+    const out = join(dir, "cs3");
+    const r = spawnSync("bun", [SCRIPT, "--out", out, "--limit=5"], {
+      encoding: "utf-8",
+      env: { ...process.env, PATH: `${fake}:${process.env.PATH}`, FIX: fix },
+    });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("--limit takes its value as the next argument");
     expect(existsSync(out)).toBe(false);
   });
 });

@@ -27,6 +27,7 @@ function fail(message: string): never {
 
 const args = process.argv.slice(2);
 const flagValue = (name: string): string | null => {
+  if (args.some(a => a.startsWith(`${name}=`))) fail(`${name} takes its value as the next argument, not with =`);
   const at = args.indexOf(name);
   if (at === -1) return null;
   const value = args[at + 1];

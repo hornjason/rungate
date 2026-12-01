@@ -19,7 +19,7 @@
  * - **An empty window is UNMEASURED**, as is a window where no pull request
  *   carried a ledger: "nothing recurs" needs something that was read.
  */
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 
 import {
@@ -90,9 +90,17 @@ export function writeLedgerFiles(dir: string, ledgers: ReadonlyArray<{ pr: strin
     }
   }
   mkdirSync(dir, { recursive: true });
-  return ledgers.map(l => {
-    const path = join(dir, `pr-${l.pr}.md`);
-    writeFileSync(path, l.body);
-    return path;
-  });
+  const written: string[] = [];
+  try {
+    for (const l of ledgers) {
+      const path = join(dir, `pr-${l.pr}.md`);
+      writeFileSync(path, l.body);
+      written.push(path);
+    }
+  } catch (e) {
+    // A partial window would be globbed as a whole one: take back what this call wrote.
+    for (const p of written) rmSync(p, { force: true });
+    throw e;
+  }
+  return written;
 }

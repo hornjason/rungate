@@ -1488,8 +1488,8 @@ CRC-N3 puts the duty on the **reviewer**: flag the class. CRC-A8 *would*
 cover **cross-PR** recurrence — a repeated finding becoming a rule or a
 lint — but **it is unticked and nothing runs it**: since #3318,
 `lib/review-repeat-sink.ts` routes ledger findings through
-`lib/rule-promotion.ts` into an instruction file, but nothing collects the
-ledgers or runs the script. So the cross-PR half is built, not operating. Between
+`lib/rule-promotion.ts` into an instruction file, but nothing runs the collector
+(`scripts/collect-review-ledgers.ts`, #3365) or the script on a schedule. So the cross-PR half is built, not operating. Between
 them sits the case that actually costs rounds here — **the author fixing one
 instance of a class inside a single pull request, while the siblings sit
 untouched in the same file** — and, until CRC-N7, no criterion owned it.
