@@ -1825,7 +1825,7 @@ describe("#2037 / #2430: the reported focus, and the placed phases Ready draws f
     expect(a.why, "the report must say WHY the payload is the focus").toContain(ENGINE);
   });
 
-  test("#2037: nothing in any phase means no focus — Ready stays empty", () => {
+  test("#2037: nothing in any phase means no focus — and unplaced work still fills Ready (ADR-035)", () => {
     const a = activeMilestone(open(null, null), ENGINE);
     expect(a.title).toBeNull();
     const scoped = scopedCandidates([item(1, null, ["engine"]), item(2, null)], a, NO_WORK_NEXT);

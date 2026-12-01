@@ -2521,18 +2521,20 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
-  test("#2430: a payload-phase incumbent keeps its slot and an unplaced one is demoted, end to end", async () => {
+  test("#2430 / SC-2831: a payload-phase incumbent and an unplaced one keep their slots; a held-out unplaced one is demoted, end to end", async () => {
     // BR-76's board. Before #2430 the payload incumbent (#1764 was this card)
     // was demoted because engine work was open elsewhere; ADR-021 makes phase
-    // an order, not a gate, so only the card no milestone places goes back.
+    // an order, not a gate. ADR-035 makes an unplaced card stay too, unless it
+    // carries needs-criterion or the status-view label.
     const fake = startFakeGitHub(
       plan({
         items: [
           { itemId: "PVTI_b", number: 202, status: "Ready", blockedBy: 0, assignees: 0, milestone: "Convergence Phase 3" },
-          { itemId: "PVTI_d", number: 404, status: "Ready", blockedBy: 0, assignees: 0, milestone: null },
+          { itemId: "PVTI_d", number: 404, status: "Ready", blockedBy: 0, assignees: 0, milestone: null, labels: [NEEDS_CRITERION_LABEL] },
+          { itemId: "PVTI_e", number: 505, status: "Ready", blockedBy: 0, assignees: 0, milestone: null },
           { itemId: "PVTI_c", number: 303, status: "In progress", blockedBy: 0, assignees: 1, milestone: FOCUS },
         ],
-        openIssues: [202, 303, 404],
+        openIssues: [202, 303, 404, 505],
       }),
     );
     try {
@@ -2563,10 +2565,43 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     try {
       const { code, out } = await run(fake, ["--top-up", "--write"]);
       expect(code, out).toBe(0);
-      expect(out, "a later phase is not a reason to wait").not.toContain("wait because no phase milestone places them");
+      expect(out, "a later phase is not a reason to wait").not.toContain("held out of Ready");
       expect(fake.writes, out).toEqual([
         { itemId: "PVTI_a", optionId: READY_OPT, fieldId: FIELD, projectId: PROJECT },
       ]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("SC-2831: a top-up with no placed work draws the unplaced cards, and holds the held-out ones back, end to end", async () => {
+    const card = (number: number, labels: readonly string[], milestone: string | null) => ({
+      itemId: `PVTI_${number}`,
+      number,
+      status: "Backlog",
+      blockedBy: 0,
+      assignees: 0,
+      milestone,
+      labels,
+    });
+    const fake = startFakeGitHub(
+      plan({
+        delivered: 0,
+        items: [
+          card(101, [STATUS_VIEW_LABEL], null),
+          card(102, [NEEDS_CRITERION_LABEL], null),
+          card(103, [], null),
+        ],
+        openIssues: [101, 102, 103],
+      }),
+    );
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(out, "the two held-out cards are counted, with the reason").toContain(
+        "2 eligible issue(s) are held out of Ready",
+      );
+      expect(fake.writes, out).toEqual([{ itemId: "PVTI_103", optionId: READY_OPT, fieldId: FIELD, projectId: PROJECT }]);
     } finally {
       await fake.stop();
     }

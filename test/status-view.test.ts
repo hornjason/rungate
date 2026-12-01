@@ -599,7 +599,7 @@ describe("#2097 review round 2", () => {
       ["issue", "edit", "77"],
       ["issue", "pin", "77"],
     ]);
-    expect(calls.some(c => c[1] === "create")).toBe(false);
+    expect(calls.some(c => c[0] === "issue" && c[1] === "create")).toBe(false);
     // The warning is an annotation GitHub reads: on its own line.
     expect(r.message.split("\n").some(l => l.startsWith("::warning"))).toBe(true);
   });
