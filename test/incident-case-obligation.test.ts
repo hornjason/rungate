@@ -419,4 +419,22 @@ describe("CRC-M3: every new revert adds a case — this branch: every merged pul
     expect(r.base).toBe("origin/main");
     expect(r.missing, r.missing.join("\n")).toEqual([]);
   }, CASE_TIMEOUT);
+
+  test("IO-23: the control — the same check goes red on a branch that reverts a merged pull request and adds no row, and green once the row is added", () => {
+    const { dir, merged } = repoWithMergedPr("crc-m3-control");
+    revert(dir, merged);
+    const red = read(dir);
+    expect(red.reading).toBe("READ");
+    if (red.reading !== "READ") return;
+    expect(red.missing).toHaveLength(1);
+    expect(red.missing[0]).toContain("#12");
+
+    writeSet(dir, [revertRow(12)]);
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "Add the incident row for #12"]);
+    const green = read(dir);
+    expect(green.reading).toBe("READ");
+    if (green.reading !== "READ") return;
+    expect(green.missing).toEqual([]);
+  }, CASE_TIMEOUT);
 });
