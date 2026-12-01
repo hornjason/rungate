@@ -1,11 +1,11 @@
 ---
-description: Every new incident adds a row to the incident case set and a review that names the layer that should have caught it; only a person confirms a row
+description: An incident a merged pull request caused adds a row to the incident case set, every incident gets a review that names the layer that should have caught it, and only a person confirms a row
 doc-type: reference
 status: active
 updated: 2026-12-01
 ---
 
-## Every new incident adds a case
+## An incident a pull request caused adds a case
 
 A pull request that reverts, or fixes forward, a defect another merged pull
 request put on `main` adds that incident's row to

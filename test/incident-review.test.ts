@@ -81,9 +81,17 @@ function sectionBody(doc: string, heading: string): string | null {
   return start < 0 ? null : lines.slice(start, end).join("\n").trim();
 }
 
-/** Blank, or only a stub such as `TBD`, `TODO` or `?`: either way it answers nothing. */
+/**
+ * Blank, or only a stub such as `TBD`, `TODO` or `?`: either way it answers
+ * nothing. Fence lines are not an answer, so an empty fence, or one holding
+ * only a stub, is blank too.
+ */
 function unanswered(text: string): boolean {
-  return /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(text.trim());
+  const prose = text
+    .split("\n")
+    .filter((l) => !l.trimStart().startsWith("```"))
+    .join("\n");
+  return /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(prose.trim());
 }
 
 /** The skeleton's own `<…>` placeholders, so `Array<string>` in a review is not one. */
@@ -91,12 +99,15 @@ function placeholders(skeleton: string): string[] {
   return [...new Set([...skeleton.matchAll(/<[^>\n]+>/g)].map((m) => m[0]))];
 }
 
-/** `| label | value |` rows of the header table, outside fences, label → value. */
+/**
+ * `| label | value |` rows outside fences, label → value. The first row of a
+ * label wins: the header table comes first, so a later table cannot answer it.
+ */
 function tableRows(doc: string): Map<string, string> {
   const rows = new Map<string, string>();
   for (const m of stripFences(doc).matchAll(/^\|([^|\n]*)\|([^|\n]*)\|\s*$/gm)) {
     const label = m[1].trim();
-    if (label && !/^-+$/.test(label)) rows.set(label, m[2].trim());
+    if (label && !/^-+$/.test(label) && !rows.has(label)) rows.set(label, m[2].trim());
   }
   return rows;
 }
@@ -226,6 +237,15 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(reviewViolations(good.replace("| 2026-10-28 |", "| todo. |"), skeleton, layers)).toEqual([
       "blank table row: Found",
     ]);
+    // So does a fence with nothing, or only a stub, inside it.
+    for (const fence of ["```\n```", "```\nTBD\n```"]) {
+      expect(reviewViolations(good.replace("A thing, typed Array<string>.", fence), skeleton, layers)).toEqual([
+        "blank section: What broke",
+      ]);
+    }
+    // A later table's row of the same label does not answer the header's blank one.
+    const later = `${good.replace("| 2026-10-28 |", "|  |")}\n| | |\n|---|---|\n| Found | 2026-10-28 |\n`;
+    expect(reviewViolations(later, skeleton, layers)).toEqual(["blank table row: Found"]);
   });
 
   test("IR-8: a layer answer that names no spec layer, has no bold label, or gives no reason is refused", () => {
@@ -241,6 +261,9 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
       "the layer answer gives no reason",
     ]);
     expect(reviewViolations(good.replace(" Because.", " TBD"), skeleton, layers)).toEqual([
+      "the layer answer gives no reason",
+    ]);
+    expect(reviewViolations(good.replace(" Because.", "\n\n```\n```"), skeleton, layers)).toEqual([
       "the layer answer gives no reason",
     ]);
   });
