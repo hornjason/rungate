@@ -220,7 +220,45 @@ export const PINNING: readonly ActionPin[] = [
     resolvedOn: GOOGLE_AUTH_ACTION_RESOLVED_ON,
     why: "third-party, and it is the step that mints the federated credential — a repointable tag on the one action holding the token is the pin that matters most (#631)",
   },
+  // #3156, ADR-032 decision 2: the CodeQL pass in security-review.yml. Not in
+  // `actions/*`, so it is pinned to a full SHA, which also means Renovate
+  // leaves it alone and it moves with the rungate pin (ADR-031 decision 2).
+  // `init` and `analyze` are two paths in ONE repository and carry one commit:
+  // a split pin would run an init and an analyze from different releases.
+  // `refs/tags/v4` is an ANNOTATED tag here (`object.type` is `tag`), so its
+  // `.object.sha` is a tag object, not a commit. Dereferenced both ways, and
+  // they agreed on v4.39.5:
+  //   gh api repos/github/codeql-action/git/tags/bf58c2ac1f8060aa73f1225f461c80391348076a --jq .object.sha
+  //   gh api repos/github/codeql-action/commits/v4 --jq .sha
+  {
+    action: "github/codeql-action/init",
+    style: "sha",
+    version: "v4",
+    sha: "915412ff23e8b7659517e607487dbeae018f2934",
+    resolvedOn: "2026-12-01", // the day `commits/v4` was read for #3156
+    why: "third-party, and it decides what the security pass analyses — a repointable tag would change a consumer's required check without a commit saying so (ADR-032)",
+  },
+  {
+    action: "github/codeql-action/analyze",
+    style: "sha",
+    version: "v4",
+    sha: "915412ff23e8b7659517e607487dbeae018f2934",
+    resolvedOn: "2026-12-01", // the day `commits/v4` was read for #3156
+    why: "third-party, and it uploads the results the CodeQL check is built from, with security-events: write — the same release as init, never a tag (ADR-032)",
+  },
 ] as const;
+
+/**
+ * The repository an action lives in: its first two path segments.
+ *
+ * `github/codeql-action/init` is the `init` directory of
+ * `github/codeql-action`, and a question about its tag is asked of the
+ * repository. `repos/github/codeql-action/init/commits/v4` is not an
+ * endpoint (#3156).
+ */
+export function actionRepo(action: string): string {
+  return action.split("/").slice(0, 2).join("/");
+}
 
 /** A full commit SHA, which is the only `uses:` form a publisher cannot repoint. */
 export const FULL_SHA = /^[0-9a-f]{40}$/;

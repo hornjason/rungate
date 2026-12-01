@@ -87,7 +87,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { actionRef, BUMP_PROCEDURE, PINNING } from "../lib/workflow-actions";
+import { actionRef, actionRepo, BUMP_PROCEDURE, PINNING } from "../lib/workflow-actions";
 import { createCiWorkflows } from "../lib/scaffold/steps";
 
 const ROOT = join(import.meta.dir, "..");
@@ -211,15 +211,17 @@ describe("#789 AC-3: the procedure reaches an operator, proved by provoking the 
     const bin = join(dir, "bin");
     mkdirSync(bin, { recursive: true });
     const gh = join(bin, "gh");
-    // Keyed on the action name as it appears in the `repos/<action>/…` path
-    // the script asks for, so the stub answers per action rather than per
-    // call. An unmatched call exits non-zero rather than printing a default:
-    // a stub that answers a question nobody asked it is a stub that hides a
-    // changed call site.
+    // Keyed on the exact `repos/<repository>/commits/<tag>` path the script
+    // asks for, so the stub answers per action rather than per call. The
+    // repository, not the action: `github/codeql-action/init` and `/analyze`
+    // are two paths in one repository and share its tag (#3156), so asking
+    // about `repos/github/codeql-action/init/…` matches no arm. An unmatched
+    // call exits non-zero rather than printing a default: a stub that answers
+    // a question nobody asked it is a stub that hides a changed call site.
     const arms = PINNING.filter(a => a.style === "sha")
       .map(a => {
         const sha = moved && moved.action === a.action ? moved.sha : a.sha!;
-        return `  *${a.action}*) printf '%s\\n' ${JSON.stringify(sha)} ;;`;
+        return `  *"repos/${actionRepo(a.action)}/commits/${a.version} "*) printf '%s\\n' ${JSON.stringify(sha)} ;;`;
       })
       .join("\n");
     writeFileSync(
