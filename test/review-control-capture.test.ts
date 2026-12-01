@@ -498,9 +498,10 @@ describe("#3215: a round whose remedies the ledger dropped does not read as no r
     expect(Object.keys(JSON.parse(capture(unmarked(), 3).payload!))).toEqual(["verdict", "findings"]);
   });
 
-  test("the marker changes the remedy reading and no outcome", () => {
-    // A stripped round on a clean subject, its one finding advisory: QUIET
-    // either way, because no remedy is read on a finding that hit no plant.
+  test("a stripped round is captured and scored, not refused: a clean subject still reads QUIET", () => {
+    // Guards the other option the issue offered, refusing a marked round,
+    // which would leave no payload to score. The marker cannot change this
+    // outcome either way: no remedy is read on a finding that hit no plant.
     const body = ledgerBody([round(4, [ledgerFinding({ severity: "low" })], { verdict: "PASS", [MARK]: true })]);
     const r = readReviewControl(CLEAN, capture(body, 4).payload!, "probe@0");
     expect([r.outcome, r.remedy, r.passed]).toEqual(["QUIET", null, true]);

@@ -12912,7 +12912,7 @@ if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
 fi
 # #1528: remedies go before history. A dropped remedy leaves a marker its
 # reader honours (the negative control reads it UNMEASURED, #3215) and an
-# evicted round leaves nothing, so on the first overflow every round's remedies
+# evicted round leaves only a count, so on the first overflow every round's remedies
 # are removed WHOLE, each such entry marked, at the SAME window, before any
 # round is evicted. With none to remove, eviction and the floor run as before.
 if [ "\${remedies_dropped}" = no ]; then
