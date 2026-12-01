@@ -1,6 +1,15 @@
 {
   "claims": [
     {
+      "owner": "w/3192-rg-w24",
+      "paths": [
+        "lib/issue-file-overlap.ts",
+        "scripts/work-status.ts",
+        "test/work-status-marked-files.test.ts"
+      ],
+      "issue": 3192
+    },
+    {
       "owner": "w/3105-rg-w14",
       "paths": [
         "scripts/revert-rate.ts",
