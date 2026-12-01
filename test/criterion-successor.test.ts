@@ -492,7 +492,7 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     expect(r.out).toContain("API rate limit exceeded");
   });
 
-  // #3351: "Leave as is" has to be a state the tracker keeps. #3258 (CRC-H2)
+  // #3351: "Leave as is" has to be a state the tracker keeps. #3258
   // was closed as not planned at 16:45Z and #3349 was filed for it at 16:46Z.
   test("#3351: a not-planned close newer than a completed one defers the criterion: nothing is filed for it", async () => {
     const declined: Closed = { number: 12, title: "leave it", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", ...OWNER };
