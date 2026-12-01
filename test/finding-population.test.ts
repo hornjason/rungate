@@ -30,7 +30,7 @@
  * nothing adds the two together.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -52,6 +52,29 @@ import {
 import { productionSuppression } from "../lib/ai-review-suppression";
 
 const ROOT = join(import.meta.dir, "..");
+
+/** GitHub's limit on one expression, `ExpressionConstants.MaxLength` in actions/runner. */
+const GITHUB_MAX_EXPRESSION_LENGTH = 21000;
+
+/**
+ * The length of the expression GitHub builds from a workflow string, or null
+ * when the string carries no `${{ }}` and stays a literal.
+ */
+function githubExpressionLength(raw: string): number | null {
+  const parts = raw.split(/\$\{\{([\s\S]*?)\}\}/);
+  if (parts.length === 1) return null;
+  let literal = "";
+  const args: string[] = [];
+  parts.forEach((part, i) => {
+    if (i % 2 === 1) {
+      literal += `{${args.length}}`;
+      args.push(part.trim());
+    } else {
+      literal += part.replace(/'/g, "''").replace(/\{/g, "{{").replace(/\}/g, "}}");
+    }
+  });
+  return `format('${literal}'${args.map(a => `, ${a}`).join("")})`.length;
+}
 
 /**
  * #1883: a cited file whose lines carry `<mark-k>` exactly k times, k = 1..12,
@@ -235,6 +258,46 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
       expect(e, `example "${e}" is not a kebab-case slug`).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
       expect(e.length).toBeLessThanOrEqual(AI_REVIEW_DEFECT_CLASS_MAX_LENGTH);
     }
+  });
+
+  // FP-24 (#3176): GitHub refuses a whole workflow file when one string that
+  // carries a `${{ }}` becomes an expression over 21,000 characters. The
+  // template reader rewrites such a string as `format('<literal>', <expr>…)`,
+  // doubling every `'`, `{` and `}` in the literal (actions/runner,
+  // TemplateReader.cs), and `ExpressionConstants.MaxLength` is 21000. The
+  // review prompt carries six path expressions, so the whole prompt is one
+  // expression. #3176's first push took it to 21,408: ai-review.yml was
+  // rejected, no job ran, and the pull request waited on a required check
+  // that could never report.
+  test("FP-24: the expression length is GitHub's: the literal escaped, each expression an argument", () => {
+    expect(githubExpressionLength("no expression here")).toBeNull();
+    expect(githubExpressionLength("a'b {c} ${{ x.y }}/z")).toBe("format('a''b {{c}} {0}/z', x.y)".length);
+  });
+
+  test("FP-24: no prompt or workflow string is longer than GitHub's expression limit", () => {
+    const prompt = githubExpressionLength(buildReviewPrompt());
+    expect(prompt, "the prompt carries no expression, so this case measures nothing").not.toBeNull();
+    expect(prompt!, "buildReviewPrompt() is past GitHub's expression limit").toBeLessThanOrEqual(GITHUB_MAX_EXPRESSION_LENGTH);
+
+    const dir = join(ROOT, ".github", "workflows");
+    const over: string[] = [];
+    let longest = 0;
+    for (const name of readdirSync(dir).filter(n => /\.ya?ml$/.test(n))) {
+      const visit = (v: unknown): void => {
+        if (typeof v === "string") {
+          const n = githubExpressionLength(v);
+          if (n === null) return;
+          longest = Math.max(longest, n);
+          if (n > GITHUB_MAX_EXPRESSION_LENGTH) over.push(`${name}: ${n}`);
+        } else if (v && typeof v === "object") {
+          Object.values(v).forEach(visit);
+        }
+      };
+      visit(Bun.YAML.parse(readFileSync(join(dir, name), "utf-8")));
+    }
+    // The walk has to reach the prompt, or an empty `over` says nothing.
+    expect(longest, "the walk never reached the review prompt").toBeGreaterThanOrEqual(prompt!);
+    expect(over).toEqual([]);
   });
 
   // FP-22 (#1528): the prompt's one sentence about which members may be left
