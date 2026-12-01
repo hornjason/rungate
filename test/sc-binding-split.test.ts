@@ -658,7 +658,14 @@ const UNCLAIMED_RATCHET = 150;
 // and class, a reading of a planted repository that no registered pattern
 // expresses; the SC-2814 describe in test/feature-proof.test.ts names it
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 238;
+// 239: CRC-B1 (#3393) ticked by `sync-sc-status --only CRC-B1` — the reviewer
+// reads the diff against the PR's stated intent, a reading of a generated
+// workflow's step and of banked reviewer draws that no registered pattern
+// expresses; the AC-S8 describe in test/ai-review-rounds-step.test.ts names
+// it, and the ninth-readings describe in test/review-negative-control.test.ts
+// refuses the tick unless an answer-free reading clears #2586's floor
+// (2026-12-01).
+const CLAIMED_UNBINDABLE = 239;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

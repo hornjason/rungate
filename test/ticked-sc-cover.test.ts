@@ -370,7 +370,6 @@ const BARE_SYNC_BANKED: readonly string[] = [
   // Claimed on purpose by tests of partial work, while the spec's own entry
   // says the box stays open.
   "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-A4",
-  "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-B1",
   "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-B4",
   "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-N2",
   // A claim or a conformity pass that may say less than the criterion asks.
