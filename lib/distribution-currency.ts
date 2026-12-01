@@ -239,7 +239,7 @@ export function currencyReportLines(c: DistributionCurrency): string[] {
  * The verdict the release job takes on the version it has just published (#3347).
  *
  * `--pending-ok` excuses ONE state: the registry not yet serving the version,
- * seen as an UNMEASURED reading whose every cause is `REGISTRY`. Propagation
+ * seen as an UNMEASURED reading whose every cause is `REGISTRY` and whose every reason is a 404. Propagation
  * took 16 minutes on v0.8.1, and a red job after `npm publish` is read by
  * `scripts/release-wait.ts` as SPENT for a version that shipped. That state is
  * returned as a `warning` naming UNMEASURED, never as silence. `STALE` — the
@@ -253,7 +253,11 @@ export function releaseCurrencyVerdict(
   const refusal = currencyRefusal(c);
   if (refusal === null) return { refusal: null, warning: null };
   const pending =
-    opts.pendingOk && c.reading === "UNMEASURED" && c.causes.length > 0 && c.causes.every(x => x === "REGISTRY");
+    opts.pendingOk && c.reading === "UNMEASURED" && c.causes.length > 0 &&
+    c.causes.every(x => x === "REGISTRY") &&
+    // Only a 404 means "not served yet"; an unreadable tarball or a 5xx is a reading not taken.
+    c.unmeasuredReasons.length > 0 &&
+    c.unmeasuredReasons.every(r => r.startsWith("registry returned 404 "));
   if (!pending) return { refusal, warning: null };
   return {
     refusal: null,

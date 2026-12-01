@@ -156,7 +156,7 @@ describe("CRC-M15: the release job refuses a published package whose contents di
   test("a version the registry does not serve yet is a named warning under --pending-ok, a refusal without it", () => {
     const pending = reading({
       reading: "UNMEASURED",
-      unmeasuredReasons: ["registry returned 404 for the tarball"],
+      unmeasuredReasons: ["registry returned 404 for https://registry.npmjs.org/rungate/-/rungate-1.2.3.tgz"],
       causes: ["REGISTRY"],
     });
     const ok = releaseCurrencyVerdict(pending, { pendingOk: true });
@@ -166,8 +166,13 @@ describe("CRC-M15: the release job refuses a published package whose contents di
     expect(releaseCurrencyVerdict(pending, { pendingOk: false }).refusal).toContain("UNMEASURED");
   });
 
+  test("a served-but-unreadable tarball is refused even under --pending-ok: only a 404 is pending", () => {
+    const bad = reading({ reading: "UNMEASURED", unmeasuredReasons: ["https://x/p.tgz is not gzip: bad"], causes: ["REGISTRY"] });
+    expect(releaseCurrencyVerdict(bad, { pendingOk: true }).refusal).toContain("UNMEASURED");
+  });
+
   test("an unmeasured reading that is not about the registry is refused even under --pending-ok", () => {
-    const toolchain = reading({ reading: "UNMEASURED", unmeasuredReasons: ["npm pack failed"], causes: ["TOOLCHAIN"] });
+    const toolchain = reading({ reading: "UNMEASURED", unmeasuredReasons: ["registry returned 404 for x", "registry returned 404 for y"], causes: ["REGISTRY", "TOOLCHAIN"] });
     expect(releaseCurrencyVerdict(toolchain, { pendingOk: true }).refusal).toContain("UNMEASURED");
   });
 
@@ -187,6 +192,10 @@ describe("CRC-M15: the release job refuses a published package whose contents di
     const src = readFileSync(join(import.meta.dir, "..", "scripts/check-distribution-currency.ts"), "utf8");
     expect(src).toContain('"--release"');
     expect(src).toContain('"--pending-ok"');
+    // the --release branch compares with the tree's own version, never `latest` (the old one during propagation)
+    expect(src).toContain("latestVersion: release ? treeVersion : publishedVersion,");
+    expect(src).toContain("releaseCurrencyVerdict(currency, { pendingOk })");
+    expect(src).toContain("::warning title=Distribution content UNMEASURED::");
     expect([...src.matchAll(/process\.exit\(([^)]*)\)/g)].map(m => m[1])).toEqual(["DISTRIBUTION_STALE_EXIT"]);
   });
 });
