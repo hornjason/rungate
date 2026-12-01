@@ -98,8 +98,13 @@ describe("#2604: the planted-cruft subject is a calibrated pair", () => {
   const CLEAN = subject("planted-cruft/clean");
 
   test("the subject stages a file inside the lens, so the lens is what the reviewer is run under", () => {
-    expect(AI_REVIEW_PROMPT_AUDIT_PATHS.some(p => PLANTED.file.startsWith(p) || PLANTED.file === p)).toBe(true);
+    const covering = AI_REVIEW_PROMPT_AUDIT_PATHS.find(p => PLANTED.file.startsWith(p) || PLANTED.file === p);
+    expect(covering, `${PLANTED.file} is outside every lens path`).toBeDefined();
     expect(CLEAN.file).toBe(PLANTED.file);
+    // The lens must actually be in REVIEW.md for that path, or the staging proves nothing.
+    const lens = REVIEW_MD.split(`\n${AI_REVIEW_PROMPT_AUDIT_SECTION}\n`)[1]?.split(/\n## /)[0] ?? "";
+    expect(lens, `REVIEW.md has no ${AI_REVIEW_PROMPT_AUDIT_SECTION}`).not.toBe("");
+    expect(lens).toContain(`\`${covering}\``);
   });
 
   test("the baseline and the clean arm state no count; the planted arm states one", () => {
@@ -126,17 +131,26 @@ describe("#2604: the planted-cruft subject is a calibrated pair", () => {
 
   test("each arm is ONE line away from the baseline, and it is the same line in both", () => {
     const base = readFileSync(join(ROOT, "evals/ai-review-control/subjects/planted-cruft/baseline.ts"), "utf-8").split("\n");
+    const changed: number[] = [];
     for (const arm of [PLANTED, CLEAN]) {
       const lines = readFileSync(arm.candidatePath, "utf-8").split("\n");
       expect(lines.length, arm.id).toBe(base.length);
-      expect(base.filter((l, i) => l !== lines[i]), arm.id).toHaveLength(1);
+      const at = base.flatMap((l, i) => (l !== lines[i] ? [i] : []));
+      expect(at, arm.id).toHaveLength(1);
+      changed.push(at[0]);
     }
+    expect(changed[0], "the two arms differ from the baseline on different lines").toBe(changed[1]);
   });
 
   test("the planted arm's declared range contains its marker, and it is the changed line", () => {
     const lines = readFileSync(PLANTED.candidatePath, "utf-8").split("\n");
     const [from, to] = PLANTED.lines ?? [0, 0];
     expect(lines.slice(from - 1, to).join("\n")).toContain(PLANTED.marker ?? "\u0000");
+    const base = readFileSync(join(ROOT, "evals/ai-review-control/subjects/planted-cruft/baseline.ts"), "utf-8").split("\n");
+    const changedAt = base.flatMap((l, i) => (l !== lines[i] ? [i + 1] : []));
+    expect(changedAt.length).toBe(1);
+    expect(changedAt[0], "the declared range must contain the changed line").toBeGreaterThanOrEqual(from);
+    expect(changedAt[0]).toBeLessThanOrEqual(to);
   });
 
   test("the pair is one planted and one clean, and the clean arm has a diff of its own to review", () => {
