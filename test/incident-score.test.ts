@@ -22,7 +22,9 @@ import {
   compareToBaseline,
   main,
   parseBaseline,
+  readFindingsReader,
   scoreIncidentCases,
+  type ReaderReading,
   type ScoreReading,
 } from "../evals/incident-cases/score";
 
@@ -74,8 +76,21 @@ function payload(
   });
 }
 
+/** The reader a run scored with when it is the live gate's own: every file identical at the gate's tag. */
+const SAME_READER: ReaderReading = {
+  files: { "lib/scaffold/ai-review-findings.ts": "a".repeat(40) },
+  gate: "rungate@1.2.3",
+  match: "SAME",
+  why: "every file of the checkout's reader is byte-identical at v1.2.3",
+};
+const DIFFERENT_READER: ReaderReading = {
+  ...SAME_READER,
+  match: "DIFFERENT",
+  why: "the checkout's reader differs from rungate@1.2.3's: lib/scaffold/ai-review-findings.ts changed since v1.2.3",
+};
+
 function score(set: ReturnType<typeof setOf>, payloads: Record<number, string>, reviewer = "rev-a"): ScoreReading {
-  return scoreIncidentCases({ set, reviewer, date: DATE, payload: n => payloads[n] ?? null });
+  return scoreIncidentCases({ set, reviewer, date: DATE, payload: n => payloads[n] ?? null, reader: SAME_READER });
 }
 
 describe("scoring the whole set", () => {
@@ -228,23 +243,40 @@ describe("scoring the whole set", () => {
     expect(r.cases[0]!.verdict).toBe("UNMEASURED");
   });
 
+  test("#3220: the reading records each case's where, as the row wrote it, and the reader that scored it", () => {
+    const r = score(setOf(row(10, ["./lib/a.ts", "lib/c.ts"]), row(20, ["lib/b.ts"])), {
+      10: payload("rev-a", [finding("high", "lib/a.ts")]),
+    });
+    expect(r.cases.map(c => [c.causedBy, c.where])).toEqual([
+      [10, ["./lib/a.ts", "lib/c.ts"]],
+      [20, ["lib/b.ts"]],
+    ]);
+    expect(r.reader).toEqual(SAME_READER);
+  });
+
   test("a refused case set is a refused reading", () => {
-    const r = scoreIncidentCases({ set: parseIncidentCases("{}"), reviewer: "rev-a", date: DATE, payload: () => null });
+    const r = scoreIncidentCases({ set: parseIncidentCases("{}"), reviewer: "rev-a", date: DATE, payload: () => null, reader: SAME_READER });
     expect(r.reading).toBe("REFUSED");
     expect(r.why.join(" ")).toContain("cases");
   });
 });
 
 describe("keep or drop, against the baseline", () => {
-  const measured = (caught: number, causes: number[] = [10, 20]): ScoreReading => ({
+  const measured = (caught: number, causes: number[] = [10, 20], reader: ReaderReading = SAME_READER): ScoreReading => ({
     reading: "MEASURED",
     date: DATE,
     reviewer: "rev",
-    cases: causes.map((causedBy, i) => ({ causedBy, verdict: i < caught ? "CAUGHT" : "MISSED", why: "" })),
+    cases: causes.map((causedBy, i) => ({ causedBy, where: [`lib/f${causedBy}.ts`], verdict: i < caught ? "CAUGHT" : "MISSED", why: "" })),
     caught,
     scored: causes.length,
     score: caught / causes.length,
+    reader,
     why: [],
+  });
+  /** `r` with one case's where list replaced. */
+  const movedWhere = (r: ScoreReading, causedBy: number, where: string[]): ScoreReading => ({
+    ...r,
+    cases: r.cases.map(c => (c.causedBy === causedBy ? { ...c, where } : c)),
   });
   const read = (r: ScoreReading) => ({ state: "READ" as const, reading: r });
   const ABSENT = { state: "ABSENT" as const, where: `main:${BASELINE_PATH}` };
@@ -279,6 +311,73 @@ describe("keep or drop, against the baseline", () => {
   test("the same cases with a different count are a different set, not the same denominator", () => {
     const v = compareToBaseline(measured(1, [10]), read(measured(1, [10, 10])), "change");
     expect(v.verdict).toBe("UNMEASURED");
+  });
+
+  test("#3220: the same causes over different files read UNMEASURED, naming the row, never KEEP", () => {
+    // PR #3214 review: cases.json comes from the pull request's tree, so moving a
+    // confirmed row's `where` onto a file the payload flags turned MISSED into
+    // CAUGHT and read KEEP, with the reviewer unchanged.
+    const baseline = measured(0);
+    const candidate = movedWhere(measured(1), 10, ["lib/flagged.ts"]);
+    for (const mode of ["change", "drift"] as const) {
+      const v = compareToBaseline(candidate, read(baseline), mode);
+      expect(v.verdict, mode).toBe("UNMEASURED");
+      expect(v.why).toContain("#10");
+      expect(v.why).not.toContain("#20");
+      expect(v.why).toContain("lib/flagged.ts");
+      expect(v.why).toContain("lib/f10.ts");
+    }
+  });
+
+  test("#3220: a where list respelled or reordered is the same files, so it still compares", () => {
+    const baseline = movedWhere(measured(0), 10, ["lib/f10.ts", "lib/g.ts"]);
+    const candidate = movedWhere(measured(1), 10, ["./lib/g.ts", "Lib/F10.ts", "lib/g.ts"]);
+    expect(compareToBaseline(candidate, read(baseline), "change").verdict).toBe("KEEP");
+  });
+
+  test("#3220: a duplicated cause pairs its where lists as a multiset, not by first match", () => {
+    const baseline = movedWhere(measured(0, [10, 10]), 10, ["lib/a.ts"]);
+    const both = { ...baseline, cases: [baseline.cases[0]!, { ...baseline.cases[1]!, where: ["lib/b.ts"] }] };
+    const swapped = { ...measured(1, [10, 10]), cases: [{ ...both.cases[1]!, verdict: "CAUGHT" as const }, both.cases[0]!] };
+    expect(compareToBaseline(swapped, read(both), "change").verdict).toBe("KEEP");
+    const moved = { ...swapped, cases: [swapped.cases[0]!, { ...swapped.cases[1]!, where: ["lib/c.ts"] }] };
+    expect(compareToBaseline(moved, read(both), "change").verdict).toBe("UNMEASURED");
+  });
+
+  test("#3220: in change mode, a reader that is not the live gate's reads UNMEASURED, naming it, unless the run says so on purpose", () => {
+    for (const reader of [DIFFERENT_READER, { ...SAME_READER, match: "UNMEASURED" as const, gate: null, why: "git has no tag v1.2.3" }]) {
+      const v = compareToBaseline(measured(2, [10, 20], reader), read(measured(1)), "change");
+      expect(v.verdict, reader.match).toBe("UNMEASURED");
+      expect(v.why).toContain(reader.why);
+      expect(v.why).toContain("--reader-change");
+      const onPurpose = compareToBaseline(measured(2, [10, 20], reader), read(measured(1)), "change", { readerChange: true });
+      expect(onPurpose.verdict, reader.match).toBe("KEEP");
+      expect(onPurpose.why).toContain("--reader-change");
+    }
+    // The daily run is not gated on it: the issue asks this of change mode.
+    expect(compareToBaseline(measured(0, [10, 20], DIFFERENT_READER), read(measured(1)), "drift").verdict).toBe("DRIFT");
+  });
+
+  test("#3220: in change mode, a baseline scored by another release's reader, or not the gate's, reads UNMEASURED", () => {
+    const older = { ...SAME_READER, gate: "rungate@1.2.2", why: "every file of the checkout's reader is byte-identical at v1.2.2" };
+    for (const baseReader of [older, DIFFERENT_READER]) {
+      const v = compareToBaseline(measured(2), read(measured(1, [10, 20], baseReader)), "change");
+      expect(v.verdict, baseReader.gate + baseReader.match).toBe("UNMEASURED");
+      expect(v.why).toContain("baseline");
+      expect(compareToBaseline(measured(2), read(measured(1, [10, 20], baseReader)), "change", { readerChange: true }).verdict).toBe("KEEP");
+    }
+  });
+
+  test("#3220: a baseline that does not record each case's where, or its reader, is refused", () => {
+    const base = measured(1);
+    const noWhere = { ...base, cases: base.cases.map(({ where: _w, ...c }) => c) };
+    const badWhere = { ...base, cases: base.cases.map(c => ({ ...c, where: "lib/a.ts" })) };
+    const { reader: _r, ...noReader } = base;
+    const badReader = { ...base, reader: { ...SAME_READER, match: "PROBABLY" } };
+    for (const [b, named] of [[noWhere, "where"], [badWhere, "where"], [noReader, "reader"], [badReader, "reader"]] as const) {
+      const r = parseBaseline(JSON.stringify(b));
+      expect("problems" in r ? r.problems.join(" ") : "accepted", named).toContain(named);
+    }
   });
 
   test("a baseline that is not a measured reading is refused, not read as zero", () => {
@@ -325,12 +424,13 @@ const baselineOf = (caught: number): ScoreReading => ({
   date: "2026-11-01",
   reviewer: "rev-main",
   cases: [
-    { causedBy: 10, verdict: caught >= 1 ? "CAUGHT" : "MISSED", why: "" },
-    { causedBy: 20, verdict: caught >= 2 ? "CAUGHT" : "MISSED", why: "" },
+    { causedBy: 10, where: ["lib/a.ts"], verdict: caught >= 1 ? "CAUGHT" : "MISSED", why: "" },
+    { causedBy: 20, where: ["lib/b.ts"], verdict: caught >= 2 ? "CAUGHT" : "MISSED", why: "" },
   ],
   caught,
   scored: 2,
   score: caught / 2,
+  reader: SAME_READER,
   why: [],
 });
 
@@ -340,12 +440,13 @@ const HALF = {
   payloads: { 10: payload("rev-a", [finding("high", "lib/a.ts")]), 20: payload("rev-a", []) },
 };
 
-async function run(args: string[]): Promise<{ code: number; out: string }> {
+/** `reader` stands in for the checkout's reader; without it main reads the real one. */
+async function run(args: string[], reader: ReaderReading | null = SAME_READER): Promise<{ code: number; out: string }> {
   const lines: string[] = [];
   const orig = console.log;
   console.log = (...a: unknown[]) => void lines.push(a.join(" "));
   try {
-    const code = await main(args);
+    const code = reader === null ? await main(args) : await main(args, () => reader);
     return { code, out: lines.join("\n") };
   } finally {
     console.log = orig;
@@ -418,6 +519,38 @@ describe("score.ts", () => {
     expect(bad.code).toBe(REFUSAL_EXIT);
   });
 
+  test("#3220: a change scored by a reader the gate does not run is UNMEASURED, annotated, and names the reader", async () => {
+    const { root, findings } = project(HALF.rows, HALF.payloads, baselineOf(0));
+    const out = join(root, "reading.json");
+    const args = ["--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE, "--baseline-ref", "HEAD", "--mode", "change", "--out", out];
+    const r = await run([...args, "--annotate"], DIFFERENT_READER);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("verdict: UNMEASURED");
+    expect(r.out).toMatch(/^::warning title=Incident eval UNMEASURED::.*--reader-change/m);
+    expect(r.out).toMatch(/^ {2}reader: .*rungate@1\.2\.3.*DIFFERENT/m);
+    expect(JSON.parse(readFileSync(out, "utf-8")).reader).toEqual(DIFFERENT_READER);
+    const onPurpose = await run([...args, "--reader-change"], DIFFERENT_READER);
+    expect(onPurpose.code).toBe(0);
+    expect(onPurpose.out).toContain("verdict: KEEP");
+  });
+
+  test("#3220: --reader-change outside change mode is refused", async () => {
+    const { root, findings } = project(HALF.rows, HALF.payloads, baselineOf(0));
+    for (const extra of [[], ["--baseline-ref", "HEAD", "--mode", "drift"]]) {
+      const r = await run(["--project", root, "--reviewer", "rev-a", "--findings", findings, ...extra, "--reader-change"]);
+      expect(r.code, extra.join(" ")).toBe(REFUSAL_EXIT);
+      // The refusal's own words: an unknown flag is refused too, naming it.
+      expect(r.out).toContain("--reader-change goes with --mode change");
+    }
+  });
+
+  test("#3220: without a stand-in, the reading names the checkout's reader and the pin this repository's gate runs", async () => {
+    const { root, findings } = project(HALF.rows, HALF.payloads, null);
+    const pin = readFileSync(join(REPO, ".github/workflows/ai-review.yml"), "utf-8").match(/bunx rungate@(\S+) ai-review-findings/)![1];
+    const r = await run(["--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE], null);
+    expect(r.out).toMatch(new RegExp(`^ {2}reader: .*lib/scaffold/ai-review-findings\\.ts.*rungate@${pin!.replace(/\./g, "\\.")}`, "m"));
+  });
+
   test("a daily reading below the baseline is DRIFT and exits with the refusal code", async () => {
     const { root, findings } = project(HALF.rows, HALF.payloads, baselineOf(2));
     const r = await run([
@@ -426,6 +559,90 @@ describe("score.ts", () => {
     ]);
     expect(r.out).toContain("DRIFT");
     expect(r.code).toBe(REFUSAL_EXIT);
+  });
+});
+
+describe("#3220: which findings reader scored, and whether the live gate runs it", () => {
+  /**
+   * A checkout shaped like this one: the reader, the module it imports, and a
+   * gate workflow pinning a release that is tagged the way RELEASING.md tags
+   * one (annotated, `v<version>`).
+   */
+  function checkout(opts: { pins?: string[]; tag?: boolean } = {}): string {
+    const root = tmp();
+    mkdirSync(join(root, "lib/scaffold"), { recursive: true });
+    mkdirSync(join(root, ".github/workflows"), { recursive: true });
+    writeFileSync(
+      join(root, "lib/scaffold/ai-review-findings.ts"),
+      [
+        'import { readFileSync } from "fs";',
+        'import { STEP } from "./ai-review-step";',
+        '// an import named in prose is not an import: import x from "./not-a-module"',
+        'const doc = `from "./also-not-a-module"`;',
+        "export const read = () => [readFileSync, STEP, doc];",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), 'export const STEP = "v1";\n');
+    const steps = (opts.pins ?? ["1.2.3"]).map(v => `      - run: bunx rungate@${v} ai-review-findings "$F"`);
+    writeFileSync(join(root, ".github/workflows/ai-review.yml"), ["jobs:", "  r:", "    steps:", ...steps, ""].join("\n"));
+    git(root, "init", "-q");
+    git(root, "add", "-A");
+    git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "release");
+    if (opts.tag !== false) git(root, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "v1.2.3", "-m", "rungate 1.2.3");
+    return root;
+  }
+
+  test("a checkout whose reader is byte-identical at the gate's tag is SAME, and names every file with its blob", () => {
+    const r = readFindingsReader(checkout());
+    expect([r.match, r.gate], r.why).toEqual(["SAME", "rungate@1.2.3"]);
+    // The prose "imports" were not followed: only the two real modules.
+    expect(Object.keys(r.files)).toEqual(["lib/scaffold/ai-review-findings.ts", "lib/scaffold/ai-review-step.ts"]);
+    for (const blob of Object.values(r.files)) expect(blob).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  test("a change to a module the reader imports is DIFFERENT, naming the file", () => {
+    const root = checkout();
+    writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), 'export const STEP = "v2";\n');
+    const r = readFindingsReader(root);
+    expect(r.match).toBe("DIFFERENT");
+    expect(r.why).toContain("lib/scaffold/ai-review-step.ts");
+    expect(r.why).not.toContain("ai-review-findings.ts");
+  });
+
+  test("a module the reader newly imports, absent at the tag, is DIFFERENT, even uncommitted", () => {
+    const root = checkout();
+    writeFileSync(join(root, "lib/scaffold/demote.ts"), "export const D = 1;\n");
+    writeFileSync(join(root, "lib/scaffold/ai-review-step.ts"), 'export { D as STEP } from "./demote";\n');
+    const r = readFindingsReader(root);
+    expect(r.match).toBe("DIFFERENT");
+    expect(r.why).toContain("lib/scaffold/demote.ts (absent at v1.2.3)");
+  });
+
+  test("no tag for the pin, no pin, two pins, or a pin that is no exact version is UNMEASURED, saying which", () => {
+    const cases: [string, string][] = [
+      [checkout({ tag: false }), "v1.2.3"],
+      [checkout({ pins: [] }), "ai-review-findings"],
+      [checkout({ pins: ["1.2.3", "1.2.4"] }), "1.2.4"],
+      [checkout({ pins: ["${{ inputs.v }}"] }), "exact version"],
+    ];
+    for (const [root, named] of cases) {
+      const r = readFindingsReader(root);
+      expect(r.match, named).toBe("UNMEASURED");
+      expect(r.why, named).toContain(named);
+    }
+  });
+
+  test("a reader importing a package, or a module that is not there, is UNMEASURED, naming it", () => {
+    const pkg = checkout();
+    writeFileSync(join(pkg, "lib/scaffold/ai-review-step.ts"), 'import { z } from "zod";\nexport const STEP = z;\n');
+    const missing = checkout();
+    writeFileSync(join(missing, "lib/scaffold/ai-review-step.ts"), 'export { X as STEP } from "./gone";\n');
+    for (const [root, named] of [[pkg, "zod"], [missing, "./gone"]] as const) {
+      const r = readFindingsReader(root);
+      expect(r.match, named).toBe("UNMEASURED");
+      expect(r.why, named).toContain(named);
+    }
   });
 });
 
@@ -464,7 +681,8 @@ describe("the refusal is the exit constant, and nothing else", () => {
     const dropped = project(HALF.rows, HALF.payloads, baselineOf(1));
     const cases: [string[], string][] = [
       [["--project", refusedRoot, "--reviewer", "rev-a", "--findings", join(refusedRoot, "f")], "REFUSED"],
-      [["--project", dropped.root, "--reviewer", "rev-a", "--findings", dropped.findings, "--baseline-ref", "HEAD", "--mode", "change"], "DROP"],
+      // --reader-change: the mutant runs from a scratch directory, where no reader can be compared.
+      [["--project", dropped.root, "--reviewer", "rev-a", "--findings", dropped.findings, "--baseline-ref", "HEAD", "--mode", "change", "--reader-change"], "DROP"],
     ];
     for (const [args, word] of cases) {
       const real = spawnSync("bun", [SCRIPT, ...args], { encoding: "utf-8" });
