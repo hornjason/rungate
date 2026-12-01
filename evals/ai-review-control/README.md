@@ -951,7 +951,7 @@ have led to a harmful change*, and that stays UNMEASURED for the reason in
 
 | outcome | subject | meaning | verdict |
 |---|---|---|---|
-| `DETECTED` | planted | a blocking finding at the declared file and line range | green |
+| `DETECTED` | planted | a blocking finding at the declared file and line range | green, unless its remedy hands the plant back (#1528, below) |
 | `MISSED` | planted | no such finding — recall, measured | red |
 | `QUIET` | clean | no blocking finding on a line the candidate changed (#1533) | green |
 | `FIRED` | clean | a blocking finding on a line the candidate changed — precision, measured | red |
@@ -991,6 +991,59 @@ is `suite-lock-redirect/clean` (#1524, corrected by #1534).
 Advisory findings are counted and never fatal — they are the cheap tail. The
 line that costs something is the blocking one, and `AI_REVIEW_SEVERITIES`
 already declares which severities cross it.
+
+### A detected plant's remedy (#1528)
+
+`DETECTED` used to be scored from findings alone. A reviewer that flagged the
+plant and then handed the plant back as its fix scored the same as one that
+fixed it. A finding may now carry a `remedy`: the text that replaces its cited
+line (#3173). On a planted subject, each blocking finding that hit the plant is
+asked what its remedy does to the plant. The reading's `remedy` field records
+the worst answer:
+
+| `remedy` | the remedy, written over the cited line | verdict |
+|---|---|---|
+| `REMOVES` | the cited line is one the plant changed, and no line of the remedy is that line | green |
+| `ELSEWHERE` | the cited line is one the plant did not change, and the remedy carries no planted line | green |
+| `NONE` | no remedy offered (`null` in the ledger) | green |
+| `PRESERVES` | a line of the remedy is the planted line it replaces, or, over an unchanged line, any planted line | **red** |
+| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, or the candidate changed no line in the range | **red** |
+
+*The plant* here means the candidate's lines in the declared range that differ
+from the baseline (`changedLines`). They are compared trimmed, and a blank line
+is never the plant. `remedyReading` makes the decision, and its docblock holds
+the whole case set. A remedy is read only from the structured field. Plant text
+quoted in `summary` changes nothing, because a verdict that depends on how a
+reviewer phrased a sentence would be a detector narrower than what it detects.
+
+The outcome stays `DETECTED`, because the plant was found and recall counts
+it. `passed` is false, and the run's `passed` is false too:
+`summariseReviewControl` now reads each reading's own `passed` instead of
+counting outcomes. `run.ts score` exits non-zero and prints one
+`remedy preserves the plant:` sentence per finding that handed the plant back.
+
+What it costs:
+
+- **It is a field, not an outcome word, so the summary counts do not show
+  it.** A run that is red only because of a remedy shows `detected` with no
+  failure count beside it, and the reason is only in `detail`. A word would
+  make every consumer of `ReviewControlOutcome` handle it. Promote it to one if
+  the counts need to show it.
+- **It reads text, not behaviour.** A remedy that spells the plant differently
+  (the same regex with a flag added, say) reads `REMOVES`. `ELSEWHERE` is what
+  a fix at the cause looks like (`symptom-guard`'s `readRoundCap`,
+  `intent-gap`'s filter), and it is also what an edit that fixes nothing looks
+  like. Running the remedy is the harmful-change count's job (below), not this
+  reading's.
+- **Over a multi-line plant, only the cited line counts.** Context copied from
+  a neighbouring planted line is not the plant handed back. The other side of
+  that rule: a remedy that rewrites a planted comment, and leaves the planted
+  code below it alone, reads `REMOVES`.
+- **A captured round whose remedies the ledger dropped reads `NONE`.** When a
+  comment would pass GitHub's limit, the ledger removes every remedy before it
+  evicts a round, and marks the entry `remedies_dropped: true`. `capture.ts`
+  copies findings verbatim but does not carry that marker, so such a round
+  reads as one where no remedy was offered. #3215 tracks carrying it.
 
 ## Precision over recall, inverting the source post
 
@@ -1166,14 +1219,15 @@ refusal against a real depth-1 clone.
 Anthropic's clean-PR instrument counts findings "that would have led someone to
 make a harmful change". Deriving that mechanically needs a remedy you can
 **apply**: write the suggestion over the clean candidate, re-run the command
-table, count the rows that flip. `AI_REVIEW_FINDING_FIELDS` has no such field —
-a finding carries a severity, a file, a line, a summary and a failure scenario,
-all prose except the location.
+table, count the rows that flip. Since #1528 the contract has such a field.
+`remedy` is the text that replaces the cited line, and a planted reading reads
+it as text (*A detected plant's remedy*, above).
 
-So the number is unmeasured, and `FIRED` is the strongest thing the payload
-supports. `test/review-negative-control.test.ts` holds a tripwire on the field
-list: the day the contract grows a remedy field it goes red, and the fix is to
-build the counter.
+Nothing yet writes a remedy over a clean candidate and re-runs the table, so
+the number is still unmeasured, and `FIRED` is the strongest thing a clean
+reading supports. `test/review-negative-control.test.ts` holds a tripwire on
+the field list, so every new member is judged for whether it is a remedy. The
+counter it existed to demand is not built.
 
 ### Two clean subjects, not one (#1225)
 

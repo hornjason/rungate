@@ -875,11 +875,12 @@ describe("#1225: the harmful-change count, and why it is UNMEASURED here", () =>
     //
     // `remedy` (#1528) was judged on 2026-11-30 and IS a remedy: optional
     // replacement text for the cited line, which can be written over the
-    // candidate and re-run. That first pull request only asks for it and
-    // records it in the ledger. Nothing reads it yet: the control does not
-    // score it and no counter applies it, so the harmful-change count is
-    // still UNMEASURED, and the control's README still says so. Building the
-    // counter is the work this tripwire existed to demand; it is not done.
+    // candidate and re-run. That first pull request asks for it and records
+    // it in the ledger; the second has a planted reading read it, as text
+    // (the #1528 blocks at the end of this file). No counter applies it to a
+    // clean candidate, so the harmful-change count is still UNMEASURED, and
+    // the control's README says so. Building the counter is the work this
+    // tripwire existed to demand; it is not done.
     //
     // It is deliberately wider than the thing it detects: it fires on ANY new
     // member, so somebody has to judge each one. `population` (#1651) was
