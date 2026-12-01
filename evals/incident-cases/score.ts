@@ -25,8 +25,9 @@
  *
  * The live gate also demotes a blocking finding that names a file outside the
  * pull request, or cites a line past the end of its file. To apply the same
- * demotions, the payload carries the inputs the causing review run had:
- * `changedFiles` (the paths it changed) and `lineCounts` (path to line count).
+ * demotions, the payload carries the gate's inputs for the measurement:
+ * `changedFiles` (the paths it changed) and `lineCounts` (path to line
+ * count), which `drive.ts` recomputes from the measurement's two trees.
  * A payload without them reads UNMEASURED, because scoring without them would
  * count CAUGHT a finding the gate let through.
  *
