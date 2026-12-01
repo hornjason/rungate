@@ -268,6 +268,62 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     ]);
   });
 
+  test("IR-10: a blank or missing title is refused, not only a title left as the skeleton's placeholder", () => {
+    for (const blank of ["#", "# ", "#   "]) {
+      expect(reviewViolations(good.replace("# A thing broke", blank), skeleton, layers)).toEqual(["blank title"]);
+    }
+    expect(reviewViolations(good.replace("# A thing broke\n", ""), skeleton, layers)).toEqual(["missing title"]);
+    // A `# ` line inside a fence is not the title, and `##` is not a title.
+    expect(reviewViolations(good.replace("# A thing broke", "```\n# A thing broke\n```"), skeleton, layers)).toEqual([
+      "missing title",
+    ]);
+    expect(reviewViolations(good.replace("# A thing broke", "## A thing broke"), skeleton, layers)).toEqual([
+      "missing title",
+    ]);
+  });
+
+  test("IR-11: an angle-bracket or decorated stub answers nothing, in a section, a row, the title or a reason", () => {
+    const body = "A thing, typed Array<string>.";
+    for (const stub of ["<TBD>", "<what happened>", "**TBD**", "- TBD", "* todo", "> TBD", "_TBD_", "`TBD`", "1. TBD", "<TBD>\n- TBD"]) {
+      expect(reviewViolations(good.replace(body, stub), skeleton, layers)).toEqual(["blank section: What broke"]);
+      expect(reviewViolations(good.replace("| 2026-10-28 |", `| ${stub.split("\n")[0]} |`), skeleton, layers)).toEqual([
+        "blank table row: Found",
+      ]);
+      expect(reviewViolations(good.replace("# A thing broke", `# ${stub.split("\n")[0]}`), skeleton, layers)).toEqual([
+        "blank title",
+      ]);
+      expect(reviewViolations(good.replace(" Because.", ` ${stub}`), skeleton, layers)).toEqual([
+        "the layer answer gives no reason",
+      ]);
+    }
+    // A real answer that merely contains an angle token or a stub word still answers.
+    for (const real of ["Array<string> broke", "the <TBD> field was TBD for a week", "- a list item\n- TBD"]) {
+      expect(reviewViolations(good.replace(body, real), skeleton, layers)).toEqual([]);
+    }
+  });
+
+  test("IR-12: one fence reader serves every checker — length, closer whitespace, and what a fence hides", () => {
+    // A four-backtick fence is closed by four or more backticks, not by a three-backtick line inside it.
+    const four = "````\n```\n## Inside\n| Found | 2026-10-28 |\n````";
+    expect(sectionHeadings(`${four}\n## Outside\n`)).toEqual(["Outside"]);
+    expect(reviewViolations(good.replace("| Found | 2026-10-28 |\n", `${four}\n`), skeleton, layers)).toEqual([
+      "missing table row: Found",
+    ]);
+    expect(reviewViolations(good.replace("\n## What broke\n", `\n${four}\n## What broke\n`), skeleton, layers)).toEqual([]);
+    // A closer may carry trailing whitespace; what follows it is read, not stripped.
+    expect(sectionHeadings("```\n## Inside\n```  \n## Outside\n")).toEqual(["Outside"]);
+    expect(sectionBody("## A\n```\nx\n```\t\nafter\n## B\n", "A")).toBe("```\nx\n```\t\nafter");
+    expect([...tableRows("```\n| a | b |\n```  \n| c | d |\n").entries()]).toEqual([["c", "d"]]);
+    // An unclosed fence runs to the end of the document, as CommonMark reads it.
+    expect(sectionHeadings("## A\n```\n## B\n")).toEqual(["A"]);
+    // A tilde line, or an info string on a closer, does not close a backtick fence.
+    expect(sectionHeadings("```\n~~~\n```js\n## Inside\n```\n## Outside\n")).toEqual(["Outside"]);
+    // A review whose layer answer is only a fence is not a bold layer name.
+    expect(
+      reviewViolations(good.replace("**Layer 2 — AI review on every PR.** Because.", "```\n**Layer 2 — AI review on every PR.** Because.\n```"), skeleton, layers),
+    ).toEqual(["the layer answer does not open with a bold layer name"]);
+  });
+
   test("IR-9: a fenced heading is not a section, and a list with no section reads empty", () => {
     expect(sectionHeadings("```\n## Inside\n```\n## Outside\n")).toEqual(["Outside"]);
     // A fenced `## ` line neither ends a section nor is one; the fence's text belongs to the section.
