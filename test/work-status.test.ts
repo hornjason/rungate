@@ -23,10 +23,23 @@ import {
   ladderReport,
   milestoneRollup,
   netGrowthLine,
+  placementCell,
   readyRefusal,
+  readyScopeLines,
   resolveFocus,
+  waitingLines,
 } from "../lib/work-status";
-import { rankableFromRestIssue, readyOrderFor } from "../lib/board-ready-rule";
+import {
+  NO_WORK_NEXT,
+  STATUS_VIEW_LABEL,
+  activeMilestone,
+  readyOccupancy,
+  rankableFromRestIssue,
+  readyOrderFor,
+  scopedCandidates,
+  selectReady,
+  type Rankable,
+} from "../lib/board-ready-rule";
 import { UNREADABLE, successThing } from "../lib/success-doc";
 
 const ROOT = join(import.meta.dir, "..");
@@ -1972,5 +1985,98 @@ describe("#2965: a board offering no pickable work while open issues are off it 
     expect(block).toContain("${refusal.why}");
     expect(block).not.toContain("the board read");
     expect(block).toContain("reason above names");
+  });
+});
+
+/**
+ * ADR-035 row 1b (SC-2831): the two readers say what the writer does.
+ *
+ * Row 1a made Ready draw an unplaced issue. Until these readers follow, the
+ * report tells a session that Ready "never draws" them, while the writer is
+ * drawing them — the instrument blaming the board in the other direction.
+ *
+ * The fixture is row 1a's: every eligible shape of unplaced issue, two held
+ * out, one expedited, one placed.
+ */
+describe("SC-2831: work-status and board-mirror name the unplaced cards Ready holds", () => {
+  const PREFIX = "Pipeline";
+  const card = (
+    number: number,
+    milestone: string | null,
+    labels: string[] = [],
+    dueOn: string | null = null,
+  ): Rankable => ({ number, milestone, labels, dueOn, unblocks: null });
+  const FIXTURE: Rankable[] = [
+    card(10, "Pipeline Phase 7 — nothing is hand-run"),
+    card(11, null),
+    card(12, null, ["needs-criterion"]),
+    card(13, null, [STATUS_VIEW_LABEL]),
+    card(14, "Focus: hooks", [], "2026-12-10T08:00:00Z"),
+    card(15, "Backlog tidy"),
+    card(16, null, ["p1-ship-next"]),
+    card(17, null, ["work-this-next"]),
+  ];
+  const HONOURED = new Set([17]);
+  const active = activeMilestone(FIXTURE, PREFIX);
+  const reading = readyScopeLines(FIXTURE, active, PREFIX, HONOURED, FIXTURE.length);
+
+  test("what the report lists as drawn is what the writer would pick, in the writer's order", () => {
+    const scoped = scopedCandidates(FIXTURE, active, HONOURED);
+    const writer = selectReady(scoped.inScope, readyOccupancy(0, 0, 20), PREFIX, HONOURED).promote.map(r => r.number);
+    // 17 expedited, 10 placed, then the unplaced: 14 first (dated milestone), the rest by number.
+    expect(writer).toEqual([17, 10, 14, 11, 15, 16]);
+    expect(reading.drawn.map(r => r.number)).toEqual(writer);
+  });
+
+  test("the unplaced cards Ready draws are named, as unplaced, in that order", () => {
+    const text = reading.lines.join("\n");
+    expect(text).toMatch(/#14 #11 #15 #16/);
+    expect(text).toContain("unplaced");
+    expect(text, "the first reading counts placed and unplaced apart").toMatch(/1 placed/);
+    expect(text).toMatch(/4 unplaced/);
+  });
+
+  test("the two held out are named with their label, and only they are", () => {
+    const text = reading.lines.join("\n");
+    expect(text).toContain("#12 (needs-criterion)");
+    expect(text).toContain(`#13 (${STATUS_VIEW_LABEL})`);
+    expect(reading.heldOut.map(h => h.number)).toEqual([12, 13]);
+  });
+
+  test("neither reader tells a session that Ready never draws an unplaced issue", () => {
+    const text = reading.lines.join("\n");
+    expect(text).not.toMatch(/never draws/i);
+    expect(text).not.toMatch(/waiting unplaced/);
+  });
+
+  test("a fully placed board names no unplaced card and no held-out one", () => {
+    const placed = [card(1, "Pipeline Phase 7 — x"), card(2, "Pipeline Phase 8 — y")];
+    const r = readyScopeLines(placed, activeMilestone(placed, PREFIX), PREFIX, NO_WORK_NEXT, 2);
+    expect(r.lines.join("\n")).not.toMatch(/unplaced cards|held out/i);
+    expect(r.drawn.map(x => x.number)).toEqual([1, 2]);
+  });
+
+  test("board-mirror says why a card waits, and names an unplaced one it moves", () => {
+    expect(waitingLines([{ number: 12, labels: ["needs-criterion"] }, { number: 13, labels: [STATUS_VIEW_LABEL] }]).join("\n")).toMatch(
+      /#12 .*needs-criterion[\s\S]*#13 .*status-view/,
+    );
+    expect(waitingLines([])).toEqual([]);
+    expect(placementCell("Pipeline Phase 7 — x")).toBe("Pipeline Phase 7 — x");
+    expect(placementCell(null)).toBe("unplaced, no milestone");
+    expect(placementCell("Focus: hooks")).toBe('unplaced, milestone "Focus: hooks" has no phase');
+  });
+
+  test("the scripts print through these builders and no longer carry the old wording", () => {
+    const status = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+    const mirror = readFileSync(join(ROOT, "scripts", "board-mirror.ts"), "utf-8");
+    expect(status).toContain("readyScopeLines(");
+    expect(mirror).toContain("waitingLines(");
+    expect(mirror).toContain("placementCell(");
+    expect(status).not.toContain("Ready never draws them");
+    expect(mirror).not.toContain("wait because no phase milestone places them");
+    expect(mirror).not.toContain("and in a placed phase (SC-2741)");
+    const guide = readFileSync(join(ROOT, "docs", "guides", "HOW-WORK-FLOWS.md"), "utf-8");
+    expect(guide).not.toContain("An issue with no phase milestone is never Ready");
+    expect(guide).toContain("ADR-035");
   });
 });
