@@ -552,6 +552,13 @@
       "issue": 3315
     },
     {
+      "owner": "w/1574-rg-w71",
+      "paths": [
+        ".claude/rules/checks-must-be-able-to-fail.md"
+      ],
+      "issue": 1574
+    },
+    {
       "owner": "w/3140-rg-w40",
       "paths": [
         "docs/guides/AI-REVIEW-ROLLBACK.md",
