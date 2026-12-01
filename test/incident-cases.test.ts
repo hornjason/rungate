@@ -148,6 +148,53 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
   });
 });
 
+describe("#3230: two rows for one incident refuse the set, so no case is scored twice", () => {
+  // The scorer maps over every confirmed row and compares case lists with
+  // their multiplicity, so a row entered twice weights its case double.
+  // One incident is one causing pull request undone by one fixing one.
+  const problems = (text: string): string => {
+    const r = parseIncidentCases(text);
+    expect(r.reading, "a set holding one incident twice was read").toBe("REFUSED");
+    return r.reading === "REFUSED" ? r.problems.join("\n") : "";
+  };
+
+  test("the same causedBy and fixedBy twice is refused, naming both rows and the incident", () => {
+    const said = problems(setOf(row({ confirmedBy: "a person" }), row({ fixedBy: 141 }), row({ confirmedBy: "a person" })));
+    expect(said).toContain("rows 1 and 3");
+    expect(said).toContain("#101");
+    expect(said).toContain("#140");
+    expect(said).not.toContain("row 2");
+  });
+
+  test("copies worded differently are still one incident", () => {
+    // A fix that compares whole rows would read these as two incidents.
+    const said = problems(
+      setOf(row(), row({ incident: "the sweep passed an empty tree", where: ["lib/sweep.ts", "lib/tree.ts"], confirmedBy: "a person" })),
+    );
+    expect(said).toContain("rows 1 and 2");
+  });
+
+  test("three copies name all three rows in one problem", () => {
+    const said = problems(setOf(row(), row(), row({ causedBy: 102 }), row()));
+    expect(said).toContain("rows 1, 2 and 4");
+    expect(said.split("\n").length).toBe(1);
+  });
+
+  test("one cause fixed by two pull requests is two incidents", () => {
+    // A fix that refuses on causedBy alone fails this.
+    const r = parseIncidentCases(setOf(row(), row({ fixedBy: 141, where: ["lib/tree.ts"] })));
+    expect(r.reading).toBe("UNMEASURED");
+    if (r.reading !== "REFUSED") expect(r.rows.length).toBe(2);
+  });
+
+  test("one fix for two causes is two incidents", () => {
+    // A fix that refuses on fixedBy alone fails this.
+    const r = parseIncidentCases(setOf(row(), row({ causedBy: 102 })));
+    expect(r.reading).toBe("UNMEASURED");
+    if (r.reading !== "REFUSED") expect(r.rows.length).toBe(2);
+  });
+});
+
 // ── The candidates ───────────────────────────────────────────────────────
 
 const issue = (
