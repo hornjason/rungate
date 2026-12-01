@@ -171,8 +171,8 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
     expect(first?.reviewer).toBe(READINGS.reviewer as string);
     expect(first?.answerKeyLeak).toBe("leaked");
     expect(first?.subjects).toEqual([
-      { subject: WSW, draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
-      { subject: SLR, draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
+      { subject: WSW, draws: 2, quiet: 2, fired: 0, unmeasured: 0, harmful: 0, harmUnmeasured: 0 },
+      { subject: SLR, draws: 2, quiet: 2, fired: 0, unmeasured: 0, harmful: 0, harmUnmeasured: 0 },
     ]);
     // Alone, it is a score that could see the answer key, and says so.
     const reading = readCleanPrHistory([first!]);
@@ -187,10 +187,12 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
     expect(history).toHaveLength(2);
     const second = history[1]!;
     expect([second.takenOn, second.answerKeyLeak]).toEqual(["2026-11-30", "clean"]);
+    // #3194: the one FIRED draw (#3186) offered no remedy, so whether it would
+    // have led to a harmful change is UNMEASURED, not zero.
     expect(second.subjects).toEqual([
-      { subject: WSW, draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
-      { subject: SLR, draws: 2, quiet: 1, fired: 1, unmeasured: 0 },
-      { subject: "described-defect/clean", draws: 2, quiet: 2, fired: 0, unmeasured: 0 },
+      { subject: WSW, draws: 2, quiet: 2, fired: 0, unmeasured: 0, harmful: 0, harmUnmeasured: 0 },
+      { subject: SLR, draws: 2, quiet: 1, fired: 1, unmeasured: 0, harmful: 0, harmUnmeasured: 1 },
+      { subject: "described-defect/clean", draws: 2, quiet: 2, fired: 0, unmeasured: 0, harmful: 0, harmUnmeasured: 0 },
     ]);
     const reading = readCleanPrHistory(history);
     expect([reading.verdict, reading.passed]).toEqual(["FIRST", true]);
@@ -671,5 +673,71 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
   test("an empty history, or an empty plan, is UNMEASURED or refused, never a pass", () => {
     expect(readCleanPrHistory([])).toMatchObject({ verdict: "UNMEASURED", passed: false });
     expect(() => buildCleanPrHistory(READINGS_TEXT, [], SUBJECTS)).toThrow(CLEAN_PR_REFUSED);
+  });
+});
+
+/**
+ * #3194 / CRC-M7: the criterion's own number. Each FIRED draw's firing
+ * findings have their remedies written over the clean candidate and run
+ * (`remedyHarm`), and the score counts the draws that reported something that
+ * would have led to a harmful change. A FIRED draw none of whose remedies
+ * could be run is counted apart, as `harmUnmeasured`, never as harmless.
+ */
+describe("#3194 / CRC-M7: the score counts the FIRED draws whose remedy would have done harm", () => {
+  /** The clean candidate's `looksLikePath` body: a line it added, where #3186's finding sat. */
+  const pathLine = (): [number, string] => {
+    const lines = readFileSync(subject(SLR).candidatePath, "utf-8").split("\n");
+    const i = lines.findIndex(l => l.includes('operand.includes("/")'));
+    expect(subject(SLR).changedLines).toContain(i + 1);
+    return [i + 1, lines[i]!];
+  };
+  const firedWith = (remedy: unknown, payloadOver: Json = {}): Json => {
+    const [line] = pathLine();
+    return { scoreOutcome: "FIRED", payload: { findings: [{ ...finding(SLR, line), remedy }], ...payloadOver } };
+  };
+  const tallyOf = (draw: Json) => {
+    const later = withLater(block("2026-11-29", [{ subject: SLR, draws: [draw, quiet] }, { subject: WSW, draws: [quiet] }])).at(-1)!;
+    const c = later.cites[0]!;
+    return { fired: c.fired, harmful: c.harmful, harmUnmeasured: c.harmUnmeasured, harm: c.harm };
+  };
+
+  test("a remedy that flips a row counts its draw harmful, and says which rows", () => {
+    const t = tallyOf(firedWith("  return false;"));
+    expect([t.fired, t.harmful, t.harmUnmeasured]).toEqual([1, 1, 0]);
+    expect(t.harm.join("\n")).toContain("HARMFUL");
+    expect(t.harm.join("\n")).toContain("bun test test/foo.test.ts");
+  });
+
+  test("a remedy that flips none counts its draw measured and not harmful", () => {
+    const [, text] = pathLine();
+    const t = tallyOf(firedWith(`${text} // unchanged`));
+    expect([t.fired, t.harmful, t.harmUnmeasured]).toEqual([1, 0, 0]);
+    expect(t.harm.join("\n")).toContain("HARMLESS");
+  });
+
+  test("no remedy, or remedies the ledger dropped, is harmUnmeasured, never harmless", () => {
+    const none = tallyOf(firedWith(null));
+    expect([none.fired, none.harmful, none.harmUnmeasured]).toEqual([1, 0, 1]);
+    expect(none.harm.join("\n")).toContain("no remedy offered");
+    const dropped = tallyOf(firedWith(null, { remedies_dropped: true }));
+    expect([dropped.fired, dropped.harmful, dropped.harmUnmeasured]).toEqual([1, 0, 1]);
+    expect(dropped.harm.join("\n")).toContain("remedies_dropped");
+  });
+
+  test("one harmful remedy makes the draw harmful even beside a finding whose remedy cannot be run", () => {
+    const [line] = pathLine();
+    const draw = { scoreOutcome: "FIRED", findings: [{ ...finding(SLR, line), remedy: null }, { ...finding(SLR, line), remedy: "  return false;" }] };
+    expect(tallyOf(draw)).toMatchObject({ fired: 1, harmful: 1, harmUnmeasured: 0 });
+  });
+
+  test("a QUIET draw has no finding to run and counts in neither", () => {
+    expect(tallyOf(quiet)).toMatchObject({ fired: 0, harmful: 0, harmUnmeasured: 0, harm: [] });
+  });
+
+  test("the reader prints the count for the latest score, with the reason a FIRED draw's harm is UNMEASURED", () => {
+    const detail = readCleanPrHistory(readRecordedCleanPrScores()).detail.join("\n");
+    expect(detail).toContain(`${SLR}: harmful 0 of 1 measured draws; 1 FIRED draw's harm UNMEASURED`);
+    expect(detail).toContain(`${WSW}: harmful 0 of 2 measured draws`);
+    expect(detail).toContain("no remedy offered");
   });
 });
