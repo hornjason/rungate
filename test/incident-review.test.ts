@@ -49,6 +49,17 @@ function templateSkeleton(guide: string): string | null {
   return fence ? fence.body + "\n" : null;
 }
 
+/** `s` without its closed `<!-- … -->` comments, found one at a time so a join across a removal is seen again. */
+function withoutClosedComments(s: string): string {
+  let out = s;
+  for (;;) {
+    const a = out.indexOf("<!--");
+    const b = a < 0 ? -1 : out.indexOf("-->", a + 4);
+    if (b < 0) return out;
+    out = out.slice(0, a) + out.slice(b + 3);
+  }
+}
+
 /** What the one reader makes of a review: its title, header-table rows and `## ` sections. */
 interface Reading {
   /** The first `# ` line outside a fence and before the first `## ` heading, trimmed; null when there is none. */
@@ -138,7 +149,7 @@ function readReview(doc: string): Reading {
       comment = false;
       visible = visible.slice(end + 3);
     }
-    visible = visible.replace(/<!--[\s\S]*?-->/g, "");
+    visible = withoutClosedComments(visible);
     const startOpen = visible.indexOf("<!--");
     if (startOpen >= 0) {
       comment = true;
@@ -198,7 +209,9 @@ const AUTOLINK = /^<(?:(?:https?|ftp|mailto|file):[^\s<>]+|[^\s<>@]+@[^\s<>]+)>[
  */
 function unanswered(text: string): boolean {
   // An HTML comment renders as nothing, however many lines it spans or whether it closes.
-  const shown = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const withoutClosed = withoutClosedComments(text);
+  const open = withoutClosed.indexOf("<!--");
+  const shown = open < 0 ? withoutClosed : withoutClosed.slice(0, open);
   return shown.split("\n").every((line) => {
     const bare = line
       .trim()
