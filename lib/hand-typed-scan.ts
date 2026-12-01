@@ -541,7 +541,7 @@ export function scanHandTyped(root: string, features: readonly RegisteredFeature
   }
 
   const unmeasured: string[] = [];
-  /** The file's text, or null when it is not a regular file at its own path or cannot be read (named). */
+  /** The file's text, or null: a link or other non-regular file is skipped on purpose and not named (SC-2818 pins this); one that cannot be read is named. */
   const read = (rel: string): string | null => {
     try {
       if (!lstatSync(join(root, rel)).isFile()) return null;

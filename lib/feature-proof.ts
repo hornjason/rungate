@@ -52,7 +52,9 @@
  *   since only a checked document cannot disagree with the code unseen;
  * - a test's declaring-position claim: `declared-in-code`;
  * - an import edge: `generated-checked`. It is computed when this runs and
- *   nothing is stored, so there is no copy to go stale.
+ *   nothing is stored, so there is no copy to go stale. A test link names the
+ *   import that reached the feature in `via` ({file, reachedBy: {from,
+ *   specifier}}), not a source row: an edge is not a row in a document.
  *
  * `mock-up-guess` and `live` are never produced here: nothing in this chain
  * is a guess, and a live link needs a status endpoint a manifest names.
@@ -289,7 +291,10 @@ export function featureProof(
       if (value === null) continue;
       const lines = text.split("\n");
       const at = lines.findIndex(l => /^serves:/.test(l));
-      const numbers = value.split(",").map(p => p.trim()).filter(p => /^\d+$/.test(p)).map(Number);
+      const parts = value.split(",").map(p => p.trim());
+      const unread = parts.filter(p => !/^\d+$/.test(p));
+      if (unread.length) unmeasured.push(`${spec}: serves ${unread.map(p => `"${p}"`).join(", ")}, which is not a claim number, so it is linked to no claim`);
+      const numbers = parts.filter(p => /^\d+$/.test(p)).map(Number);
       if (numbers.length) serves.set(spec, { numbers, line: at + 1, text: (lines[at] ?? "").trim(), cls: classOf(spec, text) });
     }
   }
@@ -309,7 +314,8 @@ export function featureProof(
   let mutationReading: SourceReading = { measured: true };
   const records: Array<{ path: string; guards: Set<string>; line: number; text: string; cls: ProvenanceClass }> = [];
   const recordPaths = markdownIn(root, o.mutationsDir);
-  if (recordPaths === null) mutationReading = { measured: false, why: `${o.mutationsDir} does not exist, so no mutation record was read` };
+  if (!testReading.measured) mutationReading = { measured: false, why: `the test tree was not read, so no record's guard could be matched to a test` };
+  else if (recordPaths === null) mutationReading = { measured: false, why: `${o.mutationsDir} does not exist, so no mutation record was read` };
   else {
     for (const path of recordPaths) {
       const text = read(path);
@@ -350,7 +356,7 @@ export function featureProof(
     };
     const adrLinks = new Map<string, AdrRowLink[]>();
     for (const r of adrRows) {
-      if (!r.files.some(x => own.has(x))) continue;
+      if (!r.files.some(x => own.has(posix.normalize(x)))) continue;
       criterion(r.row.criterion).adrRows.push(r.row);
       adrLinks.set(r.adr, [...(adrLinks.get(r.adr) ?? []), r.row]);
     }

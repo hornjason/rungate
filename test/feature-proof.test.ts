@@ -278,6 +278,18 @@ describe("SC-2814: each feature's proof chain and ADR links are derived", () => 
       const r = measured(plant(rest));
       expect(r.readings.tests.measured).toBe(false);
       expect(feature(r, "alpha").tests).toEqual([]);
+      expect(r.readings.mutations.measured).toBe(false);
+    });
+
+    test("a serves token that is not a number is named, not dropped", () => {
+      const r = measured(plant({ ...FILES, "specs/X-SPEC.md": FILES["specs/X-SPEC.md"].replace("serves: 1, 99", "serves: 1, SC-8") }));
+      expect(r.unmeasured).toContain('specs/X-SPEC.md: serves "SC-8", which is not a claim number, so it is linked to no claim');
+    });
+
+    test("an ADR Files cell spelled ./lib/alpha.ts still reaches alpha", () => {
+      const adr = Object.entries(FILES).find(([k]) => k.startsWith("docs/adr/"))!;
+      const r = measured(plant({ ...FILES, [adr[0]]: adr[1].replaceAll("lib/alpha.ts", "./lib/alpha.ts") }));
+      expect(feature(r, "alpha").adrs.length).toBeGreaterThan(0);
     });
   });
 });
