@@ -33,7 +33,7 @@ import {
   roundOutcome,
   type LedgerReading,
 } from "../lib/ai-review-rounds";
-import { STEP_BACK_NO_LEDGER, readPull, type PullNode } from "../scripts/step-back-reading";
+import { STEP_BACK_NO_LEDGER, readPull, renderReading, type PullNode } from "../scripts/step-back-reading";
 
 const PAST = AI_REVIEW_ROUND_CAP + 1;
 const DECLARED = `Fixes #1\n\n${RESCOPE_DECLARATION_PREFIX} round four would chase a second defect class; filed as #2.\n`;
@@ -223,5 +223,15 @@ describe("#1816: scripts/step-back-reading.ts reads one pull request", () => {
 
     const broken = readPull(node(UNDECLARED, [{ login: "github-actions", body: `${AI_REVIEW_LEDGER_COMMENT_MARKER}\nno fence` }]));
     expect(broken.state).toBe(STEP_BACK_UNMEASURED);
+  });
+
+  test("SB-16: an author's statement cannot put a control character on the reader's terminal", () => {
+    const hostile = `Fixes #1\n${RESCOPE_DECLARATION_PREFIX} narrowed \u001b[2J\u001b]8;;http://x\u0007click\u009b31m\n`;
+    const row = readPull(node(hostile, [bot([1, 2, 3, PAST])]));
+    expect(row.state).toBe(STEP_BACK_RESCOPED);
+    expect(row.detail).toContain("\u001b");
+    const text = renderReading("o/r", [row]).join("\n");
+    expect(text).toContain("narrowed");
+    expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
   });
 });

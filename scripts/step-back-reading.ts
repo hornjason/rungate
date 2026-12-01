@@ -144,6 +144,16 @@ const BUCKETS: { state: PullRow["state"]; title: string }[] = [
   { state: STEP_BACK_UNMEASURED, title: "UNMEASURED" },
 ];
 
+/**
+ * A value safe to print to a terminal. A `Re-scoped:` statement is text an
+ * author typed into a pull request body, so it can carry an escape sequence
+ * that rewrites what the reader's terminal shows. Every C0 and C1 control
+ * character becomes U+FFFD.
+ */
+export function printable(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "\ufffd");
+}
+
 /** The report. Members are listed for every bucket a reader acts on; the two quiet ones print a count. */
 export function renderReading(repo: string, rows: readonly PullRow[]): string[] {
   const out = [`step-back reading — ${repo}, ${rows.length} pull request(s), newest first`];
@@ -153,7 +163,7 @@ export function renderReading(repo: string, rows: readonly PullRow[]): string[] 
     if (state === STEP_BACK_NOT_REACHED || state === STEP_BACK_NO_LEDGER) continue;
     for (const r of members) {
       const at = r.round === null ? "" : `round ${r.round}, `;
-      out.push(`    #${r.number} (${at}${r.prState})${r.detail ? ` — ${r.detail}` : ""}`);
+      out.push(printable(`    #${r.number} (${at}${r.prState})${r.detail ? ` — ${r.detail}` : ""}`));
     }
   }
   return out;

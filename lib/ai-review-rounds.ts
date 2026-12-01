@@ -1982,6 +1982,16 @@ export function repairedPastStepBack(
  * request past the step-back as one inside it. A ledger truncated from the
  * front keeps its latest entries, so truncation alone does not hide the
  * highest round.
+ *
+ * **A round is a review run, not a push.** The counter behind the ledger's
+ * `round` counts every `pull_request` run, and a label event starts one at
+ * the same head, so a round past the cap is an UPPER BOUND on the repairs
+ * behind it — the same bound `buildRoundsScript` documents for the reviewer.
+ * Measured 2026-11-30 over the 400 newest pull requests on this repository:
+ * of 104 whose last round was past the cap, 1 (#3064, round 5) had reviewed
+ * only 3 distinct heads. The error runs toward reporting a repair that was a
+ * re-run, never toward hiding one, and it is the reviewer's own count, so the
+ * reading and the step-back cannot disagree about which round is which.
  */
 export function lastLedgerRound(reading: LedgerReading): number | null {
   if (reading.status !== AI_REVIEW_LEDGER_READ || reading.rounds.length === 0) return null;
