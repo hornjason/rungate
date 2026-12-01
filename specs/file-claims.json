@@ -328,6 +328,15 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3200
+    },
+    {
+      "owner": "w/3269-rg-w46",
+      "paths": [
+        "lib/pre-pr-evidence-reading.ts",
+        "scripts/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts"
+      ],
+      "issue": 3269
     }
   ]
 }
