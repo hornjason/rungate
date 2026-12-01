@@ -328,6 +328,16 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3200
+    },
+    {
+      "owner": "w/3248-rg-w42",
+      "paths": [
+        "lib/board-init.ts",
+        "test/board-init.test.ts",
+        "scripts/board-init.ts",
+        "docs/guides/HOW-WORK-FLOWS.md"
+      ],
+      "issue": 3248
     }
   ]
 }
