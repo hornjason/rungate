@@ -239,6 +239,34 @@ describe("staging a case", () => {
     expect(s.changedFiles.sort()).toEqual(CAUSE_FILES);
   });
 
+  test("the measurement's diff is the pull request's own diff, byte for byte, however it merged", () => {
+    // The invariant the replay exists for, over four shapes: a single-commit
+    // pull request (what a squash merges), a two-commit pull request merged by
+    // a merge commit, the same pull request rebased, and a base that moved
+    // after the pull request forked.
+    const h = history();
+    const shapes: { name: string; head: string; base: string }[] = [{ name: "single commit", head: h.merge, base: h.parent }];
+
+    git(h.root, "checkout", "-q", "-b", "two-commits", h.parent);
+    commit(h.root, { "lib/x.ts": "one\n" });
+    const twoHead = commit(h.root, { "lib/x.ts": "one\ntwo\n", "lib/y.ts": "y\n" });
+    git(h.root, "checkout", "-q", "-b", "main-line", h.parent);
+    const moved = commit(h.root, { "lib/unrelated.ts": "main moved on\n" });
+    git(h.root, "merge", "-q", "--no-ff", "-m", "merge", "two-commits");
+    shapes.push({ name: "merge commit", head: twoHead, base: moved });
+    git(h.root, "checkout", "-q", "-b", "rebased", moved);
+    git(h.root, "cherry-pick", `${h.parent}..${twoHead}`);
+    shapes.push({ name: "rebase merge", head: twoHead, base: moved });
+    shapes.push({ name: "moved base", head: h.merge, base: moved });
+
+    for (const shape of shapes) {
+      const s = stage(h, shape.head, shape.base);
+      if ("why" in s) throw new Error(`${shape.name}: ${s.why}`);
+      const fork = git(h.root, "merge-base", shape.base, shape.head);
+      expect([shape.name, git(h.root, "diff", s.base, s.head)]).toEqual([shape.name, git(h.root, "diff", fork, shape.head)]);
+    }
+  });
+
   test("a head or base the clone does not hold is named, not staged", () => {
     const h = history();
     const noHead = stage(h, "f".repeat(40));
@@ -499,6 +527,30 @@ describe("driving the cases", () => {
     const r = await run(h, rec.forge);
     expect(r.out).toContain("#1659 UNMEASURED: #1659 could not be read as a pull request: gh: Not Found (HTTP 404)");
     expect(existsSync(join(r.findings, `${CAUSE}.json`))).toBe(true);
+  });
+
+  test("a sweep whose listing fails still does the half it could read, and says so", async () => {
+    const h = history();
+    const noPulls = recordingForge(h, {
+      openMeasurements: async () => {
+        throw new Error("502 listing pulls");
+      },
+      branches: async () => ["measurement/t1-c1-base"],
+    });
+    const a = await run(h, noPulls.forge, { sweepOnly: true });
+    expect(noPulls.calls).toContain("delete measurement/t1-c1-base");
+    expect(a.out).toMatch(/::warning title=Incident eval sweep::.*502 listing pulls/);
+
+    const noBranches = recordingForge(h, {
+      openMeasurements: async () => [{ pr: 951, head: "measurement/t1-c1-head", base: "measurement/t1-c1-base" }],
+      branches: async () => {
+        throw new Error("502 listing branches");
+      },
+    });
+    const b = await run(h, noBranches.forge, { sweepOnly: true });
+    expect(noBranches.calls.some(c => c.startsWith("close #951"))).toBe(true);
+    expect(noBranches.calls).toContain("delete measurement/t1-c1-head");
+    expect(b.out).toMatch(/::warning title=Incident eval sweep::.*502 listing branches/);
   });
 
   test("the sweep closes every measurement this tag left open, and deletes its branches", async () => {

@@ -59,10 +59,11 @@
  *
  * ## Every failure is a named case, and nothing is left open
  *
- * These read UNMEASURED: an unreadable or unmerged cause, a merge commit
- * missing from the clone, an unreplayable diff, a review unfinished at the
- * deadline, an unreadable ledger, a round that cannot be captured, and three
- * forge errors in a row on one measurement. None of them gets a payload, so
+ * These read UNMEASURED: an unreadable or unmerged cause, a head that cannot
+ * be fetched, a head or base missing from the clone, an unreplayable diff, a
+ * review unfinished at the deadline, an unreadable ledger, a round that
+ * cannot be captured, and three forge errors in a row on one call for one
+ * measurement. None of them gets a payload, so
  * `score.ts` names each one. With no token, nothing is opened, and a warning
  * annotation names the secret. Every pull request the run opened is closed
  * and every branch it pushed is deleted, however the run ends.
@@ -406,8 +407,19 @@ const CLOSING_NOTE =
   "Closed by the Reviewer eval run that opened it (#1659). It measured the reviewer; it is not a change to merge.";
 
 async function sweep(forge: Forge, tag: string, say: (s: string) => void): Promise<void> {
+  // Each listing is read on its own: a forge error in one must not stop the
+  // other half, and a listing that could not be read is a leak someone has
+  // to see, so it is a warning annotation and not a log line.
+  const unread = (what: string, e: unknown) =>
+    say(`::warning title=Incident eval sweep::${escapeAnnotation(`could not list this run's ${what}, so some may be left open: ${(e as Error).message}`)}`);
   const branches = new Set<string>();
-  for (const m of await forge.openMeasurements(tag)) {
+  let open: { pr: number; head: string; base: string }[] = [];
+  try {
+    open = await forge.openMeasurements(tag);
+  } catch (e) {
+    unread("measurement pull requests", e);
+  }
+  for (const m of open) {
     branches.add(m.head);
     branches.add(m.base);
     try {
@@ -417,7 +429,11 @@ async function sweep(forge: Forge, tag: string, say: (s: string) => void): Promi
       say(`drive: could not close measurement #${m.pr}: ${(e as Error).message}`);
     }
   }
-  for (const b of await forge.branches(`${BRANCH_PREFIX}${tag}-`)) branches.add(b);
+  try {
+    for (const b of await forge.branches(`${BRANCH_PREFIX}${tag}-`)) branches.add(b);
+  } catch (e) {
+    unread("measurement branches", e);
+  }
   for (const b of branches) {
     try {
       await forge.deleteBranch(b);
