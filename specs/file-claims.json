@@ -725,6 +725,16 @@
         "scripts/board-ready.ts"
       ],
       "issue": 3367
+    },
+    {
+      "owner": "w/3365-rg-w87",
+      "paths": [
+        "lib/review-ledger-collect.ts",
+        "scripts/collect-review-ledgers.ts",
+        "test/review-ledger-collect.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3365
     }
   ]
 }
