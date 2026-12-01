@@ -74,6 +74,12 @@ export const NO_CONFIRMED_CASES = "NO_CONFIRMED_CASES";
 export const UNCONFIRMED_IN_WINDOW = "UNCONFIRMED_IN_WINDOW";
 /** The case set could not be read, or a row in it is malformed. */
 export const CASE_SET_REFUSED = "CASE_SET_REFUSED";
+/**
+ * A row no numbered merge in this window places, while a merge here names no
+ * pull request: the row's fix may be that merge (a rebase merge, a retitled
+ * squash), so counting it as no incident could read a rise as a fall.
+ */
+export const UNPLACED_BESIDE_UNNUMBERED = "UNPLACED_BESIDE_UNNUMBERED";
 
 /** A closed window on a ref. Both edges are ISO 8601 instants, both inclusive. */
 export interface GuardrailWindow {

@@ -38,6 +38,7 @@ import {
   CASE_SET_REFUSED,
   NO_CONFIRMED_CASES,
   UNCONFIRMED_IN_WINDOW,
+  UNPLACED_BESIDE_UNNUMBERED,
   previousWindow,
   pullRequestOf,
   readGuardrail,
@@ -228,6 +229,25 @@ describe("#3231 guardrail: the incident rate", () => {
     expect(r.unnumbered).toBe(1);
     expect(r.incidents.map(i => i.fixedBy)).toEqual([1]);
     expect(r.rate).toBe(0.5);
+  }, CASE_TIMEOUT);
+
+  test("GR-21: a row no numbered merge places, beside a merge naming no pull request, is UNMEASURED — the fix may be that merge", () => {
+    // Previous: one confirmed incident in two numbered merges. Current: #4
+    // fixed a confirmed case but was rebase-merged, so its subject names no
+    // pull request. Matching only numbered merges reads 0 incidents, FELL, HELD.
+    const dir = fourMerges("rebase-merged", "The fourth change, rebase-merged");
+    const g = readGuardrail(dir, WINDOW, {
+      cases: cases([row({ causedBy: 1, fixedBy: 2 }), row({ causedBy: 3, fixedBy: 4 })]),
+    });
+    expect(g.incident.previous.reading).toBe("MEASURED");
+    expect(g.incident.previous.rate).toBe(0.5);
+    expect(g.incident.current.reading).toBe("UNMEASURED");
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain(UNPLACED_BESIDE_UNNUMBERED);
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("#4");
+    expect(g.incident.current.unnumbered).toBe(1);
+    expect(g.incident.current.rate).toBeNull();
+    expect(g.incident.trend).toBe("UNMEASURED");
+    expect(g.verdict).toBe("UNMEASURED");
   }, CASE_TIMEOUT);
 
   test("GR-14: a shallow clone and a directory that is not a repository are UNMEASURED by name", () => {
