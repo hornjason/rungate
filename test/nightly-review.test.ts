@@ -156,6 +156,17 @@ describe("#1667: the reviewer is the PR reviewer, pointed at merged files instea
     expect(action.with.claude_args).toBe(aiReviewClaudeArgs(vertexCiConfig(loadRungateConfig(ROOT).ci)));
   });
 
+  test("a declared ci.vertex that the PR reviewer's reader refuses is refused here, by its reason, never written as no Vertex", () => {
+    const provider = "projects/1/locations/global/workloadIdentityPools/github/providers/github-actions";
+    const refused = { vertex: { project: "jhorn_pai", workloadIdentityProvider: provider } };
+    const reason = vertexCiConfig(refused).reason;
+    expect(vertexCiConfig(refused).config, "the fixture must be one the reader refuses").toBeNull();
+    expect(() => buildNightlyReviewWorkflow(refused)).toThrow(reason);
+    // Not declaring one is not a refusal: the job runs on the other two credentials.
+    expect(buildNightlyReviewWorkflow({})).not.toContain(AI_REVIEW_VERTEX_AUTH_STEP_ID);
+    expect(buildNightlyReviewWorkflow(undefined)).not.toContain(AI_REVIEW_VERTEX_AUTH_STEP_ID);
+  });
+
   test("the reviewer and the federation carry continue-on-error, so a failure reaches the report as an outcome", () => {
     const doc = nightly();
     expect(stepWithId(doc, NIGHTLY_REVIEW_ACTION_STEP_ID)["continue-on-error"]).toBe(true);

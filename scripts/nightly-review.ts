@@ -411,6 +411,11 @@ echo "mode=\${mode}" >> "\${GITHUB_OUTPUT}"
 /** The whole `nightly-review.yml`, from the config's `ci` section. */
 export function buildNightlyReviewWorkflow(ci: unknown): string {
   const vertex = vertexCiConfig(ci);
+  // A ci.vertex that is declared and refused would otherwise be written as no
+  // Vertex at all: the federation stops, write --check stays green, and the
+  // report blames a credential the config does declare. Undeclared is fine.
+  const declared = (ci as { vertex?: unknown } | undefined)?.vertex;
+  if (vertex.config === null && declared !== undefined && declared !== null) throw new Error(vertex.reason);
   const runner = (ci as { runner?: unknown } | undefined)?.runner;
   const runsOn = JSON.stringify(typeof runner === "string" && runner.trim() ? runner : "ubuntu-latest");
   const mode = `steps.${NIGHTLY_REVIEW_AUTH_STEP_ID}.outputs.mode`;
