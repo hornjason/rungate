@@ -679,10 +679,12 @@ acceptance test, so it is also the honest answer to *when is the engine done*
       placement: Phase 7
       proved-by: test/board-intake.test.ts "SC-2828: board-intake adds nothing the update bot authored"
       fingerprint: c294e21c
-- [ ] SC-2831: Ready draws an issue no phase milestone places, whether it has no milestone or one with no phase in its title, when nothing open blocks it, nobody is assigned, and it carries neither `needs-criterion` nor the status-view label `scripts/status-view.ts` puts on its own issue; such an issue ranks after every eligible issue in a placed phase, and among themselves by SC-2741's own keys: its milestone's due date first, earliest first and undated last, so a dated milestone with no phase focuses the work in it, then more open issues unblocked, then lowest number; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
+- [x] SC-2831: Ready draws an issue no phase milestone places, whether it has no milestone or one with no phase in its title, when nothing open blocks it, nobody is assigned, and it carries neither `needs-criterion` nor the status-view label `scripts/status-view.ts` puts on its own issue; such an issue ranks after every eligible issue in a placed phase, and among themselves by SC-2741's own keys: its milestone's due date first, earliest first and undated last, so a dated milestone with no phase focuses the work in it, then more open issues unblocked, then lowest number; `work-this-next` still ranks first, no other label ranks one, and `board-ready`, `board-mirror` and `work-status` name each such card as unplaced, all reading the one scope predicate in `lib/board-ready-rule.ts` (ADR-035)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
+      proved-by: test/work-status.test.ts "SC-2831: work-status and board-mirror name the unplaced cards Ready holds"
+      fingerprint: 7e1d1734
 - [ ] SC-2832: When an issue is opened or edited, `plan-issues --place` places that issue alone: if its body names criteria an opted-in spec places in one phase, it moves into that phase's milestone by the same decider the push to `specs/` runs, and a closed milestone is never a target, so the issue is left where it is and named rather than moved or refused (ADR-035)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
