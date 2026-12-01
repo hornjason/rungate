@@ -41,9 +41,12 @@
  * A fork's `pull_request` run gets a read-only `GITHUB_TOKEN` whatever
  * `permissions:` says, so `security-events: write` is downgraded and the
  * upload may be refused. The policy is **fail-closed**: nothing here turns a
- * fork's missing result into a pass. If `CodeQL` never reports, the merge is
- * refused, and a maintainer recovers by pushing the commits to a branch in
- * this repository, where the ordinary token applies. So the workflow carries
+ * fork's missing result into a pass. Once `CodeQL` is a required context
+ * (ADR-032 Steps, item 2, still to be done), a fork whose check never reports
+ * is refused the merge; until then main requires test, ai-review and
+ * closing-references only, and nothing refuses it. A maintainer recovers by
+ * pushing the commits to a branch in this repository, where the ordinary
+ * token applies. So the workflow carries
  *
  * - `pull_request`, never `pull_request_target`, which would run a fork's
  *   change with a write token and secrets;

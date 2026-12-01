@@ -295,6 +295,8 @@ describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy 
     for (const [name, body] of [["generator", generator], ["ADR-032", adr]] as const) {
       expect(body, `${name} does not state the fork policy`).toMatch(/fork[^\n]*fail[- ]closed|fail[- ]closed[^\n]*fork/i);
     }
+    // The heading alone must not satisfy it: the paragraph beneath it is the policy.
+    expect(generator, "the generator's fork policy paragraph is gone").toMatch(/nothing here turns a\s+\*?\s*fork's missing result into a pass/i);
     // The declined options are what make it a policy rather than a heading.
     expect(adr, "ADR-032 decision 7 omits the declined neutral result").toMatch(/Declined: a neutral result/);
     expect(adr, "ADR-032 decision 7 omits the declined pull_request_target").toMatch(/Declined: `pull_request_target`/);

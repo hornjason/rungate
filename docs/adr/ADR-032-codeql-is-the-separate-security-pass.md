@@ -2,7 +2,7 @@
 doc-type: adr
 status: accepted
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # ADR-032 — CodeQL is the separate security pass, and an open finding from either review blocks the merge
