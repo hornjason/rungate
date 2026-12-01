@@ -52,6 +52,7 @@ import {
   type StepBackState,
 } from "../lib/ai-review-rounds.ts";
 import { tryLoadRungateConfig } from "../lib/config-loader.ts";
+import { nextCursor } from "../lib/graphql-cursor.ts";
 
 /** The one exit code a reading that could not be taken routes through. */
 export const STEP_BACK_READING_REFUSED = 1;
@@ -237,12 +238,19 @@ function fetchPulls(args: Args): PullNode[] | { error: string } {
       `{pageInfo{hasNextPage endCursor} nodes{${NODE_FIELDS}}}}}`;
     const res = graphql(q, after ? { owner, name, first, after } : { owner, name, first });
     if (isError(res)) return res;
-    const page = (res as { data?: { repository?: { pullRequests?: { nodes?: unknown; pageInfo?: { hasNextPage?: boolean; endCursor?: string } } } } })
+    const page = (res as { data?: { repository?: { pullRequests?: { nodes?: unknown; pageInfo?: unknown } } } })
       ?.data?.repository?.pullRequests;
     if (!page || !Array.isArray(page.nodes)) return { error: "the GraphQL payload carries no pullRequests.nodes array" };
     nodes.push(...(page.nodes as PullNode[]));
-    if (!page.pageInfo?.hasNextPage || !page.pageInfo.endCursor) break;
-    after = page.pageInfo.endCursor;
+    const next = nextCursor(page.pageInfo);
+    if (next.kind === "unreadable") {
+      // Not the last page: a page that cannot say is a truncation, and the
+      // reading would otherwise report fewer pull requests than --limit asked for.
+      if (nodes.length < args.limit) return { error: next.why };
+      break;
+    }
+    if (next.kind === "done") break;
+    after = next.cursor;
   }
   return nodes;
 }

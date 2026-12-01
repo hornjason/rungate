@@ -84,6 +84,7 @@ import {
   reReviewDecision,
   type ReviewScope,
 } from "./security-verdict.ts";
+import { closesFence, fenceOpening, type FenceOpening } from "./markdown-fence.ts";
 
 export { REVIEW_SCOPE_DIFF, REVIEW_SCOPE_FULL, type ReviewScope };
 
@@ -1866,9 +1867,12 @@ export interface StepBackReading {
  * it. Three places are skipped, each by CommonMark's own rule:
  *
  *  - an HTML comment, where templates keep their hints. An unclosed `<!--`
- *    hides the rest of the body, as it does when rendered;
- *  - a fenced code block. A fence closes on a line of the same character, at
- *    least as long as the opener, with nothing after it;
+ *    hides the rest of the body, as it does when rendered. Comments are
+ *    stripped before fences are read, so a lone `<!--` shown literally inside
+ *    a code block also hides the rest — toward REPAIRED, the direction that
+ *    reports;
+ *  - a fenced code block, by `lib/markdown-fence.ts`'s grammar (#2130), with
+ *    CommonMark's three-space limit on the marker;
  *  - an indented code block: a line indented four columns or by a tab. Three
  *    spaces is still a line the author wrote.
  *
@@ -1878,21 +1882,20 @@ export function rescopeDeclaration(body: string): string | null {
   const closed = body.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\r\n]/g, ""));
   const unclosed = closed.indexOf("<!--");
   const shown = unclosed === -1 ? closed : closed.slice(0, unclosed);
-  let fence: { ch: string; len: number } | null = null;
+  let fence: FenceOpening | null = null;
   for (const raw of shown.split(/\r?\n/)) {
     const indented = /^( {0,3}\t| {4,})/.test(raw);
-    const line = raw.trim();
-    const marker = indented ? null : /^(`{3,}|~{3,})(.*)$/.exec(line);
-    if (marker) {
-      const run = marker[1];
-      if (fence === null) {
-        fence = { ch: run[0], len: run.length };
-      } else if (run[0] === fence.ch && run.length >= fence.len && marker[2].trim() === "") {
-        fence = null;
-      }
+    if (fence !== null) {
+      if (!indented && closesFence(raw, fence)) fence = null;
       continue;
     }
-    if (fence !== null || indented || !line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
+    const opening = indented ? null : fenceOpening(raw);
+    if (opening !== null) {
+      fence = opening;
+      continue;
+    }
+    const line = raw.trim();
+    if (indented || !line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
     const text = line.slice(RESCOPE_DECLARATION_PREFIX.length).trim();
     if (text !== "") return text;
   }
