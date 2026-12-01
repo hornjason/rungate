@@ -10,18 +10,27 @@
  * (`.claude/rules/checks-must-be-able-to-fail.md`).
  */
 
-import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as riskTier from "../lib/risk-tier";
 import {
   ALWAYS_HIGH_PREFIXES,
+  CLEAN_OUTCOMES_PER_STEP,
+  LOW_LADDER,
   LOW_MAX_FILES,
   LOW_MAX_LINES,
   RISK_TIERS,
+  STRICT_STEP,
   alwaysHighReason,
+  ceilingsFromEvidence,
   classifyChange,
   secondOpinion,
   secondOpinionReason,
+  type MergeOutcome,
+  type OutcomeRecord,
+  type TierCeiling,
 } from "../lib/risk-tier";
 import { normaliseRepoPath, underPrefix } from "../lib/repo-path";
 import { structuralCut } from "../lib/source-slice";
@@ -546,5 +555,288 @@ describe("lib/repo-path.ts — the one spelling both callers compare in", () => 
     // The control: the same prefix in a list is read as one prefix.
     expect(alwaysHighReason("b/x.ts", ["billing"])).toBeNull();
     expect(alwaysHighReason("billing/x.ts", ["billing"])).toBe("OWNER_SENSITIVE_PATH");
+  });
+});
+
+// ── #3105: tiers start strict and loosen with evidence ───────────
+//
+// The mechanism the code-review convergence spec's tier-loosening criterion
+// needs. That criterion is `needs: measurement`, so these cases prove the
+// mechanism and claim nothing: a tick waits for a reading on a real record.
+//
+// Every guard below is a row of `EVIDENCE_GUARDS`, and each row runs twice:
+// against the real module, and against a mutant copy with that guard's one
+// line broken. The row states what each run observes, so a guard that later
+// holds for some other reason reads as a different observation, not as the
+// same green (`.claude/rules/checks-must-be-able-to-fail.md`).
+
+/** Over the strict LOW ceiling (5 files) and under the first loosened rung. */
+const SIX_FILES = {
+  changedFiles: Array.from({ length: 6 }, (_, i) => `lib/six${i}.ts`),
+  linesChanged: 20,
+};
+
+let outcomeSeq = 0;
+function merged(
+  changedFiles: readonly string[],
+  linesChanged: number | null = 10,
+  reverts: readonly string[] | null = null,
+): MergeOutcome {
+  return { sha: `m${outcomeSeq++}`, changedFiles, linesChanged, reverts };
+}
+function recorded(outcomes: readonly MergeOutcome[]): OutcomeRecord {
+  return { reading: "MEASURED", unmeasuredReasons: [], commands: [], outcomes };
+}
+/** `n` clean merges that are LOW at every rung. */
+const cleanLow = (n: number): MergeOutcome[] =>
+  Array.from({ length: n }, () => merged(["lib/a.ts"], 10));
+
+// One directory per mutant: bun's resolver caches a directory's listing on
+// the first import from it, so a second file written beside the first is
+// "not found" to every later import.
+const evidenceScratch: string[] = [];
+afterAll(() => {
+  for (const dir of evidenceScratch) rmSync(dir, { recursive: true, force: true });
+});
+
+/**
+ * `lib/risk-tier.ts` with one line replaced. The line must appear exactly
+ * once, or the mutation lands somewhere other than the guard it names; and
+ * every relative import is pointed back at `lib/`, or the copy dies on module
+ * resolution and every row reads as caught.
+ */
+async function riskTierMutant(find: string, replace: string): Promise<typeof riskTier> {
+  const src = readFileSync(RISK_TIER_SOURCE, "utf-8");
+  expect(src.split(find).length - 1, `the mutated line appears exactly once: ${find}`).toBe(1);
+  const relative = /from "\.\/([^"]+)"/g;
+  expect(
+    (src.match(/from "\.\.?\//g) ?? []).length,
+    "every relative import is one the rewrite below covers",
+  ).toBe([...src.matchAll(relative)].length);
+  const out = src
+    .replace(find, () => replace)
+    .replace(relative, (_m, p: string) => `from ${JSON.stringify(join(ROOT, "lib", `${p}.ts`))}`);
+  expect(out).not.toMatch(relative);
+  const dir = mkdtempSync(join(tmpdir(), "rungate-risk-tier-evidence-"));
+  evidenceScratch.push(dir);
+  const path = join(dir, "risk-tier.mutant.ts");
+  writeFileSync(path, out);
+  return (await import(path)) as typeof riskTier;
+}
+
+interface EvidenceGuard {
+  readonly name: string;
+  /** What the case reads off a module. */
+  readonly observe: (m: typeof riskTier) => unknown;
+  /** What the real module must show. */
+  readonly real: unknown;
+  /** The one line broken, and what the broken module shows instead. */
+  readonly find: string;
+  readonly replace: string;
+  readonly mutant: unknown;
+}
+
+const EVIDENCE_GUARDS: readonly EvidenceGuard[] = [
+  {
+    name: "EV-1: a tier with no record stays strict",
+    observe: m => [
+      m.ceilingsFromEvidence().evidence,
+      m.ceilingsFromEvidence().tiers.low.step,
+      m.classifyChange(SIX_FILES).tier,
+      m.classifyChange(SIX_FILES, recorded([])).tier,
+    ],
+    real: ["NONE", 0, "medium", "medium"],
+    find: "export const STRICT_STEP = 0;",
+    replace: "export const STRICT_STEP = 1;",
+    mutant: ["NONE", 1, "low", "low"],
+  },
+  {
+    name: "EV-2: N clean outcomes at a tier loosen it one step",
+    observe: m => {
+      const n = m.CLEAN_OUTCOMES_PER_STEP;
+      return [
+        m.ceilingsFromEvidence(recorded(cleanLow(n - 1))).tiers.low.step,
+        m.ceilingsFromEvidence(recorded(cleanLow(n))).tiers.low.step,
+        m.classifyChange(SIX_FILES, recorded(cleanLow(n - 1))).tier,
+        m.classifyChange(SIX_FILES, recorded(cleanLow(n))).tier,
+      ];
+    },
+    real: [0, 1, "medium", "low"],
+    find: "    s.step += 1;",
+    replace: "    s.step += 0;",
+    mutant: [0, 0, "medium", "medium"],
+  },
+  {
+    name: "EV-3: classifyChange reads the ceiling ceilingsFromEvidence returns",
+    observe: m => {
+      const n = m.CLEAN_OUTCOMES_PER_STEP;
+      return [
+        m.ceilingsFromEvidence(recorded(cleanLow(n))).tiers.low.step,
+        m.classifyChange(SIX_FILES, recorded(cleanLow(n))).tier,
+      ];
+    },
+    real: [1, "low"],
+    find: "  const ceiling = evidence.low;",
+    replace: "  const ceiling = LOW_LADDER[STRICT_STEP]!;",
+    mutant: [1, "medium"],
+  },
+  {
+    name: "EV-4: one revert snaps the tier back to strict",
+    observe: m => {
+      const clean = cleanLow(m.CLEAN_OUTCOMES_PER_STEP);
+      const rec = recorded([...clean, merged(["lib/a.ts"], 10, [clean[3]!.sha])]);
+      const read = m.ceilingsFromEvidence(rec);
+      return [read.tiers.low.step, read.tiers.low.reverts, m.classifyChange(SIX_FILES, rec).tier];
+    },
+    real: [0, 1, "medium"],
+    find: "function snap(s: Standing): void { s.step = STRICT_STEP; s.clean = 0; }",
+    replace: "function snap(s: Standing): void {}",
+    mutant: [1, 1, "low"],
+  },
+  {
+    name: "EV-5: a revert of a change merged under a loosened ceiling snaps the tier it merged in",
+    // The fail-open this replay exists for. Six files is MEDIUM at the strict
+    // rung and LOW at the first loosened one. Classified at strict, its revert
+    // would be credited to MEDIUM, which has nothing to loosen, and LOW would
+    // keep the ceiling that let it through.
+    observe: m => {
+      const loosener = cleanLow(m.CLEAN_OUTCOMES_PER_STEP);
+      const wide = merged(SIX_FILES.changedFiles, SIX_FILES.linesChanged);
+      const rec = recorded([...loosener, wide, merged(["lib/a.ts"], 10, [wide.sha])]);
+      const read = m.ceilingsFromEvidence(rec);
+      return [read.tiers.low.step, read.tiers.low.reverts, read.tiers.medium.reverts];
+    },
+    real: [0, 1, 0],
+    find: "    const tier = tierAt(o, LOW_LADDER[state.low.step]!, sensitivePaths);",
+    replace: "    const tier = tierAt(o, LOW_LADDER[STRICT_STEP]!, sensitivePaths);",
+    mutant: [1, 0, 1],
+  },
+  {
+    name: "EV-6: a hand edit to the ceiling, with no record, changes nothing",
+    observe: m => {
+      let threw = false;
+      try {
+        (m.LOW_LADDER[0] as { maxFiles: number }).maxFiles = 50;
+      } catch {
+        threw = true;
+      }
+      return [threw, m.ceilingsFromEvidence().low.maxFiles, m.classifyChange(SIX_FILES).tier];
+    },
+    real: [true, LOW_MAX_FILES, "medium"],
+    find: "const rung = (maxFiles: number, maxLines: number): TierCeiling => Object.freeze({ maxFiles, maxLines });",
+    replace: "const rung = (maxFiles: number, maxLines: number): TierCeiling => ({ maxFiles, maxLines });",
+    mutant: [false, 50, "low"],
+  },
+];
+
+describe("#3105: tiers start strict and loosen with evidence", () => {
+  for (const g of EVIDENCE_GUARDS) {
+    test(`${g.name} — and the mutant that breaks it is observed`, async () => {
+      expect(g.observe(riskTier), `${g.name}: real`).toEqual(g.real);
+      const broken = await riskTierMutant(g.find, g.replace);
+      // The mutant loaded and still classifies: a copy that died on import
+      // would throw here rather than read as a caught mutation.
+      expect(broken.classifyChange({ changedFiles: [".github/workflows/x.yml"], linesChanged: 1 }).tier).toBe("high");
+      expect(g.observe(broken), `${g.name}: mutant`).toEqual(g.mutant);
+    });
+  }
+
+  test("EV-7: the strict rung is the LOW ceiling the size axis has always used", () => {
+    expect(STRICT_STEP).toBe(0);
+    expect(LOW_LADDER[STRICT_STEP]).toEqual({ maxFiles: LOW_MAX_FILES, maxLines: LOW_MAX_LINES });
+    // Each rung is looser than the one below it on both axes, or a step could tighten.
+    for (let i = 1; i < LOW_LADDER.length; i++) {
+      expect(LOW_LADDER[i]!.maxFiles).toBeGreaterThan(LOW_LADDER[i - 1]!.maxFiles);
+      expect(LOW_LADDER[i]!.maxLines).toBeGreaterThan(LOW_LADDER[i - 1]!.maxLines);
+    }
+    expect(() => (LOW_LADDER as TierCeiling[]).push({ maxFiles: 99, maxLines: 9999 })).toThrow(TypeError);
+  });
+
+  test("EV-8: a ceiling handed over any other way than an outcome is not read", () => {
+    // There is no parameter a ceiling can be passed through. A ceiling-shaped
+    // field smuggled into the record or the change changes nothing.
+    const smuggled = { ...recorded([]), ceilings: { low: { maxFiles: 50, maxLines: 5000 } }, step: 2 };
+    expect(ceilingsFromEvidence(smuggled as OutcomeRecord).low).toEqual(LOW_LADDER[STRICT_STEP]!);
+    expect(classifyChange(SIX_FILES, smuggled as OutcomeRecord).tier).toBe("medium");
+    const change = { ...SIX_FILES, ceiling: { maxFiles: 50, maxLines: 5000 }, lowMaxFiles: 50 };
+    expect(classifyChange(change as typeof SIX_FILES).tier).toBe("medium");
+  });
+
+  test("EV-9: the ladder has a top, and clean outcomes past it move nothing", () => {
+    const top = LOW_LADDER.length - 1;
+    const read = ceilingsFromEvidence(recorded(cleanLow(CLEAN_OUTCOMES_PER_STEP * (top + 3))));
+    expect(read.evidence).toBe("MEASURED");
+    expect(read.tiers.low.step).toBe(top);
+    expect(read.low).toEqual(LOW_LADDER[top]!);
+  });
+
+  test("EV-10: MEDIUM and HIGH never loosen, so a workflow file still needs two people", () => {
+    const n = CLEAN_OUTCOMES_PER_STEP * 3;
+    const wide = Array.from({ length: n }, () => merged(SIX_FILES.changedFiles, 20));
+    const workflow = Array.from({ length: n }, () => merged([".github/workflows/ci.yml"], 1));
+    const read = ceilingsFromEvidence(recorded([...wide, ...workflow]));
+    expect([read.tiers.medium.step, read.tiers.medium.outcomes]).toEqual([0, n]);
+    expect([read.tiers.high.step, read.tiers.high.outcomes]).toEqual([0, n]);
+    const rec = recorded([...cleanLow(CLEAN_OUTCOMES_PER_STEP * 3), ...workflow]);
+    const r = classifyChange({ changedFiles: [".github/workflows/ci.yml"], linesChanged: 1 }, rec);
+    expect([r.tier, r.humansRequired]).toEqual(["high", 2]);
+  });
+
+  test("EV-11: a revert whose change is not in the record snaps EVERY tier back, and is listed", () => {
+    const clean = cleanLow(CLEAN_OUTCOMES_PER_STEP);
+    // A subject-only revert names nothing; one naming a sha outside the
+    // window names a change whose tier nobody read. Either could be any tier.
+    for (const reverts of [[], ["0000000000000000000000000000000000000000"]]) {
+      const unknown = merged(["lib/a.ts"], 10, reverts);
+      const read = ceilingsFromEvidence(recorded([...clean, unknown]));
+      expect(read.tiers.low.step, JSON.stringify(reverts)).toBe(0);
+      expect(read.unattributedReverts).toEqual([unknown.sha]);
+      expect(read.tiers.low.reverts).toBe(0);
+    }
+  });
+
+  test("EV-12: the record is read oldest first — a revert listed before its change is unattributed", () => {
+    const later = merged(["lib/a.ts"], 10);
+    const early = merged(["lib/b.ts"], 10, [later.sha]);
+    const read = ceilingsFromEvidence(recorded([...cleanLow(CLEAN_OUTCOMES_PER_STEP), early, later]));
+    expect(read.unattributedReverts).toEqual([early.sha]);
+    expect(read.tiers.low.step).toBe(0);
+  });
+
+  test("EV-13: a record that is UNMEASURED, or not a record, leaves every tier strict and says so", () => {
+    const unread: OutcomeRecord = {
+      reading: "UNMEASURED",
+      unmeasuredReasons: ["SHALLOW_HISTORY: a shallow clone"],
+      commands: [],
+      outcomes: cleanLow(CLEAN_OUTCOMES_PER_STEP * 2),
+    };
+    const read = ceilingsFromEvidence(unread);
+    expect([read.evidence, read.tiers.low.step]).toEqual(["UNMEASURED", 0]);
+    expect(read.detail.join("\n")).toContain("SHALLOW_HISTORY");
+    for (const bad of [{ reading: "MEASURED", outcomes: "m1" }, "a record", 42]) {
+      const r = ceilingsFromEvidence(bad as unknown as OutcomeRecord);
+      expect([r.evidence, r.tiers.low.step], JSON.stringify(bad)).toEqual(["UNMEASURED", 0]);
+    }
+    expect(classifyChange(SIX_FILES, unread).tier).toBe("medium");
+  });
+
+  test("EV-14: an outcome whose change cannot be read counts toward no tier, and its revert snaps every tier", () => {
+    const unreadable = merged(["../outside.ts"], 10);
+    const read = ceilingsFromEvidence(recorded([unreadable, ...cleanLow(CLEAN_OUTCOMES_PER_STEP)]));
+    expect(read.tiers.low.outcomes).toBe(CLEAN_OUTCOMES_PER_STEP);
+    expect(read.tiers.low.step).toBe(1);
+    const reverted = ceilingsFromEvidence(
+      recorded([unreadable, ...cleanLow(CLEAN_OUTCOMES_PER_STEP), merged(["lib/a.ts"], 10, [unreadable.sha])]),
+    );
+    expect(reverted.tiers.low.step).toBe(0);
+    expect(reverted.unattributedReverts).toHaveLength(1);
+  });
+
+  test("EV-15: a loosened LOW reading says the ceiling moved, and by what", () => {
+    const r = classifyChange(SIX_FILES, recorded(cleanLow(CLEAN_OUTCOMES_PER_STEP)));
+    expect(r.tier).toBe("low");
+    const said = r.detail.join("\n");
+    expect(said).toContain(`${LOW_LADDER[1]!.maxFiles} file(s)`);
+    expect(said).toContain("recorded outcome");
   });
 });
