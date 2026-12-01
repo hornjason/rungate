@@ -92,8 +92,8 @@ and only that issue's.
 
 An issue opened after the board exists reaches it on its own. One that was
 open before the board was made does not: none of DDB's 248 did (#2941).
-`rungate board-init --write` adds every open issue the board lacks (see
-"Making the board" below).
+`rungate board-init --write` adds every open issue the board lacks, except
+what the update bot opened (#3248; see "Making the board" below).
 
 ### 5. Phase order → blocked-by edges
 
@@ -178,8 +178,9 @@ six lanes (Backlog, Ready, In progress, In review, Done, Cancelled), a Criteria
 text field and a board view. It turns off GitHub's "Item closed" and "Pull
 request linked to issue" automations, because `board-flow` owns those
 moves. It puts every open issue the board lacks on it, so a board made after
-its issues is not empty (#2941). Then it writes `board.id` and `board.fields`
-into the config.
+its issues is not empty (#2941). What the update bot (`renovate[bot]`) opened
+stays off, and the run names it on a line of its own (#3248). Then it writes
+`board.id` and `board.fields` into the config.
 
 Run it without `--write` first to see what it would do, issue numbers
 included. A second run changes nothing unless an issue opened, or left the
