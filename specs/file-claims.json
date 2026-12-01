@@ -84,6 +84,16 @@
         "scripts/incident-candidates.ts"
       ],
       "issue": 3125
+    },
+    {
+      "owner": "w/1816-w8",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "scripts/step-back-reading.ts",
+        "test/ai-review-step-back.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 1816
     }
   ]
 }
