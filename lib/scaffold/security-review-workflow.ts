@@ -109,9 +109,7 @@ name: Security review — CodeQL
 on:
   # NO branches: or paths: filter, deliberately. A stacked pull request based
   # on a feature branch would run nothing (#1136), and a skipped pull request
-  # leaves a required check pending forever. \`edited\` is on the list because
-  # GitHub retargets a stacked pull request to the default branch with an
-  # edited event, which the default types do not hear.
+  # leaves a required check pending forever.
   pull_request:
     types: [opened, synchronize, reopened, edited]
   # No filter either: a merge queue builds a gh-readonly-queue/ ref that no
