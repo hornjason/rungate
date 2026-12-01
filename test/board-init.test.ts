@@ -69,7 +69,7 @@ function freshProject(id: string, title: string): ProjectReading {
 function memoryBoard(
   seed: ProjectReading[] = [],
   faults: { failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean; lagReads?: number; lagProjectReads?: number } = {},
-  issues: Array<{ number: number; id: string }> = [],
+  issues: Array<{ number: number; id: string; author?: { login: string; __typename: string } | null }> = [],
   items: Record<string, string[]> = {},
 ) {
   const projects = new Map(seed.map(p => [p.id, structuredClone(p)]));
@@ -142,7 +142,7 @@ function memoryBoard(
       fault(`delete-workflow ${workflowId}`);
       for (const p of projects.values()) p.workflows = p.workflows.filter(w => w.id !== workflowId);
     },
-    openIssues: async () => issues.map(i => ({ ...i })),
+    openIssues: async () => issues.map(i => ({ ...i, author: i.author ?? null })),
     issueItems: async projectId => {
       if (beforeAdds.has(projectId) && staleReads > 0) {
         staleReads--;
@@ -514,6 +514,103 @@ describe("#2941: board setup adds every open issue the board lacks", () => {
       graphql: async () => ({ repository: { issues: { totalCount: 248, pageInfo: { hasNextPage: false, endCursor: null }, nodes: pages[0].nodes } } }),
     };
     await expect(liveBoardApi(short as never).openIssues(REPO)).rejects.toThrow("248");
+  });
+});
+
+// #3248: board-intake skips what the update bot opens (SC-2828), and the
+// backfill must not put its Dependency Dashboard on the board by another
+// route. GraphQL spells the bot as login `renovate`, typename `Bot`.
+describe("#3248: board-init adds nothing the update bot opened", () => {
+  const run = (api: BoardApi, write = true) => boardInit({ repo: REPO, owner: "acme", boardId: null, write, api });
+  const adds = (writes: string[]) => writes.filter(w => w.startsWith("add-item"));
+  const BOT = { login: "renovate", __typename: "Bot" };
+  const WITH_DASHBOARD = [
+    { number: 1, id: "I_1", author: { login: "jason", __typename: "User" } },
+    { number: 2, id: "I_2", author: BOT },
+    { number: 3, id: "I_3", author: null },
+  ];
+
+  test("#3248: the write adds every other open issue the board lacks, and not the one the update bot opened", async () => {
+    const { api, writes, onBoard } = memoryBoard([], {}, WITH_DASHBOARD);
+    const r = await run(api);
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    if (r.kind !== "DONE") return;
+    expect(adds(writes)).toEqual(["add-item #1", "add-item #3"]);
+    expect([...onBoard.get(r.projectId)!].sort()).toEqual(["I_1", "I_3"]);
+    expect(r.changed).toContain("add the 2 open issues the board lacks: #1, #3");
+  });
+
+  test("#3248: the dry run and the write both name the update bot's issue as left off, never as a step", async () => {
+    const { api } = memoryBoard([], {}, WITH_DASHBOARD);
+    const preview = await run(api, false);
+    if (preview.kind !== "PLANNED") throw new Error(JSON.stringify(preview));
+    expect(preview.steps).toContain("add the 2 open issues the board lacks: #1, #3");
+    expect(preview.steps.filter(s => s.includes("#2"))).toEqual([]);
+    expect(preview.leftOff.map(i => i.number)).toEqual([2]);
+    const done = await run(api);
+    if (done.kind !== "DONE") throw new Error(JSON.stringify(done));
+    expect(done.changed.filter(c => c.startsWith("add the"))).toEqual(preview.steps.filter(s => s.startsWith("add the")));
+    expect(done.leftOff.map(i => i.number)).toEqual([2]);
+  });
+
+  // Review of this change: the Dashboard never closes, so a left-off line
+  // counted as a step would keep a whole board reading as work owed forever.
+  test("#3248: through the command, a board whose only gap is the update bot's issue reads as whole, and names it", async () => {
+    const d = mkdtempSync(join(tmpdir(), "rg-board-init-3248-"));
+    try {
+      mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w" }));
+      const { api } = memoryBoard([], {}, WITH_DASHBOARD);
+      const real = { log: console.log, error: console.error };
+      const out: string[][] = [[], []];
+      const codes: number[] = [];
+      try {
+        for (const [i, args] of [["--write"], []].entries()) {
+          console.log = (...a: unknown[]) => void out[i].push(a.join(" "));
+          console.error = console.log;
+          codes.push(await boardInitMain(["--repo", REPO, "--project-root", d, ...args], d, api, async () => {}));
+        }
+      } finally {
+        console.log = real.log;
+        console.error = real.error;
+      }
+      expect(codes, out.flat().join("\n")).toEqual([0, 0]);
+      const line = "board-init: the 1 open issue the update bot (renovate[bot]) opened stays off the board: #2";
+      expect(out[0], "the write names what it left off").toContain(line);
+      expect(out[1]).toContain(line);
+      expect(out[1]).toContain("board-init: the board is whole; nothing to do.");
+      expect(out[1].filter(l => l.startsWith("board-init: would "))).toEqual([]);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  // The login alone, or the account type alone, is the wrong fix: a user may
+  // be named `renovate`, and other bots open real work.
+  test("#3248: a user named renovate, and another bot, are added like anyone else", async () => {
+    const lookalikes = [
+      { number: 4, id: "I_4", author: { login: "renovate", __typename: "User" } },
+      { number: 5, id: "I_5", author: { login: "dependabot", __typename: "Bot" } },
+    ];
+    const { api, writes } = memoryBoard([], {}, lookalikes);
+    const r = await run(api);
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    expect(adds(writes)).toEqual(["add-item #4", "add-item #5"]);
+  });
+
+  // The fake answers with an author only when the query asks for one, so a
+  // live reader that stops asking reads every issue as authorless and this
+  // goes red, where a fake that always answered would stay green.
+  test("#3248: the live reader asks for each issue's author and hands it on", async () => {
+    const client = {
+      graphql: async (query: string) => {
+        const asks = /author\s*\{[^}]*\blogin\b[^}]*__typename[^}]*\}|author\s*\{[^}]*__typename[^}]*\blogin\b[^}]*\}/.test(query);
+        const nodes = WITH_DASHBOARD.map(({ number, id, author }) => (asks ? { number, id, author } : { number, id }));
+        return { repository: { issues: { totalCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes } } };
+      },
+    };
+    const read = await liveBoardApi(client as never).openIssues(REPO);
+    expect(read.map(i => i.author)).toEqual([WITH_DASHBOARD[0].author, BOT, null]);
   });
 });
 

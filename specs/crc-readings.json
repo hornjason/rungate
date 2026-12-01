@@ -113,7 +113,22 @@
       1623,
       1628,
       1629
-    ]
+    ],
+    "versions": {
+      "recorded": {
+        "0.8.3": 18,
+        "0.8.4": 9,
+        "0.8.5": 39,
+        "0.8.6": 10,
+        "0.8.7": 113
+      },
+      "unrecorded": 0,
+      "derived": {
+        "from": "pin-at-merge-sha",
+        "asOf": "2026-10-28T00:30:46Z",
+        "rounds": 189
+      }
+    }
   },
   {
     "date": "2026-11-10",
@@ -146,6 +161,17 @@
         "measured": 37
       }
     },
-    "zeroMeasured": []
+    "zeroMeasured": [],
+    "versions": {
+      "recorded": {
+        "0.8.14": 37
+      },
+      "unrecorded": 0,
+      "derived": {
+        "from": "pin-at-merge-sha",
+        "asOf": "2026-11-10T14:07:46Z",
+        "rounds": 37
+      }
+    }
   }
 ]
