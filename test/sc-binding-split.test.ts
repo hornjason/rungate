@@ -636,7 +636,12 @@ const UNCLAIMED_RATCHET = 150;
 // generated workflow's triggers, matrix and pins that no registered pattern
 // expresses; the CRC-C1 describes in test/security-review-workflow.test.ts
 // name it (2026-12-01).
-const CLAIMED_UNBINDABLE = 233;
+// 234: CRC-M15 (#3244) ticked by `sync-sc-status --only CRC-M15` — a
+// published version the version check accepts over contents that differ from
+// the tree, a reading of two pure functions' joint output that no registered
+// pattern expresses; the CRC-M15 describe in test/crc-m15-contents.test.ts
+// names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 234;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
