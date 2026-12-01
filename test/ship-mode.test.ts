@@ -626,7 +626,7 @@ describe("#3259: both pre-PR review instructions name the heading closing-refere
   // read alone lets an agent write an unheaded line and still draw the warning.
   for (const [where, step] of instructions.filter(([, s]) => s.includes("found none"))) {
     test(`${where} puts a clean review's "found none" under that heading`, () => {
-      expect(step).toMatch(/(under that heading|say there)[^.]*found none/);
+      expect(step).toMatch(/under that heading[^.]*found none/);
     });
   }
 });

@@ -1,6 +1,6 @@
 ---
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
-generated-sha: 6f8dac48bcdc83e8
+generated-sha: 5f5c6b2edb7fbbb8
 ---
 
 ## Direct-ship mode, since 2026-10-19
@@ -33,8 +33,8 @@ and the reason above are the answer.
 5. **Before the PR opens, commit, then have a fresh-context subagent review
    `git diff origin/main...`**, given only the diff and the issue, and put
    its findings in the PR body under the heading `## Pre-PR review` (what
-   `closing-references` reads), or say there that it found none; if you fix
-   any, re-run step 4. Then open the
+   `closing-references` reads), or a line under that heading saying it
+   found none; if you fix any, re-run step 4. Then open the
    PR and enable auto-merge. Review continues there, where it is durable and
    where CI already runs.
 6. **Let the PR close the issue. Do not run `gh issue close` yourself.** Put
