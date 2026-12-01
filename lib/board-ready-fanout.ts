@@ -343,7 +343,7 @@ export function fanoutDecisions(
     // On the board with no Status value counts as Backlog (#3367). BOARD-FLOW-SPEC
     // says a new card is Backlog, and a board whose "Item added to project"
     // automation is off (`board-init` cannot turn it on) holds every card that
-    // way: 194 of 195 on asaCommandCenter's. This branch refused them on the
+    // way: 194 of 195 on one consumer's. This branch refused them on the
     // ground that there was no Status field id to write through, which stopped
     // being true in #1747 (BR-34..BR-36: the write resolves the id from the
     // project). `d.boardStatus === null` falls through to the same blocker,
