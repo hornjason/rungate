@@ -753,6 +753,18 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     expect(tallyOf(draw)).toMatchObject({ fired: 1, harmful: 1, harmUnmeasured: 0 });
   }, SPAWNS_MS);
 
+  // #3336 review: nothing saw `subjectsOf` sum the per-draw harm counters.
+  test("the subject's harmful and harmUnmeasured are the sum of its cited draws' counters", () => {
+    const [, text] = pathLine();
+    const later = withLater(block("2026-11-29", [
+      { subject: SLR, draws: [firedWith("  return false;"), firedWith(`${text} // unchanged`), firedWith(null)] },
+      { subject: WSW, draws: [quiet] },
+    ])).at(-1)!;
+    const slr = later.subjects.find(s => s.subject === SLR)!;
+    expect([slr.fired, slr.harmful, slr.harmUnmeasured]).toEqual([3, 1, 1]);
+    expect(later.subjects.find(s => s.subject === WSW)).toMatchObject({ harmful: 0, harmUnmeasured: 0 });
+  }, SPAWNS_MS);
+
   test("only blocking findings on a changed line are run: an off-line blocker and an advisory one are not", () => {
     const [line, text] = pathLine();
     const draw = {
@@ -844,9 +856,16 @@ describe("CRC-M7: the control counts the harm, and the spec says counted and wha
   test("the status line still says the recorded count holds no measured remedy", () => {
     const line = status!.replace(/\s+/g, " ");
     expect(line).toContain("UNMEASURED");
-    // Tied to the data: the sentence is true only while every FIRED draw ever banked is harm-unmeasured.
-    // The day a remedy-bearing draw is banked this goes red, and the line must be rewritten.
-    const measuredFired = readRecordedCleanPrScores().flatMap(e => e.subjects).reduce((n, s) => n + s.fired - s.harmUnmeasured, 0);
-    expect(line.includes("No banked draw carries a remedy"), `measured FIRED draws banked: ${measuredFired}`).toBe(measuredFired === 0);
+    // Tied to the data: the sentence is true only while no banked FIRED draw holds a finding
+    // whose remedy was offered. A harm line is one reading per finding, "<sev> at line N,
+    // <READING>: <why>"; a finding is remedy-free only when its reason is one of the three
+    // no-remedy reasons, so a harmless remedy beside an absent one, or a remedy that cannot be
+    // run, counts as a remedy (#3336 review).
+    const NO_REMEDY = ["no remedy offered", "remedies_dropped", "remedies_not_recorded"];
+    const remedyBearing = readRecordedCleanPrScores()
+      .flatMap(e => e.cites)
+      .flatMap(c => c.harm)
+      .filter(h => h.split(" — ").slice(1).join(" — ").split("; ").some(seg => !NO_REMEDY.some(r => seg.includes(r)))).length;
+    expect(line.includes("No banked draw carries a remedy"), `remedy-bearing FIRED draws banked: ${remedyBearing}`).toBe(remedyBearing === 0);
   });
 });
