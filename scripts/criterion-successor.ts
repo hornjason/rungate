@@ -248,13 +248,27 @@ export async function main(
     } else {
       const closed = await api.issue(repo, Number(issueArg));
       if (closed.state !== "CLOSED") return refuse(`#${closed.number} is ${closed.state.toLowerCase()}, not closed`);
-      const names = criterionAnswer({ title: closed.title, body: closed.body }, ids).names;
+      const isTrusted = (x: { authorIsBot?: boolean; authorAssociation?: string }) => x.authorIsBot === true || TRUSTED_ASSOCIATIONS.includes(x.authorAssociation ?? "");
+      // Same rule as the sweep: only a trusted author's issue is a citation.
+      const named = isTrusted(closed) ? criterionAnswer({ title: closed.title, body: closed.body }, ids).names : [];
+      // And the newest trusted close naming a criterion decides it, so a late
+      // event for an older close cannot overturn a newer "not planned" (#3351).
+      const newerClosed = named.length === 0 ? [] : (await api.closedIssues(repo))
+        .filter(i => isTrusted(i) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"))
+        .map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names }))
+        .sort((x, y) => y.closedAt.localeCompare(x.closedAt));
+      const names = named.filter(id => {
+        const newest = newerClosed.find(i => i.names.includes(id));
+        const by = newest === undefined ? (closed.stateReason === "not_planned" ? closed.number : null) : newest.stateReason === "not_planned" ? newest.number : null;
+        if (by !== null) console.log(`criterion-successor: leave ${id}: #${by} was closed as not planned`);
+        return by === null;
+      });
       if (names.length === 0) {
-        console.log(`criterion-successor: #${closed.number} names no criterion, so it left none owed. Nothing to file.`);
+        console.log(`criterion-successor: #${closed.number} leaves no criterion owed (it names none, is not a trusted author's, or a newer not-planned close left it). Nothing to file.`);
         return 0;
       }
       const owed = await owedNow();
-      plan = planSuccessors({ number: closed.number, names, declined: closed.stateReason === "not_planned" && (closed.authorIsBot === true || TRUSTED_ASSOCIATIONS.includes(closed.authorAssociation ?? "")) }, owed, specText, await api.milestones(repo));
+      plan = planSuccessors({ number: closed.number, names }, owed, specText, await api.milestones(repo));
     }
     if ("why" in plan) return refuse(plan.why);
 
