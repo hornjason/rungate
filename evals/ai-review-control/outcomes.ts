@@ -644,7 +644,8 @@ export function readThreadOutcomes(
     const bucket = deciders[r.reply];
     bucket[replyAuthorship(r.decider, agentLogins)] += 1;
     const login = r.decider.author ?? "(no author)";
-    bucket.byLogin[login] = (bucket.byLogin[login] ?? 0) + 1;
+    // Own keys only: `constructor` is a valid login and an inherited key.
+    bucket.byLogin[login] = (Object.hasOwn(bucket.byLogin, login) ? bucket.byLogin[login]! : 0) + 1;
   }
 
   // The share of closed threads a PERSON called wrong, intentional or
@@ -666,7 +667,7 @@ export function readThreadOutcomes(
     detail.push(
       `noiseRate is withheld: ${summary.declaredCoverage} thread(s) were called wrong, intentional or ` +
         `unimportant, and no person wrote any of those replies (${agent} by an agent, ${unattributed} ` +
-        `unattributed), so the rate would ${agent > 0 ? "be the agents', " : ""}not what people did with ` +
+        `unattributed), so the rate would ${agent > 0 ? "be the agents', not" : "not be"} what people did with ` +
         "the comments.",
     );
   }

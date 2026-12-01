@@ -121,7 +121,9 @@ export interface ThreadDecision {
  * reply is returned beside the bucket, whoever wrote it (#3146).
  */
 export function threadDecision(opener: string | null, replies: readonly ThreadReply[]): ThreadDecision {
-  const answers = replies.filter(r => r.author !== opener && r.body.trim() !== "");
+  // A null opener is a deleted account, and null === null would drop every
+  // other deleted account's reply as the opener's own (review of #3209).
+  const answers = replies.filter(r => (opener === null || r.author !== opener) && r.body.trim() !== "");
   if (answers.length === 0) return { disposition: UNANSWERED, decider: null };
   for (let i = answers.length - 1; i >= 0; i--) {
     const bucket = replyDisposition(answers[i]!.body);
