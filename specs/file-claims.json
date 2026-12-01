@@ -1,6 +1,18 @@
 {
   "claims": [
     {
+      "owner": "w/3113-rg-w22",
+      "paths": [
+        "lib/github.ts",
+        "lib/scaffold/board-intake-workflow.ts",
+        ".github/workflows/board-intake.yml",
+        "test/board-intake.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3113
+    },
+    {
       "owner": "w/3105-rg-w14",
       "paths": [
         "scripts/revert-rate.ts",
