@@ -99,6 +99,11 @@ describe("the test command and its output, in one fenced block", () => {
     expect(named({ body: hidden })).toEqual([A1]);
   });
 
+  test("a comment opened inside a line ends at a blank line, so it hides no block after one", () => {
+    const body = `Fixes #9\n\nNothing to fix. <!-- see the thread\n\n${BLOCK}\n<!-- template note -->\n${REVIEWED}`;
+    expect(named({ body })).toEqual([]);
+  });
+
   test("a tilde fence with an info string counts: the fence is the shared reader's", () => {
     expect(prePrEvidenceViolations(input({ body: `~~~console\n$ bun test\n3 pass\n~~~\n${REVIEWED}` }))).toEqual([]);
   });
