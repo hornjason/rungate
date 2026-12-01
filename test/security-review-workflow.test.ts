@@ -7,7 +7,7 @@
  * repository sets it, and its copy is the generated one.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -241,5 +241,60 @@ describe("CRC-C1: the scaffold owns it, and this repository runs it", () => {
       analyze: actionRef("github/codeql-action/analyze"),
     });
     expect(readFileSync(generatedPath(root), "utf-8")).toContain(body.split("\n").slice(1).join("\n"));
+  });
+});
+
+describe("CRC-C2 / #3334: a pull request from a fork — the policy is fail-closed, and it is written down", () => {
+  // The configs the generator accepts: the default, a custom runner, and a branch list.
+  const CONFIGS: Record<string, unknown>[] = [
+    { codeql: true },
+    { codeql: true, runner: "ubuntu-24.04" },
+    { codeql: true, branches: ["main", "release/*"] },
+  ];
+
+  test("CRC-C2: a fork's pull request runs on pull_request with a read-only token, never pull_request_target", () => {
+    for (const ci of CONFIGS) {
+      const { root } = scaffold(ci);
+      const text = readFileSync(generatedPath(root), "utf-8");
+      const doc = Bun.YAML.parse(text) as Doc;
+      // pull_request_target hands a fork's change a write token and secrets.
+      expect(Object.keys(doc.on), `ci = ${JSON.stringify(ci)}`).not.toContain("pull_request_target");
+      expect(text, `ci = ${JSON.stringify(ci)}`).not.toContain("pull_request_target");
+      // The only write grant is the upload's, on the job: a fork's token is downgraded to read.
+      expect(doc.permissions).toEqual({ contents: "read" });
+      expect(doc.jobs[SECURITY_REVIEW_JOB]!.permissions).toEqual({
+        actions: "read",
+        contents: "read",
+        "security-events": "write",
+      });
+    }
+  });
+
+  test("CRC-C2: nothing turns a fork's failed upload into a pass — no continue-on-error, no fork skip, no if on the job or its steps", () => {
+    for (const ci of CONFIGS) {
+      const { root } = scaffold(ci);
+      const text = readFileSync(generatedPath(root), "utf-8");
+      const job = (Bun.YAML.parse(text) as Doc).jobs[SECURITY_REVIEW_JOB]! as Doc["jobs"][string] & {
+        "continue-on-error"?: unknown;
+        if?: unknown;
+      };
+      expect(job["continue-on-error"], "a neutral result for forks is fail-open").toBeUndefined();
+      expect(job.if, "a job that skips forks reports nothing, silently").toBeUndefined();
+      for (const step of job.steps) {
+        expect(step as Record<string, unknown>, "a step that tolerates failure or skips on forks").not.toHaveProperty("continue-on-error");
+        expect(step as Record<string, unknown>).not.toHaveProperty("if");
+      }
+      expect(text, "a fork test on head.repo is a skip written as an expression").not.toContain("head.repo");
+    }
+  });
+
+  test("CRC-C2: the policy is stated in the generator and in ADR-032", () => {
+    const generator = readFileSync(join(ROOT, "lib", "scaffold", "security-review-workflow.ts"), "utf-8");
+    const adrFile = readdirSync(join(ROOT, "docs", "adr")).find(f => f.startsWith("ADR-032"))!;
+    const adr = readFileSync(join(ROOT, "docs", "adr", adrFile), "utf-8");
+    for (const [name, body] of [["generator", generator], ["ADR-032", adr]] as const) {
+      expect(body, `${name} does not state the fork policy`).toMatch(/fork[^\n]*fail[- ]closed|fail[- ]closed[^\n]*fork/i);
+    }
+    expect(adr, "ADR-032 still lists the fork policy as undecided").not.toMatch(/## Not decided here[\s\S]*A pull request from a fork\.[\s\S]*## Steps/);
   });
 });

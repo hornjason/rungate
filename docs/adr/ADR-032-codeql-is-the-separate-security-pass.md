@@ -85,10 +85,15 @@ Once both rows ship and Jason has taken the steps under "Steps only Jason can ta
    Under A, the scaffold's human-steps report names the required check as owed in a tree that sets `ci.codeql`. The scaffold writes no protection itself (`lib/branch-protection.ts`, "Reads. Never writes.").
 6. **Cost: zero dollars for rungate, and CodeQL's run time joins the merge's critical path — the DA recommends accepting it.** Code scanning is free on a public repository. Rungate's `ci.runner` is `ubuntu-24.04`, a standard hosted runner, free in public repositories. A consumer pays for what its own `ci.runner` costs. A pull request waits for the `CodeQL` check, so if the analysis takes longer than #3056's 5m 51s critical path, it becomes the critical path. Its duration here is UNMEASURED, and the CRC-C1 row records the first run's duration in its pull request body.
 
+7. **A pull request from a fork: fail-closed — decided by default on #3334, reply to reverse.** A fork's `pull_request` run gets a read-only token, so `CodeQL`'s upload may be refused. Whether it is refused here is UNMEASURED: GitHub's documentation says code scanning accepts an upload on a `pull_request` run, and other repositories report "Resource not accessible by integration". The policy does not depend on the answer.
+   - **Chosen:** run the analysis as for any pull request and accept the outcome. If `CodeQL` never reports, the merge is refused, and a maintainer recovers by pushing the contributor's commits to a branch in this repository, where the ordinary token applies. This is the direction decision 3 already takes for a check that has not reported.
+   - **Declined: a neutral result** (`continue-on-error`, or a job that skips forks). A fork's change would merge with no security pass and nothing on the page to say so. It is fail-open.
+   - **Declined: `pull_request_target`.** It would give a fork's change a write token and secrets.
+   - The generator's tests assert it across the configs it accepts: `pull_request` only, no `continue-on-error`, no `if:` on the job or its steps, and the only write grant is the job's `security-events: write`. Whether this repository has received a fork pull request is unchecked; when one arrives and its upload succeeds, the policy is unchanged and this paragraph gets a reading.
+
 ## Not decided here
 
 - **Alerts already on `main`.** Jason's step 2 waits until `main` has no open alert, so whether an old alert blocks a pull request that did not raise it never has to be answered under load.
-- **A pull request from a fork.** Whether CodeQL's upload works with a fork's read-only token is UNMEASURED. If it fails, the check never reports and the merge is refused: the fail-closed direction.
 - **The query suite.** `default` is chosen. `security-extended` is revisited after a month of alerts.
 
 ## Steps only Jason can take
