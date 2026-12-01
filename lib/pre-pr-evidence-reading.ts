@@ -101,6 +101,7 @@ export interface ReadingOptions {
   /**
    * The page size the source was fetched with. A page that filled it, or
    * filled `GITHUB_SEARCH_CAP` when the limit is larger, may not reach back to `since`.
+   * With `since` set and this absent, the reading is UNMEASURED: no page size, no fill check.
    */
   readonly limit?: number;
   /**
@@ -213,6 +214,16 @@ export function readPrePrEvidence(
 
   const counted = { criterion, testCommand, rows, owed, shown, missing, exempt, unmeasured, streak };
   const total = prs.length + (options.malformed?.length ?? 0);
+  // Without the page size nothing can tell a page cut at gh's default 30 from a whole window that starts at `since`.
+  if (options.since !== undefined && options.limit === undefined) {
+    return {
+      ...counted,
+      reading: "UNMEASURED",
+      reason:
+        `the window starts at ${options.since} but the page of ${total} pull requests came with no page size, so ` +
+        `whether it reaches back to that start cannot be told. Pass the limit it was fetched or saved with.`,
+    };
+  }
   // A caller's limit above the cap would never fill, so a page GitHub cut would read as the whole window.
   const capped = options.limit !== undefined && options.limit >= GITHUB_SEARCH_CAP;
   const fill = options.limit === undefined ? undefined : Math.min(options.limit, GITHUB_SEARCH_CAP);

@@ -171,6 +171,19 @@ describe("a reading that could not be taken says so", () => {
     expect(atCap).not.toContain("Raise the limit");
   });
 
+  test("a window with a start and no page size is UNMEASURED: whether the page reaches back to its start cannot be told", () => {
+    // 30 rows is gh's default page: a library caller that names the start and not the size gets no fill check otherwise.
+    const page = Array.from({ length: 30 }, (_, i) => pr(i + 1, true));
+    const since = "2026-11-01T00:00:00Z";
+    const unsized = readPrePrEvidence(page, A1, CMD, { since });
+    expect(unsized.reading).toBe("UNMEASURED");
+    expect(unsized.reason).toContain("no page size");
+    // The control: the same page with the size it was fetched with, one above its rows, did not fill and reads MEASURED.
+    expect(readPrePrEvidence(page, A1, CMD, { since, limit: 31 }).reading).toBe("MEASURED");
+    // A window with no start has no start to fall short of, so the rows are the whole cohort the caller passed.
+    expect(readPrePrEvidence(page, A1, CMD).reading).toBe("MEASURED");
+  });
+
   test("a filled saved page is told to be saved again, never to raise a limit that would re-read the same rows", () => {
     const window = [pr(1, true), pr(2, true), pr(3, true)];
     const filled = readPrePrEvidence(window, A1, CMD, { limit: 3, saved: true });
@@ -190,7 +203,7 @@ describe("a reading that could not be taken says so", () => {
 
   test("pull requests merged before the window's start are dropped, whatever the source returned", () => {
     const window = [pr(1, false, { mergedAt: "2026-11-29T00:00:00Z" }), pr(2, true, { mergedAt: "2026-12-01T00:00:00Z" })];
-    const r = readPrePrEvidence(window, A1, CMD, { since: "2026-11-30T00:00:00Z" });
+    const r = readPrePrEvidence(window, A1, CMD, { since: "2026-11-30T00:00:00Z", limit: 200 });
     expect(r.rows.map(x => x.number)).toEqual([2]);
     expect(r.missing).toEqual([]);
   });
