@@ -1,0 +1,81 @@
+/**
+ * Collecting a window of AI-review ledgers (#3365, toward CRC-A8 in
+ * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`).
+ *
+ * `lib/review-repeat-sink.ts` (#3318) counts a class over DISTINCT pull
+ * requests' ledger comments but is handed those comments. This is the fetch:
+ * one ledger per pull request, written as the `pr-<N>.md` files
+ * `scripts/promote-review-repeats.ts` reads.
+ *
+ * ## WHAT THIS DOES NOT DO
+ *
+ * - **It writes no instruction file and runs on no schedule.** Which file
+ *   carries the rules, and when the run happens, are not decided here, which
+ *   is why CRC-A8 stays unticked.
+ * - **It never reads a failed fetch as "no ledger".** A pull request with no
+ *   ledger comment is NONE; a fetch that failed is UNMEASURED, and one of those
+ *   makes the whole window UNMEASURED and writes nothing, because a window with
+ *   an unread pull request has not shown there is no repeat.
+ * - **An empty window is UNMEASURED**, as is a window where no pull request
+ *   carried a ledger: "nothing recurs" needs something that was read.
+ */
+import { mkdirSync, writeFileSync } from "fs";
+import { join } from "path";
+
+import { AI_REVIEW_LEDGER_COMMENT_MARKER } from "./ai-review-rounds";
+
+export type LedgerFetchResult =
+  | { status: "FOUND"; body: string }
+  | { status: "NONE" }
+  | { status: "UNMEASURED"; reason: string };
+
+export type LedgerFetch = (pr: number) => Promise<LedgerFetchResult>;
+
+export type CollectedWindow =
+  | { status: "MEASURED"; ledgers: Array<{ pr: string; body: string }>; noLedger: string[] }
+  | { status: "UNMEASURED"; unmeasured: Array<{ pr: string; reason: string }> };
+
+/**
+ * The ledger among a pull request's comment bodies: the LAST one that opens
+ * with the marker. A comment that merely quotes the marker is a person talking
+ * about the ledger, not the ledger.
+ */
+export function pickLedgerComment(bodies: readonly string[]): string | null {
+  for (let i = bodies.length - 1; i >= 0; i--) {
+    if (bodies[i]!.trimStart().startsWith(AI_REVIEW_LEDGER_COMMENT_MARKER)) return bodies[i]!;
+  }
+  return null;
+}
+
+export async function collectLedgers(prs: readonly number[], fetch: LedgerFetch): Promise<CollectedWindow> {
+  const ledgers: Array<{ pr: string; body: string }> = [];
+  const noLedger: string[] = [];
+  const unmeasured: Array<{ pr: string; reason: string }> = [];
+  for (const pr of prs) {
+    let got: LedgerFetchResult;
+    try {
+      got = await fetch(pr);
+    } catch (err) {
+      got = { status: "UNMEASURED", reason: `fetch threw: ${(err as Error).message}` };
+    }
+    if (got.status === "FOUND") ledgers.push({ pr: String(pr), body: got.body });
+    else if (got.status === "NONE") noLedger.push(String(pr));
+    else unmeasured.push({ pr: String(pr), reason: got.reason });
+  }
+  if (prs.length === 0) return { status: "UNMEASURED", unmeasured: [{ pr: "(window)", reason: "no pull request was named" }] };
+  if (unmeasured.length > 0) return { status: "UNMEASURED", unmeasured };
+  if (ledgers.length === 0) {
+    return { status: "UNMEASURED", unmeasured: [{ pr: "(window)", reason: `none of ${prs.length} pull request(s) carried a ledger comment` }] };
+  }
+  return { status: "MEASURED", ledgers, noLedger };
+}
+
+/** Write each ledger as `<dir>/pr-<N>.md`, the name the sink's script reads; returns the paths. */
+export function writeLedgerFiles(dir: string, ledgers: ReadonlyArray<{ pr: string; body: string }>): string[] {
+  mkdirSync(dir, { recursive: true });
+  return ledgers.map(l => {
+    const path = join(dir, `pr-${l.pr}.md`);
+    writeFileSync(path, l.body);
+    return path;
+  });
+}

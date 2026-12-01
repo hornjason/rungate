@@ -1,0 +1,83 @@
+#!/usr/bin/env bun
+/**
+ * collect-review-ledgers — fetch the AI-review ledger comment of each of the
+ * last N merged pull requests into a directory (#3365, toward CRC-A8).
+ *
+ *   bun scripts/collect-review-ledgers.ts --out <dir> [--limit 50] [--repo owner/name]
+ *   bun scripts/promote-review-repeats.ts --into <file> --date <ISO> <dir>/pr-*.md
+ *
+ * Writes nothing and exits 2 when any pull request's comments could not be
+ * fetched, or when no pull request in the window carried a ledger. Pull requests
+ * without one are listed and left out. The repository defaults to the one the
+ * `gh` CLI resolves from the working directory's origin remote.
+ *
+ * Thin CLI over `lib/review-ledger-collect.ts`; all decisions live there.
+ */
+import { spawnSync } from "child_process";
+
+import { collectLedgers, pickLedgerComment, writeLedgerFiles, type LedgerFetchResult } from "../lib/review-ledger-collect";
+
+const REFUSED = 2;
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(REFUSED);
+}
+
+const args = process.argv.slice(2);
+const flagValue = (name: string): string | null => {
+  const at = args.indexOf(name);
+  if (at === -1) return null;
+  const value = args[at + 1];
+  if (value === undefined || value.startsWith("--")) fail(`${name} needs a value`);
+  return value;
+};
+
+const out = flagValue("--out") ?? fail("--out <dir> is required: nothing is written to a default directory");
+const limit = Number(flagValue("--limit") ?? "50");
+if (!Number.isInteger(limit) || limit < 1) fail("--limit must be a positive integer");
+const repo = flagValue("--repo");
+const repoFlag = repo === null ? [] : ["-R", repo];
+
+function gh(ghArgs: string[]): { ok: true; stdout: string } | { ok: false; reason: string } {
+  const run = spawnSync("gh", ghArgs, { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 });
+  if (run.error) return { ok: false, reason: run.error.message };
+  if (run.status !== 0) return { ok: false, reason: `gh exited ${run.status}: ${run.stderr.trim().slice(0, 200)}` };
+  return { ok: true, stdout: run.stdout };
+}
+
+const listed = gh(["pr", "list", ...repoFlag, "--state", "merged", "--limit", String(limit), "--json", "number", "-q", ".[].number"]);
+if (!listed.ok) fail(`UNMEASURED: could not list merged pull requests: ${listed.reason}`);
+const prs = listed.stdout.split("\n").filter(Boolean).map(Number);
+
+// `gh api` takes the repository in the path, so resolve it once.
+const slug = repo ?? (() => {
+  const r = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
+  return r.ok ? r.stdout.trim() : fail(`UNMEASURED: could not resolve the repository: ${r.reason}`);
+})();
+
+const window = await collectLedgers(prs, async (pr): Promise<LedgerFetchResult> => {
+  const r = gh(["api", `repos/${slug}/issues/${pr}/comments`, "--paginate", "--slurp"]);
+  if (!r.ok) return { status: "UNMEASURED", reason: r.reason };
+  let pages: unknown;
+  try {
+    pages = JSON.parse(r.stdout);
+  } catch (err) {
+    return { status: "UNMEASURED", reason: `comments were not JSON: ${(err as Error).message}` };
+  }
+  if (!Array.isArray(pages)) return { status: "UNMEASURED", reason: "comments were not a list of pages" };
+  const bodies: string[] = [];
+  for (const page of pages) {
+    if (!Array.isArray(page)) return { status: "UNMEASURED", reason: "a page of comments was not a list" };
+    for (const c of page) bodies.push(typeof c?.body === "string" ? c.body : "");
+  }
+  const body = pickLedgerComment(bodies);
+  return body === null ? { status: "NONE" } : { status: "FOUND", body };
+});
+
+if (window.status === "UNMEASURED") {
+  fail(`UNMEASURED: nothing is written: ${window.unmeasured.map(u => `${u.pr} (${u.reason})`).join("; ")}`);
+}
+const paths = writeLedgerFiles(out, window.ledgers);
+console.log(`wrote ${paths.length} ledger(s) of ${prs.length} merged pull request(s) to ${out}`);
+if (window.noLedger.length > 0) console.log(`no ledger comment: ${window.noLedger.map(p => `#${p}`).join(", ")}`);
