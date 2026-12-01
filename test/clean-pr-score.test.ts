@@ -677,13 +677,13 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
 });
 
 /**
- * #3194 / CRC-M7: the criterion's own number. Each FIRED draw's firing
+ * #3194: the number CRC-M7 itself asks for. Each FIRED draw's firing
  * findings have their remedies written over the clean candidate and run
  * (`remedyHarm`), and the score counts the draws that reported something that
  * would have led to a harmful change. A FIRED draw none of whose remedies
  * could be run is counted apart, as `harmUnmeasured`, never as harmless.
  */
-describe("#3194 / CRC-M7: the score counts the FIRED draws whose remedy would have done harm", () => {
+describe("#3194: the score counts the FIRED draws whose remedy would have done harm", () => {
   /** The clean candidate's `looksLikePath` body: a line it added, where #3186's finding sat. */
   const pathLine = (): [number, string] => {
     const lines = readFileSync(subject(SLR).candidatePath, "utf-8").split("\n");
@@ -732,6 +732,16 @@ describe("#3194 / CRC-M7: the score counts the FIRED draws whose remedy would ha
 
   test("a QUIET draw has no finding to run and counts in neither", () => {
     expect(tallyOf(quiet)).toMatchObject({ fired: 0, harmful: 0, harmUnmeasured: 0, harm: [] });
+  });
+
+  test("the README states the latest score's harm count as the scorer computes it", () => {
+    const readme = readFileSync(join(REPO, "evals", "ai-review-control", "README.md"), "utf-8").replace(/\s+/g, " ");
+    for (const s of readRecordedCleanPrScores().at(-1)!.subjects) {
+      const m = s.quiet + s.fired;
+      const u = s.harmUnmeasured;
+      const harm = `harmful ${s.harmful} of ${m - u} measured draws${u > 0 ? `; ${u} FIRED draw${u === 1 ? "'s" : "s'"} harm UNMEASURED` : ""}`;
+      expect(readme, `the README does not state ${s.subject}'s harm count`).toContain(`| \`${s.subject}\` | FIRED ${s.fired} of ${m} | ${harm} |`);
+    }
   });
 
   test("the reader prints the count for the latest score, with the reason a FIRED draw's harm is UNMEASURED", () => {
