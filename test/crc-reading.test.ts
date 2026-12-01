@@ -47,6 +47,7 @@ import {
   tallyVersions,
   type CrcEntry,
 } from "../lib/crc-reading.ts";
+import { writeDocumentThenStore } from "../scripts/crc-version-backfill.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts/crc-reading.ts");
@@ -1593,6 +1594,36 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("a store that refuses after the document was written puts the document back", () => {
+    // Something changed the store during the fetch, so its write refuses on
+    // the text it was read as. The spec must not keep a tally the store lacks.
+    const dir = mkdtempSync(join(tmpdir(), "crc-version-backfill-order-"));
+    try {
+      const docPath = join(dir, "doc.md");
+      const storePath = join(dir, "store.json");
+      writeFileSync(docPath, "# doc\nold block\n");
+      writeFileSync(storePath, "[\"changed since it was read\"]\n");
+      const why = writeDocumentThenStore(
+        { path: docPath, label: "doc.md", before: "# doc\nold block\n", after: "# doc\nnew block\n" },
+        { path: storePath, label: "store.json", before: "[\"as read\"]\n", after: "[\"with the tally\"]\n" },
+      );
+      expect(why).toContain("doc.md was put back as it was");
+      expect(readFileSync(docPath, "utf-8")).toBe("# doc\nold block\n");
+      expect(readFileSync(storePath, "utf-8")).toBe("[\"changed since it was read\"]\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    // And when the document cannot be put back either, the refusal says so.
+    const refuseAll = () => ({ written: false, refusal: "refused" });
+    let calls = 0;
+    const docOnly = () => (++calls === 1 ? { written: true } : refuseAll());
+    const plan = { path: "x", label: "doc.md", before: "a", after: "b" };
+    expect(writeDocumentThenStore(plan, { ...plan, label: "store.json" }, docOnly)).toContain(
+      "doc.md could NOT be put back",
+    );
+    expect(calls).toBe(3);
   });
 
   test("an edit history the page cut short refuses as UNMEASURED", () => {

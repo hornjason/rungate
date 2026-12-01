@@ -267,8 +267,8 @@ export function main(argv: readonly string[]): number {
       `${v?.unrecorded} not resolved, ${v?.derived?.rounds ?? 0} derived, of ${row.split.total} rounds\n`,
   );
 
-  // The document first, as `crc-reading` orders it: a refusal there leaves
-  // the store untouched. The block renders the LAST row only.
+  // The block renders the LAST row only.
+  let doc: PlannedWrite | null = null;
   if (args.writeSpec !== null) {
     if (index !== store.length - 1) {
       process.stdout.write(`${args.writeSpec} renders the last row, not this one; left as it is\n`);
@@ -278,19 +278,59 @@ export function main(argv: readonly string[]): number {
       const document = readFileSync(docPath, "utf-8");
       const spliced = spliceCrcBlock(document, row);
       if (spliced === null) return refuse(`${args.writeSpec} carries no ${CRC_BLOCK_BEGIN.slice(0, 28)}… markers`);
-      const written = writeSpec(docPath, spliced, { label: args.writeSpec, expected: document });
-      if (!written.written) return refuse(written.refusal ?? `${args.writeSpec} was not written`);
-      process.stdout.write(`rendered the block into ${args.writeSpec}\n`);
+      doc = { path: docPath, label: args.writeSpec, before: document, after: spliced };
     }
   }
   const next = store.map((r, i) => (i === index ? row : r));
-  const written = writeSpec(storePath, `${JSON.stringify(next, null, 2)}\n`, {
+  const failed = writeDocumentThenStore(doc, {
+    path: storePath,
     label: args.store,
-    expected: storeText,
+    before: storeText,
+    after: `${JSON.stringify(next, null, 2)}\n`,
   });
-  if (!written.written) return refuse(written.refusal ?? `${args.store} was not written`);
+  if (failed !== null) return refuse(failed);
+  if (doc !== null) process.stdout.write(`rendered the block into ${doc.label}\n`);
   process.stdout.write(`wrote the tally into row ${index + 1} of ${args.store}\n`);
   return 0;
+}
+
+/** One file to write, and the text it must still hold when written. */
+export interface PlannedWrite {
+  readonly path: string;
+  readonly label: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+type Writer = (path: string, content: string, opts: { label: string; expected: string }) => {
+  readonly written: boolean;
+  readonly refusal?: string | null;
+};
+
+/**
+ * The document, then the store, as `crc-reading` orders them. A refusal at
+ * the document leaves the store untouched. A refusal at the store, which
+ * happens when something changed it during the minutes of fetching, puts the
+ * document back, so the spec never renders a tally the store does not hold
+ * (#3200). Returns `null` when both were written, or why not.
+ */
+export function writeDocumentThenStore(
+  doc: PlannedWrite | null,
+  store: PlannedWrite,
+  write: Writer = writeSpec,
+): string | null {
+  if (doc !== null) {
+    const d = write(doc.path, doc.after, { label: doc.label, expected: doc.before });
+    if (!d.written) return d.refusal ?? `${doc.label} was not written`;
+  }
+  const s = write(store.path, store.after, { label: store.label, expected: store.before });
+  if (s.written) return null;
+  const why = s.refusal ?? `${store.label} was not written`;
+  if (doc === null) return why;
+  const undo = write(doc.path, doc.before, { label: doc.label, expected: doc.after });
+  return undo.written
+    ? `${why}; ${doc.label} was put back as it was`
+    : `${why}; ${doc.label} could NOT be put back (${undo.refusal ?? "no reason given"}) and renders a tally ${store.label} does not hold`;
 }
 
 if (import.meta.main) process.exit(main(process.argv.slice(2)));
