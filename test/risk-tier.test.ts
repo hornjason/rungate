@@ -651,6 +651,7 @@ interface EvidenceGuard {
 
 const N = CLEAN_OUTCOMES_PER_STEP;
 const SNAP_LINE = "function snap(s: Standing): void { s.step = STRICT_STEP; s.clean = 0; }";
+const AT_LINE = "    const at = Number.isNaN(dated) || dated > asOf ? Number.NaN : Math.max(dated, clockAt);";
 
 const EVIDENCE_GUARDS: readonly EvidenceGuard[] = [
   {
@@ -748,7 +749,40 @@ const EVIDENCE_GUARDS: readonly EvidenceGuard[] = [
     mutant: [1, 1],
   },
   {
-    name: "EV-8: a hand edit to the ceiling, with no record, changes nothing",
+    name: "EV-8: a committer date after the record's end settles nothing",
+    // Review of #3105: dates are whatever the committer wrote. One dated past
+    // `asOf` would otherwise settle every merge before it at once.
+    observe: m => {
+      const hourly = cleanLow(N, 3_600_000);
+      const last = Date.parse(hourly.at(-1)!.date);
+      const future = { ...merged(["lib/a.ts"], 10), date: "2099-01-01T00:00:00Z" };
+      const read = m.ceilingsFromEvidence(recorded([...hourly, future], new Date(last + 3_600_000).toISOString()));
+      return [read.tiers.low.step, read.tiers.low.clean];
+    },
+    real: [0, 0],
+    find: AT_LINE,
+    replace: "    const at = Number.isNaN(dated) ? Number.NaN : Math.max(dated, clockAt);",
+    mutant: [1, 0],
+  },
+  {
+    name: "EV-9: a backdated merge has stood no longer than the merge before it",
+    observe: m => {
+      const recent = merged(["lib/a.ts"], 10);
+      const t = Date.parse(recent.date);
+      const backdated = Array.from({ length: N }, () => ({
+        ...merged(["lib/a.ts"], 10, null, 60_000),
+        date: new Date(t - 30 * DAY).toISOString(),
+      }));
+      const read = m.ceilingsFromEvidence(recorded([recent, ...backdated], new Date(t + 3_600_000).toISOString()));
+      return [read.tiers.low.step, read.tiers.low.clean];
+    },
+    real: [0, 0],
+    find: AT_LINE,
+    replace: "    const at = Number.isNaN(dated) || dated > asOf ? Number.NaN : dated;",
+    mutant: [1, 0],
+  },
+  {
+    name: "EV-10: a hand edit to the ceiling, with no record, changes nothing",
     observe: m => {
       let threw = false;
       try {
@@ -777,7 +811,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     });
   }
 
-  test("EV-9: the strict rung is the LOW ceiling the size axis has always used", () => {
+  test("EV-11: the strict rung is the LOW ceiling the size axis has always used", () => {
     expect(STRICT_STEP).toBe(0);
     expect(LOW_LADDER[STRICT_STEP]).toEqual({ maxFiles: LOW_MAX_FILES, maxLines: LOW_MAX_LINES });
     // Each rung is looser than the one below it on both axes, or a step could tighten.
@@ -788,7 +822,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     expect(() => (LOW_LADDER as TierCeiling[]).push({ maxFiles: 99, maxLines: 9999 })).toThrow(TypeError);
   });
 
-  test("EV-10: a ceiling handed over any other way than an outcome is not read", () => {
+  test("EV-12: a ceiling handed over any other way than an outcome is not read", () => {
     // There is no parameter a ceiling can be passed through. A ceiling-shaped
     // field smuggled into the record or the change changes nothing.
     const smuggled = { ...recorded([]), ceilings: { low: { maxFiles: 50, maxLines: 5000 } }, step: 2 };
@@ -798,7 +832,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     expect(classifyChange(change as typeof SIX_FILES).tier).toBe("medium");
   });
 
-  test("EV-11: the ladder has a top, and clean outcomes past it move nothing", () => {
+  test("EV-13: the ladder has a top, and clean outcomes past it move nothing", () => {
     const top = LOW_LADDER.length - 1;
     const read = ceilingsFromEvidence(recorded(cleanLow(N * (top + 3))));
     expect(read.evidence).toBe("MEASURED");
@@ -806,7 +840,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     expect(read.low).toEqual(LOW_LADDER[top]!);
   });
 
-  test("EV-12: MEDIUM and HIGH never loosen, so a workflow file still needs two people", () => {
+  test("EV-14: MEDIUM and HIGH never loosen, so a workflow file still needs two people", () => {
     const n = N * 3;
     const wide = Array.from({ length: n }, () => merged(Array.from({ length: 20 }, (_, i) => `lib/w${i}.ts`), 20));
     const workflow = Array.from({ length: n }, () => merged([".github/workflows/ci.yml"], 1));
@@ -818,7 +852,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     expect([r.tier, r.humansRequired]).toEqual(["high", 2]);
   });
 
-  test("EV-13: a revert of a MEDIUM change snaps LOW too, so the shape just reverted is not waved through", () => {
+  test("EV-15: a revert of a MEDIUM change snaps LOW too, so the shape just reverted is not waved through", () => {
     // Review of #3105: six files merged at MEDIUM, LOW then climbed past six,
     // and the revert of the six-file change landed on a tier with nothing to
     // snap. Any revert snaps every tier.
@@ -829,7 +863,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     expect(classifyChange(SIX_FILES, rec).tier).toBe("medium");
   });
 
-  test("EV-14: a revert whose change has no tier in the record snaps every tier, and is listed", () => {
+  test("EV-16: a revert whose change has no tier in the record snaps every tier, and is listed", () => {
     const clean = cleanLow(N);
     // A subject-only revert names nothing; one naming a sha outside the
     // window names a change whose tier nobody read.
@@ -842,7 +876,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     }
   });
 
-  test("EV-15: the record is read oldest first — a revert listed before its change is unattributed", () => {
+  test("EV-17: the record is read oldest first — a revert listed before its change is unattributed", () => {
     const later = merged(["lib/a.ts"], 10);
     const early = merged(["lib/b.ts"], 10, [later.sha]);
     const read = ceilingsFromEvidence(recorded([...cleanLow(N), early, later]));
@@ -850,7 +884,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     expect(read.tiers.low.step).toBe(0);
   });
 
-  test("EV-16: a record that is UNMEASURED, not a record, or read as of no instant leaves every tier strict", () => {
+  test("EV-18: a record that is UNMEASURED, not a record, or read as of no instant leaves every tier strict", () => {
     const unread: OutcomeRecord = { ...recorded(cleanLow(N * 2)), reading: "UNMEASURED", unmeasuredReasons: ["SHALLOW_HISTORY: a shallow clone"] };
     const read = ceilingsFromEvidence(unread);
     expect([read.evidence, read.tiers.low.step]).toEqual(["UNMEASURED", 0]);
@@ -863,7 +897,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     expect(classifyChange(SIX_FILES, unread).tier).toBe("medium");
   });
 
-  test("EV-17: an outcome whose change or date cannot be read is never credited, and its revert snaps every tier", () => {
+  test("EV-19: an outcome whose change or date cannot be read is never credited, and its revert snaps every tier", () => {
     const unreadable = merged(["../outside.ts"], 10);
     const undated = { ...merged(["lib/a.ts"], 10), date: "not a date" };
     const read = ceilingsFromEvidence(recorded([unreadable, undated, ...cleanLow(N - 1)]));
@@ -875,7 +909,7 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     expect(reverted.unattributedReverts).toHaveLength(1);
   });
 
-  test("EV-18: a loosened LOW reading says the ceiling moved, and by what", () => {
+  test("EV-20: a loosened LOW reading says the ceiling moved, and by what", () => {
     const r = classifyChange(SIX_FILES, recorded(cleanLow(N)));
     expect(r.tier).toBe("low");
     const said = r.detail.join("\n");

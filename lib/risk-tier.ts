@@ -652,7 +652,8 @@ function tierAt(o: MergeOutcome, ceiling: TierCeiling, sensitivePaths: readonly 
  *
  * Each merge is classified at the LOW ceiling in force when it landed, and
  * becomes a clean outcome at that tier once it has stood `SETTLE_DAYS`
- * without a revert. Any revert snaps every tier back to strict and drops the
+ * without a revert, by its committer date held to the record's order and
+ * end. Any revert snaps every tier back to strict and drops the
  * merges still settling, so the count restarts from merges that land after
  * it. A revert is not itself an outcome. A merge whose change cannot be read
  * counts toward no tier. With no record, or one that is not MEASURED, every
@@ -707,11 +708,20 @@ export function ceilingsFromEvidence(
     for (const m of due) credit(state[m.tier], m.tier);
   };
 
+  let clockAt = Number.NEGATIVE_INFINITY;
   for (const o of record.outcomes) {
     const readable = o !== null && typeof o === "object";
     const sha = readable ? String(o.sha) : String(o);
-    const at = readable && typeof o.date === "string" ? Date.parse(o.date) : Number.NaN;
-    if (!Number.isNaN(at)) settleUntil(at);
+    // A committer date is whatever the committer wrote. One after the record's
+    // own end is not believed, so a future date cannot settle the merges before
+    // it; and none runs backwards past the merge before it, so a backdated
+    // merge has not stood any longer than its predecessor.
+    const dated = readable && typeof o.date === "string" ? Date.parse(o.date) : Number.NaN;
+    const at = Number.isNaN(dated) || dated > asOf ? Number.NaN : Math.max(dated, clockAt);
+    if (!Number.isNaN(at)) {
+      clockAt = at;
+      settleUntil(at);
+    }
 
     if (!readable || o.reverts !== null) {
       // A revert. Whatever tier its change merged at, the evidence the
@@ -730,7 +740,7 @@ export function ceilingsFromEvidence(
     tierOf.set(sha, tier);
     if (tier === null) continue;
     state[tier].outcomes += 1;
-    // A merge with no readable date never settles: it is classified, and never credited.
+    // A merge with no believable date never settles: it is classified, and never credited.
     if (!Number.isNaN(at)) settling.push({ sha, tier, settles: at + SETTLE_DAYS * DAY_MS });
   }
   settleUntil(asOf);
