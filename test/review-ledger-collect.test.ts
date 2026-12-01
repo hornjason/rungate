@@ -15,7 +15,8 @@
  * CL-8; one that skips a failed fetch reds CL-3.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
+import { spawnSync } from "child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -115,10 +116,76 @@ describe("#3365 / CRC-A8: collecting a window of ledgers", () => {
     expect(repeats.length).toBe(1);
   });
 
-  test("CL-7: an UNMEASURED window writes no file", async () => {
-    const out = join(dir, "never");
-    const got = await collectLedgers([1], async () => ({ status: "UNMEASURED", reason: "x" }));
-    expect(got.status).toBe("UNMEASURED");
+  test("CL-7: a directory that already holds a window's files is refused, and the old files are untouched", () => {
+    const out = join(dir, "stale");
+    writeLedgerFiles(out, [{ pr: "1", body: ledger("old") }]);
+    expect(() => writeLedgerFiles(out, [{ pr: "2", body: ledger("new") }])).toThrow(/already holds 1 ledger file/);
+    expect(readdirSync(out)).toEqual(["pr-1.md"]);
+  });
+});
+
+/**
+ * The script, run for real with a stand-in `gh` first on PATH: pagination
+ * (`--slurp` pages), the bot rule, and "a failed fetch writes nothing" are
+ * properties of the script's own flow, so they are observed there.
+ */
+describe("#3365 / CRC-A8: scripts/collect-review-ledgers.ts", () => {
+  const SCRIPT = join(import.meta.dir, "..", "scripts", "collect-review-ledgers.ts");
+  let fake: string;
+  beforeAll(() => {
+    fake = join(dir, "fake-gh");
+    mkdirSync(fake, { recursive: true });
+    writeFileSync(
+      join(fake, "gh"),
+      `#!/bin/sh
+case "$1 $2" in
+  "repo view") echo o/r ;;
+  "pr list") cat "$FIX/prs" ;;
+  "api repos/o/r/issues/"*) n=$(basename "$(dirname "$2")"); [ -f "$FIX/$n.fail" ] && { echo boom >&2; exit 1; }; cat "$FIX/$n.json" ;;
+  *) echo "unexpected: $*" >&2; exit 9 ;;
+esac
+`,
+    );
+    chmodSync(join(fake, "gh"), 0o755);
+  });
+
+  const comment = (body: string, login = "github-actions[bot]", type = "Bot", id = 1) => ({ id, body, user: { login, type } });
+  const setup = (name: string, prs: number[], pages: Record<number, unknown>, failing: number[] = []) => {
+    const fix = join(dir, `fix-${name}`);
+    mkdirSync(fix, { recursive: true });
+    writeFileSync(join(fix, "prs"), prs.join("\n") + "\n");
+    for (const [n, p] of Object.entries(pages)) writeFileSync(join(fix, `${n}.json`), JSON.stringify(p));
+    for (const n of failing) writeFileSync(join(fix, `${n}.fail`), "");
+    return fix;
+  };
+  const run = (fix: string, out: string) =>
+    spawnSync("bun", [SCRIPT, "--out", out, "--limit", "5"], {
+      encoding: "utf-8",
+      env: { ...process.env, PATH: `${fake}:${process.env.PATH}`, FIX: fix },
+    });
+
+  test("CS-1: a ledger on the SECOND page is found, a forged one is not, and the files carry the bot's text", () => {
+    const real = ledger("real");
+    const fix = setup("ok", [10, 11], {
+      10: [[comment("chatter", "somebody", "User", 5)], [comment(real)]],
+      11: [[comment(ledger("planted"), "somebody", "User", 6)]],
+    });
+    const out = join(dir, "cs1");
+    const r = run(fix, out);
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+    expect(readdirSync(out)).toEqual(["pr-10.md"]);
+    expect(readFileSync(join(out, "pr-10.md"), "utf-8")).toBe(real);
+    expect(r.stdout).toContain("#11");
+  });
+
+  test("CS-2: one pull request whose comments cannot be fetched refuses the window and writes nothing", () => {
+    const fix = setup("fail", [10, 11], { 10: [[comment(ledger("a"))]] }, [11]);
+    const out = join(dir, "cs2");
+    const r = run(fix, out);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("UNMEASURED");
+    expect(r.stderr).toContain("11");
     expect(existsSync(out)).toBe(false);
   });
 });

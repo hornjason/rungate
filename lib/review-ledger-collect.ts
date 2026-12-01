@@ -19,7 +19,7 @@
  * - **An empty window is UNMEASURED**, as is a window where no pull request
  *   carried a ledger: "nothing recurs" needs something that was read.
  */
-import { mkdirSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "fs";
 import { join } from "path";
 
 import {
@@ -77,8 +77,18 @@ export async function collectLedgers(prs: readonly number[], fetch: LedgerFetch)
   return { status: "MEASURED", ledgers, noLedger };
 }
 
-/** Write each ledger as `<dir>/pr-<N>.md`, the name the sink's script reads; returns the paths. */
+/**
+ * Write each ledger as `<dir>/pr-<N>.md`, the name the sink's script reads; returns the paths.
+ * Refuses a directory that already holds a `pr-*.md`: the follow-up command globs them, so a
+ * file left by an earlier window would be counted as part of this one.
+ */
 export function writeLedgerFiles(dir: string, ledgers: ReadonlyArray<{ pr: string; body: string }>): string[] {
+  if (existsSync(dir)) {
+    const stale = readdirSync(dir).filter(f => /^pr-.*\.md$/.test(f));
+    if (stale.length > 0) {
+      throw new Error(`${dir} already holds ${stale.length} ledger file(s) (${stale.slice(0, 3).join(", ")}${stale.length > 3 ? ", ..." : ""}); use an empty directory so one window is not mixed with another`);
+    }
+  }
   mkdirSync(dir, { recursive: true });
   return ledgers.map(l => {
     const path = join(dir, `pr-${l.pr}.md`);

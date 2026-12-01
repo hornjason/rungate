@@ -38,7 +38,6 @@ const out = flagValue("--out") ?? fail("--out <dir> is required: nothing is writ
 const limit = Number(flagValue("--limit") ?? "50");
 if (!Number.isInteger(limit) || limit < 1) fail("--limit must be a positive integer");
 const repo = flagValue("--repo");
-const repoFlag = repo === null ? [] : ["-R", repo];
 
 function gh(ghArgs: string[]): { ok: true; stdout: string } | { ok: false; reason: string } {
   const run = spawnSync("gh", ghArgs, { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 });
@@ -47,15 +46,15 @@ function gh(ghArgs: string[]): { ok: true; stdout: string } | { ok: false; reaso
   return { ok: true, stdout: run.stdout };
 }
 
-const listed = gh(["pr", "list", ...repoFlag, "--state", "merged", "--limit", String(limit), "--json", "number", "-q", ".[].number"]);
-if (!listed.ok) fail(`UNMEASURED: could not list merged pull requests: ${listed.reason}`);
-const prs = listed.stdout.split("\n").filter(Boolean).map(Number);
-
-// `gh api` takes the repository in the path, so resolve it once.
+// Resolve the repository once: `pr list` and `gh api` must read the same one.
 const slug = repo ?? (() => {
   const r = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
   return r.ok ? r.stdout.trim() : fail(`UNMEASURED: could not resolve the repository: ${r.reason}`);
 })();
+
+const listed = gh(["pr", "list", "-R", slug, "--state", "merged", "--limit", String(limit), "--json", "number", "-q", ".[].number"]);
+if (!listed.ok) fail(`UNMEASURED: could not list merged pull requests: ${listed.reason}`);
+const prs = listed.stdout.split("\n").filter(Boolean).map(Number);
 
 const window = await collectLedgers(prs, async (pr): Promise<LedgerFetchResult> => {
   const r = gh(["api", `repos/${slug}/issues/${pr}/comments`, "--paginate", "--slurp"]);
@@ -78,6 +77,11 @@ const window = await collectLedgers(prs, async (pr): Promise<LedgerFetchResult> 
 if (window.status === "UNMEASURED") {
   fail(`UNMEASURED: nothing is written: ${window.unmeasured.map(u => `${u.pr} (${u.reason})`).join("; ")}`);
 }
-const paths = writeLedgerFiles(out, window.ledgers);
+let paths: string[];
+try {
+  paths = writeLedgerFiles(out, window.ledgers);
+} catch (err) {
+  fail(`could not write the window: ${(err as Error).message}`);
+}
 console.log(`wrote ${paths.length} ledger(s) of ${prs.length} merged pull request(s) to ${out}`);
 if (window.noLedger.length > 0) console.log(`no ledger comment: ${window.noLedger.map(p => `#${p}`).join(", ")}`);
