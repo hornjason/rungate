@@ -138,13 +138,28 @@ describe("#1667: the reviewer is the PR reviewer, pointed at merged files instea
     expect(ours[0]).toBe([...theirs][0]);
   });
 
-  test("the same claude_args as the PR reviewer, model and deny list included", () => {
-    const vertex = vertexCiConfig(loadRungateConfig(ROOT).ci);
+  test("claude_args is the committed PR reviewer's, byte for byte: model, tool grant, deny list", () => {
     const action = stepWithId(nightly(), NIGHTLY_REVIEW_ACTION_STEP_ID);
     expect(action, `no step ${NIGHTLY_REVIEW_ACTION_STEP_ID}`).toBeDefined();
-    expect(action.with.claude_args).toBe(aiReviewClaudeArgs(vertex));
-    const model = (s: string) => s.match(/--model (\S+)/)?.[1];
-    expect(model(action.with.claude_args)).toBe(model(prReview().match(/claude_args: (.*)/)![1]));
+    // Against the committed ai-review.yml, not the function both are built
+    // from: a nightly job that stopped calling it, or an ai-review.yml that
+    // moved on without a re-scaffold, is a reviewer that differs from the PR's.
+    const theirs = new Set(
+      (Bun.YAML.parse(prReview()) as any).jobs["ai-review"].steps
+        .filter((s: any) => String(s.uses ?? "").startsWith(`${CLAUDE_CODE_ACTION}@`))
+        .map((s: any) => s.with.claude_args),
+    );
+    expect(theirs.size, "ai-review.yml's review runs disagree among themselves").toBe(1);
+    expect(action.with.claude_args).toBe([...theirs][0]);
+    expect(action.with.claude_args).toBe(aiReviewClaudeArgs(vertexCiConfig(loadRungateConfig(ROOT).ci)));
+  });
+
+  test("the reviewer and the federation carry continue-on-error, so a failure reaches the report as an outcome", () => {
+    const doc = nightly();
+    expect(stepWithId(doc, NIGHTLY_REVIEW_ACTION_STEP_ID)["continue-on-error"]).toBe(true);
+    if (vertexCiConfig(loadRungateConfig(ROOT).ci).config !== null) {
+      expect(stepWithId(doc, AI_REVIEW_VERTEX_AUTH_STEP_ID)["continue-on-error"]).toBe(true);
+    }
   });
 
   test("the step ids claude_args reads exist, so --add-dir and the credential deny rule resolve", () => {
@@ -161,6 +176,9 @@ describe("#1667: the reviewer is the PR reviewer, pointed at merged files instea
       const ids = stepsOf(doc).map(s => s.id);
       expect(ids.indexOf(AI_REVIEW_CREDS_RELOCATE_STEP_ID)).toBe(ids.indexOf(AI_REVIEW_VERTEX_AUTH_STEP_ID) + 1);
       expect(ids.indexOf(NIGHTLY_REVIEW_ACTION_STEP_ID)).toBeGreaterThan(ids.indexOf(AI_REVIEW_CREDS_RELOCATE_STEP_ID));
+      // The mode is read after the federation, from its outcome.
+      expect(ids.indexOf(NIGHTLY_REVIEW_AUTH_STEP_ID)).toBeGreaterThan(ids.indexOf(AI_REVIEW_VERTEX_AUTH_STEP_ID));
+      expect(ids.indexOf(NIGHTLY_REVIEW_AUTH_STEP_ID)).toBeLessThan(ids.indexOf(NIGHTLY_REVIEW_ACTION_STEP_ID));
     }
   });
 
@@ -169,6 +187,34 @@ describe("#1667: the reviewer is the PR reviewer, pointed at merged files instea
     expect(prompt).toContain(`outputs.dir }}/${NIGHTLY_REVIEW_FILES_BASENAME}`);
     expect(prompt).toContain(`outputs.dir }}/${NIGHTLY_REVIEW_FINDINGS_BASENAME}`);
     expect(prompt).toMatch(/There is NO diff/);
+  });
+
+  test("the mode step, executed: a failed federation falls through to the other credentials, or to none", () => {
+    const step = stepWithId(nightly(), NIGHTLY_REVIEW_AUTH_STEP_ID);
+    expect(step, `no step ${NIGHTLY_REVIEW_AUTH_STEP_ID}`).toBeDefined();
+    const modeFor = (env: Record<string, string>): string => {
+      const root = scratch("mode");
+      try {
+        const out = join(root, "github-output");
+        writeFileSync(out, "");
+        const r = spawnSync("bash", ["-e", "-c", step.run], {
+          encoding: "utf-8",
+          env: { PATH: process.env.PATH ?? "", GITHUB_OUTPUT: out, ...env },
+        });
+        expect(r.status, r.stderr).toBe(0);
+        return readFileSync(out, "utf-8").match(/^mode=(.*)$/m)?.[1] ?? "<none written>";
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+    expect(modeFor({ CLAUDE_CODE_OAUTH_TOKEN: "t" })).toBe("oauth");
+    expect(modeFor({ ANTHROPIC_API_KEY: "k" })).toBe("api-key");
+    expect(modeFor({})).toBe("none");
+    if (vertexCiConfig(loadRungateConfig(ROOT).ci).config !== null) {
+      expect(modeFor({ VERTEX_AUTH_OUTCOME: "success", CLAUDE_CODE_OAUTH_TOKEN: "t" })).toBe("vertex");
+      expect(modeFor({ VERTEX_AUTH_OUTCOME: "failure", CLAUDE_CODE_OAUTH_TOKEN: "t" })).toBe("oauth");
+      expect(modeFor({ VERTEX_AUTH_OUTCOME: "failure" })).toBe("none");
+    }
   });
 
   test("the credential mode is resolved inside run:, and no step is skipped on it", () => {
@@ -313,6 +359,8 @@ describe("#1667: no payload, or an unreadable one, is UNMEASURED and never zero"
       expect(r.code, r.stderr).toBe(0);
       expect(r.stdout).toContain("::warning file=lib/a.ts,line=3,title=Nightly review (high)::a guard that cannot fail");
       expect(r.stdout).not.toContain(NIGHTLY_REVIEW_UNMEASURED_TITLE);
+      // The finding gave no reason a diff review missed it, and the count says so.
+      expect(r.stdout).toContain("1 finding(s) over 1 file(s); 0 say why a diff review missed it");
       expect(readFileSync(summary, "utf-8")).toContain("lib/a.ts");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -330,6 +378,42 @@ describe("#1667: no payload, or an unreadable one, is UNMEASURED and never zero"
       expect(r.code, r.stderr).toBe(0);
       expect(r.stdout).toContain(`::warning title=${NIGHTLY_REVIEW_UNMEASURED_TITLE}::`);
       for (const c of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ci.vertex"]) expect(r.stdout).toContain(c);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("report counts the findings that say why a diff review missed them", () => {
+    const root = scratch("why");
+    try {
+      const base = { severity: "medium", file: "lib/a.ts", line: 1, summary: "s", failure_scenario: "x" };
+      const findings = [
+        { ...base, why_diff_missed: "the caller in lib/b.ts changed after this merged" },
+        { ...base, why_diff_missed: "   " },
+        base,
+      ];
+      writeFileSync(join(root, NIGHTLY_REVIEW_FINDINGS_BASENAME), JSON.stringify({ review_summary: "s", findings }));
+      const r = run(["report"], { NIGHTLY_REVIEW_DIR: root, NIGHTLY_REVIEW_MODE: "oauth", NIGHTLY_REVIEW_ACTION_OUTCOME: "success" });
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stdout).toContain("3 finding(s) over 0 file(s); 1 say why a diff review missed it");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("report tells a failed federation apart from no credential, and both from a credential step that never ran", () => {
+    const root = scratch("fed");
+    try {
+      const failed = run(["report"], {
+        NIGHTLY_REVIEW_DIR: root,
+        NIGHTLY_REVIEW_MODE: "none",
+        NIGHTLY_REVIEW_ACTION_OUTCOME: "failure",
+        NIGHTLY_REVIEW_VERTEX_AUTH_OUTCOME: "failure",
+      });
+      expect(failed.stdout).toContain(`::warning title=${NIGHTLY_REVIEW_UNMEASURED_TITLE}::Vertex federation did not authenticate`);
+      const never = run(["report"], { NIGHTLY_REVIEW_DIR: root, NIGHTLY_REVIEW_MODE: "", NIGHTLY_REVIEW_ACTION_OUTCOME: "skipped" });
+      expect(never.stdout).toContain(`::warning title=${NIGHTLY_REVIEW_UNMEASURED_TITLE}::the credential step never ran`);
+      for (const r of [failed, never]) expect(r.code, r.stderr).toBe(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

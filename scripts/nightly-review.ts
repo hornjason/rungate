@@ -207,6 +207,12 @@ export function readSweepFindings(path: string): SweepReading {
   return { kind: "MEASURED", summary, findings: list as SweepFinding[] };
 }
 
+/** Whether a finding states why the review of its diff could not have raised it. */
+export function explainsDiffMiss(f: SweepFinding): boolean {
+  const why = (f as unknown as Record<string, unknown>)[NIGHTLY_REVIEW_WHY_DIFF_MISSED_KEY];
+  return typeof why === "string" && why.trim() !== "";
+}
+
 // ── the report ──────────────────────────────────────────────────────────────
 
 const escapeData = (v: string) => v.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
@@ -231,12 +237,22 @@ export function buildReport(input: ReportInput): { reading: SweepReading; annota
   let reading: SweepReading;
   if (!input.dir) {
     reading = { kind: "UNMEASURED", reason: "no slice was chosen, so there was nothing to review (the select step failed)" };
-  } else if (input.mode === "none" || input.mode === "") {
+  } else if (input.mode === "") {
     reading = {
       kind: "UNMEASURED",
       reason:
-        "no Claude credential is configured for this job (CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, " +
-        "a ci.vertex federation provider), so no review ran",
+        `the credential step never ran, because a step before it failed, so no review ran ` +
+        `(the reviewer step's outcome was ${input.actionOutcome || "unknown"})`,
+    };
+  } else if (input.mode === "none") {
+    const vertexFailed = input.vertexAuthOutcome !== "" && input.vertexAuthOutcome !== "success";
+    reading = {
+      kind: "UNMEASURED",
+      reason: vertexFailed
+        ? `Vertex federation did not authenticate (its outcome was ${input.vertexAuthOutcome}) and neither ` +
+          `CLAUDE_CODE_OAUTH_TOKEN nor ANTHROPIC_API_KEY is set, so no review ran`
+        : "no Claude credential is configured for this job (CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, " +
+          "a ci.vertex federation provider), so no review ran",
     };
   } else {
     const read = readSweepFindings(join(input.dir, NIGHTLY_REVIEW_FINDINGS_BASENAME));
@@ -270,9 +286,15 @@ export function buildReport(input: ReportInput): { reading: SweepReading; annota
         )}::${escapeData(f.summary)}`,
       );
     }
-    annotations.push(
-      `::notice title=Nightly review MEASURED::${reading.findings.length} finding(s) over ${files.length} file(s)`,
-    );
+    // The issue's own test is a finding no diff review could have raised, and
+    // only the reviewer's stated reason can speak to that. Counted, so a night
+    // whose findings all leave it blank says so rather than passing for one
+    // that answered it.
+    const explained = reading.findings.filter(f => explainsDiffMiss(f)).length;
+    const counts =
+      `${reading.findings.length} finding(s) over ${files.length} file(s); ` +
+      `${explained} say why a diff review missed it`;
+    annotations.push(`::notice title=Nightly review MEASURED::${counts}`);
     const rows = reading.findings.map(
       f =>
         `| ${cell(f.severity)} | \`${cell(f.file)}:${f.line}\` | ${cell(f.summary)} | ${cell(
@@ -280,8 +302,7 @@ export function buildReport(input: ReportInput): { reading: SweepReading; annota
         )} | ${cell(f[NIGHTLY_REVIEW_WHY_DIFF_MISSED_KEY as "why_diff_missed"])} |`,
     );
     summary =
-      `${head}**MEASURED**: ${reading.findings.length} finding(s) over ${files.length} file(s), ` +
-      `credential mode ${cell(input.mode)}.\n\n` +
+      `${head}**MEASURED**: ${counts}. Credential mode ${cell(input.mode)}.\n\n` +
       (reading.summary ? `${cell(reading.summary)}\n\n` : "") +
       (rows.length
         ? `| severity | where | defect | failure scenario | why a diff review missed it |\n|---|---|---|---|---|\n${rows.join("\n")}\n`
@@ -353,11 +374,18 @@ happen, never as a clean one. Do not modify any file in the checkout.
 `;
 }
 
-/** The credential mode, resolved in `run:` so no step is skipped on it. */
+/**
+ * The credential mode, resolved in `run:` so no step is skipped on it.
+ *
+ * After the federation rather than before it, unlike the PR reviewer: a
+ * declared `ci.vertex` that failed to authenticate falls through to the
+ * other two credentials instead of running the reviewer on none, and when
+ * there is none the report can say which of the two happened.
+ */
 function buildModeScript(vertex: VertexCiDecision): string {
   return `set -uo pipefail
 mode=none
-${vertex.config === null ? "" : "mode=vertex\n"}if [ "\${mode}" = none ]; then
+${vertex.config === null ? "" : 'if [ "\${VERTEX_AUTH_OUTCOME:-}" = success ]; then\n  mode=vertex\nfi\n'}if [ "\${mode}" = none ]; then
   if [ -n "\${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
     mode=oauth
   elif [ -n "\${ANTHROPIC_API_KEY:-}" ]; then
@@ -403,10 +431,8 @@ ${indent(buildCredsRelocateScript(), "          ")}
           CLOUD_ML_REGION: ${vertex.config.region}
 `;
 
-  const vertexOutcome =
-    vertex.config === null
-      ? ""
-      : `          NIGHTLY_REVIEW_VERTEX_AUTH_OUTCOME: \${{ steps.${AI_REVIEW_VERTEX_AUTH_STEP_ID}.outcome }}\n`;
+  const vertexOutcomeFor = (name: string) =>
+    vertex.config === null ? "" : `          ${name}: \${{ steps.${AI_REVIEW_VERTEX_AUTH_STEP_ID}.outcome }}\n`;
 
   return `# Not managed by rungate's scaffold and not generated into consumers: this
 # repository's own nightly review over merged code (#1667). Written by
@@ -448,13 +474,6 @@ jobs:
     runs-on: ${runsOn}
     timeout-minutes: 60
     steps:
-      - name: Detect review credentials
-        id: ${NIGHTLY_REVIEW_AUTH_STEP_ID}
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
-        run: |
-${indent(buildModeScript(vertex), "          ")}
       - name: Check out the default branch
         uses: ${actionRef("actions/checkout")}
         with:
@@ -470,7 +489,14 @@ ${indent(buildModeScript(vertex), "          ")}
         env:
           NIGHTLY_REVIEW_PATHS: \${{ inputs.paths }}
         run: bun scripts/nightly-review.ts select --out-dir "$RUNNER_TEMP/nightly-review-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-${vertexSteps}      - name: Review tonight's files
+${vertexSteps}      - name: Detect review credentials
+        id: ${NIGHTLY_REVIEW_AUTH_STEP_ID}
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
+${vertexOutcomeFor("VERTEX_AUTH_OUTCOME")}        run: |
+${indent(buildModeScript(vertex), "          ")}
+      - name: Review tonight's files
         id: ${NIGHTLY_REVIEW_ACTION_STEP_ID}
         continue-on-error: true
         uses: ${actionRef(CLAUDE_CODE_ACTION)}
@@ -488,7 +514,7 @@ ${indent(buildSweepPrompt(), "            ")}
           NIGHTLY_REVIEW_DIR: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}
           NIGHTLY_REVIEW_MODE: \${{ ${mode} }}
           NIGHTLY_REVIEW_ACTION_OUTCOME: \${{ steps.${NIGHTLY_REVIEW_ACTION_STEP_ID}.outcome }}
-${vertexOutcome}        run: bun scripts/nightly-review.ts report
+${vertexOutcomeFor("NIGHTLY_REVIEW_VERTEX_AUTH_OUTCOME")}        run: bun scripts/nightly-review.ts report
       - name: Keep the reading
         if: always()
         uses: ${actionRef("actions/upload-artifact")}
