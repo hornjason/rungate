@@ -168,8 +168,22 @@ async function actorPermission(
   // 401, 403, 5xx — is unreadable and must not be flattened into it.
   if (r.status === 404) return "none";
   if (!r.ok) return null;
-  const j = (await r.json()) as { permission?: unknown };
-  return typeof j.permission === "string" ? j.permission : null;
+  const j = (await jsonOrNull(r)) as { permission?: unknown } | null;
+  return typeof j?.permission === "string" ? j.permission : null;
+}
+
+/**
+ * A response body parsed as JSON, or `null` when it is not JSON (#3250
+ * review). A proxy or captive portal answers 200 with an HTML page; `r.ok`
+ * cannot see that, and an unguarded `r.json()` ended the run with a
+ * SyntaxError instead of the caller's UNMEASURED refusal.
+ */
+async function jsonOrNull(r: Response): Promise<unknown> {
+  try {
+    return await r.json();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -194,7 +208,7 @@ async function issueComments(
       headers: { authorization: `bearer ${token}`, accept: "application/vnd.github+json" },
     });
     if (!r.ok) return null;
-    const batch = (await r.json()) as unknown;
+    const batch = await jsonOrNull(r);
     if (!Array.isArray(batch)) return null;
     out.push(...(batch as IssueComment[]));
     if (batch.length < 100) return out;
