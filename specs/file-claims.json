@@ -465,6 +465,14 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3289
+    },
+    {
+      "owner": "w/3246-rg-w60",
+      "paths": [
+        "test/stage-ladder.test.ts",
+        "lib/stage-ladder.ts"
+      ],
+      "issue": 3246
     }
   ]
 }
