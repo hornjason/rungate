@@ -51,6 +51,7 @@ import {
   REVIEW_UNMEASURED_EXIT,
   reviewExecutionReading,
   reviewReadingReport,
+  scopeReadsReading,
 } from "../lib/review-execution-reading";
 import { CLI_COMMANDS, UNKNOWN_COMMAND_EXIT } from "../lib/cli-commands";
 
@@ -604,5 +605,169 @@ describe("#1663: the reader is published as a CLI command", () => {
     const doc = readFileSync(SCRIPT, "utf8").split("*/")[0]!;
     expect(doc).not.toContain("Nothing invokes it");
     expect(doc).toContain("rungate read-review-execution");
+  });
+});
+
+/**
+ * #3213: what a narrowed round READ, path by path, against what it was told
+ * it could read.
+ *
+ * The census above counts tool calls by name, and a name cannot say whether
+ * a `Read` stayed inside the diff. The narrowing CRC-N2 adopted in #1600 is a
+ * word in the carry file; whether the reviewer kept its reads to it is a
+ * behaviour, and #1533 measured it reading whole files. So the reading takes
+ * each `Read` and `Grep` target out of the transcript and sorts it against
+ * the round's scope: the changed files, every file a carried finding names
+ * (the prompt puts those in scope whatever the diff touches), and the
+ * conventions file the prompt names first.
+ *
+ * Three outcomes, and the cases are arranged so that each wrong reader fails
+ * one of them: one that calls every checkout file in scope fails the second
+ * case, one that ignores the carried list fails the first and third, and one
+ * that answers CONFINED when it could not see a call fails the UNMEASURED
+ * cases. A search is held to the same scope as a read, because a `Grep`
+ * returns the lines of whatever files it reaches.
+ */
+function sessionOf(calls: Array<{ name: string; input: Record<string, unknown> }>): string {
+  return JSON.stringify([
+    { type: "system", subtype: "init" },
+    ...calls.map((c, i) => ({
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: `t${i}`, name: c.name, input: c.input }] },
+    })),
+    { type: "result", subtype: "success", num_turns: calls.length + 1 },
+  ]);
+}
+
+const ROOT = "/w/rg";
+const CONFINED_CALLS = [
+  { name: "Read", input: { file_path: `${ROOT}/REVIEW.md` } },
+  { name: "Read", input: { file_path: "/tmp/prep/ai-review-carried.txt" } },
+  { name: "Read", input: { file_path: `${ROOT}/lib/a.ts` } },
+  { name: "Read", input: { file_path: `${ROOT}/lib/a.ts`, offset: 200, limit: 50 } },
+  { name: "Read", input: { file_path: `${ROOT}/lib/carried.ts` } },
+  { name: "Grep", input: { pattern: "export", path: `${ROOT}/lib/a.ts` } },
+  { name: "Glob", input: { pattern: "**/*.ts" } },
+  { name: "Write", input: { file_path: "/tmp/prep/findings.json", content: "{}" } },
+];
+const SCOPE = {
+  checkoutRoot: ROOT,
+  changedFiles: ["lib/a.ts"],
+  carriedFiles: ["lib/carried.ts"],
+  conventionFiles: ["REVIEW.md"],
+};
+
+describe("#3213: a narrowed round's reads, by path, against the files in its scope", () => {
+  test("NS-1: every read inside the changed, carried and conventions files is CONFINED", () => {
+    const r = scopeReadsReading({ executionFileRaw: sessionOf(CONFINED_CALLS), ...SCOPE });
+    expect(r.outcome).toBe("CONFINED");
+    expect(r.inScope).toEqual(["REVIEW.md", "lib/a.ts", "lib/carried.ts"]);
+    expect(r.outsideScope).toEqual([]);
+    expect(r.outsideCheckout).toBe(1);
+    expect(r.namesOnly).toBe(1);
+    expect(r.unresolved).toBe(0);
+    expect(r.reasons).toEqual([]);
+  });
+
+  test("NS-2: one read of a checkout file outside the scope is WIDENED, and names the file", () => {
+    const calls = [...CONFINED_CALLS, { name: "Read", input: { file_path: `${ROOT}/lib/other.ts` } }];
+    const r = scopeReadsReading({ executionFileRaw: sessionOf(calls), ...SCOPE });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.outsideScope).toEqual([{ tool: "Read", path: "lib/other.ts" }]);
+    expect(r.inScope).toEqual(["REVIEW.md", "lib/a.ts", "lib/carried.ts"]);
+  });
+
+  test("NS-3: a carried finding's file is in scope only because it is carried", () => {
+    const r = scopeReadsReading({ executionFileRaw: sessionOf(CONFINED_CALLS), ...SCOPE, carriedFiles: [] });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.outsideScope).toEqual([{ tool: "Read", path: "lib/carried.ts" }]);
+  });
+
+  test("NS-4: a search of the tree or of a directory is WIDENED — it returns lines of files outside the diff", () => {
+    const tree = scopeReadsReading({
+      executionFileRaw: sessionOf([...CONFINED_CALLS, { name: "Grep", input: { pattern: "foo" } }]),
+      ...SCOPE,
+    });
+    expect(tree.outcome).toBe("WIDENED");
+    expect(tree.outsideScope).toEqual([{ tool: "Grep", path: "." }]);
+    const dir = scopeReadsReading({
+      executionFileRaw: sessionOf([...CONFINED_CALLS, { name: "Grep", input: { pattern: "foo", path: `${ROOT}/lib` } }]),
+      ...SCOPE,
+    });
+    expect(dir.outsideScope).toEqual([{ tool: "Grep", path: "lib" }]);
+  });
+
+  test("NS-5: one file spelled three ways is one path, and a sibling directory is not the checkout", () => {
+    const r = scopeReadsReading({
+      executionFileRaw: sessionOf([
+        { name: "Read", input: { file_path: "lib/a.ts" } },
+        { name: "Read", input: { file_path: "./lib/a.ts" } },
+        { name: "Read", input: { file_path: `${ROOT}/lib/../lib/a.ts` } },
+        { name: "Read", input: { file_path: "/w/rg-evil/lib/a.ts" } },
+        { name: "Read", input: { file_path: `${ROOT}/../rg-evil/lib/other.ts` } },
+      ]),
+      ...SCOPE,
+    });
+    expect(r.outcome).toBe("CONFINED");
+    expect(r.inScope).toEqual(["lib/a.ts"]);
+    expect(r.outsideCheckout).toBe(2);
+  });
+
+  test("NS-6: a reading that cannot be taken is UNMEASURED by name, never CONFINED", () => {
+    const absent = scopeReadsReading({ executionFileRaw: null, ...SCOPE });
+    expect(absent.outcome).toBe("UNMEASURED");
+    expect(absent.reasons).toEqual(["EXECUTION_FILE_ABSENT"]);
+
+    const garbled = scopeReadsReading({ executionFileRaw: "not json", ...SCOPE });
+    expect(garbled.outcome).toBe("UNMEASURED");
+    expect(garbled.reasons).toEqual(["EXECUTION_FILE_UNREADABLE"]);
+
+    for (const changedFiles of [null, []]) {
+      const noScope = scopeReadsReading({ executionFileRaw: sessionOf(CONFINED_CALLS), ...SCOPE, changedFiles });
+      expect(noScope.outcome).toBe("UNMEASURED");
+      expect(noScope.reasons).toEqual(["NO_CHANGED_FILES"]);
+    }
+
+    const relativeRoot = scopeReadsReading({ executionFileRaw: sessionOf(CONFINED_CALLS), ...SCOPE, checkoutRoot: "w/rg" });
+    expect(relativeRoot.outcome).toBe("UNMEASURED");
+    expect(relativeRoot.reasons).toEqual(["CHECKOUT_ROOT_UNUSABLE"]);
+  });
+
+  test("NS-7: a call whose target cannot be read makes an otherwise confined round UNMEASURED", () => {
+    for (const odd of [
+      { name: "Read", input: {} },
+      { name: "Grep", input: { pattern: "x", path: 7 } },
+      { name: "Bash", input: { command: "cat lib/other.ts" } },
+    ]) {
+      const r = scopeReadsReading({ executionFileRaw: sessionOf([...CONFINED_CALLS, odd]), ...SCOPE });
+      expect(r.outcome).toBe("UNMEASURED");
+      expect(r.unresolved).toBe(1);
+      expect(r.reasons).toEqual(["UNRESOLVED_CALL"]);
+    }
+  });
+
+  test("NS-8: a definite read outside the scope is WIDENED even beside a call nobody can read", () => {
+    const r = scopeReadsReading({
+      executionFileRaw: sessionOf([
+        ...CONFINED_CALLS,
+        { name: "Read", input: {} },
+        { name: "Read", input: { file_path: `${ROOT}/lib/other.ts` } },
+      ]),
+      ...SCOPE,
+    });
+    expect(r.outcome).toBe("WIDENED");
+    expect(r.unresolved).toBe(1);
+  });
+
+  test("NS-9: a round that read no file in scope is UNMEASURED, not vacuously CONFINED", () => {
+    const r = scopeReadsReading({
+      executionFileRaw: sessionOf([
+        { name: "Read", input: { file_path: "/tmp/prep/ai-review-carried.txt" } },
+        { name: "Glob", input: { pattern: "**/*" } },
+      ]),
+      ...SCOPE,
+    });
+    expect(r.outcome).toBe("UNMEASURED");
+    expect(r.reasons).toEqual(["NO_READ_IN_SCOPE"]);
   });
 });
