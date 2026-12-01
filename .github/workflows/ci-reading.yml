@@ -1,4 +1,4 @@
-# generated-sha: e526beb8fd3f2372
+# generated-sha: 7db0cad9d62cd599
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Writes each merged pull request's CI breakdown — per-check duration, queue
@@ -51,7 +51,7 @@ jobs:
           tries=${CI_READING_TRIES:-6}
           n=1
           while :; do
-            out=$(bunx rungate@0.8.52 ci-reading --pr "$PR" --format markdown)
+            out=$(bunx rungate@0.8.53 ci-reading --pr "$PR" --format markdown)
             if printf '%s\n' "$out" | grep -Eq '^UNMEASURED — run .* is (queued|in_progress|waiting|pending|requested)' && [ "$n" -lt "$tries" ]; then
               n=$((n + 1))
               sleep "${CI_READING_SLEEP:-30}"

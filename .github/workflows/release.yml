@@ -83,6 +83,10 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        with:
+          # Full history: `IO-16` reads a shallow clone as UNMEASURED and
+          # throws, which spent v0.8.52 (#3368). ci.yml does the same.
+          fetch-depth: 0
 
       # This job checks out a TAG, and a tag checkout is shallow and carries
       # no branches, so `origin/main` does not exist in it. Two guards in the

@@ -1538,3 +1538,16 @@ describe("#1563: the postflight's title cannot assert what its message withheld"
     expect(real.out, real.out).toContain("::error title=postflight — NO RECEIPT::");
   }, 180_000);
 });
+
+describe("#3368: the release job's checkout carries full history", () => {
+  // v0.8.52 was spent on this: `IO-16` (test/incident-case-obligation.test.ts)
+  // reads a shallow clone as UNMEASURED and throws, and actions/checkout is
+  // shallow by default. ci.yml sets `fetch-depth: 0` for the same reason.
+  test("the release job's actions/checkout step sets fetch-depth: 0", () => {
+    const src = readFileSync(WORKFLOW, "utf-8");
+    const at = src.indexOf("uses: actions/checkout@");
+    expect(at, "release.yml has no actions/checkout step").toBeGreaterThan(-1);
+    const step = src.slice(at, src.indexOf("\n\n", at));
+    expect(step, step).toMatch(/with:\s*\n(\s*#[^\n]*\n)*\s+fetch-depth: 0\b/);
+  });
+});
