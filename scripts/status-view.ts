@@ -39,6 +39,7 @@ import { spawnSync } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { STATUS_VIEW_LABEL } from "../lib/board-ready-rule";
 import { readBoardConfig, readBoardInputs, readQueueLabel } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
 import { readMilestoneTitle } from "../lib/milestone-title";
@@ -49,6 +50,9 @@ import { readSuccessDoc } from "../lib/success-doc";
 
 /** The marker that identifies the pinned issue this script owns. */
 export const STATUS_MARKER = "<!-- rungate:status-view -->";
+/** The label's colour and description, written by `gh label create --force` (ADR-035 decision 8). */
+export const STATUS_VIEW_LABEL_COLOR = "C5DEF5";
+export const STATUS_VIEW_LABEL_DESCRIPTION = "The pinned status view: not work, so Ready never draws it (ADR-035)";
 /** Longest list a section prints before it links to the rest. */
 export const LIST_LIMIT = 10;
 /** The label a session puts on an issue it parks for a person to decide (#2138). */
@@ -904,17 +908,27 @@ export function publish(body: string, repo: string, title: string, gh: Gh = live
     const found = open.value.find(i => (i.body ?? "").startsWith(STATUS_MARKER) && trustedAuthor(i.login, i.association));
     if (found) number = String(found.number);
   }
+  // ADR-035 decision 8: the status issue is not work, and the one scope
+  // predicate reads this label to say so. Created first, `--force` so a label
+  // that exists is not an error, because the repository may not define it yet;
+  // and before the issue is written, so a label that cannot be made refuses
+  // rather than leaving an unlabelled status issue the wider predicate would admit.
+  const label = gh([
+    "label", "create", STATUS_VIEW_LABEL, "--repo", repo,
+    "--color", STATUS_VIEW_LABEL_COLOR, "--description", STATUS_VIEW_LABEL_DESCRIPTION, "--force",
+  ]);
+  if (!label.ok) return { ok: false, message: `the ${STATUS_VIEW_LABEL} label could not be created: ${label.why}` };
   const dir = mkdtempSync(join(tmpdir(), "status-publish-"));
   try {
     const file = join(dir, "body.md");
     writeFileSync(file, body);
     let verb: string;
     if (number !== null) {
-      const r = gh(["issue", "edit", number, "-R", repo, "--title", title, "--body-file", file]);
+      const r = gh(["issue", "edit", number, "-R", repo, "--title", title, "--body-file", file, "--add-label", STATUS_VIEW_LABEL]);
       if (!r.ok) return { ok: false, message: r.why };
       verb = "updated";
     } else {
-      const created = gh(["issue", "create", "-R", repo, "--title", title, "--body-file", file]);
+      const created = gh(["issue", "create", "-R", repo, "--title", title, "--body-file", file, "--label", STATUS_VIEW_LABEL]);
       if (!created.ok) return { ok: false, message: created.why };
       number = /\/issues\/(\d+)/.exec(created.out)?.[1] ?? null;
       if (number === null) return { ok: false, message: `created an issue but could not read its number from: ${created.out.trim()}` };
