@@ -46,7 +46,6 @@ import {
   roundOutcome,
 } from "../lib/ai-review-rounds.ts";
 import {
-  AI_REVIEW_AT_CAP_OUTPUT,
   AI_REVIEW_DIFF_SCOPE_FROM_ROUND_LITERAL,
   AI_REVIEW_FINDINGS_COMMAND,
   AI_REVIEW_FINDINGS_PATH_VAR,
@@ -222,8 +221,12 @@ describe("AC-S2: the bash and the library agree", () => {
       const sh = runRounds({ AI_REVIEW_EVENT: "pull_request" }, round);
       expect(sh.status, `round ${round}: ${sh.stderr}`).toBe(0);
       expect(sh.outputs[AI_REVIEW_ROUND_OUTPUT], `round ${round}`).toBe(round);
-      const shAtCap = sh.outputs[AI_REVIEW_AT_CAP_OUTPUT] === "1";
-      expect(shAtCap, `round ${round}: bash says at_cap=${shAtCap}`).toBe(
+      // Read off the round file, the one place the at-cap state goes (#1168):
+      // the reviewer reads it there and no later step reads it at all.
+      const spent = /^round_budget_spent=(.*)$/m.exec(sh.roundFile ?? "")?.[1];
+      expect(spent, `round ${round}: the round file states no budget reading`).toBeDefined();
+      const shAtCap = spent === "1";
+      expect(shAtCap, `round ${round}: bash says round_budget_spent=${spent}`).toBe(
         lib.decision === AI_REVIEW_ROUND_AT_CAP,
       );
       expect(lib.decision === AI_REVIEW_ROUND_OPEN || shAtCap).toBe(true);
@@ -659,7 +662,7 @@ describe("AC-S6 (#1241): the cap bounds re-litigation, never the gate", () => {
           [AI_REVIEW_FINDINGS_PATH_VAR]: payload,
           // Every spelling of "the budget is spent".
           AI_REVIEW_AT_CAP: "1",
-          [AI_REVIEW_AT_CAP_OUTPUT.toUpperCase()]: "1",
+          AT_CAP: "1",
           AI_REVIEW_ROUND: "4",
           [AI_REVIEW_ROUND_OUTPUT.toUpperCase()]: "4",
         },
@@ -695,23 +698,96 @@ describe("AC-S6 (#1241): the cap bounds re-litigation, never the gate", () => {
     ).toBe(0);
   }, 30_000);
 
-  test("AC-S6: no step in the committed job reads the cap output", () => {
-    // The structural half of the behavioural pair. The only producer of
-    // `at_cap` is the rounds step; the only legitimate consumer is its own
-    // annotation. Any OTHER step referencing it is a route by which the cap
-    // could reach a verdict, and this names them rather than waiting for one
-    // to change an exit code.
+  test("AC-S6 / #1168: the rounds step publishes no at-cap output, on any route", () => {
+    // The structural half of the behavioural pair. The rounds step used to
+    // write `at_cap` to GITHUB_OUTPUT as well as to the reviewer's round file,
+    // and no step read the output: its own annotation reads the shell
+    // variable. An output nobody reads is a route by which the cap could later
+    // reach a verdict, so there is none, and the round file is the one place
+    // the at-cap state goes. Every route the step can take is run, because the
+    // merge_group and push exits each wrote their own empty copy.
+    const routes: Array<[string, Record<string, string>, string | null]> = [
+      ["round 4 of a pull request", { AI_REVIEW_EVENT: "pull_request" }, "4"],
+      ["round 1 of a pull request", { AI_REVIEW_EVENT: "pull_request" }, "1"],
+      ["a merge_group entry", { AI_REVIEW_EVENT: "merge_group" }, null],
+      ["a push to the default branch", { AI_REVIEW_EVENT: "push" }, null],
+    ];
+    for (const [name, env, total] of routes) {
+      const sh = runRounds(env, total);
+      expect(sh.status, `${name}: ${sh.stderr}`).toBe(0);
+      // The control: the step did write its outputs, so an absent key is a
+      // reading and not a step that wrote nothing.
+      expect(Object.keys(sh.outputs), `${name}: the step wrote no round output`).toContain(
+        AI_REVIEW_ROUND_OUTPUT,
+      );
+      expect(
+        Object.keys(sh.outputs),
+        `${name}: the rounds step published the at-cap state as a step output`,
+      ).not.toContain("at_cap");
+    }
+    // The at-cap state still reaches the reviewer, so removing the output did
+    // not remove the reading.
+    const capped = runRounds({ AI_REVIEW_EVENT: "pull_request" }, "4");
+    expect(capped.roundFile).toContain("round_budget_spent=1");
+
+    // And the committed job, which is what CI runs: no step writes it, and no
+    // step reads it.
+    expect(yml).not.toMatch(/at_cap=[^\n]*GITHUB_OUTPUT/);
     const doc = Bun.YAML.parse(yml) as any;
     const steps = (doc?.jobs?.[AI_REVIEW_JOB]?.steps ?? []) as any[];
     const readers = steps
-      .filter(s => s?.id !== AI_REVIEW_ROUNDS_STEP_ID)
-      .filter(s => JSON.stringify(s ?? {}).includes(`outputs.${AI_REVIEW_AT_CAP_OUTPUT}`))
+      .filter(s => JSON.stringify(s ?? {}).includes("outputs.at_cap"))
       .map(s => String(s?.id ?? s?.name ?? "(unnamed)"));
     expect(
       readers,
-      "a step other than the rounds step reads the at-cap output — the cap must not be " +
-        "an input to anything that decides whether this check fails (#1241)",
+      "a step reads an at-cap output — the cap must not be an input to anything that " +
+        "decides whether this check fails (#1241)",
     ).toEqual([]);
+  });
+
+  test("AC-2 / #1168: the prompt's at-cap arm asks for an approach assessment, not silence", () => {
+    // These properties were asserted on `atCapInstruction`, a second spelling
+    // of this arm in lib/ai-review-rounds.ts that nothing in production called.
+    // They are asserted here, on the text the reviewer is actually given.
+    const flat = buildReviewPrompt().replace(/\s+/g, " ");
+    const arm = structuralCut(flat, "If `round_budget_spent` is 1, THE ROUND BUDGET IS SPENT.", {
+      endAnchor: "HOW MUCH OF THE BRANCH TO READ IS STATED",
+    });
+    expect(arm).toContain("APPROACH");
+    // A reviewer that says nothing hands over a green check on a pull request
+    // several reviews could not settle.
+    expect(arm).toContain("Do not stay silent");
+    // It names the budget the round file states, not a hardcoded three.
+    expect(arm).toContain("`round_budget` rounds");
+    // A cap that suppresses the payload is UNMEASURED dressed as a pass.
+    expect(arm.toLowerCase()).toContain("as one finding");
+    expect(arm.toLowerCase()).not.toContain("do not write");
+  });
+
+  test("AC-2 / #1168: the at-cap instruction is spelled once in lib/, and #1241's sentence nowhere", () => {
+    // Two spellings of one instruction, one of them live, is how they come to
+    // say opposite things. They had: the dead copy still told the reviewer
+    // "Do not raise it to a blocking severity", the sentence #1241 removed from
+    // the prompt because it let a live finding reach a green check. Counted
+    // over every source file in lib/, whitespace collapsed, so a copy that is
+    // wrapped differently is still the same copy.
+    const files = new Bun.Glob("**/*.ts").scanSync({ cwd: join(ROOT, "lib") });
+    const spelling: string[] = [];
+    const forbidden: string[] = [];
+    let read = 0;
+    for (const rel of files) {
+      const text = readFileSync(join(ROOT, "lib", rel), "utf8").replace(/\s+/g, " ");
+      read++;
+      if (text.includes("say something about the APPROACH")) spelling.push(rel);
+      if (text.includes("Do not raise it to a blocking severity")) forbidden.push(rel);
+    }
+    // The control: the census read the tree, so an empty list below is a
+    // reading and not a glob that matched nothing.
+    expect(read).toBeGreaterThan(50);
+    expect(spelling, "the at-cap instruction must have exactly one spelling, the prompt's").toEqual([
+      "scaffold/ai-review-step.ts",
+    ]);
+    expect(forbidden, "#1241's sentence is back in lib/").toEqual([]);
   });
 
   test("AC-S6: the prompt does not forbid a blocking severity at cap", () => {
