@@ -1134,7 +1134,7 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: every criterion has exactly one
   // and "Done" is a tick, so neither row names its members.
   const REASONED = ["Blocked — needs a second person", "Not adopted — deliberate"];
 
-  /** Each criterion placed under a REASONED value whose meanings row names it neither whole (`CRC-E6`) nor short (`E6`). */
+  /** Each criterion placed under a REASONED value whose meanings row names it neither by its whole id nor by the short form the row writes, the id without its prefix. */
   const unexplained = (src: string): string[] => {
     const reasons = meaningRows(src);
     return rows(src)
