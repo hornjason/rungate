@@ -622,14 +622,24 @@ const POPULATION_FIELDS = [
   "zeroMeasured",
 ] as const satisfies readonly (keyof CrcReadingRow)[];
 
-/** JSON with object keys sorted, so equal values compare equal. */
+/**
+ * A population field as JSON that equal populations share: object keys
+ * sorted, and a column's refusals in pull-request order. The order of
+ * refusals is the order the fetch returned them in, newest first for
+ * `crc-reading`, and says nothing about which rounds were counted.
+ */
 function canonical(value: unknown): string {
-  return JSON.stringify(value, (_k, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
+  return JSON.stringify(value, (k, v) => {
+    if (k === "refusals" && Array.isArray(v)) {
+      return [...(v as CrcRefusal[])].sort((a, b) => a.number - b.number);
+    }
+    return v !== null && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : v,
-  );
+      : v;
+  });
 }
+
+const clip = (s: string): string => (s.length > 160 ? `${s.slice(0, 160)}…` : s);
 
 /**
  * Give a stored row the version tally it was taken without (#3200).
@@ -661,7 +671,7 @@ export function backfillVersions(
       refusal: "POPULATION_DIFFERS",
       detail:
         `the ledgers as of ${asOf} do not reproduce the row of ${stored.date}: ` +
-        differ.map(f => `${f} ${canonical(stored[f])} stored, ${canonical(fresh[f])} rebuilt`).join("; "),
+        differ.map(f => `${f} ${clip(canonical(stored[f]))} stored, ${clip(canonical(fresh[f]))} rebuilt`).join("; "),
     };
   }
   return { row: { ...stored, versions: deriveVersions(rebuilt, pinAt, asOf) } };

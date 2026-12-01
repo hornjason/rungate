@@ -1012,6 +1012,12 @@ The five-or-more row's denominator is ALL measured pull requests and the two abo
 |---|---|---|
 | `measured` | 37 | 100.0% |
 
+| published version | rounds | share |
+|---|---|---|
+| `0.8.14` | 37 | 100.0% |
+
+**37 of the 37 rounds name no version of their own, so theirs is derived:** the `bunx rungate@<v>` pin in the review workflow at the round's `merge` commit, read from the ledgers as they stood at 2026-11-10T14:07:46Z, rebuilt from each ledger comment's edit history.
+
 **Every pull request in the range had at least one measured round.**
 
 <!-- crc-reading:end -->

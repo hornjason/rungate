@@ -1413,6 +1413,24 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
     expect("detail" in refused && refused.detail).toContain("split");
   });
 
+  test("the order a fetch returned refusals in is not part of the population", () => {
+    // crc-reading fetched newest first, and the backfill fetches by number,
+    // so the 2026-10-27 row's 13 refusals came back in the opposite order.
+    const zero = (n: number) => entry({ number: n, body: ledgerBody([{ ...unmeasured(1, "declined"), merge: SHA_A }]) });
+    const one = entry({ number: 1607, body: ledgerBody([at(1, SHA_A)]) });
+    const newestFirst = [zero(1609), zero(1608), one];
+    const { versions: _t, ...stored } = takeCrcReading(newestFirst, 1607, 1609, "2026-10-27");
+    expect(stored.measuredOnly.refusals.map(r => r.number)).toEqual([1609, 1608]);
+    const byNumber = [one, zero(1608), zero(1609)];
+    const ok = backfillVersions(stored, byNumber, pinA, AS_OF);
+    expect("row" in ok ? ok.row.versions?.recorded : ok).toEqual({ "0.8.5": 3 });
+    // And a refusal that is genuinely different still refuses.
+    const other = [one, zero(1608), entry({ number: 1609, body: ledgerBody([at(1, SHA_A)]) })];
+    expect(backfillVersions(stored, other, pinA, AS_OF)).toEqual(
+      expect.objectContaining({ refusal: "POPULATION_DIFFERS" }),
+    );
+  });
+
   test("a row that names every round has nothing to backfill; one with gaps is filled", () => {
     const counted = [entry({ number: 1607, body: ledgerBody([at(1, SHA_A)]) })];
     const full = { ...storedFrom(counted), versions: { recorded: { "0.8.5": 1 }, unrecorded: 0 } };
