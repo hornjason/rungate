@@ -54,7 +54,7 @@ import {
   previousPublished,
   publishState,
   readPackument,
-  releaseTagTime,
+  readReleaseRun,
   type PublishState,
 } from "../lib/publish-window";
 
@@ -62,16 +62,34 @@ const ROOT = join(import.meta.dir, "..");
 const SUCCESS = readFileSync(join(ROOT, "SUCCESS.md"), "utf-8");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
 
+/** `owner/name`, from the same `repository` field npm publishes. */
+const REPO = /github\.com[/:]([\w.-]+\/[\w-]+?)(?:\.git)?$/.exec(String(PKG.repository?.url ?? ""))?.[1];
+if (REPO === undefined) throw new Error(`package.json repository.url names no GitHub repository`);
+
 /** Resolved once; every case below reads the same answer. */
 const published = await publishedVersion("rungate");
 const packument = await readPackument("rungate");
+
+/**
+ * The release run is asked for only when the registry LACKS the tree's
+ * version (#1266). It is the only question it answers, and `publishState`
+ * never reads it otherwise — so a steady-state run, which is every run since
+ * the release order in `docs/guides/RELEASING.md` publishes before it merges,
+ * makes no Actions API call at all. A failed read throws, as `readPackument`
+ * does: it names the instrument, not the tree, as what went wrong.
+ */
+const releaseRun = packument.versions.includes(PKG.version)
+  ? null
+  : await readReleaseRun(REPO, PKG.version, {
+      token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
+    });
 
 /** The live reading, taken the way `distributionViolations`'s caller takes it. */
 const live = {
   state: publishState({
     treeVersion: PKG.version,
     packument,
-    releaseTagAt: releaseTagTime(ROOT, PKG.version),
+    releaseRun,
     now: new Date(),
   }),
   latest: packument.latest,

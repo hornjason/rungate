@@ -22,11 +22,14 @@
  * dist-tag is a pointer that moves on its own schedule, and three consecutive
  * successful releases were reported as failures by reading it.
  *
- * States 1 and 2 are the same instant observed through different futures, so
- * nothing but elapsed time separates them. The separator is the release tag:
- * a release is triggered by pushing `v<version>`, so a tree carrying a version
- * with no such tag was never released at all, and a tag older than the window
- * is a release that was triggered and did not land.
+ * States 1 and 2 are the same instant observed through different futures.
+ * The separator is the release RUN, as GitHub recorded it (#1266): a tree
+ * carrying a version with no `release.yml` run was never released at all, a
+ * run that finished without succeeding is a release that did not land the
+ * moment it ends, and a run older than the window is a release that was
+ * triggered and did not land. Until #1266 it was the pushed tag, which cannot
+ * tell a running release from one that failed in its first minute — 0.8.50's
+ * run failed at 23:35:16Z and the tag kept it "pending" until 00:48.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
@@ -39,8 +42,9 @@ import {
   previousPublished,
   publishState,
   readPackument,
-  releaseTagTime,
+  readReleaseRun,
   type Packument,
+  type ReleaseRun,
 } from "../lib/publish-window";
 
 /**
@@ -59,9 +63,17 @@ const REGISTRY: Packument = {
   },
 };
 
-/** The tag `v0.8.1` was pushed at this time; the registry served it at 19:04:37Z. */
-const TAG_PUSHED = "2026-10-22T18:48:45Z";
+/** `v0.8.1` was pushed, and its release run started, at this time; the registry served it at 19:04:37Z. */
+const RUN_STARTED = "2026-10-22T18:48:45Z";
 const at = (iso: string) => new Date(iso);
+
+/** A release run as GitHub records it. In flight unless told otherwise. */
+const run = (startedAt: string, status = "in_progress", conclusion: string | null = null): ReleaseRun => ({
+  startedAt,
+  status,
+  conclusion,
+});
+const RUNNING = run(RUN_STARTED);
 
 describe("#1226 the three states a version question actually has", () => {
   test("the registry serves the tree's version and says so — PUBLISHED", () => {
@@ -69,7 +81,7 @@ describe("#1226 the three states a version question actually has", () => {
       publishState({
         treeVersion: "0.8.1",
         packument: REGISTRY,
-        releaseTagAt: TAG_PUSHED,
+        releaseRun: RUNNING,
         now: at("2026-10-22T20:00:00Z"),
       }),
     ).toBe("PUBLISHED");
@@ -85,14 +97,14 @@ describe("#1226 the three states a version question actually has", () => {
       publishState({
         treeVersion: "0.8.1",
         packument: { ...REGISTRY, latest: "0.8.0" },
-        releaseTagAt: TAG_PUSHED,
+        releaseRun: RUNNING,
         now: at("2027-06-01T00:00:00Z"),
       }),
     ).toBe("TAG_LAG");
   });
 
-  test("absent from the registry, tag pushed inside the window — PUBLISH_PENDING", () => {
-    // 0.8.2 is not on the registry and `v0.8.2` was pushed eleven minutes
+  test("absent from the registry, release run in flight inside the window — PUBLISH_PENDING", () => {
+    // 0.8.2 is not on the registry and its release run started eleven minutes
     // ago. Measured on the 0.8.1 release: tag at 18:48:45Z, registry served
     // it at 19:04:37Z — sixteen minutes, almost all of it the full suite the
     // release runs against the tag before publishing.
@@ -100,13 +112,26 @@ describe("#1226 the three states a version question actually has", () => {
       publishState({
         treeVersion: "0.8.2",
         packument: REGISTRY,
-        releaseTagAt: "2026-10-23T10:00:00Z",
+        releaseRun: run("2026-10-23T10:00:00Z"),
         now: at("2026-10-23T10:11:00Z"),
       }),
     ).toBe("PUBLISH_PENDING");
   });
 
-  test("absent from the registry and NO release tag — NEVER_PUBLISHED", () => {
+  test("a queued run is in flight too — PUBLISH_PENDING", () => {
+    // A slow runner queue is the reason the window is five times the
+    // measured release, so a run nobody has picked up yet must be tolerated.
+    expect(
+      publishState({
+        treeVersion: "0.8.2",
+        packument: REGISTRY,
+        releaseRun: run("2026-10-23T10:00:00Z", "queued"),
+        now: at("2026-10-23T10:11:00Z"),
+      }),
+    ).toBe("PUBLISH_PENDING");
+  });
+
+  test("absent from the registry and NO release run — NEVER_PUBLISHED", () => {
     // This is the negative control the whole tolerance stands on. It is the
     // state that MUST stay red, and it differs from the row above in exactly
     // one input: whether a release was ever triggered for this version.
@@ -114,22 +139,80 @@ describe("#1226 the three states a version question actually has", () => {
       publishState({
         treeVersion: "0.8.2",
         packument: REGISTRY,
-        releaseTagAt: null,
+        releaseRun: null,
         now: at("2026-10-23T10:11:00Z"),
       }),
     ).toBe("NEVER_PUBLISHED");
   });
 
-  test("a release tag older than the window — NEVER_PUBLISHED, not pending forever", () => {
-    // A triggered release that did not land. Without this the tolerance is an
-    // off switch: push a tag, fail the publish, and the tree claims a version
-    // nobody can install for the rest of the repository's life while every
-    // check reports it as "publishing now".
+  test("#1266: a run that FAILED inside the window — NEVER_PUBLISHED at once", () => {
+    // What the tag could not say. 0.8.50: its release run started at
+    // 23:18:11Z and concluded `failure` at 23:35:16Z, and 0.8.50 is not on
+    // npm. Read from the tag, a tree declaring it was "publishing" until
+    // 00:48. Read from the run, it is red one second after the run ended.
+    const failed = run("2026-11-29T23:18:11Z", "completed", "failure");
+    expect(
+      publishState({
+        treeVersion: "0.8.50",
+        packument: REGISTRY,
+        releaseRun: failed,
+        now: at("2026-11-29T23:35:17Z"),
+      }),
+    ).toBe("NEVER_PUBLISHED");
+  });
+
+  test("#1266: the same run, still in progress at 23:30 — PUBLISH_PENDING", () => {
+    // The row above differs from this one in the run's status only, at an
+    // earlier instant inside the same window. Without it, a classifier that
+    // refused every run would satisfy the row above.
+    expect(
+      publishState({
+        treeVersion: "0.8.50",
+        packument: REGISTRY,
+        releaseRun: run("2026-11-29T23:18:11Z"),
+        now: at("2026-11-29T23:30:00Z"),
+      }),
+    ).toBe("PUBLISH_PENDING");
+  });
+
+  test("#1266: every completed conclusion but success is a release that did not land", () => {
+    // The set is open on purpose: GitHub adds conclusions, and one this code
+    // has never heard of must not buy the window. Only `success` may.
+    for (const conclusion of ["cancelled", "timed_out", "startup_failure", "skipped", "action_required", "neutral", "stale", null]) {
+      expect(
+        publishState({
+          treeVersion: "0.8.2",
+          packument: REGISTRY,
+          releaseRun: run("2026-10-23T10:00:00Z", "completed", conclusion),
+          now: at("2026-10-23T10:01:00Z"),
+        }),
+        `a run that completed as ${conclusion} still read as a release in flight`,
+      ).toBe("NEVER_PUBLISHED");
+    }
+  });
+
+  test("#1266: a run that SUCCEEDED while the registry read lacks it — PUBLISH_PENDING, bounded", () => {
+    // `release.yml`'s postflight confirmed the version on the versions list,
+    // so a read that cannot see it yet is a stale edge, not a defect. The
+    // window still bounds it: a success nobody can see after ninety minutes
+    // is not a propagation delay.
+    const succeeded = run("2026-10-23T10:00:00Z", "completed", "success");
+    const base = { treeVersion: "0.8.2", packument: REGISTRY, releaseRun: succeeded } as const;
+    expect(publishState({ ...base, now: at("2026-10-23T10:20:00Z") })).toBe("PUBLISH_PENDING");
+    const past = Date.parse("2026-10-23T10:00:00Z") + PUBLISH_WINDOW_MS + 1;
+    expect(publishState({ ...base, now: new Date(past) })).toBe("NEVER_PUBLISHED");
+  });
+
+  test("a run older than the window — NEVER_PUBLISHED, not pending forever", () => {
+    // A triggered release that never finished. Without this the tolerance is
+    // an off switch: a run stuck in a queue claims a version nobody can
+    // install for the rest of the repository's life while every check
+    // reports it as "publishing now".
     expect(
       publishState({
         treeVersion: "0.8.2",
         packument: REGISTRY,
-        releaseTagAt: "2026-10-23T10:00:00Z",
+        releaseRun: run("2026-10-23T10:00:00Z", "queued"),
         now: at(new Date(Date.parse("2026-10-23T10:00:00Z") + PUBLISH_WINDOW_MS + 1000).toISOString()),
       }),
     ).toBe("NEVER_PUBLISHED");
@@ -139,21 +222,32 @@ describe("#1226 the three states a version question actually has", () => {
     const base = {
       treeVersion: "0.8.2",
       packument: REGISTRY,
-      releaseTagAt: "2026-10-23T10:00:00Z",
+      releaseRun: run("2026-10-23T10:00:00Z"),
     } as const;
     const edge = Date.parse("2026-10-23T10:00:00Z") + PUBLISH_WINDOW_MS;
     expect(publishState({ ...base, now: new Date(edge) })).toBe("PUBLISH_PENDING");
     expect(publishState({ ...base, now: new Date(edge + 1) })).toBe("NEVER_PUBLISHED");
   });
 
-  test("a tag in the future is not a window that has not opened — NEVER_PUBLISHED", () => {
-    // Clock skew between a runner and the tagger must not buy an unbounded
+  test("a run that starts in the future is not a window that has not opened — NEVER_PUBLISHED", () => {
+    // Clock skew between this runner and GitHub must not buy an unbounded
     // tolerance. A negative elapsed time is a reading nobody can act on.
     expect(
       publishState({
         treeVersion: "0.8.2",
         packument: REGISTRY,
-        releaseTagAt: "2026-10-23T12:00:00Z",
+        releaseRun: run("2026-10-23T12:00:00Z"),
+        now: at("2026-10-23T10:00:00Z"),
+      }),
+    ).toBe("NEVER_PUBLISHED");
+  });
+
+  test("a run start time that does not parse — NEVER_PUBLISHED", () => {
+    expect(
+      publishState({
+        treeVersion: "0.8.2",
+        packument: REGISTRY,
+        releaseRun: run("not a time"),
         now: at("2026-10-23T10:00:00Z"),
       }),
     ).toBe("NEVER_PUBLISHED");
@@ -164,7 +258,7 @@ describe("#1226 the three states a version question actually has", () => {
       publishState({
         treeVersion: "0.8.1",
         packument: null,
-        releaseTagAt: TAG_PUSHED,
+        releaseRun: RUNNING,
         now: at("2026-10-22T20:00:00Z"),
       }),
     ).toBe("UNMEASURED");
@@ -179,7 +273,7 @@ describe("#1226 the three states a version question actually has", () => {
       publishState({
         treeVersion: "0.8.1",
         packument: { ...REGISTRY, latest: null },
-        releaseTagAt: TAG_PUSHED,
+        releaseRun: RUNNING,
         now: at("2026-10-22T20:00:00Z"),
       }),
     ).toBe("UNMEASURED");
@@ -274,14 +368,22 @@ describe("#1237 the release immediately before the current one", () => {
 });
 
 describe("#3108 the version check refuses a crafted string in linear time", () => {
-  test("a run of hyphens ending in a non-version character is refused at once", () => {
+  test("a run of hyphens ending in a non-version character is refused at once", async () => {
     // #3108 review, round 2: `[-+]` and the class both held `-`, so a run of
     // hyphens could be split many ways before the match failed. Measured on
     // bun 1.3.14 with 60 hyphens: about 480 ms per call, then a refusal.
     const crafted = `0.0.0-${"-".repeat(60)}!`;
+    let asked = 0;
+    const counting = (async () => {
+      asked++;
+      return { ok: true, status: 200, json: async () => ({ workflow_runs: [] }) };
+    }) as unknown as typeof fetch;
     const started = performance.now();
-    expect(releaseTagTime(import.meta.dir, crafted)).toBeNull();
+    expect(await readReleaseRun("hornjason/rungate", crafted, { fetchImpl: counting })).toBeNull();
     expect(performance.now() - started).toBeLessThan(100);
+    // Refused before the request, so the null above is the guard's and not an
+    // empty reply's.
+    expect(asked, "a string that is not a version still reached the Actions API").toBe(0);
   });
 });
 
@@ -335,7 +437,7 @@ describe("#1226 the adjudicator pin does not read the publish window", () => {
   const TARGET = join(ROOT, "lib", "publish-window.ts");
 
   /** Text a workflow would have to contain to call this module directly. */
-  const NAMES_THE_MODULE = /publish-window|publishState|PUBLISH_PENDING|releaseTagTime/;
+  const NAMES_THE_MODULE = /publish-window|publishState|PUBLISH_PENDING|readReleaseRun/;
 
   /** `bunx rungate@<version> <command>`: the command each pin runs. */
   function pinnedCommands(yaml: string): string[] {
