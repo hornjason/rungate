@@ -81,7 +81,7 @@ function ask(treeVersion: string, treeFiles: ArtifactFile[]) {
 
 // "At the published version" and "bumped past it" are both acceptable to the
 // version check; the bump is the cheapest repair for a red, and must not clear this.
-describe("the content refusal fires where the version check is silent (the check behind CRC-M15, not yet wired)", () => {
+describe("the content refusal fires where the version check is silent (not yet wired into CI)", () => {
   for (const treeVersion of [PUBLISHED_VERSION, "1.3.0"]) {
     test(`tree ${treeVersion}, version acceptable, contents differ → refused, naming rungate@${PUBLISHED_VERSION}`, () => {
       const { versionCheck, contentCheck } = ask(treeVersion, TREE_DIFFERS);
