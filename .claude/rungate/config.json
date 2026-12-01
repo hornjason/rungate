@@ -1,6 +1,9 @@
 {
   "project": "rungate",
   "repo": "hornjason/rungate",
+  "review": {
+    "agentLogins": ["hornjason", "rungate-bot"]
+  },
   "issueRepo": "hornjason/rungate",
   "board": {
     "owner": "hornjason",

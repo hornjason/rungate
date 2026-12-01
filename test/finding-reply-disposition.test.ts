@@ -15,7 +15,9 @@ import { describe, expect, test } from "bun:test";
 
 import {
   REPLY_CONVENTION,
+  replyAuthorship,
   replyDisposition,
+  threadDecision,
   threadDisposition,
   type ReplyDisposition,
 } from "../lib/finding-reply-disposition";
@@ -91,6 +93,12 @@ describe("#3137: which reply decides a thread", () => {
     expect(threadDisposition(BOT, [reply("Fixed in abc.", BOT)])).toBe("UNANSWERED");
   });
 
+  test("review of #3209: when the opener's account is deleted, a deleted account's reply still answers", () => {
+    // Both authors are null. null === null must not read as "the opener
+    // answering itself", or the reply is dropped and the thread reads UNANSWERED.
+    expect(threadDisposition(null, [reply("Fixed in abc.", null)])).toBe("fixed");
+  });
+
   test("a blank reply is not a reply", () => {
     expect(threadDisposition(BOT, [reply("  ")])).toBe("UNANSWERED");
   });
@@ -124,5 +132,56 @@ describe("#3137: the convention a thread states is the one the decider reads", (
     expect(words.length, "the convention names no word in bold").toBeGreaterThan(0);
     const all: ReplyDisposition[] = ["fixed", "wrong", "intentional", "didnt-matter"];
     expect([...buckets].sort()).toEqual([...all].sort());
+  });
+});
+
+describe("#3146: who wrote the reply that decided a thread", () => {
+  const reply = (body: string, author: string | null = PERSON, authorType: string | null = "User") => ({
+    author,
+    authorType,
+    body,
+  });
+
+  test("the decider is the latest reply that names a bucket, so its author is the one credited", () => {
+    const later = reply("Fixed in def after all.", "alice");
+    const decision = threadDecision(BOT, [reply("Wrong: the guard is above."), later, reply("population: 1 sites")]);
+    expect(decision.disposition).toBe("fixed");
+    expect(decision.decider).toBe(later);
+  });
+
+  test("an UNDECLARED or UNANSWERED thread has no deciding reply", () => {
+    expect(threadDecision(BOT, [reply("Declined at round 3.")])).toEqual({ disposition: "UNDECLARED", decider: null });
+    expect(threadDecision(BOT, [])).toEqual({ disposition: "UNANSWERED", decider: null });
+  });
+
+  test("CONTROL: threadDisposition and threadDecision are one decider, so they cannot disagree", () => {
+    const replies = [reply("Wrong: no producer."), reply("Declined.", BOT)];
+    expect(threadDisposition(BOT, replies)).toBe(threadDecision(BOT, replies).disposition);
+  });
+
+  test("a User whose login is not one agents post as is a person", () => {
+    expect(replyAuthorship(reply("Wrong.", "alice"), ["rungate-bot"])).toBe("person");
+  });
+
+  test("a login agents post as is never a person, however it is cased", () => {
+    expect(replyAuthorship(reply("Wrong.", "Rungate-Bot"), ["rungate-bot"])).toBe("agent");
+    expect(replyAuthorship(reply("Wrong.", "hornjason"), ["hornjason", "rungate-bot"])).toBe("agent");
+  });
+
+  test("a GitHub Bot is never a person, even when no agent login is listed", () => {
+    expect(replyAuthorship(reply("Wrong.", "copilot", "Bot"), [])).toBe("agent");
+  });
+
+  test("with no agent logins declared, a User's reply is unattributed, never a person's", () => {
+    // Absent is not empty: `[]` says no agent posts as a user here, and null
+    // says nobody wrote that down, so a person cannot be told from an agent.
+    expect(replyAuthorship(reply("Wrong.", "alice"), null)).toBe("unattributed");
+    expect(replyAuthorship(reply("Wrong.", "alice"), [])).toBe("person");
+  });
+
+  test("a reply with no author, or an author of a type that is not User, is unattributed", () => {
+    expect(replyAuthorship(reply("Wrong.", null), [])).toBe("unattributed");
+    expect(replyAuthorship(reply("Wrong.", "ghost-import", "Mannequin"), [])).toBe("unattributed");
+    expect(replyAuthorship({ author: "alice", body: "Wrong." }, [])).toBe("unattributed");
   });
 });

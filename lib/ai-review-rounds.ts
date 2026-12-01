@@ -273,8 +273,10 @@ export const AI_REVIEW_ROUNDS_UNMEASURED = "AI_REVIEW_ROUNDS_UNMEASURED";
 /** The review is within budget and reviews normally. */
 export const AI_REVIEW_ROUND_OPEN = "AI_REVIEW_ROUND_OPEN";
 /**
- * The budget is spent. The reviewer still speaks — see `atCapInstruction` —
- * it just stops enumerating defects and says something about the approach.
+ * The budget is spent. The reviewer still speaks — see the at-cap arm of
+ * `buildReviewPrompt` in lib/scaffold/ai-review-step.ts, the instruction's one
+ * spelling (#1168) — it just stops enumerating defects and says something
+ * about the approach.
  */
 export const AI_REVIEW_ROUND_AT_CAP = "AI_REVIEW_ROUND_AT_CAP";
 
@@ -1769,39 +1771,6 @@ export function priorFindings(reading: LedgerReading): PriorState {
   }
 
   return { status: AI_REVIEW_PRIOR_MEASURED, keys, prior, unmeasuredRounds, unkeyableRounds };
-}
-
-/**
- * What the reviewer is told once the budget is spent.
- *
- * **A cap is not a silencer.** A reviewer that goes quiet at round 4 has
- * handed the author a green check on a pull request three reviews have failed
- * to settle, which is the outcome the cap exists to prevent, not the one it
- * is for. So the reviewer still runs and still writes a payload; what changes
- * is the question it is answering.
- *
- * Emitted at a NON-blocking severity by contract — the text says so — because
- * "this approach is not converging" is not a defect at a line and the payload
- * contract refuses a blocking finding that cannot name one. The round that
- * blocks is the one that found the bug; this one is advice.
- */
-export function atCapInstruction(round: number, cap: number = AI_REVIEW_ROUND_CAP): string {
-  return (
-    `THIS IS REVIEW ROUND ${round}. This pull request has already had ${cap} rounds of ` +
-    `review and has not settled, so do not spend this round listing more defects.\n` +
-    `\n` +
-    `Step back and say something about the APPROACH instead. Three rounds that each ` +
-    `found something is evidence about the change, not about the reviewer: the usual ` +
-    `causes are a change that is doing more than one thing, a defect class being fixed ` +
-    `one line at a time, or a design that makes the defect easy to reintroduce. Say ` +
-    `which of those you think this is and what you would do instead.\n` +
-    `\n` +
-    `Write ONE finding, at a non-blocking severity, whose summary is that assessment. ` +
-    `Do not raise it to a blocking severity: the budget being spent is not itself a ` +
-    `defect at a line, and a blocking finding that cannot name one makes the whole ` +
-    `review unreadable. Stay silent and the author gets a green check on a pull ` +
-    `request three reviews could not settle, which is worse than either.`
-  );
 }
 
 /**

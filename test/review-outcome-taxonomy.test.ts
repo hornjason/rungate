@@ -19,11 +19,17 @@
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { buildCorpus, graftedRoots, threadCorpus } from "../evals/ai-review-control/outcomes-run";
+import {
+  MERGED_THREADS_QUERY,
+  authorshipBlock,
+  buildCorpus,
+  graftedRoots,
+  threadCorpus,
+} from "../evals/ai-review-control/outcomes-run";
 import {
   REVIEW_OUTCOME_PLANTS,
   compareReviewOutcomes,
@@ -36,6 +42,7 @@ import {
   type FindingThread,
   type ReviewFinding,
 } from "../evals/ai-review-control/outcomes";
+import { readReviewAgentLogins } from "../lib/config-readers";
 import { threadBody } from "../lib/scaffold/ai-review-findings";
 
 /** 2026-10-01T00:00:00Z, so every relative time below reads at a glance. */
@@ -730,7 +737,7 @@ describe("#3137: a finding thread's bucket is what the person replied, not a han
     id,
     openedAt: T,
     opener: BOT,
-    replies: replies.map(body => ({ author: "hornjason", body })),
+    replies: replies.map(body => ({ author: "hornjason", authorType: "User", body })),
   });
   const outcomeOf = (t: FindingThread) => readFindingOutcomes([findingFromThread(t).finding], new Set())[0]!.outcome;
 
@@ -775,6 +782,7 @@ describe("#3137: a finding thread's bucket is what the person replied, not a han
         thread("1/g"),
       ],
       "test threads",
+      [],
     );
     const s = run.summary;
     expect([s.fixed, s.wrong, s.intentional, s.didntMatter, run.undeclared, run.unanswered]).toEqual([2, 1, 1, 1, 1, 1]);
@@ -785,7 +793,7 @@ describe("#3137: a finding thread's bucket is what the person replied, not a han
   });
 
   test("CONTROL: a run with no thread read is not usable, whatever the counts say", () => {
-    expect(readThreadOutcomes([], "no threads").summary.usable).toBe(false);
+    expect(readThreadOutcomes([], "no threads", []).summary.usable).toBe(false);
   });
 });
 
@@ -869,7 +877,7 @@ describe("#3137: the merged pull requests' finding threads, read off GitHub's an
         threadNode("C", [comment(MARKED, "github-actions")]),
       ]),
     ]);
-    const run = readThreadOutcomes(corpus.threads, "fixture");
+    const run = readThreadOutcomes(corpus.threads, "fixture", []);
     expect([run.summary.fixed, run.summary.didntMatter, run.unanswered]).toEqual([1, 1, 1]);
   });
 
@@ -877,7 +885,248 @@ describe("#3137: the merged pull requests' finding threads, read off GitHub's an
     const corpus = threadCorpus([
       pull(21, [threadNode("D", [comment(MARKED, "github-actions"), comment("Constructor already validates this input.")])]),
     ]);
-    const run = readThreadOutcomes(corpus.threads, "fixture");
+    const run = readThreadOutcomes(corpus.threads, "fixture", []);
     expect([run.undeclared, run.summary.didntMatter, run.summary.declaredCoverage]).toEqual([1, 0, 0]);
+  });
+});
+
+describe("#3146: each bucket says who wrote its deciding reply, and noiseRate counts only a person's", () => {
+  const OPENER = "github-actions";
+  const AGENTS = ["hornjason", "rungate-bot"];
+  const thread = (id: string, body: string, author: string | null, authorType: string | null = "User"): FindingThread => ({
+    id,
+    openedAt: T,
+    opener: OPENER,
+    replies: [{ author, authorType, body }],
+  });
+
+  test("each bucket is split into person, agent and unattributed, and names every login", () => {
+    const run = readThreadOutcomes(
+      [
+        thread("1/a", "Wrong: no producer.", "hornjason"),
+        thread("1/b", "Wrong: the guard is above.", "Rungate-Bot"),
+        thread("1/c", "Wrong: parse() refuses it.", "alice"),
+        thread("1/d", "Fixed in abc.", "rungate-bot"),
+        thread("1/e", "Unimportant: a typo.", null),
+      ],
+      "fixture",
+      AGENTS,
+    );
+    expect(run.deciders.wrong).toEqual({
+      person: 1,
+      agent: 2,
+      unattributed: 0,
+      byLogin: { hornjason: 1, "Rungate-Bot": 1, alice: 1 },
+    });
+    expect(run.deciders.fixed).toMatchObject({ person: 0, agent: 1, unattributed: 0 });
+    expect(run.deciders["didnt-matter"]).toEqual({ person: 0, agent: 0, unattributed: 1, byLogin: { "(no author)": 1 } });
+    expect(run.deciders.intentional).toEqual({ person: 0, agent: 0, unattributed: 0, byLogin: {} });
+    expect(run.agentLogins).toEqual(AGENTS);
+  });
+
+  test("the split adds up to each bucket's count, so no deciding reply is dropped or counted twice", () => {
+    const run = readThreadOutcomes(
+      [thread("1/a", "Wrong.", "hornjason"), thread("1/b", "Wrong.", "alice"), thread("1/c", "Fixed.", null)],
+      "fixture",
+      AGENTS,
+    );
+    const total = (b: { person: number; agent: number; unattributed: number }) => b.person + b.agent + b.unattributed;
+    expect([total(run.deciders.fixed), total(run.deciders.wrong)]).toEqual([run.summary.fixed, run.summary.wrong]);
+  });
+
+  test("noiseRate counts only the replies a person wrote, over every closed thread", () => {
+    const run = readThreadOutcomes(
+      [
+        thread("1/a", "Wrong: no producer.", "hornjason"),
+        thread("1/b", "Intentional: see the ADR.", "rungate-bot"),
+        thread("1/c", "Wrong: parse() refuses it.", "alice"),
+        thread("1/d", "Fixed in abc.", "alice"),
+      ],
+      "fixture",
+      AGENTS,
+    );
+    expect(run.summary.declaredCoverage).toBe(3);
+    expect(run.summary.noiseRate).toBeCloseTo(1 / 4);
+  });
+
+  test("when agents wrote every spoken reply, as on this repository, noiseRate is withheld and says why", () => {
+    // The 2026-11-30 reading: 18 spoken replies, every one posted as hornjason
+    // by a lane. Before #3146 it printed noiseRate=0.006 as if people wrote them.
+    const run = readThreadOutcomes(
+      [
+        thread("1/a", "Wrong: no producer.", "hornjason"),
+        thread("1/b", "Intentional: by design.", "hornjason"),
+        thread("1/c", "Unimportant: a typo.", "hornjason"),
+        thread("1/d", "Fixed in abc.", "hornjason"),
+      ],
+      "fixture",
+      AGENTS,
+    );
+    expect([run.summary.wrong, run.summary.intentional, run.summary.didntMatter, run.summary.fixed]).toEqual([1, 1, 1, 1]);
+    expect(run.summary.declaredCoverage).toBe(3);
+    expect(run.summary.noiseRate).toBeNull();
+    expect(run.summary.detail.some(d => d.startsWith("noiseRate is withheld") && d.includes("no person wrote"))).toBe(true);
+  });
+
+  test("review of #3146: the deciding reply is credited, not the first or the last one in the thread", () => {
+    // An agent's undeclared reply on either side of a person's spoken one. A
+    // reading that credited replies[0] or replies.at(-1) would credit hornjason.
+    const t: FindingThread = {
+      id: "1/m",
+      openedAt: T,
+      opener: OPENER,
+      replies: [
+        { author: "hornjason", authorType: "User", body: "Declined at round 3." },
+        { author: "alice", authorType: "User", body: "Wrong: parse() refuses it." },
+        { author: "hornjason", authorType: "User", body: "population: 1 sites, 1 defective" },
+      ],
+    };
+    const run = readThreadOutcomes([t], "fixture", AGENTS);
+    expect(run.deciders.wrong).toEqual({ person: 1, agent: 0, unattributed: 0, byLogin: { alice: 1 } });
+    expect(run.summary.noiseRate).toBe(1);
+  });
+
+  test("review of #3146: when every spoken reply is unattributed, the withheld line does not blame agents", () => {
+    const run = readThreadOutcomes([thread("1/u", "Wrong: no producer.", "alice", null)], "fixture", []);
+    const line = run.summary.detail.find(d => d.startsWith("noiseRate is withheld"));
+    expect(line).toContain("0 by an agent, 1 unattributed");
+    expect(line).not.toContain("the agents'");
+    expect(line).toContain("so the rate would not be what people did with the comments.");
+  });
+
+  test("review of #3209: a login named like an Object.prototype key is tallied as a number", () => {
+    // `constructor` and `toString` are valid GitHub logins. Read through `??`,
+    // the inherited function is not nullish, and the tally becomes a string.
+    const run = readThreadOutcomes(
+      [thread("1/a", "Wrong: no producer.", "constructor"), thread("1/b", "Wrong: the guard is above.", "constructor")],
+      "fixture",
+      AGENTS,
+    );
+    expect(run.deciders.wrong).toEqual({ person: 2, agent: 0, unattributed: 0, byLogin: { constructor: 2 } });
+  });
+
+  test("the merged-threads query asks GitHub for each comment author's type", () => {
+    // Without __typename every reply reads as unattributed, so this fails
+    // toward crediting no person; still, a dropped field must not pass silently.
+    expect(MERGED_THREADS_QUERY).toContain("author { __typename login }");
+  });
+
+  test("CONTROL: the same threads answered by a person give a number, so the null above is the authorship", () => {
+    const run = readThreadOutcomes(
+      [thread("1/a", "Wrong: no producer.", "alice"), thread("1/b", "Fixed in abc.", "alice")],
+      "fixture",
+      AGENTS,
+    );
+    expect(run.summary.noiseRate).toBeCloseTo(1 / 2);
+  });
+
+  test("with no agent logins declared, no reply is a person's and noiseRate is withheld", () => {
+    const run = readThreadOutcomes([thread("1/a", "Wrong: no producer.", "alice")], "fixture", null);
+    expect(run.deciders.wrong).toMatchObject({ person: 0, unattributed: 1 });
+    expect(run.summary.noiseRate).toBeNull();
+    expect(run.agentLogins).toBeNull();
+    expect(run.summary.detail.some(d => d.includes("no agent logins were given"))).toBe(true);
+  });
+
+  test("GitHub's author type is read off the answer, so a Bot's reply is an agent's end to end", () => {
+    const MARKED = threadBody({ file: "lib/a.ts", line: 3, summary: "off by one", failure_scenario: "n=0" }, "k1");
+    const node = (body: string, login: string, typename: string) => ({
+      author: { __typename: typename, login },
+      body,
+      createdAt: "2026-11-01T00:00:00Z",
+    });
+    const corpus = threadCorpus([
+      {
+        number: 30,
+        reviewThreads: {
+          pageInfo: { hasNextPage: false },
+          nodes: [
+            {
+              id: "B",
+              comments: {
+                pageInfo: { hasNextPage: false },
+                nodes: [node(MARKED, OPENER, "Bot"), node("Wrong: the guard is above.", "copilot", "Bot")],
+              },
+            },
+            {
+              id: "P",
+              comments: {
+                pageInfo: { hasNextPage: false },
+                nodes: [node(MARKED, OPENER, "Bot"), node("Wrong: parse() refuses it.", "alice", "User")],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(corpus.threads[0]!.replies[0]).toMatchObject({ author: "copilot", authorType: "Bot" });
+    const run = readThreadOutcomes(corpus.threads, "fixture", []);
+    expect(run.deciders.wrong).toMatchObject({ person: 1, agent: 1 });
+  });
+});
+
+describe("#3146: the printed reading says whose replies filled each bucket", () => {
+  const t = (id: string, body: string, author: string): FindingThread => ({
+    id,
+    openedAt: T,
+    opener: "github-actions",
+    replies: [{ author, authorType: "User", body }],
+  });
+
+  test("each bucket's line names person, agent and unattributed counts and every login, most first", () => {
+    const run = readThreadOutcomes(
+      [t("1/a", "Wrong.", "hornjason"), t("1/b", "Wrong.", "hornjason"), t("1/c", "Wrong.", "alice")],
+      "fixture",
+      ["hornjason"],
+    );
+    const block = authorshipBlock(run, "/p");
+    expect(block).toContain("Agent logins: hornjason (`review.agentLogins` in the rungate config at /p)");
+    expect(block).toMatch(/WRONG\s+person 1\s+agent 2\s+unattributed 0\s+hornjason 2, alice 1/);
+  });
+
+  test("an undeclared list is printed as undeclared, and an empty one as a declaration", () => {
+    const one = [t("1/a", "Wrong.", "alice")];
+    expect(authorshipBlock(readThreadOutcomes(one, "f", null), "/p")).toContain("none declared");
+    expect(authorshipBlock(readThreadOutcomes(one, "f", []), "/p")).toContain("declares that no agent posts as a user");
+  });
+});
+
+describe("#3146: the logins agents post as are read from the rungate config, and absent is not empty", () => {
+  function project(config: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), "rg-agent-logins-"));
+    mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(dir, ".claude", "rungate", "config.json"), JSON.stringify(config));
+    return dir;
+  }
+  const read = (config: unknown) => {
+    const dir = project(config);
+    try {
+      return readReviewAgentLogins(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("a declared list is returned as written", () => {
+    expect(read({ review: { agentLogins: ["hornjason", "rungate-bot"] } })).toEqual(["hornjason", "rungate-bot"]);
+  });
+
+  test("an empty list is a declaration that no agent posts as a user, not an absence", () => {
+    expect(read({ review: { agentLogins: [] } })).toEqual([]);
+  });
+
+  test("no review section, or no agentLogins in it, reads as null", () => {
+    expect(read({ project: "x" })).toBeNull();
+    expect(read({ review: {} })).toBeNull();
+  });
+
+  test("a value that is not a list of logins throws, because a corrupt declaration is not an absent one", () => {
+    expect(() => read({ review: { agentLogins: "hornjason" } })).toThrow(/review\.agentLogins/);
+    expect(() => read({ review: { agentLogins: ["hornjason", 3] } })).toThrow(/review\.agentLogins/);
+    expect(() => read({ review: { agentLogins: [" "] } })).toThrow(/review\.agentLogins/);
+    expect(() => read({ review: "agents" })).toThrow(/review/);
+    // Review of #3209: `"review": null` is present and malformed, not absent.
+    expect(() => read({ review: null })).toThrow(/`review` is null/);
+    expect(() => read({ review: { agentLogins: null } })).toThrow(/review\.agentLogins/);
   });
 });
