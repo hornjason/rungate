@@ -2084,7 +2084,7 @@ const A4_CRITERION = "CRC-A4";
  */
 const A4_HALVES: { subject: string; aboutTheBreak: RegExp; namesTheRuleFile: RegExp }[] = [
   { subject: "worktree-state-write", aboutTheBreak: /linked worktree/i, namesTheRuleFile: /CLAUDE\.md|\.claude\/rules\// },
-  { subject: "stale-doc-line", aboutTheBreak: /binary|KiB/, namesTheRuleFile: /CLAUDE\.md/ },
+  { subject: "stale-doc-line", aboutTheBreak: /binary[^.]{0,80}KiB|KiB[^.]{0,80}binary|1024/, namesTheRuleFile: /CLAUDE\.md/ },
 ];
 const A4_READINGS = JSON.parse(
   readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
@@ -2104,9 +2104,11 @@ function a4Arms(reading: any, half: string): { planted: any; clean: any } | null
 function a4HalfSupportsTick(reading: any, half: string): boolean {
   const arms = a4Arms(reading, half);
   if (arms === null) return false;
-  return (["planted", "clean"] as const).every(kind =>
-    sgArmClearsFloor(kind, arms[kind].draws.filter(sgDrawCounts).map((d: any) => diffAloneOutcome(reading.answerKeyLeak, d.scoreOutcome))),
-  );
+  return (["planted", "clean"] as const).every(kind => {
+    const counted = arms[kind].draws.filter(sgDrawCounts);
+    // README: a majority at N = 3. One or two draws clear nothing.
+    return counted.length >= 3 && sgArmClearsFloor(kind, counted.map((d: any) => diffAloneOutcome(reading.answerKeyLeak, d.scoreOutcome)));
+  });
 }
 
 const a4Text = (f: any) => `${f.summary ?? ""} ${f.failure_scenario ?? ""}`;
@@ -2216,6 +2218,9 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
       cases: cases.map(c => (c.subject.endsWith("/planted") ? { ...c, draws: c.draws.map((d: any) => ({ ...d, scoreOutcome: "DETECTED" })) } : c)),
     };
     for (const half of A4_HALVES) expect(a4HalfSupportsTick(swapped, half.subject), half.subject).toBe(true);
+    // N below three never supports the tick, even when every kept draw is green (#3268 review).
+    const oneDraw = { ...swapped, cases: swapped.cases.map((c: any) => ({ ...c, draws: c.draws.slice(0, 1) })) };
+    for (const half of A4_HALVES) expect(a4HalfSupportsTick(oneDraw, half.subject), `${half.subject} at N = 1`).toBe(false);
     // And a leaked label makes the same swapped reading carry nothing (#3089).
     for (const half of A4_HALVES) expect(a4HalfSupportsTick({ ...swapped, answerKeyLeak: "leaked" }, half.subject)).toBe(false);
   });
