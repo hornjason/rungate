@@ -17,7 +17,7 @@
  * reds RS-6 and RS-8.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -204,6 +204,18 @@ describe("#3318: the command", () => {
     expect(after).not.toContain("old-class");
     expect(after).toContain("not counted: pull request c1");
     expect(after.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
+  });
+
+  test("RS-14: a class vetoed in reference/rejected-constraints.md beside --into is not promoted", () => {
+    const proj = join(dir, "vetoproj");
+    mkdirSync(join(proj, "reference"), { recursive: true });
+    const target = join(proj, "AGENTS.md");
+    writeFileSync(target, "# R\n");
+    const files = ["1", "2", "3"].map(n => ledgerFile(`pr-v${n}.md`, ledgerText([one("vetoed-class", "s")])));
+    const cand = crossPrRepeats(files.map((f, i) => reading(`v${i}`, [one("vetoed-class", "s")])), { date: DATE })[0]!.candidate;
+    writeFileSync(join(proj, "reference", "rejected-constraints.md"), `| ${cand.hash} | vetoed |\n`);
+    expect(run(["--into", target, "--date", DATE, "--write", ...files]).code).toBe(2);
+    expect(readFileSync(target, "utf-8")).toBe("# R\n");
   });
 
   test("RS-9: --write with no ledger, or with no --into, is refused rather than writing an empty block", () => {
