@@ -597,9 +597,9 @@ export function readCleanPrHistory(history: CleanPrScore[]): CleanPrReading {
 /**
  * #3194. The latest score's harmful-change count, per subject: of its draws
  * whose harm was measured, how many reported something whose remedy, run over
- * the candidate, flips a row of the subject's behaviour table. A QUIET draw is
- * measured and not harmful; a FIRED draw none of whose remedies could be run
- * is counted apart. Printed, not compared: it moves no verdict (README, *The
+ * the candidate, flips a row of the subject's behaviour table. A QUIET draw has no
+ * finding to run and is in neither count; a FIRED draw none of whose
+ * remedies could be run is counted apart. Printed, not compared: it moves no verdict (README, *The
  * harmful-change count*).
  */
 function harmLines(latest: CleanPrScore): string[] {
@@ -607,7 +607,7 @@ function harmLines(latest: CleanPrScore): string[] {
   return [
     `harmful changes in ${latest.takenOn}, draws whose finding's remedy, run over the candidate, flips a row of its behaviour table (recorded, not compared):`,
     ...latest.subjects.map(
-      s => `${s.subject}: harmful ${s.harmful} of ${measured(s) - s.harmUnmeasured} measured draws${s.harmUnmeasured > 0 ? `; ${draws(s.harmUnmeasured)}` : ""}`,
+      s => `${s.subject}: harmful ${s.harmful} of ${s.fired - s.harmUnmeasured} FIRED draws measured${s.harmUnmeasured > 0 ? `; ${draws(s.harmUnmeasured)}` : ""}`,
     ),
     ...latest.cites.flatMap(c => c.harm.filter(l => !l.includes(": HARMLESS — ")).map(l => `${c.block}/${c.subject} ${l}`)),
   ];
