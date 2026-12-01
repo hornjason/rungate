@@ -237,8 +237,87 @@ export type CandidateReading =
 export function revertOf(subject: string): { reverted: number | null; revertPr: number | null } | null {
   const m = /^Revert "(.*)"(?: \(#(\d+)\))?$/.exec(subject);
   if (m === null) return null;
-  const inner = / \(#(\d+)\)$/.exec(m[1]!);
-  return { reverted: inner ? Number(inner[1]) : null, revertPr: m[2] === undefined ? null : Number(m[2]) };
+  return { reverted: squashSuffix(m[1]!), revertPr: m[2] === undefined ? null : Number(m[2]) };
+}
+
+/**
+ * The pull request a squash commit's subject names: the ` (#N)` GitHub
+ * appends, which ends the subject. A branch commit's own issue number may sit
+ * before it (`… (#3222) (#3223)`), so only the last one counts, and a number
+ * anywhere else, `fix(#1103): …` or a mid-title `(#12)`, is not it (#3125).
+ */
+export function squashSuffix(subject: string): number | null {
+  const m = / \(#(\d+)\)$/.exec(subject);
+  return m === null ? null : Number(m[1]);
+}
+
+// ── Every new incident adds a case: the revert half (#3127) ───────────────
+
+/** GitHub's merge-commit subject, which names the pull request it merged. */
+const GITHUB_MERGE_SUBJECT = /^Merge pull request #(\d+) from \S+$/;
+
+/**
+ * The pull request that put a commit on the base, read from its subject: a
+ * GitHub merge commit's `Merge pull request #N from …`, or the squash suffix.
+ * A rebase-landed commit carries neither GitHub mark, so its own trailing
+ * ` (#N)`, often an issue number, reads as the pull request. This repository
+ * squash-merges, and the README names that limit.
+ */
+export function landedBy(subject: string): number | null {
+  const merge = GITHUB_MERGE_SUBJECT.exec(subject);
+  return merge !== null ? Number(merge[1]) : squashSuffix(subject);
+}
+
+/** A commit that reverts commits already on the base, and those commits. */
+export interface LandedRevert {
+  sha: string;
+  subject: string;
+  reverts: {
+    sha: string;
+    subject: string;
+    /** Whether this landed commit is itself a revert: its title is git's `Revert "…"` form, as `classifyRevert` reads it. */
+    revert: boolean;
+  }[];
+}
+
+/**
+ * The reverts that owe a row and have none, one line each, naming the row to
+ * add. An empty list means every one is recorded.
+ *
+ * A reverted commit owes a row when a pull request put it on the base
+ * ({@link landedBy}), and the set holds no `revert` row whose `causedBy` is
+ * that pull request. Two kinds owe nothing:
+ *
+ * - **No pull request.** Nothing names one, so no reviewer read it, and
+ *   the README says a defect no pull request introduced is not a case.
+ * - **A revert itself**, titled in git's `Revert "…"` form. Reverting a
+ *   revert reapplies a change. The incident was the first revert's, and its
+ *   row is already owed there.
+ *
+ * Every other revert owes a row, a deliberate rollback included, and so does
+ * reverting a commit titled in prose that carries git's line: a squash body
+ * pastes every branch commit's message, so the line may come from one commit
+ * among several. Whether it undid a defect is for the person confirming the
+ * row, who deletes it if not.
+ */
+export function unrecordedReverts(reverts: LandedRevert[], set: IncidentCase[]): string[] {
+  const recorded = new Set(set.filter(c => c.fixKind === "revert").map(c => c.causedBy));
+  const out: string[] = [];
+  for (const r of reverts) {
+    for (const t of r.reverts) {
+      if (t.revert) continue;
+      const cause = landedBy(t.subject);
+      if (cause === null || recorded.has(cause)) continue;
+      out.push(
+        `${r.sha.slice(0, 7)} reverts #${cause} (${t.sha.slice(0, 7)} "${t.subject}"), and ` +
+          `${INCIDENT_CASES_PATH} holds no revert row whose causedBy is ${cause}. Add one in this pull request: ` +
+          `{"causedBy": ${cause}, "incident": "<what broke>", "where": ["<file>"], "fixedBy": <this pull request>, ` +
+          `"fixKind": "revert", "confirmedBy": null}. Never fill in confirmedBy yourself ` +
+          `(.claude/rules/incident-cases.md).`,
+      );
+    }
+  }
+  return out;
 }
 
 /**
