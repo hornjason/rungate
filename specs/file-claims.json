@@ -347,6 +347,19 @@
         "docs/guides/HOW-WORK-FLOWS.md"
       ],
       "issue": 3248
+    },
+    {
+      "owner": "w/3276-rg-w47",
+      "paths": [
+        "lib/finding-recurrence.ts",
+        "lib/failure-intake.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "scripts/ai-review-findings.ts",
+        "test/finding-recurrence.test.ts",
+        "specs/file-claims.json"
+      ],
+      "issue": 3276
     }
   ]
 }
