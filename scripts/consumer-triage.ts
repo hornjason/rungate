@@ -93,7 +93,24 @@ export interface TriageGitHub {
 
 const LIVE: TriageGitHub = {
   milestones: LIVE_PLACE.milestones,
-  openIssues: async repo => (await readLiveIssues(repo, false)).filter(i => i.state === "OPEN"),
+  openIssues: async repo => {
+    const open = (await readLiveIssues(repo, false)).filter(i => i.state === "OPEN");
+    // The live query carries no comment count, and an issue with no count reads
+    // as "maybe has comments", so each silent one would cost a request (#3251).
+    // One paged listing supplies the counts. A failed listing leaves them
+    // absent, which only costs those requests; it never reads as zero.
+    const counts = new Map<number, number>();
+    try {
+      for (const l of ghWithoutGhToken(["api", "--paginate", `repos/${repo}/issues?state=open&per_page=100`, "--jq", ".[] | [.number, .comments] | @json"]).split("\n")) {
+        if (l.trim() === "") continue;
+        const [n, c] = JSON.parse(l) as [number, number];
+        counts.set(n, c);
+      }
+    } catch {
+      counts.clear();
+    }
+    return open.map(i => (counts.has(i.number) ? { ...i, comments: counts.get(i.number)! } : i));
+  },
   openPulls: async repo => {
     const rows = JSON.parse(
       ghWithoutGhToken(["pr", "list", "--repo", repo, "--state", "open", "--limit", String(PULL_LIMIT), "--json", "number,title,body,milestone,files,changedFiles"]),
@@ -231,7 +248,8 @@ export async function main(argv: string[], gh: TriageGitHub = LIVE): Promise<num
   const exit = refused.length > 0 || failed.length > 0 ? REFUSAL_EXIT : 0;
 
   if (values.json === true) {
-    console.log(JSON.stringify({ repo, write, queueLabel, rows }, null, 2));
+    // `ignoredMarkers`: an untrusted `rungate:files` comment was ignored, said here too (#3251).
+    console.log(JSON.stringify({ repo, write, queueLabel, rows, ignoredMarkers: markerLines(issues) }, null, 2));
     return exit;
   }
   for (const line of markerLines(issues)) console.log(line);

@@ -572,4 +572,15 @@ describe("#3251: OVERLAPS reads an open issue's files from a trusted marked comm
     expect(r.out).not.toMatch(/#301 {2}OVERLAPS/);
     expect(r.out).toContain(`ignored a ${MARKER} comment by drive-by (NONE)`);
   });
+
+  test("--json says an untrusted marker was ignored too", async () => {
+    const open = await fakeGitHub().gh.openIssues("o/r");
+    const withSilent = [
+      ...open.map(i => ({ ...i, comments: 0 })),
+      { number: 105, title: "Names its files in a comment", body: NOT_NAMED, milestone: P10, labels: ["engine"], comments: 1 },
+    ];
+    const { gh } = fakeGitHub({ openIssues: async () => withSilent, fileComments: async () => [fileComment("NONE", "drive-by")] });
+    const r = await run(["--json"], gh);
+    expect(JSON.parse(r.out).ignoredMarkers.join("\n")).toContain("drive-by (NONE)");
+  });
 });
