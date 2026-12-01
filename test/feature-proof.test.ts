@@ -42,6 +42,8 @@ const FILES: Record<string, string> = {
   // A generated ADR with a test that names it and its generator: its rows are checked.
   "docs/adr/ADR-901-generated.md": `---\ngenerated-by: scripts/gen-adr.ts\n---\n# ADR-901\n\n${HEADER}\n| SC-9005 | a checked row about alpha | lib/alpha.ts | — | — |\n`,
   // An ADR with no table links nothing.
+  // A second table in one ADR is not read by the parser, and that is said.
+  "docs/adr/ADR-903-two-tables.md": `# ADR-903\n\n${HEADER}\n| SC-9007 | the first table is read | lib/beta.ts | — | — |\n\nLater:\n\n${HEADER}\n| SC-9008 | the second table is not read | lib/beta.ts | — | — |\n`,
   "docs/adr/ADR-902-prose.md": "# ADR-902\n\nAlpha is mentioned here in prose: lib/alpha.ts.\n",
   "specs/X-SPEC.md": "---\nserves: 1, 99\n---\n# X\n\n- [ ] SC-9001: alpha has a chain\n- [ ] SC-9002: alpha is tested\n- [ ] SC-9003: beta has a chain\n",
   "specs/Y-SPEC.md": "---\ncriteria: none\ncriteria-reason: a stub\n---\n# Y\n",
@@ -59,6 +61,8 @@ const FILES: Record<string, string> = {
   "reference/mutations/m1.md": "# m1\n\n**Guard:** `test/alpha.test.ts`\n",
   "reference/mutations/m2.md": "# m2\n\n**Guard:** test/beta.test.ts:12 and test/helper.test.ts\n",
   "reference/mutations/m3.md": "# m3\n\nno guard line at all\n",
+  "reference/mutations/m4.md": "# m4\n\n**Guard:** the alpha suite\n",
+  "reference/mutations/m5.md": "# m5\n\n**Guard:** test/gone.test.ts\n",
 };
 
 const FEATURES = [
@@ -113,7 +117,7 @@ describe("SC-2814: each feature's proof chain and ADR links are derived", () => 
 
     test("a row naming only another feature's file does not link here", () => {
       expect(alpha.criteria.map(c => c.id)).not.toContain("SC-9003");
-      expect(feature(all, "beta").criteria.map(c => c.id)).toEqual(["SC-9003"]);
+      expect(feature(all, "beta").criteria.map(c => c.id)).toEqual(["SC-9003", "SC-9007"]);
     });
 
     test("a mention in the middle of a sentence is a citation, not a claim", () => {
@@ -160,6 +164,12 @@ describe("SC-2814: each feature's proof chain and ADR links are derived", () => 
       ]);
     });
 
+    test("a second criteria table in one ADR is said to be unread, and its rows are not linked", () => {
+      expect(all.unmeasured).toContain("docs/adr/ADR-903-two-tables.md: has 2 criteria tables and only the first was read");
+      expect(feature(all, "beta").criteria.map(c => c.id)).toContain("SC-9007");
+      expect(feature(all, "beta").criteria.map(c => c.id)).not.toContain("SC-9008");
+    });
+
     test("an ADR with no table links nothing", () => {
       expect(all.features.flatMap(f => f.adrs.map(a => a.adr))).not.toContain("docs/adr/ADR-902-prose.md");
     });
@@ -202,6 +212,10 @@ describe("SC-2814: each feature's proof chain and ADR links are derived", () => 
       expect(feature(all, "orphan").claims).toEqual([]);
     });
 
+    test("a serves number SUCCESS.md does not state is said, not silently ignored", () => {
+      expect(all.unmeasured).toContain("specs/X-SPEC.md: serves 99, which SUCCESS.md does not state as a claim, so it is linked to no claim");
+    });
+
     test("without SUCCESS.md the claims are NOT MEASURED, not none", () => {
       const { "SUCCESS.md": _, ...rest } = FILES;
       const r = measured(plant(rest));
@@ -224,6 +238,14 @@ describe("SC-2814: each feature's proof chain and ADR links are derived", () => 
 
     test("a record with no Guard line is listed as unmeasured, never dropped", () => {
       expect(all.unmeasured.some(u => u.startsWith("reference/mutations/m3.md"))).toBe(true);
+    });
+
+    test("a Guard line naming no test path is listed as unmeasured, never dropped", () => {
+      expect(all.unmeasured).toContain("reference/mutations/m4.md: its **Guard:** line names no test path, so it is linked to no test");
+    });
+
+    test("a guard naming a test that is not in the tree is listed as unmeasured", () => {
+      expect(all.unmeasured).toContain("reference/mutations/m5.md: its guard test/gone.test.ts is not a test in test");
     });
 
     test("no mutation directory reads NOT MEASURED, not zero records", () => {

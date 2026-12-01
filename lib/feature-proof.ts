@@ -59,6 +59,12 @@
  *
  * ## What is not resolved here
  *
+ * A test's claims attach to every feature whose files its import closure
+ * reaches, so a helper two features share carries a test's criteria to both.
+ * That is ADR-028's definition ("tests that load the feature's files"); a card
+ * reads the adr-row kind beside it to tell a criterion the feature owns from
+ * one it only shares a dependency with.
+ *
  * A criterion id several specs declare (`SC-1`) links to every spec that
  * declares it, and a test's claim of it is not told apart by spec: the claim
  * scanner's qualification rule is not applied. Anything a reader could not
@@ -174,6 +180,9 @@ function markdownIn(root: string, dir: string): string[] | null {
     .map(f => posix.join(dir, f));
 }
 
+/** The header `parseDecompositionPlan` opens a table on. */
+const ADR_TABLE_HEADER = /^ {0,3}\|\s*Criterion\s*\|\s*Outcome\s*\|\s*Files\s*\|/;
+
 const lineOf = (text: string, index: number) => text.slice(0, index).split("\n").length;
 
 /** A test path as a record may spell it: backticked, with a line or a name after it. */
@@ -252,6 +261,9 @@ export function featureProof(
       const text = read(adr);
       if (text === null || !hasDecompositionTable(text)) continue;
       const plan = parseDecompositionPlan(text);
+      // The parser reads the first table only; a second is said, never dropped.
+      const tables = text.split("\n").filter(l => ADR_TABLE_HEADER.test(l)).length;
+      if (tables > 1) unmeasured.push(`${adr}: has ${tables} criteria tables and only the first was read`);
       for (const why of plan.unmeasuredReasons) unmeasured.push(`${adr}: ${why}`);
       const lines = text.split("\n");
       const cls = classOf(adr, text);
@@ -285,6 +297,12 @@ export function featureProof(
   const success = read(o.successFile);
   if (success === null) claimReading = { measured: false, why: `${o.successFile} could not be read, so no number is known to be a claim` };
   else stated = successClaimNumbers(success);
+  if (claimReading.measured) {
+    for (const [spec, s] of serves) {
+      const unknown = s.numbers.filter(n => !stated.includes(n));
+      if (unknown.length) unmeasured.push(`${spec}: serves ${unknown.join(", ")}, which ${o.successFile} does not state as a claim, so it is linked to no claim`);
+    }
+  }
   if (!specReading.measured && claimReading.measured) claimReading = { measured: false, why: `no spec was read: ${(specReading as { why: string }).why}` };
 
   // Mutation records.
@@ -302,7 +320,12 @@ export function featureProof(
         unmeasured.push(`${path}: names no **Guard:** line, so it is linked to no test`);
         continue;
       }
-      const guards = new Set((lines[at].match(TEST_PATH) ?? []).map(g => g.replace(/^\.\//, "")));
+      const guards = new Set(lines.filter(l => /^\s*\*\*Guard:\*\*/.test(l)).flatMap(l => l.match(TEST_PATH) ?? []).map(g => g.replace(/^\.\//, "")));
+      if (guards.size === 0) {
+        unmeasured.push(`${path}: its **Guard:** line names no test path, so it is linked to no test`);
+        continue;
+      }
+      for (const g of guards) if (testReading.measured && !testFiles.includes(g)) unmeasured.push(`${path}: its guard ${g} is not a test in ${o.testDir}`);
       records.push({ path, guards, line: at + 1, text: lines[at].trim(), cls: classOf(path, text) });
     }
   }
