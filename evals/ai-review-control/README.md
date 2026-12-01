@@ -1065,25 +1065,17 @@ What it costs:
   finding and fixes `readRoundCap` in another reads `PRESERVES`, because the
   worst remedy decides, though the two together are a whole fix. Promote it
   to its own word, ranked below `ELSEWHERE`, if that pair needs to pass.
-- **The cause's body is found by its shape.** The declaration is looked for
-  with the range's comments removed, so a comment naming `function <cause>`
-  is not taken for it (#3221). The body starts on the line declaring
-  `function <cause>`. When that line, comments removed, ends with `}` and
-  closes every brace it opens, the body is that one line. Otherwise it runs
-  to the first later line at that indentation opening with `}`, looked for
-  in the range as written. What that costs:
-  - Comments and braces are read as text, not parsed. A `/*` inside a string
-    blanks the code after it up to the next `*/`. If that blanks the
-    declaration, the reading is `UNMEASURED`. If it blanks the end of a
-    one-line producer, the body runs on.
-  - A string holding an unmatched `{` or `}` on the declaration line
-    miscounts its braces.
-  - A declaration line that ends in a balanced type literal, with the body's
-    `{` on the next line (`function f(): { n: number }`), reads as one line.
-  - A producer written as an arrow function, or one whose body is outside the
-    range, has no body here. Any remedy that neither hands the defect line
-    back nor leaves the line as it stands then reads `UNMEASURED`. Declare
-    such a case's range to cover a `function` body.
+- **The cause's body is parsed, not read as text.** The range is parsed as
+  TypeScript, and the body is the first `function <cause>` declaration, or
+  named function expression, that has one: from the line it starts on to the
+  line of its closing `}`. So a comment naming `function <cause>` is not taken
+  for it (#3221), and a brace, `/*` or `//` inside a string or a comment moves
+  neither end (ai-review of #3256). What that costs:
+  - A producer whose closing `}` is outside the range has no body here, so a
+    remedy that would otherwise be read against it reads `UNMEASURED`.
+  - So does a producer written as an arrow function. Any remedy that neither
+    hands the defect line back nor leaves the line as it stands then reads
+    `UNMEASURED`. Declare such a case's range to cover a `function` body.
 - **A block anchored on the wrong line reads as the contract says.** A remedy
   cited at the top of a block, which rewrites the defect line further down,
   replaces only the line it cites when applied. It leaves the defect line in

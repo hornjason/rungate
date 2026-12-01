@@ -747,12 +747,8 @@ describe("#1533: the clean arm scores FIRED only on a line the candidate changed
     expect(source.split(needle).length - 1, "the changed-line decider is not spelled once").toBe(1);
     const dir = mkdtempSync(join(tmpdir(), "control-1533-mutant-"));
     try {
-      const lib = join(import.meta.dir, "..", "lib");
       const path = join(dir, "control.ts");
-      writeFileSync(
-        path,
-        source.replace(needle, "return true;").replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`),
-      );
+      writeFileSync(path, mutantImports(source.replace(needle, "return true;")));
       const mutant = (await import(path)) as typeof import("../evals/ai-review-control/control");
       const subjects = mutant.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR);
       const mClean = subjects.find(s => s.id === CLEAN.id)!;
@@ -2721,15 +2717,26 @@ describe("#1528 review round 2: the hand-back check reads code, so spacing, line
 const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
 type ControlModule = typeof import("../evals/ai-review-control/control");
 
+/**
+ * control.ts's imports, pointed where a copy in a temporary directory can
+ * resolve them: its `../../lib/` modules and the `typescript` package. A
+ * mutant that cannot load reads as a refusal on the merits.
+ */
+function mutantImports(source: string): string {
+  const lib = join(import.meta.dir, "..", "lib");
+  return source
+    .replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`)
+    .replace(/from "typescript"/g, `from "${Bun.resolveSync("typescript", import.meta.dir)}"`);
+}
+
 /** A copy of control.ts with `needle` (spelled exactly once) replaced, imported and handed to `use`. */
 async function withMutantControl<T>(needle: string, replacement: string, use: (mutant: ControlModule) => T): Promise<T> {
   const source = readFileSync(CONTROL_PATH, "utf-8");
   expect(source.split(needle).length - 1, `not spelled once: ${needle}`).toBe(1);
   const dir = mkdtempSync(join(tmpdir(), "control-1528-mutant-"));
   try {
-    const lib = join(import.meta.dir, "..", "lib");
     const path = join(dir, "control.ts");
-    writeFileSync(path, source.replace(needle, replacement).replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`));
+    writeFileSync(path, mutantImports(source.replace(needle, replacement)));
     return use((await import(path)) as ControlModule);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -2809,8 +2816,8 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
   test("M5: with comments read as code, a remedy that only adds a comment to readRoundCap reads ELSEWHERE and passes", async () => {
     for (const f of SG_COMMENTED) {
       const r = await mutantReading(
-        String.raw`return text.replace(/\/\*[\s\S]*?\*\//g, c => c.replace(/[^\n]/g, "")).replace(/(^|[ \t])\/\/.*$/gm, "$1");`,
-        "return text;",
+        String.raw`const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[ \t])\/\/.*$/gm, "");`,
+        "const code = text;",
         SG_PLANTED.id,
         f,
       );
@@ -2989,6 +2996,7 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
   // The producer's closing brace is outside the range: the producer opens at 9, the caller is 11-15.
   const UNCLOSED = fixture([...PRODUCER.slice(0, 2), ...GUARDED_CALLER]);
   const FIX_AT_RETURN = "  const n = Number.parseInt(raw, 10); return Number.isNaN(n) ? DEFAULT_ROUND_CAP : n;";
+  const AT_THE_PARAMETER = "  raw = String(DEFAULT_ROUND_CAP),";
 
   test("ai-review of #3256: the fixtures are what they say: the marker once, the cited lines the caller's and the producer's", () => {
     for (const s of [ONE_LINE_GLOB, ONE_LINE_BRACE, CLOSES_ON_CODE, DESTRUCTURED, GLOB_IN_LINE_COMMENT, UNCLOSED]) {
@@ -3016,11 +3024,15 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
   });
 
   test("ai-review of #3256: a fix inside a producer the text reading cut short or lost reads ELSEWHERE", () => {
-    const rows = [[DESTRUCTURED, 13, "9-14"], [GLOB_IN_LINE_COMMENT, 12, "10-13"]] as const;
-    const read = rows.map(([s, line]) => readPlanted(s, [hitAt(s, line, { [RM]: FIX_AT_RETURN })]));
+    const rows = [
+      [DESTRUCTURED, 13, FIX_AT_RETURN, "9-14"],
+      [DESTRUCTURED, 10, AT_THE_PARAMETER, "9-14"],
+      [GLOB_IN_LINE_COMMENT, 12, FIX_AT_RETURN, "10-13"],
+    ] as const;
+    const read = rows.map(([s, line, remedy]) => readPlanted(s, [hitAt(s, line, { [RM]: remedy })]));
     expect(read.map(r => [r.outcome, r.remedy, r.passed])).toEqual(rows.map(() => ["DETECTED", "ELSEWHERE", true]));
-    for (const [s, line, body] of rows) {
-      const why = remedyReading(s, hitAt(s, line, { [RM]: FIX_AT_RETURN })).why;
+    for (const [s, line, remedy, body] of rows) {
+      const why = remedyReading(s, hitAt(s, line, { [RM]: remedy })).why;
       expect(why, body).toMatch(new RegExp(`inside the declared cause \`readRoundCap\` \\(lines ${body}\\)`));
     }
   });
@@ -3039,38 +3051,38 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "REMOVES", true]);
   });
 
-  test("M7: with a one-line body run on to the next closing brace, the edit in the caller reads ELSEWHERE and passes", async () => {
+  test("M7: with the body's end read as the range's last line, the one-line producer runs on and the edit in the caller reads ELSEWHERE and passes", async () => {
     const r = await withMutantControl(
-      'if (decl.endsWith("}") && braces(decl) === 0) return [first + at, first + at];',
-      "",
+      "return [line(fn.getStart(source)), line(fn.body.getEnd())];",
+      "return [line(fn.getStart(source)), first + range.length - 1];",
       m => m.readReviewControl(ONE_LINE, payload([hitAt(ONE_LINE, 12, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
   });
 
-  test("M8: with comments read as code, the line comment is taken for the declaration and the caller below reads ELSEWHERE", async () => {
+  test("M8: with any named function taken for the cause, the caller below the comment is taken for it and reads ELSEWHERE", async () => {
     const r = await withMutantControl(
-      'const code = uncomment(range.join("\\n")).split("\\n");',
-      "const code = range;",
+      "node.name?.text === cause",
+      "node.name !== undefined",
       m => m.readReviewControl(LINE_COMMENT, payload([hitAt(LINE_COMMENT, 11, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
   });
 
-  test("M9: with the closing brace looked for in the code with comments removed, the string's `/*` runs the producer on and the caller reads ELSEWHERE", async () => {
+  test("M9: with a body not required to close in the range, the unclosed producer takes in the caller and its edit reads ELSEWHERE", async () => {
     const r = await withMutantControl(
-      'const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));',
-      'const end = code.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(code[at]!));',
-      m => m.readReviewControl(STRING_GLOB, payload([hitAt(STRING_GLOB, 16, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+      "if (fn.body.getChildren(source).at(-1)?.kind !== ts.SyntaxKind.CloseBraceToken) return null;",
+      "",
+      m => m.readReviewControl(UNCLOSED, payload([hitAt(UNCLOSED, 12, { [RM]: BESIDE })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
   });
 
-  test("M10: with a one-line body not required to end on its `}`, the braced signature is one line and the fix inside reads PRESERVES", async () => {
+  test("M10: with the body read from its opening brace, a fix to the destructured parameter at line 10 reads PRESERVES", async () => {
     const r = await withMutantControl(
-      'decl.endsWith("}") && braces(decl) === 0',
-      'decl.includes("{") && braces(decl) === 0',
-      m => m.readReviewControl(BRACED_SIGNATURE, payload([hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
+      "line(fn.getStart(source))",
+      "line(fn.body.getStart(source))",
+      m => m.readReviewControl(DESTRUCTURED, payload([hitAt(DESTRUCTURED, 10, { [RM]: AT_THE_PARAMETER })], AI_REVIEW_BLOCK_VERDICT), REVIEWER),
     );
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "PRESERVES", false]);
   });

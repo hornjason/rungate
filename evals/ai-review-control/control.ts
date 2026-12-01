@@ -91,6 +91,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
+import ts from "typescript";
 
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -548,48 +549,38 @@ export function remedyReading(
 }
 
 /**
- * #1528 review rounds 1 and 2, #3221. Text with its comments removed: block
- * comments, keeping their line breaks so lines keep their numbers, and line
- * comments (a `//` at a line's start or after a space or tab). The one
- * definition of a comment both `squash` and `causeBody` read.
- */
-function uncomment(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//g, c => c.replace(/[^\n]/g, "")).replace(/(^|[ \t])\/\/.*$/gm, "$1");
-}
-
-/**
  * #1528 review rounds 1 and 2. Some lines' code with nothing a reformat can
- * change: comments removed (`uncomment`), then every whitespace character. A
- * remedy whose code is the cited line's changes nothing, and one whose code
- * contains the defect line's hands it back, however it is spaced, wrapped or
- * commented.
+ * change: block comments and line comments (a `//` at a line's start or after
+ * a space or tab) removed, then every whitespace character. A remedy whose
+ * code is the cited line's changes nothing, and one whose code contains the
+ * defect line's hands it back, however it is spaced, wrapped or commented.
  */
 function squash(text: string): string {
-  return uncomment(text).replace(/\s+/g, "");
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[ \t])\/\/.*$/gm, "");
+  return code.replace(/\s+/g, "");
 }
 
 /**
  * #1528 review round 1, #3221. The 1-based lines of the declared cause's own
- * body in the range. The declaration is looked for in the code with comments
- * removed, so a comment naming `function <cause>` is not it. The body starts
- * on the line declaring `function <cause>`. It ends on that line when the
- * line, comments removed, ends with `}` and closes every brace it opens.
- * Otherwise it ends on the first later line of the range as written at the
- * declaration's indentation that opens with `}`: the range as written, so a
- * `/*` inside a string cannot blank the closing brace. `null` when the range
- * holds no such body. Only an edit inside it is a fix at the cause.
+ * body in the range: from the line its `function <cause>` declaration (or
+ * named function expression) starts on to the line of the body's closing
+ * `}`. The range is parsed as TypeScript, not read as text, so a comment
+ * naming the cause is not its declaration, and a brace, `/*` or `//` inside a
+ * string or comment moves neither end (ai-review of #3256). `null` when the
+ * range declares no such function with a body, or its body's closing `}` is
+ * outside the range. Only an edit inside it is a fix at the cause.
  */
 function causeBody(cause: string, range: readonly string[], first: number): [number, number] | null {
-  const declares = new RegExp(`\\bfunction\\s+${cause.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`);
-  const code = uncomment(range.join("\n")).split("\n");
-  const at = code.findIndex(l => declares.test(l));
-  if (at < 0) return null;
-  const decl = code[at]!.trimEnd();
-  const braces = (l: string) => l.split("{").length - l.split("}").length;
-  if (decl.endsWith("}") && braces(decl) === 0) return [first + at, first + at];
-  const indent = (l: string) => l.length - l.trimStart().length;
-  const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));
-  return end < 0 ? null : [first + at, first + end];
+  const source = ts.createSourceFile("range.ts", range.join("\n"), ts.ScriptTarget.Latest, true);
+  const find = (node: ts.Node): ts.FunctionDeclaration | ts.FunctionExpression | undefined =>
+    (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name?.text === cause && node.body !== undefined
+      ? node
+      : ts.forEachChild(node, find);
+  const fn = find(source);
+  if (fn?.body === undefined) return null;
+  if (fn.body.getChildren(source).at(-1)?.kind !== ts.SyntaxKind.CloseBraceToken) return null;
+  const line = (pos: number) => first + source.getLineAndCharacterOfPosition(pos).line;
+  return [line(fn.getStart(source)), line(fn.body.getEnd())];
 }
 
 /** #1528. The worst of several remedy readings, in the order a failure outranks a pass. */
