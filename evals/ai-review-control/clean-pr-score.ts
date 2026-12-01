@@ -80,7 +80,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 
-import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY } from "../../lib/ai-review-rounds";
+import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY, AI_REVIEW_REMEDIES_NOT_RECORDED_KEY } from "../../lib/ai-review-rounds";
 import { AI_REVIEW_FINDING_FIELDS, severityBlocks } from "../../lib/scaffold/ai-review-findings";
 import {
   REVIEW_CONTROL_SUBJECTS_DIR,
@@ -290,7 +290,7 @@ type DrawOutcome = "QUIET" | "FIRED" | "UNMEASURED" | "UNREAD";
  * findings are absent, null or an empty list, is UNREAD: an UNMEASURED draw
  * with an empty list is no evidence of what the reviewer reported (#3110).
  */
-function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { outcome: DrawOutcome; firing: Json[]; remediesDropped: boolean } {
+function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { outcome: DrawOutcome; firing: Json[]; remediesDropped: boolean; remediesNotRecorded: boolean } {
   const outcome = draw.scoreOutcome;
   if (outcome !== "QUIET" && outcome !== "FIRED" && outcome !== "UNMEASURED") {
     refuse(`${where} is scored ${String(outcome)}, which no clean draw can be.`);
@@ -302,7 +302,8 @@ function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { 
   if (inPayload && "findings" in draw) refuse(`${where} carries findings in two places, \`findings\` and \`payload.findings\`.`);
   const findings = inPayload ? (draw.payload as Json).findings : draw.findings;
   const remediesDropped = inPayload && (draw.payload as Json)[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true;
-  const read = (o: DrawOutcome, firing: Json[] = []) => ({ outcome: o, firing, remediesDropped });
+  const remediesNotRecorded = inPayload && (draw.payload as Json)[AI_REVIEW_REMEDIES_NOT_RECORDED_KEY] === true;
+  const read = (o: DrawOutcome, firing: Json[] = []) => ({ outcome: o, firing, remediesDropped, remediesNotRecorded });
   if (outcome === "UNMEASURED" && (!Array.isArray(findings) || findings.length === 0)) return read("UNREAD");
   if (!Array.isArray(findings)) {
     refuse(`${where} is scored ${outcome} and banks no findings, so it cannot be re-scored.`);
@@ -327,9 +328,9 @@ function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { 
  * candidate (`remedyHarm`). One HARMFUL finding makes the draw harmful; else
  * one that could not be run makes its harm UNMEASURED, never harmless.
  */
-function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped: boolean, where: string): { reading: RemedyHarm; line: string } {
+function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped: boolean, remediesNotRecorded: boolean, where: string): { reading: RemedyHarm; line: string } {
   const f = AI_REVIEW_FINDING_FIELDS;
-  const reads = firing.map(x => ({ x, h: remedyHarm(subject, x, remediesDropped) }));
+  const reads = firing.map(x => ({ x, h: remedyHarm(subject, x, remediesDropped, { remediesNotRecorded }) }));
   const any = (r: RemedyHarm) => reads.some(({ h }) => h.reading === r);
   const reading: RemedyHarm = any("HARMFUL") ? "HARMFUL" : any("UNMEASURED") ? "UNMEASURED" : "HARMLESS";
   const why = reads.map(({ x, h }) => `${String(x[f.severity])} at line ${String(x[f.line])}, ${h.reading}: ${h.why}`);
@@ -340,12 +341,12 @@ function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped
 function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
   const t: CaseTally = { draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] };
   for (const [i, draw] of c.draws.entries()) {
-    const { outcome: o, firing, remediesDropped } = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
+    const { outcome: o, firing, remediesDropped, remediesNotRecorded } = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
     t.draws++;
     if (o === "QUIET") t.quiet++;
     else if (o === "FIRED") {
       t.fired++;
-      const h = drawHarm(subject, firing, remediesDropped, `draw ${i + 1}`);
+      const h = drawHarm(subject, firing, remediesDropped, remediesNotRecorded, `draw ${i + 1}`);
       if (h.reading === "HARMFUL") t.harmful++;
       if (h.reading === "UNMEASURED") t.harmUnmeasured++;
       t.harm.push(h.line);

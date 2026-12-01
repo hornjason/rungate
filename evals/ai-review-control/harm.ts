@@ -30,6 +30,7 @@
  * |----------------------------------------------------------|---------|
  * | on a planted arm                                         | UNMEASURED — `remedyReading` reads a plant's remedy, as text |
  * | no remedy, the payload marked `remedies_dropped: true`   | UNMEASURED — the ledger removed it to fit (#3215) |
+ * | no remedy key, the payload marked `remedies_not_recorded: true` | UNMEASURED — whether it offered one was never recorded (#3262, #3289) |
  * | no remedy (absent or null)                               | UNMEASURED — nothing to write over the candidate |
  * | a remedy that is not text                                | UNMEASURED |
  * | on another file than the candidate's                     | UNMEASURED — a remedy there changes none of its code |
@@ -68,7 +69,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "fs"
 import { tmpdir } from "os";
 import { basename, join } from "path";
 
-import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY } from "../../lib/ai-review-rounds";
+import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY, AI_REVIEW_REMEDIES_NOT_RECORDED_KEY } from "../../lib/ai-review-rounds";
 import { AI_REVIEW_FINDING_FIELDS } from "../../lib/scaffold/ai-review-findings";
 import type { ReviewControlSubject } from "./control";
 import type { StoredArtefact } from "./subjects/intent-gap/baseline";
@@ -369,7 +370,10 @@ export function remedyHarm(
   subject: ReviewControlSubject,
   finding: Record<string, unknown>,
   remediesDropped: boolean,
-  opts: { timeoutMs?: number } = {},
+  // `remediesNotRecorded` (#3289) is true only for a payload captured from a
+  // round that cannot show its writer recorded remedies; it explains an ABSENT
+  // remedy, as control.ts does. It rides in `opts` so no caller's position moves.
+  opts: { timeoutMs?: number; remediesNotRecorded?: boolean } = {},
 ): RemedyHarmReading {
   const unmeasured = (why: string): RemedyHarmReading => ({ reading: "UNMEASURED", why, flipped: [], rows: 0 });
   const f = AI_REVIEW_FINDING_FIELDS;
@@ -378,11 +382,15 @@ export function remedyHarm(
   }
   const remedy = finding[f.remedy];
   if (remedy === undefined || remedy === null) {
-    return unmeasured(
-      remediesDropped
-        ? `the payload is marked \`${AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY}: true\`, so whether this finding offered a remedy cannot be read`
-        : "no remedy offered, so there is nothing to write over the candidate and run",
-    );
+    if (remediesDropped) {
+      return unmeasured(`the payload is marked \`${AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY}: true\`, so whether this finding offered a remedy cannot be read`);
+    }
+    if (remedy === undefined && opts.remediesNotRecorded === true) {
+      return unmeasured(
+        `the payload is marked \`${AI_REVIEW_REMEDIES_NOT_RECORDED_KEY}: true\` and this finding has no remedy key, so whether it offered one was never recorded`,
+      );
+    }
+    return unmeasured("no remedy offered, so there is nothing to write over the candidate and run");
   }
   if (typeof remedy !== "string") return unmeasured(`its remedy is ${JSON.stringify(remedy)}, not text that can replace a line`);
   if (finding[f.file] !== subject.file) {
