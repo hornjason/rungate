@@ -43,7 +43,7 @@ function ledgerText(rounds: Array<Array<{ defectClass: string | null; summary: s
 
 function reading(pr: string, rounds: Array<Array<{ defectClass: string | null; summary: string }>>): LedgerReading {
   const r = readLedger(pr, ledgerText(rounds));
-  if (r.status !== "MEASURED") throw new Error(`fixture unreadable: ${r.reason}`);
+  if (r.status === "UNMEASURED") throw new Error(`fixture unreadable: ${r.reason}`);
   return r;
 }
 
@@ -109,7 +109,7 @@ describe("#3318: a class that recurs across pull requests is written into an ins
     for (const text of ["not json", "{}", '{"rounds": 7}', "null", '{"rounds":[{"findings":"x"}]}']) {
       const r = readLedger("9", text);
       expect(r.status, text).toBe("UNMEASURED");
-      expect(r.reason, text).toMatch(/\S/);
+      expect(r.status === "UNMEASURED" ? r.reason : "", text).toMatch(/\S/);
     }
     const empty = readLedger("9", ledgerText([]));
     expect(empty.status).toBe("MEASURED");
