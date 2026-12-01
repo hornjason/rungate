@@ -318,6 +318,28 @@
       "issue": 3220
     },
     {
+      "owner": "w/3200-rg-w37",
+      "paths": [
+        "lib/crc-reading.ts",
+        "scripts/crc-version-backfill.ts",
+        "test/crc-reading.test.ts",
+        "specs/crc-readings.json",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3200
+    },
+    {
+      "owner": "w/3248-rg-w42",
+      "paths": [
+        "lib/board-init.ts",
+        "test/board-init.test.ts",
+        "scripts/board-init.ts",
+        "docs/guides/HOW-WORK-FLOWS.md"
+      ],
+      "issue": 3248
+    },
+    {
       "owner": "w/3262-rg-w44",
       "paths": [
         "lib/ai-review-rounds.ts",
