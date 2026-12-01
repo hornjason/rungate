@@ -33,6 +33,7 @@ These files are managed by rungate. **Do not edit them directly.** What
 | `.github/workflows/consumer-intake.yml` | job-preserving | Add jobs beside `triage` | Don't edit `triage` |
 | `.github/workflows/criterion-label.yml` | job-preserving | Add jobs beside `criterion-label` | Don't edit `criterion-label` |
 | `.github/workflows/board-flow.yml` | job-preserving | Add jobs beside `write-the-lane` | Don't edit `write-the-lane` |
+| `.github/workflows/security-review.yml` | job-preserving | Written only when `ci.codeql` is `true`, which a private repository needs a GitHub Code Security licence for; add jobs beside `analyze` | Don't edit `analyze`, or add `paths` to its triggers — a required check that skips a pull request never reports |
 | `.claude/agents/*.md` | section-preserving | Everything but `## Project Constraints` is generated from `.claude/rungate/roles.json` and the templates; put rules mined from this repo's own history in that section and they carry forward | Don't hand-edit the generated sections — a re-scaffold rewrites them without reporting it |
 | `.claude/commands/dry-run.md` | provenance | Edit freely; a hand edit is kept and reported | Keep its `generated-sha` marker |
 | `.claude/commands/board.md` | provenance | Edit freely; a hand edit is kept and reported | Keep its `generated-sha` marker |

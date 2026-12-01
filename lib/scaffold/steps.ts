@@ -59,6 +59,7 @@ import { buildIntakeWorkflow } from "./intake-workflow";
 import { buildBoardReadyWorkflow } from "./board-ready-workflow";
 import { buildBoardFlowWorkflow } from "./board-flow-workflow";
 import { buildBoardIntakeWorkflow } from "./board-intake-workflow";
+import { buildSecurityReviewWorkflow, codeqlEnabled } from "./security-review-workflow";
 import { CI_SUITE_FETCH_DEPTH, baseRefFetchDepth } from "../ci-history-depth";
 import { CLAUDE_CODE_ACTION } from "../claude-code-action";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
@@ -4828,6 +4829,38 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     } catch (e) {
       actions.push(`REFUSED: ${(e as Error).message}`);
     }
+  }
+
+  // #3156, ADR-032 decisions 2 and 5: CodeQL, the separate security pass
+  // (CRC-C1), written beside ai-review and only where ci.codeql is true. Code
+  // scanning on a private repository needs a paid licence, so a tree that has
+  // not opted in would get a check that fails on every pull request. Outside
+  // the tuple above because that set is unconditional and
+  // test/release-guard.test.ts pins it as a literal; the name is spelled here
+  // for the same reason the tuple spells its names. A tree that has not opted
+  // in is told so: an absent file and no line about it read as a scaffold
+  // that never considered it.
+  if (codeqlEnabled(harness?.ci)) {
+    const securityReviewYml = buildSecurityReviewWorkflow({
+      runsOn,
+      branches: branches.map((b: unknown) => String(b)),
+      checkout: actionRef("actions/checkout"),
+      init: actionRef("github/codeql-action/init"),
+      analyze: actionRef("github/codeql-action/analyze"),
+    });
+    try {
+      writeManagedFile(join(workflowsDir, "security-review.yml"), securityReviewYml, ".github/workflows/security-review.yml", actions, { ...opts, workflowOverrides: declined, computedSubKeys: HARNESS_COMPUTED_SUBKEYS.get("security-review.yml") ?? new Map() }, {
+        body: workflowBody,
+        stamp: stampWorkflow,
+      });
+    } catch (e) {
+      actions.push(`REFUSED: ${(e as Error).message}`);
+    }
+  } else {
+    actions.push(
+      "SKIP: .github/workflows/security-review.yml (ci.codeql is not true — set it to run CodeQL on every pull request; " +
+        "a private repository needs a GitHub Code Security licence for it, ADR-032)",
+    );
   }
 
   // #632 AC-14. One line, every scaffold, unconditional. `writeManagedFile`

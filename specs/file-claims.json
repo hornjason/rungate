@@ -391,6 +391,28 @@
       "issue": 3248
     },
     {
+      "owner": "w/3156-rg-w41",
+      "paths": [
+        ".claude/rules/harness-managed.md",
+        ".claude/rungate/config.json",
+        ".github/workflows/security-review.yml",
+        "lib/scaffold/owned-files.ts",
+        "lib/scaffold/security-review-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/workflow-actions.ts",
+        "scripts/check-action-pins.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/action-pin-freshness-schedule.test.ts",
+        "test/generated-workflow-pins.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/scaffold-ownership.test.ts",
+        "test/sc-binding-split.test.ts",
+        "test/security-review-workflow.test.ts",
+        "test/stacked-pr-ci-trigger.test.ts"
+      ],
+      "issue": 3156
+    },
+    {
       "owner": "w/3276-rg-w47",
       "paths": [
         "lib/finding-recurrence.ts",
@@ -426,6 +448,14 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3262
+    },
+    {
+      "owner": "w/3280-rg-w51",
+      "paths": [
+        "lib/board-init.ts",
+        "test/board-init.test.ts"
+      ],
+      "issue": 3280
     },
     {
       "owner": "w/3289-rg-w50",

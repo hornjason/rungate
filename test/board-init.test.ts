@@ -68,7 +68,7 @@ function freshProject(id: string, title: string): ProjectReading {
  */
 function memoryBoard(
   seed: ProjectReading[] = [],
-  faults: { failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean; lagReads?: number; lagProjectReads?: number } = {},
+  faults: { autoAddOnNew?: boolean; failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean; lagReads?: number; lagProjectReads?: number } = {},
   issues: Array<{ number: number; id: string; author?: { login: string; __typename: string } | null }> = [],
   items: Record<string, string[]> = {},
 ) {
@@ -105,7 +105,9 @@ function memoryBoard(
       fault(`create-project ${title}`);
       const id = `P${++n}`;
       touch(id);
-      projects.set(id, freshProject(id, title));
+      const fresh = freshProject(id, title);
+      if (faults.autoAddOnNew) fresh.workflows.push({ id: `${id}-wf-autoadd`, name: "Auto-add to project", enabled: true });
+      projects.set(id, fresh);
       return id;
     },
     linkRepository: async (projectId, repoId) => {
@@ -273,8 +275,35 @@ describe("SC-2789: board-init makes a board and wires it", () => {
     expect(planned.kind).toBe("PLANNED");
     expect(done.kind, "why" in done ? done.why : "").toBe("DONE");
     if (planned.kind !== "PLANNED" || done.kind !== "DONE") return;
-    expect(planned.steps.slice(1)).toEqual(done.changed.slice(1));
+    // GitHub lists no Auto-add on this fixture's new project, so the preview's
+    // conditional Auto-add line is the one step the write does not report.
+    expect(planned.steps.slice(1).filter(s => !s.includes("Auto-add"))).toEqual(done.changed.slice(1));
     expect(planned.steps.join("\n")).not.toContain("create the Status field");
+  });
+
+  // Review of #3319: if GitHub does list Auto-add enabled on a new project, the
+  // write deletes it, so the preview has to have named it.
+  test("#3280: Auto-add stays on a board that also links another repository, and the step text says it is a deletion", async () => {
+    const multi = freshProject("MULTI", "Shared board");
+    multi.linkedRepositories = [REPO, "acme/other"];
+    multi.workflows.push({ id: "MULTI-wf-autoadd", name: "Auto-add to project", enabled: true });
+    const b = memoryBoard([multi]);
+    const preview = await boardInit({ repo: REPO, owner: "acme", boardId: "MULTI", write: false, api: b.api });
+    expect("steps" in preview && preview.steps.join("\n")).not.toContain("Auto-add");
+    expect("steps" in preview && preview.steps.join("\n")).toContain("deleted");
+    await boardInit({ repo: REPO, owner: "acme", boardId: "MULTI", write: true, api: b.api });
+    expect(b.projects.get("MULTI")!.workflows.map(w => w.name)).toContain("Auto-add to project");
+  });
+
+  test("#3280: the preview of a new board names the Auto-add turn-off the write performs when GitHub enables it", async () => {
+    const planned = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: false, api: memoryBoard().api });
+    const done = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api: memoryBoard([], { autoAddOnNew: true }).api });
+    expect(planned.kind).toBe("PLANNED");
+    expect(done.kind, "why" in done ? done.why : "").toBe("DONE");
+    if (planned.kind !== "PLANNED" || done.kind !== "DONE") return;
+    const named = (steps: string[]) => steps.filter(s => s.includes("Auto-add")).map(s => s.split(")")[0]);
+    expect(named(done.changed)).toHaveLength(1);
+    expect(named(planned.steps)).toEqual(named(done.changed));
   });
 });
 
@@ -670,8 +699,34 @@ describe("SC-2789: what cannot be created or read is UNMEASURED, and no config f
     expect(writes).toEqual([]);
   });
 
-  test("SC-2789: the automations turned off are exactly the two that write lanes board-flow owns", () => {
-    expect([...AUTOMATIONS_OFF]).toEqual(["Item closed", "Pull request linked to issue"]);
+  test("SC-2789: the automations turned off are the two that write lanes board-flow owns, and the one that adds items outside board-intake (#3280)", () => {
+    expect([...AUTOMATIONS_OFF]).toEqual(["Item closed", "Pull request linked to issue", "Auto-add to project"]);
+  });
+
+  // #3280: Auto-add's filter has no `author:` qualifier, so it cannot exclude
+  // the update bot and fires on every Renovate rewrite of the Dependency
+  // Dashboard. Removing the name from AUTOMATIONS_OFF leaves the adopted
+  // board with the automation on and this goes red.
+  test("#3280: an adopted board with Auto-add enabled gets a turn-off step for it, and a disabled one is left alone", async () => {
+    const enabled = freshProject("ADOPT", "Our own board");
+    enabled.linkedRepositories = [REPO];
+    enabled.workflows.push({ id: "ADOPT-wf-autoadd", name: "Auto-add to project", enabled: true });
+    const off = freshProject("DORMANT", "Another board");
+    off.linkedRepositories = [REPO];
+    off.workflows.push({ id: "DORMANT-wf-autoadd", name: "Auto-add to project", enabled: false });
+
+    const on = memoryBoard([enabled]);
+    const preview = await boardInit({ repo: REPO, owner: "acme", boardId: "ADOPT", write: false, api: on.api });
+    expect(preview.kind).toBe("PLANNED");
+    expect("steps" in preview && preview.steps).toContainEqual(expect.stringContaining('turn off the built-in automation "Auto-add to project"'));
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: "ADOPT", write: true, api: on.api });
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    expect(on.projects.get("ADOPT")!.workflows.map(w => w.name)).not.toContain("Auto-add to project");
+
+    const dormant = memoryBoard([off]);
+    const r2 = await boardInit({ repo: REPO, owner: "acme", boardId: "DORMANT", write: true, api: dormant.api });
+    expect(r2.kind, "why" in r2 ? r2.why : "").toBe("DONE");
+    expect(dormant.writes.some(w => w.startsWith("delete-workflow") && w.includes("DORMANT-wf-autoadd"))).toBe(false);
   });
 });
 
