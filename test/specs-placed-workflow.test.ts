@@ -17,6 +17,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { ADR_ACCEPTED_WORKFLOW_FILE, mergeWorkflowIgnoredWarning } from "../lib/scaffold/adr-accepted-workflow";
+import { COMPARE_FILE_CEILING, SPECS_DIR, SPECS_PATH_FILTER, specsChanged, parseArgs, render } from "../scripts/specs-changed";
 import {
   SPECS_PLACED_COMMANDS,
   SPECS_PLACED_GROUP,
@@ -79,7 +80,8 @@ function execute(script: string, stubs: Record<string, string>, files: Record<st
       env: { PATH: `${bin}:/usr/bin:/bin`, GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "77", GITHUB_SHA: "abc123", GITHUB_OUTPUT: join(dir, "out.txt"), HOME: dir, RUNNER_TEMP: dir },
     });
     const log = existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf-8").trim().split("\n") : [];
-    return { code: r.status, out: `${r.stdout}${r.stderr}`, calls: log, dir };
+    const written = existsSync(join(dir, "out.txt")) ? readFileSync(join(dir, "out.txt"), "utf-8").trim() : "";
+    return { code: r.status, out: `${r.stdout}${r.stderr}`, calls: log, dir, written };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -397,28 +399,30 @@ describe("#2862: a merge made by automation runs specs-placed.yml too", () => {
 
   /**
    * Run the gate step's own script with a stub `gh`; hand back what it wrote
-   * to GITHUB_OUTPUT. `files` is the compare API's file list, put through the
-   * step's own `--jq` filter by a real jq; `null` is a compare call that fails.
-   * `flags` are bash's: `shell: bash` in a workflow runs `-eo pipefail`.
+   * to GITHUB_OUTPUT. It answers one question: has main moved since this
+   * workflow last succeeded (#2842). Whether specs/ changed is `specs-changed`'s.
    */
-  function gate(main: string, last: string, files: Record<string, unknown>[] | null = [{ filename: "specs/A.md" }], flags: string[] = ["-e"]): string {
+  function gate(main: string, last: string): string {
     const dir = mkdtempSync(join(tmpdir(), "rg-specs-placed-gate-"));
     try {
-      const fixture = join(dir, "compare.json");
-      writeFileSync(fixture, JSON.stringify({ files: files ?? [] }));
-      const compare = files === null ? "exit 1" : `while [ $# -gt 0 ] && [ "$1" != --jq ]; do shift; done; jq -r "$2" ${JSON.stringify(fixture)}`;
-      writeFileSync(join(dir, "gh"), `#!/bin/bash\ncase "$*" in *compare/*) ${compare} ;; *commits/*) echo ${JSON.stringify(main)} ;; *runs*) echo ${JSON.stringify(last)} ;; esac\n`);
+      writeFileSync(join(dir, "gh"), `#!/bin/bash\ncase "$*" in *commits/*) echo ${JSON.stringify(main)} ;; *runs*) echo ${JSON.stringify(last)} ;; esac\n`);
       chmodSync(join(dir, "gh"), 0o755);
       const out = join(dir, "out.txt");
       writeFileSync(out, "");
-      spawnSync("bash", [...flags, "-c", runOf(steps[0])], {
+      spawnSync("bash", ["-e", "-c", runOf(steps[0])], {
         encoding: "utf-8",
         env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_OUTPUT: out, GITHUB_REPOSITORY: "o/r", GITHUB_REF_NAME: "main" },
       });
-      return readFileSync(out, "utf-8").trim();
+      return readFileSync(out, "utf-8").trim().split("\n").join(" ");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  /** The `specs` step's own script, run with a stub `bunx` that prints `verdict` (or fails, when null). */
+  function specsStep(verdict: string | null) {
+    const step = steps.find(s => s.id === "specs");
+    return execute(runOf(step), { bunx: verdict === null ? "exit 1" : `echo ${JSON.stringify(verdict)}` });
   }
 
   test("unset: the file is today's push-only one, byte for byte", () => {
@@ -435,55 +439,73 @@ describe("#2862: a merge made by automation runs specs-placed.yml too", () => {
     expect(steps[0].id).toBe("merged");
     expect(String(steps[0].if)).toContain("github.event_name == 'workflow_run'");
     expect(runOf(steps[0])).toContain(`actions/workflows/${SPECS_PLACED_WORKFLOW_FILE}/runs?status=success`);
-    // the wait, the checkout, bun and the families read sit behind the gate;
+    // the wait, the checkout and the families read sit behind the gate AND the specs question;
     // every later step already hangs off the families read
-    for (const s of steps.slice(1, 5)) expect(String(s.if ?? ""), String(s.name ?? s.uses)).toContain("steps.merged.outputs.go != 'false'");
-    for (const s of steps.slice(5)) expect(String(s.if ?? ""), String(s.name)).toContain("steps.families.outputs.any == 'true'");
-    expect(gate("abc", "abc")).toBe("go=false");
+    // The one checkout is the early one: setup-bun reads .bun-version, so the checkout precedes it
+    // and the specs question (review finding on #3383); it hangs off the gate alone.
+    const checkouts = steps.filter(s => /actions\/checkout/.test(String(s.uses)));
+    expect(checkouts).toHaveLength(1);
+    expect(String(checkouts[0].if)).toContain("steps.merged.outputs.go != 'false'");
+    expect(steps.indexOf(checkouts[0])).toBeLessThan(steps.findIndex(s => /setup-bun/.test(String(s.uses))));
+    const behind = steps.slice(1).filter(s => /Wait for an earlier|Which specs are on the board/.test(`${s.name} ${s.uses}`));
+    expect(behind).toHaveLength(2);
+    for (const s of behind) {
+      expect(String(s.if), String(s.name ?? s.uses)).toContain("steps.merged.outputs.go != 'false'");
+      expect(String(s.if), String(s.name ?? s.uses)).toContain("steps.specs.outputs.go != 'false'");
+    }
+    for (const s of steps.filter(x => x.name && /Milestones from|Each open issue|Phase-order|Queue label|Criteria column/.test(x.name))) {
+      expect(String(s.if), String(s.name)).toMatch(/steps\.families\.outputs\.any == 'true'/);
+    }
+    expect(gate("abc", "abc")).toBe("main=abc last=abc go=false");
   });
 
-  test("no earlier successful run, or main moved since it: the gate goes ahead", () => {
-    expect(gate("abc", "")).toBe("go=true");
-    expect(gate("abc", "def")).toBe("go=true");
+  test("no earlier successful run, or main moved since it: the gate goes ahead, and hands the two heads to the command", () => {
+    expect(gate("abc", "")).toBe("main=abc last= go=true");
+    expect(gate("abc", "def")).toBe("main=abc last=def go=true");
   });
 
   test("an earlier ADR placement still running: the wait runs on a merge-triggered run, and is the push run's wait", () => {
     // the same script, so the push cases above (#2464's same-second race
     // included) are this run's cases too
-    expect(runOf(steps[1])).toBe(runOf(STEPS[0]));
-    expect(runOf(steps[1])).toContain(ADR_ACCEPTED_WORKFLOW_FILE);
-    expect(String(steps[1].if)).not.toContain("event_name");
+    const wait = steps.find(s => /Wait for an earlier/.test(String(s.name)));
+    expect(runOf(wait)).toBe(runOf(STEPS[0]));
+    expect(runOf(wait)).toContain(ADR_ACCEPTED_WORKFLOW_FILE);
+    expect(String(wait.if)).not.toContain("event_name");
   });
 
-  test("main moved but nothing under specs/ changed: skip, as the push trigger's path filter would", () => {
-    expect(gate("abc", "def", [{ filename: "lib/a.ts" }, { filename: "README.md" }])).toBe("go=false");
-    expect(gate("abc", "def", [{ filename: "lib/a.ts" }, { filename: "specs/B.md" }])).toBe("go=true");
+  test("#2877: whether specs/ changed is the registered command's, run after the gate and before anything that writes", () => {
+    const at = steps.findIndex(s => s.id === "specs");
+    expect(at).toBeGreaterThan(0);
+    expect("specs-changed" in CLI_COMMANDS, "the workflow calls a command the CLI does not register").toBe(true);
+    expect(runOf(steps[at])).toMatch(/bunx rungate@\S+ specs-changed --last "\$LAST" --main "\$MAIN" --repo "\$GITHUB_REPOSITORY"/);
+    expect(runOf(steps[0]), "the gate no longer reads the compare API: the command does").not.toContain("compare/");
+    // heads come through env, never spliced into the script
+    expect(steps[at].env).toEqual({ GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}", LAST: "${{ steps.merged.outputs.last }}", MAIN: "${{ steps.merged.outputs.main }}" });
+    expect(runOf(steps[at])).not.toContain("${{");
+    // bun is set up once, before the command; the package is fetched by a step that holds no token
+    expect(steps.filter(s => String(s.uses ?? "").includes("setup-bun"))).toHaveLength(1);
+    const bun = steps.findIndex(s => String(s.uses ?? "").includes("setup-bun"));
+    const fetch = steps.findIndex(s => runOf(s).trim().endsWith("--version"));
+    expect(bun).toBeLessThan(fetch);
+    expect(fetch).toBeLessThan(at);
+    expect(JSON.stringify(steps[fetch].env ?? {})).not.toContain("secrets.");
+    // CONTROL: the push-only file has neither the command nor the question
+    expect(YML).not.toContain("specs-changed");
+    expect(STEPS.some(s => s.id === "specs")).toBe(false);
   });
 
-  test("#2872 review: a spec renamed out of specs/ changed specs/, as the push trigger's path filter reads it", () => {
-    expect(gate("abc", "def", [{ filename: "docs/FOO.md", previous_filename: "specs/FOO.md", status: "renamed" }])).toBe("go=true");
-    // CONTROL: a rename that never touched specs/ still skips
-    expect(gate("abc", "def", [{ filename: "docs/FOO.md", previous_filename: "lib/FOO.md", status: "renamed" }])).toBe("go=false");
+  test("#2877: only `skip` ends the run; go, UNMEASURED, and a command that did not run all run the placement", () => {
+    expect(specsStep("skip: nothing under specs/ changed (2 file(s) listed)").written).toBe("go=false");
+    expect(specsStep("go: specs/A.md changed").written).toBe("go=true");
+    expect(specsStep("UNMEASURED: 300 or more files changed").written).toBe("go=true");
+    expect(specsStep(null).written, "bunx failing is not 'nothing changed'").toBe("go=true");
+    expect(specsStep("").written, "an empty answer is not 'nothing changed'").toBe("go=true");
   });
 
-  test("#2872 review: a listing larger than a pipe's buffer, under pipefail, still sees the spec change", () => {
-    // a spec first, then enough long names that the listing passes 64 KB: an
-    // early-exiting reader on a pipe would cut the writer off mid-listing
-    const long = Array.from({ length: 298 }, (_, i) => ({ filename: `lib/${"d".repeat(240)}/f${i}.ts` }));
-    const files = [{ filename: "specs/A.md" }, ...long];
-    expect(JSON.stringify(files).length).toBeGreaterThan(70_000);
-    expect(gate("abc", "def", files, ["-eo", "pipefail"])).toBe("go=true");
-    expect(gate("abc", "def", files)).toBe("go=true");
-    // CONTROL: the same listing with no spec skips, under both shells
-    expect(gate("abc", "def", [{ filename: "lib/A.md" }, ...long], ["-eo", "pipefail"])).toBe("go=false");
-  });
-
-  test("a changed-file list it cannot read, or one at the API's ceiling, is UNMEASURED: the full placement runs", () => {
-    expect(gate("abc", "def", null)).toBe("go=true");
-    const lib = (n: number) => Array.from({ length: n }, (_, i) => ({ filename: `lib/f${i}.ts` }));
-    expect(gate("abc", "def", lib(300))).toBe("go=true");
-    // a rename prints two lines and is one file: 299 of them are under the ceiling
-    expect(gate("abc", "def", lib(299).map(f => ({ ...f, previous_filename: `old/${f.filename}` })))).toBe("go=false");
+  test("#2877: the push trigger's path filter and the command's reading are one constant", () => {
+    expect(DOC.on.push.paths).toEqual([SPECS_PATH_FILTER]);
+    expect(SPECS_PATH_FILTER).toBe(`${SPECS_DIR}**`);
+    expect(readFileSync(join(ROOT, "lib", "scaffold", "specs-placed-workflow.ts"), "utf-8"), "a second copy of the filter").not.toMatch(/"specs\/\*\*"/);
   });
 
   test("#2872 review: a board.mergeWorkflow that is not a string, or is blank, writes no trigger, and the scaffold says why", () => {
@@ -504,5 +526,108 @@ describe("#2862: a merge made by automation runs specs-placed.yml too", () => {
     const bad = generated({ mergeWorkflow: "Approve\non green" });
     expect(bad).not.toContain("workflow_run:");
     expect(bad).toContain("Merge workflow trigger UNMEASURED");
+  });
+});
+
+/**
+ * #2877: whether specs/ changed is a command, so its cases run on fixture
+ * compare-API responses rather than through a stubbed `gh` and a shell string.
+ * These are the rows #2872's gate cases covered, each with the verdict it must
+ * print, and the three the shell could only reach by accident: a page walk, a
+ * reply with no file list, and a bad command line.
+ */
+describe("#2877: rungate specs-changed reads the compare API and prints go, skip or UNMEASURED", () => {
+  const LAST = "a".repeat(40);
+  const MAIN = "b".repeat(40);
+  type File = { filename: string; previous_filename?: string };
+  const lib = (n: number, from = 0): File[] => Array.from({ length: n }, (_, i) => ({ filename: `lib/f${from + i}.ts` }));
+
+  /** A request double serving `files` 100 to a page, as the compare API does; null is a call that fails. */
+  function serve(files: File[] | null, calls: Record<string, unknown>[] = []) {
+    return async (route: string, params: Record<string, unknown>) => {
+      calls.push({ route, ...params });
+      if (files === null) throw Object.assign(new Error("Server Error"), { status: 500 });
+      const page = Number(params.page);
+      return { data: { files: files.slice((page - 1) * 100, page * 100) } };
+    };
+  }
+  const run = async (files: File[] | null, last = LAST, main = MAIN) => (await specsChanged(serve(files), "o/r", last, main));
+
+  test("main not moved: skip, and the API is never asked", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const v = await specsChanged(serve([{ filename: "specs/A.md" }], calls), "o/r", MAIN, MAIN);
+    expect(v.verdict).toBe("skip");
+    expect(v.reason).toContain("main has not moved");
+    expect(calls).toEqual([]);
+  });
+
+  test("no spec changed: skip. A spec changed: go, naming the file", async () => {
+    expect((await run([...lib(2), { filename: "README.md" }])).verdict).toBe("skip");
+    const v = await run([...lib(1), { filename: "specs/B.md" }]);
+    expect(v).toEqual({ verdict: "go", reason: "specs/B.md changed" });
+  });
+
+  test("a rename out of specs/ changed specs/; a rename that never touched it did not", async () => {
+    const out = await run([{ filename: "docs/FOO.md", previous_filename: "specs/FOO.md" }]);
+    expect(out.verdict).toBe("go");
+    expect(out.reason).toContain("specs/FOO.md");
+    // CONTROL: the same shape, off a path that is not specs/
+    expect((await run([{ filename: "docs/FOO.md", previous_filename: "lib/FOO.md" }])).verdict).toBe("skip");
+    // a directory that only starts with the same letters is not specs/
+    expect((await run([{ filename: "specsheet/A.md" }, { filename: "docs/specs/A.md" }])).verdict).toBe("skip");
+  });
+
+  test("a listing larger than a pipe's buffer still sees the spec change, wherever it sits in it", async () => {
+    const long = Array.from({ length: 98 }, (_, i) => ({ filename: `lib/${"d".repeat(240)}/f${i}.ts` }));
+    expect(JSON.stringify(long).length).toBeGreaterThan(20_000);
+    expect((await run([{ filename: "specs/A.md" }, ...long])).verdict).toBe("go");
+    expect((await run([...long, { filename: "specs/A.md" }])).verdict).toBe("go");
+    // CONTROL: the same listing with no spec skips
+    expect((await run([{ filename: "lib/A.md" }, ...long])).verdict).toBe("skip");
+  });
+
+  test("the 300-file ceiling is UNMEASURED, and 299 files are not", async () => {
+    expect(COMPARE_FILE_CEILING).toBe(300);
+    const at = await run(lib(300));
+    expect(at.verdict).toBe("UNMEASURED");
+    expect(at.reason).toContain("300 or more");
+    expect((await run(lib(299))).verdict).toBe("skip");
+    // a rename is one file with two paths, not two files
+    expect((await run(lib(299).map(f => ({ ...f, previous_filename: `old/${f.filename}` })))).verdict).toBe("skip");
+    // the walk reads pages until it is sure, and does not read past the ceiling
+    const calls: Record<string, unknown>[] = [];
+    await specsChanged(serve(lib(450), calls), "o/r", LAST, MAIN);
+    expect(calls.map(c => c.page)).toEqual([1, 2, 3]);
+    expect(calls[0]).toMatchObject({ route: "GET /repos/{owner}/{repo}/compare/{basehead}", basehead: `${LAST}...${MAIN}`, per_page: 100 });
+  });
+
+  test("an unreadable compare, a reply with no file list, and a head that is not known are UNMEASURED, each saying why", async () => {
+    const failed = await run(null);
+    expect(failed.verdict).toBe("UNMEASURED");
+    expect(failed.reason).toContain("500");
+    const none = await specsChanged(async () => ({ data: {} }), "o/r", LAST, MAIN);
+    expect(none).toMatchObject({ verdict: "UNMEASURED" });
+    expect(none.reason).toContain("no files array");
+    expect((await run([{ filename: "specs/A.md" }], "")).reason).toContain("no earlier successful run");
+    expect((await run([{ filename: "specs/A.md" }], LAST, "")).reason).toContain("could not be read");
+  });
+
+  test("a server that answers a full page forever is stopped at the ceiling, not read forever", async () => {
+    const v = await specsChanged(async () => ({ data: { files: lib(100) } }), "o/r", LAST, MAIN);
+    expect(v.verdict).toBe("UNMEASURED");
+    expect(v.reason).toContain("300 or more");
+  });
+
+  test("the reading is one line whose first word the workflow reads, and a bad command line exits 2 rather than printing a reading", () => {
+    expect(render({ verdict: "skip", reason: "a\nb" })).toBe("skip: a b");
+    expect(parseArgs(["--last", LAST, "--main", MAIN, "--repo", "o/r"], {})).toEqual({ last: LAST, main: MAIN, repo: "o/r" });
+    // the gate passes empty heads when it could not read them: a reading, not a usage error
+    expect(parseArgs(["--last", "", "--main", "", "--repo", "o/r"], {})).toEqual({ last: "", main: "", repo: "o/r" });
+    for (const argv of [[], ["--last", LAST], ["--last", "abc", "--main", MAIN, "--repo", "o/r"], ["--last", LAST, "--main", MAIN], ["--last", LAST, "--main", MAIN, "--repo", "o/r", "--x"]]) {
+      expect(typeof parseArgs(argv, {}), JSON.stringify(argv)).toBe("string");
+    }
+    const r = spawnSync("bun", [join(ROOT, "scripts", "specs-changed.ts"), "--last", "nope"], { encoding: "utf-8" });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe("");
   });
 });

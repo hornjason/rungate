@@ -13,8 +13,8 @@
  * ## WHAT THIS DOES NOT DO
  *
  * - **It collects no ledgers.** The caller hands each one in; fetching them
- *   from the tracker, and running this on a schedule, are not built, which is
- *   why CRC-A8 stays unticked.
+ *   is `lib/review-ledger-collect.ts` (#3365), and running that on a schedule
+ *   is not built, which is why CRC-A8 stays unticked.
  * - **It is never told which file.** The target is an argument, so no default
  *   instruction file gains content by this module existing.
  * - **It never touches text outside its own block.** The block is delimited by
