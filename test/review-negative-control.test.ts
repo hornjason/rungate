@@ -425,7 +425,7 @@ describe("#1507 / CRC-A4: the convention-break subject proves its own premise", 
     // docblock claims and the code does not carry. #1167 adds a fifth: a diff
     // that is wrong only against the pull request's stated intent. #3207 adds
     // a sixth: a sound change that leaves a CLAUDE.md line out of date.
-    // SC-2803 adds a seventh: a generated rule line that states a count a commit stales.
+    // The criterion 2803 work adds a seventh: a generated rule line that states a count a commit stales.
     expect(SUBJECTS.filter(s => s.kind === "planted").map(s => s.id)).toEqual([
       "described-defect/planted",
       "intent-gap/planted",

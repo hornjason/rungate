@@ -1,5 +1,5 @@
 /**
- * SC-2803 (ADR-024, #2604): a pull request that touches the instruction
+ * Criterion 2803 of ADR-024 (#2604): a pull request that touches the instruction
  * surface — `templates/`, `lib/generators/` or `lib/doc-routing.ts` — gets a
  * prompt-audit review lens, and the lens is proven by a planted-cruft subject
  * the reviewer is expected to flag and a clean control it is expected not to.
@@ -66,7 +66,7 @@ function countsStated(rendered: string): string[] {
   return (rendered.replace(/docs\/[a-z]\.md/g, "").match(/\d+/g) ?? []);
 }
 
-describe("SC-2803: the lens is installed in the file the reviewer is told to read first", () => {
+describe("#2604: the lens is installed in the file the reviewer is told to read first", () => {
   const section = REVIEW_MD.split(`\n${AI_REVIEW_PROMPT_AUDIT_SECTION}\n`)[1]?.split(/\n## /)[0] ?? "";
 
   test("the lens covers the three instruction-surface paths the criterion names", () => {
@@ -93,7 +93,7 @@ describe("SC-2803: the lens is installed in the file the reviewer is told to rea
   });
 });
 
-describe("SC-2803: the planted-cruft subject is a calibrated pair", () => {
+describe("#2604: the planted-cruft subject is a calibrated pair", () => {
   const PLANTED = subject("planted-cruft/planted");
   const CLEAN = subject("planted-cruft/clean");
 
