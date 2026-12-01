@@ -737,6 +737,15 @@
         "scripts/board-ready.ts"
       ],
       "issue": 3367
+    },
+    {
+      "owner": "w/3366-rg-w88",
+      "paths": [
+        "scripts/board-ready.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts"
+      ],
+      "issue": 3366
     }
   ]
 }
