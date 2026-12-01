@@ -245,6 +245,14 @@ describe("#2490: rungate criterion-successor, end to end over a real spec", () =
     }
   });
 
+  test("#3350: a spec the default branch has taken off the board (scope not active) is left, not filed", async () => {
+    const { api, created } = gh({ mainSpec: SPEC.replace("  scope: active", "  scope: deferred") });
+    const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([]);
+    expect(r.out).toMatch(/leave TST-1: .*differently/);
+  });
+
   test("another open issue still naming the criterion — or the first run's successor — means none is filed", async () => {
     const { api, created } = gh({ open: [{ number: 101, title: "TST-1: the first thing", body: "## Criteria this serves\n\nTST-1" }] });
     const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);

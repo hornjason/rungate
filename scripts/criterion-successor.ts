@@ -253,7 +253,12 @@ export async function main(
     // The tree this run read may be older than the default branch (#3350): ask
     // the branch itself, once per spec, before anything is filed or promised.
     const mainSpecs = new Map<string, string | null>();
-    for (const path of new Set(plan.file.map(s => s.source))) mainSpecs.set(path, await api.specOnDefaultBranch(repo, path));
+    // The API path is relative to the repository root; the spec path is relative
+    // to --project-root, which may sit below it.
+    const below = Bun.spawnSync(["git", "rev-parse", "--show-prefix"], { cwd: projectRoot });
+    // Outside a work tree there is no subdirectory to account for.
+    const prefixPath = below.exitCode === 0 ? new TextDecoder().decode(below.stdout).trim() : "";
+    for (const path of new Set(plan.file.map(s => s.source))) mainSpecs.set(path, await api.specOnDefaultBranch(repo, prefixPath + path));
     const confirmed = confirmOnDefaultBranch(plan, path => mainSpecs.get(path) ?? null);
     if ("why" in confirmed) return refuse(confirmed.why);
     plan = confirmed;
