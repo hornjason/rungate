@@ -127,6 +127,13 @@ describe("#3318: a class that recurs across pull requests is written into an ins
     expect(bare.status === "MEASURED" ? bare.findings.map(f => f.defectClass) : []).toEqual([CLASS]);
   });
 
+  test("RS-11: a non-object finding is UNMEASURED; skipped unread rounds are named in notes", () => {
+    const bad = readLedgerComment("9", comment(JSON.stringify({ rounds: [{ round: 1, findings: [null] }] })));
+    expect(bad.status).toBe("UNMEASURED");
+    const r = readLedgerComment("9", ledgerText([null, one(CLASS)]));
+    expect(r.status === "MEASURED" ? r.notes.join(" ") : "").toContain("1 round(s)");
+  });
+
   test("RS-7: a block with no end marker is refused, not extended", () => {
     const broken = `# Rules\n${REVIEW_REPEAT_BEGIN}\n- half\n`;
     expect(() => applyReviewRepeatBlock(broken, renderReviewRepeatBlock([]))).toThrow(/end marker|END/i);
@@ -179,6 +186,18 @@ describe("#3318: the command", () => {
     // Running again changes nothing: one class is one entry.
     expect(run(["--into", target, "--date", DATE, "--write", ...good]).code).toBe(0);
     expect(readFileSync(target, "utf-8")).toBe(after);
+  });
+
+  test("RS-12: a narrower window's --write keeps the earlier window's other rules", () => {
+    const target = join(dir, "AGENTS-merge.md");
+    writeFileSync(target, "# Rules\n");
+    const mk = (cls: string, tag: string) => ["1", "2", "3"].map(n => ledgerFile(`pr-${tag}${n}.md`, ledgerText([one(cls, "s")])));
+    expect(run(["--into", target, "--date", DATE, "--write", ...mk("old-class", "a")]).code).toBe(0);
+    expect(run(["--into", target, "--date", DATE, "--write", ...mk("new-class", "b")]).code).toBe(0);
+    const after = readFileSync(target, "utf-8");
+    expect(after).toContain("old-class");
+    expect(after).toContain("new-class");
+    expect(after.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
   });
 
   test("RS-9: --write with no ledger, or with no --into, is refused rather than writing an empty block", () => {

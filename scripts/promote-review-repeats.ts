@@ -13,7 +13,8 @@
  * Refuses (exit 2) when any ledger is unreadable (a window with an unread
  * ledger has not shown there is no repeat), and refuses `--write` when no class
  * qualifies, because the block is the whole window's reading and an empty one
- * would erase what an earlier, wider window promoted.
+ * would erase what an earlier, wider window promoted. A non-empty write keeps the
+ * block's earlier lines for classes this window did not see.
  *
  * Thin CLI over `lib/review-repeat-sink.ts`; all decisions live there.
  */
@@ -23,6 +24,7 @@ import { basename } from "path";
 import {
   applyReviewRepeatBlock,
   crossPrRepeats,
+  keptBlockLines,
   readLedgerComment,
   renderReviewRepeatBlock,
 } from "../lib/review-repeat-sink";
@@ -84,8 +86,10 @@ if (unmeasured.length > 0) {
 
 const repeats = crossPrRepeats(readings, { date: stamp });
 const promotion = promoteCandidates(repeats.map(r => r.candidate), { budget: PROMOTION_BUDGET_RULES });
-const block = renderReviewRepeatBlock(promotion.promoted);
-console.log(block);
+for (const r of readings) {
+  if (r.status === "MEASURED") for (const n of r.notes) console.error(`note: pull request ${r.pr}: ${n}`);
+}
+console.log(renderReviewRepeatBlock(promotion.promoted));
 
 if (write) {
   if (promotion.promoted.length === 0) {
@@ -100,7 +104,7 @@ if (write) {
   }
   let after: string;
   try {
-    after = applyReviewRepeatBlock(before, block);
+    after = applyReviewRepeatBlock(before, renderReviewRepeatBlock(promotion.promoted, keptBlockLines(before, promotion.promoted)));
   } catch (err) {
     fail((err as Error).message);
   }

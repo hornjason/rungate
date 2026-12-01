@@ -30,6 +30,7 @@ import type { CandidateEvidence } from "./failure-intake";
 import type { PromotableCandidate } from "./rule-promotion";
 import {
   AI_REVIEW_LEDGER_ABSENT,
+  AI_REVIEW_TRUNCATION_STATED,
   AI_REVIEW_LEDGER_UNREADABLE,
   ledgerRawRounds,
   readLedger,
@@ -48,7 +49,13 @@ export const REVIEW_REPEAT_BEGIN = "<!-- BEGIN REVIEW-REPEATS -->";
 export const REVIEW_REPEAT_END = "<!-- END REVIEW-REPEATS -->";
 
 export type LedgerReading =
-  | { status: "MEASURED"; pr: string; findings: Array<{ defectClass: string | null; summary: string }> }
+  | {
+      status: "MEASURED";
+      pr: string;
+      findings: Array<{ defectClass: string | null; summary: string }>;
+      /** What this reading did not cover: skipped unread rounds, rounds the ledger dropped. */
+      notes: string[];
+    }
   | { status: "UNMEASURED"; pr: string; reason: string };
 
 /**
@@ -57,10 +64,12 @@ export type LedgerReading =
  * the one reader of that format: the fence, the legacy bare-array shape and
  * what counts as unreadable are decided there, not re-decided here.
  *
- * A round whose `findings` is `null` is one nobody read (the writer records it
- * so, `lib/ai-review-unmeasured.ts`); it can add no class, and is skipped. A
- * `findings` that is anything else but a list is unreadable, and so is the
- * whole ledger.
+ * A round whose `findings` is `null` or absent is one nobody read (the writer
+ * records it so, `lib/ai-review-unmeasured.ts`; about 40% of real rounds); it
+ * is skipped, and the reading SAYS so in `notes`, as it does for rounds the
+ * ledger itself dropped, so a count is never presented as the whole window's.
+ * A `findings` that is anything else but a list, or a finding that is not an
+ * object, is unreadable, and so is the whole ledger.
  */
 export function readLedgerComment(pr: string, body: string): LedgerReading {
   const unmeasured = (reason: string): LedgerReading => ({ status: "UNMEASURED", pr, reason });
@@ -70,18 +79,27 @@ export function readLedgerComment(pr: string, body: string): LedgerReading {
   const rounds = ledgerRawRounds(body);
   if (rounds === null) return unmeasured("the ledger's rounds could not be handed back");
   const findings: Array<{ defectClass: string | null; summary: string }> = [];
+  const notes: string[] = [];
+  let skipped = 0;
   for (const round of rounds) {
     if (round === null || typeof round !== "object") return unmeasured("a round entry is not an object");
     const list = (round as { findings?: unknown }).findings;
-    if (list === null || list === undefined) continue;
+    if (list === null || list === undefined) {
+      skipped++;
+      continue;
+    }
     if (!Array.isArray(list)) return unmeasured("a round's findings is not a list");
     for (const f of list) {
-      if (f === null || typeof f !== "object") continue;
+      if (f === null || typeof f !== "object") return unmeasured("a finding entry is not an object");
       const rec = f as Record<string, unknown>;
       findings.push({ defectClass: defectClassSlug(rec.defectClass), summary: String(rec.summary ?? "") });
     }
   }
-  return { status: "MEASURED", pr, findings };
+  if (skipped > 0) notes.push(`${skipped} round(s) with no readable findings were skipped`);
+  if (reading.truncation.status === AI_REVIEW_TRUNCATION_STATED ? reading.truncation.dropped > 0 : true) {
+    notes.push("the ledger may have dropped earlier rounds, which are not counted");
+  }
+  return { status: "MEASURED", pr, findings, notes };
 }
 
 export interface CrossPrRepeat {
@@ -134,8 +152,11 @@ export function crossPrRepeats(
 }
 
 /** The block a caller writes: one line per promoted candidate, between the markers. */
-export function renderReviewRepeatBlock(promoted: readonly PromotableCandidate[]): string {
-  const lines = promoted.map(c => `- ${c.rule} (${c.source})`);
+export function renderReviewRepeatBlock(
+  promoted: readonly PromotableCandidate[],
+  kept: readonly string[] = [],
+): string {
+  const lines = [...promoted.map(c => `- ${c.rule} (${c.source})`), ...kept];
   return [REVIEW_REPEAT_BEGIN, ...lines, REVIEW_REPEAT_END, ""].join("\n");
 }
 
@@ -153,4 +174,21 @@ export function applyReviewRepeatBlock(content: string, block: string): string {
   if (end === -1) throw new Error(`a ${REVIEW_REPEAT_BEGIN} block has no ${REVIEW_REPEAT_END} end marker; refusing to guess where it stops`);
   const after = content.slice(end + REVIEW_REPEAT_END.length).replace(/^\n/, "");
   return `${content.slice(0, start)}${block}${after}`;
+}
+
+/**
+ * The lines of `content`'s review-repeat block whose `(review:<class>)` source
+ * is not in `promoted`: what an earlier window wrote and this one did not see.
+ * A write keeps them, so a narrower window never erases a wider one's rule.
+ */
+export function keptBlockLines(content: string, promoted: readonly PromotableCandidate[]): string[] {
+  const start = content.indexOf(REVIEW_REPEAT_BEGIN);
+  if (start === -1) return [];
+  const end = content.indexOf(REVIEW_REPEAT_END, start);
+  if (end === -1) return [];
+  const sources = new Set(promoted.map(c => `(${c.source})`));
+  return content
+    .slice(start + REVIEW_REPEAT_BEGIN.length, end)
+    .split("\n")
+    .filter(l => l.trim() !== "" && ![...sources].some(src => l.endsWith(src)));
 }
