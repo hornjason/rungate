@@ -293,26 +293,32 @@ export function safeDir(dirPath: string, label: string, actions: string[]): void
   actions.push(`CREATED: ${label}/`);
 }
 
-function loadHarnessConfig(root: string): any {
+export function loadHarnessConfig(root: string): any {
   const dirConfig = join(root, ".claude", "rungate", "config.json");
   if (existsSync(dirConfig)) {
+    // A file that exists and does not parse is a refusal, never an absent
+    // config: reading it as absent drops every setting in it, `ci.reviewPin`
+    // among them, and the scaffold exits 0 having ignored the pin (#3331).
+    let config: any;
     try {
-      const config = JSON.parse(readFileSync(dirConfig, "utf-8"));
-      // The split moved roles out of config.json into roles.json. Callers
-      // (buildAgentMeta) still read `.roles` off one object, so re-attach it
-      // here — otherwise every project on the directory layout silently falls
-      // back to DEFAULT_AGENT_META and its role config is ignored.
-      const rolesPath = join(root, ".claude", "rungate", "roles.json");
-      if (existsSync(rolesPath)) {
-        try {
-          const roles = JSON.parse(readFileSync(rolesPath, "utf-8"));
-          if (roles && typeof roles === "object" && !Array.isArray(roles)) {
-            config.roles = { ...(config.roles || {}), ...roles };
-          }
-        } catch {}
-      }
-      return config;
-    } catch {}
+      config = JSON.parse(readFileSync(dirConfig, "utf-8"));
+    } catch (err) {
+      throw new Error(`${dirConfig} could not be parsed (${(err as Error).message}), so none of its settings, ci.reviewPin included, can be read. Fix the file; the scaffold will not run on a guess.`);
+    }
+    // The split moved roles out of config.json into roles.json. Callers
+    // (buildAgentMeta) still read `.roles` off one object, so re-attach it
+    // here — otherwise every project on the directory layout silently falls
+    // back to DEFAULT_AGENT_META and its role config is ignored.
+    const rolesPath = join(root, ".claude", "rungate", "roles.json");
+    if (config && typeof config === "object" && existsSync(rolesPath)) {
+      try {
+        const roles = JSON.parse(readFileSync(rolesPath, "utf-8"));
+        if (roles && typeof roles === "object" && !Array.isArray(roles)) {
+          config.roles = { ...(config.roles || {}), ...roles };
+        }
+      } catch {}
+    }
+    return config;
   }
   const p = join(root, ".claude", "rungate.json");
   if (!existsSync(p)) return null;
