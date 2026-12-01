@@ -1864,7 +1864,16 @@ export interface StepBackReading {
  * Only text a reader of the rendered body sees can declare anything, so a
  * body that QUOTES the convention — this repository's own pull request
  * introducing it, or a template showing an example — is not read as using
- * it. Three places are skipped, each by CommonMark's own rule:
+ * it. A declaration is a line whose FIRST COLUMN holds the prefix — no
+ * leading space at all — outside an HTML comment and a fence. That is not
+ * CommonMark's block grammar, and it is not meant to be: on #3219, review
+ * rounds 2 to 4 each found a case where modelling that grammar line by line
+ * read a declaration GitHub shows only as code. A first-column line ends
+ * every container that needs indentation — a list item, a blockquote's
+ * fence, indented code — because fenced and indented code take no lazy
+ * line, so only a fence at the margin and a comment can still hide it, and
+ * those two are read here. Every disagreement with GitHub is then a shown
+ * line not read: toward REPAIRED, the direction that reports. Skipped:
  *
  *  - an HTML comment, where templates keep their hints. An unclosed `<!--`
  *    hides the rest of the body, as it does when rendered. Comments are
@@ -1880,15 +1889,12 @@ export interface StepBackReading {
  *    opens a new fence. So a literal ``` in indented code, or a closer at
  *    an indentation this does not expect, hides what follows — toward
  *    REPAIRED;
- *  - an indented code block: a line indented four columns or by a tab. Three
- *    spaces is still a line the author wrote. **Every** indented line is read
- *    as code, although CommonMark lets one continue a paragraph or a list
- *    item, where GitHub shows it. Telling the two apart needs block context a
- *    line reader does not have: on #3219 a paragraph rule was tried after
- *    review round 1, and rounds 2 and 3 each found a case it read as a
- *    declaration that GitHub shows only as code (an indented fence under a
- *    list item, a one-dash setext underline). Reading all of them as code
- *    errs one way only — toward REPAIRED, the direction that reports.
+ *  - any line with leading whitespace. GitHub shows a line indented one to
+ *    three spaces, and one continuing a paragraph or a list item, and none
+ *    is read: the stated cost of erring one way. No case toward hiding is
+ *    known: raw HTML does not provide one, since GitHub escapes `<script>`
+ *    and `<style>` and shows their text, and a collapsed `<details>` still
+ *    holds the line (its POST /markdown, 2026-11-30).
  *
  * A prefix with nothing after it states nothing and is not a declaration.
  */
@@ -1911,10 +1917,8 @@ export function rescopeDeclaration(body: string): string | null {
       fenceIndented = indented;
       continue;
     }
-    if (indented) continue;
-    const line = raw.trim();
-    if (!line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
-    const text = line.slice(RESCOPE_DECLARATION_PREFIX.length).trim();
+    if (!raw.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
+    const text = raw.slice(RESCOPE_DECLARATION_PREFIX.length).trim();
     if (text !== "") return text;
   }
   return null;

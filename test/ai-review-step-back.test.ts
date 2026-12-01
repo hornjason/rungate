@@ -111,7 +111,7 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
     expect(repairedPastStepBack(PAST, quoted).state).toBe(STEP_BACK_REPAIRED);
 
     // CONTROL: the same body with one real declaration after the fences.
-    const real = `${quoted}\n  ${RESCOPE_DECLARATION_PREFIX} after the fence closes\r\n`;
+    const real = `${quoted}\n${RESCOPE_DECLARATION_PREFIX} after the fence closes\r\n`;
     expect(rescopeDeclaration(real)).toBe("after the fence closes");
     expect(repairedPastStepBack(PAST, real).state).toBe(STEP_BACK_RESCOPED);
   });
@@ -137,8 +137,7 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
     // An unclosed comment hides everything after it, as GitHub renders it.
     expect(rescopeDeclaration(`<!-- never closed\n${RESCOPE_DECLARATION_PREFIX} hidden`)).toBeNull();
 
-    // CONTROLS: three spaces is the author's line, and text after a closed comment is shown.
-    expect(rescopeDeclaration(`   ${RESCOPE_DECLARATION_PREFIX} three spaces`)).toBe("three spaces");
+    // CONTROL: text after a closed comment is shown.
     expect(rescopeDeclaration(`<!-- hint -->\n${RESCOPE_DECLARATION_PREFIX} shown`)).toBe("shown");
     expect(repairedPastStepBack(PAST, `<!--\n${RESCOPE_DECLARATION_PREFIX} hint\n-->`).state).toBe(STEP_BACK_REPAIRED);
   });
@@ -188,8 +187,34 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
     }
     expect(repairedPastStepBack(PAST, `Fixed it.\n\t${RESCOPE_DECLARATION_PREFIX} a tab`).state).toBe(STEP_BACK_REPAIRED);
 
-    // CONTROL: three spaces after a paragraph is the author's line, so it declares.
-    expect(rescopeDeclaration(`Fixed it.\n   ${RESCOPE_DECLARATION_PREFIX} three spaces`)).toBe("three spaces");
+    // CONTROL: the first column after a paragraph declares.
+    expect(rescopeDeclaration(`Fixed it.\n${RESCOPE_DECLARATION_PREFIX} first column`)).toBe("first column");
+  });
+
+  test("SB-19: only a line whose first column holds the prefix declares, so a fence under a list marker cannot leak one", () => {
+    // ai-review round 4 on #3219, rendered with GitHub's POST /markdown (gfm)
+    // on 2026-11-30: a fence opened on a list-item or blockquote marker line
+    // is not a fence this reader can see, and its content is indented by the
+    // container. GitHub shows each of these as code.
+    const containerFences = [
+      `- \`\`\`\n  ${RESCOPE_DECLARATION_PREFIX} quoted in a list-item fence\n  \`\`\``,
+      `1. \`\`\`\n   ${RESCOPE_DECLARATION_PREFIX} quoted in an ordered-item fence\n   \`\`\``,
+      `> \`\`\`\n> ${RESCOPE_DECLARATION_PREFIX} quoted in a blockquote fence\n> \`\`\``,
+    ];
+    for (const body of containerFences) {
+      expect(rescopeDeclaration(body)).toBeNull();
+      expect(repairedPastStepBack(PAST, body).state).toBe(STEP_BACK_REPAIRED);
+    }
+    // A first-column line ends the list item, since fenced code takes no lazy
+    // line, so GitHub shows it as a paragraph, and it declares.
+    expect(rescopeDeclaration(`- \`\`\`\n${RESCOPE_DECLARATION_PREFIX} column zero ends the item\n\`\`\``))
+      .toBe("column zero ends the item");
+
+    // THE STATED LIMIT: GitHub shows a line indented one to three spaces, and
+    // this reader does not read it. That reports a repair; it never hides one.
+    for (const pad of [" ", "  ", "   "]) {
+      expect(rescopeDeclaration(`${pad}${RESCOPE_DECLARATION_PREFIX} indented ${pad.length}`)).toBeNull();
+    }
   });
 
   test("SB-8: an unreadable round is UNMEASURED, never a round inside the budget", () => {
