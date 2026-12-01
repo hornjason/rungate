@@ -2027,7 +2027,7 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
     expect(reading.drawn.map(r => r.number)).toEqual(writer);
   });
 
-  test("the unplaced cards Ready draws are named, as unplaced, in that order", () => {
+  test("the unplaced issues eligible for Ready are named, as unplaced, in that order", () => {
     const text = reading.lines.join("\n");
     expect(text).toMatch(/#14 #11 #15 #16/);
     expect(text).toContain("unplaced");

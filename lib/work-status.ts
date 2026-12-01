@@ -697,13 +697,13 @@ export function readyScopeLines(
   const expedited = drawn.filter(r => tierOf(r) === "NEXT");
   const heldOut = scoped.outOfScope.map(r => ({ number: r.number, labels: heldOutBy(r.labels) }));
   const lines = [
-    `  Ready draws ${drawn.length} of ${total} eligible: ${expedited.length} work-this-next, ` +
-      `${drawn.length - unplaced.length - expedited.length} placed, ${unplaced.length} unplaced (no milestone, or a milestone with no phase in its title), ` +
-      "which rank after every placed issue (ADR-035)",
+    `  Eligible for Ready: ${drawn.length} of ${total} open unassigned unblocked issues (${expedited.length} work-this-next, ` +
+      `${drawn.length - unplaced.length - expedited.length} placed, ${unplaced.length} unplaced (no milestone, or a milestone with no phase in its title)); ` +
+      "unplaced rank after every placed issue (ADR-035). A run moves only as many as the lane has free slots, skips one that names a file a Ready card names, and never moves one that is not on the board",
   ];
   if (unplaced.length > 0) {
     lines.push(
-      "  Unplaced cards Ready draws, in the order it draws them (milestone due date, then what each\n" +
+      "  Unplaced issues eligible for Ready, in the order it would pull them (milestone due date, then what each\n" +
         "  unblocks, then number; a dated milestone with no phase focuses the work in it):",
       `    ${unplaced.map(r => `#${r.number}`).join(" ")}`,
     );

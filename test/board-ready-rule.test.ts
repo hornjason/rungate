@@ -1911,7 +1911,9 @@ describe("#2037 / #2430: the reported focus, and the placed phases Ready draws f
     for (const f of ["scripts/board-ready.ts", "scripts/board-mirror.ts", "scripts/work-status.ts"]) {
       const code = readFileSync(join(root, f), "utf-8");
       expect(code, `${f} must compute the focus from the rule module`).toContain("activeMilestone(");
-      expect(code, `${f} must filter candidates through the one scope`).toContain("scopedCandidates(");
+      // work-status reaches the one scope through `readyScopeLines`, which calls `scopedCandidates`.
+      const viaScope = f === "scripts/work-status.ts" ? "readyScopeLines(" : "scopedCandidates(";
+      expect(code, `${f} must filter candidates through the one scope`).toContain(viaScope);
     }
   });
 

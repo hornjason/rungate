@@ -253,7 +253,7 @@ Among unplaced cards the order is the milestone's due date, then how many open
 issues each unblocks, then the lowest number, and `work-this-next` still ranks
 first. To focus a set of unplaced work, put it in a dated milestone whose title
 has no phase, such as "Focus: hooks"; clearing that date drops the focus.
-`work-status` lists the unplaced cards Ready draws, in the writer's order, and
+`work-status` lists the unplaced issues eligible for Ready, in the writer's order (a run moves only as many as the lane has free slots, skips file collisions, and ignores issues not on the board), and
 `board-mirror --ready` prints each Ready card's milestone as "unplaced" when
 none places it.
 
