@@ -1,6 +1,41 @@
 {
   "claims": [
     {
+      "owner": "w/3215-rg-w27",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "evals/ai-review-control/capture.ts",
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "lib/scaffold/ai-review-step.ts",
+        "test/review-control-capture.test.ts",
+        "test/rounds-to-pass.test.ts"
+      ],
+      "issue": 3215
+    },
+    {
+      "owner": "w/3202-rg-w23",
+      "paths": [
+        "lib/board-init.ts",
+        "lib/scaffold/adr-accepted-workflow.ts",
+        ".github/workflows/adr-accepted.yml",
+        "test/board-init.test.ts",
+        "test/adr-accepted-workflow.test.ts",
+        "scripts/board-init.ts",
+        "evals/incident-cases/cases.json"
+      ],
+      "issue": 3202
+    },
+    {
+      "owner": "w/3213-rg-w25",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/review-execution-reading.ts",
+        "test/review-execution-reading.test.ts"
+      ],
+      "issue": 3213
+    },
+    {
       "owner": "w/3192-rg-w24",
       "paths": [
         "lib/issue-file-overlap.ts",
@@ -208,6 +243,26 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3207
+    },
+    {
+      "owner": "w/3129-rg-w31",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "test/pre-pr-evidence.test.ts",
+        "scripts/audit-closing-references.ts",
+        "test/audit-closing-references.test.ts"
+      ],
+      "issue": 3129
+    },
+    {
+      "owner": "w/3221-rg-w28",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/subjects/symptom-guard/subject.json"
+      ],
+      "issue": 3221
     }
   ]
 }

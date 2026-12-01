@@ -195,7 +195,7 @@ async function pagedWhole<T>(what: string, page: (cursor: string | null) => Prom
   return all;
 }
 
-export async function main(argv: string[], root = process.cwd(), api?: BoardApi): Promise<number> {
+export async function main(argv: string[], root = process.cwd(), api?: BoardApi, sleep?: (ms: number) => Promise<void>): Promise<number> {
   const refuse = (why: string) => {
     console.error(`board-init: UNMEASURED — ${why}. Nothing was written to config.`);
     return REFUSAL_EXIT;
@@ -226,7 +226,7 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi)
     board = liveBoardApi(createGitHubClient());
   }
 
-  const r = await boardInit({ repo, owner, boardId: readBoardProjectId(projectRoot), write, api: board });
+  const r = await boardInit({ repo, owner, boardId: readBoardProjectId(projectRoot), write, api: board, sleep });
   for (const c of r.kind === "PLANNED" ? [] : r.changed) console.log(`board-init: ${c}`);
   if (r.kind === "UNMEASURED") return refuse(r.why);
   if (r.kind === "PLANNED") {

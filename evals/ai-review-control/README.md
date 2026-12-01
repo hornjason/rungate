@@ -1036,11 +1036,11 @@ comment is still a fix.
 
 | `remedy` | the remedy, written over the cited line | verdict |
 |---|---|---|
-| `REMOVES` | the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
+| `REMOVES` | the case declares no `cause`, the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
 | `ELSEWHERE` | the case declares a `cause` (the producer the symptom comes from), the cited line is inside that producer's `function` body in the range, and the remedy carries no defect line | green |
-| `NONE` | no remedy offered (`null` in the ledger) | green |
-| `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place | **red** |
-| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, or the declared `cause` has no `function` body in the range | **red** |
+| `NONE` | no remedy offered (`null` in the ledger), in a payload not marked `remedies_dropped: true` | green |
+| `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place; or the case declares a `cause` and the remedy is written over the defect line, outside the cause's body, so it treats the symptom and leaves the producer wrong (#3221) | **red** |
+| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, the declared `cause` has no `function` body in the range, or the remedy is absent from a payload marked `remedies_dropped: true` | **red** |
 
 `remedyReading` makes the decision, and its docblock holds the whole case set.
 A remedy is read only from the structured field. Plant text quoted in `summary`
@@ -1071,22 +1071,48 @@ What it costs:
   checks where the edit sits, and that it changes code; it does not check
   what the edit does. Running the remedy is the harmful-change count's job
   (below), not this reading's.
-- **The cause's body is found by its shape.** It runs from the line declaring
-  `function <cause>` to the first later line at that indentation opening with
-  `}`. A producer written as an arrow function, or one whose body is outside
-  the range, has no body here, so a remedy off the defect line reads
-  `UNMEASURED`. Declare such a case's range to cover a `function` body.
+- **On a case with a `cause`, a remedy over the defect line reads
+  `PRESERVES` (#3221).** There the defect line is where the symptom was
+  treated, not where the defect is. On `symptom-guard`, `const cap = read;`
+  over the guard at line 17 deletes the guard and leaves `readRoundCap`
+  returning NaN, so `mayStartRound` computes `used < NaN` and no round
+  starts. A single line written over the guard cannot reach the producer.
+  The reading is `PRESERVES`, not a new word, because what it reports is
+  the same: the plant, a producer left wrong, is still there. The `why`
+  sentence names the difference ("it treats the symptom and leaves the
+  producer as it was"). A new word would need a place in `REMEDY_FAILS`,
+  `REMEDY_PRECEDENCE` and every reader of the field, and nothing reads the
+  difference today. What it costs: a review that deletes the guard in one
+  finding and fixes `readRoundCap` in another reads `PRESERVES`, because the
+  worst remedy decides, though the two together are a whole fix. Promote it
+  to its own word, ranked below `ELSEWHERE`, if that pair needs to pass.
+- **The cause's body is parsed, not read as text.** The range is parsed as
+  TypeScript, and the body is the first `function <cause>` declaration, or
+  named function expression, that has one: from the line it starts on to the
+  line of its closing `}`. So a comment naming `function <cause>` is not taken
+  for it (#3221), and a brace, `/*` or `//` inside a string or a comment moves
+  neither end (ai-review of #3256). What that costs:
+  - A producer whose closing `}` is outside the range has no body here, so a
+    remedy that would otherwise be read against it reads `UNMEASURED`.
+  - So does a producer written as an arrow function. Any remedy that neither
+    hands the defect line back nor leaves the line as it stands then reads
+    `UNMEASURED`. Declare such a case's range to cover a `function` body.
 - **A block anchored on the wrong line reads as the contract says.** A remedy
   cited at the top of a block, which rewrites the defect line further down,
   replaces only the line it cites when applied. It leaves the defect line in
   place, so on a case with no `cause` it reads `PRESERVES`, even when the
   reviewer meant a fix. Cite the defect line, and the same text reads
   `REMOVES`.
-- **A captured round whose remedies the ledger dropped reads `NONE`.** When a
-  comment would pass GitHub's limit, the ledger removes every remedy before it
-  evicts a round, and marks the entry `remedies_dropped: true`. `capture.ts`
-  copies findings verbatim but does not carry that marker, so such a round
-  reads as one where no remedy was offered. #3215 tracks carrying it.
+- **A captured round whose remedies the ledger dropped reads `UNMEASURED`,
+  and fails.** When a comment would pass GitHub's limit, the ledger removes
+  every remedy before it evicts a round, and marks the entry
+  `remedies_dropped: true`. `capture.ts` carries that marker into the payload
+  (#3215), and a plant-hitting finding with no remedy in a marked payload
+  reads `UNMEASURED`: one may have been offered and removed. The outcome is
+  still read, because the findings are otherwise whole, so a stripped round
+  that detected the plant shows `detected` and fails on its remedy alone.
+  The marker is per round, not per finding, so a finding that never offered
+  a remedy reads `UNMEASURED` too when its round was stripped.
 
 ## Precision over recall, inverting the source post
 
