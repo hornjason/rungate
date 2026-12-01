@@ -357,6 +357,7 @@
         "lib/ai-review-suppression.ts",
         "scripts/ai-review-findings.ts",
         "test/finding-recurrence.test.ts",
+        "test/ai-review-finding-scope.test.ts",
         "specs/file-claims.json"
       ],
       "issue": 3276
