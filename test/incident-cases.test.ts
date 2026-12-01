@@ -276,7 +276,7 @@ describe("#1658: the candidate finder reports the population it searched", () =>
 });
 
 describe("#1658: a revert subject names what it reverted", () => {
-  test("GitHub's revert pull request, squashed", () => {
+  test("a git revert of squash commit 12, itself squash-merged as 15", () => {
     expect(revertOf('Revert "Sweep the tree (#12)" (#15)')).toEqual({ reverted: 12, revertPr: 15 });
   });
   test("a local git revert, before any pull request", () => {
