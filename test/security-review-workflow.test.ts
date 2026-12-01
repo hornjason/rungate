@@ -184,6 +184,17 @@ describe("CRC-C1 / ADR-032 decision 5: only a tree that sets ci.codeql to true g
     }
   });
 
+  test("CRC-C1: a config that does not parse stops the scaffold, so it never reads as ci.codeql being off", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-3156-bad-"));
+    scratch.push(dir);
+    mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(dir, ".claude", "rungate", "config.json"), '{"ci":{"codeql":true,}');
+    const actions: string[] = [];
+    expect(() => createCiWorkflows(dir, actions, { force: true })).toThrow(/JSON/);
+    expect(actions.filter(a => a.includes(SECURITY_REVIEW_WORKFLOW_FILE)), "a SKIP line was written about a config nobody read").toEqual([]);
+    expect(existsSync(generatedPath(dir))).toBe(false);
+  });
+
   test("CRC-C1: a tree that sets it is told the file was written", () => {
     const { actions } = scaffold({ codeql: true });
     const said = actions.filter(a => a.includes(SECURITY_REVIEW_WORKFLOW_FILE));
