@@ -52,7 +52,8 @@ export interface IncidentCase {
    * The issue this row records (#3237). Optional: a row without one keeps
    * its meaning, which is "the incident whose fix is {@link fixedBy}".
    * A fix-forward candidate is an issue, and one pull request may close
-   * several, so only a row naming the issue holds it.
+   * several, so a row naming the issue holds that issue alone; a row naming
+   * none still holds by its fixing pull request, as before.
    */
   issue?: number;
   /** The person who confirmed the case. `null` until one has. */
