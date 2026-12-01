@@ -2244,14 +2244,47 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
   }, 60_000);
 
   test("#3250: a comment read that fails is UNMEASURED, and nothing is written", async () => {
-    const fake = startFakeGitHub({ ...besideReady([OWNER_A]), commentReadStatus: 502 });
+    // Two issues need a read: claimed #90 first, then Ready card #95.
+    const claimedUnnamed: FakeItem = {
+      itemId: "PVTI_w",
+      number: 90,
+      status: "In progress",
+      blockedBy: 0,
+      assignees: 1,
+      milestone: FOCUS,
+      body: UNNAMED,
+      comments: [OWNER_A],
+    };
+    const fake = startFakeGitHub({ ...besideReady([OWNER_A], [claimedUnnamed]), commentReadStatus: 502 });
     try {
       const { code, out } = await run(fake, ["--top-up", "--write"]);
       // 2 is `EXIT_REFUSED`; the script runs `main` on import, so it is spelled here.
       expect(code, out).toBe(2);
       expect(fake.writes, out).toEqual([]);
-      expect(out).toContain("UNMEASURED");
-      expect(out).toContain("#95");
+      expect(out).toContain("UNMEASURED — the comments of #90 could not be read");
+      // The first failure ends the reading: no request is spent on #95.
+      expect(fake.commentReads, out).toEqual([90]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("#3250: a marker past the first page of comments is read", async () => {
+    // A hundred unmarked comments, then the trusted marker as the 101st, so
+    // only a read that pages finds it.
+    const chatter: FakeComment[] = Array.from({ length: 100 }, (_, k) => ({
+      body: `note ${k}`,
+      association: "OWNER",
+      login: "hornjason",
+      createdAt: `2026-11-30T00:${String(Math.floor(k / 60)).padStart(2, "0")}:${String(k % 60).padStart(2, "0")}Z`,
+    }));
+    const fake = startFakeGitHub(besideReady([...chatter, { ...OWNER_A, createdAt: "2026-12-01T00:00:00Z" }]));
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain("#101 eligible but passed over: it names lib/a.ts, which #95 (in Ready) holds");
+      expect(fake.commentReads, "two pages of #95's comments").toEqual([95, 95]);
     } finally {
       await fake.stop();
     }

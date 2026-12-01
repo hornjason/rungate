@@ -792,6 +792,8 @@ async function main(): Promise<number> {
   // issue that names none.
   let unreadComments: number | null = null;
   const readComments = async (n: number): Promise<readonly IssueComment[]> => {
+    // One failure already refuses the run, so no further request is made.
+    if (unreadComments !== null) return [];
     const got = await issueComments(token, apiBase, repo, n);
     if (got === null) unreadComments ??= n;
     return got ?? [];
