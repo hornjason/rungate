@@ -522,7 +522,9 @@ describe("#3215: the marker check can fail — the mutants that drop it read the
 
   /**
    * A copy of one module with `needle` replaced, its `../../lib/` specifiers
-   * made absolute. The needle must be spelled exactly once, so the mutation
+   * made absolute, and its bare package specifiers (`typescript`, since
+   * #3221) resolved from this repository — a temp directory has no
+   * `node_modules`. The needle must be spelled exactly once, so the mutation
    * cannot silently apply to nothing, and a copy that fails to load throws
    * rather than reading like a check that held.
    */
@@ -533,7 +535,11 @@ describe("#3215: the marker check can fail — the mutants that drop it read the
     const dir = mkdtempSync(join(tmpdir(), "rg-3215-mutant-"));
     try {
       const path = join(dir, file);
-      writeFileSync(path, source.replace(needle, replacement).replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`));
+      const copied = source
+        .replace(needle, replacement)
+        .replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`)
+        .replace(/from "([^./"][^"]*)"/g, (_, pkg: string) => `from "${Bun.resolveSync(pkg, import.meta.dir)}"`);
+      writeFileSync(path, copied);
       return (await import(path)) as T;
     } finally {
       rmSync(dir, { recursive: true, force: true });
