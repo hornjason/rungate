@@ -231,14 +231,12 @@
       "issue": 3125
     },
     {
-      "owner": "w/3129-rg-w31",
+      "owner": "w/3263-rg-w31",
       "paths": [
         "lib/pre-pr-evidence.ts",
-        "test/pre-pr-evidence.test.ts",
-        "scripts/audit-closing-references.ts",
-        "test/audit-closing-references.test.ts"
+        "test/pre-pr-evidence.test.ts"
       ],
-      "issue": 3129
+      "issue": 3263
     },
     {
       "owner": "w/3221-rg-w28",
