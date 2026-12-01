@@ -107,10 +107,12 @@ describe("#1667: it runs on a schedule, with no pull request behind it", () => {
     expect(on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* \*$/);
   });
 
-  test("the checkout is the default branch's tree: no ref, no credentials left in .git/config", () => {
+  test("the checkout is the default branch's tree, whatever branch a dispatch ran from, with no credentials left in .git/config", () => {
     const checkout = stepsOf(doc()).find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
     expect(checkout, "no checkout step: the reviewer would read an empty workspace").toBeDefined();
-    expect(checkout.with?.ref).toBeUndefined();
+    // With no ref, a dispatch from a feature branch checks that branch out and
+    // the reviewer reads unmerged code under a prompt that calls it merged.
+    expect(checkout.with?.ref).toBe("${{ github.event.repository.default_branch }}");
     expect(checkout.with?.["persist-credentials"]).toBe(false);
   });
 
@@ -414,6 +416,23 @@ describe("#1667: no payload, or an unreadable one, is UNMEASURED and never zero"
       const never = run(["report"], { NIGHTLY_REVIEW_DIR: root, NIGHTLY_REVIEW_MODE: "", NIGHTLY_REVIEW_ACTION_OUTCOME: "skipped" });
       expect(never.stdout).toContain(`::warning title=${NIGHTLY_REVIEW_UNMEASURED_TITLE}::the credential step never ran`);
       for (const r of [failed, never]) expect(r.code, r.stderr).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("report says UNMEASURED when the reviewer wrote a payload and then did not succeed: a partial night is not a clean one", () => {
+    const root = scratch("partial");
+    try {
+      writeFileSync(join(root, NIGHTLY_REVIEW_FINDINGS_BASENAME), '{"review_summary":"read 3 of 10","findings":[]}');
+      writeFileSync(join(root, NIGHTLY_REVIEW_FILES_BASENAME), "lib/a.ts\nlib/b.ts\n");
+      for (const outcome of ["failure", "cancelled", ""]) {
+        const r = run(["report"], { NIGHTLY_REVIEW_DIR: root, NIGHTLY_REVIEW_MODE: "vertex", NIGHTLY_REVIEW_ACTION_OUTCOME: outcome });
+        expect(r.code, r.stderr).toBe(0);
+        expect(r.stdout, `outcome ${JSON.stringify(outcome)}`).toContain(`::warning title=${NIGHTLY_REVIEW_UNMEASURED_TITLE}::`);
+        expect(r.stdout, `outcome ${JSON.stringify(outcome)}`).not.toContain("Nightly review MEASURED");
+        expect(r.stdout).toContain(outcome || "unknown");
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

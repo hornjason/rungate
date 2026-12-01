@@ -256,8 +256,19 @@ export function buildReport(input: ReportInput): { reading: SweepReading; annota
     };
   } else {
     const read = readSweepFindings(join(input.dir, NIGHTLY_REVIEW_FINDINGS_BASENAME));
+    // A reviewer can write its payload and then fail (--max-turns, a timeout)
+    // before it has read every file. That payload is real but partial, and
+    // reporting it as a full night is the clean-night reading this refuses.
+    // The file still goes up in the artifact.
     reading =
-      read.kind === "MEASURED"
+      read.kind === "MEASURED" && input.actionOutcome !== "success"
+        ? {
+            kind: "UNMEASURED",
+            reason:
+              `the reviewer wrote a payload of ${read.findings.length} finding(s) but its step's outcome was ` +
+              `${input.actionOutcome || "unknown"}, so it may cover only part of tonight's files (the payload is in the artifact)`,
+          }
+        : read.kind === "MEASURED"
         ? read
         : {
             kind: "UNMEASURED",
@@ -447,8 +458,8 @@ ${indent(buildCredsRelocateScript(), "          ")}
 #
 # Findings are annotations, the job summary and an artifact. No issue is filed
 # (AGENTS.md rule 7), and a finding does not turn the run red. A night with no
-# credential, no payload or an unreadable one is annotated UNMEASURED: it is
-# not a clean night.
+# credential, no payload, an unreadable one, or a reviewer step that did not
+# succeed is annotated UNMEASURED: it is not a clean night.
 name: Nightly review
 
 on:
@@ -477,6 +488,7 @@ jobs:
       - name: Check out the default branch
         uses: ${actionRef("actions/checkout")}
         with:
+          ref: \${{ github.event.repository.default_branch }}
           fetch-depth: 1
           persist-credentials: false
       - uses: ${actionRef("oven-sh/setup-bun")}
