@@ -2839,14 +2839,21 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
  *
  * ## What was broken to prove it
  *
- * | Row | What reddens |
- * |---|---|
- * | M1 the candidate's window put back to 30 | the window case, the table case, the range case |
- * | M2 `updated` given the old window | the window case |
- * | M3 the clean case's `updatesStaleLine` removed | the loader refuses the tree: every case in this file |
- * | M4 the stale-line row taken out of `findingOnChangedLine` | the clean-arm FIRED case and the decider's case set |
- * | M5 the doc check taken out of `measurementBaseViolations` | the four check-base cases below that expect a refusal |
- * | M6 `stage` no longer writing the doc | the stage case |
+ * Applied one at a time over this file alone, each file restored and
+ * confirmed byte-identical by SHA-256 afterwards; baseline row read first.
+ * Two predictions were wrong before the run and are corrected here: `updated`
+ * given the OLD window makes the two lines equal, which the loader refuses,
+ * so M2 states a third window instead; and M5 reddens two cases, not four.
+ *
+ * | Row | Measured | What reddens |
+ * |---|---|---|
+ * | **baseline** — unmutated | **170 pass, 0 fail** | — |
+ * | M1 the candidate's window put back to 30 | **5 of 170** | the window, table, range and DETECTED/FIRED cases here, and `every live planted case's marker names one defect line` |
+ * | M2 `updated` states 20 days | **1 of 170** | the window case |
+ * | M3 the clean case's `updatesStaleLine` removed | **0 pass, 1 error** | the loader refuses the tree, so the file does not load |
+ * | M4 the stale-line row taken out of `findingOnChangedLine` | **2 of 170** | the doc-finding case and the decider's case set |
+ * | M5 `staleLineViolations` returning `[]` | **2 of 170** | the two check-base cases |
+ * | M6 `stage` writing no doc | **1 of 170** | the stage case |
  */
 describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => {
   const SDL_PLANTED = subject("stale-doc-line/planted");
