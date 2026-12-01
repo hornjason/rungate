@@ -103,7 +103,9 @@ function generate(shards: number): Record<string, string> {
         {
           project: "fixture",
           repo: "fixture/fixture",
-          ci: { bunVersion: "1.3.14", shards },
+          // `codeql: true` so security-review.yml is generated and its
+          // trigger checked too (#3156); it is written only where that is set.
+          ci: { bunVersion: "1.3.14", shards, codeql: true },
           test: { command: "bun test" },
         },
         null,
@@ -176,12 +178,14 @@ describe("#765: a merge queue cannot hang on a check that never reports", () => 
       "board-flow.yml",
       "board-intake.yml",
       "board-ready.yml",
+      "ci-reading.yml",
       "ci.yml",
       "closing-references.yml",
       "consumer-intake.yml",
       "criterion-label.yml",
       "gates.yml",
       "intake.yml",
+      "security-review.yml",
       "specs-placed.yml",
     ]);
 
@@ -191,7 +195,9 @@ describe("#765: a merge queue cannot hang on a check that never reports", () => 
     // so the derivation's own answer is pinned here.
     const { requirable, reportsNothing } = splitByRequirability(sharded);
     // closing-references.yml since #2045: a required check on pull requests.
-    expect(requirable).toEqual(["ai-review.yml", "ci.yml", "closing-references.yml", "gates.yml"]);
+    // security-review.yml since #3156: CodeQL runs on pull requests, and its
+    // result check becomes a required one where ci.codeql is set.
+    expect(requirable).toEqual(["ai-review.yml", "ci.yml", "closing-references.yml", "gates.yml", "security-review.yml"]);
     expect(
       reportsNothing,
       "a generated workflow stopped reporting on pull requests, so the queue cases below " +
@@ -205,7 +211,8 @@ describe("#765: a merge queue cannot hang on a check that never reports", () => 
       // since #2342 (SC-2784): it runs on issue events and a schedule, never on a pull request.
       // criterion-label.yml since #2467: issue events, a schedule and dispatch, never a pull request.
       // board-flow.yml since #2481: issue events and pull_request_target, which reports no status a queue waits for.
-    ).toEqual(["adr-accepted.yml", "ai-review-unmeasured.yml", "board-flow.yml", "board-intake.yml", "board-ready.yml", "consumer-intake.yml", "criterion-label.yml", "intake.yml", "specs-placed.yml"]);
+      // ci-reading.yml since #1046: pull_request_target on close, which reports no status a queue waits for.
+    ).toEqual(["adr-accepted.yml", "ai-review-unmeasured.yml", "board-flow.yml", "board-intake.yml", "board-ready.yml", "ci-reading.yml", "consumer-intake.yml", "criterion-label.yml", "intake.yml", "specs-placed.yml"]);
 
     // The two bodies must actually differ, or this file is testing one thing
     // twice and the sharded/unsharded distinction is unmeasured.

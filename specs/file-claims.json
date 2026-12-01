@@ -1,6 +1,30 @@
 {
   "claims": [
     {
+      "owner": "w/3268-rg-w45",
+      "paths": [
+        "evals/ai-review-control/baselines/review-control-readings.json",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "evals/ai-review-control/readings-schema.ts",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3268
+    },
+    {
+      "owner": "w/3050-w7",
+      "paths": [
+        "docs/adr/ADR-035-ready-draws-unplaced-work-after-planned-work.md",
+        "docs/adr/ADR-035-flow.html",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3050
+    },
+    {
       "owner": "w/3215-rg-w27",
       "paths": [
         "lib/ai-review-rounds.ts",
@@ -184,17 +208,6 @@
       "issue": 3250
     },
     {
-      "owner": "w/1659-w4",
-      "paths": [
-        "evals/incident-cases/score.ts",
-        "evals/incident-cases/README.md",
-        "test/incident-score.test.ts",
-        ".github/workflows/reviewer-eval.yml",
-        "test/bun-version-agreement.test.ts"
-      ],
-      "issue": 1659
-    },
-    {
       "owner": "w/1167-w2",
       "paths": [
         "evals/ai-review-control/control.ts",
@@ -218,6 +231,15 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 1528
+    },
+    {
+      "owner": "w/3146-rg-w11",
+      "paths": [
+        "docs/adr/ADR-034-crc-m6-human-half-waits-on-a-second-person.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 3146
     },
     {
       "owner": "w/3105-w10",
@@ -327,6 +349,20 @@
       "issue": 3220
     },
     {
+      "owner": "w/3253-rg-w35",
+      "paths": [
+        "scripts/read-review-execution.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/review-execution-reading.test.ts",
+        "test/ai-review-ledger-step.test.ts",
+        "lib/review-execution-reading.ts",
+        "lib/cli-commands.ts",
+        "test/ai-review-changed-files-step.test.ts"
+      ],
+      "issue": 3253
+    },
+    {
       "owner": "w/3200-rg-w37",
       "paths": [
         "lib/crc-reading.ts",
@@ -339,6 +375,15 @@
       "issue": 3200
     },
     {
+      "owner": "w/3269-rg-w46",
+      "paths": [
+        "lib/pre-pr-evidence-reading.ts",
+        "scripts/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts"
+      ],
+      "issue": 3269
+    },
+    {
       "owner": "w/3248-rg-w42",
       "paths": [
         "lib/board-init.ts",
@@ -347,6 +392,51 @@
         "docs/guides/HOW-WORK-FLOWS.md"
       ],
       "issue": 3248
+    },
+    {
+      "owner": "w/3156-rg-w41",
+      "paths": [
+        ".claude/rules/harness-managed.md",
+        ".claude/rungate/config.json",
+        ".github/workflows/security-review.yml",
+        "lib/scaffold/owned-files.ts",
+        "lib/scaffold/security-review-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/workflow-actions.ts",
+        "scripts/check-action-pins.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/action-pin-freshness-schedule.test.ts",
+        "test/generated-workflow-pins.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/scaffold-ownership.test.ts",
+        "test/sc-binding-split.test.ts",
+        "test/security-review-workflow.test.ts",
+        "test/stacked-pr-ci-trigger.test.ts"
+      ],
+      "issue": 3156
+    },
+    {
+      "owner": "w/3276-rg-w47",
+      "paths": [
+        "lib/finding-recurrence.ts",
+        "lib/failure-intake.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "scripts/ai-review-findings.ts",
+        "test/finding-recurrence.test.ts",
+        "test/ai-review-finding-scope.test.ts",
+        "specs/file-claims.json"
+      ],
+      "issue": 3276
+    },
+    {
+      "owner": "w/3237-rg-w48",
+      "paths": [
+        "lib/incident-cases.ts",
+        "evals/incident-cases/README.md",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 3237
     },
     {
       "owner": "w/3262-rg-w44",
@@ -374,6 +464,229 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3205
+    },
+    {
+      "owner": "w/3280-rg-w51",
+      "paths": [
+        "lib/board-init.ts",
+        "test/board-init.test.ts"
+      ],
+      "issue": 3280
+    },
+    {
+      "owner": "w/3289-rg-w50",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/harm.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3289
+    },
+    {
+      "owner": "w/3257-rg-w54",
+      "paths": [
+        "test/incident-review.test.ts"
+      ],
+      "issue": 3257
+    },
+    {
+      "owner": "w/3244-rg-w58",
+      "paths": [
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3244
+    },
+    {
+      "owner": "w/3246-rg-w60",
+      "paths": [
+        "test/stage-ladder.test.ts",
+        "lib/stage-ladder.ts"
+      ],
+      "issue": 3246
+    },
+    {
+      "owner": "w/3251-rg-w56",
+      "paths": [
+        "lib/issue-file-overlap.ts",
+        "lib/issue-filing-gate.ts",
+        "lib/github.ts",
+        "lib/consumer-triage.ts",
+        "scripts/consumer-triage.ts",
+        "test/issue-file-overlap.test.ts",
+        "test/triage-consumer-issues.test.ts",
+        "test/issue-filing-gate.test.ts",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3251
+    },
+    {
+      "owner": "w/3277-rg-w57",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/clean-pr-score.test.ts",
+        "test/sc-binding-split.test.ts",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/README.md"
+      ],
+      "issue": 3277
+    },
+    {
+      "owner": "w/1659-w4-driver",
+      "paths": [
+        "evals/incident-cases/drive.ts",
+        "test/incident-drive.test.ts",
+        ".github/workflows/reviewer-eval.yml",
+        "evals/incident-cases/README.md",
+        "evals/incident-cases/score.ts",
+        "test/incident-score.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 1659
+    },
+    {
+      "owner": "w/3318-rg-w62",
+      "paths": [
+        "lib/review-repeat-sink.ts",
+        "scripts/promote-review-repeats.ts",
+        "test/review-repeat-sink.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/finding-recurrence.ts"
+      ],
+      "issue": 3318
+    },
+    {
+      "owner": "w/3317-rg-w61",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        ".github/workflows/criterion-label.yml",
+        "test/criterion-label-workflow.test.ts",
+        "lib/issue-repair.ts",
+        "scripts/plan-issues.ts",
+        "test/plan-issues.test.ts",
+        "lib/consumer-triage.ts",
+        "test/triage-consumer-issues.test.ts",
+        "lib/spec-placement.ts"
+      ],
+      "issue": 3317
+    },
+    {
+      "owner": "w/3127-rg-w65",
+      "paths": [
+        "lib/incident-cases.ts",
+        "scripts/incident-candidates.ts",
+        ".github/workflows/incident-gap.yml",
+        "test/incident-gap.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3127
+    },
+    {
+      "owner": "w/3315-rg-w63",
+      "paths": [
+        "lib/board-ready-rule.ts",
+        "lib/board-ready-fanout.ts",
+        "test/board-ready-rule.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "scripts/board-ready.ts",
+        "scripts/status-view.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 3315
+    },
+    {
+      "owner": "w/2604-rg-w74",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "REVIEW.md",
+        "evals/ai-review-control/subjects/planted-cruft/subject.json",
+        "evals/ai-review-control/subjects/planted-cruft/planted.ts",
+        "evals/ai-review-control/subjects/planted-cruft/clean.ts",
+        "evals/ai-review-control/subjects/planted-cruft/baseline.ts",
+        "test/prompt-audit-lens.test.ts",
+        "evals/ai-review-control/harm.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 2604
+    },
+    {
+      "owner": "w/3343-rg-w66",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-convention-rank.test.ts"
+      ],
+      "issue": 3343
+    },
+    {
+      "owner": "w/1574-rg-w71",
+      "paths": [
+        ".claude/rules/checks-must-be-able-to-fail.md"
+      ],
+      "issue": 1574
+    },
+    {
+      "owner": "w/3140-rg-w40",
+      "paths": [
+        "docs/guides/AI-REVIEW-ROLLBACK.md",
+        "test/ai-review-review-pin.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "specs/file-claims.json",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-load-harness-config.test.ts"
+      ],
+      "issue": 3140
+    },
+    {
+      "owner": "w/3316-rg-w73",
+      "paths": [
+        "scripts/work-status.ts",
+        "test/work-status.test.ts",
+        "scripts/board-mirror.ts",
+        "docs/guides/HOW-WORK-FLOWS.md",
+        "lib/work-status.ts"
+      ],
+      "issue": 3316
+    },
+    {
+      "owner": "w/1046-rg-w70",
+      "paths": [
+        "lib/scaffold/ci-reading-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".github/workflows/ci-reading.yml",
+        ".claude/rules/harness-managed.md",
+        "test/ci-reading-workflow.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 1046
+    },
+    {
+      "owner": "w/3350-rg-w72",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 3350
+    },
+    {
+      "owner": "w/3354-rg-w75",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/incident-case-obligation.test.ts",
+        "test/incident-gap.test.ts",
+        ".github/workflows/incident-gap.yml",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3354
     }
   ]
 }

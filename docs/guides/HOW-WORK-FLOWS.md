@@ -175,9 +175,14 @@ every session can see; a claim anywhere else is not a claim.
 reads, so nobody builds one by hand (ADR-023). It creates a project linked to
 the repository, or adopts the one `board.id` names. It gives the project the
 six lanes (Backlog, Ready, In progress, In review, Done, Cancelled), a Criteria
-text field and a board view. It turns off GitHub's "Item closed" and "Pull
+text field and a board view. It deletes GitHub's "Item closed" and "Pull
 request linked to issue" automations, because `board-flow` owns those
-moves. It puts every open issue the board lacks on it, so a board made after
+moves, and its "Auto-add to project" automation when that is on and the board links only this repository (a shared board keeps it: `board-intake` covers one repository), because its
+filter cannot exclude the update bot and `board-intake` is the one producer
+of items opened from then on (#3280). GitHub's API can only delete a
+workflow, so undoing it means recreating the automation, filter included, on
+the board's Workflows page. An open pull request that predates the board is
+not backfilled by anything; add it by hand. It puts every open issue the board lacks on it, so a board made after
 its issues is not empty (#2941). What the update bot (`renovate[bot]`) opened
 stays off, and the run names it on a line of its own (#3248). Then it writes
 `board.id` and `board.fields` into the config.
@@ -220,10 +225,10 @@ Until those exist, the Ready **column** reflects spec work only, and
 
 ## Why the Ready column and the pickable query are different
 
-`isReady()` requires an issue to be unblocked, unassigned, **and** in a
-placed phase: any milestone `phaseOf` reads. Since ADR-021 a phase orders the
-work and never gates it, so an issue nothing open blocks may enter Ready from
-any placed phase, up to the lane's depth.
+`isReady()` requires an issue to be unblocked and unassigned. Since ADR-021 a
+phase orders the work and never gates it, and since ADR-035 an issue no phase
+places is drawn too, after every placed one, so an issue nothing open blocks
+may enter Ready up to the lane's depth.
 
 **How Ready ranks** (SC-2741, ADR-021): `work-this-next` first. Then the
 milestone's **due date**, earliest first and undated last. Then the engine
@@ -239,9 +244,18 @@ taken when a claimed issue or a card already in Ready names it, an open pull
 request changes it, or an issue picked earlier in the same fill names it. An
 issue passed over keeps its place and is picked first once the file is free.
 
-**An issue with no phase milestone is never Ready**, and that is correct
-rather than a defect to route around. It enters by being placed in a
-milestone, or one at a time through `work-this-next`.
+**An issue no phase milestone places is drawn after every placed one** (ADR-035,
+SC-2831): no milestone, or a milestone with no `Phase <n>` in its title. It
+enters Ready when nothing open blocks it, nobody is assigned, and it carries
+neither `needs-criterion` nor `status-view`; those two hold an unplaced card
+out, and `work-status` and `board-mirror --ready` name each one with its label.
+Among unplaced cards the order is the milestone's due date, then how many open
+issues each unblocks, then the lowest number, and `work-this-next` still ranks
+first. To rank a set of unplaced work first, put it in a dated milestone whose title
+has no phase, such as "Focus: hooks"; clearing that date drops the ranking (it never becomes the Focus line, which names a phase milestone only).
+`work-status` lists the unplaced issues eligible for Ready, in the writer's order (a run moves only as many as the lane has free slots, skips file collisions, and leaves an issue not yet on the board until `board-init --write` adds it), and
+`board-mirror --ready` prints the milestone of each card it moves, or holds, as "unplaced" when
+none places it.
 
 **Do not give a triage milestone a `Phase <n>` name to make it score.** It
 would match `phaseOf`, enter the frontier calculation, and redden every

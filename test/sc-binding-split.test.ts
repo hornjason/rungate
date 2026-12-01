@@ -631,7 +631,29 @@ const UNCLAIMED_RATCHET = 150;
 // it counted, a reading of a stored data file that no registered pattern
 // expresses; the CRC-M14 describe in test/crc-reading.test.ts names it
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 232;
+// 233: CRC-C1 (#3156) ticked by `sync-sc-status --only CRC-C1` — the CodeQL
+// workflow the scaffold emits where ci.codeql is true, a reading of a
+// generated workflow's triggers, matrix and pins that no registered pattern
+// expresses; the CRC-C1 describes in test/security-review-workflow.test.ts
+// name it (2026-12-01).
+// 234: CRC-M7 (#3277) ticked by `sync-sc-status --only CRC-M7` after Jason
+// re-scoped its promotion condition to "counted" — the clean-PR control counts
+// each FIRED draw's harm and the spec says what is not yet measured, a reading
+// of a score file and a spec line that no registered pattern expresses; the
+// CRC-M7 describe in test/clean-pr-score.test.ts names it (2026-12-01).
+// 235: CRC-F3 (#3140) ticked by `sync-sc-status --only CRC-F3` — the rollback
+// drill's record in docs/guides/AI-REVIEW-ROLLBACK.md, a reading of a guide's
+// table that no registered pattern expresses; test/ai-review-review-pin.test.ts
+// names it (2026-12-01).
+// 236: SC-2832 (#3317) ticked by `sync-sc-status --only SC-2832` — placement on
+// issue open/edit is a generated-workflow step plus a CLI flag, which no
+// registered pattern expresses; the SC-2832 describe in
+// test/criterion-label-workflow.test.ts names it (2026-12-01).
+// 237: CRC-M3 (#3354) ticked by `sync-sc-status --only CRC-M3` — the obligation
+// that an incident case follows a revert is a reading of a case file against
+// the merge history, which no registered pattern expresses;
+// test/incident-case-obligation.test.ts names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 237;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

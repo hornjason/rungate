@@ -41,7 +41,7 @@ nit — see the cap below.
 | A test | **It cannot fail.** Name the input on which the code and a plausible mutant of it disagree. If you cannot, say the test is unfalsifiable rather than that it is thin. |
 | A doc, a rule file, a comment | **It lies.** A line that was true of a previous revision and is now false, or a cited path, symbol or line number that does not resolve. |
 | Config reading | **A corrupt config reads as a missing one**, and a missing one as a default. |
-| Any code, against what this repo already decided | **It does what `CLAUDE.md` or an always-loaded `.claude/rules/*.md` says not to do.** Nothing in the diff looks wrong, because nothing in it *is* wrong on its own terms — the rule is what makes it wrong, and the pull request will not restate the rule for you. Quote the sentence you are holding it against and name the file it is in; a convention break you cannot quote is an opinion. |
+| Any code, against what this repo already decided | **It does what `CLAUDE.md` or an always-loaded `.claude/rules/*.md` says not to do.** Nothing in the diff looks wrong, because nothing in it *is* wrong on its own terms — the rule is what makes it wrong, and the pull request will not restate the rule for you. Quote the sentence you are holding it against and name the file it is in; a convention break you cannot quote is an opinion. One you can quote, against code that plainly does the thing, is `high`, with the file and line that do it: the sentence is the input that breaks, and ranking it `medium` lets it merge. |
 
 `CLAUDE.md` and `.claude/` are restored from the pull request's base before
 you start, exactly as this file is. So the conventions you read are the ones
@@ -70,6 +70,31 @@ So on a bug fix, answer two questions and say which one you could not.
 If the cause is genuinely out of scope, that is a legitimate answer and the
 pull request should contain it. A fix that is silent about its own cause is
 the finding.
+
+## Instruction-surface pull requests
+
+You read this section only when the diff changes something under
+`templates/`, `lib/generators/` or `lib/doc-routing.ts`: take it from the paths
+in the diff, or from the changed-file list when you were given one. If it
+changes none of them, this section does not apply and you do not mention it.
+Those paths write text that every consumer's agents load, so a defect
+in a line costs every session in every consumer, and the line looks fine in
+the diff because the template or generator that makes it is correct. Read the
+text the change **produces**, and hold each line to these four questions:
+
+| Cruft | The question |
+|---|---|
+| **A count a commit can stale** | Does a sentence state how many files, rows, rules or checks there are, where adding one would make it false? A count computed at render is right once and wrong at the next commit. |
+| **A target that does not exist** | Does the text tell the agent to read a file, heading or table that the consumer's tree will not have? Check the path against what the generator or scaffold actually writes. A path you cannot find is a dangling one. |
+| **Pressure where a reason would do** | Is a rule carried by `ALWAYS`, `NEVER`, `CRITICAL` or `MUST` with no stated reason? A rule with its reason survives a model change; one carried by volume gets worse as models get better at following it. |
+| **Two lines that contradict** | Do two rows or sentences, in this file or one it routes to, give the agent opposite instructions for the same case? Quote both. |
+
+Findings from this lens are ordinary findings, with a file, a line and a
+failure scenario that names a concrete consumer input. Rewording that removes
+none of the four is not a finding, and neither is a count a test pins to the
+thing it counts, so that adding one without the other fails the suite. A count
+computed when a file is generated is not that: the file is committed, and the
+count outlives the render. Say what makes a count stale or do not raise it.
 
 ## Do not flag
 
@@ -135,7 +160,9 @@ Measured on 2026-11-03 across three pull requests open at once: five
 pagination findings, every one `medium`, over seven rounds.
 
 `critical` and `high` block the pull request and are not capped. Raise one
-only when you can name the file, the line, and the input that breaks.
+only when you can name the file, the line, and the input that breaks. For a
+convention break the input is the quoted sentence and the line that does what
+it forbids; that meets this bar.
 
 ## Open the summary with the count
 

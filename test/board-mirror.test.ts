@@ -71,6 +71,7 @@ import {
   scopeDemotions,
   splitReadyChanges,
 } from "../scripts/board-mirror";
+import { NEEDS_CRITERION_LABEL } from "../lib/board-mirror";
 import { NO_WORK_NEXT, activeMilestone, readyOrderFor } from "../lib/board-ready-rule";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -1022,9 +1023,9 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
 
   // #2430: a later phase is no longer outside anything (ADR-021). Only the
   // label-only card waits, and it is reported as waiting, not as held.
-  test("#2430: a card in a later phase is promoted; only an unplaced card waits, and it is not held by the cap", () => {
+  test("#2430 / ADR-035 row 1a: a card in a later phase is promoted; only a held-out unplaced card waits, and it is not held by the cap", () => {
     const { readyWritable, heldByCap, outOfScope } = splitReadyChanges(
-      [c(1, 0, "Ready"), c(2, 7, "Ready"), c(3, null, "Ready", "Backlog", ["engine"])],
+      [c(1, 0, "Ready"), c(2, 7, "Ready"), c(3, null, "Ready", "Backlog", [NEEDS_CRITERION_LABEL])],
       5,
       0,
       "Zqengine",
@@ -1208,13 +1209,13 @@ describe("#2007 / #2430: board-mirror demotes a Ready incumbent no phase places"
     expect(scopeDemotions([card(1, "Zqengine Phase 7")], FOCUS6, "work-this-next")).toEqual([]);
   });
 
-  test("#2430: an unblocked, unclaimed Ready card with only a label is demoted to Backlog", () => {
-    const out = scopeDemotions([card(7, null, READY, ["engine"])], FOCUS6, "work-this-next");
+  test("ADR-035 row 1a: an unblocked, unclaimed Ready card that is unplaced AND carries needs-criterion is demoted to Backlog", () => {
+    const out = scopeDemotions([card(7, null, READY, [NEEDS_CRITERION_LABEL])], FOCUS6, "work-this-next");
     expect(out.map(d => [d.item.number, d.to])).toEqual([[7, BACKLOG]]);
   });
 
-  test("#2007: a Ready card with no milestone is demoted too", () => {
-    expect(scopeDemotions([card(2, null)], FOCUS6, null).map(d => d.item.number)).toEqual([2]);
+  test("ADR-035 row 1a: an unplaced Ready card, labelled or not, keeps its slot (ADR-035 decision 4)", () => {
+    expect(scopeDemotions([card(2, null), card(7, null, READY, ["engine"])], FOCUS6, null)).toEqual([]);
   });
 
   test("#2007: a Ready card in the focus keeps its slot", () => {

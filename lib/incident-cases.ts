@@ -48,6 +48,14 @@ export interface IncidentCase {
   /** The pull request that fixed it forward or reverted the cause. */
   fixedBy: number;
   fixKind: FixKind;
+  /**
+   * The issue this row records (#3237). Optional: a row without one keeps
+   * its meaning, which is "the incident whose fix is {@link fixedBy}".
+   * A fix-forward candidate is an issue, and one pull request may close
+   * several, so a row naming the issue holds that issue alone; a row naming
+   * none still holds by its fixing pull request, as before.
+   */
+  issue?: number;
   /** The person who confirmed the case. `null` until one has. */
   confirmedBy: string | null;
 }
@@ -74,6 +82,11 @@ function rowProblems(raw: unknown, at: number): string[] {
   }
   if (!isPrNumber(r.fixedBy)) out.push(`${name}: fixedBy must be the number of the fixing or reverting pull request`);
   if (!FIX_KINDS.includes(r.fixKind as FixKind)) out.push(`${name}: fixKind must be one of ${FIX_KINDS.join(", ")}`);
+  // Optional, but a present one must name an issue: `issue: null` or `0` is
+  // a row claiming to record an issue and naming none (#3237).
+  if ("issue" in r && !isPrNumber(r.issue)) {
+    out.push(`${name}: issue must be the number of the issue it records, or absent`);
+  }
   // Present and null is a statement: nobody has confirmed it yet. Absent
   // (undefined) is not, and neither is a blank, which names no person.
   if (r.confirmedBy !== null && !isText(r.confirmedBy)) {
@@ -380,7 +393,9 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
       };
     }
   }
-  const fixedInSet = new Set(input.set.map(c => c.fixedBy));
+  // A fix-forward row that names an issue holds that issue, not every pull
+  // request it shares, so it does not hold a revert by fixing number (#3237).
+  const fixedInSet = new Set(input.set.filter(c => c.issue === undefined || c.fixKind !== "fix-forward").map(c => c.fixedBy));
   // A revert with no pull request of its own has no fixing number to match,
   // so a revert row whose cause is the commit it undid holds it instead
   // (round 2 of #3120).
@@ -450,7 +465,10 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
         fixKind: "fix-forward",
         fixedBy: merged,
         cause: { from: "none" },
-        inSet: merged.some(n => fixedInSet.has(n)),
+        // A row naming an issue holds that issue and no other, even one
+        // sharing its fixing pull request. A row naming none holds by the
+        // fixing pull request, as it did before the field existed (#3237).
+        inSet: input.set.some(row => (row.issue === undefined ? merged.includes(row.fixedBy) : row.issue === i.number)),
       });
     }
     searched.push(
@@ -462,4 +480,40 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
   const inSet = candidates.filter(c => c.inSet).length;
   searched.push(`${candidates.length} candidates: ${inSet} already in the case set, ${candidates.length - inSet} not`);
   return { reading: candidates.length === 0 ? "EMPTY" : "FOUND", searched, candidates };
+}
+
+/** How many candidates of one kind the case set does not hold. */
+export interface GapCount {
+  candidates: number;
+  missing: number;
+}
+
+/**
+ * The gap between what happened and what the case set holds (#3127,
+ * CRC-M3). A revert is checked by `test/incident-case-obligation.test.ts`;
+ * a fix-forward leaves no mark in git, so it is counted here instead, and
+ * enforced by nobody (Jason's choice on the issue, 2026-12-01).
+ *
+ * `0 of 0` is a reading of the populations searched, not a pass, and the
+ * caller prints it as that. An UNMEASURED search has no candidates to count
+ * and never reaches this function.
+ */
+export function incidentGap(candidates: readonly IncidentCandidate[]): {
+  fixForward: GapCount;
+  revert: GapCount;
+  line: string;
+} {
+  const count = (kind: FixKind): GapCount => {
+    const of = candidates.filter(c => c.fixKind === kind);
+    return { candidates: of.length, missing: of.filter(c => !c.inSet).length };
+  };
+  const fixForward = count("fix-forward");
+  const revert = count("revert");
+  return {
+    fixForward,
+    revert,
+    line:
+      `incident-gap: fix-forward ${fixForward.missing} of ${fixForward.candidates} candidates are not in the case set; ` +
+      `revert ${revert.missing} of ${revert.candidates}.`,
+  };
 }

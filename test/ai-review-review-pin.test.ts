@@ -124,3 +124,71 @@ describe("#1665: the scaffolded review job runs the version the key names", () =
     expect(existsSync(join(dir, ".github", "workflows", AI_REVIEW_WORKFLOW_FILE))).toBe(false);
   });
 });
+
+/**
+ * CRC-F3: one-step rollback exists and is exercised (#3140).
+ *
+ * The cases above prove the step exists: set `ci.reviewPin` and re-scaffold.
+ * #1665's drill rehearsed it on a laptop and pushed nothing, so no review run
+ * on GitHub had used a pin, and "exercised" was the half still owed. A pull
+ * request that carries the pin is reviewed by the `ai-review.yml` it carries,
+ * so its own run is the exercise. The guide records that run under
+ * *On GitHub*, and this case reads the record.
+ *
+ * What it can refuse: no such record; a record naming no run; a "rollback"
+ * whose `to` is not older than its `from`; a job log that shows the run
+ * still on the generating version; a `to` the scaffold does not pin to. What
+ * it cannot see is GitHub. The run id is the pointer, and the guide prints the
+ * `gh` command that reads the log behind it.
+ */
+const ROLLBACK_GUIDE = join(import.meta.dir, "..", "docs", "guides", "AI-REVIEW-ROLLBACK.md");
+
+/** The rows of the first table under `### On GitHub`, keyed by their first cell; null with no such heading. */
+function drillOnGitHub(guide: string): Map<string, string> | null {
+  const at = guide.search(/^### On GitHub\b/m);
+  if (at < 0) return null;
+  const rest = guide.slice(at).split("\n").slice(1);
+  const end = rest.findIndex(line => /^#{1,3} /.test(line));
+  const rows = new Map<string, string>();
+  for (const line of end < 0 ? rest : rest.slice(0, end)) {
+    const cells = line.match(/^\|\s*([^|]*?)\s*\|\s*(.*?)\s*\|\s*$/);
+    if (cells && cells[1] && !/^-+$/.test(cells[1])) rows.set(cells[1], cells[2]);
+  }
+  return rows;
+}
+
+/** The one exact version a cell names first, or null. */
+const versionIn = (cell: string | undefined): string | null =>
+  cell?.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ?? null;
+
+describe("CRC-F3: one-step rollback exists and is exercised", () => {
+  test("CRC-F3: the guide names the GitHub review run that used the pin, and that run was on the older version", () => {
+    const rows = drillOnGitHub(readFileSync(ROLLBACK_GUIDE, "utf-8"));
+    expect(rows, "docs/guides/AI-REVIEW-ROLLBACK.md has no `### On GitHub` drill, so no review run on GitHub is recorded at a pin").not.toBeNull();
+
+    const run = rows!.get("CI run id")?.match(/github\.com\/hornjason\/rungate\/actions\/runs\/(\d{8,})/);
+    expect(run?.[1], "the `CI run id` row links no run of this repository").toBeDefined();
+    expect(rows!.get("pull request")).toMatch(/#\d+/);
+
+    const from = versionIn(rows!.get("from"));
+    const to = versionIn(rows!.get("to"));
+    expect(from).not.toBeNull();
+    expect(to).not.toBeNull();
+    expect(Bun.semver.order(to!, from!), `a rollback goes back: ${to} is not older than ${from}`).toBe(-1);
+
+    // The job log, read through the command the row names: every package
+    // command the run executed named `to`, and none named `from`.
+    const log = rows!.get("`bunx rungate@` in the job log") ?? "";
+    const atTo = Number(log.match(new RegExp(`(\\d+) at ${to!.replaceAll(".", "\\.")}\\b`))?.[1]);
+    const atFrom = Number(log.match(new RegExp(`(\\d+) at ${from!.replaceAll(".", "\\.")}\\b`))?.[1]);
+    expect(atTo, "the log row counts no command at the pinned version").toBeGreaterThanOrEqual(4);
+    expect(atFrom, "the log row shows the run still on the generating version").toBe(0);
+    expect(log).toContain(`gh run view ${run![1]} --log`);
+
+    const minutes = Number(rows!.get("edit to verdict")?.match(/(\d+(?:\.\d+)?) min/)?.[1]);
+    expect(minutes, "the `edit to verdict` row states no minutes").toBeGreaterThan(0);
+
+    // The step the record exercised is the step the scaffold implements.
+    expect(new Set(pinsIn(generate({ reviewPin: to })))).toEqual(new Set([to!]));
+  });
+});

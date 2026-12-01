@@ -43,6 +43,7 @@ import { structuralCut } from "../lib/source-slice";
 import { join } from "path";
 import {
   NO_WORK_NEXT,
+  STATUS_VIEW_LABEL,
   activeMilestone,
   scopedCandidates,
   READY_TOLERANCE_DAYS,
@@ -1824,12 +1825,12 @@ describe("#2037 / #2430: the reported focus, and the placed phases Ready draws f
     expect(a.why, "the report must say WHY the payload is the focus").toContain(ENGINE);
   });
 
-  test("#2037: nothing in any phase means no focus — Ready stays empty", () => {
+  test("#2037: nothing in any phase means no focus — and unplaced work still fills Ready (ADR-035)", () => {
     const a = activeMilestone(open(null, null), ENGINE);
     expect(a.title).toBeNull();
     const scoped = scopedCandidates([item(1, null, ["engine"]), item(2, null)], a, NO_WORK_NEXT);
-    expect(scoped.inScope, "label-only and unplaced work never fills an empty focus").toEqual([]);
-    expect(scoped.outOfScope.map(i => i.number)).toEqual([1, 2]);
+    expect(scoped.inScope.map(i => i.number), "ADR-035: unplaced work fills an empty focus, as the unplaced tier").toEqual([1, 2]);
+    expect(scoped.outOfScope).toEqual([]);
   });
 
   test("#2037: reopening an issue in a finished phase moves the focus back to it", () => {
@@ -1839,7 +1840,7 @@ describe("#2037 / #2430: the reported focus, and the placed phases Ready draws f
     expect(after.title, "reopened work is unfinished work in an earlier phase").toBe(`${ENGINE} Phase 2`);
   });
 
-  test("#2430: every placed phase and honoured expedite cards are in scope; unplaced and label-only wait", () => {
+  test("#2430 / ADR-035: every placed phase, unplaced work and honoured expedite cards are in scope; only held-out labels wait", () => {
     const active = activeMilestone(open(`${ENGINE} Phase 6`, `${ENGINE} Phase 7`), ENGINE);
     const cards = [
       item(10, null, ["engine"]),
@@ -1847,16 +1848,17 @@ describe("#2037 / #2430: the reported focus, and the placed phases Ready draws f
       item(12, 6),
       item(13, 7),
       item(14, null, ["zq-expedite-fixture"]),
+      item(15, null, [NEEDS_CRITERION_LABEL]),
     ];
     const plain = scopedCandidates(cards, active, NO_WORK_NEXT);
-    expect(plain.inScope.map(i => i.number), "a later phase and a payload phase are placed work too").toEqual([
-      11, 12, 13,
+    expect(plain.inScope.map(i => i.number), "placed work and unplaced work are both in scope").toEqual([
+      10, 11, 12, 13, 14,
     ]);
-    expect(plain.outOfScope.map(i => i.number), "only work no phase milestone places waits").toEqual([10, 14]);
-    // The expedite lane, one variable apart: the same cards with #14 honoured.
-    const expedited = scopedCandidates(cards, active, new Set([14]));
+    expect(plain.outOfScope.map(i => i.number), "only an unplaced needs-criterion carrier waits").toEqual([15]);
+    // The expedite lane, one variable apart: the same cards with #15 honoured.
+    const expedited = scopedCandidates(cards, active, new Set([15]));
     expect(expedited.inScope.map(i => i.number), "an honoured expedite card enters from anywhere").toEqual([
-      11, 12, 13, 14,
+      10, 11, 12, 13, 14, 15,
     ]);
   });
 
@@ -1873,8 +1875,8 @@ describe("#2037 / #2430: the reported focus, and the placed phases Ready draws f
     const none = activeMilestone(open(null), ENGINE);
     expect(none.title).toBeNull();
     const scoped = scopedCandidates([item(31, 6), item(32, null)], none, NO_WORK_NEXT);
-    expect(scoped.inScope.map(i => i.number), "the decision no longer reads the focus").toEqual([31]);
-    expect(scoped.outOfScope.map(i => i.number)).toEqual([32]);
+    expect(scoped.inScope.map(i => i.number), "the decision no longer reads the focus").toEqual([31, 32]);
+    expect(scoped.outOfScope).toEqual([]);
   });
 
 
@@ -1909,7 +1911,9 @@ describe("#2037 / #2430: the reported focus, and the placed phases Ready draws f
     for (const f of ["scripts/board-ready.ts", "scripts/board-mirror.ts", "scripts/work-status.ts"]) {
       const code = readFileSync(join(root, f), "utf-8");
       expect(code, `${f} must compute the focus from the rule module`).toContain("activeMilestone(");
-      expect(code, `${f} must filter candidates through the one scope`).toContain("scopedCandidates(");
+      // work-status reaches the one scope through `readyScopeLines`, which calls `scopedCandidates`.
+      const viaScope = f === "scripts/work-status.ts" ? "readyScopeLines(" : "scopedCandidates(";
+      expect(code, `${f} must filter candidates through the one scope`).toContain(viaScope);
     }
   });
 
@@ -2078,5 +2082,113 @@ describe("#2125: the work-next outcome is a table every combination lands on onc
     expect(r.honoured.size).toBe(0);
     expect(r.why).not.toContain("lifts");
     expect(r.why).toContain(NEEDS_CRITERION_LABEL);
+  });
+});
+
+/**
+ * ADR-035 row 1a (ADR-035): Ready draws unplaced work after every placed phase.
+ *
+ * Mutants this block is written to turn red, each predicted before it was run:
+ *   - `inReadyScope` back to "placed only": the fixture's Ready is empty.
+ *   - admit only `milestone === null`: #4 and #5 (milestones with no phase) vanish.
+ *   - drop the due-date key from the unplaced comparison: #4 ranks by its number.
+ *   - drop the status-view label check: #2 enters.
+ *   - drop the needs-criterion check: #7 enters.
+ */
+describe("ADR-035 row 1a: Ready admits unplaced work after every placed phase through its one predicate", () => {
+  const FOCUS = "Focus: hooks"; // a milestone with no `Phase N` in its title
+  const ACTIVE = activeMilestone([{ milestone: `${ENGINE} Phase 7` }], ENGINE);
+  const card = (
+    number: number,
+    milestone: string | null,
+    labels: readonly string[] = [],
+    extra: { dueOn?: string | null; unblocks?: number } = {},
+  ): Rankable => ({ number, milestone, labels, unblocks: 0, ...extra });
+  const rank = (cards: Rankable[], honoured: ReadonlySet<number> = NO_WORK_NEXT) => {
+    const { inScope } = scopedCandidates(cards, ACTIVE, honoured);
+    return [...inScope].sort(readyOrderFor(ENGINE, honoured)).map(i => i.number);
+  };
+
+  // Every placed phase has nothing eligible; seven unplaced cards remain, a subset of ADR-035's row 1a.
+  const unplaced = (): Rankable[] => [
+    card(1, null, ["p1-ship-next"]),
+    card(2, null, [STATUS_VIEW_LABEL]),
+    card(3, null),
+    card(4, FOCUS, [], { dueOn: "2026-12-20T00:00:00Z" }),
+    card(5, "Backlog bucket"),
+    card(6, null, ["zq-expedite-fixture"]),
+    card(7, null, [NEEDS_CRITERION_LABEL]),
+  ];
+
+  test("with every placed phase empty, Ready is drawn from the unplaced cards, not left empty", () => {
+    const got = rank(unplaced(), new Set([6]));
+    expect(got, "expedited first, the focus milestone next, then by number; the held-out two never enter").toEqual([
+      6, 4, 1, 3, 5,
+    ]);
+  });
+
+  test("a milestone with no phase in its title is unplaced and enters, dated or not", () => {
+    const got = rank([card(4, FOCUS, [], { dueOn: "2026-12-20T00:00:00Z" }), card(5, "Backlog bucket")]);
+    expect(got).toEqual([4, 5]);
+    expect(placementOf(card(4, FOCUS), ENGINE, NO_WORK_NEXT).tier).toBe("UNPLACED");
+    expect(placementOf(card(5, "Backlog bucket"), ENGINE, NO_WORK_NEXT).tier).toBe("UNPLACED");
+  });
+
+  test("the due date focuses the unplaced tier: a dated focus milestone outranks an older undated card", () => {
+    expect(rank([card(1, null), card(9, FOCUS, [], { dueOn: "2026-12-20T00:00:00Z" })])).toEqual([9, 1]);
+    // Earliest first among two dated.
+    expect(
+      rank([
+        card(2, "Focus: b", [], { dueOn: "2027-01-10T00:00:00Z" }),
+        card(8, "Focus: a", [], { dueOn: "2026-12-05T00:00:00Z" }),
+      ]),
+    ).toEqual([8, 2]);
+  });
+
+  test("an unplaced card that unblocks another ranks ahead of an older one that unblocks nothing", () => {
+    expect(rank([card(3, null), card(20, null, [], { unblocks: 2 })])).toEqual([20, 3]);
+  });
+
+  test("an eligible placed issue ranks ahead of every unplaced one, however old", () => {
+    const got = rank([card(1, null), card(4, FOCUS, [], { dueOn: "2020-01-01T00:00:00Z" }), card(90, `${ENGINE} Phase 7`)]);
+    expect(got, "placed work is first even against an unplaced card in the earliest-dated milestone").toEqual([90, 4, 1]);
+  });
+
+  test("no other label ranks anything: p1-ship-next sorts by number like an unlabelled card", () => {
+    expect(rank([card(3, null), card(5, null, ["p1-ship-next"]), card(2, null, ["p2-this-week"])])).toEqual([2, 3, 5]);
+  });
+
+  test("the status-view label and needs-criterion hold an UNPLACED card out; a PLACED carrier is untouched", () => {
+    const cards = [
+      card(2, null, [STATUS_VIEW_LABEL]),
+      card(7, null, [NEEDS_CRITERION_LABEL]),
+      card(8, `${ENGINE} Phase 7`, [NEEDS_CRITERION_LABEL]),
+    ];
+    const scoped = scopedCandidates(cards, ACTIVE, NO_WORK_NEXT);
+    expect(scoped.inScope.map(i => i.number), "ADR-035 decision 3 limits the hold to the unplaced tier").toEqual([8]);
+    expect(scoped.outOfScope.map(i => i.number)).toEqual([2, 7]);
+  });
+
+  test("the unplaced reason says unplaced, and is the census's count", () => {
+    const p = placementOf(card(5, "Backlog bucket"), ENGINE, NO_WORK_NEXT);
+    expect(p.why).toContain("unplaced");
+    expect(p.why, "the old sentence told a reader Ready never draws it").not.toContain("enters Ready only through");
+    expect(placementCensus([card(1, null), card(4, FOCUS), card(90, `${ENGINE} Phase 7`)], ENGINE, NO_WORK_NEXT)).toEqual({
+      next: 0,
+      phase: 1,
+      unplaced: 2,
+    });
+  });
+
+  test("the status-view label's name is declared in exactly one file, and the status view imports it", () => {
+    const root = join(import.meta.dir, "..");
+    // The literal itself, not only the declaration's spelling: a second file
+    // that wrote "status-view" inline or under another name would be a second owner.
+    const declaring = sourceFiles(root, ["lib", "scripts"]).filter(f =>
+      readFileSync(join(root, f), "utf-8").includes('"status-view"'),
+    );
+    expect(declaring).toEqual(["lib/board-ready-rule.ts"]);
+    const view = readFileSync(join(root, "scripts/status-view.ts"), "utf-8");
+    expect(view).toMatch(/import \{[^}]*STATUS_VIEW_LABEL[^}]*\} from "\.\.\/lib\/board-ready-rule"/);
   });
 });

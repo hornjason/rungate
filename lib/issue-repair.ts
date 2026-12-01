@@ -304,6 +304,9 @@ export function rowPlacement(
       why: `"${target.title}" has no milestone — run plan-spec for ${prefix}'s spec first; this never creates one`,
     };
   }
+  if (target.existing.state === "closed") {
+    return { kind: "refuse", why: `"${target.existing.title}" is closed, so nothing is placed into it` };
+  }
   return { kind: "place", milestone: target.existing.title, phase: target.phase };
 }
 
@@ -317,6 +320,12 @@ export interface PlacingFamily {
   placements: ReadonlyMap<string, string>;
   /** The live milestone for each phase the table places. A phase with none is absent. */
   milestones: ReadonlyMap<number, string>;
+  /**
+   * The phases whose milestone is closed (SC-2832). A closed milestone is
+   * never a target: an issue that belongs there is `left` and the milestone
+   * named. Absent means none is closed.
+   */
+  closedPhases?: ReadonlySet<number>;
 }
 
 /**
@@ -324,7 +333,8 @@ export interface PlacingFamily {
  *
  * - `move`: into `milestone`, the family's milestone for the phase.
  * - `stay`: it already sits there.
- * - `left`: the rule leaves it where it is, and the run says why by name.
+ * - `left`: the rule leaves it where it is, and the run says why by name —
+ *   including a target milestone that is closed (SC-2832).
  * - `none`: it names no criterion an opted-in spec states; nothing to say.
  * - `refuse`: the phase it belongs in has no milestone. The run writes nothing,
  *   because `plan-spec` makes milestones and this never does.
@@ -351,6 +361,8 @@ export type IssueMove =
  * - Criteria from two families: left where it is and named, because phase
  *   numbers do not compare across specs.
  * - A milestone that is not one of the family's phases: never moved.
+ * - A phase whose milestone is closed: never a target, so the issue is left
+ *   and the milestone named (SC-2832, ADR-035).
  *
  * Two readings this adds, both in the direction of not moving anything:
  *
@@ -412,12 +424,22 @@ export function issuePlacement(
     };
   }
   const target = phases[0]!;
-  if (current === target) return { kind: "stay", why: `already in "${issue.milestone}"` };
   const milestone = f.milestones.get(target);
+  // Same phase is not same milestone: a closed duplicate of the phase's open
+  // milestone is moved out of, not "already placed" (SC-2832, #3346 review).
+  if (current === target && (milestone === undefined || milestone === issue.milestone || f.closedPhases?.has(target))) {
+    return { kind: "stay", why: `already in "${issue.milestone}"` };
+  }
   if (milestone === undefined) {
     return {
       kind: "refuse",
       why: `belongs in ${f.prefix} Phase ${target}, which has no milestone — run plan-spec first; this never creates one`,
+    };
+  }
+  if (f.closedPhases?.has(target)) {
+    return {
+      kind: "left",
+      why: `belongs in ${f.prefix} Phase ${target}, but "${milestone}" is closed, so nothing is moved into it`,
     };
   }
   return {

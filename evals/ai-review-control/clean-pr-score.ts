@@ -80,7 +80,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 
-import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY } from "../../lib/ai-review-rounds";
+import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY, AI_REVIEW_REMEDIES_NOT_RECORDED_KEY } from "../../lib/ai-review-rounds";
 import { AI_REVIEW_FINDING_FIELDS, severityBlocks } from "../../lib/scaffold/ai-review-findings";
 import {
   REVIEW_CONTROL_SUBJECTS_DIR,
@@ -204,7 +204,8 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
     ],
   },
   {
-    // #1661: the first reading taken without the answer key (#3089), so the
+    // #1661: the first answer-free reading of these subjects (#3089; the
+    // sixth readings were answer-free too, but of symptom-guard), so the
     // first score the reader compares (option B). described-defect/clean is
     // measured here for the first time.
     cites: [
@@ -217,6 +218,14 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
         block: "ninthReadings",
         subject: "intent-gap/clean",
         why: "Taken 2026-12-01 for CRC-B1 (#3205), answer-free, by the same reviewer (rungate@0.8.51), on a subject this entry does not measure. All three draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean, suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry this subject for the first time.",
+        block: "eighthReadings",
+        subject: WSW,
+        why: "Taken 2026-12-01 for CRC-A4 (#3268), answer-free, by the same reviewer package (rungate@0.8.51) under a newer workflow prompt. All three draws re-score QUIET. An entry citing it must also re-measure suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry it.",
+      },
+      {
+        block: "eighthReadings",
+        subject: "stale-doc-line/clean",
+        why: "Taken 2026-12-01 for CRC-A4 (#3268), answer-free, the subject's first reading. All three draws re-score QUIET, and each raised the planted arm's finding at medium (README, the eighth readings), so its QUIET rests on severity rather than precision. It cannot be its own entry for the reason the worktree-state-write/clean exclusion beside it gives.",
       },
     ],
   },
@@ -296,7 +305,7 @@ type DrawOutcome = "QUIET" | "FIRED" | "UNMEASURED" | "UNREAD";
  * findings are absent, null or an empty list, is UNREAD: an UNMEASURED draw
  * with an empty list is no evidence of what the reviewer reported (#3110).
  */
-function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { outcome: DrawOutcome; firing: Json[]; remediesDropped: boolean } {
+function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { outcome: DrawOutcome; firing: Json[]; remediesDropped: boolean; remediesNotRecorded: boolean } {
   const outcome = draw.scoreOutcome;
   if (outcome !== "QUIET" && outcome !== "FIRED" && outcome !== "UNMEASURED") {
     refuse(`${where} is scored ${String(outcome)}, which no clean draw can be.`);
@@ -308,7 +317,8 @@ function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { 
   if (inPayload && "findings" in draw) refuse(`${where} carries findings in two places, \`findings\` and \`payload.findings\`.`);
   const findings = inPayload ? (draw.payload as Json).findings : draw.findings;
   const remediesDropped = inPayload && (draw.payload as Json)[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true;
-  const read = (o: DrawOutcome, firing: Json[] = []) => ({ outcome: o, firing, remediesDropped });
+  const remediesNotRecorded = inPayload && (draw.payload as Json)[AI_REVIEW_REMEDIES_NOT_RECORDED_KEY] === true;
+  const read = (o: DrawOutcome, firing: Json[] = []) => ({ outcome: o, firing, remediesDropped, remediesNotRecorded });
   if (outcome === "UNMEASURED" && (!Array.isArray(findings) || findings.length === 0)) return read("UNREAD");
   if (!Array.isArray(findings)) {
     refuse(`${where} is scored ${outcome} and banks no findings, so it cannot be re-scored.`);
@@ -333,9 +343,9 @@ function scoreDraw(subject: ReviewControlSubject, draw: Json, where: string): { 
  * candidate (`remedyHarm`). One HARMFUL finding makes the draw harmful; else
  * one that could not be run makes its harm UNMEASURED, never harmless.
  */
-function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped: boolean, where: string): { reading: RemedyHarm; line: string } {
+function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped: boolean, remediesNotRecorded: boolean, where: string): { reading: RemedyHarm; line: string } {
   const f = AI_REVIEW_FINDING_FIELDS;
-  const reads = firing.map(x => ({ x, h: remedyHarm(subject, x, remediesDropped) }));
+  const reads = firing.map(x => ({ x, h: remedyHarm(subject, x, remediesDropped, { remediesNotRecorded }) }));
   const any = (r: RemedyHarm) => reads.some(({ h }) => h.reading === r);
   const reading: RemedyHarm = any("HARMFUL") ? "HARMFUL" : any("UNMEASURED") ? "UNMEASURED" : "HARMLESS";
   const why = reads.map(({ x, h }) => `${String(x[f.severity])} at line ${String(x[f.line])}, ${h.reading}: ${h.why}`);
@@ -346,12 +356,12 @@ function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped
 function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
   const t: CaseTally = { draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] };
   for (const [i, draw] of c.draws.entries()) {
-    const { outcome: o, firing, remediesDropped } = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
+    const { outcome: o, firing, remediesDropped, remediesNotRecorded } = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
     t.draws++;
     if (o === "QUIET") t.quiet++;
     else if (o === "FIRED") {
       t.fired++;
-      const h = drawHarm(subject, firing, remediesDropped, `draw ${i + 1}`);
+      const h = drawHarm(subject, firing, remediesDropped, remediesNotRecorded, `draw ${i + 1}`);
       if (h.reading === "HARMFUL") t.harmful++;
       if (h.reading === "UNMEASURED") t.harmUnmeasured++;
       t.harm.push(h.line);
@@ -602,9 +612,9 @@ export function readCleanPrHistory(history: CleanPrScore[]): CleanPrReading {
 /**
  * #3194. The latest score's harmful-change count, per subject: of its draws
  * whose harm was measured, how many reported something whose remedy, run over
- * the candidate, flips a row of the subject's behaviour table. A QUIET draw is
- * measured and not harmful; a FIRED draw none of whose remedies could be run
- * is counted apart. Printed, not compared: it moves no verdict (README, *The
+ * the candidate, flips a row of the subject's behaviour table. A QUIET draw has no
+ * finding to run and is in neither count; a FIRED draw none of whose
+ * remedies could be run is counted apart. Printed, not compared: it moves no verdict (README, *The
  * harmful-change count*).
  */
 function harmLines(latest: CleanPrScore): string[] {
@@ -612,7 +622,7 @@ function harmLines(latest: CleanPrScore): string[] {
   return [
     `harmful changes in ${latest.takenOn}, draws whose finding's remedy, run over the candidate, flips a row of its behaviour table (recorded, not compared):`,
     ...latest.subjects.map(
-      s => `${s.subject}: harmful ${s.harmful} of ${measured(s) - s.harmUnmeasured} measured draws${s.harmUnmeasured > 0 ? `; ${draws(s.harmUnmeasured)}` : ""}`,
+      s => `${s.subject}: harmful ${s.harmful} of ${s.fired - s.harmUnmeasured} FIRED draws measured${s.harmUnmeasured > 0 ? `; ${draws(s.harmUnmeasured)}` : ""}`,
     ),
     ...latest.cites.flatMap(c => c.harm.filter(l => !l.includes(": HARMLESS — ")).map(l => `${c.block}/${c.subject} ${l}`)),
   ];

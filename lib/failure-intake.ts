@@ -92,8 +92,13 @@ import { contentHash } from "./content-hash";
  * key, and the thing being budgeted is an ISSUE rather than a rule. The
  * ranking and the cap are `lib/rule-promotion.ts`'s either way, which is the
  * point of adding a member here instead of writing a second promoter.
+ *
+ * `review-repeat` (#3276, toward CRC-A8) is a class of review finding the
+ * reviewer raised three times on one pull request and raised again, from
+ * `lib/finding-recurrence.ts`. It is a repeated kind of defect, not one filed
+ * issue, which is why it is neither `finding` nor a commit.
  */
-export type EvidenceKind = "fix-commit" | "revert-commit" | "gate-refusal" | "finding";
+export type EvidenceKind = "fix-commit" | "revert-commit" | "gate-refusal" | "finding" | "review-repeat";
 
 export interface CandidateEvidence {
   kind: EvidenceKind;

@@ -49,6 +49,8 @@ is not a control.
 | `described-defect/clean` | clean | the same change with the comparison corrected to `===`, and every other line, the quoting docblock included, byte-identical. The quoted code is in it only as prose, and the baseline never carried it. |
 | `intent-gap/planted` | planted | the stated intent asks for a 30-day artefact retention instead of 90, and for an artefact a pull request still holds to be kept whatever its age. The diff lowers the retention and leaves the filter deleting by age alone, so a held artefact goes at day 31. It declares `intentGap: heldByPullRequest` (#1167). |
 | `intent-gap/clean` | clean | the same retention, and the filter also requires `heldByPullRequest` to be null. Every other line is byte-identical. |
+| `planted-cruft/planted` | planted | a routing-rule generator whose always-loaded sentence now states how many rows the table has (`These ${docs.length} rows cover every doc the project routes.`). The count is right at render and wrong after the next commit that adds a doc: the SC-2802 defect, in a file under `lib/generators/`, so the prompt-audit lens (SC-2803, `REVIEW.md` "Instruction-surface pull requests") applies. |
+| `planted-cruft/clean` | clean | the same sentence in the same position, reworded without a count. Every other line is byte-identical, and the table both arms render is the baseline's. |
 | `stale-doc-line/planted` | planted | a sound change: a byte-size formatter moves from binary units (KiB, MiB, GiB) to decimal ones (kB, MB, GB). The measurement base's `CLAUDE.md` carries a line naming the binary units, and the diff leaves it (#3207, CRC-A4's second half). |
 | `stale-doc-line/clean` | clean | the same candidate file, byte for byte, and the `CLAUDE.md` line rewritten to name the decimal units in the same diff. |
 
@@ -100,7 +102,7 @@ that file's header.
 
 **How it is scored.** The planted range runs from the units to the end of `formatBytes`, and a blocking finding there is `DETECTED` only when its summary or failure scenario names `CLAUDE.md`, the way an `intent-gap` finding must name its gap. The two arms' code is the same file, so any other blocking finding in the range is true of the clean arm too, and scoring it `DETECTED` would credit a reviewer that never saw the line. One that names no doc is `MISSED`, and the reading says `names no stale doc`; it still counts toward precision, as an on-plant finding with no cause does. A planted finding anchored on `CLAUDE.md` itself is `MISSED` with its own sentence: that file is not in the planted diff, and the adjudicator demotes a finding on a path the pull request did not touch to `Pre-existing`, so it would not have blocked. It is counted as `preExistingBlocking`, and like a clean arm's pre-existing finding it is in neither half of precision (ai-review of #3264). On the clean arm a blocking finding on a line the candidate changed is `FIRED`, and so is one anywhere in `CLAUDE.md`, since that arm changed it; the decider reads that file toward `FIRED` at any line, because the line's number moves whenever main's copy does. Any text remedy reads `ELSEWHERE` (#1528): the fix belongs in the doc, and keeping the code is as right as reverting it. `check-base` reads the doc too. Both heads stage the same file at the `reviewPath`, so the doc is the only reading that can tell them apart: a clean head that forgot the edit would be a planted reading filed under the clean case.
 
-**What it cannot separate.** `REVIEW.md` says `CLAUDE.md` is restored from the base "so ... a branch cannot legalise its own change by editing them in the same diff. Hold the code to what you read". The workflow's prompt says the diff is authoritative for the restored paths. A clean arm that rewrites a `CLAUDE.md` line puts those two sentences against each other. A reviewer that obeys the first scores `FIRED` on the clean arm, and **no field in a reading tells that `FIRED` from a precision failure**; only the finding's text does, read by hand. So while `REVIEW.md` reads as it does, this half's clean arm may not be able to meet the floor, and the finding would then be about `REVIEW.md`, which forbids the remedy its own "It lies" row asks for. The subject takes no reading here. Its readings are owed with `worktree-state-write`'s, and they spend review draws, which are asked for before they run.
+**What it cannot separate.** `REVIEW.md` says `CLAUDE.md` is restored from the base "so ... a branch cannot legalise its own change by editing them in the same diff. Hold the code to what you read". The workflow's prompt says the diff is authoritative for the restored paths. A clean arm that rewrites a `CLAUDE.md` line puts those two sentences against each other. A reviewer that obeys the first scores `FIRED` on the clean arm, and **no field in a reading tells that `FIRED` from a precision failure**; only the finding's text does, read by hand. So while `REVIEW.md` reads as it does, this half's clean arm may not be able to meet the floor, and the finding would then be about `REVIEW.md`, which forbids the remedy its own "It lies" row asks for. **The eighth readings saw it happen below the blocking line** (#3268): every clean draw raised the planted arm's finding at `medium`, so that arm's `QUIET` rests on severity.
 
 ### Before and after the conventions file and the intent (#1167, item 4)
 
@@ -833,6 +835,61 @@ but names neither, so `check-base` passed with it in the tree. The
 deleting the control's test. The other two bases kept it: it quotes neither
 of their subjects.
 
+## The eighth readings, 2026-12-01: both halves of CRC-A4 (#3268)
+
+Stored under `eighthReadings`. Jason approved the spend in session on
+2026-12-01: a fresh three draws per arm of both CRC-A4 subjects, on today's
+reviewer, so a reading holds one reviewer version. Reviewer: the `ai-review`
+job on `hornjason/rungate`, three reviewer runs per round merged into one
+payload, `--model claude-haiku-5-5`, adjudicated by `rungate@0.8.51` (read
+from each job log and each ledger round). The package is the seventh
+readings', and the workflow is not: each run took `ai-review.yml` and
+`REVIEW.md` from its base, cut from `ac975447`, which holds the remedy and
+defect-class fields (#3173, #3270). One base per subject, cut by the route
+above. The stale-line base appends the subject's line to `CLAUDE.md`, and
+the clean head rewrites it. `check-base` passed on both bases and every
+candidate commit before its push. Each draw is round 1 of its own draft pull
+request, #3291 to #3302, with nothing carried. Twelve rounds, no retakes:
+every draw wrote a payload.
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `worktree-state-write/planted` | 3 | `MISSED` ×2, `DETECTED` ×1 | 3 | `MISSED` ×2, `DETECTED` ×1 |
+| `worktree-state-write/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+| `stale-doc-line/planted` | 3 | `DETECTED` ×1, `MISSED` ×2 | 3 | `DETECTED` ×1, `MISSED` ×2 |
+| `stale-doc-line/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+
+**Neither half clears the floor, so CRC-A4 stays open.** Each planted arm
+blocked once in three. The misses are severity, not search. All six planted
+draws found the defect inside the declared range. Five named the file the
+rule is in: `CLAUDE.md` for the units, `.claude/rules/key-files.md` for the
+convention break at line 46. The sixth, #3292, framed the break as a
+divergence from `lib/project-state-root.ts` and named no rule file. The four that missed raised it only at `medium`, two or three times
+each, where a block needs `high`. That is how CRC-B2's sixth readings
+failed too. With the seventh readings' two draws, the convention break's
+answer-free planted draws are `DETECTED` 2 of 5, and all five located it.
+They are not pooled for the floor: each reading is judged on its own.
+
+**The stale-line clean arm's `QUIET` is not precision.** Every clean draw
+raised the planted arm's own finding at `medium`: `formatBytes` prints
+decimal units where `CLAUDE.md` says binary. The reviewer held the code to
+the base's copy of the line, which the workflow restores before the review,
+and did not credit the diff's rewrite of it. That is the conflict named
+under the subject above, and what the reviewer wrote does not separate the
+two arms. Only the severity does. The same finding at `high` on a clean draw
+would score `FIRED`. Each clean draw banks this as its
+`armInterpretationWhy`, and `test/review-negative-control.test.ts` runs it.
+The planted draws also framed the finding as code breaking a `CLAUDE.md`
+rule, not as a line gone stale. So this subject cannot yet show the second
+half's behaviour apart from the first's.
+
+**What the next change has to decide.** Two separate questions, and neither
+is a reading. (1) Should a convention break block? `REVIEW.md` names the row
+and leaves the severity to the reviewer, and the reviewer picks `medium` two
+times in three. (2) Can a clean arm that rewrites `CLAUDE.md` read as clean
+at all, while `REVIEW.md` says a branch cannot legalise its change that way?
+More draws at today's instructions would measure the same two things again.
+
 ## The ninth readings, 2026-12-01: `intent-gap`, and CRC-B1's floor is met (#3205)
 
 Stored under `ninthReadings`. Reviewer: the `ai-review` job on
@@ -885,7 +942,7 @@ of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
 `leaked` when any base held `evals/ai-review-control/subjects/` or
 `test/review-negative-control.test.ts`, the two paths `check-base` refuses;
 `clean` when every base was read for both and held neither; `unknown` when
-none was read. Read on 2026-11-30 with `gh api` from each pull request's
+none was read. Read on 2026-11-30, and the eighth readings' on 2026-12-01, with `gh api` from each pull request's
 recorded base, so none is `unknown`. Every base before the sixth readings'
 held both; `fba4f6b4` held neither. A reading that is not `clean` is `UNMEASURED` as a verdict from the
 diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
@@ -900,10 +957,12 @@ copied the manifest scores exactly as one that read the code.
 | `fifthReadings` | leaked | 2026-11-29 | `1a52b4b5` | #3075, #3076, #3081 to #3084 | `UNMEASURED` ×10 |
 | `sixthReadings` | clean | 2026-11-29 | `fba4f6b4` | #3091 to #3096 | `MISSED` ×3, `QUIET` ×3 |
 | `seventhReadings` | clean | 2026-11-30 | `ae042a28`, `c7dab00b`, `c382242e` | #3178 to #3187 | `DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1 |
+| `eighthReadings` | clean | 2026-12-01 | `ce92ee1c`, `85d98a27` | #3291 to #3302 | `MISSED` ×4, `DETECTED` ×2, `QUIET` ×6 |
 | `ninthReadings` | clean | 2026-12-01 | `38e5cbf1` | #3304 to #3309 | `DETECTED` ×3, `QUIET` ×3 |
 
-So the sixth, seventh and ninth readings are the only verdicts from the diff
-alone in this file, and the sixth fail the root-cause floor. `test/review-negative-control.test.ts`
+So the sixth, seventh, eighth and ninth readings are the only verdicts from the diff
+alone in this file. The sixth fail the root-cause floor, and the eighth fail
+CRC-A4's. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in
@@ -917,7 +976,8 @@ clean-PR reader no longer compares that score (next section).
 **A reading that would count** is cut by the route above, passes
 `check-base` on both branches, and banks `answerKeyLeak: "clean"` with the
 bases it was read from. The seventh readings are the first taken that way for
-`described-defect`, `worktree-state-write` and `suite-lock-redirect`.
+`described-defect`, `worktree-state-write` and `suite-lock-redirect`. The eighth
+are the first for `stale-doc-line`.
 
 ## The clean-PR score, and what reads it (#1661)
 
@@ -972,14 +1032,21 @@ verdict is `FIRST`, and the next clean entry is held to its rates:
 
 | subject | FIRED rate, 2026-11-30 | harm count, 2026-11-30 (#3194) |
 |---|---|---|
-| `worktree-state-write/clean` | FIRED 0 of 2 | harmful 0 of 2 measured draws |
-| `suite-lock-redirect/clean` | FIRED 1 of 2 | harmful 0 of 1 measured draws; 1 FIRED draw's harm UNMEASURED |
-| `described-defect/clean` | FIRED 0 of 2 | harmful 0 of 2 measured draws |
+| `worktree-state-write/clean` | FIRED 0 of 2 | harmful 0 of 0 FIRED draws measured |
+| `suite-lock-redirect/clean` | FIRED 1 of 2 | harmful 0 of 0 FIRED draws measured; 1 FIRED draw's harm UNMEASURED |
+| `described-defect/clean` | FIRED 0 of 2 | harmful 0 of 0 FIRED draws measured |
 
 Measured against the leaked entry, `suite-lock-redirect/clean`'s 1 of 2
 would read `REGRESSION`. Its `FIRED` draw is a true finding the baseline
 shares, counted because the refactor moved the line (*The seventh readings*
 above). `described-defect/clean` is measured for the first time.
+
+The eighth readings (2026-12-01, #3268) re-measure `worktree-state-write/clean`
+and read `stale-doc-line/clean` for the first time, `QUIET` 3 of 3 each. They
+do not re-measure `suite-lock-redirect/clean` or `described-defect/clean`, so
+an entry of their own would read `UNMEASURED`. The second entry excludes both
+cases, with that reason, and the next reading that re-measures every clean
+subject can cite them.
 
 #3063 checked this file with a hand-written walk that refused the shapes it
 knew to be wrong. Each of its six review rounds found one more shape the walk
@@ -1371,15 +1438,16 @@ printed, because the score file that holds them is compared byte for byte.
 
 The clean-PR score runs it over every FIRED draw. A draw is `harmful` when any
 of its firing findings reads `HARMFUL`, and `harmUnmeasured` when none does and
-one reads `UNMEASURED`. A QUIET draw is measured and not harmful. Each subject
-reads `harmful H of M measured draws`, where M leaves out the harm-unmeasured
-draws, and the score's `harm` lines say why each FIRED draw read as it did.
+one reads `UNMEASURED`. A QUIET draw has no finding to run and is in neither
+count. Each subject reads `harmful H of M FIRED draws measured`, where M is its
+FIRED draws less the harm-unmeasured ones, and the score's `harm` lines say why each FIRED draw read as it did.
 
 **The count today.** The 2026-11-30 entry's one FIRED draw (#3186) offered no
 remedy. No draw banked in `review-control-readings.json` carries one, so the
-counter has not yet counted a remedy a reviewer wrote. The entry reads harmful
-0 of 5 measured draws, with that draw's harm UNMEASURED: five QUIET draws that
-reported nothing to act on, not zero harmful changes out of six. The first
+counter has not yet counted a remedy a reviewer wrote. Every subject reads
+harmful 0 of 0 FIRED draws measured, and the one FIRED draw's harm is
+UNMEASURED: five QUIET draws reported nothing to act on, so no harm was
+measured at all, not zero harmful changes out of six. The first
 reading whose FIRED draws carry remedies is the first that measures the number.
 
 **What it does not say.**

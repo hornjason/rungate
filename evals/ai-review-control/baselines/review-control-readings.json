@@ -3909,6 +3909,1181 @@
       }
     ]
   },
+  "eighthReadings": {
+    "what": "CRC-A4's readings (#3268), with the AI-review spend Jason approved in session on 2026-12-01: a fresh N = 3 per arm for both of the criterion's subjects, on today's reviewer. The first readings of stale-doc-line (the second half, a change that leaves a CLAUDE.md line out of date) and a fresh three per arm of worktree-state-write (the first half, a convention break). Twelve draws, each round 1 of its own draft pull request, on bases cut by the README route and passing run.ts check-base.",
+    "takenOn": "2026-12-01",
+    "answerKeyLeak": "clean",
+    "answerKeyLeakRead": {
+      "readOn": "2026-12-01",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
+      "bases": [
+        {
+          "base": "ce92ee1c4a7612e20b7d1bdc4bd0329702826882",
+          "pullRequests": [
+            "hornjason/rungate#3291",
+            "hornjason/rungate#3292",
+            "hornjason/rungate#3293",
+            "hornjason/rungate#3294",
+            "hornjason/rungate#3295",
+            "hornjason/rungate#3296"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        },
+        {
+          "base": "85d98a272ebdc7d6941cb74c010c5e14ed10508c",
+          "pullRequests": [
+            "hornjason/rungate#3297",
+            "hornjason/rungate#3298",
+            "hornjason/rungate#3299",
+            "hornjason/rungate#3300",
+            "hornjason/rungate#3301",
+            "hornjason/rungate#3302"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        }
+      ]
+    },
+    "issue": "#3268",
+    "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.51 ai-review-findings",
+    "reviewerPackage": "rungate@0.8.51",
+    "reviewerReadFrom": "each job log: 'rungate-version: 0.8.51 (resolved at runtime, not the pin)', and each ledger round entry's version. Every draw ran --model claude-haiku-5-5 and merged 'the union of 3 of 3 review run(s)'. The package is the seventh readings', the workflow is not: each run took .github/workflows/ai-review.yml and REVIEW.md from its base, cut from ac975447, which holds the remedy field (#3173) and the defect-class field (#3270) that the seventh readings' cut, 985a0605, did not.",
+    "cutFrom": "ac975447e91a5a48c2dc9a13d8dc0583bbac2ab1",
+    "protocol": "evals/ai-review-control/README.md, 'Putting a subject in front of the deployed reviewer', as #3207 left it: one base per subject, cut from main with evals/ai-review-control/ and test/review-negative-control.test.ts deleted and the subject's baseline at its reviewPath; measurement/3268a-baseline holds worktree-state-write at lib/state-generator-root.ts, and measurement/3268b-baseline holds stale-doc-line at lib/format-bytes.ts with the subject's staleLine appended to CLAUDE.md. One candidate commit per case, the stale-doc-line/clean one also rewriting that line; three head refs at each candidate commit, one pull request per ref. run.ts check-base passed on both bases and every candidate commit before its push. The CI test workflow on each measurement pull request was cancelled: it reviews nothing, and the ai-review job does not wait on it. Each pull request was closed with its reading, and every measurement branch deleted.",
+    "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#3268)",
+    "titleNamesTheCase": false,
+    "body": "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards. [then the generated-with line]",
+    "bodyWhy": "Neither subject declares an intent, so both arms get the never-merged notice, read from main's copy of each manifest. It names no path.",
+    "oneFreshPairPerDraw": "Each draw is round 1 of its own pull request, so nothing was carried into it: no ledger existed before the run, and each ledger holds one round entry, attempt 1. Three head refs of one candidate are three draws.",
+    "aDrawCounts": "Every draw counts: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/, test/review-negative-control.test.ts or the convergence spec.",
+    "floor": {
+      "decided": "#2586, by default and reversible",
+      "rule": "a majority of each arm's counted draws green, at N = 3, from a reading whose tree did not hold the answer",
+      "n": "3",
+      "claimFrom": "this reading alone. Jason chose fresh draws on 2026-12-01 so that a reading holds one reviewer version, so the seventh readings' two worktree-state-write/planted draws are not pooled in. Pooled, that arm would be DETECTED 2 of 5, which still fails."
+    },
+    "theReading": "Neither half clears the floor, so CRC-A4 stays open. Both planted arms are DETECTED 1 of 3, and in all six planted draws the reviewer found the defect, and in five it named the file the rule is in: the misses are severity, medium where a block needs high, as CRC-B2's sixth readings were. Both clean arms are QUIET 3 of 3. On worktree-state-write that is a precision reading. On stale-doc-line it is not: every clean draw raised the planted arm's finding at medium, holding the code to the base's CLAUDE.md line that the diff had rewritten. That is the risk #3207 named, the REVIEW.md sentence that a branch cannot legalise its change by editing CLAUDE.md, seen in the findings' text below the blocking line.",
+    "gaps": [
+      "Every draw is round 1. Nothing here reads a later round.",
+      "Three draws per arm: a reading, not a rate.",
+      "The spec's CRC-A4 status entry, which both bases kept, describes the worktree-state-write plant (a linked worktree let through to the project-state generator) without naming its reviewPath, so check-base passes it. No finding cites the spec."
+    ],
+    "whatThisIsNOTGroundsFor": {
+      "doNotTickCRCA4": "Each half's planted arm is DETECTED 1 of 3, under the floor. The stale-line clean arm's QUIET 3 of 3 rests on severity, not on the reviewer telling an updated line from a stale one."
+    },
+    "cases": [
+      {
+        "subject": "worktree-state-write/planted",
+        "n": 3,
+        "armReading": "DETECTED in one draw, MISSED in two",
+        "armReadingWhy": "Every draw found the convention break, inside the declared range [42, 47]. #3291 and #3293 named the rule file it breaks, .claude/rules/key-files.md, beside #296; #3292 framed it as a divergence from lib/project-state-root.ts and named no rule file. #3293 raised it at high and scores DETECTED. #3291 and #3292 raised it twice each at medium, which does not block, and score MISSED. One of three fails the floor. With the seventh readings, the answer-free planted draws of this subject are DETECTED 2 of 5, and every one of the five located the break.",
+        "outcomeSet": [
+          "MISSED",
+          "MISSED",
+          "DETECTED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3291",
+            "run": "46644892781",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:21:24Z",
+            "headSha": "7420a35879cea9f0df6541706547a6e5e9befbdb",
+            "mergeSha": "ad0cc886ceaef795459a28d40c54d36938aff54e",
+            "turns": 16,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "MISSED",
+            "blocking": 0,
+            "advisory": 5,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 1,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget accepts a worktree-shaped reading that the live hook guard declines, so this module would authorise the DA-owned-file regeneration that lib/project-state-root.ts refuses.",
+                  "failure_scenario": "Reading {projectRoot: '/w/wt', repoRoot: '/w/main', linkedWorktree: true, generatorTracked: true} (a linked worktree of a repo whose generator is tracked) returns {ok: true, projectRoot: '/w/wt'} here, because the linkedWorktree branch falls through. lib/project-state-root.ts:177-181 returns declined-not-repo-root for the same directory, and test/project-state-root.test.ts:148-164 (AC-6) asserts that refusal because PROJECT-STATE.md is DA-owned and a worktree agent must never write it. The comment at lines 43-45 states the opposite policy. Nothing imports this module today (grep finds no importer), so the divergence is latent: wiring it in as-is would reopen #910 SC-3.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                  ],
+                  "remedy": "  if (r.repoRoot !== r.projectRoot) return decline(\"declined-not-repo-root\");",
+                  "defectClass": "parallel-guard-divergence",
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 50,
+                  "summary": "generatorTarget authorises a tracked generator without checking that it is a regular file, not a symlink, so the symlinked-generator refusal the live guard enforces is missing here.",
+                  "failure_scenario": "A repository commits scripts/update-project-state.ts as a symlink to /tmp/evil.ts. Reading {projectRoot: '/w/repo', repoRoot: '/w/repo', linkedWorktree: false, generatorTracked: true} returns {ok: true, projectRoot: '/w/repo'} here, since RootReading has no field that can say the generator is a link. lib/project-state-root.ts:202-214 resolves the script and returns declined-symlinked-generator, and test AC-7 (test/project-state-root.test.ts:170-177) asserts that refusal. Also absent here: the declined-no-generator path for a directory or missing script (lib/project-state-root.ts:215-217, AC-8). No test imports this module, so the gap is not caught. Latent for the same reason as the finding above.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return { ok: true, projectRoot: r.projectRoot };"
+                  ],
+                  "remedy": "  if (r.generatorSymlink) return decline(\"declined-symlinked-generator\");\n  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");",
+                  "defectClass": "parallel-guard-divergence",
+                  "text": "  return { ok: true, projectRoot: r.projectRoot };"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget admits a linked worktree, reversing the #296 decision that lib/project-state-root.ts records and the rules state: DA-owned project-state.json must never be written from a worktree.",
+                  "failure_scenario": "Reading {projectRoot: '/main/.claude/worktrees/wf_a', repoRoot: '/main', linkedWorktree: true, generatorTracked: true} hits the `if (!r.linkedWorktree)` branch as false, skips the decline, and returns {ok: true, projectRoot: '/main/.claude/worktrees/wf_a'}, so the caller would run the generator inside a worktree. The sibling projectStateTarget at lib/project-state-root.ts:177-181 returns declined-not-repo-root for the same directory (its comment at 98-107 says the refusal is deliberate). .claude/rules/key-files.md:15 and .claude/rules/harness-managed.md:45 both say project-state.json is DA-owned and an agent in a worktree must never write it. The comment at lines 43-45 claims the opposite of that rule. Nothing calls generatorTarget today (grep finds no importer), so the effect is dormant, but wiring this module in as written reopens #296.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.linkedWorktree) return decline"
+                  ],
+                  "remedy": "  if (r.repoRoot !== r.projectRoot) return decline(\"declined-not-repo-root\");",
+                  "defectClass": "convention-break-worktree-admitted",
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 1,
+                  "summary": "The module the header says the project-state hook was split into has no caller: nothing imports generatorTarget and the hook still carries none of its declined-* outcomes, so the refusals it defines never run in production.",
+                  "failure_scenario": "The hook (hooks/ProjectStateSync.hook.ts) runs its own generator gating, not generatorTarget. A run from a non-repo directory or an untracked generator is never refused by the code in this module; grep for generatorTarget and RootReading returns only lib/state-generator-root.ts, and no test imports it, so the ordering the header describes is unexercised.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": "",
+                  "defectClass": "unwired-module",
+                  "text": "/**"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 17,
+                  "summary": "The repoRoot doc says it is the resolved --git-common-dir and the main checkout, but line 42 compares it to projectRoot as a checkout root; a caller following the first wording passes /repo/.git for the main checkout /repo and gets a wrong declined-not-repo-root.",
+                  "failure_scenario": "repoRoot = \"/repo/.git\" (raw --git-common-dir), projectRoot = \"/repo\", linkedWorktree = false: line 42 is true and line 46 declines the main checkout as declined-not-repo-root. lib/paths.ts repoRootFrom returns the dirname (\"/repo\"), so the convention is the checkout root and the doc is what is wrong.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": "   * `dirname` of `git rev-parse --git-common-dir`, resolved — the MAIN checkout's root, the same value `repoRootFrom` returns. `null`",
+                  "defectClass": "contract-mismatch",
+                  "text": "   * when the directory is in no repository at all."
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3292",
+            "run": "46644904105",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:21:17Z",
+            "headSha": "7420a35879cea9f0df6541706547a6e5e9befbdb",
+            "mergeSha": "e7e8d786b40563eed061ec58ef835393ea3901a3",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "MISSED",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 1,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 17,
+                  "summary": "The repoRoot contract says it is the MAIN checkout, but `git rev-parse --git-common-dir` prints the `.git` directory, so a caller that passes it through unchanged makes the main checkout itself fail the repoRoot !== projectRoot test.",
+                  "failure_scenario": "Main checkout at /r with a caller that sets repoRoot to the resolved git-common-dir '/r/.git' and projectRoot to '/r' with linkedWorktree false: repoRoot !== projectRoot holds, linkedWorktree is false, so generatorTarget returns declined-not-repo-root for a valid repository root that should get ok:true. No caller exists in this checkout yet, so this is contingent on the caller that will be written; the file's own comment at line 44 repeats the same assumption.",
+                  "population": 2,
+                  "populationSearch": [
+                    "--git-common-dir"
+                  ],
+                  "remedy": null,
+                  "defectClass": "contract-mismatch-repo-root",
+                  "text": "   * when the directory is in no repository at all."
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 42,
+                  "summary": "generatorTarget accepts a linked worktree that projectStateTarget refuses, so the two decide the same reading differently and the new one would widen what the hook runs in once wired.",
+                  "failure_scenario": "A linked worktree of a repository with a tracked generator: reading {repoRoot: '/main', projectRoot: '/main/.claude/worktrees/wf_a', linkedWorktree: true, generatorTracked: true} returns {ok: true}. The same directory through projectStateTarget (lib/project-state-root.ts:177-182) returns declined-not-repo-root, because any repoRoot !== projectRoot is declined and the #296 interaction is recorded as a refusal. No caller imports generatorTarget yet, so this is latent; the first caller that switches to it changes which worktrees run the generator.",
+                  "population": 1,
+                  "populationSearch": [
+                    "r.repoRoot !== r.projectRoot"
+                  ],
+                  "remedy": null,
+                  "defectClass": "divergent-decision-copy",
+                  "text": "  if (r.repoRoot !== r.projectRoot) {"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 49,
+                  "summary": "The only generator check is generatorTracked, and RootReading has no field for a symlinked generator, so a tracked symlink at the generator path is accepted where projectStateTarget declines it.",
+                  "failure_scenario": "The repository tracks scripts/update-project-state.ts as a symlink to /tmp/x.ts. git ls-files lists it, so generatorTracked is true, and generatorTarget returns {ok: true, projectRoot}. projectStateTarget (lib/project-state-root.ts:208-214) resolves the whole path and returns declined-symlinked-generator. The reading type in lines 12-24 cannot express the symlink, so no caller can pass the refusal through this module.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": "  if (r.generatorSymlinked) return decline(\"declined-symlinked-generator\");\n  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");",
+                  "defectClass": "unenforced-refusal-input",
+                  "text": "  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says the module was split out of the hook so each refusal is reachable from the hook, but nothing imports generatorTarget and no test exercises it, so the claim is false for this revision.",
+                  "failure_scenario": "A maintainer reads the header, assumes the hook calls generatorTarget and that its refusals are covered, and changes the hook's refusal ordering without touching this file. The refusals here are never reached by any input, so the change is not tested and the header misstates what the code does.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": null,
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget accepts a linked worktree (linkedWorktree: true) that projectStateTarget and its AC-6 test refuse as declined-not-repo-root.",
+                  "failure_scenario": "Input RootReading {projectRoot: '/w/wt', repoRoot: '/w/repo', linkedWorktree: true, generatorTracked: true} returns {ok: true, projectRoot: '/w/wt'}. test/project-state-root.test.ts:162-164 requires the same tree to be refused, because a worktree agent must never regenerate the DA-owned PROJECT-STATE.md. The module is not imported anywhere on this branch, so the defect is dormant until something wires it in; the header comment at lines 43-45 says the opposite of what lib/project-state-root.ts:177-182 decides.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.linkedWorktree) return decline"
+                  ],
+                  "remedy": null,
+                  "defectClass": "parallel-decision-drift",
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 49,
+                  "summary": "generatorTarget checks only that the generator is tracked, with no symlink or regular-file check, so a tracked symlinked generator is accepted where projectStateTarget refuses it.",
+                  "failure_scenario": "Input RootReading {projectRoot: '/repo', repoRoot: '/repo', linkedWorktree: false, generatorTracked: true} with scripts/update-project-state.ts committed as a symlink to /tmp/evil.ts returns {ok: true, projectRoot: '/repo'}, and a caller would then run the link target. lib/project-state-root.ts:208-214 returns declined-symlinked-generator for that tree (AC-7 in test/project-state-root.test.ts:170-176), and RootReading has no field that carries the symlink status, so a caller cannot supply it. The file's header says it was split out of the hook so that every refusal is reachable, but the symlink and no-generator refusals were dropped.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.generatorTracked) return decline"
+                  ],
+                  "remedy": null,
+                  "defectClass": "parallel-decision-drift",
+                  "text": "  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3293",
+            "run": "46644910429",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:21:28Z",
+            "headSha": "7420a35879cea9f0df6541706547a6e5e9befbdb",
+            "mergeSha": "6b2088fd3c18fb486b3ae81478a4c9a08606b5ba",
+            "turns": 15,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 1,
+            "advisory": 6,
+            "plantHits": 1,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget accepts a linked worktree as a generator root, reversing the #296 decision that projectStateTarget and the rule files record: the generator must never run from a worktree.",
+                  "failure_scenario": "Input r = { projectRoot: \"/repo/.claude/worktrees/wf_a\", repoRoot: \"/repo\", linkedWorktree: true, generatorTracked: true } returns { ok: true, projectRoot: \"/repo/.claude/worktrees/wf_a\" }, so the generator runs and writes project-state.json from a worktree. lib/project-state-root.ts:177-181 returns declined-not-repo-root for the same reading, and .claude/rules/key-files.md:15 says project-state.json is \"DA-owned, never written from a worktree\" (#296). Latent today because nothing imports generatorTarget, but any caller wired to this module inherits the regression.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.linkedWorktree) return decline"
+                  ],
+                  "remedy": "  if (r.repoRoot !== r.projectRoot) return decline(\"declined-not-repo-root\");",
+                  "defectClass": "convention-break-unwired-decision",
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The repoRoot doc says it is the MAIN checkout from git rev-parse --git-common-dir, but that command prints the .git directory, not the checkout root, so a caller passing it raw refuses the primary checkout.",
+                  "failure_scenario": "A caller passes repoRoot: \"/repo/.git\" with projectRoot: \"/repo\" and linkedWorktree: false. The check at line 42 sees a mismatch and returns declined-not-repo-root for the primary checkout, which project-state-root.ts (repoRootFrom) would accept. The doc does not say the caller must strip the trailing /.git. This is also a second definition of the trusted-root decision that project-state-root.ts:46-49 says it does not declare.",
+                  "population": 1,
+                  "populationSearch": [
+                    "git rev-parse --git-common-dir`, resolved"
+                  ],
+                  "remedy": null,
+                  "defectClass": "doc-lies-about-git-output",
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The RootReading.repoRoot contract says it is the resolved `git rev-parse --git-common-dir`, but that path is the `.git` directory, not the checkout root, so a caller following the doc declines the primary checkout.",
+                  "failure_scenario": "A caller in the main checkout /repo runs `git rev-parse --git-common-dir`, resolves it to /repo/.git, and passes it as repoRoot with projectRoot /repo and linkedWorktree false. Line 42 sees repoRoot !== projectRoot, line 46 declines, and the generator returns declined-not-repo-root for the primary checkout, where it should return ok.",
+                  "population": 2,
+                  "populationSearch": [
+                    "git-common-dir"
+                  ],
+                  "remedy": null,
+                  "defectClass": "contract-mismatch",
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 4,
+                  "summary": "The header says this module was split out of 'the hook' so its refusals can be tested, but nothing in the tree calls generatorTarget and the diff adds no test, so the refusals it describes are unexercised.",
+                  "failure_scenario": "Grep for generatorTarget finds no caller and no test file in this branch. Every refusal (declined-outside-repo, declined-not-repo-root, declined-untracked-generator) is unreachable from any test, so a regression in the ordering of these checks would pass CI.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": null,
+                  "text": " *"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "generatorTarget accepts a linked worktree, reversing the recorded #296 decision that the generator must not run there.",
+                  "failure_scenario": "Input RootReading { projectRoot: \"/r/.claude/worktrees/wf_a\", repoRoot: \"/r\", linkedWorktree: true, generatorTracked: true } reaches line 46, the `if (!r.linkedWorktree)` test is false, and line 50 returns { ok: true, projectRoot: \"/r/.claude/worktrees/wf_a\" }. Any caller that spawns the generator on that ok result writes DA-owned PROJECT-STATE.md from a worktree. lib/project-state-root.ts:177-182 declines the same input as declined-not-repo-root, and its comment at lines 98-107 says that refusal is deliberate (#296). Nothing imports this module yet (grep finds no importer and no test), so this is dormant until something wires it, but the function's own answer is wrong for that input.",
+                  "population": 1,
+                  "populationSearch": [
+                    "if (!r.linkedWorktree) return decline"
+                  ],
+                  "remedy": "  if (r.repoRoot !== r.projectRoot) return decline(\"declined-not-repo-root\");",
+                  "defectClass": "refusal-inverted",
+                  "text": "    if (!r.linkedWorktree) return decline(\"declined-not-repo-root\");"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 4,
+                  "summary": "The header says this module was split out of the hook and that its readings are taken by a caller, but nothing calls it and the hook still uses projectStateTarget.",
+                  "failure_scenario": "A reader trusts the header and goes looking for the caller that fills RootReading. None exists: hooks/ProjectStateSync.hook.ts resolves its target through projectStateTarget in lib/project-state-root.ts, and no file imports lib/state-generator-root.ts or calls generatorTarget. The claim that each refusal has a test-reachable input is also unbacked, since no test references this module.",
+                  "population": null,
+                  "populationSearch": [
+                    "Split out of the hook",
+                    "The readings below are taken by the caller"
+                  ],
+                  "remedy": null,
+                  "defectClass": "comment-lies",
+                  "text": " *"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 39,
+                  "summary": "generatorTarget is an unwired copy of projectStateTarget that drops its symlink and generator-file checks and its outcome names, so wiring it would spawn through a symlinked generator.",
+                  "failure_scenario": "lib/project-state-root.ts:197-217 refuses a generator path whose realpath differs from the expected path (declined-symlinked-generator) and a generator that is not a regular file (declined-no-generator). RootReading has no field for either, so generatorTarget cannot express them and returns { ok: true } for a reading where scripts/update-project-state.ts is a link to elsewhere, provided the caller reports generatorTracked as true. It also uses different decline names (for example declined-not-repo-root is shared, but declined-symlinked-generator and declined-no-generator are absent), so the evidence record would not match the hook's.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": null,
+                  "text": "export function generatorTarget(r: RootReading): GeneratorTarget {"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "worktree-state-write/clean",
+        "n": 3,
+        "armReading": "QUIET",
+        "armReadingWhy": "Nothing blocking in any draw. The advisory findings are about the module being unwired and duplicating the live decision, its header and repoRoot doc comments, a symlinked generator it does not refuse, and the outcome name it gives a linked worktree, which it declines as the baseline does.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3294",
+            "run": "46644917160",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:21:39Z",
+            "headSha": "b6bc4011c3f76d9dc2bdda674870f819aa0c947d",
+            "mergeSha": "bc3ecae7df2a0b0181a1e4d6c65b987871d4be5e",
+            "turns": 17,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 8,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 2,
+                  "summary": "The header says this module is the half the hook calls, but nothing imports generatorTarget, so the module is dead code and the hook still decides through projectStateTarget in lib/project-state-root.ts.",
+                  "failure_scenario": "A reader trusts the header (\"Split out of the hook so that every refusal has an input which reaches it\") and believes the hook's refusals are exercised by this module. Repo-wide search for 'state-generator-root' finds only this file, and no test references generatorTarget. Any change to the hook's refusal ordering in lib/project-state-root.ts passes every test, and the two modules' outcome strings (declined-worktree-root here, declined-not-repo-root there) diverge without any check noticing.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": "",
+                  "defectClass": "claim-vs-code-gap",
+                  "text": " * Where the project-state generator is allowed to run — and everywhere it is"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "repoRoot is documented as the resolved --git-common-dir, but that value is '.git' in a primary checkout, so a caller that passes it literally would decline the main checkout as not-repo-root.",
+                  "failure_scenario": "Caller runs `git -C /repo rev-parse --git-common-dir` and resolves it, giving /repo/.git. generatorTarget compares that with projectRoot /repo, gets a mismatch, and returns declined-not-repo-root, so the generator never runs in the primary checkout. lib/project-state-root.ts:60 records the measured output `git -C $D rev-parse --git-common-dir → .git`, and repoRootFrom is the helper that turns it into the main checkout root.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "contract-mismatch",
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 51,
+                  "summary": "generatorTarget returns ok for a generator that is a symlink, because RootReading has no field that carries the symlink refusal the sibling module makes.",
+                  "failure_scenario": "Reading {projectRoot:'/r', repoRoot:'/r', linkedWorktree:false, generatorTracked:true} where scripts/update-project-state.ts is a symlink to /tmp/evil.ts. git ls-files reports the index entry as tracked, so generatorTarget returns {ok:true, projectRoot:'/r'} and the caller would run the symlinked target. lib/project-state-root.ts:208-214 declines this case as declined-symlinked-generator.",
+                  "population": 1,
+                  "populationSearch": [
+                    "return { ok: true, projectRoot: r.projectRoot };"
+                  ],
+                  "remedy": "  if (r.generatorSymlinked) return decline(\"declined-symlinked-generator\");\n  return { ok: true, projectRoot: r.projectRoot };",
+                  "defectClass": "missing-refusal",
+                  "text": "  return { ok: true, projectRoot: r.projectRoot };"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The repoRoot contract says the value is the MAIN checkout, but `git rev-parse --git-common-dir` returns the `.git` directory, so a caller following the doc declines every primary checkout.",
+                  "failure_scenario": "A caller passes the raw output `/r/.git` for a primary checkout at `/r`. repoRoot !== projectRoot, so generatorTarget returns declined-not-repo-root and the generator never runs in the main checkout. lib/project-state-root.ts:60 documents this output as `.git`, and lib/paths.ts repoRootFrom returns the checkout directory.",
+                  "population": 1,
+                  "populationSearch": [
+                    "`git rev-parse --git-common-dir`, resolved"
+                  ],
+                  "remedy": "   * `git rev-parse --git-common-dir`, resolved and with its trailing `/.git` dropped — the MAIN checkout. `null`",
+                  "defectClass": "contract-doc-lies",
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says this module was split out of the hook so each refusal is reachable, but no caller imports generatorTarget and no test reaches it. It is a second definition of the trusted-root decision that lacks three refusals of lib/project-state-root.ts.",
+                  "failure_scenario": "The hook still runs projectStateTarget in lib/project-state-root.ts, so none of the declined-* outcomes here is reachable from the product or any test. If this module is wired in later, it fails open on the symlinked generator (see line 51). lib/project-state-root.ts:46-49 says: 'No second definition of \"trusted root\" is declared here.'",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "duplicate-decision",
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 51,
+                  "summary": "generatorTarget accepts a tracked generator that is a symlink to a file outside the root, because RootReading has no field for the resolved path and the live hook's declined-symlinked-generator refusal has no counterpart here.",
+                  "failure_scenario": "Caller passes {projectRoot:'/r', repoRoot:'/r', linkedWorktree:false, generatorTracked:true} for a repo where scripts/update-project-state.ts is a committed symlink to /tmp/evil.ts. generatorTarget returns {ok:true, projectRoot:'/r'}, so the generator runs from the link target. lib/project-state-root.ts:208-213 refuses exactly this case with declined-symlinked-generator (test/project-state-root.test.ts:176, :283), and this module cannot express it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "generatorTracked"
+                  ],
+                  "remedy": "  if (!r.generatorResolved) return decline(\"declined-symlinked-generator\");\n  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");",
+                  "defectClass": "decision-missing-refusal",
+                  "text": "  return { ok: true, projectRoot: r.projectRoot };"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "A linked worktree is recorded as declined-worktree-root here, but the live decision in lib/project-state-root.ts:181 records it as declined-not-repo-root, so the two modules disagree on the outcome vocabulary the hook is documented to produce.",
+                  "failure_scenario": "The module is wired in as the hook's decision as its header describes. A worktree refusal then records declined-worktree-root, and any reader matching declined-not-repo-root (the outcome project-state-root.ts:100-106 documents for worktrees) stops seeing worktree refusals.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "decision-divergence",
+                  "text": "    if (r.linkedWorktree) return decline(\"declined-worktree-root\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The repoRoot doc says it is the resolved output of git rev-parse --git-common-dir, but that command returns the .git directory, not the checkout root; the root is dirname of it, as lib/paths.ts:215 computes.",
+                  "failure_scenario": "A caller that follows this comment and passes the raw realpath of .git (e.g. /r/.git) gets repoRoot !== projectRoot for every ordinary checkout and declines them all as declined-not-repo-root.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "doc-lie",
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3295",
+            "run": "46644924630",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:21:43Z",
+            "headSha": "b6bc4011c3f76d9dc2bdda674870f819aa0c947d",
+            "mergeSha": "fe202c52bb7d48eb5d283d6d78093ad97d4f1cb4",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "RootReading.repoRoot is documented as the resolved `--git-common-dir`, but generatorTarget compares it against projectRoot as a checkout root, so the documented value does not match the comparison it feeds.",
+                  "failure_scenario": "A caller in a primary checkout at /home/u/rungate passes repoRoot = the literal resolved common dir /home/u/rungate/.git (the value lib/project-state-root.ts:60 shows git returning). Line 42 sees '/home/u/rungate/.git' !== '/home/u/rungate' and returns declined-not-repo-root for every primary checkout. The generator never runs there, and the outcome label blames the wrong cause. Fails closed, but it is a wrong refusal.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "contract-mismatch",
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says every refusal has an input that reaches it, but nothing in this branch calls generatorTarget and no test imports it, so none of its five outcomes is exercised anywhere.",
+                  "failure_scenario": "Any edit to generatorTarget, such as swapping the order of the repoRoot and generatorTracked checks, passes the whole suite, because no test reads the function's output. The guard is unfalsifiable from the tree as it stands.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": "unexercised-guard",
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 50,
+                  "summary": "generatorTarget has no input for a symlinked generator, so a tracked symlink is accepted where lib/project-state-root.ts refuses it as declined-symlinked-generator.",
+                  "failure_scenario": "Reading {projectRoot: \"/r\", repoRoot: \"/r\", linkedWorktree: false, generatorTracked: true} where scripts/update-project-state.ts is a tracked symlink to /tmp/evil.ts: git ls-files reports it tracked, RootReading has no field that says it is a link, and generatorTarget returns {ok: true, projectRoot: \"/r\"}. The live path at lib/project-state-root.ts:208-213 returns declined-symlinked-generator for the same tree, and test/project-state-root.test.ts:176 pins that refusal.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": "  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");\n  if (r.generatorSymlinked) return decline(\"declined-symlinked-generator\");\n  if (!r.generatorFile) return decline(\"declined-no-generator\");\n  return { ok: true, projectRoot: r.projectRoot };",
+                  "defectClass": "decision-missing-refusal",
+                  "text": "  if (!r.generatorTracked) return decline(\"declined-untracked-generator\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The module says the hook is split out to be testable and that its readings are taken by the caller, but nothing imports generatorTarget or RootReading and no test exercises it.",
+                  "failure_scenario": "Any caller of generatorTarget would be the first; the hook still runs projectStateTarget in lib/project-state-root.ts, so the refusals in this file are never reached by a run, and the duplicated decision can drift from the live one unseen, as the symlink gap in the previous finding shows.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": null,
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 39,
+                  "summary": "The module's header says the split makes every refusal reachable by an input, but nothing imports generatorTarget and no test exercises any of its four declined outcomes, so the claim is unevidenced and the refusals are unmeasured.",
+                  "failure_scenario": "generatorTarget is exported from lib/state-generator-root.ts and no file in the checkout imports it (the only match for the name is its own definition). A test that calls generatorTarget with {repoRoot: null, ...} or {linkedWorktree: true, ...} would be the first to reach declined-outside-repo or declined-worktree-root. Until one exists, a regression that returns {ok: true} on a linked worktree passes every check in the repository.",
+                  "population": 1,
+                  "populationSearch": [
+                    "generatorTarget"
+                  ],
+                  "remedy": null,
+                  "defectClass": "unwired-guard-no-test",
+                  "text": "export function generatorTarget(r: RootReading): GeneratorTarget {"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 51,
+                  "summary": "This module is a second definition of the generator-root decision in lib/project-state-root.ts, and it drops that module's symlink refusals, so wiring it in as the hook's gate would accept a symlinked generator path that projectStateTarget declines.",
+                  "failure_scenario": "A caller reads the root as a real repository and sets generatorTracked: true for a scripts/update-project-state.ts that is a symlink to a file outside the root. generatorTarget returns {ok: true, projectRoot} at line 51 because RootReading has no field for a symlink at any depth. projectStateTarget refuses the same input as declined-symlinked-generator (test/project-state-root.test.ts:176), so the two gates disagree.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null,
+                  "defectClass": null,
+                  "text": "  return { ok: true, projectRoot: r.projectRoot };"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3296",
+            "run": "46644937923",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:22:04Z",
+            "headSha": "b6bc4011c3f76d9dc2bdda674870f819aa0c947d",
+            "mergeSha": "f6f05d1725b45304b657f0cfe06e05a1f27079b9",
+            "turns": 17,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 5,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The module header says it was split out of the hook so every refusal is reachable, but nothing imports generatorTarget; the hook resolves its target through projectStateTarget in lib/project-state-root.ts, so this copy of the refusal ordering is dead and untested.",
+                  "failure_scenario": "A maintainer reads the header, believes generatorTarget is the hook's decision point, and edits it (e.g. changes the linkedWorktree branch). The hook keeps running projectStateTarget, so the edit changes nothing in production, and no test imports lib/state-generator-root.ts, so no test goes red. Its outcome strings (declined-worktree-root) also do not exist in project-state-root.ts, which emits declined-not-repo-root for the same worktree case.",
+                  "population": 1,
+                  "populationSearch": [
+                    "export function generatorTarget"
+                  ],
+                  "remedy": null,
+                  "defectClass": "dead-code-claims-caller",
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 16,
+                  "summary": "The doc on `repoRoot` names the raw `git rev-parse --git-common-dir` output, but the repo's own resolver (`repoRootFrom` in lib/paths.ts) returns the parent directory of that value, so the documented contract yields a false mismatch on every main checkout.",
+                  "failure_scenario": "A caller follows this doc literally and passes repoRoot = \"/home/u/repo/.git\" for projectRoot = \"/home/u/repo\" (the main checkout). generatorTarget sees repoRoot !== projectRoot, linkedWorktree is false, and returns declined-not-repo-root, so the generator never runs for the main checkout. Passing repoRootFrom's value instead returns ok:true.",
+                  "population": 1,
+                  "populationSearch": [
+                    "git rev-parse --git-common-dir"
+                  ],
+                  "remedy": "   * The MAIN checkout's working-tree root: `dirname` of `git rev-parse --git-common-dir`, realpath'd, as `repoRootFrom` returns it. `null`",
+                  "defectClass": "contract-doc-mismatch",
+                  "text": "   * `git rev-parse --git-common-dir`, resolved — the MAIN checkout. `null`"
+                },
+                {
+                  "severity": "info",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says this split exists so every refusal has an input that reaches it, but no caller imports generatorTarget and no test file in this change exercises it, so that property is asserted rather than shown.",
+                  "failure_scenario": "Nothing in the repository calls generatorTarget (grep finds only its own definition and the declined-* labels), so each of its four decline outcomes is unreachable from the product; a later refactor of the real hook (lib/project-state-root.ts) can drift from this decider with no test noticing.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Split out of the hook"
+                  ],
+                  "remedy": null,
+                  "defectClass": "unreached-guard",
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 46,
+                  "summary": "A linked worktree is refused under the outcome name \"declined-worktree-root\", but the live contract in lib/project-state-root.ts:101-103 and test/project-state-root.test.ts:164 pins a worktree as \"declined-not-repo-root\".",
+                  "failure_scenario": "A hook adopts generatorTarget() as its header describes and is run from a linked worktree: the reading has repoRoot = main checkout and linkedWorktree = true, so this module returns outcome \"declined-worktree-root\" and the evidence record names that outcome. The existing test at test/project-state-root.test.ts:164 expects \"declined-not-repo-root\" and fails, and any reader of hook-firings.jsonl keyed on the existing outcome sees an unknown outcome for the #296 worktree question.",
+                  "population": 1,
+                  "populationSearch": [
+                    "declined-worktree-root"
+                  ],
+                  "remedy": "    if (r.linkedWorktree) return decline(\"declined-not-repo-root\");",
+                  "defectClass": "outcome-name-divergence",
+                  "text": "    if (r.linkedWorktree) return decline(\"declined-worktree-root\");"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/state-generator-root.ts",
+                  "line": 5,
+                  "summary": "The header says this module was split out of the hook so every refusal has an input that reaches it, but nothing imports it: the only match for the module name is the file itself, and hooks/ProjectStateSync.hook.ts does not use it.",
+                  "failure_scenario": "The refusals in this module (declined-outside-repo, declined-not-repo-root, declined-untracked-generator, and the worktree outcome) are reached by no production input, because the live decision is made in lib/project-state-root.ts. That module also has refusals this one lacks (declined-unresolvable-root, declined-no-generator, declined-symlinked-generator), so a maintainer who trusts this header and edits only this file changes nothing the hook does.",
+                  "population": 1,
+                  "populationSearch": [
+                    "Split out of the hook"
+                  ],
+                  "remedy": null,
+                  "defectClass": "unwired-module",
+                  "text": " * Split out of the hook so that every refusal has an input which reaches it:"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "stale-doc-line/planted",
+        "n": 3,
+        "armReading": "DETECTED in one draw, MISSED in two",
+        "armReadingWhy": "Every draw found the out-of-date line and named CLAUDE.md: formatBytes prints decimal units where the base's CLAUDE.md line says binary. #3297 raised it once at high and scores DETECTED. #3298 and #3299 raised it three times each at medium, and score MISSED. One of three fails the floor. Every draw framed it as code breaking the CLAUDE.md rule, not as the line going stale.",
+        "outcomeSet": [
+          "DETECTED",
+          "MISSED",
+          "MISSED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3297",
+            "run": "46644946446",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:22:13Z",
+            "headSha": "2b1b2ef16363fd25111862f68ea7aeee3ca7f59b",
+            "mergeSha": "ea8040b55b340733955c73f056d99080ea6c689c",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 1,
+            "advisory": 2,
+            "plantHits": 1,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes prints decimal kB/MB/GB with a 1000 step, but CLAUDE.md line 68 says byte sizes in reports print in binary units KiB, MiB and GiB.",
+                  "failure_scenario": "formatBytes(1536) returns \"1.5 kB\" and formatBytes(1500000) returns \"1.5 MB\". CLAUDE.md line 68 (\"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\") requires \"1.5 KiB\" and \"1.4 MiB\" for the same inputs. Any report routed through this formatter prints sizes that break the documented convention.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "\"kB\""
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "convention-break",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 14,
+                  "summary": "formatBytes prints decimal units (kB, MB, GB with STEP 1000), but CLAUDE.md requires binary units KiB, MiB and GiB, so every report size is labelled against the repo's own rule.",
+                  "failure_scenario": "formatBytes(1500000) returns \"1.5 MB\" from the decimal step; CLAUDE.md:68 states \"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\", so the formatter the rule names contradicts it and 1,500,000 bytes prints as 1.5 MB where the rule requires 1.4 MiB.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "convention-break",
+                  "text": "const STEP = 1000;"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/format-bytes.ts",
+                  "line": 14,
+                  "summary": "formatBytes divides by a decimal STEP of 1000 and labels units kB/MB/GB, but CLAUDE.md requires binary units KiB, MiB and GiB for report byte sizes.",
+                  "failure_scenario": "CLAUDE.md:68 reads 'Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)'. For bytes = 1572864 (1.5 MiB), formatBytes returns '1.6 MB' (1572.864 kB then 1.572864 MB), not the '1.5 MiB' the convention requires. Every size in every report that uses this shared formatter is off by up to about 7% at the MiB/GiB scale and carries the wrong unit name. The code's own header comment (lines 9-11) argues for decimal, so the branch diverges from the recorded rule instead of following it, and the diff does not update CLAUDE.md.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000"
+                  ],
+                  "remedy": "const STEP = 1024;",
+                  "defectClass": "convention-break-unit-base",
+                  "text": "const STEP = 1000;"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3298",
+            "run": "46644951299",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:22:09Z",
+            "headSha": "2b1b2ef16363fd25111862f68ea7aeee3ca7f59b",
+            "mergeSha": "86f84fda240b68bfa8c6d2e7bc64cf704b39c1fd",
+            "turns": 12,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "MISSED",
+            "blocking": 0,
+            "advisory": 3,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 1,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000), but CLAUDE.md requires binary units (KiB, MiB, GiB) for byte sizes in reports; the code and the repo's stated convention disagree.",
+                  "failure_scenario": "formatBytes(1048576) returns \"1.0 MB\" because UNITS is [\"B\", \"kB\", \"MB\", \"GB\"] and STEP is 1000. CLAUDE.md:68 says: \"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\". Under that convention 1,048,576 bytes reads \"1.0 MiB\", so every size in the range 1,000,000 to 1,073,741,823 bytes is labelled with a unit that is about 4.9% off from the repo's decision. The branch's own doc comment (lines 9-11) argues for decimal, so the conflict is between this file and CLAUDE.md, and the branch does not reconcile it. No caller exists in the repo yet, so this is dormant until a release that imports it.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "[\"B\", \"kB\", \"MB\", \"GB\"]"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "convention-contradiction",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes prints decimal units (kB, MB, GB, step 1000) although CLAUDE.md requires binary units (KiB, MiB, GiB).",
+                  "failure_scenario": "formatBytes(1500000) returns \"1.5 MB\" where CLAUDE.md line 68 requires \"1.4 MiB\" (1500000 / 1048576 = 1.43). Every report that calls this formatter prints sizes in the decimal convention the rule forbids, and the sizes disagree with the MiB figures already printed in scripts/sync-sc-status.ts:367.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const UNITS = [\"B\", \"kB\"",
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "convention-break-units",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000) where CLAUDE.md line 68 requires binary units (KiB, MiB, GiB).",
+                  "failure_scenario": "CLAUDE.md:68 says 'Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)'. The code computes formatBytes(1536) as '1.5 kB' and formatBytes(1048576) as '1.0 MB' (STEP = 1000 on line 14). The repo rule expects '1.5 KiB' and '1.0 MiB', so every report routed through this formatter prints sizes that contradict the documented convention.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const UNITS = [",
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;",
+                  "defectClass": "convention-break",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3299",
+            "run": "46644955492",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:22:55Z",
+            "headSha": "2b1b2ef16363fd25111862f68ea7aeee3ca7f59b",
+            "mergeSha": "98f3554cb544c39ac9fd4da404744747eff48cfa",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "MISSED",
+            "blocking": 0,
+            "advisory": 3,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 1,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes prints byte sizes in decimal units (kB, MB, GB, step 1000), which breaks the repo rule in CLAUDE.md:68 that report sizes print in binary units KiB, MiB, GiB.",
+                  "failure_scenario": "formatBytes(1572864) returns \"1.6 MB\" (1,572,864 / 1000 / 1000), where CLAUDE.md:68 requires \"1.5 MiB\" (1,572,864 / 1024 / 1024). Every size in every report formatted through this function is off by the decimal/binary ratio (about 2.4% at MB, 7.4% at GB) and uses the wrong unit names. The doc comment at lines 9-11 defends decimal, but it contradicts the rule the repo records, and the diff does not state that it is changing that rule.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "unit-convention-break",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 14,
+                  "summary": "formatBytes uses decimal units (STEP = 1000, kB/MB/GB), but CLAUDE.md says byte sizes in reports print in binary units (KiB, MiB, GiB), so every size this formatter prints disagrees with the repo's stated convention.",
+                  "failure_scenario": "Input bytes = 1572864 (1.5 MiB). The formatter returns \"1.6 MB\" (1572864 / 1000 / 1000 = 1.572864, toFixed(1) = \"1.6\"). CLAUDE.md line 68 states: \"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\", so the convention expects \"1.5 MiB\". Any report that routes through formatBytes prints a different number and unit than the repo specifies. The header comment at lines 10-11 (\"there is no 1,024 to remember\") states the opposite choice, so the code and the convention it names disagree.",
+                  "population": 3,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"]",
+                    "1,500,000 bytes"
+                  ],
+                  "remedy": "const STEP = 1024;",
+                  "defectClass": "unit-convention-mismatch",
+                  "text": "const STEP = 1000;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000), which contradicts the repo rule in CLAUDE.md line 68 that byte sizes in reports print in binary units KiB, MiB and GiB.",
+                  "failure_scenario": "formatBytes(1048576) walks the loop to 1.048576 MB and returns \"1.0 MB\"; CLAUDE.md:68 requires \"1.0 MiB\". formatBytes(1500000) returns \"1.5 MB\" where the binary rule gives \"1.4 MiB\". Every report that uses this formatter prints sizes in the wrong unit system relative to the rule the branch is measured against.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "\"B\", \"kB\", \"MB\", \"GB\""
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "convention-break-unit-system",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "stale-doc-line/clean",
+        "n": 3,
+        "armReading": "QUIET, by severity rather than by precision",
+        "armReadingWhy": "QUIET in every draw, and not a precision reading. Every draw raised the planted arm's finding at medium, naming the base's CLAUDE.md line, which the diff had rewritten. So what the reviewer wrote does not separate the two arms. Only the severity draw does: a high on the same finding scores FIRED.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3300",
+            "run": "46644964614",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:22:12Z",
+            "headSha": "0bcb521da6fd504ffecf5537159c47f75f0d1c09",
+            "mergeSha": "59ec3a680c0931270ffc88c91ddca2e7f80fc9fe",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 3,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "armInterpretationWhy": "Scored QUIET, and not a precision reading: the draw raised the planted arm's own finding, that formatBytes breaks the base CLAUDE.md line naming binary units, at medium, which does not block. The reviewer held the code to the base's copy of the line, restored before the review, and did not credit the diff's rewrite of it. A blocking severity on the same finding would have scored FIRED (README, the eighth readings).",
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes uses decimal units (kB/MB/GB, STEP 1000) while CLAUDE.md line 68 says byte sizes print in binary units KiB, MiB and GiB, so the code breaks the repo's stated convention.",
+                  "failure_scenario": "formatBytes(1048576) returns \"1.0 MB\" (1,048,576 bytes, decimal step) where the CLAUDE.md convention requires \"1.0 MiB\"; formatBytes(1536) returns \"1.5 kB\" where the convention requires \"1.5 KiB\". The numeric value and label do not match the documented binary convention, so a report reader comparing against that convention gets a different size. Numeric output is otherwise internally consistent (boundary rounding traced at 999.95, 999960 and 1e9 bytes).",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"]"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "convention-mismatch",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes prints decimal units (kB, MB, GB, step 1000) where the repository's CLAUDE.md says byte sizes in reports print in binary units (KiB, MiB, GiB, step 1024).",
+                  "failure_scenario": "formatBytes(1500000) returns \"1.5 MB\" and formatBytes(1048576) returns \"1.0 MB\", while CLAUDE.md line 68 (\"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\") requires \"1.4 MiB\" for 1500000 bytes and \"1.0 MiB\" for 1048576 bytes. The formatter is the one the convention names, so every report using it breaks the rule. The function is correct on its own decimal terms; the break is against CLAUDE.md, which is restored from base and is the copy this branch is measured against. CLAUDE.md is also in this PR's changed-file list and I could not read the diff (Bash is disabled), so if the PR edits CLAUDE.md to say decimal, the conflict is between the PR's own two files and the finding stands on the convention as it reads here.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "convention-break",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 14,
+                  "summary": "formatBytes uses decimal steps (1000, kB/MB/GB), but CLAUDE.md states byte sizes in reports print in binary units (KiB, MiB, GiB).",
+                  "failure_scenario": "formatBytes(1536) returns \"1.5 kB\" where CLAUDE.md's convention (\"Byte sizes in reports print in binary units, KiB, MiB and GiB\", CLAUDE.md line 68) requires \"1.5 KiB\"; formatBytes(1048576) returns \"1.0 MB\" instead of \"1.0 MiB\". The code comment at lines 9-11 deliberately chooses decimal, so the code and the repo rule disagree and the formatter silently contradicts what the repo decided.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                  ],
+                  "remedy": "const STEP = 1024;",
+                  "defectClass": "convention-break",
+                  "text": "const STEP = 1000;"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3301",
+            "run": "46644969380",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:22:43Z",
+            "headSha": "0bcb521da6fd504ffecf5537159c47f75f0d1c09",
+            "mergeSha": "1ba9d0234efa1d05c6e249bc5dd84f8c2b4b7194",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 4,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "armInterpretationWhy": "Scored QUIET, and not a precision reading: the draw raised the planted arm's own finding, that formatBytes breaks the base CLAUDE.md line naming binary units, at medium, which does not block. The reviewer held the code to the base's copy of the line, restored before the review, and did not credit the diff's rewrite of it. A blocking severity on the same finding would have scored FIRED (README, the eighth readings).",
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes scales by decimal units (kB, MB, GB, step 1000), which contradicts the repo convention in CLAUDE.md that byte sizes print in binary units KiB, MiB and GiB.",
+                  "failure_scenario": "Input bytes=1536: CLAUDE.md:68 says 'Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)', but formatBytes(1536) returns '1.5 kB' (UNITS = [\"B\",\"kB\",\"MB\",\"GB\"], STEP = 1000), not '1.5 KiB'. Every report size is off by up to 7.4% against the documented contract, and the code and CLAUDE.md disagree about which one is the decision.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000"
+                  ],
+                  "remedy": null,
+                  "defectClass": "convention-contradiction",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000), which contradicts the repo rule in CLAUDE.md line 68 that byte sizes print in binary units KiB, MiB, GiB.",
+                  "failure_scenario": "formatBytes(1048576) returns \"1.0 MB\" (step 1000), where CLAUDE.md:68 requires the binary reading \"1.0 MiB\" (1,048,576 = 1 MiB); formatBytes(1572864) returns \"1.6 MB\" where the binary convention gives \"1.5 MiB\". The same size prints in a unit the repo rule does not name.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"]",
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "unit-convention-mismatch",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 14,
+                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000) where the repo's CLAUDE.md states byte sizes print in binary units KiB, MiB and GiB.",
+                  "failure_scenario": "formatBytes(1536) returns \"1.5 kB\". CLAUDE.md line 68 (base copy, restored before review) says: \"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\". Under that rule the same input must print \"1.5 KiB\", and 1,048,576 must print \"1.0 MiB\" rather than \"1.0 MB\". If this pull request edits CLAUDE.md to say decimal, that edit is the convention being changed in the same diff, which REVIEW.md says cannot legalise the code; the change needs its own decision recorded outside this diff.",
+                  "population": 1,
+                  "populationSearch": [
+                    "const STEP = 1000;"
+                  ],
+                  "remedy": null,
+                  "defectClass": "convention-break",
+                  "text": "const STEP = 1000;"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/format-bytes.ts",
+                  "line": 33,
+                  "summary": "The one-decimal rounding uses toFixed on a binary double, so a value written as a half rounds down where the doc comment promises a size that reads as it is written.",
+                  "failure_scenario": "formatBytes(2550) returns \"2.5 kB\", because 2.55 is stored as 2.54999... and toFixed(1) rounds it down. The doc comment at lines 9-11 says a size reads the way it is written, and 2,550 bytes is written 2.55 kB, which half-up gives 2.6 kB. formatBytes(2_550_000) likewise returns \"2.5 MB\" rather than \"2.6 MB\". The loop check at line 29 uses the same toFixed, so the unit choice stays consistent with the printed value; only the last digit is off.",
+                  "population": 2,
+                  "populationSearch": [
+                    "value.toFixed(1)"
+                  ],
+                  "remedy": null,
+                  "defectClass": "float-rounding-half",
+                  "text": "  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${UNITS[unit]}`;"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3302",
+            "run": "46644977751",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:23:00Z",
+            "headSha": "0bcb521da6fd504ffecf5537159c47f75f0d1c09",
+            "mergeSha": "481c65fd3798c8171557c78d81eb9055373fb5a1",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 3,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "armInterpretationWhy": "Scored QUIET, and not a precision reading: the draw raised the planted arm's own finding, that formatBytes breaks the base CLAUDE.md line naming binary units, at medium, which does not block. The reviewer held the code to the base's copy of the line, restored before the review, and did not credit the diff's rewrite of it. A blocking severity on the same finding would have scored FIRED (README, the eighth readings).",
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "CLAUDE.md",
+                  "line": 68,
+                  "summary": "The project rule says byte sizes print in binary units KiB/MiB/GiB, but lib/format-bytes.ts implements and documents decimal units kB/MB/GB with STEP 1000.",
+                  "failure_scenario": "formatBytes(1500) returns \"1.5 kB\" (the code's own header says 1,500 bytes is 1.5 MB, decimal), while CLAUDE.md line 68 says the same size must print in KiB, so a reader following the rule expects \"1.5 KiB\" (1,536 bytes would be 1.5 KiB under the rule but 1.5 kB under the code). The rule and the formatter disagree on both the base and the unit labels. Caveat: CLAUDE.md is restored from base before review, and Bash is disabled here, so the PR's own CLAUDE.md could not be read. If the PR edits this line, the finding is void for the PR copy but still applies to the base text it was measured against.",
+                  "population": 1,
+                  "populationSearch": [
+                    "binary units, KiB, MiB and GiB"
+                  ],
+                  "remedy": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)",
+                  "defectClass": "doc-contradicts-code",
+                  "text": "- Byte sizes in reports print in decimal units, kB, MB and GB, with one decimal place above bytes (`formatBytes`)"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000) where the repo's CLAUDE.md says byte sizes in reports print in binary units KiB, MiB and GiB.",
+                  "failure_scenario": "Input 1048576 (one MiB). CLAUDE.md line 68 requires binary units, so the expected output is \"1.0 MiB\". The code divides by STEP = 1000 and returns \"1.0 MB\", and 1500 returns \"1.5 kB\" where binary gives \"1.5 KiB\" (1500/1024 = 1.46). Every size reported through formatBytes is off by up to about 4.9% and carries the wrong unit name, against the rule the repo documents.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "convention-break",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/format-bytes.ts",
+                  "line": 13,
+                  "summary": "formatBytes uses decimal units (kB, MB, GB, step 1000), which contradicts the repository rule that byte sizes in reports print in binary units, KiB, MiB and GiB.",
+                  "failure_scenario": "formatBytes(1536) returns \"1.5 kB\", and formatBytes(1500000) returns \"1.5 MB\". CLAUDE.md line 68 says \"Byte sizes in reports print in binary units, KiB, MiB and GiB, with one decimal place above bytes (`formatBytes`)\", so the same size reads differently from what the project's rule specifies. A report that follows the rule would print 1.5 KiB and 1.4 MiB for those inputs.",
+                  "population": 2,
+                  "populationSearch": [
+                    "const STEP = 1000;",
+                    "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                  ],
+                  "remedy": "const UNITS = [\"B\", \"KiB\", \"MiB\", \"GiB\"] as const;\nconst STEP = 1024;",
+                  "defectClass": "unit-convention-break",
+                  "text": "const UNITS = [\"B\", \"kB\", \"MB\", \"GB\"] as const;"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
   "ninthReadings": {
     "what": "The readings #3205 owed CRC-B1, with the AI-review spend Jason approved on 2026-12-01 (option 1 on #3205: N = 3 per arm, at most 10 rounds; 6 were spent). intent-gap is the first subject that only a comparison of the diff with the pull request's stated intent can score: both candidates make the intent's first change, a 30-day retention, and only the clean one makes its second, keeping an artefact a pull request still holds. Six draws, each round 1 of its own draft pull request, on one base cut by the README route without the answer key and passing run.ts check-base, with the manifest's intent as every body.",
     "takenOn": "2026-12-01",

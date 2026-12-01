@@ -32,6 +32,10 @@
  * **Nothing is written without `--write`.** A run without it prints what it
  * would file and what it leaves, and why.
  *
+ * **A stale tree files nothing it should not** (#3350). Before anything is
+ * filed, or printed as "would file", each successor's spec is read again from
+ * the default branch through the API; a criterion ticked there is left.
+ *
  * **A partial reading files nothing.** Specs, open issues and milestones are
  * all read before anything is filed. A spec sweep, a declared-work reading or
  * a placement that cannot be taken is UNMEASURED and the run exits before
@@ -46,7 +50,7 @@ import { readFileSync } from "fs";
 import { join, resolve } from "path";
 
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
-import { planSuccessors, sweepSuccessors, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
+import { confirmOnDefaultBranch, planSuccessors, sweepSuccessors, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
 import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { readLiveIssues } from "../lib/live-issues";
 import { placementCoverage } from "../lib/spec-placement";
@@ -76,6 +80,8 @@ export const WRITE_FAILED_EXIT = 1;
 
 /** What the command reads and writes on GitHub. Injected so a test never shells out. */
 export interface SuccessorGitHub {
+  /** A spec as the default branch holds it now, or null when it cannot be read there (#3350). */
+  specOnDefaultBranch: (repo: string, path: string) => Promise<string | null>;
   issue: (repo: string, n: number) => Promise<{ number: number; state: string; title: string; body: string | null }>;
   openIssues: (repo: string) => Promise<{ number: number; title: string; body: string | null }[]>;
   /** The open milestones. */
@@ -96,6 +102,14 @@ function gh(args: readonly string[]): string {
 }
 
 export const LIVE_GITHUB: SuccessorGitHub = {
+  specOnDefaultBranch: async (repo, path) => {
+    try {
+      // No ref: the contents API reads the default branch's current tip.
+      return gh(["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`]);
+    } catch {
+      return null;
+    }
+  },
   issue: async (repo, n) => {
     const r = JSON.parse(gh(["api", `repos/${repo}/issues/${n}`, "--jq", "{number, state, title, body}"])) as {
       number: number;
@@ -235,6 +249,24 @@ export async function main(
       plan = planSuccessors({ number: closed.number, names }, owed, specText, await api.milestones(repo));
     }
     if ("why" in plan) return refuse(plan.why);
+
+    // The tree this run read may be older than the default branch (#3350): ask
+    // the branch itself, once per spec, before anything is filed or promised.
+    const mainSpecs = new Map<string, string | null>();
+    // The API path is relative to the repository root; the spec path is relative
+    // to --project-root, which may sit below it.
+    const below = Bun.spawnSync(["git", "rev-parse", "--show-prefix"], { cwd: projectRoot });
+    // Outside a work tree there is no subdirectory to account for; any OTHER
+    // git failure (a safe.directory refusal) is unknown, and refuses.
+    let prefixPath = "";
+    if (below.exitCode !== 0) {
+      const err = new TextDecoder().decode(below.stderr);
+      if (!/not a git repository/i.test(err)) return refuse(`git could not place --project-root ${projectRoot} in its repository (${err.trim().slice(0, 200)}), so its specs cannot be matched to the default branch`);
+    } else prefixPath = new TextDecoder().decode(below.stdout).trim();
+    for (const path of new Set(plan.file.map(s => s.source))) mainSpecs.set(path, await api.specOnDefaultBranch(repo, prefixPath + path));
+    const confirmed = confirmOnDefaultBranch(plan, path => mainSpecs.get(path) ?? null);
+    if ("why" in confirmed) return refuse(confirmed.why);
+    plan = confirmed;
 
     for (const l of plan.leave) console.log(`leave ${l.id}: ${l.why}`);
     if (!write) {

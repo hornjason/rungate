@@ -34,7 +34,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { PLACEMENT_MEANINGS_HEADING, parsePlacementRows } from "../lib/spec-placement";
+import { PLACEMENT_MEANINGS_HEADING, outsidePhases, parsePlacementRows } from "../lib/spec-placement";
 
 const REPO = join(import.meta.dir, "..");
 const SPEC = "specs/CODE-REVIEW-CONVERGENCE-SPEC.md";
@@ -1093,18 +1093,22 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: every criterion has exactly one
 
   // #2790 review: the spec says a value must be in the meanings table's first
   // column, so the test reads that column rather than a list of its own.
-  const meaningValues = (src: string): string[] => {
+  // #3146: the reason cell comes from the same walk, so the two readings below
+  // cannot disagree about which line is a row.
+  const meaningRows = (src: string): { value: string; reason: string }[] => {
     const lines = src.split("\n");
     const start = lines.findIndex(l => l.startsWith(PLACEMENT_MEANINGS_HEADING));
     expect(start, "the meanings section is gone or renamed — rename it here too").toBeGreaterThan(-1);
-    const out: string[] = [];
+    const out: { value: string; reason: string }[] = [];
     for (let i = start + 1; i < lines.length && !/^#{1,3} /.test(lines[i]!); i++) {
       const l = lines[i]!;
       if (!l.startsWith("| ") || l.startsWith("|---") || lines[i + 1]?.startsWith("|---")) continue;
-      out.push((l.split("|")[1] ?? "").replaceAll("*", "").trim());
+      const cells = l.split("|");
+      out.push({ value: (cells[1] ?? "").replaceAll("*", "").trim(), reason: cells.slice(2, -1).join("|") });
     }
     return out;
   };
+  const meaningValues = (src: string): string[] => meaningRows(src).map(r => r.value);
 
   /** Each placement value the document's criteria carry that its meanings table does not define. */
   const undefinedPlacements = (src: string): string[] => {
@@ -1119,6 +1123,68 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: every criterion has exactly one
     const withoutPhase5 = body!.replace(/^\| \*\*Phase 5\*\* \|.*\n/m, "");
     expect(withoutPhase5).not.toBe(body);
     expect(undefinedPlacements(withoutPhase5)).toEqual(["Phase 5"]);
+  });
+
+  // #3146 (ADR-034): a criterion placed outside every phase stays there for
+  // the reason its meanings row gives, so that row names it. Nothing else
+  // would notice a missing reason: `criterion-coverage` and `declared-work`
+  // both stop asking for an issue (`DECLARED_OUTSIDE_PHASES` in
+  // lib/spec-placement.ts). Only the two rows whose reason concerns particular
+  // criteria are read. "Not observable here" describes a class of statement,
+  // and "Done" is a tick, so neither row names its members.
+  // The set is derived from `outsidePhases`, the predicate the engine uses, so a
+  // new Blocked or Not adopted spelling is read without editing a list here.
+  const isReasoned = (placement: string): boolean =>
+    outsidePhases(placement) !== null &&
+    "outside" in (outsidePhases(placement) as object) &&
+    !placement.startsWith("Not observable here");
+  const REASONED = [...new Set(rows(body!).map(r => r.placement))].filter(isReasoned);
+
+  /** Each criterion placed under a REASONED value whose meanings row names it neither by its whole id nor by the short form the row writes, the id without its prefix. */
+  const unexplained = (src: string): string[] => {
+    const reasons = meaningRows(src);
+    return rows(src)
+      .filter(r => isReasoned(r.placement))
+      .flatMap(r => {
+        const reason = reasons.find(m => m.value === r.placement)?.reason ?? "";
+        return r.ids.filter(
+          id => !new RegExp(`(?<![\\w-])(?:CRC-)?${id.slice("CRC-".length)}(?![\\w-])`).test(reason),
+        );
+      });
+  };
+
+  test("every criterion placed Blocked or Not adopted is named in its meanings row's reason", () => {
+    for (const v of REASONED) {
+      expect(meaningValues(body!), `the "${v}" meanings row is gone or renamed — rename it here too`).toContain(v);
+    }
+    expect(
+      rows(body!).filter(r => isReasoned(r.placement)).flatMap(r => r.ids).length,
+      "nothing is placed under the reasoned values, so the case below is over nothing",
+    ).toBeGreaterThan(3);
+    expect(
+      unexplained(body!),
+      "criteria placed outside every phase whose meanings row does not say why they are there. " +
+        "Name each one in that row's reason cell, with the record that put it there.",
+    ).toEqual([]);
+
+    // The same reading over a planted copy: the first phase-placed criterion,
+    // moved to Blocked with no reason given, is refused by name.
+    const victim = rows(body!).find(r => /^Phase \d$/.test(r.placement))!;
+    const id = victim.ids[0]!;
+    const planted = body!.replace(
+      new RegExp(`(- \\[[ xX]\\] ${id}:.*\\n(?: {6}.*\\n)*? {6}placement: )${victim.placement}`),
+      `$1${REASONED[0]}`,
+    );
+    expect(planted, `the plant did not move ${id}`).not.toBe(body);
+    expect(unexplained(planted)).toEqual([id]);
+
+    // A Blocked spelling no list here knows, defined with an empty reason, is
+    // refused too: the set comes from `outsidePhases`, not from two literals.
+    const respelled = planted
+      .replace(`placement: ${REASONED[0]}`, "placement: Blocked — waiting")
+      .replace(/^(\| \*\*Phase 5\*\* \|.*\n)/m, "$1| **Blocked — waiting** | |\n");
+    expect(respelled).not.toBe(planted);
+    expect(unexplained(respelled)).toContain(id);
   });
 
   test("a missing and a duplicated placement are both caught, so the cases above can fail", () => {

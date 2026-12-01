@@ -56,9 +56,11 @@ import { buildConsumerIntakeWorkflow } from "./consumer-intake-workflow";
 import { buildCriterionLabelWorkflow } from "./criterion-label-workflow";
 import { buildClosingReferencesWorkflow } from "./closing-references-workflow";
 import { buildIntakeWorkflow } from "./intake-workflow";
+import { buildCiReadingWorkflow } from "./ci-reading-workflow";
 import { buildBoardReadyWorkflow } from "./board-ready-workflow";
 import { buildBoardFlowWorkflow } from "./board-flow-workflow";
 import { buildBoardIntakeWorkflow } from "./board-intake-workflow";
+import { buildSecurityReviewWorkflow, codeqlEnabled } from "./security-review-workflow";
 import { CI_SUITE_FETCH_DEPTH, baseRefFetchDepth } from "../ci-history-depth";
 import { CLAUDE_CODE_ACTION } from "../claude-code-action";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
@@ -293,30 +295,48 @@ export function safeDir(dirPath: string, label: string, actions: string[]): void
   actions.push(`CREATED: ${label}/`);
 }
 
-function loadHarnessConfig(root: string): any {
+export function loadHarnessConfig(root: string): any {
   const dirConfig = join(root, ".claude", "rungate", "config.json");
   if (existsSync(dirConfig)) {
+    // A file that exists and does not parse is a refusal, never an absent
+    // config: reading it as absent drops every setting in it, `ci.reviewPin`
+    // among them, and the scaffold exits 0 having ignored the pin (#3331).
+    let config: any;
     try {
-      const config = JSON.parse(readFileSync(dirConfig, "utf-8"));
-      // The split moved roles out of config.json into roles.json. Callers
-      // (buildAgentMeta) still read `.roles` off one object, so re-attach it
-      // here — otherwise every project on the directory layout silently falls
-      // back to DEFAULT_AGENT_META and its role config is ignored.
-      const rolesPath = join(root, ".claude", "rungate", "roles.json");
-      if (existsSync(rolesPath)) {
-        try {
-          const roles = JSON.parse(readFileSync(rolesPath, "utf-8"));
-          if (roles && typeof roles === "object" && !Array.isArray(roles)) {
-            config.roles = { ...(config.roles || {}), ...roles };
-          }
-        } catch {}
-      }
-      return config;
-    } catch {}
+      config = JSON.parse(readFileSync(dirConfig, "utf-8"));
+    } catch (err) {
+      throw new Error(`${dirConfig} could not be parsed (${(err as Error).message}), so none of its settings, ci.reviewPin included, can be read. Fix the file; the scaffold will not run on a guess.`);
+    }
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error(`${dirConfig} must hold a JSON object, not ${config === null ? "null" : Array.isArray(config) ? "an array" : typeof config}, so none of its settings, ci.reviewPin included, can be read.`);
+    }
+    // The split moved roles out of config.json into roles.json. Callers
+    // (buildAgentMeta) still read `.roles` off one object, so re-attach it
+    // here — otherwise every project on the directory layout silently falls
+    // back to DEFAULT_AGENT_META and its role config is ignored.
+    const rolesPath = join(root, ".claude", "rungate", "roles.json");
+    if (existsSync(rolesPath)) {
+      try {
+        const roles = JSON.parse(readFileSync(rolesPath, "utf-8"));
+        if (roles && typeof roles === "object" && !Array.isArray(roles)) {
+          config.roles = { ...(config.roles || {}), ...roles };
+        }
+      } catch {}
+    }
+    return config;
   }
   const p = join(root, ".claude", "rungate.json");
   if (!existsSync(p)) return null;
-  try { return JSON.parse(readFileSync(p, "utf-8")); } catch { return null; }
+  let legacy: any;
+  try {
+    legacy = JSON.parse(readFileSync(p, "utf-8"));
+  } catch (err) {
+    throw new Error(`${p} could not be parsed (${(err as Error).message}), so none of its settings, ci.reviewPin included, can be read. Fix the file; the scaffold will not run on a guess.`);
+  }
+  if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) {
+    throw new Error(`${p} must hold a JSON object, not ${legacy === null ? "null" : Array.isArray(legacy) ? "an array" : typeof legacy}, so none of its settings, ci.reviewPin included, can be read.`);
+  }
+  return legacy;
 }
 
 // ── AGENTS.md generation and updates ───────────────────────────
@@ -4783,6 +4803,18 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     version: harnessVersion(),
   });
 
+  // #1046, SC-2767: each merged pull request's CI breakdown, written to the
+  // run's job summary (Jason's 2026-11-16 decision). It calls the published
+  // CLI's `ci-reading`, first shipped in 0.8.51.
+  const ciReadingYml = buildCiReadingWorkflow({
+    runsOn,
+    checkout: actionRef("actions/checkout"),
+    setupBun: actionRef("oven-sh/setup-bun"),
+    setupBunWith: bunStep,
+    setupBunEnv: setupBunEnv("        "),
+    version: harnessVersion(),
+  });
+
   // #2166, ADR-014 row 4: new issues and pull requests onto the board. It
   // names no board: the published CLI prints board.id from the default
   // branch's config (#2173), and the add uses that node id.
@@ -4810,7 +4842,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // lib/conformity.ts reads back, and the two are held together by
   // test/ai-review-workflow.test.ts AC-1, which looks for the constant's
   // filename in what this loop actually wrote.
-  for (const [name, content] of [["ci.yml", ciYml], ["gates.yml", gatesYml], ["ai-review.yml", aiReviewYml], ["ai-review-unmeasured.yml", aiReviewUnmeasuredYml], ["adr-accepted.yml", adrAcceptedYml], ["closing-references.yml", closingReferencesYml], ["board-ready.yml", boardReadyYml], ["board-intake.yml", boardIntakeYml], ["intake.yml", intakeYml], ["specs-placed.yml", specsPlacedYml], ["consumer-intake.yml", consumerIntakeYml], ["criterion-label.yml", criterionLabelYml], ["board-flow.yml", boardFlowYml]] as const) {
+  for (const [name, content] of [["ci.yml", ciYml], ["gates.yml", gatesYml], ["ai-review.yml", aiReviewYml], ["ai-review-unmeasured.yml", aiReviewUnmeasuredYml], ["adr-accepted.yml", adrAcceptedYml], ["closing-references.yml", closingReferencesYml], ["board-ready.yml", boardReadyYml], ["board-intake.yml", boardIntakeYml], ["intake.yml", intakeYml], ["specs-placed.yml", specsPlacedYml], ["consumer-intake.yml", consumerIntakeYml], ["criterion-label.yml", criterionLabelYml], ["board-flow.yml", boardFlowYml], ["ci-reading.yml", ciReadingYml]] as const) {
     const label = `.github/workflows/${name}`;
     try {
       // Keyed by FILE, and the lookup is here because this loop is the only
@@ -4828,6 +4860,38 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     } catch (e) {
       actions.push(`REFUSED: ${(e as Error).message}`);
     }
+  }
+
+  // #3156, ADR-032 decisions 2 and 5: CodeQL, the separate security pass
+  // (CRC-C1), written beside ai-review and only where ci.codeql is true. Code
+  // scanning on a private repository needs a paid licence, so a tree that has
+  // not opted in would get a check that fails on every pull request. Outside
+  // the tuple above because that set is unconditional and
+  // test/release-guard.test.ts pins it as a literal; the name is spelled here
+  // for the same reason the tuple spells its names. A tree that has not opted
+  // in is told so: an absent file and no line about it read as a scaffold
+  // that never considered it.
+  if (codeqlEnabled(harness?.ci)) {
+    const securityReviewYml = buildSecurityReviewWorkflow({
+      runsOn,
+      branches: branches.map((b: unknown) => String(b)),
+      checkout: actionRef("actions/checkout"),
+      init: actionRef("github/codeql-action/init"),
+      analyze: actionRef("github/codeql-action/analyze"),
+    });
+    try {
+      writeManagedFile(join(workflowsDir, "security-review.yml"), securityReviewYml, ".github/workflows/security-review.yml", actions, { ...opts, workflowOverrides: declined, computedSubKeys: HARNESS_COMPUTED_SUBKEYS.get("security-review.yml") ?? new Map() }, {
+        body: workflowBody,
+        stamp: stampWorkflow,
+      });
+    } catch (e) {
+      actions.push(`REFUSED: ${(e as Error).message}`);
+    }
+  } else {
+    actions.push(
+      "SKIP: .github/workflows/security-review.yml (ci.codeql is not true — set it to run CodeQL on every pull request; " +
+        "a private repository needs a GitHub Code Security licence for it, ADR-032)",
+    );
   }
 
   // #632 AC-14. One line, every scaffold, unconditional. `writeManagedFile`

@@ -26,7 +26,7 @@
  * Exit 0: every SHA pin matches its tag. Exit 1: one is stale, or one could
  * not be read.
  */
-import { BUMP_PROCEDURE, PINNING, type ActionPin } from "../lib/workflow-actions";
+import { BUMP_PROCEDURE, PINNING, actionRepo, type ActionPin } from "../lib/workflow-actions";
 
 /** The one non-zero exit, so a test can prove a refusal is what it observed. */
 export const REFUSE_EXIT = 1;
@@ -50,7 +50,9 @@ export async function resolveTag(
   version: string,
   run: (cmd: string[]) => Promise<{ ok: boolean; out: string }>,
 ): Promise<{ ok: true; sha: string } | { ok: false; why: string }> {
-  const r = await run(["gh", "api", `repos/${action}/commits/${version}`, "--jq", ".sha"]);
+  // The repository, not the action: `github/codeql-action/init` is a path
+  // inside `github/codeql-action`, and its tag is that repository's (#3156).
+  const r = await run(["gh", "api", `repos/${actionRepo(action)}/commits/${version}`, "--jq", ".sha"]);
   if (!r.ok) return { ok: false, why: `could not resolve ${action}@${version}: ${r.out.trim().slice(0, 200)}` };
   const sha = r.out.trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) {

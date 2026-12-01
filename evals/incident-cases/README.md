@@ -35,6 +35,7 @@ first commit, is not a case: there is no change a reviewer could have read.
 | `where` | the files the bug lived in, as a list |
 | `fixedBy` | the number of the pull request that fixed it forward or reverted the cause |
 | `fixKind` | `fix-forward` or `revert` |
+| `issue` | optional: the number of the issue this row records. A fix-forward candidate is an issue, and one pull request can close several, so a row naming an issue holds only that issue. A row without it holds the issues its `fixedBy` closed, as before. Present, it must be a positive integer |
 | `confirmedBy` | the person who confirmed the case, or `null` until one has |
 
 `lib/incident-cases.ts` reads the set. A row with a missing or malformed
@@ -71,6 +72,17 @@ nothing.
 A candidate is not a case. The script cannot know which pull request caused
 a fix-forward. A person names it, and many closed bugs are older design gaps
 rather than defects a pull request introduced.
+
+## The gap, read daily
+
+`.github/workflows/incident-gap.yml` runs the script above every day and
+puts its last line in the run's summary:
+`incident-gap: fix-forward N of M candidates are not in the case set; revert N of M.`
+A revert is refused on its own pull request
+(`test/incident-case-obligation.test.ts`); a fix-forward cannot be, because
+git does not record that another pull request caused it. So it is counted
+and not enforced (Jason's choice on #3127, CRC-M3). A source the run could
+not read fails the run: UNMEASURED is not a zero.
 
 ## Every new incident adds a row
 
@@ -133,7 +145,8 @@ uses the contract's shape plus a `reviewer` key. A case is **CAUGHT** when
 the payload holds a blocking finding (`critical` or `high`) in a file the row's
 `where` lists. Otherwise it is **MISSED**: an advisory finding would not have
 stopped the merge either. The payload also carries `changedFiles` and
-`lineCounts` from the causing review run, so the scorer demotes what the live
+`lineCounts`, which `drive.ts` recomputes from the measurement's two trees by
+the gate's own rules. With them, the scorer demotes what the live
 gate demotes: a finding outside the pull request, or one citing a line past
 the end of its file. Without them the case is UNMEASURED.
 
@@ -173,11 +186,60 @@ it by hand with `--reader-change`. So commit a baseline from a SAME reading.
 `.github/workflows/reviewer-eval.yml` runs it daily, on demand, and on every
 pull request touching the reviewer's files. Its reading appears in the job
 summary and as an artifact. When it scored nothing, a warning annotation
-says UNMEASURED. No step yet puts a case in front of the reviewer under
-test. #1659 builds that step: measurement pull requests, opened with
-rungate-bot's token, that the deployed `ai-review` job reviews. Until it
-lands each confirmed case reads "no findings payload", and no
-`baseline.json` exists.
+says UNMEASURED. No `baseline.json` exists yet.
+
+## Putting a case in front of the reviewer
+
+`drive.ts` runs before the scorer in the same job (#1659). Each confirmed
+case becomes a draft pull request that the deployed `ai-review` job reviews.
+It is opened with rungate-bot's token from the secret `RUNGATE_BOT_TOKEN`,
+which needs the `repo` and `workflow` scopes, because the base rewrites a
+workflow file.
+
+- **base** is where the causing pull request forked, the merge-base of its
+  own head and its base, with the reviewer under test's
+  `.github/workflows/ai-review.yml` and `REVIEW.md` written over it.
+- **head** is the causing pull request's own head (`refs/pull/<n>/head`),
+  with the same overlay, committed on top of base. Its diff is the diff the
+  reviewer read, whether the pull request was squashed, rebased or merged.
+
+The reviewer reads a pull request's title and body as its intent, so a
+measurement carries the causing pull request's own. Mentions, issue
+references and github.com links are defanged with a zero-width space, so a
+daily run notifies nobody and cross-references no issue. Both trees drop
+`evals/incident-cases/`, which names the case, and the eval workflow itself.
+Branches are `measurement/<tag>-c<index>-{base,head}`, and no commit message
+names the case or the eval. When the review finishes, round 1 is captured
+from the ledger and written as `<causedBy>.json`. It carries the reviewer id,
+plus the changed files and line counts recomputed from the two trees by the
+gate's own rules.
+
+**What it will not measure.**
+
+- **A changed `ai-review.yml`.** claude-code-action declines a run whose
+  workflow file differs from the default branch's copy. So on a pull request
+  that changes the reviewer's prompt, tools or model, nothing is opened and
+  the reading says why. That change is scored by the daily run after it
+  merges, where a fall reads DRIFT.
+- **A `REVIEW.md` change.** This one is measured before it merges.
+- **A pull request whose reviewer files match its base.** Nothing is opened
+  for it, because there is nothing new to measure.
+
+Every pull request and branch a run opens is closed and deleted, however the
+run ends; a sweep step does the same by tag if the job is cancelled. Each
+case that cannot be measured is named and gets no payload, so the scorer
+reads the whole reading UNMEASURED. The causes:
+
+- a diff touching the overlaid or dropped files, renames included
+- a review that does not finish within 60 minutes
+- three forge errors in a row on one measurement
+- a run with no token, including a fork's pull request, which is never given one
+
+**What a confirmed case costs, per run:**
+
+- three reviewer passes
+- the CI suite and the other `pull_request` workflows its historical tree carries
+- a card that `board-intake` adds to the project board
 
 ## Where the set stands
 
