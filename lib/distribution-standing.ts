@@ -147,7 +147,7 @@ export function distributionViolations(
   if (registry.state === "NEVER_PUBLISHED") {
     out.push(
       `package.json declares ${treeVersion} and the registry does not serve it, with no ` +
-        `release tag for it inside the publish window — no consumer can install what main ` +
+        `release run for it in flight inside the publish window — no consumer can install what main ` +
         `says this tree is. Cut the release, or revert the bump`,
     );
   }
