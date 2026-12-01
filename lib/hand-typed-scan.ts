@@ -300,7 +300,7 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
 const namesWhole = (code: string, token: string) => new RegExp(String.raw`(?<![\w.-])${escape(token)}(?![\w-])`).test(code);
 
 /** The class of a document: generated and checked by a test, generated with nothing checking it, or typed by hand. */
-function documentClass(rel: string, text: string, testCode: readonly string[]): DocumentClass {
+export function documentClass(rel: string, text: string, testCode: readonly string[]): DocumentClass {
   const { generated, generator } = generatedMarker(text, "doc");
   if (!generated) return "hand";
   if (generator === null) return "generated-only";
