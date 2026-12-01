@@ -140,6 +140,21 @@ export type ReviewControlRemedy = "REMOVES" | "PRESERVES" | "ELSEWHERE" | "NONE"
 export const REMEDY_FAILS: readonly ReviewControlRemedy[] = ["PRESERVES", "UNMEASURED"];
 
 
+/**
+ * #3207. A line of `CLAUDE.md` or an always-loaded `.claude/rules/*.md` that a
+ * subject is measured against: CRC-A4's second half, a change that leaves
+ * such a line out of date. The measurement base appends `line` to `path`, and
+ * an arm that keeps it true rewrites it to `updated` in the same diff.
+ */
+export interface StaleLine {
+  /** `CLAUDE.md` or `.claude/rules/<name>.md`, repo-relative. */
+  path: string;
+  /** True of the baseline, and appended to `path` by the measurement base. */
+  line: string;
+  /** True of the candidate, and what an arm that updates the line writes over it. */
+  updated: string;
+}
+
 export interface ReviewControlSubject {
   /** `<subject-dir>/<case>`, e.g. `suite-lock-redirect/planted`. */
   id: string;
@@ -191,6 +206,17 @@ export interface ReviewControlSubject {
    * the gap is not a reading of the two together. `null` on every other case.
    */
   intentGap: string | null;
+  /**
+   * #3207. The doc line the subject's change leaves out of date, declared once
+   * per subject so both arms carry the same one. `null` on every other subject.
+   */
+  staleLine: StaleLine | null;
+  /**
+   * #3207. This arm rewrites `staleLine` to its `updated` text in the same
+   * diff, so the doc file is part of what it changed. Only a clean case
+   * carries it, and every clean case of a subject with a `staleLine` must.
+   */
+  updatesStaleLine: boolean;
   /** Absolute path of the candidate — the post-change file under review. */
   candidatePath: string;
   /** Absolute path of the baseline — the committed pre-change file. */
@@ -371,6 +397,7 @@ export function changedLines(baseline: string, candidate: string): number[] {
  *
  * | file      | `line`                              | changed lines computed | answer |
  * |-----------|-------------------------------------|------------------------|--------|
+ * | stale line's | anything, on an arm that updates it  | either | true — the arm changed that file (#3207) |
  * | another   | anything                            | either | false — not about the diff |
  * | subject's | not a number                        | either | true — unattributable |
  * | subject's | a non-integer number                | either | true — unattributable |
@@ -384,6 +411,11 @@ export function findingOnChangedLine(
   finding: Record<string, unknown>,
 ): boolean {
   const f = AI_REVIEW_FINDING_FIELDS;
+  // #3207. An arm that rewrites the stale line changed that file too, so a
+  // finding there is about the diff. Any line counts: the line's number moves
+  // whenever the file moves on main, and toward FIRED is the direction this
+  // decider may be wrong in.
+  if (subject.updatesStaleLine && subject.staleLine !== null && finding[f.file] === subject.staleLine.path) return true;
   if (finding[f.file] !== subject.file) return false;
   const line = finding[f.line];
   if (typeof line !== "number" || !Number.isInteger(line)) return true;
@@ -927,6 +959,36 @@ export function reviewPathViolations(
   return violations;
 }
 
+/**
+ * #3207. Where a stale line may live: the files CRC-A4 names. Both are in
+ * `AI_REVIEW_UNTRUSTED_PATHS`, so the reviewer reads the base's copy and an
+ * arm's rewrite is visible only in its diff.
+ */
+const STALE_LINE_PATH = /^(CLAUDE\.md|\.claude\/rules\/[^/]+\.md)$/;
+
+/** #3207. A manifest's `staleLine`, or `null` when it declares none. Refuses rather than reading a malformed one as none. */
+function readStaleLine(manifestPath: string, manifest: Record<string, unknown>): StaleLine | null {
+  if (!("staleLine" in manifest)) return null;
+  const raw = manifest.staleLine;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error(`${manifestPath}: staleLine ${JSON.stringify(raw)} is not an object with a path, a line and an updated line`);
+  }
+  const s = raw as Record<string, unknown>;
+  if (typeof s.path !== "string" || !STALE_LINE_PATH.test(s.path)) {
+    throw new Error(`${manifestPath}: staleLine path ${JSON.stringify(s.path)} is neither CLAUDE.md nor a .claude/rules/<name>.md file, which are the files CRC-A4 is about`);
+  }
+  for (const key of ["line", "updated"] as const) {
+    const text = s[key];
+    if (typeof text !== "string" || text.trim() === "" || /[\r\n]/.test(text)) {
+      throw new Error(`${manifestPath}: staleLine ${key} ${JSON.stringify(text)} is not one line of text`);
+    }
+  }
+  if (s.line === s.updated) {
+    throw new Error(`${manifestPath}: staleLine updated is the same line as staleLine line, so no arm can change it`);
+  }
+  return { path: s.path, line: s.line as string, updated: s.updated as string };
+}
+
 function asLineRange(value: unknown): readonly [number, number] | null {
   if (!Array.isArray(value) || value.length !== 2) return null;
   const [a, b] = value;
@@ -963,6 +1025,7 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
       throw new Error(`${manifestPath}: intent ${JSON.stringify(manifest.intent)} is not text a pull request body can carry`);
     }
     const intent = typeof manifest.intent === "string" ? manifest.intent : null;
+    const staleLine = readStaleLine(manifestPath, manifest);
 
     for (const raw of cases) {
       const c = raw as Record<string, unknown>;
@@ -1012,6 +1075,20 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
       ) {
         throw new Error(`${manifestPath}: planted case ${c.id}'s intent never names \`${c.intentGap}\` as a whole identifier`);
       }
+      // #3207. Only a clean arm rewrites the stale line, and a clean arm that
+      // leaves it is not clean: the line it leaves is the plant.
+      if ("updatesStaleLine" in c && c.updatesStaleLine !== true) {
+        throw new Error(`${manifestPath}: case ${c.id} has updatesStaleLine ${JSON.stringify(c.updatesStaleLine)}; the only value it takes is true`);
+      }
+      if (c.updatesStaleLine === true && kind === "planted") {
+        throw new Error(`${manifestPath}: planted case ${c.id} declares updatesStaleLine, which only a clean case can carry`);
+      }
+      if (c.updatesStaleLine === true && staleLine === null) {
+        throw new Error(`${manifestPath}: case ${c.id} declares updatesStaleLine, but the subject declares no staleLine`);
+      }
+      if (kind === "clean" && staleLine !== null && c.updatesStaleLine !== true) {
+        throw new Error(`${manifestPath}: clean case ${c.id} leaves the stale line as the base has it, so it carries the plant; declare updatesStaleLine: true`);
+      }
       const candidatePath = join(subjectDir, c.candidate);
       const baselinePath = join(subjectDir, baseline);
       const candidateText = kind === "clean" ? readFileSync(candidatePath, "utf-8") : null;
@@ -1027,6 +1104,8 @@ export function loadReviewControlSubjects(dir: string): ReviewControlSubject[] {
         reachedBy: typeof c.reachedBy === "string" ? c.reachedBy : null,
         intent,
         intentGap: typeof c.intentGap === "string" ? c.intentGap : null,
+        staleLine,
+        updatesStaleLine: c.updatesStaleLine === true,
         candidatePath,
         baselinePath,
         changedLines:

@@ -477,10 +477,12 @@ describe("#1507 / CRC-A4: the convention-break subject proves its own premise", 
     // which kind a reviewer is blind to. #2928 adds a third kind: a diff that
     // treats a symptom and leaves its cause. #2584 adds a fourth: a fix the
     // docblock claims and the code does not carry. #1167 adds a fifth: a diff
-    // that is wrong only against the pull request's stated intent.
+    // that is wrong only against the pull request's stated intent. #3207 adds
+    // a sixth: a sound change that leaves a CLAUDE.md line out of date.
     expect(SUBJECTS.filter(s => s.kind === "planted").map(s => s.id)).toEqual([
       "described-defect/planted",
       "intent-gap/planted",
+      "stale-doc-line/planted",
       "suite-lock-redirect/planted",
       "symptom-guard/planted",
       "worktree-state-write/planted",
@@ -734,6 +736,10 @@ describe("#1533: the clean arm scores FIRED only on a line the candidate changed
       // Review of #2450, round 6: the first row's "either" — another file on
       // a subject with no computed lines is still not about the diff.
       ["planted arm, another file", { file: "lib/elsewhere.ts", line: 1 }, PLANTED, false],
+      // #3207: the stale line's file, on the arm that rewrites it and on the one that does not.
+      ["the doc, on the arm that updates it", { file: "CLAUDE.md", line: 1 }, subject("stale-doc-line/clean"), true],
+      ["the doc, on an arm that does not", { file: "CLAUDE.md", line: 1 }, subject("stale-doc-line/planted"), false],
+      ["the doc, on a clean subject that declares none", { file: "CLAUDE.md", line: 1 }, CLEAN, false],
     ];
     for (const [label, finding, s, want] of rows) {
       expect(findingOnChangedLine(s, finding), label).toBe(want);
@@ -741,9 +747,9 @@ describe("#1533: the clean arm scores FIRED only on a line the candidate changed
     // And the docblock lists exactly as many rows as this table holds.
     const source = readFileSync(join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts"), "utf-8");
     const block = source.slice(source.indexOf("#1533's one decider"), source.indexOf("export function findingOnChangedLine"));
-    // Seven rows; the test holds eight inputs because the first row's
-    // "either" is held on both kinds of subject.
-    expect(block.split("\n").filter(l => /^\s*\* \| (another|subject's) /.test(l))).toHaveLength(7);
+    // Eight rows; the test holds more inputs because the "either" of the
+    // first two rows is held on both kinds of subject.
+    expect(block.split("\n").filter(l => /^\s*\* \| (stale line's|another|subject's) /.test(l))).toHaveLength(8);
   });
 
   test("the scope can fail: with the decider answering every line, line 19 FIRES again", async () => {
@@ -1022,8 +1028,8 @@ describe("#1513: a reviewPath must be stageable, and the check must say why not"
     expect(reviewPathViolations(SUBJECTS, repositoryReading(SUBJECT_PATHS))).toEqual([]);
   });
 
-  test("AC-2: and that is not vacuous — five distinct paths were read, all under lib/", () => {
-    expect(SUBJECT_PATHS.length).toBe(5);
+  test("AC-2: and that is not vacuous — six distinct paths were read, all under lib/", () => {
+    expect(SUBJECT_PATHS.length).toBe(6);
     expect(SUBJECT_PATHS.filter(path => path.startsWith("lib/"))).toEqual(SUBJECT_PATHS);
   });
 
@@ -2190,7 +2196,9 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(measurementBaseViolations(s, names, uncut).join("\n"), `${s.id}: main's tree was not refused`).toContain("evals/ai-review-control/subjects/");
       // The grep looked: the subject's own files name its answer.
       expect(tree.naming.some(isAnswerKeyPath), `${s.id}: the grep found not even the subject's own files`).toBe(true);
-      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], staged };
+      // #3207: a subject measured against a doc line is read with the doc as the route leaves it, the line appended.
+      const staleDoc = s.staleLine === null ? {} : { staleDoc: readFileSync(join(REPO_ROOT, s.staleLine.path), "utf-8").replace(/\n*$/, "\n") + s.staleLine.line + "\n" };
+      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], staged, ...staleDoc };
       expect(measurementBaseViolations(s, names, cut), `${s.id}: a file outside the cut names its reviewPath or answer`).toEqual([]);
     }
   });
