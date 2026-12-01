@@ -126,10 +126,10 @@ describe("#3365: collecting a window of ledgers", () => {
   test("CL-8: a write that fails partway leaves none of this call's files behind", () => {
     const out = join(dir, "partial");
     mkdirSync(out, { recursive: true });
-    // pr-2.md is a directory, so the second write throws after pr-1.md is on disk.
-    mkdirSync(join(out, "pr-2.md"));
-    expect(() => writeLedgerFiles(out, [{ pr: "1", body: ledger("a") }, { pr: "2", body: ledger("b") }])).toThrow();
-    expect(readdirSync(out)).toEqual(["pr-2.md"]);
+    // pr-x/y.md names a directory that does not exist, so the second write throws (ENOENT)
+    // after pr-1.md is on disk; the stale-file check passes because nothing matches pr-*.md yet.
+    expect(() => writeLedgerFiles(out, [{ pr: "1", body: ledger("a") }, { pr: "x/y", body: ledger("b") }])).toThrow(/ENOENT/);
+    expect(readdirSync(out)).toEqual([]);
   });
 });
 
@@ -208,5 +208,19 @@ esac
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("--limit takes its value as the next argument");
     expect(existsSync(out)).toBe(false);
+  });
+
+  test("CS-4: a misspelled flag or a stray argument is refused, not read as absent", () => {
+    const fix = setup("typo", [10], { 10: [[comment(ledger("a"))]] });
+    for (const bad of [["--limt", "15"], ["--reop", "o/r"], ["stray"]]) {
+      const out = join(dir, `cs4-${bad[0]}`);
+      const r = spawnSync("bun", [SCRIPT, "--out", out, ...bad], {
+        encoding: "utf-8",
+        env: { ...process.env, PATH: `${fake}:${process.env.PATH}`, FIX: fix },
+      });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("unknown argument");
+      expect(existsSync(out)).toBe(false);
+    }
   });
 });

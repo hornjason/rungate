@@ -26,8 +26,15 @@ function fail(message: string): never {
 }
 
 const args = process.argv.slice(2);
+const KNOWN_FLAGS = ["--out", "--limit", "--repo"];
+// Every argument is a known flag or the value just after one: a typo is refused, not read as absent.
+args.forEach((a, i) => {
+  if (i > 0 && KNOWN_FLAGS.includes(args[i - 1]!)) return;
+  const name = a.split("=")[0]!;
+  if (KNOWN_FLAGS.includes(name) && a.includes("=")) fail(`${name} takes its value as the next argument, not with =`);
+  if (!KNOWN_FLAGS.includes(a)) fail(`unknown argument ${a}; known options: ${KNOWN_FLAGS.join(", ")}`);
+});
 const flagValue = (name: string): string | null => {
-  if (args.some(a => a.startsWith(`${name}=`))) fail(`${name} takes its value as the next argument, not with =`);
   const at = args.indexOf(name);
   if (at === -1) return null;
   const value = args[at + 1];
