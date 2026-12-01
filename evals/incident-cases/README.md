@@ -173,11 +173,37 @@ it by hand with `--reader-change`. So commit a baseline from a SAME reading.
 `.github/workflows/reviewer-eval.yml` runs it daily, on demand, and on every
 pull request touching the reviewer's files. Its reading appears in the job
 summary and as an artifact. When it scored nothing, a warning annotation
-says UNMEASURED. No step yet puts a case in front of the reviewer under
-test. #1659 builds that step: measurement pull requests, opened with
-rungate-bot's token, that the deployed `ai-review` job reviews. Until it
-lands each confirmed case reads "no findings payload", and no
-`baseline.json` exists.
+says UNMEASURED. No `baseline.json` exists yet.
+
+## Putting a case in front of the reviewer
+
+`drive.ts` runs before the scorer in the same job (#1659). Each confirmed
+case becomes a draft `MEASUREMENT — DO NOT MERGE` pull request, opened with
+rungate-bot's token from the secret `RUNGATE_BOT_TOKEN`, which the deployed
+`ai-review` job reviews:
+
+- **base** is the commit just before the causing pull request merged, with
+  the reviewer under test's `.github/workflows/ai-review.yml` and `REVIEW.md`
+  written over it.
+- **head** is the causing pull request's merge commit, with the same overlay,
+  committed on top of base. Its diff is the incident's diff.
+
+Both trees drop `evals/incident-cases/`, which names the case, and the eval
+workflow itself. Branch names, titles and commit messages carry the run's tag
+and an index, never the case. When the review finishes, round 1 is captured
+from the ledger and written as `<causedBy>.json`. It carries the reviewer id,
+plus the changed files and line counts recomputed from the two trees by the
+gate's own rules.
+
+Every pull request and branch a run opens is closed and deleted, however the
+run ends; a sweep step does the same by tag if the job is cancelled. Each
+case that cannot be measured is named and gets no payload, so the scorer
+reads the whole reading UNMEASURED. That includes a case whose diff touched
+the overlaid or dropped files, a review that does not finish within 60
+minutes, a run with no token, and a fork's pull request, which is never given
+one. Each measurement pull request also runs the CI suite and the other
+`pull_request` workflows its historical tree carries. That is the cost of a
+confirmed case.
 
 ## Where the set stands
 

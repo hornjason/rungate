@@ -78,10 +78,9 @@
  * it prints a warning annotation, so a run that scored nothing never looks
  * like a run that passed.
  *
- * What puts each case in front of the reviewer under test is not here yet.
- * #1659 builds it: measurement pull requests the deployed `ai-review` job
- * reviews. Until it lands, every confirmed case reads UNMEASURED: no
- * findings payload.
+ * What puts each case in front of the reviewer under test is `drive.ts`
+ * beside this file (#1659): a measurement pull request per case, reviewed by
+ * the deployed `ai-review` job, captured into `<findings>/<causedBy>.json`.
  */
 import { spawnSync } from "child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
