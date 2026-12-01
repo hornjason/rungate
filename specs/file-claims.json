@@ -642,6 +642,15 @@
       "issue": 3140
     },
     {
+      "owner": "w/2801-rg-w77",
+      "paths": [
+        "scripts/update-project-state.ts",
+        "test/helpers/project-state-temp-root.ts",
+        "test/update-project-state.test.ts"
+      ],
+      "issue": 2801
+    },
+    {
       "owner": "w/2605-rg-w76",
       "paths": [
         "scripts/brief-eval-cases.ts",
@@ -678,6 +687,18 @@
         "test/release-guard.test.ts"
       ],
       "issue": 1046
+    },
+    {
+      "owner": "w/2877-rg-w80",
+      "paths": [
+        "lib/scaffold/adr-accepted-workflow.ts",
+        "lib/scaffold/specs-placed-workflow.ts",
+        "scripts/specs-changed.ts",
+        "lib/cli-commands.ts",
+        "test/specs-placed-workflow.test.ts",
+        "test/adr-accepted-workflow.test.ts"
+      ],
+      "issue": 2877
     },
     {
       "owner": "w/2806-rg-w78",
@@ -736,6 +757,16 @@
         "test/ai-review-update-bot.test.ts"
       ],
       "issue": 3111
+    },
+    {
+      "owner": "w/3365-rg-w87",
+      "paths": [
+        "lib/review-ledger-collect.ts",
+        "scripts/collect-review-ledgers.ts",
+        "test/review-ledger-collect.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3365
     }
   ]
 }

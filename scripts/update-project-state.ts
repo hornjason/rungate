@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
-import { execSync } from "child_process";
+import { execSync, spawnSync } from "child_process";
 
 /** How many sessions the handoff shows. One site, so the count can be mutated. */
 const RENDERED_SESSIONS = 3;
@@ -23,6 +23,7 @@ import {
   selectRecentSessions,
   sessionDatingViolations,
 } from "../lib/project-state-shape";
+import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { openImprovements, stageLadderViolations, type Stage } from "../lib/stage-ladder";
 
 /**
@@ -64,6 +65,14 @@ interface CurrentSession {
   issues_closed?: readonly (number | string)[];
   /** #3004: the pull requests the session merged, so their count is derived like the issues'. */
   prs_merged?: readonly (number | string)[];
+  /**
+   * #2801: where `origin/main` stood when this session was first written, and
+   * when. Stamped by the writer, never typed: a span is read from one record's
+   * `base` to the next's, so a PR that merges while a write PR is open falls
+   * in exactly one span.
+   */
+  base?: string;
+  written_at?: string;
 }
 
 /** The English numbers from zero to nineteen, by value. */
@@ -576,6 +585,87 @@ if (misdated.length > 0) {
   for (const reason of misdated) console.error(`project-state: ${reason}`);
   console.error(`project-state: nothing was written.`);
   process.exit(PROJECT_STATE_REFUSE_EXIT);
+}
+
+/**
+ * #2801: stamp a session the first time it is written, from git and the clock.
+ *
+ * "New" is read, not typed: the record committed at HEAD carries a different
+ * `session.number`. A session already stamped keeps its stamp (unless it is the stamp HEAD carries on another number, which is the previous session's span and is restamped, or dropped when origin/main does not resolve), and a session
+ * HEAD already carries is left alone, so a later run never moves a span. Both
+ * fields are written together or not at all: `written_at` without `base` would
+ * read as a measured span with no start.
+ *
+ * What git cannot answer (no repository, no committed record, no `origin/main`)
+ * is UNMEASURED, said once on stderr, and never a refusal: the stamp is an
+ * input to a later check, so its absence is that check's UNMEASURED to report.
+ */
+function stampNewSession(s: CurrentSession | undefined): string | null {
+  // The shape check accepts a null session as absent, as render does (round 5).
+  if (s === undefined || s === null) return null;
+  // Half a stamp is never completed (a span read from it would be a guess), and never silent.
+  const half = (s.base === undefined) !== (s.written_at === undefined);
+  let stamped = s.base !== undefined && !half;
+  const validStamp = (b: unknown, at: unknown) => typeof b === "string" && /^[0-9a-f]{40}$/.test(b) && typeof at === "string" && !Number.isNaN(Date.parse(at));
+  // A null or non-sha stamp is a non-measurement, not a span to keep: it is cleared, and the session is stamped afresh if it is new (round 4).
+  if (stamped && !validStamp(s.base, s.written_at)) {
+    s.base = undefined;
+    s.written_at = undefined;
+    stamped = false;
+    console.warn("project-state: session stamp UNMEASURED — the session's base and written_at are not a commit and an instant, so they were not kept (HEAD's stamp is put back where HEAD has one, else the session is stamped afresh if new).");
+  }
+  // The record is a few hundred KB and grows; a 1 MiB default buffer would truncate it to an unreadable error.
+  const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024, env: withoutAmbientGitOverrides() });
+  // `./` resolves against ROOT, not the repository's top level, so a root inside a larger repository reads its own record.
+  const committed = git("show", "HEAD:./project-state.json");
+  // Bun reports ENOBUFS with status 0 and the output intact, Node with status null: `error` is the signal in both.
+  if (committed.status !== 0 || committed.error) {
+    return committed.error ? `git could not read the record at HEAD (${committed.error.message})` : "no record is committed at HEAD to compare the session with";
+  }
+  let previous: { number?: unknown; base?: unknown; written_at?: unknown } | undefined;
+  try {
+    previous = (JSON.parse(committed.stdout) as { session?: { number?: unknown; base?: unknown; written_at?: unknown } }).session;
+  } catch {
+    return "the record committed at HEAD is not JSON";
+  }
+  if (previous?.number === s.number) {
+    // The session HEAD already carries keeps HEAD's span: a malformed edit is put back, not erased (round 6).
+    if (!validStamp(s.base, s.written_at) && validStamp(previous?.base, previous?.written_at)) {
+      s.base = previous?.base as string;
+      s.written_at = previous?.written_at as string;
+    }
+    if (!validStamp(s.base, s.written_at) && half) {
+      s.base = undefined;
+      s.written_at = undefined;
+      return "the session carries only one of base and written_at, which were dropped";
+    }
+    return null;
+  }
+  if (half) {
+    // A half span is a guess, so it is not written (round 9).
+    s.base = undefined;
+    s.written_at = undefined;
+    return "the session carries only one of base and written_at, which were dropped";
+  }
+  // A stamp this session wrote on an earlier uncommitted run is kept; one that is HEAD's own, carried onto a new
+  // number, is the previous session's span and is restamped (round 2).
+  if (stamped && (previous?.base !== s.base || previous?.written_at !== s.written_at)) return null;
+  const origin = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}");
+  const sha = origin.stdout.trim();
+  if (origin.status !== 0 || !/^[0-9a-f]{40}$/.test(sha)) {
+    if (!stamped) return "origin/main does not resolve";
+    // The stamp is the previous session's span: leave none rather than a span that is not this session's.
+    s.base = undefined;
+    s.written_at = undefined;
+    return "origin/main does not resolve, so the previous session's carried stamp was dropped";
+  }
+  s.base = sha;
+  s.written_at = new Date().toISOString();
+  return null;
+}
+const unstamped = stampNewSession(state.session);
+if (unstamped !== null) {
+  console.warn(`project-state: session stamp UNMEASURED — ${unstamped}, so the session is ${state.session?.base === undefined ? "not stamped" : "left as it is"}.`);
 }
 
 // Sync SC status from spec files (promote-only: specs can mark done, never undo)
