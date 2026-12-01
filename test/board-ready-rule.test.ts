@@ -2084,7 +2084,7 @@ describe("#2125: the work-next outcome is a table every combination lands on onc
 });
 
 /**
- * SC-2831 (ADR-035): Ready draws unplaced work after every placed phase.
+ * ADR-035 row 1a (ADR-035): Ready draws unplaced work after every placed phase.
  *
  * Mutants this block is written to turn red, each predicted before it was run:
  *   - `inReadyScope` back to "placed only": the fixture's Ready is empty.
@@ -2093,7 +2093,7 @@ describe("#2125: the work-next outcome is a table every combination lands on onc
  *   - drop the status-view label check: #2 enters.
  *   - drop the needs-criterion check: #7 enters.
  */
-describe("SC-2831: Ready admits unplaced work after every placed phase through its one predicate", () => {
+describe("ADR-035 row 1a: Ready admits unplaced work after every placed phase through its one predicate", () => {
   const FOCUS = "Focus: hooks"; // a milestone with no `Phase N` in its title
   const ACTIVE = activeMilestone([{ milestone: `${ENGINE} Phase 7` }], ENGINE);
   const card = (

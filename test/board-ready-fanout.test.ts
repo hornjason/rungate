@@ -2521,7 +2521,7 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
-  test("#2430 / SC-2831: a payload-phase incumbent and an unplaced one keep their slots; a held-out unplaced one is demoted, end to end", async () => {
+  test("#2430 / ADR-035 row 1a: a payload-phase incumbent and an unplaced one keep their slots; a held-out unplaced one is demoted, end to end", async () => {
     // BR-76's board. Before #2430 the payload incumbent (#1764 was this card)
     // was demoted because engine work was open elsewhere; ADR-021 makes phase
     // an order, not a gate. ADR-035 makes an unplaced card stay too, unless it
@@ -2574,7 +2574,7 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
-  test("SC-2831: a top-up with no placed work draws the unplaced cards, and holds the held-out ones back, end to end", async () => {
+  test("ADR-035 row 1a: a top-up with no placed work draws the unplaced cards, and holds the held-out ones back, end to end", async () => {
     const card = (number: number, labels: readonly string[], milestone: string | null) => ({
       itemId: `PVTI_${number}`,
       number,
@@ -2771,7 +2771,7 @@ describe("#2430: Ready's incumbents are held to a placed phase", () => {
     expect(d.demote).toBe(false);
   });
 
-  test("SC-2831: an unplaced card in Ready keeps its slot, and its reason names it unplaced", () => {
+  test("ADR-035 row 1a: an unplaced card in Ready keeps its slot, and its reason names it unplaced", () => {
     const out = incumbentDecisions(
       [
         inc({ number: 9, milestone: null, labels: ["engine"] }),
@@ -2790,7 +2790,7 @@ describe("#2430: Ready's incumbents are held to a placed phase", () => {
     }
   });
 
-  test("SC-2831: an unplaced card that carries needs-criterion or the status-view label is demoted, with THAT reason", () => {
+  test("ADR-035 row 1a: an unplaced card that carries needs-criterion or the status-view label is demoted, with THAT reason", () => {
     for (const label of [NEEDS_CRITERION_LABEL, STATUS_VIEW_LABEL]) {
       const [d] = incumbentDecisions(
         [inc({ number: 9, milestone: null, labels: [label] })],
@@ -2808,7 +2808,7 @@ describe("#2430: Ready's incumbents are held to a placed phase", () => {
     }
   });
 
-  test("SC-2831: a PLACED needs-criterion carrier in Ready is untouched (ADR-035 decision 3)", () => {
+  test("ADR-035 row 1a: a PLACED needs-criterion carrier in Ready is untouched (ADR-035 decision 3)", () => {
     const [d] = incumbentDecisions(
       [inc({ number: 3202, milestone: "Zqengine Phase 7", labels: [NEEDS_CRITERION_LABEL] })],
       "Ready",
@@ -2826,7 +2826,7 @@ describe("#2430: Ready's incumbents are held to a placed phase", () => {
     expect(d.demote, "the expedite lane is the one way in for unplaced work").toBe(false);
   });
 
-  test("#2430 / SC-2831: with no focus at all, placed, expedite and unplaced work all stay", () => {
+  test("#2430 / ADR-035 row 1a: with no focus at all, placed, expedite and unplaced work all stay", () => {
     const out = incumbentDecisions(
       [
         inc({ number: 1, milestone: "Zqengine Phase 6" }),

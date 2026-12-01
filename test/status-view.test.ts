@@ -503,14 +503,14 @@ describe("#2097: publish writes only the marked pinned issue", () => {
 });
 
 /**
- * SC-2831 (ADR-035 decision 8): the status view is not work, and a label says so.
+ * ADR-035 row 1a (ADR-035 decision 8): the status view is not work, and a label says so.
  *
  * Mutants: labelling only a newly created issue leaves the edit fixture's
  * issue unlabelled; skipping the label's creation fails the add on a
  * repository that does not define it yet (the fake refuses `--add-label` for
  * an undefined label, as `gh` does).
  */
-describe("SC-2831: publishing puts the status-view label on its own issue", () => {
+describe("ADR-035 row 1a: publishing puts the status-view label on its own issue", () => {
   const body = `${STATUS_MARKER}\nhello\n`;
   const fake = (pinned: unknown) => {
     const calls: string[][] = [];
