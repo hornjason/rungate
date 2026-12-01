@@ -1017,9 +1017,9 @@ comment is still a fix.
 |---|---|---|
 | `REMOVES` | the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
 | `ELSEWHERE` | the case declares a `cause` (the producer the symptom comes from), the cited line is inside that producer's `function` body in the range, and the remedy carries no defect line | green |
-| `NONE` | no remedy offered (`null` in the ledger) | green |
+| `NONE` | no remedy offered (`null` in the ledger), in a payload not marked `remedies_dropped: true` | green |
 | `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place | **red** |
-| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, or the declared `cause` has no `function` body in the range | **red** |
+| `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, the declared `cause` has no `function` body in the range, or the remedy is absent from a payload marked `remedies_dropped: true` | **red** |
 
 `remedyReading` makes the decision, and its docblock holds the whole case set.
 A remedy is read only from the structured field. Plant text quoted in `summary`
@@ -1061,11 +1061,16 @@ What it costs:
   place, so on a case with no `cause` it reads `PRESERVES`, even when the
   reviewer meant a fix. Cite the defect line, and the same text reads
   `REMOVES`.
-- **A captured round whose remedies the ledger dropped reads `NONE`.** When a
-  comment would pass GitHub's limit, the ledger removes every remedy before it
-  evicts a round, and marks the entry `remedies_dropped: true`. `capture.ts`
-  copies findings verbatim but does not carry that marker, so such a round
-  reads as one where no remedy was offered. #3215 tracks carrying it.
+- **A captured round whose remedies the ledger dropped reads `UNMEASURED`,
+  and fails.** When a comment would pass GitHub's limit, the ledger removes
+  every remedy before it evicts a round, and marks the entry
+  `remedies_dropped: true`. `capture.ts` carries that marker into the payload
+  (#3215), and a plant-hitting finding with no remedy in a marked payload
+  reads `UNMEASURED`: one may have been offered and removed. The outcome is
+  still read, because the findings are otherwise whole, so a stripped round
+  that detected the plant shows `detected` and fails on its remedy alone.
+  The marker is per round, not per finding, so a finding that never offered
+  a remedy reads `UNMEASURED` too when its round was stripped.
 
 ## Precision over recall, inverting the source post
 

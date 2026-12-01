@@ -23,7 +23,7 @@
  * never applied.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -35,6 +35,7 @@ import {
   AI_REVIEW_LEDGER_COMMENT_MARKER,
   AI_REVIEW_LEDGER_IDENTITY,
   AI_REVIEW_LEDGER_READ,
+  AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY,
   ledgerUnreadable,
   readLedger,
 } from "../lib/ai-review-rounds";
@@ -503,5 +504,69 @@ describe("#3215: a round whose remedies the ledger dropped does not read as no r
     const body = ledgerBody([round(4, [ledgerFinding({ severity: "low" })], { verdict: "PASS", [MARK]: true })]);
     const r = readReviewControl(CLEAN, capture(body, 4).payload!, "probe@0");
     expect([r.outcome, r.remedy, r.passed]).toEqual(["QUIET", null, true]);
+  });
+});
+
+describe("#3215: the marker check can fail — the mutants that drop it read the stripped round NONE again", () => {
+  const MARK = AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD;
+  const marked = ledgerBody([round(3, [ledgerFinding()], { [MARK]: true })]);
+  const unmarked = ledgerBody([round(3, [ledgerFinding()])]);
+
+  test("the reader's key is the writer's key", () => {
+    // Bound here, not by an import: `lib/ai-review-rounds.ts` must stay
+    // import-free (see `AI_REVIEW_LEDGER_VERDICT_KEY`). The writer's own suite
+    // proves it writes this key as `true` on a stripped entry.
+    expect(AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY).toBe(AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD);
+  });
+
+  /**
+   * A copy of one module with `needle` replaced, its `../../lib/` specifiers
+   * made absolute. The needle must be spelled exactly once, so the mutation
+   * cannot silently apply to nothing, and a copy that fails to load throws
+   * rather than reading like a check that held.
+   */
+  async function mutant<T>(file: string, needle: string, replacement: string): Promise<T> {
+    const source = readFileSync(join(import.meta.dir, "..", "evals", "ai-review-control", file), "utf-8");
+    expect(source.split(needle).length - 1, `not spelled once in ${file}: ${needle}`).toBe(1);
+    const lib = join(import.meta.dir, "..", "lib");
+    const dir = mkdtempSync(join(tmpdir(), "rg-3215-mutant-"));
+    try {
+      const path = join(dir, file);
+      writeFileSync(path, source.replace(needle, replacement).replace(/from "\.\.\/\.\.\/lib\//g, `from "${lib}/`));
+      return (await import(path)) as T;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("M1: with the capture dropping the marker, the stripped round reads NONE and passes", async () => {
+    const m = await mutant<typeof import("../evals/ai-review-control/capture")>(
+      "capture.ts",
+      "  if (entry.remediesDropped) captured[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] = true;",
+      "",
+    );
+    const real = readReviewControl(PLANTED, capture(marked, 3).payload!, "probe@0");
+    const mutated = readReviewControl(PLANTED, m.captureRoundPayload(readLedger(marked), 3, null).payload!, "probe@0");
+    expect([real.remedy, real.passed]).toEqual(["UNMEASURED", false]);
+    // The defect #3215 names, put back and observed.
+    expect([mutated.outcome, mutated.remedy, mutated.passed]).toEqual(["DETECTED", "NONE", true]);
+    // The mutant is not broken: on an unmarked round it writes the same bytes.
+    expect(m.captureRoundPayload(readLedger(unmarked), 3, null).payload).toBe(capture(unmarked, 3).payload);
+  });
+
+  test("M2: with the control ignoring the marker, the stripped round reads NONE and passes", async () => {
+    const m = await mutant<typeof import("../evals/ai-review-control/control")>(
+      "control.ts",
+      '    if (remediesDropped) return { reading: "UNMEASURED", why: REMEDIES_DROPPED_WHY };',
+      "",
+    );
+    const payload = capture(marked, 3).payload!;
+    const subject = m.loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(s => s.id === PLANTED.id)!;
+    expect(readReviewControl(PLANTED, payload, "probe@0").remedy).toBe("UNMEASURED");
+    expect(m.readReviewControl(subject, payload, "probe@0")).toMatchObject({
+      outcome: "DETECTED",
+      remedy: "NONE",
+      passed: true,
+    });
   });
 });

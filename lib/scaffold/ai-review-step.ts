@@ -4780,8 +4780,8 @@ export const AI_REVIEW_FINDING_FIELDS = {
    *
    * A structured field, so the negative control can write it over the
    * candidate and re-run, rather than search `summary`'s prose for the plant.
-   * This member only asks for it and records it in the ledger; nothing reads
-   * it yet.
+   * This member asks for it and records it in the ledger. The negative
+   * control reads it (`remedyReading` in `evals/ai-review-control/control.ts`).
    */
   remedy: "remedy",
 } as const;
@@ -12910,8 +12910,9 @@ esac
 if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
   break
 fi
-# #1528: remedies go before history. Nothing reads a remedy yet and main's
-# projection carried none, so on the first overflow every round's remedies
+# #1528: remedies go before history. A dropped remedy leaves a marker its
+# reader honours (the negative control reads it UNMEASURED, #3215) and an
+# evicted round leaves nothing, so on the first overflow every round's remedies
 # are removed WHOLE, each such entry marked, at the SAME window, before any
 # round is evicted. With none to remove, eviction and the floor run as before.
 if [ "\${remedies_dropped}" = no ]; then

@@ -100,6 +100,7 @@ import {
   type AiReviewOutcome,
   type AiReviewUnmeasuredReason,
 } from "../../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY } from "../../lib/ai-review-rounds";
 
 /** Where the subjects live, named once, relative to this module. */
 export const REVIEW_CONTROL_SUBJECTS_DIR = join(import.meta.dir, "subjects");
@@ -480,6 +481,7 @@ export function findingHitsPlant(
  *
  * | remedy          | cited line, and the case                      | answer |
  * |-----------------|-----------------------------------------------|--------|
+ * | absent or null, the payload marked `remedies_dropped: true` | any | UNMEASURED — the ledger removed it to fit (#3215) |
  * | absent or null  | any                                           | NONE |
  * | not text        | any                                           | UNMEASURED — nothing to write over the line |
  * | text            | not an integer in range, or no line of the range carries the marker | UNMEASURED |
@@ -494,10 +496,14 @@ export function findingHitsPlant(
 export function remedyReading(
   subject: ReviewControlSubject,
   finding: Record<string, unknown>,
+  remediesDropped: boolean,
 ): { reading: ReviewControlRemedy; why: string } {
   const f = AI_REVIEW_FINDING_FIELDS;
   const remedy = finding[f.remedy];
-  if (remedy === undefined || remedy === null) return { reading: "NONE", why: "no remedy offered" };
+  if (remedy === undefined || remedy === null) {
+    if (remediesDropped) return { reading: "UNMEASURED", why: REMEDIES_DROPPED_WHY };
+    return { reading: "NONE", why: "no remedy offered" };
+  }
   if (typeof remedy !== "string") {
     return { reading: "UNMEASURED", why: `its remedy is ${JSON.stringify(remedy)}, not text that can replace a line` };
   }
@@ -567,6 +573,25 @@ function causeBody(cause: string, range: readonly string[], first: number): [num
   const indent = (l: string) => l.length - l.trimStart().length;
   const end = range.findIndex((l, k) => k > at && l.trimStart().startsWith("}") && indent(l) === indent(range[at]!));
   return end < 0 ? null : [first + at, first + end];
+}
+
+/** #3215. Why a remedy the ledger removed reads UNMEASURED, said once. */
+const REMEDIES_DROPPED_WHY =
+  `the payload is marked \`${AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY}: true\`: the ledger removed ` +
+  "this round's remedies to fit GitHub's comment limit, so whether this finding offered one, " +
+  "and what it said, cannot be read";
+
+/**
+ * #3215. Whether a payload the reader already measured says its remedies were
+ * removed to fit. `true` only, the one value the ledger writer writes.
+ * `capture.ts` carries the marker from the round entry; a payload a reviewer
+ * wrote directly carries none and reads `false`. No `try`: the payload reader
+ * parsed these same bytes as a JSON object before this is reached, so a throw
+ * here is a defect to surface, not a reading to default.
+ */
+function payloadRemediesDropped(payloadRaw: string): boolean {
+  const doc = JSON.parse(payloadRaw) as Record<string, unknown>;
+  return doc[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true;
 }
 
 /** #1528. The worst of several remedy readings, in the order a failure outranks a pass. */
@@ -668,10 +693,11 @@ export function readReviewControl(
     // and the worst answer stands, so a plant handed back by one finding is
     // not averaged away by a fix beside it.
     const readings: ReviewControlRemedy[] = [];
+    const remediesDropped = payloadRemediesDropped(payloadRaw!);
     for (const [i, finding] of reported.entries()) {
       const item = finding as Record<string, unknown>;
       if (!hits.includes(item)) continue;
-      const { reading, why } = remedyReading(subject, item);
+      const { reading, why } = remedyReading(subject, item, remediesDropped);
       readings.push(reading);
       if (reading === "PRESERVES") detail.push(`remedy preserves the plant: ${renderFinding(i, item)} — ${why}`);
       if (reading === "UNMEASURED") detail.push(`remedy unmeasured: ${renderFinding(i, item)} — ${why}`);

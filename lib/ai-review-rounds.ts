@@ -1048,6 +1048,20 @@ export const AI_REVIEW_LEDGER_VERSION_KEY = "version";
  */
 export const AI_REVIEW_LEDGER_VERDICT_KEY = "verdict";
 
+/**
+ * The key marking a round entry whose findings' remedies the ledger writer
+ * removed to fit GitHub's comment limit (#3215).
+ *
+ * The writer removes every `remedy` before it evicts any round, and marks
+ * each entry it stripped with `true`. A reader that drops the marker hands on
+ * a round that looks as if its reviewer offered no remedy, when whether one
+ * was offered cannot be read. Declared in `lib/scaffold/ai-review-step.ts` as
+ * `AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD` and bound by a test in
+ * `test/review-control-capture.test.ts`, not an import, for the reason
+ * `AI_REVIEW_LEDGER_VERDICT_KEY` gives.
+ */
+export const AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY = "remedies_dropped";
+
 /** The round predates #1511. Nobody tried to record a verdict word. */
 export const AI_REVIEW_VERDICT_NOT_RECORDED = "AI_REVIEW_VERDICT_NOT_RECORDED";
 
@@ -1184,6 +1198,12 @@ export interface LedgerRound {
   measured: boolean;
   /** True when the entry stamped the identity rule this reader knows. */
   keyable: boolean;
+  /**
+   * True when the writer removed this entry's remedies to fit the comment
+   * (`AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY`). Read as `true` only: the
+   * writer writes nothing else, and no key is a round it did not strip.
+   */
+  remediesDropped: boolean;
   findings: ReviewFinding[];
 }
 
@@ -1654,6 +1674,7 @@ function toLedgerRound(raw: unknown): LedgerRound {
       verdict: { status: AI_REVIEW_VERDICT_NOT_RECORDED },
       measured: false,
       keyable: false,
+      remediesDropped: false,
       findings: [],
     };
   }
@@ -1671,6 +1692,7 @@ function toLedgerRound(raw: unknown): LedgerRound {
     verdict: readRoundVerdict(e[AI_REVIEW_LEDGER_VERDICT_KEY]),
     measured,
     keyable: e.identity === AI_REVIEW_LEDGER_IDENTITY,
+    remediesDropped: e[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true,
     findings: measured
       ? (list as unknown[]).filter(
           (f): f is ReviewFinding => typeof f === "object" && f !== null && !Array.isArray(f),
