@@ -557,9 +557,11 @@ check proving it can fail against this file and not against a fixture.
       placement: Phase 6
       proved-by: test/ai-review-review-pin.test.ts "CRC-F3: one-step rollback exists and is exercised"
       fingerprint: 1e622389
-- [ ] CRC-F4: Incident reviews ask **which layer should have caught it**.
+- [x] CRC-F4: Incident reviews ask **which layer should have caught it**.
       needs: review
       placement: Phase 6
+      proved-by: test/incident-review.test.ts "CRC-F4: incident reviews ask which layer should have caught it"
+      fingerprint: 82208a51
 - [ ] CRC-F5: Circuit breakers tighten approval when revert/incident rates move. *(the source names this as an admitted gap on their side; we adopt it as a target, not a copy)*
       needs: measurement
       placement: Phase 6
@@ -1829,7 +1831,6 @@ instance of it.
 - **CRC-B8** Partly, since #2832 and #2855. Every finding is posted as a review thread (#1162), and the next round refuses while a finding thread has no reply from a person, so a posted finding can no longer be resolved in silence. A finding on code the pull request does not touch, or naming no file the poster can place, used to be skipped. Since #2855 it is a file-level thread on the pull request's first changed file, saying where it really is, so the same reading holds it. It is left out only when no changed file could be read, and then the threads step names it. Two gaps keep the criterion unticked. No later round reads the last round's threads, so they can be resolved without a reply and merged (#3077, a gate change that needs an ADR). And a round that cannot put a finding in a thread (a pending-review lock, a fork's read-only token, or the conversation fallback when GitHub refuses the path) leaves it held to nothing (#3078). A duplicate or a dropped-category filing is refused at the chokepoint; ALLOW is still the default for a novel finding.
 - **CRC-E6** Branch protection declares no required reviews, so no approval counts toward anything and the criterion is vacuous rather than satisfied.
 - **CRC-F2** Moved here from *Cannot be meaningful in this deployment* on 2026-11-30 (Jason's decision on #1665). Its row there said this repository was the only consumer of its own scaffold. That was false: DailyBriefDashboard consumes it too (CRC-B14 cites its run 45858831620), so "internal first" and "everyone" are different sets. Since #1665, `ci.reviewPin` lets a consumer hold the review job's rungate commands at a version while this repository moves first. A consumer that sets no pin still moves when it re-scaffolds, so internal-first is opt-in rather than the default, and the pin does not hold the workflow text, which carries the reviewer's prompt and model.
-- **CRC-F4** No incident review asks which layer should have caught it.
 - **CRC-F5** No circuit breaker. The source admits this as a gap on their side too.
 - **CRC-M1** Two subject directories since #1507, holding two authored plants of different kinds — a behavioural defect and a convention break — and three clean variants. Still not a case set drawn from past incident-causing pull requests, and every subject is a single file. #2928's `symptom-guard` staged `CRC-B2`'s symptom-only fix by putting the producer and both callers in one file. A fix whose producer sits in a different file from the guard still has no shape to be staged in.
 - **CRC-M4** **Jason's decision A on #1659 (2026-12-01): a change to the reviewer's prompt, tools or model is rescored by the daily run after it merges, and a DRIFT reading means revert it.** That change lives in `.github/workflows/ai-review.yml`, and claude-code-action declines a workflow file that differs from the default branch's copy, so the deployed reviewer cannot read a measurement of it before it merges. A `REVIEW.md` change is rescored before it merges: `evals/incident-cases/drive.ts` puts each confirmed case in front of the reviewer through a measurement pull request (#1659). Still open: the set holds no confirmed case and there is no baseline, so every reading is UNMEASURED.

@@ -658,7 +658,12 @@ const UNCLAIMED_RATCHET = 150;
 // and class, a reading of a planted repository that no registered pattern
 // expresses; the SC-2814 describe in test/feature-proof.test.ts names it
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 238;
+// 239: CRC-F4 (#3386) ticked by `sync-sc-status --only CRC-F4` — incident
+// reviews ask which layer should have caught it, a reading of the review
+// template and of every review in docs/incidents/ against the spec's layer
+// headings, which no registered pattern expresses; the CRC-F4 describe in
+// test/incident-review.test.ts names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 239;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
