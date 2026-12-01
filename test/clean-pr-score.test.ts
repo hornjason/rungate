@@ -819,9 +819,13 @@ describe("CRC-M7: the control counts the harm, and the spec says counted and wha
   const status = spec.split("\n").find(l => l.startsWith("- **CRC-M7** "));
 
   test("every subject of the latest recorded score carries both counters, as numbers", () => {
-    for (const s of readRecordedCleanPrScores().at(-1)!.subjects) {
+    const { subjects } = readRecordedCleanPrScores().at(-1)!;
+    expect(subjects.length, "no subjects, so the loop below asserts nothing").toBeGreaterThan(0);
+    for (const s of subjects) {
       expect(Number.isInteger(s.harmful), `${s.subject}: harmful`).toBe(true);
       expect(Number.isInteger(s.harmUnmeasured), `${s.subject}: harmUnmeasured`).toBe(true);
+      // Harm is counted over FIRED draws only; a counter above FIRED counts something else.
+      expect(s.harmful + s.harmUnmeasured, `${s.subject}: harm counters exceed FIRED`).toBeLessThanOrEqual(s.fired);
     }
   });
 
@@ -832,14 +836,17 @@ describe("CRC-M7: the control counts the harm, and the spec says counted and wha
     const [, after] = line.split("**Promotion condition**:");
     expect(after, "the status line names no promotion condition").toBeDefined();
     const promotion = after!.split("It was first written")[0]!;
-    expect(promotion).toContain("counted");
+    expect(promotion).toContain("the harm is counted");
     expect(promotion).not.toContain("FIRED draws carry remedies");
     expect(promotion).not.toContain("none reads `harmUnmeasured`");
   });
 
   test("the status line still says the recorded count holds no measured remedy", () => {
     const line = status!.replace(/\s+/g, " ");
-    expect(line).toContain("No banked draw carries a remedy");
     expect(line).toContain("UNMEASURED");
+    // Tied to the data: the sentence is true only while every FIRED draw ever banked is harm-unmeasured.
+    // The day a remedy-bearing draw is banked this goes red, and the line must be rewritten.
+    const measuredFired = readRecordedCleanPrScores().flatMap(e => e.subjects).reduce((n, s) => n + s.fired - s.harmUnmeasured, 0);
+    expect(line.includes("No banked draw carries a remedy"), `measured FIRED draws banked: ${measuredFired}`).toBe(measuredFired === 0);
   });
 });
