@@ -382,6 +382,20 @@
       "issue": 3248
     },
     {
+      "owner": "w/3276-rg-w47",
+      "paths": [
+        "lib/finding-recurrence.ts",
+        "lib/failure-intake.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "scripts/ai-review-findings.ts",
+        "test/finding-recurrence.test.ts",
+        "test/ai-review-finding-scope.test.ts",
+        "specs/file-claims.json"
+      ],
+      "issue": 3276
+    },
+    {
       "owner": "w/3237-rg-w48",
       "paths": [
         "lib/incident-cases.ts",

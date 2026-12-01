@@ -82,7 +82,8 @@ import type {
   PopulationOwedReading,
   PopulationThread,
 } from "./scaffold/ai-review-findings";
-import { findingsUnanswered, populationOwed } from "./scaffold/ai-review-findings";
+import { findingsUnanswered, populationOwed, type AiReviewRecurrenceGate } from "./scaffold/ai-review-findings";
+import { classInstancesOf, findingRecurrence, recurrenceNotice, threadClassFrom, threadSummary } from "./finding-recurrence";
 
 /** What the gate reads, so a test can drive it without a filesystem. */
 export interface SuppressionInputs {
@@ -377,11 +378,17 @@ export function productionSuppression(
   populationOwed: PopulationOwedReading | null;
   /** CRC-B8 (#2832): the finding threads no person answered, from the same list; `null` when none is plumbed. */
   findingsUnanswered: FindingsUnansweredReading | null;
+  /** #3276: the classes the earlier threads carry, from the same list; `null` when none is plumbed. */
+  recurrence: AiReviewRecurrenceGate | null;
 } {
   const reader = checkoutLineReader(root);
   const owed = threadsPath === undefined || threadsPath === "" ? null : populationOwedFromThreads(readOrNull(threadsPath));
   const unanswered =
     threadsPath === undefined || threadsPath === "" ? null : findingsUnansweredFromThreads(readOrNull(threadsPath));
+  const recurrence =
+    threadsPath === undefined || threadsPath === ""
+      ? null
+      : recurrenceFromThreads(readOrNull(threadsPath), new Date().toISOString());
   const gate =
     threadsPath === undefined || threadsPath === ""
       ? null
@@ -390,7 +397,23 @@ export function productionSuppression(
           lineTextFor: reader.lineTextFor,
           anchorOccurrences: reader.occurrencesOf,
         });
-  return { gate, lineTextFor: reader.lineTextFor, linesOf: reader.linesOf, populationOwed: owed, findingsUnanswered: unanswered };
+  return { gate, lineTextFor: reader.lineTextFor, linesOf: reader.linesOf, populationOwed: owed, findingsUnanswered: unanswered, recurrence };
+}
+
+/**
+ * #3276 (toward CRC-A8): the classes the earlier threads carry, from the same
+ * bytes and through the same parse as the owed and unanswered readings, so the
+ * three cannot read one list three ways. `date` stamps the evidence of any
+ * candidate a recurrence yields; it is a parameter so a test can pin it.
+ */
+export function recurrenceFromThreads(text: string | null, date: string): AiReviewRecurrenceGate {
+  const carried = carriedThreads(text);
+  if (carried.status !== "MEASURED") return carried;
+  const earlier = carried.threads.map(t => ({ defectClass: threadClassFrom(t.body), summary: threadSummary(t.body) }));
+  return {
+    status: "MEASURED",
+    ask: reported => recurrenceNotice(findingRecurrence(earlier, classInstancesOf(reported), { date })),
+  };
 }
 
 /**
