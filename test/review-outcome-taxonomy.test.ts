@@ -23,7 +23,13 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { authorshipBlock, buildCorpus, graftedRoots, threadCorpus } from "../evals/ai-review-control/outcomes-run";
+import {
+  MERGED_THREADS_QUERY,
+  authorshipBlock,
+  buildCorpus,
+  graftedRoots,
+  threadCorpus,
+} from "../evals/ai-review-control/outcomes-run";
 import {
   REVIEW_OUTCOME_PLANTS,
   compareReviewOutcomes,
@@ -960,6 +966,37 @@ describe("#3146: each bucket says who wrote its deciding reply, and noiseRate co
     expect(run.summary.declaredCoverage).toBe(3);
     expect(run.summary.noiseRate).toBeNull();
     expect(run.summary.detail.some(d => d.startsWith("noiseRate is withheld") && d.includes("no person wrote"))).toBe(true);
+  });
+
+  test("review of #3146: the deciding reply is credited, not the first or the last one in the thread", () => {
+    // An agent's undeclared reply on either side of a person's spoken one. A
+    // reading that credited replies[0] or replies.at(-1) would credit hornjason.
+    const t: FindingThread = {
+      id: "1/m",
+      openedAt: T,
+      opener: OPENER,
+      replies: [
+        { author: "hornjason", authorType: "User", body: "Declined at round 3." },
+        { author: "alice", authorType: "User", body: "Wrong: parse() refuses it." },
+        { author: "hornjason", authorType: "User", body: "population: 1 sites, 1 defective" },
+      ],
+    };
+    const run = readThreadOutcomes([t], "fixture", AGENTS);
+    expect(run.deciders.wrong).toEqual({ person: 1, agent: 0, unattributed: 0, byLogin: { alice: 1 } });
+    expect(run.summary.noiseRate).toBe(1);
+  });
+
+  test("review of #3146: when every spoken reply is unattributed, the withheld line does not blame agents", () => {
+    const run = readThreadOutcomes([thread("1/u", "Wrong: no producer.", "alice", null)], "fixture", []);
+    const line = run.summary.detail.find(d => d.startsWith("noiseRate is withheld"));
+    expect(line).toContain("0 by an agent, 1 unattributed");
+    expect(line).not.toContain("the agents'");
+  });
+
+  test("the merged-threads query asks GitHub for each comment author's type", () => {
+    // Without __typename every reply reads as unattributed, so this fails
+    // toward crediting no person; still, a dropped field must not pass silently.
+    expect(MERGED_THREADS_QUERY).toContain("author { __typename login }");
   });
 
   test("CONTROL: the same threads answered by a person give a number, so the null above is the authorship", () => {

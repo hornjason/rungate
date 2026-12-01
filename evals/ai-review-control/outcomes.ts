@@ -666,7 +666,8 @@ export function readThreadOutcomes(
     detail.push(
       `noiseRate is withheld: ${summary.declaredCoverage} thread(s) were called wrong, intentional or ` +
         `unimportant, and no person wrote any of those replies (${agent} by an agent, ${unattributed} ` +
-        "unattributed), so the rate would be the agents' and not what people did with the comments.",
+        `unattributed), so the rate would ${agent > 0 ? "be the agents' and " : ""}not be what people did ` +
+        "with the comments.",
     );
   }
   return {

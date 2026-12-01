@@ -401,7 +401,8 @@ export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
   return corpus;
 }
 
-const MERGED_THREADS_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
+/** Exported so a test can see each comment's author TYPE is asked for: without it no reply is a person's (#3146). */
+export const MERGED_THREADS_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: MERGED, first: 20, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
