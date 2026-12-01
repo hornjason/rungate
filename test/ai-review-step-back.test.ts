@@ -164,6 +164,7 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
       "***",
       "- - -",
       "```\nx\n```",
+      "Para.\n```\nx\n```",
       "Para.\n<!-- a comment on its own line -->",
       "Para.\n  ",
       "Para.\n\n    a line of indented code",
