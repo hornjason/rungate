@@ -75,9 +75,10 @@
  * a defect. The tier-loosening criterion in the spec's Layer 5 is what makes
  * them move, and `ceilingsFromEvidence` is the one place they do. Every tier
  * starts strict. A tier loosens one rung after `CLEAN_OUTCOMES_PER_STEP`
- * clean recorded outcomes at that tier, and snaps back to strict on any
- * revert of a change merged at it. `classifyChange` reads the ceiling that
- * function returns and no other, so a tier moves because of recorded
+ * clean outcomes at that tier, a clean outcome being a merge that stood
+ * `SETTLE_DAYS` without a revert. Any revert snaps every tier back to strict,
+ * whatever tier its change merged at. `classifyChange` reads the ceiling
+ * that function returns and no other, so a tier moves because of recorded
  * outcomes, never because of an edit.
  *
  * Only LOW has rungs to climb. MEDIUM is everything over LOW's ceiling, so
@@ -90,14 +91,17 @@
  * ceiling in force when it landed, which depends on every outcome before it.
  * So `ceilingsFromEvidence` replays the record oldest first, classifying each
  * merge at the ceiling of its moment. Classified at the strict rung instead,
- * a six-file change merged as LOW under a loosened ceiling would be recorded
- * as MEDIUM, its revert would land on a tier with nothing to snap, and LOW
- * would keep the ceiling that let it through.
+ * a six-file change auto-merged under a loosened ceiling would count as
+ * MEDIUM, and LOW would climb on evidence from smaller changes only.
  *
- * A revert whose change the record does not hold, or that names no change at
- * all, could be a revert at any tier, so it snaps every tier. Starting strict,
- * and falling back to strict whenever the evidence is unread, is the
- * direction this is allowed to be wrong in.
+ * "A revert" is what the revert rate's detector counts, so its undercount is
+ * this module's too: a revert titled by hand with git's `This reverts commit`
+ * line removed, a revert of a pre-squash commit that never landed, and a fix
+ * made forward are not reverts here, and they leave a loosened tier loose.
+ * `lib/revert-rate.ts` names each one.
+ *
+ * Starting strict, and falling back to strict whenever the evidence is unread,
+ * is the direction this is allowed to be wrong in.
  */
 
 import { underPrefix, normaliseRepoPath } from "./repo-path";
@@ -559,6 +563,14 @@ export const STRICT_STEP = 0;
 /** Clean outcomes at a tier, since it last moved, that loosen it one rung. A default decided on #3105. */
 export const CLEAN_OUTCOMES_PER_STEP = 20;
 
+/**
+ * Days a merge must stand without a revert before it is a clean outcome. A
+ * merge that landed an hour ago has no outcome yet, only an absence of one.
+ * A default decided on #3105.
+ */
+export const SETTLE_DAYS = 7;
+const DAY_MS = 86_400_000;
+
 /** How many rungs each tier has. Only LOW climbs: see the module docblock. */
 const RUNGS: Readonly<Record<RiskTier, number>> = { low: LOW_LADDER.length, medium: 1, high: 1 };
 const TIERS: readonly RiskTier[] = ["low", "medium", "high"];
@@ -566,14 +578,16 @@ const TIERS: readonly RiskTier[] = ["low", "medium", "high"];
 /** One merge on the read ref's first-parent line, as `readOutcomeRecord` reads it. */
 export interface MergeOutcome {
   readonly sha: string;
+  /** Its committer date, an ISO 8601 instant. */
+  readonly date: string;
   /** Every path it changed against its first parent; a rename names both sides. */
   readonly changedFiles: readonly string[];
   /** Lines added plus lines deleted. `null` when git could not count a file's (a binary file). */
   readonly linesChanged: number | null;
   /**
    * `null` when the merge is not a revert. Otherwise the landed commits it
-   * reverted — empty for a revert that names none, such as a hand-titled
-   * `Revert "…"` with git's line removed.
+   * reverted — empty for a revert that names none, such as a PR titled
+   * `Revert "…"` whose body lost git's line.
    */
   readonly reverts: readonly string[] | null;
 }
@@ -584,6 +598,8 @@ export interface OutcomeRecord {
   readonly unmeasuredReasons: readonly string[];
   /** Every git command that produced it, in the order they ran. */
   readonly commands: readonly string[];
+  /** The instant the standing is read as of: the window's end. A revert after it is not in the record. */
+  readonly asOf: string;
   /** Oldest first. */
   readonly outcomes: readonly MergeOutcome[];
 }
@@ -592,9 +608,9 @@ export interface OutcomeRecord {
 export interface TierStanding {
   /** Its rung. `STRICT_STEP` is strict. */
   readonly step: number;
-  /** Clean outcomes at this tier since it last moved. */
+  /** Clean outcomes credited to this tier since it last moved. */
   readonly clean: number;
-  /** Outcomes the replay classified at this tier. */
+  /** Merges the replay classified at this tier, settled or not. */
   readonly outcomes: number;
   /** Reverts of changes merged at this tier. */
   readonly reverts: number;
@@ -609,7 +625,7 @@ export interface EvidenceCeilings {
   /** The LOW ceiling `classifyChange` classifies at. */
   readonly low: TierCeiling;
   readonly tiers: Readonly<Record<RiskTier, TierStanding>>;
-  /** Reverts naming no change the record holds, oldest first. Each one snapped every tier. */
+  /** Reverts naming no change the record holds a tier for, oldest first. */
   readonly unattributedReverts: readonly string[];
   readonly detail: readonly string[];
 }
@@ -618,20 +634,29 @@ type Standing = { step: number; clean: number; outcomes: number; reverts: number
 
 function snap(s: Standing): void { s.step = STRICT_STEP; s.clean = 0; }
 
+function credit(s: Standing, tier: RiskTier): void {
+  s.clean += 1;
+  if (s.clean < CLEAN_OUTCOMES_PER_STEP || s.step >= RUNGS[tier] - 1) return;
+  s.step += 1;
+  s.clean = 0;
+}
+
 function tierAt(o: MergeOutcome, ceiling: TierCeiling, sensitivePaths: readonly unknown[]): RiskTier | null {
-  if (o === null || typeof o !== "object") return null;
   const change = { changedFiles: o.changedFiles, linesChanged: o.linesChanged ?? undefined, sensitivePaths };
   return classifyAt(change as ChangeUnderReview, ceiling, null).tier;
 }
 
 /**
- * Replay an outcome record, oldest first, and say where each tier stands.
+ * Replay an outcome record, oldest first, and say where each tier stands as
+ * of `record.asOf`.
  *
- * Each merge is classified at the LOW ceiling in force when it landed. A
- * revert snaps the tier its change merged at; a revert of a change the
- * record does not hold, or of one whose tier could not be read, or naming
- * none, snaps every tier. A merge whose change cannot be read counts toward
- * no tier. With no record, or one that is not MEASURED, every tier is strict.
+ * Each merge is classified at the LOW ceiling in force when it landed, and
+ * becomes a clean outcome at that tier once it has stood `SETTLE_DAYS`
+ * without a revert. Any revert snaps every tier back to strict and drops the
+ * merges still settling, so the count restarts from merges that land after
+ * it. A revert is not itself an outcome. A merge whose change cannot be read
+ * counts toward no tier. With no record, or one that is not MEASURED, every
+ * tier is strict.
  *
  * `sensitivePaths` are the owner paths `classifyChange` is given, so a past
  * merge is classified the way a change now would be.
@@ -665,34 +690,50 @@ export function ceilingsFromEvidence(
     detail.push(`The outcome record is UNMEASURED (${why}), so every tier is strict.`);
     return result("UNMEASURED");
   }
+  const asOf = typeof record.asOf === "string" ? Date.parse(record.asOf) : Number.NaN;
+  if (Number.isNaN(asOf)) {
+    detail.push(
+      `The outcome record names no instant it was read as of (${JSON.stringify(record.asOf)}), so no merge ` +
+        "can be said to have settled, and every tier is strict.",
+    );
+    return result("UNMEASURED");
+  }
 
   const tierOf = new Map<string, RiskTier | null>();
+  let settling: { sha: string; tier: RiskTier; settles: number }[] = [];
+  const settleUntil = (instant: number): void => {
+    const due = settling.filter(m => m.settles <= instant);
+    settling = settling.filter(m => m.settles > instant);
+    for (const m of due) credit(state[m.tier], m.tier);
+  };
+
   for (const o of record.outcomes) {
-    const sha = o !== null && typeof o === "object" ? String(o.sha) : String(o);
-    if (o === null || typeof o !== "object" || o.reverts !== null) {
-      const targets: readonly unknown[] =
-        o !== null && typeof o === "object" && Array.isArray(o.reverts) ? o.reverts : [];
+    const readable = o !== null && typeof o === "object";
+    const sha = readable ? String(o.sha) : String(o);
+    const at = readable && typeof o.date === "string" ? Date.parse(o.date) : Number.NaN;
+    if (!Number.isNaN(at)) settleUntil(at);
+
+    if (!readable || o.reverts !== null) {
+      // A revert. Whatever tier its change merged at, the evidence the
+      // ceilings stand on was wrong about something, so every tier snaps.
+      const targets: readonly unknown[] = readable && Array.isArray(o.reverts) ? o.reverts : [];
       const tiers = targets.map(t => (typeof t === "string" ? tierOf.get(t) : undefined));
-      if (targets.length === 0 || tiers.some(t => t === undefined || t === null)) {
-        unattributed.push(sha);
-        for (const t of TIERS) snap(state[t]);
-      }
-      for (const t of tiers) {
-        if (t === undefined || t === null) continue;
-        state[t].reverts += 1;
-        snap(state[t]);
-      }
+      if (targets.length === 0 || tiers.some(t => t === undefined || t === null)) unattributed.push(sha);
+      for (const t of tiers) if (t !== undefined && t !== null) state[t].reverts += 1;
+      for (const t of TIERS) snap(state[t]);
+      settling = [];
+      tierOf.set(sha, null);
+      continue;
     }
+
     const tier = tierAt(o, LOW_LADDER[state.low.step]!, sensitivePaths);
     tierOf.set(sha, tier);
     if (tier === null) continue;
-    const s = state[tier];
-    s.outcomes += 1;
-    s.clean += 1;
-    if (s.clean < CLEAN_OUTCOMES_PER_STEP || s.step >= RUNGS[tier] - 1) continue;
-    s.step += 1;
-    s.clean = 0;
+    state[tier].outcomes += 1;
+    // A merge with no readable date never settles: it is classified, and never credited.
+    if (!Number.isNaN(at)) settling.push({ sha, tier, settles: at + SETTLE_DAYS * DAY_MS });
   }
+  settleUntil(asOf);
   return result("MEASURED");
 }
 
@@ -703,6 +744,7 @@ function ceilingNote(read: EvidenceCeilings): string | null {
   return (
     `The LOW ceiling is ${read.low.maxFiles} file(s) and ${read.low.maxLines} line(s), ` +
     `rung ${low.step} of ${LOW_LADDER.length - 1}, loosened by recorded outcomes: ` +
-    `${low.outcomes} LOW outcome(s), ${low.reverts} revert(s), and none since it was last strict.`
+    `${low.outcomes} LOW merge(s) read, each counted once it stood ${SETTLE_DAYS} day(s), ` +
+    `and no revert since the ceiling was last strict.`
   );
 }

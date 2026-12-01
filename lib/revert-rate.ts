@@ -79,8 +79,8 @@ export const NO_MERGES_IN_WINDOW = "NO_MERGES_IN_WINDOW";
 export const ANCESTRY_UNREAD = "ANCESTRY_UNREAD";
 /** #3105: the ref could not be resolved to one commit to pin both reads to. */
 export const REF_UNREAD = "REF_UNREAD";
-/** #3105: the revert read and the size read counted different merges in one window. */
-export const MERGE_COUNT_DISAGREES = "MERGE_COUNT_DISAGREES";
+/** #3105: the revert read and the size read describe different merges in one window. */
+export const READS_DISAGREE = "READS_DISAGREE";
 
 /**
  * The `--format` the log runs with. `%x1f`/`%x1e` are git's own hex escapes,
@@ -352,10 +352,10 @@ export function readRevertRate(
 }
 
 /**
- * The `--format` the size read runs with: a record separator and the sha,
- * then git's `--numstat` lines for that merge.
+ * The `--format` the size read runs with: a record separator, the sha and
+ * the committer date, then git's `--numstat` lines for that merge.
  */
-export const NUMSTAT_FORMAT = "%x1e%H";
+export const NUMSTAT_FORMAT = "%x1e%H%x1f%cI";
 
 /**
  * The outcome record tier ceilings loosen against (#3105): every merge in the
@@ -369,7 +369,9 @@ export const NUMSTAT_FORMAT = "%x1e%H";
  *
  * It carries no tier. A merge's tier depends on the ceiling in force when it
  * landed, so `ceilingsFromEvidence` in `lib/risk-tier.ts` assigns tiers as
- * it replays the record.
+ * it replays the record. Its `asOf` is the window's end — `until`, or the
+ * moment of reading — so a revert after `until` is outside the record, and
+ * the standing it gives holds as of then.
  *
  * `--no-renames` makes a rename two changed paths, both sides, because a move
  * out of a sensitive directory touches it. A binary file has no line count,
@@ -378,20 +380,24 @@ export const NUMSTAT_FORMAT = "%x1e%H";
  * so that merge counts toward no tier.
  *
  * UNMEASURED whenever the revert reading is, when the ref cannot be resolved,
- * or when the two reads count different merges. Its outcomes are then empty,
- * and an empty record loosens nothing.
+ * when git prints a size line this cannot read, or when the two reads
+ * describe different merges: a different count, or a revert the size read
+ * does not hold, which would otherwise be replayed as a clean merge. Its
+ * outcomes are then empty, and an empty record loosens nothing.
  */
 export function readOutcomeRecord(
   root: string,
   window: RevertRateWindow,
-  deps: { git?: GitRunner } = {},
+  deps: { git?: GitRunner; now?: () => Date } = {},
 ): OutcomeRecord {
   const git = deps.git ?? runGit;
+  const asOf = window.until ?? (deps.now ?? (() => new Date()))().toISOString().replace(/\.\d{3}Z$/, "Z");
   const commands: string[] = [];
   const unmeasured = (reasons: string[]): OutcomeRecord => ({
     reading: "UNMEASURED",
     unmeasuredReasons: reasons,
     commands,
+    asOf,
     outcomes: [],
   });
 
@@ -427,32 +433,47 @@ export function readOutcomeRecord(
     return unmeasured([`${GIT_LOG_FAILED}: ${sizes.err || `git exited ${sizes.status}`}`]);
   }
 
+  const unreadLines: string[] = [];
   const merges = sizes.out
     .split("\x1e")
     .filter(r => r.trim().length > 0)
     .map(r => {
-      const [sha = "", ...lines] = r.split("\n");
+      const [head = "", ...lines] = r.split("\n");
+      const [sha = "", date = ""] = head.split("\x1f");
       const changedFiles: string[] = [];
       let linesChanged: number | null = 0;
       for (const line of lines) {
+        if (line.trim() === "") continue;
         const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
-        if (!m) continue;
+        if (!m) {
+          unreadLines.push(line);
+          continue;
+        }
         changedFiles.push(m[3]!);
         if (m[1] === "-" || m[2] === "-") linesChanged = null;
         else if (linesChanged !== null) linesChanged += Number(m[1]) + Number(m[2]);
       }
-      return { sha: sha.trim(), changedFiles, linesChanged };
+      return { sha: sha.trim(), date: date.trim(), changedFiles, linesChanged };
     });
 
-  if (merges.length !== rate.merges) {
+  if (unreadLines.length > 0) {
     return unmeasured([
-      `${MERGE_COUNT_DISAGREES}: the revert read counted ${rate.merges} merge(s) in the window and the ` +
-        `size read ${merges.length}, over one pinned commit. A record whose two halves describe ` +
-        "different populations is not a record.",
+      `${GIT_LOG_FAILED}: ${unreadLines.length} line(s) of the size read are not --numstat lines, ` +
+        `starting ${JSON.stringify(unreadLines[0]!.slice(0, 80))}. A change whose size was read in part is not small.`,
+    ]);
+  }
+  const shas = new Set(merges.map(m => m.sha));
+  const missing = rate.reverts.filter(r => !shas.has(r.sha)).map(r => r.sha);
+  if (merges.length !== rate.merges || missing.length > 0) {
+    return unmeasured([
+      `${READS_DISAGREE}: over one pinned commit the revert read counted ${rate.merges} merge(s) and the ` +
+        `size read ${merges.length}` +
+        (missing.length > 0 ? `, and the size read holds no merge ${missing.join(", ")} the revert read counted` : "") +
+        ". A record whose two halves describe different merges is not a record.",
     ]);
   }
 
   const revertOf = new Map(rate.reverts.map(r => [r.sha, r.reverts]));
   const outcomes: MergeOutcome[] = merges.reverse().map(m => ({ ...m, reverts: revertOf.get(m.sha) ?? null }));
-  return { reading: "MEASURED", unmeasuredReasons: [], commands, outcomes };
+  return { reading: "MEASURED", unmeasuredReasons: [], commands, asOf, outcomes };
 }

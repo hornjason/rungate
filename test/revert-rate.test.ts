@@ -40,13 +40,13 @@ import {
   readRevertRate,
   runGit,
   windowStart,
-  MERGE_COUNT_DISAGREES,
+  READS_DISAGREE,
   NUMSTAT_FORMAT,
   REF_UNREAD,
   readOutcomeRecord,
   type GitRunner,
 } from "../lib/revert-rate";
-import { CLEAN_OUTCOMES_PER_STEP, ceilingsFromEvidence, classifyChange } from "../lib/risk-tier";
+import { CLEAN_OUTCOMES_PER_STEP, SETTLE_DAYS, ceilingsFromEvidence, classifyChange } from "../lib/risk-tier";
 import { EXIT_REFUSED } from "../scripts/revert-rate";
 
 const ROOT = join(import.meta.dir, "..");
@@ -482,14 +482,17 @@ describe("#3105 outcome record: what each merge changed, and what reverted it", 
     const rev = git(dir, ["rev-parse", "HEAD"]);
     const tip = rev;
 
-    const r = readOutcomeRecord(dir, WHOLE);
+    const r = readOutcomeRecord(dir, WHOLE, { now: () => new Date("2026-02-01T00:00:00Z") });
     expect(r.unmeasuredReasons).toEqual([]);
     expect(r.reading).toBe("MEASURED");
-    expect(r.outcomes).toEqual([
-      { sha: one, changedFiles: ["a.txt"], linesChanged: 3, reverts: null },
-      { sha: two, changedFiles: ["b.txt", "c.txt"], linesChanged: 10, reverts: null },
-      { sha: rev, changedFiles: ["a.txt"], linesChanged: 3, reverts: [one] },
+    expect(r.outcomes.map(({ date, ...o }) => ({ ...o, at: Date.parse(date) }))).toEqual([
+      { sha: one, changedFiles: ["a.txt"], linesChanged: 3, reverts: null, at: Date.parse(jan(2)) },
+      { sha: two, changedFiles: ["b.txt", "c.txt"], linesChanged: 10, reverts: null, at: Date.parse(jan(3)) },
+      { sha: rev, changedFiles: ["a.txt"], linesChanged: 3, reverts: [one], at: Date.parse(jan(4)) },
     ]);
+    // With no `until`, the record is read as of the moment of reading; with one, as of it.
+    expect(r.asOf).toBe("2026-02-01T00:00:00Z");
+    expect(readOutcomeRecord(dir, { ...WHOLE, until: jan(3) }).asOf).toBe(jan(3));
     // The ref is pinned first, so both reads see one window of one history.
     expect(r.commands[0]).toBe(`git -C ${dir} rev-parse --verify 'main^{commit}'`);
     expect(r.commands).toContain(
@@ -562,38 +565,61 @@ describe("#3105 outcome record: what each merge changed, and what reverted it", 
 
   test("OR-6: when the two reads of the window disagree on its merges, the record is UNMEASURED", () => {
     const dir = repo("outcomes-disagree");
-    commitFiles(dir, "One (#1)", jan(2), ["a.txt"]);
+    const one = commitFiles(dir, "One (#1)", jan(2), ["a.txt"]);
     commitFiles(dir, "Two (#2)", jan(3), ["b.txt"]);
-    // The size read loses its newest merge, as a ref moving between reads would.
-    const dropOne: GitRunner = (root, args) => {
+    git(dir, ["revert", "--no-edit", one], jan(4));
+    const rev = git(dir, ["rev-parse", "HEAD"]);
+    /** The real runner, with the size read's output rewritten. */
+    const sizeRead = (rewrite: (records: string[]) => string[]): GitRunner => (root, args) => {
       const r = runGit(root, args);
       if (!args.includes("--numstat")) return r;
-      return { ...r, out: r.out.split("\x1e").filter(Boolean).slice(1).map(x => `\x1e${x}`).join("") };
+      return { ...r, out: rewrite(r.out.split("\x1e").filter(Boolean)).map(x => `\x1e${x}`).join("") };
     };
-    const r = readOutcomeRecord(dir, WHOLE, { git: dropOne });
-    expect(r.reading).toBe("UNMEASURED");
-    expect(r.outcomes).toEqual([]);
-    expect(r.unmeasuredReasons.join("\n")).toContain(MERGE_COUNT_DISAGREES);
+    // The size read loses its newest merge, as a ref moving between reads would.
+    const fewer = readOutcomeRecord(dir, WHOLE, { git: sizeRead(recs => recs.slice(1)) });
+    // Same count, but the revert is not among the size read's merges: replayed,
+    // it would be a clean merge, and the count alone cannot see it.
+    const swapped = readOutcomeRecord(dir, WHOLE, {
+      git: sizeRead(recs => [recs[0]!.replace(rev, "f".repeat(40)), ...recs.slice(1)]),
+    });
+    // A line git printed that is not a --numstat line: the change was read in part.
+    const garbled = readOutcomeRecord(dir, WHOLE, {
+      git: sizeRead(recs => [`${recs[0]!}not a numstat line\n`, ...recs.slice(1)]),
+    });
+    for (const [r, reason] of [[fewer, READS_DISAGREE], [swapped, READS_DISAGREE], [garbled, GIT_LOG_FAILED]] as const) {
+      expect(r.reading).toBe("UNMEASURED");
+      expect(r.outcomes).toEqual([]);
+      expect(r.unmeasuredReasons.join("\n")).toContain(reason);
+    }
+    expect(swapped.unmeasuredReasons.join("\n")).toContain(rev);
     // The control: the same repository, read straight, is MEASURED.
-    expect(readOutcomeRecord(dir, WHOLE).outcomes).toHaveLength(2);
+    expect(readOutcomeRecord(dir, WHOLE).outcomes).toHaveLength(3);
   }, CASE_TIMEOUT);
 
-  test("OR-7: read through this reader, clean merges loosen LOW and a git revert snaps it back", () => {
+  test("OR-7: read through this reader, settled clean merges loosen LOW and a git revert snaps it back", () => {
     const dir = repo("outcomes-ceilings");
     for (let i = 0; i < CLEAN_OUTCOMES_PER_STEP; i++) {
-      commitFiles(dir, `Small change (#${i})`, `2026-01-02T12:${String(i).padStart(2, "0")}:00Z`, [`s${i}.txt`]);
+      commitFiles(dir, `Small change (#${i})`, `2026-01-01T12:${String(i).padStart(2, "0")}:00Z`, [`s${i}.txt`]);
     }
+    // Landed after every small change has stood SETTLE_DAYS, so LOW has
+    // loosened by then and six files merge at LOW.
+    expect(Date.parse(jan(10)) - Date.parse("2026-01-01T12:19:00Z")).toBeGreaterThan(SETTLE_DAYS * 86_400_000);
     const six = Array.from({ length: 6 }, (_, i) => `wide${i}.txt`);
-    const wide = commitFiles(dir, "Six files (#90)", jan(3), six);
+    const wide = commitFiles(dir, "Six files (#90)", jan(10), six);
     const change = { changedFiles: six, linesChanged: 12 };
+    const asOf = { now: () => new Date("2026-03-01T00:00:00Z") };
 
-    const before = ceilingsFromEvidence(readOutcomeRecord(dir, WHOLE));
-    expect([before.evidence, before.tiers.low.step]).toEqual(["MEASURED", 1]);
-    expect(classifyChange(change, readOutcomeRecord(dir, WHOLE)).tier).toBe("low");
+    const before = ceilingsFromEvidence(readOutcomeRecord(dir, WHOLE, asOf));
+    expect([before.evidence, before.tiers.low.step, before.tiers.low.outcomes]).toEqual([
+      "MEASURED",
+      1,
+      CLEAN_OUTCOMES_PER_STEP + 1,
+    ]);
+    expect(classifyChange(change, readOutcomeRecord(dir, WHOLE, asOf)).tier).toBe("low");
 
-    git(dir, ["revert", "--no-edit", wide], jan(4));
-    const after = ceilingsFromEvidence(readOutcomeRecord(dir, WHOLE));
+    git(dir, ["revert", "--no-edit", wide], jan(11));
+    const after = ceilingsFromEvidence(readOutcomeRecord(dir, WHOLE, asOf));
     expect([after.tiers.low.step, after.tiers.low.reverts, after.unattributedReverts]).toEqual([0, 1, []]);
-    expect(classifyChange(change, readOutcomeRecord(dir, WHOLE)).tier).toBe("medium");
+    expect(classifyChange(change, readOutcomeRecord(dir, WHOLE, asOf)).tier).toBe("medium");
   }, CASE_TIMEOUT);
 });
