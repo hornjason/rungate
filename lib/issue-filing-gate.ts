@@ -148,7 +148,7 @@ import {
 } from "./issue-create-override";
 import { headingFor, missingSections, requiredSections } from "./issue-shape";
 import { readSuccessDoc, successClaimNumbers, UNREADABLE as SUCCESS_UNREADABLE } from "./success-doc";
-import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, overlapNote } from "./issue-file-overlap";
+import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, needsCommentRead, overlapNote } from "./issue-file-overlap";
 import { gitSource, plannedFiling, type PlanSource } from "./filing-plan";
 import { resolveShipPolicy, type ShipPolicy } from "./ship-mode";
 import {
@@ -3107,13 +3107,15 @@ export function measuredCorpus(
   findings: readonly Finding[],
   dropped: readonly CorpusDrop[] = [],
   commentCounts?: Readonly<Record<string, number>>,
+  /** Said, never inferred: true only for a corpus read from the GitHub tracker. */
+  fromTracker = false,
 ): CorpusReading {
   return {
     reading: "MEASURED",
     findings,
     dropped,
     ...(commentCounts !== undefined && Object.keys(commentCounts).length > 0 ? { commentCounts } : {}),
-    ...(commentCounts !== undefined ? { fromTracker: true as const } : {}),
+    ...(fromTracker ? { fromTracker: true as const } : {}),
   };
 }
 
@@ -3348,7 +3350,7 @@ function corpusReading(
   source: string,
   commentCounts?: Readonly<Record<string, number>>,
 ): CorpusReading {
-  if (considered === 0 || findings.length > 0) return measuredCorpus(findings, dropped, commentCounts);
+  if (considered === 0 || findings.length > 0) return measuredCorpus(findings, dropped, commentCounts, source === "tracker");
   return unmeasuredCorpus(
     `the ${source} held ${considered} issue(s) and every one of them was filtered out of the ` +
       "comparison set, so whether this symptom is already filed was never asked — an empty " +
@@ -4304,6 +4306,15 @@ export async function filingGate(
               return [];
             }
           });
+        }
+        // A corpus from another tracker is not read for comments, and that is
+        // SAID: a filing that names files while a silent issue exists must not
+        // read as compared against every open issue.
+        if (corpus.fromTracker !== true && declaredFiles(finding.body).length > 0 && rows.some(r => needsCommentRead({ body: r.body }))) {
+          notes.push(
+            "[FindingArbiter] UNMEASURED — this corpus is not GitHub's, so no issue's comments were read; " +
+              "an overlap named only in a trusted marked comment is unseen.",
+          );
         }
         const note = overlapNote(finding.body, asIssueFiles(rows));
         if (note !== null) notes.push(note);

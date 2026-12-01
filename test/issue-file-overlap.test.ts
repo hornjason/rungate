@@ -527,12 +527,12 @@ describe("FO-84: dropping the comment read removes the overlap note's comment so
  */
 describe("FO-85: no reader of another issue's files takes the body alone", () => {
   const ROOT = join(import.meta.dir, "..");
-  test("lib/consumer-triage.ts does not call declaredFiles", () => {
-    expect(readFileSync(join(ROOT, "lib", "consumer-triage.ts"), "utf-8")).not.toContain("declaredFiles(");
+  test("lib/consumer-triage.ts does not name declaredFiles, under any alias", () => {
+    expect(readFileSync(join(ROOT, "lib", "consumer-triage.ts"), "utf-8")).not.toContain("declaredFiles");
   });
   test("lib/issue-filing-gate.ts calls declaredFiles only on the filing's own body", () => {
     const calls = readFileSync(join(ROOT, "lib", "issue-filing-gate.ts"), "utf-8").match(/declaredFiles\([^)]*\)/g) ?? [];
-    expect(calls).toEqual(["declaredFiles(finding.body)"]);
+    expect(calls).toEqual(["declaredFiles(finding.body)", "declaredFiles(finding.body)"]);
   });
   test("asIssueFiles does not call declaredFiles", () => {
     const src = readFileSync(join(ROOT, "lib", "issue-file-overlap.ts"), "utf-8");

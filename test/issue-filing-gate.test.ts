@@ -7354,7 +7354,7 @@ describe("FG-310..FG-313: the overlap note reads a trusted marked comment too", 
   ) =>
     filingGate(cmd, {
       projectRoot: freshRun(),
-      readExisting: async () => measuredCorpus(corpus, [], counts),
+      readExisting: async () => measuredCorpus(corpus, [], counts, counts !== undefined),
       readIssueComments: async (_root, _repo, n) => read(n),
       readLedger: () => [],
     });
@@ -7407,6 +7407,7 @@ describe("FG-310..FG-313: the overlap note reads a trusted marked comment too", 
     });
 
     expect(reads, "a number from another tracker must not be looked up on GitHub").toEqual([]);
+    expect(r.note ?? "", "and the skipped read is said").toContain("this corpus is not GitHub's");
     expect(r.note ?? "").not.toContain("--add-blocked-by 1500");
   });
 
