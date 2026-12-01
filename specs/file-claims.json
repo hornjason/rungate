@@ -64,6 +64,17 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 1528
+    },
+    {
+      "owner": "w/3105-w10",
+      "paths": [
+        "lib/risk-tier.ts",
+        "test/risk-tier.test.ts",
+        "lib/revert-rate.ts",
+        "test/revert-rate.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3105
     }
   ]
 }
