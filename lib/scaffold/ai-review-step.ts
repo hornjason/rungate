@@ -4784,7 +4784,28 @@ export const AI_REVIEW_FINDING_FIELDS = {
    * it yet.
    */
   remedy: "remedy",
+  /**
+   * #3176: a kebab-case slug naming the KIND of defect, not this instance,
+   * and the same slug whenever the reviewer meets the same kind. Optional: a
+   * finding whose kind the reviewer cannot name is still a finding.
+   *
+   * It exists so findings can be counted by kind across rounds, which is
+   * what the second half of #3176's split reads: at the third finding of one
+   * class, the repair goes into a rule, a lint or an instruction file rather
+   * than into a fourth finding. This member only asks for it and records it
+   * in the ledger, as written; nothing reads it yet, and the reader decides
+   * what counts as a slug.
+   */
+  defectClass: "defectClass",
 } as const;
+
+/**
+ * #3176: the longest defect class the prompt asks for, in characters. Long
+ * enough for four or five words, short enough that it reads as a label and
+ * not as a second summary. ONE declaring position: the prompt reads it, and
+ * the reader that counts classes will refuse past it.
+ */
+export const AI_REVIEW_DEFECT_CLASS_MAX_LENGTH = 40;
 
 /**
  * Members of the contract a finding may omit, declared HERE beside the
@@ -4806,6 +4827,7 @@ export const AI_REVIEW_OPTIONAL_FINDING_FIELDS: readonly string[] = [
   AI_REVIEW_FINDING_FIELDS.population,
   AI_REVIEW_FINDING_FIELDS.populationSearch,
   AI_REVIEW_FINDING_FIELDS.remedy,
+  AI_REVIEW_FINDING_FIELDS.defectClass,
 ];
 
 /**
@@ -6972,7 +6994,8 @@ The payload is a single JSON object shaped exactly like this:
       "${f.failureScenario}": "concrete inputs or state, then the wrong output",
       "${f.population}": 1,
       "${f.populationSearch}": ["literal text you searched the cited file for"],
-      "${f.remedy}": "the code that replaces the cited line"
+      "${f.remedy}": "the code that replaces the cited line",
+      "${f.defectClass}": "kebab-case-name-for-the-kind-of-defect"
     }
   ],
   "${AI_REVIEW_VERDICT_KEY}": "${AI_REVIEW_VERDICTS.join(" or ")}",
@@ -7012,6 +7035,13 @@ instances back for a later round.
 line, as the fixed code reads (several lines if the fix needs them). Code
 only; the reasoning belongs in \`${f.summary}\`. Leave it off when you cannot
 write the fix.
+
+\`${f.defectClass}\` is optional too: a kebab-case slug (lowercase letters,
+digits and hyphens, at most ${AI_REVIEW_DEFECT_CLASS_MAX_LENGTH} characters) naming the kind of defect, not this
+instance, such as \`unverified-external-claim\`, \`regex-over-structured-text\`
+or \`fail-open-catch\`. Use the same slug every time you meet the same kind,
+in this round or a later one, and a new slug only for a new kind, so findings
+of one kind can be counted across rounds. Leave it off when no kind fits.
 
 On a finding whose severity BLOCKS, that requirement is now read back and
 enforced: a blocking finding missing any of \`${f.file}\`, \`${f.line}\`,
@@ -12369,6 +12399,8 @@ fi
 # written, a missing key means only "this ledger predates the field".
 # \`${AI_REVIEW_FINDING_FIELDS.remedy}\` is kept too (#1528): \`null\` is "no remedy offered". It is read
 # with \`has\`, not \`//\`, because \`//\` would record a written \`false\` as \`null\`.
+# \`${AI_REVIEW_FINDING_FIELDS.defectClass}\` is kept the same way (#3176), as written: \`null\` is "no class named",
+# and a value that is not a slug is recorded too, for the reader to refuse.
 findings="null"
 # The verdict word's own default, and it is \`null\` rather than an empty
 # string for the three-state reason \`turns\` states: a round that recorded
@@ -12379,7 +12411,7 @@ findings="null"
 # docstring rather than left for a reader to discover.
 verdict="null"
 if [ -n "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ] && [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" ]; then
-  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
+  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end), ${AI_REVIEW_FINDING_FIELDS.defectClass}: (if has("${AI_REVIEW_FINDING_FIELDS.defectClass}") then .${AI_REVIEW_FINDING_FIELDS.defectClass} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
     # Record the TEXT at each cited line, out of the checkout this round
     # reviewed. A later round cannot obtain it: \`actions/checkout\` above runs
     # at \`fetch-depth: 1\`, so the commit a finding was raised against is not
