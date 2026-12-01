@@ -370,8 +370,10 @@ export const NUMSTAT_FORMAT = "%x1e%H%x1f%cI";
  * It carries no tier. A merge's tier depends on the ceiling in force when it
  * landed, so `ceilingsFromEvidence` in `lib/risk-tier.ts` assigns tiers as
  * it replays the record. Its `asOf` is the window's end — `until`, or the
- * moment of reading — so a revert after `until` is outside the record, and
- * the standing it gives holds as of then.
+ * moment of reading when that is earlier — so a revert after `until` is
+ * outside the record, and the standing it gives holds as of then. An `until`
+ * in the future is not believed: no merge has stood past now, and taking it
+ * as the end would settle today's merges SETTLE_DAYS early.
  *
  * `--no-renames` makes a rename two changed paths, both sides, because a move
  * out of a sensitive directory touches it. A binary file has no line count,
@@ -391,7 +393,9 @@ export function readOutcomeRecord(
   deps: { git?: GitRunner; now?: () => Date } = {},
 ): OutcomeRecord {
   const git = deps.git ?? runGit;
-  const asOf = window.until ?? (deps.now ?? (() => new Date()))().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = (deps.now ?? (() => new Date()))().toISOString().replace(/\.\d{3}Z$/, "Z");
+  // No merge has stood past the moment of reading, so an `until` after it is not the record's end.
+  const asOf = window.until !== undefined && Date.parse(window.until) < Date.parse(now) ? window.until : now;
   const commands: string[] = [];
   const unmeasured = (reasons: string[]): OutcomeRecord => ({
     reading: "UNMEASURED",
