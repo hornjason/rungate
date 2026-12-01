@@ -217,7 +217,8 @@ function unanswered(text: string): boolean {
       .trim()
       .replace(/^(?:(?:[-*+>]|\d+[.)])\s*)+/, "")
       .replace(/[*_~`]/g, "")
-      .trim();
+      .trim()
+      .replace(/^[[(]\s*(.*?)\s*[\])]$/, "$1"); // `[TBD]` and `(TBD)` are stubs as well
     return (/^<[^<>]*>[.:]?$/.test(bare) && !AUTOLINK.test(bare)) || /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(bare);
   });
 }
@@ -499,6 +500,9 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(sectionHeadings("<!--\n## Hidden\nx\n-->\n## Shown\n")).toEqual(["Shown"]);
     expect(sectionHeadings("## A <!-- note\n## B\n--> tail\n## C\n")).toEqual(["A", "C"]);
     expect(sectionHeadings("<!-- one line -->\n## Shown\n")).toEqual(["Shown"]);
+    expect(unanswered("[TBD]")).toBe(true);
+    expect(unanswered("(TODO)")).toBe(true);
+    expect(unanswered("[a real answer]")).toBe(false);
     // Tilde fences hide a heading; an indented heading is still a heading.
     expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
     expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
