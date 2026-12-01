@@ -1062,6 +1062,21 @@ export const AI_REVIEW_LEDGER_VERDICT_KEY = "verdict";
  */
 export const AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY = "remedies_dropped";
 
+/**
+ * The key a CAPTURED payload carries when the ledger round it was lifted from
+ * cannot be shown to have recorded remedies (#3262): `LedgerRound`'s
+ * `remediesRecorded` is false.
+ *
+ * Not a ledger key. No writer writes it: `evals/ai-review-control/capture.ts`
+ * writes it into the payload, as `true` and nothing else, and the negative
+ * control reads it. It exists because a reviewer's own payload may leave
+ * `remedy` out on purpose ("no remedy offered"), so an absent remedy reads
+ * `NONE` unless something outside the finding says the absence means "never
+ * recorded". A round written before the writer projected `remedy` is that
+ * case, and the round, not the finding, is what can say so.
+ */
+export const AI_REVIEW_REMEDIES_NOT_RECORDED_KEY = "remedies_not_recorded";
+
 /** The round predates #1511. Nobody tried to record a verdict word. */
 export const AI_REVIEW_VERDICT_NOT_RECORDED = "AI_REVIEW_VERDICT_NOT_RECORDED";
 

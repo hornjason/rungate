@@ -320,11 +320,12 @@
     {
       "owner": "w/3262-rg-w44",
       "paths": [
-        "lib/scaffold/ai-review-step.ts",
         "lib/ai-review-rounds.ts",
         "evals/ai-review-control/capture.ts",
         "evals/ai-review-control/control.ts",
-        "test/review-control-capture.test.ts"
+        "evals/ai-review-control/README.md",
+        "test/review-control-capture.test.ts",
+        "test/rounds-to-pass.test.ts"
       ],
       "issue": 3262
     }
