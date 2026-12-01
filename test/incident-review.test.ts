@@ -58,15 +58,32 @@ function stripFences(doc: string): string {
   return doc.replace(/^```[\s\S]*?^```$/gm, "");
 }
 
-/** The text under a `## ` heading, up to the next `## ` heading, trimmed. */
+/**
+ * The text under a `## ` heading, up to the next `## ` heading, trimmed. A
+ * `## ` line inside a fence is neither the heading nor the end, but the
+ * fence's text is kept, so a section holding only a log excerpt is answered.
+ */
 function sectionBody(doc: string, heading: string): string | null {
-  const text = stripFences(doc);
-  const lines = text.split("\n");
-  const at = lines.findIndex((l) => l.trim() === `## ${heading}`);
-  if (at < 0) return null;
-  const rest = lines.slice(at + 1);
-  const end = rest.findIndex((l) => l.startsWith("## "));
-  return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  const lines = doc.split("\n");
+  let fenced = false;
+  let start = -1;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith("```")) fenced = !fenced;
+    else if (fenced || !lines[i].startsWith("## ")) continue;
+    else if (start < 0) {
+      if (lines[i].trim() === `## ${heading}`) start = i + 1;
+    } else {
+      end = i;
+      break;
+    }
+  }
+  return start < 0 ? null : lines.slice(start, end).join("\n").trim();
+}
+
+/** Blank, or only a stub such as `TBD`, `TODO` or `?`: either way it answers nothing. */
+function unanswered(text: string): boolean {
+  return /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(text.trim());
 }
 
 /** The skeleton's own `<…>` placeholders, so `Array<string>` in a review is not one. */
@@ -98,12 +115,12 @@ function reviewViolations(review: string, skeleton: string, layers: string[]): s
   for (const heading of sectionHeadings(skeleton)) {
     const body = sectionBody(review, heading);
     if (body === null) out.push(`missing section: ${heading}`);
-    else if (body === "") out.push(`blank section: ${heading}`);
+    else if (unanswered(body)) out.push(`blank section: ${heading}`);
   }
   const rows = tableRows(review);
   for (const label of tableRows(skeleton).keys()) {
     if (!rows.has(label)) out.push(`missing table row: ${label}`);
-    else if (rows.get(label) === "") out.push(`blank table row: ${label}`);
+    else if (unanswered(rows.get(label)!)) out.push(`blank table row: ${label}`);
   }
   for (const p of placeholders(skeleton)) if (review.includes(p)) out.push(`placeholder left in: ${p}`);
   const answer = sectionBody(review, LAYER_QUESTION);
@@ -112,7 +129,7 @@ function reviewViolations(review: string, skeleton: string, layers: string[]): s
     const named = answer.match(/^\*\*(Layer [0-9/]+ — .+?)[.:]?\*\*(.*)/s);
     if (!named) out.push(`the layer answer does not open with a bold layer name`);
     else if (!layers.includes(named[1])) out.push(`the layer answer names no spec layer: ${named[1]}`);
-    else if (named[2].trim() === "") out.push(`the layer answer gives no reason`);
+    else if (unanswered(named[2])) out.push(`the layer answer gives no reason`);
   }
   return out;
 }
@@ -181,6 +198,9 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
 
   test("IR-6: a complete review passes, so the refusals below are not refusing everything", () => {
     expect(reviewViolations(good, skeleton, layers)).toEqual([]);
+    // A section whose only content is a fenced excerpt is answered, not blank.
+    const fenced = good.replace("A thing, typed Array<string>.", "```\nerror: 401\n```");
+    expect(reviewViolations(fenced, skeleton, layers)).toEqual([]);
   });
 
   test("IR-7: a blank, missing or placeholder section, title or table row is refused", () => {
@@ -199,6 +219,13 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(reviewViolations(good.replace("| Found | 2026-10-28 |\n", ""), skeleton, layers)).toEqual([
       "missing table row: Found",
     ]);
+    // A stub answers nothing, the same as a blank.
+    expect(reviewViolations(good.replace("A thing, typed Array<string>.", "TBD"), skeleton, layers)).toEqual([
+      "blank section: What broke",
+    ]);
+    expect(reviewViolations(good.replace("| 2026-10-28 |", "| todo. |"), skeleton, layers)).toEqual([
+      "blank table row: Found",
+    ]);
   });
 
   test("IR-8: a layer answer that names no spec layer, has no bold label, or gives no reason is refused", () => {
@@ -213,10 +240,16 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(reviewViolations(good.replace(" Because.", ""), skeleton, layers)).toEqual([
       "the layer answer gives no reason",
     ]);
+    expect(reviewViolations(good.replace(" Because.", " TBD"), skeleton, layers)).toEqual([
+      "the layer answer gives no reason",
+    ]);
   });
 
   test("IR-9: a fenced heading is not a section, and a list with no section reads empty", () => {
     expect(sectionHeadings("```\n## Inside\n```\n## Outside\n")).toEqual(["Outside"]);
+    // A fenced `## ` line neither ends a section nor is one; the fence's text belongs to the section.
+    expect(sectionBody("## A\n\n```\n## B\n```\nmore\n## C\n", "A")).toBe("```\n## B\n```\nmore");
+    expect(sectionBody("```\n## B\n```\n", "B")).toBeNull();
     expect(riskyPaths("## Elsewhere\n\n- `.github/workflows/` — x\n")).toEqual([]);
     expect(riskyPaths("## The risky paths\n\n- `.github/workflows/` — x\n- not a path\n")).toEqual([
       ".github/workflows",
