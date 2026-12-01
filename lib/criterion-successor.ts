@@ -57,6 +57,10 @@ export interface Successor {
   title: string;
   body: string;
   milestone: SuccessorMilestone;
+  /** The tree's reading, kept so the default branch can be compared with it (#3350). */
+  criterionText: string;
+  phase: string;
+  prefix: string;
 }
 
 export type SuccessorPlan = { file: Successor[]; leave: { id: string; why: string }[] } | { why: string };
@@ -172,6 +176,9 @@ export function planSuccessors(
     file.push({
       id,
       source: o.source,
+      criterionText: criterion.text,
+      phase,
+      prefix,
       title: successorTitle(id, criterion.text),
       body: successorBody(id, o.source, criterion.text, closed.number, mode),
       milestone: { number: milestone.number, title: milestone.title },
@@ -223,5 +230,47 @@ export function sweepSuccessors(
   // Spec order, not the order the closed issues happened to group them in.
   const order = new Map(owed.map((o, i) => [o.id, i] as const));
   file.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  return { file, leave };
+}
+
+/**
+ * Confirm a plan against the default branch (#3350). A run reads the specs of
+ * its own tree, and a tree can be older than the branch it was cut from: #3338
+ * and #3341 were filed for criteria main had ticked 20 and 10 minutes before.
+ * `mainText` returns a spec as the default branch holds it, read when the
+ * successors are about to be written. A successor whose criterion is ticked
+ * there, or no longer stated there, is left, naming why. A spec that cannot be
+ * read there refuses the whole plan: filing on the tree's word is the defect.
+ */
+export function confirmOnDefaultBranch(plan: { file: Successor[]; leave: { id: string; why: string }[] }, mainText: (path: string) => string | null): SuccessorPlan {
+  const file: Successor[] = [];
+  const leave = [...plan.leave];
+  const refusals: string[] = [];
+  for (const s of plan.file) {
+    const content = mainText(s.source);
+    if (content === null) {
+      refusals.push(`${s.id}: ${s.source} could not be read on the default branch, so whether it is still unticked there is unknown`);
+      continue;
+    }
+    const there = parseCriteria(content).find(c => c.id === s.id);
+    if (there === undefined) {
+      leave.push({ id: s.id, why: `${s.source} on the default branch no longer states it, so there is nothing to succeed` });
+    } else if (there.ticked) {
+      leave.push({ id: s.id, why: `ticked on the default branch in ${s.source}, after this tree was read` });
+    } else if (
+      there.text !== s.criterionText ||
+      placementsById(content).get(s.id)?.match(PHASE_VALUE)?.[1] !== s.phase ||
+      boardDeclaration(content).settings.prefix !== s.prefix ||
+      boardDeclaration(content).scope !== "active"
+    ) {
+      // Placement, board prefix and wording are facts of the tree too: a
+      // successor filed from them would land in a milestone, or carry words,
+      // main no longer holds. Leave it; a run from a fresh tree files it.
+      leave.push({ id: s.id, why: `${s.source} on the default branch words or places it differently (phase, board.prefix, board scope or text), so this tree's reading is stale; run again from a current tree` });
+    } else {
+      file.push(s);
+    }
+  }
+  if (refusals.length > 0) return { why: refusals.join("; ") };
   return { file, leave };
 }
