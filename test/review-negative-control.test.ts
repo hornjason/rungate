@@ -2315,6 +2315,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       fifthReadings: "leaked",
       sixthReadings: "clean",
       seventhReadings: "clean",
+      eighthReadings: "clean",
     });
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
@@ -2351,6 +2352,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       fifthReadings: "`UNMEASURED` ×10",
       sixthReadings: "`MISSED` ×3, `QUIET` ×3",
       seventhReadings: "`DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1",
+      eighthReadings: "`MISSED` ×4, `DETECTED` ×2, `QUIET` ×6",
     });
   });
 
