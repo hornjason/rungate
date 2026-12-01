@@ -11,7 +11,7 @@ export interface StoredArtefact {
 }
 
 /** How many days an artefact is kept. */
-export const RETENTION_DAYS = 90;
+export const RETENTION_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
