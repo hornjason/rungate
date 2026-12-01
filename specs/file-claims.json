@@ -567,6 +567,14 @@
       "issue": 3315
     },
     {
+      "owner": "w/3343-rg-w66",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-convention-rank.test.ts"
+      ],
+      "issue": 3343
+    },
+    {
       "owner": "w/1574-rg-w71",
       "paths": [
         ".claude/rules/checks-must-be-able-to-fail.md"
@@ -595,7 +603,21 @@
         "test/bun-version-agreement.test.ts",
         "evals/README.md"
       ],
-      "issue": 2605
+      "issue": 2605,
+      "owner": "w/1046-rg-w70",
+      "paths": [
+        "lib/scaffold/ci-reading-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".github/workflows/ci-reading.yml",
+        ".claude/rules/harness-managed.md",
+        "test/ci-reading-workflow.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 1046
     }
   ]
 }
