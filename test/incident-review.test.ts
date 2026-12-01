@@ -56,33 +56,49 @@ interface Reading {
   /** `## ` headings outside fences, in order. */
   headings: string[];
   /** Heading → what is under it, up to the next `## ` heading outside a fence (first of a heading wins). */
-  sections: Map<string, { body: string; text: string }>;
-  /** `| label | value |` rows outside fences. The first row of a label wins: the header table comes first. */
+  sections: Map<string, { body: string; text: string; prose: string }>;
+  /** `| label | value |` rows before the first `## ` heading and outside fences: the header table, not a section body. */
   rows: Map<string, string>;
 }
 
 /**
- * The only function in this file that reads fence lines. A fence opens on a
+ * The one reader of a review's fence lines. A fence opens on a
  * line of three or more backticks and closes on a line of only backticks, at
  * least as many, with trailing whitespace allowed (CommonMark); an unclosed
  * fence runs to the end. Tilde fences are not read: reviews do not use them. A `# `, `## ` or table line inside one is not read.
+ * A leading `---` front-matter block is skipped, so a `#` comment in it is not the title.
+ * `templateSkeleton` matches the guide's own skeleton fence separately (a
+ * follow-up); this is the only reader of fences in a review.
  *
  * `body` keeps a section's fence lines and text, so a section holding only a
  * log excerpt is answered; `text` drops the fence lines, so an empty fence is
- * not.
+ * not. `prose` is only what lies outside fences, for a reader that wants no
+ * fenced example.
  */
 function readReview(doc: string): Reading {
   const reading: Reading = { title: null, headings: [], sections: new Map(), rows: new Map() };
   let fence = 0; // length of the open fence's backticks; 0 when none is open
-  let open: { heading: string; body: string[]; text: string[] } | null = null;
+  let open: { heading: string; body: string[]; text: string[]; prose: string[] } | null = null;
   const close = () => {
     if (open && open.heading && !reading.sections.has(open.heading)) {
-      reading.sections.set(open.heading, { body: open.body.join("\n").trim(), text: open.text.join("\n").trim() });
+      reading.sections.set(open.heading, { body: open.body.join("\n").trim(), text: open.text.join("\n").trim(), prose: open.prose.join("\n").trim() });
     }
     open = null;
   };
+  let front = false; // inside a leading `---` front-matter block
+  let first = true;
   for (const raw of doc.split("\n")) {
     const line = raw.replace(/\r$/, "");
+    if (first && line === "---") {
+      front = true;
+      first = false;
+      continue;
+    }
+    first = false;
+    if (front) {
+      if (line === "---") front = false;
+      continue;
+    }
     const ticks = /^ {0,3}(`{3,})(.*)$/.exec(line);
     const closes = ticks !== null && fence > 0 && ticks[1].length >= fence && ticks[2].trim() === "";
     const opens = ticks !== null && fence === 0 && !ticks[2].includes("`");
@@ -100,7 +116,7 @@ function readReview(doc: string): Reading {
       close();
       const heading = line.slice(3).trim();
       if (heading) reading.headings.push(heading);
-      open = { heading, body: [], text: [] };
+      open = { heading, body: [], text: [], prose: [] };
       continue;
     }
     const title = /^#(?:[ \t]+(.*))?$/.exec(line);
@@ -110,6 +126,8 @@ function readReview(doc: string): Reading {
     }
     open?.body.push(line);
     open?.text.push(line);
+    open?.prose.push(line);
+    if (open !== null) continue; // header-table rows live before the first `## `
     const row = /^\|([^|\n]*)\|([^|\n]*)\|\s*$/.exec(line);
     if (row) {
       const label = row[1].trim();
@@ -130,7 +148,7 @@ const sectionBody = (doc: string, heading: string): string | null => readReview(
 const tableRows = (doc: string): Map<string, string> => readReview(doc).rows;
 
 /** `<https://…>` or `<a@b.c>`: a link is an answer, not a placeholder. */
-const AUTOLINK = /^<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>$/i;
+const AUTOLINK = /^<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>[.:]?$/i;
 
 /**
  * Blank, or only a stub such as `TBD`, `TODO`, `?` or `<TBD>`, however it is
@@ -144,7 +162,7 @@ function unanswered(text: string): boolean {
       .replace(/^(?:(?:[-*+>]|\d+[.)])\s*)+/, "")
       .replace(/[*_~`]/g, "")
       .trim();
-    return (/^<[^<>]*>$/.test(bare) && !AUTOLINK.test(bare)) || /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(bare);
+    return (/^<[^<>]*>[.:]?$/.test(bare) && !AUTOLINK.test(bare)) || /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(bare);
   });
 }
 
@@ -195,8 +213,8 @@ function reviewViolations(review: string, skeleton: string, layers: string[]): s
 
 /** The first backticked path of each list item under `## The risky paths`. */
 function riskyPaths(rule: string): string[] {
-  const body = sectionBody(rule, "The risky paths");
-  if (body === null) return [];
+  const body = readReview(rule).sections.get("The risky paths")?.prose;
+  if (body === undefined) return [];
   return [...body.matchAll(/^- `([^`]+)`/gm)].map((m) => m[1].replace(/\/$/, ""));
 }
 
@@ -325,8 +343,10 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(reviewViolations(good.replace("# A thing broke", "```\n# A thing broke\n```"), skeleton, layers)).toEqual([
       "missing title",
     ]);
+    // The header table now sits under a heading, so it is no longer the header table.
     expect(reviewViolations(good.replace("# A thing broke", "## A thing broke"), skeleton, layers)).toEqual([
       "missing title",
+      "missing table row: Found",
     ]);
   });
 
@@ -387,6 +407,17 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     // A fenced `## ` line neither ends a section nor is one; the fence's text belongs to the section.
     expect(sectionBody("## A\n\n```\n## B\n```\nmore\n## C\n", "A")).toBe("```\n## B\n```\nmore");
     expect(sectionBody("```\n## B\n```\n", "B")).toBeNull();
+    // A header row deleted but its label repeated in a body is still missing.
+    expect(tableRows("# T\n\n| Found | x |\n\n## A\n\n| Caused by | PR #1 |\n").has("Caused by")).toBe(false);
+    expect(tableRows("# T\n\n| Found | x |\n\n## A\n").get("Found")).toBe("x");
+    // Trailing punctuation does not turn an angle stub into an answer.
+    expect(unanswered("<TBD>.")).toBe(true);
+    expect(unanswered("<what happened>:")).toBe(true);
+    expect(unanswered("<https://example.com/x>.")).toBe(false);
+    // A `#` comment in front matter is not the title.
+    expect(readReview("---\n# owner note\n---\n#\n## A\n").title).toBe("");
+    // A fenced example in the risky-paths section names no path.
+    expect(riskyPaths("## The risky paths\n\n```\n- `docs/example/` — x\n```\n- `lib/` — y\n")).toEqual(["lib"]);
     expect(riskyPaths("## Elsewhere\n\n- `.github/workflows/` — x\n")).toEqual([]);
     expect(riskyPaths("## The risky paths\n\n- `.github/workflows/` — x\n- not a path\n")).toEqual([
       ".github/workflows",
