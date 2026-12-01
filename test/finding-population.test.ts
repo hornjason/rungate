@@ -289,10 +289,10 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
     expect(prompt, "the prompt carries no expression, so this case measures nothing").not.toBeNull();
     expect(prompt!, "buildReviewPrompt() is past GitHub's expression limit").toBeLessThanOrEqual(GITHUB_MAX_EXPRESSION_LENGTH);
 
-    const dir = join(ROOT, ".github", "workflows");
+    const workflowsDir = join(ROOT, ".github", "workflows");
     const over: string[] = [];
     let longest = 0;
-    for (const name of readdirSync(dir).filter(n => /\.ya?ml$/.test(n))) {
+    for (const name of readdirSync(workflowsDir).filter(n => /\.ya?ml$/.test(n))) {
       const visit = (v: unknown): void => {
         if (typeof v === "string") {
           const n = githubExpressionLength(v);
@@ -303,7 +303,7 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
           Object.values(v).forEach(visit);
         }
       };
-      visit(Bun.YAML.parse(readFileSync(join(dir, name), "utf-8")));
+      visit(Bun.YAML.parse(readFileSync(join(workflowsDir, name), "utf-8")));
     }
     // The walk has to reach the prompt, or an empty `over` says nothing.
     expect(longest, "the walk never reached the review prompt").toBeGreaterThanOrEqual(prompt!);
