@@ -142,55 +142,46 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
     expect(repairedPastStepBack(PAST, `<!--\n${RESCOPE_DECLARATION_PREFIX} hint\n-->`).state).toBe(STEP_BACK_REPAIRED);
   });
 
-  test("SB-18: an indented line that continues a paragraph or a list item is shown, so it declares", () => {
-    // Every case here was rendered with GitHub's own renderer (POST /markdown,
-    // mode gfm) on 2026-11-30. An indented code block cannot interrupt a
-    // paragraph, so each of these shows the indented line as text.
-    for (const before of ["Fixed the round-three finding.", "- a list item", "Para <!-- inline --> text"]) {
-      expect(rescopeDeclaration(`${before}\n    ${RESCOPE_DECLARATION_PREFIX} continues it`)).toBe("continues it");
-    }
-    expect(repairedPastStepBack(PAST, `Fixed it.\n\t${RESCOPE_DECLARATION_PREFIX} a tab continues it too`).state)
-      .toBe(STEP_BACK_RESCOPED);
-    // A continued paragraph is still a paragraph on the line after.
-    expect(rescopeDeclaration(`Para.\n    more of it\n    ${RESCOPE_DECLARATION_PREFIX} still the paragraph`))
-      .toBe("still the paragraph");
-
-    // CONTROLS, from the same renderer: after a line that is not paragraph
-    // text, or at the start of the body, the indented line is code.
-    const notParagraph = [
+  test("SB-18: an indented line never declares, wherever it sits — every miss errs toward REPAIRED", () => {
+    // Rendered with GitHub's own renderer (POST /markdown, mode gfm) on
+    // 2026-11-30. A paragraph rule was tried on #3219 after review round 1;
+    // rounds 2 and 3 each found a case it read as a declaration that GitHub
+    // shows only as code. So every indented line is code here.
+    // GitHub shows THESE as code, and so does this reader:
+    const shownAsCode = [
       "",
       "## A heading",
+      "Fixed the thing\n-", // a one-dash setext underline (round 3)
       "Title\n---",
       "***",
-      "- - -",
       "```\nx\n```",
-      "Para.\n```\nx\n```",
       "Para.\n<!-- a comment on its own line -->",
-      "Para.\n  ",
       "Para.\n\n    a line of indented code",
     ];
-    for (const before of notParagraph) {
+    for (const before of shownAsCode) {
       expect(rescopeDeclaration(`${before}\n    ${RESCOPE_DECLARATION_PREFIX} code`)).toBeNull();
     }
     expect(rescopeDeclaration(`    ${RESCOPE_DECLARATION_PREFIX} code at the start of the body`)).toBeNull();
-
-    // ai-review round 2 on #3219: an indented fence marker right after
-    // list-item text opens a fence inside the item, so its content is code;
-    // the same marker after a paragraph is an inline code span. Both hide.
+    // An indented fence under a list item is code (round 2), and its indented
+    // lines are skipped, so a line at the margin after it is still read.
     expect(rescopeDeclaration(`- Step one\n    \`\`\`\n    ${RESCOPE_DECLARATION_PREFIX} drop the tests\n    \`\`\``))
       .toBeNull();
-    expect(rescopeDeclaration(`Para.\n    \`\`\`\n    ${RESCOPE_DECLARATION_PREFIX} inline code\n    \`\`\``)).toBeNull();
-    // ...and the indented closer closes it, so a line after it is shown.
     expect(rescopeDeclaration(`- Step one\n    \`\`\`\n    x\n    \`\`\`\n${RESCOPE_DECLARATION_PREFIX} after the list fence`))
       .toBe("after the list fence");
-    // CONTROL: inside a fence opened at the margin, an indented marker is content, not a close.
+    // Inside a fence opened at the margin, an indented marker is content, not a close.
     expect(rescopeDeclaration(`\`\`\`\n    \`\`\`\n${RESCOPE_DECLARATION_PREFIX} still in the fence\n\`\`\``)).toBeNull();
 
-    // A STATED LIMIT, held here so the docblock cannot drift from it: a line
-    // reader cannot see list containers, so a line indented under a list item
-    // AFTER a blank line reads as code, although GitHub shows it. It errs
-    // toward REPAIRED, the direction that reports.
-    expect(rescopeDeclaration(`- a list item\n\n    ${RESCOPE_DECLARATION_PREFIX} under it`)).toBeNull();
+    // THE STATED LIMIT, held here so the docblock cannot drift from it: GitHub
+    // SHOWS each of these as text, continuing a paragraph or a list item, and
+    // this reader reads them as code. That reports a repair the body can
+    // refute. It never hides one.
+    for (const before of ["Fixed the round-three finding.", "- a list item", "- a list item\n"]) {
+      expect(rescopeDeclaration(`${before}\n    ${RESCOPE_DECLARATION_PREFIX} continues it`)).toBeNull();
+    }
+    expect(repairedPastStepBack(PAST, `Fixed it.\n\t${RESCOPE_DECLARATION_PREFIX} a tab`).state).toBe(STEP_BACK_REPAIRED);
+
+    // CONTROL: three spaces after a paragraph is the author's line, so it declares.
+    expect(rescopeDeclaration(`Fixed it.\n   ${RESCOPE_DECLARATION_PREFIX} three spaces`)).toBe("three spaces");
   });
 
   test("SB-8: an unreadable round is UNMEASURED, never a round inside the budget", () => {
