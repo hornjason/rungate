@@ -658,7 +658,12 @@ const UNCLAIMED_RATCHET = 150;
 // and class, a reading of a planted repository that no registered pattern
 // expresses; the SC-2814 describe in test/feature-proof.test.ts names it
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 238;
+// 239: CRC-B17 (#3111) ticked by `sync-sc-status --only CRC-B17` — the
+// generated AI review tells the review action that the update bot, and no
+// other bot, is allowed, a reading of the generated workflow's `allowed_bots`
+// input that no registered pattern expresses; the CRC-B17 describe in
+// test/ai-review-update-bot.test.ts names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 239;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
