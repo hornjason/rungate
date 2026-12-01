@@ -34,6 +34,10 @@ import {
   REFUSAL_EXCERPT_CHARS,
   REFUSAL_EXCERPT_LINES,
   refusalExcerpt,
+  LIVE_BOARD_REREADS,
+  LIVE_BOARD_REREAD_WAIT_MS,
+  readsLiveBoard,
+  rereadShort,
   claimedImprovements,
   ladderViolations,
   nextStage,
@@ -330,6 +334,106 @@ describe("#2612: the verify commands share one board per run", () => {
     const r = run(`printf %s "$${BOARD_SNAPSHOT_DIR_ENV}"`);
     expect(r.stdout, "a verify command produced the board again instead of reading the run's").toBe(BOARD_KEPT_FOR_THIS_RUN);
     expect(BOARD_KEPT_FOR_THIS_RUN.startsWith(tmpdir()), "the boards must live in a scratch directory made for this run").toBe(true);
+  });
+});
+
+describe("#3246: a board-automation lag is re-read before it is a verdict", () => {
+  const F2 = "bun bin/rungate.ts board-conformance --repo hornjason/rungate";
+  const B4 =
+    "bun bin/rungate.ts board-conformance --produce --spec specs/SPEC-TO-BOARD-PIPELINE-SPEC.md --repo hornjason/rungate --reading criteria-field";
+
+  test("readsLiveBoard names the commands that read the tracker, and only those", () => {
+    expect(readsLiveBoard(F2)).toBe(true);
+    expect(readsLiveBoard(B4)).toBe(true);
+    // The anti-vacuity half: none of these opens a board connection.
+    expect(readsLiveBoard("bun bin/rungate.ts board-conformance --list-readings")).toBe(false);
+    expect(readsLiveBoard('bun test test/board-conformance.test.ts -t "x" 2>&1 | grep -q pass')).toBe(false);
+    expect(readsLiveBoard("grep -q 'rungate board-conformance' SUCCESS.md")).toBe(false);
+    expect(readsLiveBoard("true")).toBe(false);
+  });
+
+  test("every live-board DONE item in the plan is recognised, so none escapes the re-read", () => {
+    const named = stages
+      .flatMap(s => s.items)
+      .filter(i => i.done && i.verify && /bin\/rungate\.ts board-conformance/.test(i.verify) && !/--list-readings/.test(i.verify));
+    expect(named.length, "the plan names no live-board item, so this case witnessed nothing").toBeGreaterThan(0);
+    for (const i of named) expect(readsLiveBoard(i.verify!), `${i.id} reads the board and is not re-read`).toBe(true);
+  });
+
+  test("a reading short on the first take and met on a later one is not reported", () => {
+    const takes: string[][] = [];
+    let waits = 0;
+    const still = rereadShort(
+      ["F2", "B4"],
+      (items, round) => {
+        takes.push([...items]);
+        return round >= 2 ? [] : [...items];
+      },
+      () => void waits++,
+      LIVE_BOARD_REREADS,
+    );
+    expect(still, "a lag that cleared by the second re-read was still reported red").toEqual([]);
+    expect(takes.length, "the re-read did not stop once nothing was short").toBe(2);
+    expect(waits, "each re-read waits first, so the automation has time to act").toBe(2);
+  });
+
+  test("a board that stays short is still reported, after every re-read", () => {
+    let waits = 0;
+    let takes = 0;
+    const still = rereadShort(
+      ["F2"],
+      items => {
+        takes++;
+        return [...items];
+      },
+      () => void waits++,
+      LIVE_BOARD_REREADS,
+    );
+    expect(still, "a genuinely short board passed because it was re-read").toEqual(["F2"]);
+    expect(takes).toBe(LIVE_BOARD_REREADS);
+    expect(waits).toBe(LIVE_BOARD_REREADS);
+  });
+
+  test("only the readings still short are re-read, and nothing short means no wait", () => {
+    const seen: string[][] = [];
+    const still = rereadShort(
+      ["a", "b", "c"],
+      items => {
+        seen.push([...items]);
+        return items.filter(i => i === "c");
+      },
+      () => {},
+      3,
+    );
+    expect(still).toEqual(["c"]);
+    expect(seen[0]).toEqual(["a", "b", "c"]);
+    expect(seen[1]).toEqual(["c"]);
+    let waited = false;
+    expect(rereadShort([], () => [], () => void (waited = true), 3)).toEqual([]);
+    expect(waited, "an empty set waited for nothing").toBe(false);
+  });
+
+  test("through the real runner: short on the first take, met on the second, each take on a fresh board", () => {
+    // Planted through `run`, so what is proved is the wiring the live case
+    // uses, not only the pure function. The command counts its own takes in
+    // a file; it exits 1 on the first and 0 from the second on.
+    const scratch = mkdtempSync(join(tmpdir(), "rg-3246-"));
+    try {
+      const cmd = `echo "$${BOARD_SNAPSHOT_DIR_ENV}" >> ${scratch}/dirs; [ "$(wc -l < ${scratch}/dirs)" -ge 2 ]`;
+      const item = { id: "X1", verify: cmd };
+      expect(run(cmd).status, "the planted command must be short on its first take").not.toBe(0);
+      const still = retakeLiveItems([item], () => {});
+      expect(still, "a lag that cleared was reported").toEqual([]);
+      const dirs = readFileSync(join(scratch, "dirs"), "utf-8").trim().split("\n");
+      expect(dirs.length).toBe(2);
+      expect(dirs[0], "the first take should have used the run's kept board").toBe(BOARD_KEPT_FOR_THIS_RUN);
+      expect(dirs[1], "the re-read reused the kept board and could not see a change").not.toBe(BOARD_KEPT_FOR_THIS_RUN);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    // And one that stays short is still returned.
+    expect(retakeLiveItems([{ id: "X2", verify: "false" }], () => {}).map(i => i.id)).toEqual(["X2"]);
+    expect(LIVE_BOARD_REREAD_WAIT_MS).toBeGreaterThan(0);
   });
 });
 
