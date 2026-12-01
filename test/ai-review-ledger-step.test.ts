@@ -483,6 +483,9 @@ function runPersist(rig: Rig = {}) {
       }
       scopeEnv.GITHUB_WORKSPACE = work;
       scopeEnv[AI_REVIEW_LEDGER_VERSION_VAR] = "0.0.0-scope";
+      // The reader runs from a fresh `mktemp -d` under RUNNER_TEMP, so it
+      // goes in this case's own directory and leaves with it.
+      scopeEnv.RUNNER_TEMP = dir;
     }
     const bunx = [
       "#!/usr/bin/env bash",

@@ -4621,6 +4621,42 @@ export const AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD = "remedies_dropped";
 export const AI_REVIEW_LEDGER_VERSION_FIELD = "version";
 
 /**
+ * #3253: what a narrowed round READ, recorded in its ledger entry.
+ *
+ * #3213 set out to read whether rounds narrowed to
+ * `review_scope=diff` (#1600) kept their reads to the diff, and found
+ * the reading could not be taken: at least 749 such rounds, and none kept the
+ * reviewer's transcript. The job uploads the execution file only on a round
+ * that wrote no payload, and only for a day. So the persist step takes the
+ * reading while every run's transcript is still on the runner, and writes it
+ * here. The ledger outlives the runner; an annotation does not.
+ *
+ * Two keys on every round entry written since:
+ *
+ * - `AI_REVIEW_CARRY_SCOPE_KEY`, the carry file's scope word, verbatim, or
+ *   `null` when no carry file was readable or it stated no scope. A reader
+ *   then counts the narrowed rounds without replaying the gates.
+ * - `AI_REVIEW_LEDGER_SCOPE_READS_FIELD`: on a `diff` round, one entry per
+ *   review run, `{run, outcome, reasons, outside_scope, outside_scope_count}`,
+ *   read by `rungate read-review-execution --scope-json`. On any other round,
+ *   `null`: no reading is owed, and the scope word beside it says why.
+ *
+ * A run whose reading could not be taken is UNMEASURED and names why: the
+ * reader's own reason (a missing transcript is `EXECUTION_FILE_ABSENT`), or
+ * `AI_REVIEW_SCOPE_READER_FAILED` when the reader printed no reading at all.
+ * It is never recorded as CONFINED, because that would read *could not
+ * measure* as *nothing wrong*.
+ *
+ * The paths are file NAMES, never contents, so they are safe on a public
+ * repository. They are capped at `AI_REVIEW_LEDGER_SCOPE_PATHS_MAX` per run,
+ * with the full count beside them, so one wide run cannot push earlier rounds
+ * out of `AI_REVIEW_LEDGER_MAX_BODY`.
+ */
+export const AI_REVIEW_LEDGER_SCOPE_READS_FIELD = "scope_reads";
+export const AI_REVIEW_LEDGER_SCOPE_PATHS_MAX = 20;
+export const AI_REVIEW_SCOPE_READER_FAILED = "SCOPE_READER_FAILED";
+
+/**
  * The execution file's key holding the number of turns the action spent.
  *
  * The same key `buildReviewRunScript`'s turn-cap check reads — quoted from
@@ -12532,6 +12568,64 @@ if [ -z "\${${AI_REVIEW_LEDGER_VERSION_VAR}:-}" ]; then
   ledger_note "this step was handed no published rungate version (${AI_REVIEW_LEDGER_VERSION_VAR} is unset or empty), so this round records '${AI_REVIEW_LEDGER_VERSION_FIELD}: null'. The generated step always sets it; a hand edit removed it."
 fi
 
+# #3253. What a narrowed round READ, path by path, against the files it was
+# told it could read: see AI_REVIEW_LEDGER_SCOPE_READS_FIELD. The scope word
+# is the carry file's, parsed by KEY like the round number above. Only a
+# \`${AI_REVIEW_SCOPE_DIFF_WORD}\` round owes a reading; every other round records the word and
+# \`null\`, and runs no reader.
+#
+# One reading per review run, over the merge step's every-run list, because a
+# run that read outside the scope and wrote no draft still read it. The reader
+# is the published CLI, from a fresh directory, as the adjudicator runs it.
+# Anything it prints that is not one reading is UNMEASURED under
+# ${AI_REVIEW_SCOPE_READER_FAILED}, never CONFINED: a pin that predates
+# \`--scope-json\` prints its census instead, and that is not a reading.
+review_scope="null"
+scope_reads="null"
+scope_word=""
+if [ -n "\${${AI_REVIEW_CARRY_PATH_VAR}:-}" ] && [ -f "\${${AI_REVIEW_CARRY_PATH_VAR}}" ]; then
+  scope_word=\$(tr -d '\\r' < "\${${AI_REVIEW_CARRY_PATH_VAR}}" | sed -n 's/^${AI_REVIEW_CARRY_SCOPE_KEY}=\\([a-z][a-z]*\\)\$/\\1/p' | head -n 1 || true)
+fi
+if [ -n "\${scope_word}" ]; then
+  review_scope=\$(jq -nc --arg s "\${scope_word}" '\$s') || review_scope="null"
+fi
+if [ "\${scope_word}" = '${AI_REVIEW_SCOPE_DIFF_WORD}' ]; then
+${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
+  scope_inputs="\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}"
+  scope_inputs="\${scope_inputs%/*}"
+  scope_reads="[]"
+  scope_k=0
+  for scope_f in "\${scope_files[@]}"; do
+    scope_k=\$((scope_k + 1))
+    scope_out=""
+    if [ -n "\${${AI_REVIEW_LEDGER_VERSION_VAR}:-}" ]; then
+      scope_out="\$(${AI_REVIEW_FRESH_CWD} && bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@"\${${AI_REVIEW_LEDGER_VERSION_VAR}}" ${AI_REVIEW_READING_COMMAND} --scope-json \\
+        --execution-file "\${scope_f}" \\
+        --checkout-root "\${GITHUB_WORKSPACE:-}" \\
+        --changed-files "\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-}" \\
+        --carry-file "\${${AI_REVIEW_CARRY_PATH_VAR}}" \\
+        --conventions-file '${AI_REVIEW_CONVENTIONS_FILE}' \\
+        --input-dir "\${scope_inputs}")" || true
+    fi
+    scope_one=""
+    if ! scope_one=\$(printf '%s\\n' "\${scope_out}" | tail -n 1 | jq -ce --argjson k "\${scope_k}" --argjson max ${AI_REVIEW_LEDGER_SCOPE_PATHS_MAX} '
+        select(type == "object"
+          and (.outcome == "CONFINED" or .outcome == "WIDENED" or .outcome == "UNMEASURED")
+          and (.outsideScope | type) == "array" and (.reasons | type) == "array")
+        | ([.outsideScope[] | .path? | strings] | unique) as \$paths
+        | {run: \$k, outcome, reasons, outside_scope: \$paths[:\$max], outside_scope_count: (\$paths | length)}' 2>/dev/null) \\
+      || [ -z "\${scope_one}" ]; then
+      scope_one=\$(jq -nc --argjson k "\${scope_k}" '{run: \$k, outcome: "UNMEASURED", reasons: ["${AI_REVIEW_SCOPE_READER_FAILED}"], outside_scope: [], outside_scope_count: 0}')
+      ledger_note "the scope reader printed no reading for review run \${scope_k} (${AI_REVIEW_SCOPE_READER_FAILED}): this step was handed no published version, or that version's ${AI_REVIEW_READING_COMMAND} has no --scope-json, or bunx could not run it. That run's reads are recorded as UNMEASURED, not as CONFINED."
+    fi
+    if ! scope_reads=\$(printf '%s' "\${scope_reads}" | jq -c --argjson one "\${scope_one}" '. + [\$one]'); then
+      scope_reads="null"
+      ledger_note "this round's scope readings could not be assembled, so the round records '${AI_REVIEW_LEDGER_SCOPE_READS_FIELD}: null' although its scope was ${AI_REVIEW_SCOPE_DIFF_WORD}."
+      break
+    fi
+  done
+fi
+
 # #1528: the findings go in on stdin (\`input\`), never as an argument: with
 # remedies they can pass Linux's 128 KiB limit on one argument, and an empty
 # stdin makes \`input\` fail rather than assemble an entry with no findings.
@@ -12546,7 +12640,9 @@ if ! entry=\$(printf '%s\\n' "\${findings}" | jq -nc \\
   --argjson round "\${round}" \\
   --argjson turns "\${turns}" \\
   --argjson verdict "\${verdict}" \\
-  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, ${AI_REVIEW_LEDGER_VERSION_FIELD}:(if \$version == "" then null else \$version end), round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
+  --argjson review_scope "\${review_scope}" \\
+  --argjson scope_reads "\${scope_reads}" \\
+  'input as \$findings | {at:\$at, sha:\$sha, ${AI_REVIEW_LEDGER_MERGE_FIELD}:\$merge, run:\$run, attempt:\$attempt, identity:\$identity, ${AI_REVIEW_LEDGER_VERSION_FIELD}:(if \$version == "" then null else \$version end), round:\$round, ${AI_REVIEW_LEDGER_TURNS_FIELD}:\$turns, ${AI_REVIEW_VERDICT_KEY}:\$verdict, ${AI_REVIEW_CARRY_SCOPE_KEY}:\$review_scope, ${AI_REVIEW_LEDGER_SCOPE_READS_FIELD}:\$scope_reads, ${AI_REVIEW_FINDINGS_KEY}:\$findings}'); then
   ledger_note "this round's entry could not be assembled, so nothing was recorded."
   exit 0
 fi
@@ -13614,6 +13710,12 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_EXECUTION_FILE_VAR}: \${{ steps.${AI_REVIEW_MERGE_STEP_ID}.outputs.execution_file }}`,
     // #2674. Every run's transcript, drafted or not, for the round's turn count.
     `    ${AI_REVIEW_EVERY_RUN_LIST_VAR}: \${{ steps.${AI_REVIEW_MERGE_STEP_ID}.outputs.every_run_list }}`,
+    // #3253. The round's scope and what it was made of: the carry file states
+    // the scope word and the carried findings, the list states the changed
+    // files. The prepare step's directory, the same binding the adjudicator
+    // takes, restated because a step's \`env:\` does not carry (#826).
+    `    ${AI_REVIEW_CARRY_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_CARRY_BASENAME}`,
+    `    ${AI_REVIEW_CHANGED_FILES_PATH_VAR}: \${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT} }}/${AI_REVIEW_CHANGED_FILES_BASENAME}`,
     `    ${AI_REVIEW_LEDGER_REPO_VAR}: \${{ github.repository }}`,
     `    ${AI_REVIEW_LEDGER_API_VAR}: \${{ github.api_url }}`,
     `    ${AI_REVIEW_LEDGER_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,

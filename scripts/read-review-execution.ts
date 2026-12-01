@@ -48,18 +48,63 @@
  * could not count: that is `REVIEW_COUNT_UNAVAILABLE`, not zero. An absent
  * count and a count of zero are different states and only one of them is a
  * finding about the review.
+ *
+ * ## The scope reading (#3253)
+ *
+ * `--checkout-root` turns on a second reading, `scopeReadsReading`: what a
+ * narrowed round READ, path by path, against the files it was told it could
+ * read. Its inputs are the checkout, the job's changed-file list
+ * (`--changed-files`), the carry file the carried findings' files are read
+ * from (`--carry-file`), the conventions file the prompt names
+ * (`--conventions-file`, repeatable) and the directory holding the job's own
+ * inputs (`--input-dir`, repeatable). The required reviewer's persist step
+ * calls it once per review run on a round whose carry file says
+ * `review_scope=diff`, with `--scope-json`, and records the reading in the
+ * round's ledger entry (`buildPersistScript` in
+ * `lib/scaffold/ai-review-step.ts`).
+ *
+ * `--scope-json` prints that reading alone, as one JSON line, and takes no
+ * census, so it exits 0: the refusal below is the census's and only the
+ * census's. Without it the report gains the scope lines after the census.
+ *
+ * The reader is pure over path strings, so it cannot tell `lib` the directory
+ * from a file. This script has the checkout, so it drops every scope entry
+ * that is a directory there before the call (review of #3254).
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   REVIEW_UNMEASURED_EXIT,
+  carriedFilesFromCarry,
   reviewExecutionReading,
   reviewReadingReport,
+  scopeReadsReading,
+  scopeReadsReport,
 } from "../lib/review-execution-reading";
 
 function flag(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i === -1 ? undefined : process.argv[i + 1];
+}
+
+/** Every value a repeatable flag was given, in order. */
+function flagAll(name: string): string[] {
+  const values: string[] = [];
+  process.argv.forEach((a, i) => {
+    if (a === `--${name}` && i + 1 < process.argv.length) values.push(process.argv[i + 1]!);
+  });
+  return values;
+}
+
+/** A file's text, or `null` when it is absent or cannot be read. */
+function readOrNull(path: string | undefined): string | null {
+  if (!path || !existsSync(path)) return null;
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
 }
 
 const executionFile = flag("execution-file");
@@ -91,18 +136,56 @@ const reviewsPosted = before === null || after === null ? null : Math.max(0, aft
 const filesRead = count("files-read");
 const filesSeen = count("files-seen");
 
-const reading = reviewExecutionReading({
-  executionFileRaw,
-  reviewsPosted,
-  diffScope: filesRead === null || filesSeen === null ? null : { filesRead, filesSeen },
-});
+const checkoutRoot = flag("checkout-root");
+const scopeJson = process.argv.includes("--scope-json");
 
-const report = reviewReadingReport(reading) + (readError ? `\n  (${readError})` : "");
-console.log(report);
+// The scope reading, when asked for. An unreadable changed-file list is
+// `null`, which the reading names NO_CHANGED_FILES; an unreadable carry file
+// carries no file, which errs toward a read of it being outside the scope.
+const scope =
+  checkoutRoot === undefined && !scopeJson
+    ? null
+    : (() => {
+        const root = checkoutRoot ?? "";
+        const isDirectory = (p: string) => {
+          try {
+            return root !== "" && statSync(resolve(root, p)).isDirectory();
+          } catch {
+            return false;
+          }
+        };
+        const files = (list: string[]) => list.filter(p => !isDirectory(p));
+        const changedRaw = readOrNull(flag("changed-files"));
+        const changed = changedRaw === null ? null : changedRaw.split(/\r?\n/).filter(l => l !== "");
+        return scopeReadsReading({
+          executionFileRaw,
+          checkoutRoot: root,
+          changedFiles: changed === null ? null : files(changed),
+          carriedFiles: files(carriedFilesFromCarry(readOrNull(flag("carry-file")) ?? "")),
+          conventionFiles: files(flagAll("conventions-file")),
+          inputDirs: flagAll("input-dir"),
+        });
+      })();
 
-if (reading.reading === "UNMEASURED") {
-  // A GitHub annotation, so the state is visible on the run page and not only
-  // in a log nobody opens. `::error::` collapses newlines, hence the join.
-  console.log(`::error title=Claude review UNMEASURED::${report.split("\n").join(" | ")}`);
-  process.exit(REVIEW_UNMEASURED_EXIT);
+if (scopeJson) {
+  console.log(JSON.stringify(scope));
+} else {
+  const reading = reviewExecutionReading({
+    executionFileRaw,
+    reviewsPosted,
+    diffScope: filesRead === null || filesSeen === null ? null : { filesRead, filesSeen },
+  });
+
+  const report =
+    reviewReadingReport(reading) +
+    (readError ? `\n  (${readError})` : "") +
+    (scope === null ? "" : `\n${scopeReadsReport(scope)}`);
+  console.log(report);
+
+  if (reading.reading === "UNMEASURED") {
+    // A GitHub annotation, so the state is visible on the run page and not only
+    // in a log nobody opens. `::error::` collapses newlines, hence the join.
+    console.log(`::error title=Claude review UNMEASURED::${report.split("\n").join(" | ")}`);
+    process.exit(REVIEW_UNMEASURED_EXIT);
+  }
 }

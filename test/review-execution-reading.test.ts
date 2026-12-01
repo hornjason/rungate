@@ -1038,7 +1038,8 @@ describe("#3253: the CLI takes a narrowed round's scope, through the bin", () =>
     expect(unlisted.reading.outcome).toBe("UNMEASURED");
     expect(unlisted.reading.reasons).toEqual(["NO_CHANGED_FILES"]);
 
-    const noRoot = json(["--execution-file", confinedRun]);
+    const withoutRoot = scopeArgs.filter((a, i) => a !== "--checkout-root" && scopeArgs[i - 1] !== "--checkout-root");
+    const noRoot = json(["--execution-file", confinedRun, ...withoutRoot]);
     expect(noRoot.reading.outcome).toBe("UNMEASURED");
     expect(noRoot.reading.reasons).toEqual(["CHECKOUT_ROOT_UNUSABLE"]);
   });
