@@ -78,19 +78,25 @@ describe("CRC-C1: security review is a separate automated pass — CodeQL, gener
 
   test("CRC-C1: every pull request is analysed — no paths or paths-ignore under any trigger", () => {
     const { doc } = emitted();
-    expect(Object.keys(doc.on).sort(), "pull_request, push to the base, and weekly").toEqual([
+    expect(Object.keys(doc.on).sort(), "pull_request, the merge queue, push to the base, and weekly").toEqual([
+      "merge_group",
       "pull_request",
       "push",
       "schedule",
     ]);
-    for (const event of ["pull_request", "push"] as const) {
+    for (const event of ["pull_request", "merge_group", "push"] as const) {
       const trigger = doc.on[event] ?? {};
-      expect(trigger.branches, `${event} names the default branch`).toEqual(["main"]);
       // A required check whose workflow skips a pull request never reports,
       // and the merge waits on it forever (ADR-032 decision 2).
       expect(Object.keys(trigger), `${event} carries a path filter`).not.toContain("paths");
       expect(Object.keys(trigger), `${event} carries a path filter`).not.toContain("paths-ignore");
     }
+    // No base filter on a pull request (#1136): a stacked one would run nothing.
+    // A bare key parses to null, the shape wanted.
+    expect(doc.on.pull_request, "pull_request is filtered").toBeNull();
+    // A queue's gh-readonly-queue/ ref matches no branch list (#765).
+    expect(doc.on.merge_group, "merge_group is filtered").toBeNull();
+    expect((doc.on.push ?? {}).branches, "push runs on the default branch").toEqual(["main"]);
   });
 
   test("CRC-C1: it analyses javascript-typescript and actions, build-mode none, on the default suite", () => {
@@ -183,14 +189,15 @@ describe("CRC-C1 / ADR-032 decision 5: only a tree that sets ci.codeql to true g
     expect(said[0]).not.toMatch(/^SKIP|^REFUSED/);
   });
 
-  test("CRC-C1: ci.runner and ci.branches reach it, as they reach ci.yml", () => {
+  test("CRC-C1: ci.runner and ci.branches reach it, as they reach ci.yml — branches on push only", () => {
     const { root } = scaffold({ codeql: true, runner: "ubuntu-24.04", branches: ["main", "release/*"] });
     const doc = Bun.YAML.parse(readFileSync(generatedPath(root), "utf-8")) as Doc & {
       jobs: Record<string, { "runs-on": string }>;
     };
     expect(doc.jobs[SECURITY_REVIEW_JOB]!["runs-on"]).toBe("ubuntu-24.04");
-    expect((doc.on.pull_request ?? {}).branches).toEqual(["main", "release/*"]);
     expect((doc.on.push ?? {}).branches).toEqual(["main", "release/*"]);
+    // ci.branches never narrows the pull requests it analyses (#1136).
+    expect(doc.on.pull_request).toBeNull();
   });
 });
 

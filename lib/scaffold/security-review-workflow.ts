@@ -14,13 +14,21 @@
  * result check code scanning creates from the upload. The job passes
  * whatever it finds; the result check is the one CRC-C2 requires.
  *
- * - **Every pull request to the default branch, with no path filter.** A
+ * - **Every pull request, with no path filter and no branch filter.** A
  *   required check whose workflow skips a pull request never reports, so a
  *   manifest-only bump would wait forever and Renovate's automerge would
  *   stall behind it. An exclusion, if one is ever needed, goes in CodeQL's
  *   own configuration, which narrows what is analysed and still reports.
- *   Also on a push to the default branch, which is the base every pull
- *   request is compared with, and weekly.
+ *   No `branches:` under `pull_request` either, for #1136's reason: a
+ *   stacked pull request based on a feature branch would run nothing, and
+ *   when its parent merges GitHub retargets it to `main` with an `edited`
+ *   event no default trigger hears, so a required check would wait until the
+ *   next push. `push` keeps the configured branches: it fires on the base
+ *   every pull request is compared with. Weekly as well.
+ * - **`merge_group`, with no filter**, as every generated workflow that can
+ *   produce a required check carries (#765). A queue builds a
+ *   `gh-readonly-queue/…` ref, so a branch filter there matches nothing, and
+ *   without the trigger a merge queue waits forever on `CodeQL`.
  * - **`javascript-typescript` and `actions`, `build-mode: none`, the default
  *   query suite.** `build-mode` is only accepted with one language per job,
  *   so the languages are a matrix. No `queries:` input is passed: with none,
@@ -72,7 +80,7 @@ export function codeqlEnabled(ci: unknown): boolean {
 export interface SecurityReviewWorkflowOptions {
   /** The `runs-on:` value, already JSON-quoted by the caller. */
   runsOn: string;
-  /** The branches a pull request targets and a push lands on, unquoted. */
+  /** The branches a push runs it on, unquoted. Never a pull request filter (#1136). */
   branches: readonly string[];
   /** The pinned `actions/checkout` reference. */
   checkout: string;
@@ -99,9 +107,13 @@ export function buildSecurityReviewWorkflow(opts: SecurityReviewWorkflowOptions)
 name: Security review — CodeQL
 
 on:
+  # NO branches: or paths: filter, deliberately. A stacked pull request based
+  # on a feature branch would run nothing (#1136), and a skipped pull request
+  # leaves a required check pending forever.
   pull_request:
-    branches:
-${branchList}
+  # No filter either: a merge queue builds a gh-readonly-queue/ ref that no
+  # branch list matches, and without this a queue waits on CodeQL forever (#765).
+  merge_group:
   push:
     branches:
 ${branchList}

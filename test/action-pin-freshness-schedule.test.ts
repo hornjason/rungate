@@ -218,7 +218,12 @@ describe("#789 AC-3: the procedure reaches an operator, proved by provoking the 
     // about `repos/github/codeql-action/init/…` matches no arm. An unmatched
     // call exits non-zero rather than printing a default: a stub that answers
     // a question nobody asked it is a stub that hides a changed call site.
+    // Two pins in one repository give two arms with one pattern, and `case`
+    // takes the first, so the moved pin's arm goes first: a moved tag moves
+    // every pin read from that repository, which is what the real gh says.
     const arms = PINNING.filter(a => a.style === "sha")
+      .slice()
+      .sort((x, y) => Number(moved?.action === y.action) - Number(moved?.action === x.action))
       .map(a => {
         const sha = moved && moved.action === a.action ? moved.sha : a.sha!;
         return `  *"repos/${actionRepo(a.action)}/commits/${a.version} "*) printf '%s\\n' ${JSON.stringify(sha)} ;;`;

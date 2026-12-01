@@ -353,9 +353,11 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
         "test/action-pin-freshness-schedule.test.ts",
         "test/generated-workflow-pins.test.ts",
+        "test/merge-group-trigger.test.ts",
         "test/scaffold-ownership.test.ts",
         "test/sc-binding-split.test.ts",
-        "test/security-review-workflow.test.ts"
+        "test/security-review-workflow.test.ts",
+        "test/stacked-pr-ci-trigger.test.ts"
       ],
       "issue": 3156
     }
