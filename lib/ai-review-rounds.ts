@@ -1062,6 +1062,21 @@ export const AI_REVIEW_LEDGER_VERDICT_KEY = "verdict";
  */
 export const AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY = "remedies_dropped";
 
+/**
+ * The key a CAPTURED payload carries when the ledger round it was lifted from
+ * cannot be shown to have recorded remedies (#3262): `LedgerRound`'s
+ * `remediesRecorded` is false.
+ *
+ * Not a ledger key. No writer writes it: `evals/ai-review-control/capture.ts`
+ * writes it into the payload, as `true` and nothing else, and the negative
+ * control reads it. It exists because a reviewer's own payload may leave
+ * `remedy` out on purpose ("no remedy offered"), so an absent remedy reads
+ * `NONE` unless something outside the finding says the absence means "never
+ * recorded". A round written before the writer projected `remedy` is that
+ * case, and the round, not the finding, is what can say so.
+ */
+export const AI_REVIEW_REMEDIES_NOT_RECORDED_KEY = "remedies_not_recorded";
+
 /** The round predates #1511. Nobody tried to record a verdict word. */
 export const AI_REVIEW_VERDICT_NOT_RECORDED = "AI_REVIEW_VERDICT_NOT_RECORDED";
 
@@ -1204,6 +1219,24 @@ export interface LedgerRound {
    * writer writes nothing else, and no key is a round it did not strip.
    */
   remediesDropped: boolean;
+  /**
+   * True when the entry shows its writer recorded every finding's `remedy`
+   * (#3262). Two things show it: the entry carries
+   * `AI_REVIEW_LEDGER_VERSION_KEY` as a writer writes it (a non-empty string,
+   * or `null`), which dates the writer at or after #3198 (the pull request that
+   * closed #3133, the issue the key's own docblock names), a descendant of
+   * #3173, which began projecting `remedy` onto every finding as `null` where
+   * none was offered; or the entry is marked `remediesDropped`, since only a
+   * writer that recorded remedies can remove them.
+   *
+   * False is "cannot be shown", not "not recorded": every round before #3173,
+   * and a round from a workflow generated between #3173 and #3198, which
+   * projected `remedy` and stamped no version. That second kind holds `remedy: null`
+   * where none was offered, so a reader treats only an ABSENT key as unrecorded.
+   * The version's value is not read: it is the published `lib/` the job ran,
+   * not the workflow that wrote the round.
+   */
+  remediesRecorded: boolean;
   findings: ReviewFinding[];
 }
 
@@ -1675,12 +1708,21 @@ function toLedgerRound(raw: unknown): LedgerRound {
       measured: false,
       keyable: false,
       remediesDropped: false,
+      // Nobody can show what an unreadable entry recorded.
+      remediesRecorded: false,
       findings: [],
     };
   }
   const e = raw as Record<string, unknown>;
   const list = e[AI_REVIEW_LEDGER_FINDINGS_KEY];
   const measured = Array.isArray(list);
+  const remediesDropped = e[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true;
+  // #3262. Strict: the writer writes the version as a non-empty string, or as
+  // null when it was handed none. Any other value is not its writing.
+  const version = e[AI_REVIEW_LEDGER_VERSION_KEY];
+  const versioned =
+    Object.hasOwn(e, AI_REVIEW_LEDGER_VERSION_KEY) &&
+    (version === null || (typeof version === "string" && version !== ""));
   return {
     round: readRoundNumber(e.round),
     sha: typeof e.sha === "string" ? e.sha : "",
@@ -1692,7 +1734,8 @@ function toLedgerRound(raw: unknown): LedgerRound {
     verdict: readRoundVerdict(e[AI_REVIEW_LEDGER_VERDICT_KEY]),
     measured,
     keyable: e.identity === AI_REVIEW_LEDGER_IDENTITY,
-    remediesDropped: e[AI_REVIEW_LEDGER_REMEDIES_DROPPED_KEY] === true,
+    remediesDropped,
+    remediesRecorded: versioned || remediesDropped,
     findings: measured
       ? (list as unknown[]).filter(
           (f): f is ReviewFinding => typeof f === "object" && f !== null && !Array.isArray(f),
