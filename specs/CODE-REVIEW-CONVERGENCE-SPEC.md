@@ -3178,6 +3178,8 @@ Recorded because each one invalidates a naive reading of the criteria above.
       placement: Phase 2
       proved-by: test/ai-review-model-alias.test.ts "CRC-B16: a review model pin that differs from the default is named, and kept"
       fingerprint: e131df9b
-- [ ] CRC-B17: The generated AI review reviews a pull request the update bot opened as it reviews any other: the review action is told that one bot by name is allowed, no other bot is, and the round is measured as for any pull request (2026-11-29, ADR-031).
+- [x] CRC-B17: The generated AI review reviews a pull request the update bot opened as it reviews any other: the review action is told that one bot by name is allowed, no other bot is, and the round is measured as for any pull request (2026-11-29, ADR-031).
       needs: test
       placement: Phase 2
+      proved-by: test/ai-review-update-bot.test.ts "CRC-B17: the review action is told the update bot is allowed, and no other bot"
+      fingerprint: cc53bbfa
