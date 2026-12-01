@@ -104,7 +104,7 @@ head ran every package command at the pin and none at the generating version.
 |---|---|
 | pull request | #3310 |
 | from | 0.8.51 (the generating version) |
-| to | 0.8.49 (two releases back; `--help` was not checked first, the run is the check: every command the job ran exited) |
+| to | 0.8.49 (two releases back; `--help` was not checked first, the run is the check: the job completed and posted a verdict) |
 | CI run id | https://github.com/hornjason/rungate/actions/runs/46646891802 |
 | `bunx rungate@` in the job log | 10 at 0.8.49, 0 at 0.8.51; read with `gh run view 46646891802 --log` |
 | edit to verdict | 4.4 min, from the commit at 12:30:39Z to the ledger round at 12:35:03Z; the job itself took 4.2 min |

@@ -391,8 +391,8 @@
         "docs/guides/AI-REVIEW-ROLLBACK.md",
         "test/ai-review-review-pin.test.ts",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        ".claude/rungate/config.json",
-        ".github/workflows/ai-review.yml"
+        "test/sc-binding-split.test.ts",
+        "specs/file-claims.json"
       ],
       "issue": 3140
     }
