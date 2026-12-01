@@ -1063,6 +1063,35 @@ it.
 
 `closed=571`, `cost=172`, `costRate=0.301`, `noiseRate=WITHHELD`.
 
+### Who wrote the deciding reply (#3146)
+
+`--threads` splits each bucket by who wrote the reply that decided it. A reply
+counts as a person's only when its author is a GitHub `User` whose login is not
+listed in `review.agentLogins` in the rungate config (of `--dir`, default `.`).
+A `Bot`, a listed login, a reply with no author, and every reply when the key
+is unset never count as a person's. `[]` declares that no agent posts as a
+user; leaving the key out declares nothing. `noiseRate` counts only the spoken
+replies a person wrote, and is `WITHHELD` when no person wrote one.
+`declaredCoverage` still counts every author.
+
+This repository lists `hornjason` and `rungate-bot`, because lanes reply with
+those tokens. An excerpt of the reading taken on 2026-11-30 at bdb18402e,
+population 3126 threads on 524 of 1640 merged pull requests:
+
+```
+who wrote each bucket's deciding reply. Agent logins: hornjason, rungate-bot (`review.agentLogins` in the rungate config at .). A GitHub Bot is always an agent.
+  FIXED         person 0     agent 980   unattributed 0     hornjason 980
+  WRONG         person 0     agent 3     unattributed 0     hornjason 3
+  INTENTIONAL   person 0     agent 11    unattributed 0     hornjason 11
+  DIDNT_MATTER  person 0     agent 24    unattributed 0     hornjason 24
+
+declaredCoverage=38 (every author) noiseRate=WITHHELD (only replies a person wrote)
+```
+
+Earlier the same day, before this change, the reading printed
+`noiseRate=0.006` from 18 spoken replies, every one posted as `hornjason` by a
+lane, as if people had written them.
+
 ### Why it cannot be read as a licence to suppress
 
 `compareReviewOutcomes` is the only comparison exported and it is deliberately
