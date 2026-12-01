@@ -327,6 +327,20 @@
       "issue": 3220
     },
     {
+      "owner": "w/3253-rg-w35",
+      "paths": [
+        "scripts/read-review-execution.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/review-execution-reading.test.ts",
+        "test/ai-review-ledger-step.test.ts",
+        "lib/review-execution-reading.ts",
+        "lib/cli-commands.ts",
+        "test/ai-review-changed-files-step.test.ts"
+      ],
+      "issue": 3253
+    },
+    {
       "owner": "w/3200-rg-w37",
       "paths": [
         "lib/crc-reading.ts",

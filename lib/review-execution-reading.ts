@@ -247,15 +247,27 @@ export function reviewReadingReport(r: ReviewExecutionReading): string {
  *   A search reads the contents of every file it reaches to decide what to
  *   return, whatever its output mode returns, so it is held to the same
  *   scope as a read.
- * - **Outside the checkout**: any path outside it, whether the job's own
- *   inputs (the carry file, the intent, the changed-file list) or any other
- *   file on the runner, is not a branch file. The scope is a set of branch
- *   files, so such a read says nothing about it either way. Counted, not
- *   judged, and the count is in the reading for anyone who wants to look.
- * - **Names only**: `Glob` returns file names and no contents. Counted.
+ * - **The job's own inputs**: a path under one of `inputDirs`, the
+ *   directory the job hands the reviewer its carry file, intent and
+ *   changed-file list in. The reviewer reads those every round, so such a
+ *   read says nothing about the scope either way. Counted in
+ *   `outsideCheckout`, not judged (#3253).
+ * - **Elsewhere outside the checkout**: any other path on the runner. Until
+ *   #3253 these were neutral too, and a round that read a changed file and
+ *   `/home/runner/.ssh/config` read CONFINED. It is a file the round was not
+ *   told it could read, so it is outside the scope, by absolute path. A
+ *   `Read` of the checkout's root or a directory above it is not one: it
+ *   reads no file, and is counted with the inputs.
+ * - **Names only**: `Glob` returns file names and no contents, so one aimed
+ *   inside the checkout or under an input directory is counted, not judged.
+ *   One aimed anywhere else — elsewhere on the runner, or above the
+ *   checkout, where it reaches beyond it — listed a directory the round was
+ *   not told it could look in, so it is outside the scope by absolute path
+ *   (PR #3279 review).
  * - `Write` and `TodoWrite` read nothing.
- * - **Unresolved**: any other tool, or a `Read`/`Grep`/`Glob` whose target
- *   is not a string. Its reach cannot be read.
+ * - **Unresolved**: any other tool, a `Read`/`Grep`/`Glob` whose target is
+ *   not a string, or a `Glob` whose pattern is absolute or climbs with `..`,
+ *   which its path cannot place. Its reach cannot be read.
  *
  * The outcome errs toward NOT confined, because the two errors cost
  * different amounts: a false WIDENED sends someone to read a transcript; a
@@ -286,14 +298,23 @@ export type ScopeReadsInput = {
   carriedFiles: readonly string[];
   /** Checkout-relative paths the prompt tells the reviewer to read every round. */
   conventionFiles: readonly string[];
+  /**
+   * Absolute directories holding the job's own inputs (#3253). A read under
+   * one is neutral; any other read outside the checkout is outside the scope.
+   * An empty, relative or root entry, or one holding the checkout, admits
+   * nothing.
+   */
+  inputDirs: readonly string[];
 };
 
 export type ScopeReadsReading = {
   outcome: ScopeReadsOutcome;
   /** Distinct in-scope checkout paths read, sorted. */
   inScope: string[];
-  /** Distinct (tool, checkout path) pairs outside the scope, sorted by path. */
+  /** Distinct (tool, path) pairs outside the scope, sorted by path: a
+   * checkout-relative path, or an absolute one outside the checkout. */
   outsideScope: Array<{ tool: string; path: string }>;
+  /** Reads under the job's inputs, and `Read`s of the root or above it. */
   outsideCheckout: number;
   namesOnly: number;
   unresolved: number;
@@ -364,6 +385,15 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     const rel = checkoutRelative(root, p);
     if (rel !== null && rel !== "." && rel !== "above") allowed.add(rel);
   }
+  // An input directory that holds the checkout would make every outside read
+  // beneath it neutral, so it admits nothing either.
+  const inputs = input.inputDirs
+    .filter(d => d.trim() !== "" && posix.isAbsolute(d))
+    .map(d => posix.resolve(d))
+    .filter(d => {
+      const holds = checkoutRelative(d, root);
+      return d !== "/" && (holds === null || holds === "above");
+    });
 
   const inScope = new Set<string>();
   const outside = new Map<string, { tool: string; path: string }>();
@@ -371,11 +401,25 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
   let namesOnly = 0;
   let unresolved = 0;
 
+  const underAnInput = (abs: string) =>
+    inputs.some(d => {
+      const within = checkoutRelative(d, abs);
+      return within !== null && within !== "above";
+    });
+
   for (const { name, input: args } of calls) {
     if (NON_READING_TOOLS.has(name)) continue;
     if (name === "Glob") {
-      if (args.path === undefined || typeof args.path === "string") namesOnly++;
-      else unresolved++;
+      const pattern = typeof args.pattern === "string" ? args.pattern : "";
+      if ((args.path !== undefined && typeof args.path !== "string") || posix.isAbsolute(pattern) || pattern.split("/").includes("..")) {
+        unresolved++;
+        continue;
+      }
+      const at = typeof args.path === "string" && args.path !== "" ? args.path : ".";
+      const rel = checkoutRelative(root, at);
+      const abs = posix.resolve(root, at);
+      if ((rel !== null && rel !== "above") || (rel === null && underAnInput(abs))) namesOnly++;
+      else outside.set(`${name}\0${abs}`, { tool: name, path: abs });
       continue;
     }
     let target: unknown;
@@ -389,15 +433,30 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
       unresolved++;
       continue;
     }
-    let rel = checkoutRelative(root, target);
+    const rel = checkoutRelative(root, target);
     // A search aimed at the root or above it reaches all of the checkout; a
     // Read of the root or a directory above it reads no file. A Read of a
     // directory inside the checkout cannot be told from a file by its name,
     // so it is sorted as one: the error runs toward WIDENED.
-    if (rel === "above" || rel === ".") rel = name === "Grep" ? "." : null;
-    if (rel === null) outsideCheckout++;
-    else if (allowed.has(rel)) inScope.add(rel);
-    else outside.set(`${name}\0${rel}`, { tool: name, path: rel });
+    let path: string;
+    if (rel === "above" || rel === ".") {
+      if (name !== "Grep") {
+        outsideCheckout++;
+        continue;
+      }
+      path = ".";
+    } else if (rel === null) {
+      const abs = posix.resolve(root, target);
+      // Under an input directory, or that directory itself. A path ABOVE one
+      // reaches the inputs and everything beside them, so it is not neutral.
+      if (underAnInput(abs)) {
+        outsideCheckout++;
+        continue;
+      }
+      path = abs;
+    } else path = rel;
+    if (allowed.has(path)) inScope.add(path);
+    else outside.set(`${name}\0${path}`, { tool: name, path });
   }
 
   const outsideScope = [...outside.values()].sort((a, b) =>
@@ -423,4 +482,47 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
     unresolved,
     reasons,
   };
+}
+
+/**
+ * The report's scope lines (#3253): the outcome, then every path outside the
+ * scope, or the reasons it could not be read.
+ */
+export function scopeReadsReport(r: ScopeReadsReading): string {
+  const counts =
+    `in scope: ${r.inScope.length} file(s); outside the scope: ${r.outsideScope.length}; ` +
+    `job inputs: ${r.outsideCheckout}; names only: ${r.namesOnly}; unresolved: ${r.unresolved}`;
+  const lines = [`scope reads: ${r.outcome} — ${counts}`];
+  if (r.inScope.length > 0) lines.push(`  in scope: ${r.inScope.join(", ")}`);
+  for (const o of r.outsideScope) lines.push(`  outside the scope: ${o.tool} ${o.path}`);
+  for (const reason of r.reasons) lines.push(`  ${reason}`);
+  return lines.join("\n");
+}
+
+/**
+ * One carried finding's line as the carry step's jq template writes it:
+ * `  - [round R] FILE:LINE [SEVERITY] — SUMMARY`. The file is the shortest
+ * prefix followed by a line number and a bracketed severity, so a colon in
+ * the path survives and a `file:line [x] —` quoted in the summary does not
+ * win.
+ */
+const CARRIED_LINE = /^ {2}- \[round [^\]]*\] (.+?):(?:\d+|\?) \[[^\]]*\] — /;
+
+/** The template's spelling of a finding that named no file. */
+const CARRIED_NO_FILE = "(no file)";
+
+/**
+ * The files the carried findings name, read from the carry file's text
+ * (#3253), each once, in order. A line this does not parse names nothing,
+ * and that errs toward NOT confined: a carried file the reading missed makes
+ * a read of it outside the scope, never the other way round.
+ */
+export function carriedFilesFromCarry(text: string): string[] {
+  const files: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = CARRIED_LINE.exec(line);
+    if (m === null || m[1] === CARRIED_NO_FILE || files.includes(m[1]!)) continue;
+    files.push(m[1]!);
+  }
+  return files;
 }
