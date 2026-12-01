@@ -149,7 +149,10 @@ describe("#3192: which comment, and when the body wins", () => {
   });
 
   test("a marker quoted inside a code fence is not a marker", () => {
-    const quoted = `To name files, write:\n\n\`\`\`\n${FILES_MARKER}\n- \`lib/a.ts\`\n\`\`\`\n`;
+    // The list sits OUTSIDE the fence, below it: a reader that found the
+    // marker without asking whether it was fenced would read that list, so
+    // this case fails on that reader and not only on the fence's own lines.
+    const quoted = `To name files, write the marker:\n\n\`\`\`\n${FILES_MARKER}\n\`\`\`\n\n- \`lib/a.ts\`\n`;
     expect(issueFilesReading(UNNAMED, [comment(quoted, "OWNER")]).files).toEqual([]);
   });
 
