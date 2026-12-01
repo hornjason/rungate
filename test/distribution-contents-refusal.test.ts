@@ -109,3 +109,84 @@ describe("the content refusal fires where the version check is silent (not yet w
     expect(refusal).toContain("UNMEASURED");
   });
 });
+
+/**
+ * CRC-M15: the content refusal is wired into the release job (#3347).
+ *
+ * Where it runs, and why not on a merge (decided by default on #3347 — reply
+ * to reverse): `lib/distribution-currency.ts` records that STALE is the normal
+ * state of this tree between releases, so a merge gate would be red on main
+ * every day. The one moment the question has a clean answer is right after
+ * `npm publish`: the tarball the registry serves for the version just cut must
+ * be this tree. `release.yml` runs `check-distribution-currency.ts --release`
+ * there; a differing byte exits non-zero. A registry that has not yet served
+ * the version is a `::warning`, because propagation took 16 minutes on v0.8.1
+ * and a red job over a shipped release is read by `release-wait.ts` as SPENT.
+ */
+import { readFileSync } from "fs";
+import { join } from "path";
+import { releaseCurrencyVerdict, type DistributionCurrency } from "../lib/distribution-currency";
+
+const reading = (over: Partial<DistributionCurrency>): DistributionCurrency => ({
+  reading: "CURRENT",
+  staleFiles: [],
+  missingFiles: [],
+  removedFiles: [],
+  commitsAhead: 0,
+  publishedVersion: PUBLISHED_VERSION,
+  unmeasuredReasons: [],
+  causes: [],
+  ...over,
+});
+
+describe("CRC-M15: the release job refuses a published package whose contents differ from the tree", () => {
+  test("differing contents are refused, with or without --pending-ok", () => {
+    const stale = reading({ reading: "STALE", staleFiles: ["lib/b.ts"], causes: ["CONTENT"] });
+    for (const pendingOk of [false, true]) {
+      const v = releaseCurrencyVerdict(stale, { pendingOk });
+      expect(v.refusal, `pendingOk=${pendingOk}`).toContain("STALE");
+      expect(v.warning).toBeNull();
+    }
+  });
+
+  test("matching contents pass without a warning", () => {
+    expect(releaseCurrencyVerdict(reading({}), { pendingOk: true })).toEqual({ refusal: null, warning: null });
+  });
+
+  test("a version the registry does not serve yet is a named warning under --pending-ok, a refusal without it", () => {
+    const pending = reading({
+      reading: "UNMEASURED",
+      unmeasuredReasons: ["registry returned 404 for the tarball"],
+      causes: ["REGISTRY"],
+    });
+    const ok = releaseCurrencyVerdict(pending, { pendingOk: true });
+    expect(ok.refusal).toBeNull();
+    expect(ok.warning).toContain("UNMEASURED");
+    expect(ok.warning).toContain("registry returned 404");
+    expect(releaseCurrencyVerdict(pending, { pendingOk: false }).refusal).toContain("UNMEASURED");
+  });
+
+  test("an unmeasured reading that is not about the registry is refused even under --pending-ok", () => {
+    const toolchain = reading({ reading: "UNMEASURED", unmeasuredReasons: ["npm pack failed"], causes: ["TOOLCHAIN"] });
+    expect(releaseCurrencyVerdict(toolchain, { pendingOk: true }).refusal).toContain("UNMEASURED");
+  });
+
+  test("release.yml runs the check after Publish, and nothing excuses its failure", () => {
+    const yml = readFileSync(join(import.meta.dir, "..", ".github/workflows/release.yml"), "utf8");
+    const publishAt = yml.indexOf("- name: Publish\n");
+    const checkAt = yml.indexOf("bun scripts/check-distribution-currency.ts --release --pending-ok");
+    expect(publishAt, "Publish step present").toBeGreaterThan(-1);
+    expect(checkAt, "the content check is a step of release.yml").toBeGreaterThan(publishAt);
+    const stepStart = yml.lastIndexOf("\n      - ", checkAt);
+    const stepText = yml.slice(stepStart, yml.indexOf("\n      - ", checkAt) === -1 ? undefined : yml.indexOf("\n      - ", checkAt));
+    expect(stepText).not.toContain("continue-on-error");
+    expect(stepText).not.toContain("|| true");
+  });
+
+  test("the script takes --release and still exits through the one constant", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/check-distribution-currency.ts"), "utf8");
+    expect(src).toContain('"--release"');
+    expect(src).toContain('"--pending-ok"');
+    expect([...src.matchAll(/process\.exit\(([^)]*)\)/g)].map(m => m[1])).toEqual(["DISTRIBUTION_STALE_EXIT"]);
+  });
+});

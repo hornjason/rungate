@@ -756,6 +756,17 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3365
+    },
+    {
+      "owner": "w/3347-rg-w94",
+      "paths": [
+        "scripts/check-distribution-currency.ts",
+        ".github/workflows/release.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/distribution-currency.ts"
+      ],
+      "issue": 3347
     }
   ]
 }
