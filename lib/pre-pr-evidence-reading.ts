@@ -106,8 +106,8 @@ export interface ReadingOptions {
   readonly limit?: number;
   /**
    * The page was read from a saved file, not fetched. Only the advice a filled
-   * page prints changes: a larger limit over the same file reads the same rows,
-   * so it must be saved again.
+   * page prints changes: the same file always reads the same rows, so it must
+   * be saved again.
    */
   readonly saved?: boolean;
   /** Elements the parser could not read; each is an unmeasured row. */
@@ -231,10 +231,10 @@ export function readPrePrEvidence(
     // Every row the page holds counts, whatever the window keeps, so a saved page is fixed only by saving it again.
     const advice = capped
       ? options.saved
-        ? "Save it again over a narrower window, with gh's --search merged:<start>..<end>."
+        ? "Save it again over a narrower window: the same file always reads the same rows."
         : "Narrow the window with its start and end."
       : options.saved
-        ? "Save it again with a larger -L, and pass that as the limit: a larger limit over the same file reads the same rows."
+        ? "Save it again with a larger limit: the same file always reads the same rows."
         : "Raise the limit.";
     const held = capped
       ? `GitHub's search cap of ${GITHUB_SEARCH_CAP} (the limit was ${options.limit})`
