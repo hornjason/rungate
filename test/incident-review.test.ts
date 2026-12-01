@@ -69,7 +69,7 @@ interface Reading {
  * The one reader of fence lines in this file. A fence opens on a
  * line of three or more backticks and closes on a line of only backticks, at
  * least as many, with trailing whitespace allowed (CommonMark); an unclosed
- * fence runs to the end. Tilde fences are not read: reviews do not use them. A `# `, `## ` or table line inside one is not read.
+ * fence runs to the end. Backtick and tilde fences are both read; a heading may be indented up to three spaces. A `# `, `## ` or table line inside one is not read.
  * A leading `---` front-matter block is skipped, so a `#` comment in it is not the title.
  * `specLayers`, `guideLayers` and `templateSkeleton` read the spec and the guide
  * through it too, so a layer-looking line inside a fence is not a layer.
@@ -83,7 +83,8 @@ function readReview(doc: string): Reading {
   const reading: Reading = { title: null, headings: [], sections: new Map(), rows: new Map(), prose: "", fences: [] };
   const prose: string[] = [];
   let cur: { info: string; body: string[] } | null = null;
-  let fence = 0; // length of the open fence's backticks; 0 when none is open
+  let fence = 0; // length of the open fence's markers; 0 when none is open
+  let mark = ""; // the open fence's marker character, a backtick or a tilde
   let open: { heading: string; body: string[]; text: string[]; prose: string[] } | null = null;
   const close = () => {
     if (open && open.heading && !reading.sections.has(open.heading)) {
@@ -106,11 +107,12 @@ function readReview(doc: string): Reading {
       if (line === "---") front = false;
       continue;
     }
-    const ticks = /^ {0,3}(`{3,})(.*)$/.exec(line);
-    const closes = ticks !== null && fence > 0 && ticks[1].length >= fence && ticks[2].trim() === "";
-    const opens = ticks !== null && fence === 0 && !ticks[2].includes("`");
+    const ticks = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const closes = ticks !== null && fence > 0 && ticks[1][0] === mark && ticks[1].length >= fence && ticks[2].trim() === "";
+    const opens = ticks !== null && fence === 0 && !(ticks[1][0] === "`" && ticks[2].includes("`"));
     if (opens || closes) {
       fence = opens ? ticks![1].length : 0;
+      mark = opens ? ticks![1][0] : "";
       if (opens) cur = { info: ticks![2].trim(), body: [] };
       else if (cur) {
         reading.fences.push({ info: cur.info, body: cur.body.join("\n") });
@@ -125,14 +127,15 @@ function readReview(doc: string): Reading {
       open?.text.push(line);
       continue;
     }
-    if (line.startsWith("## ")) {
+    const h2 = /^ {0,3}##(?:[ \t]+(.*))?$/.exec(line);
+    if (h2 && !line.trimStart().startsWith("###")) {
       close();
-      const heading = line.slice(3).trim();
+      const heading = (h2[1] ?? "").trim();
       if (heading) reading.headings.push(heading);
       open = { heading, body: [], text: [], prose: [] };
       continue;
     }
-    const title = /^#(?:[ \t]+(.*))?$/.exec(line);
+    const title = /^ {0,3}#(?:[ \t]+(.*))?$/.exec(line);
     if (title && reading.title === null && open === null) {
       reading.title = (title[1] ?? "").trim();
       continue;
@@ -234,8 +237,11 @@ function riskyPaths(rule: string): string[] {
   return [...body.matchAll(/^- `([^`]+)`/gm)].map((m) => m[1].replace(/\/$/, ""));
 }
 
+/** Every markdown file under docs/incidents/, in subfolders too, whatever the case of its extension. */
 const reviewFiles = (): string[] =>
-  existsSync(REVIEWS) ? readdirSync(REVIEWS).filter((f) => f.endsWith(".md")).sort() : [];
+  existsSync(REVIEWS)
+    ? (readdirSync(REVIEWS, { recursive: true }) as string[]).filter((f) => /\.md$/i.test(f)).sort()
+    : [];
 
 describe("IR: the incident review template asks which layer should have caught it (#1666)", () => {
   test("IR-1: the spec's layer headings are readable, so the agreement below is not over an empty list", () => {
@@ -440,6 +446,11 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(unanswered("<TBD:>")).toBe(true);
     expect(unanswered("<what:happened>")).toBe(true);
     expect(unanswered("<https://example.com/x>")).toBe(false);
+    // Tilde fences hide a heading; an indented heading is still a heading.
+    expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
+    expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
+    expect(sectionHeadings("  ## Indented\n### Not\n")).toEqual(["Indented"]);
+    expect(readReview("  #   Title\n").title).toBe("Title");
     // A fenced example in the risky-paths section names no path.
     expect(riskyPaths("## The risky paths\n\n```\n- `docs/example/` — x\n```\n- `lib/` — y\n")).toEqual(["lib"]);
     expect(riskyPaths("## Elsewhere\n\n- `.github/workflows/` — x\n")).toEqual([]);
