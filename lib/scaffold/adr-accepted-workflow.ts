@@ -225,32 +225,99 @@ export function mergeWorkflowIgnoredWarning(written: string): string {
   );
 }
 
+export interface MergeTriggerInput {
+  /** `board.mergeWorkflow`, read through `readBoardInputs`; null builds the push-only file's empty block. */
+  mergeWorkflow: string | null;
+  /** The workflow file whose last successful run the gate reads: the generated file's own name. */
+  workflowFile: string;
+  /** The trigger's comment, one entry per line, without the leading `# `. */
+  triggerComment: readonly string[];
+  /** Shell lines the gate script runs before it writes `go` (see {@link buildMergedGateScript}). */
+  gateExtra?: readonly string[];
+  /** Further `&&` clauses of a later step's `if:`, for a generator that adds its own gate (#2877). */
+  stepConditions?: readonly string[];
+}
+
+/**
+ * What both generators write for `board.mergeWorkflow` (#2877). Every field is
+ * the empty string when no usable name is set, so a push-only file is the file
+ * it was before.
+ */
+export interface MergeTriggerBlock {
+  /** The name written into the trigger, or null when none is (unset, or refused by name). */
+  name: string | null;
+  /** The warning line a refused name adds to the first `run:` it reaches, so every run says why no trigger was written. */
+  warning: string;
+  /** The `workflow_run:` trigger, at two spaces under `on:`. */
+  trigger: string;
+  /** The `if:` line that skips a step once the gate found nothing to do. */
+  stepIf: string;
+  /** The gate step, its script indented for a `run: |` at ten spaces. */
+  gateStep: string;
+}
+
+/**
+ * The merge-trigger block of a generated workflow: the refusal of a name that
+ * would be read as something other than itself, the warning that says so on
+ * every run, the `workflow_run` trigger, the gate step and the `if:` that hangs
+ * every later step off it. `adr-accepted.yml` and `specs-placed.yml` both call
+ * this, so a fix to any of the four lands in both files at once; each round of
+ * #2872 fixed a sibling in one copy and then the other.
+ *
+ * A name is refused by `boardInput`: a newline could forge a second key and
+ * `${{` is evaluated by Actions before the shell sees it.
+ */
+export function buildMergeTriggerBlock(input: MergeTriggerInput): MergeTriggerBlock {
+  const merge = input.mergeWorkflow === null ? null : boardInput("mergeWorkflow", input.mergeWorkflow);
+  const name = merge?.value ?? null;
+  const warning =
+    merge !== null && merge.value === null
+      ? `
+          echo "::warning title=Merge workflow trigger UNMEASURED::${merge.why}, so this workflow does not run when the merge workflow completes, and a merge made by automation places nothing. Fix it and re-run rungate scaffold."`
+      : "";
+  if (name === null) return { name, warning, trigger: "", stepIf: "", gateStep: "" };
+  const comment = input.triggerComment.map(l => `  # ${l}`).join("\n");
+  const trigger = `
+${comment}
+  workflow_run:
+    workflows: [${JSON.stringify(name)}]
+    types: [completed]`;
+  const condition = ["steps.merged.outputs.go != 'false'", ...(input.stepConditions ?? [])].join(" && ");
+  const stepIf = `
+        if: \${{ ${condition} }}`;
+  const script = buildMergedGateScript(input.workflowFile, input.gateExtra ?? [])
+    .split("\n")
+    .map(l => (l === "" ? "" : `          ${l}`))
+    .join("\n");
+  const gateStep = `
+      - id: merged
+        name: Did the merge workflow merge anything?
+        if: \${{ github.event_name == 'workflow_run' }}
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+${script}`;
+  return { name, warning, trigger, stepIf, gateStep };
+}
+
 /** The whole `adr-accepted.yml` body. */
 export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): string {
   const spec = boardInput("engineSpec", opts.engineSpec);
   const prefix = boardInput("milestonePrefix", opts.milestonePrefix);
   const missing = [spec, prefix].flatMap(i => (i.value === null ? [i.why] : []));
   const cli = `bunx rungate@${opts.version}`;
-  // ADR-022: a merge made by automation starts no push run. A name that would
-  // be read as something other than itself is not written as a trigger, and
-  // every run says so instead of quietly placing nothing after a bot merge.
-  const merge = opts.mergeWorkflow === null ? null : boardInput("mergeWorkflow", opts.mergeWorkflow);
-  const mergeName = merge?.value ?? null;
-  const mergeWarning =
-    merge !== null && merge.value === null
-      ? `
-          echo "::warning title=Merge workflow trigger UNMEASURED::${merge.why}, so this workflow does not run when the merge workflow completes, and a merge made by automation places nothing. Fix it and re-run rungate scaffold."`
-      : "";
-  const mergeTrigger =
-    mergeName === null
-      ? ""
-      : `
-  # ADR-022 (SC-2787): a merge the named workflow makes with GITHUB_TOKEN
-  # starts no push run, and a workflow_run event is created even then. No
-  # branches filter: that workflow runs on pull request events.
-  workflow_run:
-    workflows: [${JSON.stringify(mergeName)}]
-    types: [completed]`;
+  // ADR-022: a merge made by automation starts no push run. The block says
+  // what happens to a name that would be read as something other than itself.
+  const merged = buildMergeTriggerBlock({
+    mergeWorkflow: opts.mergeWorkflow,
+    workflowFile: ADR_ACCEPTED_WORKFLOW_FILE,
+    triggerComment: [
+      "ADR-022 (SC-2787): a merge the named workflow makes with GITHUB_TOKEN",
+      "starts no push run, and a workflow_run event is created even then. No",
+      "branches filter: that workflow runs on pull request events.",
+    ],
+  });
+  const { name: mergeName, warning: mergeWarning, trigger: mergeTrigger } = merged;
   // #2997: actions: write is not here. Every step of ${ADR_ACCEPTED_JOB} would
   // hold it, the range read that runs the CLI with GITHUB_TOKEN among them, so
   // the dispatch is a job of its own and holds it in its own permissions.
@@ -272,19 +339,7 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
   // before the checkout, and every step after it is gated on the answer. A
   // push run skips the gate, so its output is empty and nothing is skipped.
   const gate = mergeName === null ? "" : ` && steps.merged.outputs.go != 'false'`;
-  const stepIf = mergeName === null ? "" : `
-        if: \${{ steps.merged.outputs.go != 'false' }}`;
-  const gateStep =
-    mergeName === null
-      ? ""
-      : `
-      - id: merged
-        name: Did the merge workflow merge anything?
-        if: \${{ github.event_name == 'workflow_run' }}
-        env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-        run: |
-${buildMergedGateScript().split("\n").map(l => `          ${l}`).join("\n")}`;
+  const { stepIf, gateStep } = merged;
   const fetchStep =
     mergeName === null
       ? ""
