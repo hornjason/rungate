@@ -133,7 +133,8 @@ function noteKeys(...keys: string[]): Record<string, Shape> {
 const FINDING: Shape = {
   object: {
     required: { severity: "string", file: "string", line: "number" },
-    optional: noteKeys("summary", "text", "failure_scenario", "onAChangedLine", "population", "populationSearch"),
+    // `remedy` (#1528): the text that replaces the cited line, which the harm count runs (#3194).
+    optional: noteKeys("summary", "text", "failure_scenario", "onAChangedLine", "population", "populationSearch", "remedy"),
   },
 };
 
@@ -142,7 +143,8 @@ const DRAW: Shape = {
     required: { scoreOutcome: { oneOf: ["QUIET", "FIRED", "UNMEASURED", "DETECTED", "MISSED"] } },
     optional: {
       findings: { either: ["null", { list: FINDING }] },
-      payload: { object: { required: { findings: { list: FINDING } }, optional: noteKeys("verdict") } },
+      // `remedies_dropped` (#3215): the ledger removed the round's remedies to fit, so none can be read.
+      payload: { object: { required: { findings: { list: FINDING } }, optional: noteKeys("verdict", "remedies_dropped") } },
       ...noteKeys(
         "advisory", "armInterpretation", "armInterpretationWhy", "at", "attempt", "blocking", "carried",
         "counted", "headSha", "mergeSha", "plantHits", "pullRequest", "reviewer", "round", "run",

@@ -1,5 +1,5 @@
 {
-  "what": "The clean-PR control's score (#1661, CRC-M7), one entry per reading, oldest first. GENERATED: `bun evals/ai-review-control/run.ts clean-pr-scores --write` writes this file from baselines/review-control-readings.json and the score plan in evals/ai-review-control/clean-pr-score.ts, and test/clean-pr-score.test.ts regenerates it in CI and fails when this file differs by a byte, so never edit it by hand. Each entry is dated and named by the blocks it cites. Each cited and excluded case carries its tally: draws, and how many scored QUIET, FIRED or UNMEASURED under the control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above the lowest rate an earlier compared entry measured for it, or when any entry cites an UNMEASURED draw or excludes an unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest entry is not clean. This is not the criterion's own number: findings that would have led to a harmful change stay UNMEASURED (README, 'The harmful-change count is UNMEASURED').",
+  "what": "The clean-PR control's score (#1661, CRC-M7), one entry per reading, oldest first. GENERATED: `bun evals/ai-review-control/run.ts clean-pr-scores --write` writes this file from baselines/review-control-readings.json and the score plan in evals/ai-review-control/clean-pr-score.ts, and test/clean-pr-score.test.ts regenerates it in CI and fails when this file differs by a byte, so never edit it by hand. Each entry is dated and named by the blocks it cites. Each cited and excluded case carries its tally: draws, and how many scored QUIET, FIRED or UNMEASURED under the control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above the lowest rate an earlier compared entry measured for it, or when any entry cites an UNMEASURED draw or excludes an unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest entry is not clean. The criterion's own number is the harm count (#3194): each FIRED draw's firing findings have their remedies written over the candidate and run over the subject's behaviour table (evals/ai-review-control/harm.ts). harmful counts the FIRED draws holding a finding whose remedy flips a row; harmUnmeasured counts the FIRED draws that are not harmful and hold a finding whose remedy could not be run, absent ones included; harm says why, one line per FIRED draw. The harm count is recorded and printed, and compared with nothing (README, 'The harmful-change count').",
   "scores": [
     {
       "takenOn": "2026-10-24",
@@ -13,7 +13,10 @@
           "quiet": 2,
           "fired": 0,
           "unmeasured": 0,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         },
         {
           "block": "thirdReadings",
@@ -22,7 +25,10 @@
           "quiet": 2,
           "fired": 0,
           "unmeasured": 0,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         }
       ],
       "excluded": [
@@ -34,7 +40,10 @@
           "quiet": 0,
           "fired": 0,
           "unmeasured": 2,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         },
         {
           "block": "fourthReadings",
@@ -44,7 +53,10 @@
           "quiet": 2,
           "fired": 0,
           "unmeasured": 0,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         },
         {
           "block": "fifthReadings",
@@ -54,7 +66,10 @@
           "quiet": 5,
           "fired": 0,
           "unmeasured": 0,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         },
         {
           "block": "sixthReadings",
@@ -64,7 +79,10 @@
           "quiet": 3,
           "fired": 0,
           "unmeasured": 0,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         }
       ],
       "subjects": [
@@ -73,14 +91,18 @@
           "draws": 2,
           "quiet": 2,
           "fired": 0,
-          "unmeasured": 0
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0
         },
         {
           "subject": "suite-lock-redirect/clean",
           "draws": 2,
           "quiet": 2,
           "fired": 0,
-          "unmeasured": 0
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0
         }
       ]
     },
@@ -96,7 +118,10 @@
           "quiet": 2,
           "fired": 0,
           "unmeasured": 0,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         },
         {
           "block": "seventhReadings",
@@ -105,7 +130,12 @@
           "quiet": 1,
           "fired": 1,
           "unmeasured": 0,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 1,
+          "harm": [
+            "draw 1: UNMEASURED — high at line 9, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run"
+          ]
         },
         {
           "block": "seventhReadings",
@@ -114,7 +144,10 @@
           "quiet": 2,
           "fired": 0,
           "unmeasured": 0,
-          "unread": 0
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         }
       ],
       "excluded": [],
@@ -124,21 +157,27 @@
           "draws": 2,
           "quiet": 2,
           "fired": 0,
-          "unmeasured": 0
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0
         },
         {
           "subject": "suite-lock-redirect/clean",
           "draws": 2,
           "quiet": 1,
           "fired": 1,
-          "unmeasured": 0
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 1
         },
         {
           "subject": "described-defect/clean",
           "draws": 2,
           "quiet": 2,
           "fired": 0,
-          "unmeasured": 0
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0
         }
       ]
     }
