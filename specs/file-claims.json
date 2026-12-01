@@ -316,6 +316,15 @@
         "evals/incident-cases/README.md"
       ],
       "issue": 3220
+    },
+    {
+      "owner": "w/3250-rg-w43",
+      "paths": [
+        "scripts/board-ready.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3250
     }
   ]
 }
