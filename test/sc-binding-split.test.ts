@@ -641,7 +641,11 @@ const UNCLAIMED_RATCHET = 150;
 // each FIRED draw's harm and the spec says what is not yet measured, a reading
 // of a score file and a spec line that no registered pattern expresses; the
 // CRC-M7 describe in test/clean-pr-score.test.ts names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 234;
+// 235: SC-2832 (#3317) ticked by `sync-sc-status --only SC-2832` — placement on
+// issue open/edit is a generated-workflow step plus a CLI flag, which no
+// registered pattern expresses; the SC-2832 describe in
+// test/criterion-label-workflow.test.ts names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 235;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
