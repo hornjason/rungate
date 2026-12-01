@@ -62,10 +62,13 @@ function freshProject(id: string, title: string): ProjectReading {
  * `dropAdds` accepts an add and keeps nothing, for the read-back.
  * `lagReads` keeps every add, and the first that many reads of the board's
  * items after one still show the board as it was before it (#3202).
+ * `lagProjectReads` keeps every write, and the first that many reads of a
+ * project after one still show it as it was before it: a project just made
+ * reads as none (review of #3255).
  */
 function memoryBoard(
   seed: ProjectReading[] = [],
-  faults: { failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean; lagReads?: number } = {},
+  faults: { failOn?: string; ignoreOptions?: boolean; dropAdds?: boolean; lagReads?: number; lagProjectReads?: number } = {},
   issues: Array<{ number: number; id: string }> = [],
   items: Record<string, string[]> = {},
 ) {
@@ -76,6 +79,13 @@ function memoryBoard(
   /** The items each project showed before its first add, served while reads lag. */
   const beforeAdds = new Map<string, string[]>();
   let staleReads = faults.lagReads ?? 0;
+  /** Each project as it read before its first write, served while project reads lag. */
+  const beforeWrites = new Map<string, ProjectReading | null>();
+  let staleProjectReads = faults.lagProjectReads ?? 0;
+  const touch = (projectId: string | undefined) => {
+    if (projectId !== undefined && !beforeWrites.has(projectId)) beforeWrites.set(projectId, structuredClone(projects.get(projectId) ?? null));
+  };
+  const holding = (has: (p: ProjectReading) => boolean) => [...projects.values()].find(has)?.id;
   const fault = (what: string) => {
     writes.push(what);
     if (faults.failOn && what.startsWith(faults.failOn)) throw new Error(`refused: ${what}`);
@@ -83,19 +93,28 @@ function memoryBoard(
   const api: BoardApi = {
     ownerId: async login => `owner:${login}`,
     repositoryId: async repo => `repo:${repo}`,
-    project: async id => (projects.has(id) ? structuredClone(projects.get(id)!) : null),
+    project: async id => {
+      if (beforeWrites.has(id) && staleProjectReads > 0) {
+        staleProjectReads--;
+        return structuredClone(beforeWrites.get(id)!);
+      }
+      return projects.has(id) ? structuredClone(projects.get(id)!) : null;
+    },
     ownerProjects: async (_owner, title) => [...projects.values()].filter(p => p.title === title).map(p => ({ id: p.id, title: p.title })),
     createProject: async (_owner, title) => {
       fault(`create-project ${title}`);
       const id = `P${++n}`;
+      touch(id);
       projects.set(id, freshProject(id, title));
       return id;
     },
     linkRepository: async (projectId, repoId) => {
+      touch(projectId);
       fault(`link ${repoId}`);
       projects.get(projectId)!.linkedRepositories.push(repoId.replace(/^repo:/, ""));
     },
     createField: async (projectId, name, dataType, options) => {
+      touch(projectId);
       fault(`create-field ${name}`);
       projects.get(projectId)!.fields.push({
         id: `${projectId}-field-${name}`,
@@ -105,6 +124,7 @@ function memoryBoard(
       });
     },
     setOptions: async (fieldId, options) => {
+      touch(holding(p => p.fields.some(f => f.id === fieldId)));
       fault(`set-options ${options.map(o => o.name).join(",")}`);
       if (faults.ignoreOptions) return;
       for (const p of projects.values()) {
@@ -113,10 +133,12 @@ function memoryBoard(
       }
     },
     createView: async (projectId, name) => {
+      touch(projectId);
       fault(`create-view ${name}`);
       projects.get(projectId)!.views.push({ id: `${projectId}-view-${name}`, name, layout: "BOARD_LAYOUT" });
     },
     deleteWorkflow: async workflowId => {
+      touch(holding(p => p.workflows.some(w => w.id === workflowId)));
       fault(`delete-workflow ${workflowId}`);
       for (const p of projects.values()) p.workflows = p.workflows.filter(w => w.id !== workflowId);
     },
@@ -513,9 +535,31 @@ describe("SC-2789: what cannot be created or read is UNMEASURED, and no config f
 
   test("SC-2789: a write that is accepted and does not stick is caught by the re-read", async () => {
     const { api } = memoryBoard([], { ignoreOptions: true });
-    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api });
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api, sleep: async ms => void waits.push(ms) });
     expect(r.kind).toBe("UNMEASURED");
     expect("why" in r && r.why).toContain("Backlog");
+    // Refused only after every wait the read-back allows (review of #3255).
+    expect(waits).toEqual([...READ_BACK_WAITS_MS]);
+  });
+
+  test("#3202: structural writes a project lists only after a slow read-back are waited for, and the run is DONE", async () => {
+    // Review of #3255: the read after the board writes lags as the item read does.
+    const mine = freshProject("MINE", "Our own board");
+    const { api, writes } = memoryBoard([mine], { lagProjectReads: 2 });
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: "MINE", write: true, api, sleep: async ms => void waits.push(ms) });
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    expect(writes.some(w => w.startsWith("create-field Criteria"))).toBe(true);
+    expect(waits).toEqual(READ_BACK_WAITS_MS.slice(0, 2));
+  });
+
+  test("#3202: a project just created that GitHub lists late is waited for, and the run is DONE", async () => {
+    const { api } = memoryBoard([], { lagProjectReads: 1 });
+    const waits: number[] = [];
+    const r = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api, sleep: async ms => void waits.push(ms) });
+    expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
+    expect(waits).toEqual(READ_BACK_WAITS_MS.slice(0, 1));
   });
 
   test("SC-2789: a Criteria field that exists and is not text is refused, not replaced", async () => {
