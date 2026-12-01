@@ -1187,3 +1187,76 @@ describe("#2842: the merge trigger's name is checked, kept current, and a run th
     }
   });
 });
+
+/**
+ * #2877: the merge-trigger block was written twice, and each round of #2872
+ * fixed a sibling in one copy, then the other. Both generators now call
+ * `buildMergeTriggerBlock`. Two deciders that agree are one decider no
+ * behavioural test can tell apart, so this asserts the property across the
+ * sources: the four pieces of text live in the helper once, and the generated
+ * files carry what the helper made.
+ */
+describe("#2877: adr-accepted.yml and specs-placed.yml build the merge-trigger block from one helper", () => {
+  const read = (rel: string) => readFileSync(join(ROOT, rel), "utf-8");
+  const HELPER = read("lib/scaffold/adr-accepted-workflow.ts");
+  const SPECS_GENERATOR = read("lib/scaffold/specs-placed-workflow.ts");
+  const count = (text: string, needle: string) => text.split(needle).length - 1;
+  // The text of each of the four pieces, as it would be written twice again.
+  const PIECES = ["Merge workflow trigger UNMEASURED", "workflow_run:", "Did the merge workflow merge anything?", `boardInput("mergeWorkflow"`];
+
+  test("each piece is written once, in the helper, and in neither generator's own body", () => {
+    // the generator body is what follows the helper in one file, and the whole of the other
+    const adrBody = HELPER.slice(HELPER.indexOf("export function buildAdrAcceptedWorkflow"));
+    for (const piece of PIECES) {
+      expect(count(HELPER, piece), `${piece} in the helper`).toBeGreaterThanOrEqual(1);
+      expect(count(adrBody.replace(/^\s*(\/\/|\*).*$/gm, ""), piece), `${piece} in buildAdrAcceptedWorkflow`).toBe(0);
+      expect(count(SPECS_GENERATOR.replace(/^\s*(\/\/|\*).*$/gm, ""), piece), `${piece} in specs-placed-workflow.ts`).toBe(0);
+    }
+    expect(count(HELPER, "buildMergeTriggerBlock({"), "adr-accepted calls the helper").toBe(1);
+    expect(count(SPECS_GENERATOR, "buildMergeTriggerBlock({"), "specs-placed calls the helper").toBe(1);
+  });
+
+  test("a name the helper refuses reaches both generated files as the same warning, and writes no trigger in either", () => {
+    const BOARD = { engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine" };
+    const warningOf = (yml: string) => yml.split("\n").filter(l => l.includes("Merge workflow trigger UNMEASURED"));
+    for (const bad of ["a\nb", "x ${{ secrets.A }}"]) {
+      const adr = generated({ ...BOARD, mergeWorkflow: bad });
+      const root = mkdtempSync(join(tmpdir(), "rg-2877-"));
+      try {
+        mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+        writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "fixture", repo: "fixture/fixture", ci: { bunVersion: "1.3.14" }, test: { command: "bun test" }, board: { ...BOARD, mergeWorkflow: bad } }));
+        writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "0.0.0" }));
+        createCiWorkflows(root, [], { force: true });
+        const specs = readFileSync(join(root, ".github", "workflows", "specs-placed.yml"), "utf-8");
+        expect(warningOf(adr), JSON.stringify(bad)).toHaveLength(1);
+        expect(warningOf(specs), JSON.stringify(bad)).toEqual(warningOf(adr));
+        for (const yml of [adr, specs]) expect(yml).not.toContain("workflow_run:");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("a name the helper accepts reaches both as the same trigger and the same gate step", () => {
+    const BOARD = { engineSpec: "specs/ENGINE.md", milestonePrefix: "Engine", mergeWorkflow: "approve-on-green" };
+    const adr = Bun.YAML.parse(generated(BOARD)) as any;
+    const root = mkdtempSync(join(tmpdir(), "rg-2877-"));
+    try {
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "fixture", repo: "fixture/fixture", ci: { bunVersion: "1.3.14" }, test: { command: "bun test" }, board: BOARD }));
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "0.0.0" }));
+      createCiWorkflows(root, [], { force: true });
+      const specs = Bun.YAML.parse(readFileSync(join(root, ".github", "workflows", "specs-placed.yml"), "utf-8")) as any;
+      expect(specs.on.workflow_run).toEqual(adr.on.workflow_run);
+      const gate = (d: any) => Object.values(d.jobs as Record<string, any>).flatMap((j: any) => j.steps).find((s: any) => s.id === "merged");
+      expect(gate(specs).name).toBe(gate(adr).name);
+      expect(gate(specs).if).toBe(gate(adr).if);
+      expect(gate(specs).env).toEqual(gate(adr).env);
+      // the two read their own runs, and nothing else differs in the first lines of the script
+      const head = (d: any) => String(gate(d).run).split("\n").slice(0, 3).join("\n").replace(/workflows\/[\w-]+\.yml/, "workflows/F");
+      expect(head(specs)).toBe(head(adr));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

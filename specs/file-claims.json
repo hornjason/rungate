@@ -680,6 +680,18 @@
       "issue": 1046
     },
     {
+      "owner": "w/2877-rg-w80",
+      "paths": [
+        "lib/scaffold/adr-accepted-workflow.ts",
+        "lib/scaffold/specs-placed-workflow.ts",
+        "scripts/specs-changed.ts",
+        "lib/cli-commands.ts",
+        "test/specs-placed-workflow.test.ts",
+        "test/adr-accepted-workflow.test.ts"
+      ],
+      "issue": 2877
+    },
+    {
       "owner": "w/2806-rg-w78",
       "paths": [
         "test/user-settings-guard.test.ts"
