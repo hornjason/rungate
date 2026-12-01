@@ -256,8 +256,13 @@ export async function main(
     // The API path is relative to the repository root; the spec path is relative
     // to --project-root, which may sit below it.
     const below = Bun.spawnSync(["git", "rev-parse", "--show-prefix"], { cwd: projectRoot });
-    // Outside a work tree there is no subdirectory to account for.
-    const prefixPath = below.exitCode === 0 ? new TextDecoder().decode(below.stdout).trim() : "";
+    // Outside a work tree there is no subdirectory to account for; any OTHER
+    // git failure (a safe.directory refusal) is unknown, and refuses.
+    let prefixPath = "";
+    if (below.exitCode !== 0) {
+      const err = new TextDecoder().decode(below.stderr);
+      if (!/not a git repository/i.test(err)) return refuse(`git could not place --project-root ${projectRoot} in its repository (${err.trim().slice(0, 200)}), so its specs cannot be matched to the default branch`);
+    } else prefixPath = new TextDecoder().decode(below.stdout).trim();
     for (const path of new Set(plan.file.map(s => s.source))) mainSpecs.set(path, await api.specOnDefaultBranch(repo, prefixPath + path));
     const confirmed = confirmOnDefaultBranch(plan, path => mainSpecs.get(path) ?? null);
     if ("why" in confirmed) return refuse(confirmed.why);
