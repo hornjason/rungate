@@ -990,7 +990,8 @@ this file's banked readings and the score plan in `clean-pr-score.ts`.
 when the committed file differs by one byte (#3060). Each clean subject in
 the latest entry is compared with the lowest FIRED rate any earlier compared
 entry measured for it, and a rise on any subject is a `REGRESSION`, which
-fails. Only an entry whose readings were taken without the answer key is
+fails, except one draw at the smaller N above a floor that already fired
+(1 of 2 to 2 of 2 holds; 0 of 2 to 1 of 2 does not, ADR-037). Only an entry whose readings were taken without the answer key is
 compared (below).
 It stays red until the rate comes back down: appending another entry at the
 risen rate does not clear it.

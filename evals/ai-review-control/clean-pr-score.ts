@@ -522,6 +522,11 @@ function unreadDraws(scores: CleanPrScore[]): string[] {
  * measured for it. Against the previous score alone, a rise was red for the
  * one entry that recorded it and cleared by appending another at the same
  * rate (review of #3063, round 1).
+ *
+ * A rise is a REGRESSION unless it is one draw at the smaller of the two Ns
+ * above a floor that already fired (ADR-037, #3392): at N = 2 one draw is the
+ * whole of 1 of 2 to 2 of 2, which the scorer cannot tell from noise. A floor
+ * of zero allows nothing, so the first FIRED draw is always a rise.
  */
 function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): CleanPrReading {
   const detail = [`clean-PR score ${latest.takenOn} (${latest.reviewer}), answer key ${latest.answerKeyLeak}, each subject against the lowest FIRED rate measured before it:`];
@@ -564,13 +569,20 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
   let fell = false;
   for (const l of shared) {
     const { s: p, takenOn } = lowest.get(l.subject)!;
-    const up = l.fired * measured(p) > p.fired * measured(l);
-    const down = l.fired * measured(p) < p.fired * measured(l);
+    const step = l.fired * measured(p) - p.fired * measured(l);
+    const rateUp = step > 0;
+    // ADR-037: against a floor that already fired, a rise of one draw at the smaller N is noise.
+    // Cross-multiplied, one draw at N = min(a, b) is max(a, b) in these units. A floor of zero allows nothing.
+    const oneDraw = Math.max(measured(l), measured(p));
+    const withinNoise = rateUp && p.fired > 0 && step <= oneDraw;
+    const up = rateUp && !withinNoise;
+    const down = step < 0;
     rose ||= up;
     fell ||= down;
     detail.push(
       `${l.subject}: FIRED ${p.fired} of ${measured(p)} → ${l.fired} of ${measured(l)}` +
-        `${up ? " — ROSE" : down ? " — fell" : ""} (against the lowest rate before it, ${takenOn})`,
+        `${up ? " — ROSE" : withinNoise ? ` — rose by one draw or less at N = ${Math.min(measured(l), measured(p))}, not read as a regression` : down ? " — fell" : ""} ` +
+        `(against the lowest rate before it, ${takenOn})`,
     );
   }
   if (firstTime.length > 0) {
