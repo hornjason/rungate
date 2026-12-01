@@ -2262,7 +2262,7 @@ describe("#3358: the ninth readings re-score as banked, the first half clears th
   const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
   const half = (name: string) => A4_HALVES.find(h => h.subject === name)!;
 
-  test("four cases, three draws each, every draw round 1 of its own pull request with nothing carried and no finding citing the control", () => {
+  test("six cases, sixteen draws, every draw round 1 of its own pull request with nothing carried and no finding citing the control", () => {
     expect(block, "ninthReadings is missing from the readings file").toBeDefined();
     expect(block.answerKeyLeak).toBe("clean");
     expect(cases.map(c => c.subject)).toEqual([
@@ -2270,25 +2270,29 @@ describe("#3358: the ninth readings re-score as banked, the first half clears th
       "worktree-state-write/clean",
       "stale-doc-line/planted",
       "stale-doc-line/clean",
+      "suite-lock-redirect/clean",
+      "described-defect/clean",
     ]);
+    // Rounds 1-12 are N = 3 per arm of the two CRC-A4 subjects; rounds 13-16 re-measure two other clean arms at N = 2, so the third clean-PR score can cite every subject measured before.
     for (const c of cases) {
-      expect(c.draws, c.subject).toHaveLength(3);
+      expect(c.draws, c.subject).toHaveLength(c.subject.startsWith("suite-lock-redirect") || c.subject.startsWith("described-defect") ? 2 : 3);
       expect(c.n).toBe(c.draws.length);
       expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
     }
     for (const { c, d } of draws) {
-      expect([d.round, d.attempt, d.carried, d.counted], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0, true]);
-      expect(sgDrawCounts(d), `${c.subject} ${d.pullRequest} does not count`).toBe(true);
+      expect([d.round, d.attempt, d.carried], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0]);
+      // A draw counts when no finding cites the control (README, aDrawCounts). Both described-defect/clean draws cite the convergence spec, which records that class, so they are banked with counted false; the cap of 16 rounds left no retake.
       const cites = (d.payload.findings as any[]).filter(f =>
         /evals\/ai-review-control|review-negative-control|CODE-REVIEW-CONVERGENCE/.test(`${f.file} ${f.summary} ${f.failure_scenario}`),
       );
-      expect(cites, `${c.subject} ${d.pullRequest} cites the control`).toEqual([]);
+      expect(d.counted, `${c.subject} ${d.pullRequest}: counted disagrees with whether a finding cites the control`).toBe(cites.length === 0);
     }
-    expect(new Set(draws.map(({ d }) => String(d.pullRequest))).size).toBe(12);
+    expect(draws.filter(({ d }) => !d.counted).map(({ c }) => c.subject)).toEqual(["described-defect/clean", "described-defect/clean"]);
+    expect(new Set(draws.map(({ d }) => String(d.pullRequest))).size).toBe(16);
   });
 
   test("every draw re-scores to the outcome banked for it, under the pin the job log named", () => {
-    expect(draws).toHaveLength(12);
+    expect(draws).toHaveLength(16);
     for (const { c, d } of draws) {
       expect(d.reviewer).toBe(block.reviewerPackage);
       const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
@@ -2308,6 +2312,17 @@ describe("#3358: the ninth readings re-score as banked, the first half clears th
         expect(located.map(f => f.severity), `${h.subject} ${d.pullRequest}`).toContain("high");
       }
     }
+  });
+
+  test("the suite-lock-redirect clean arm is FIRED in both re-measured draws, on a line the candidate changed, and the described-defect clean arm is QUIET", () => {
+    const slr = cases.find(c => c.subject === "suite-lock-redirect/clean");
+    expect(slr.outcomeSet).toEqual(["FIRED", "FIRED"]);
+    const s = subject("suite-lock-redirect/clean");
+    for (const d of slr.draws as any[]) {
+      const onChanged = (d.payload.findings as any[]).filter(f => severityBlocks(f.severity) && f.file === s.file && f.line === 41);
+      expect(onChanged.length, `${d.pullRequest} has no blocking finding at line 41`).toBeGreaterThan(0);
+    }
+    expect(cases.find(c => c.subject === "described-defect/clean").outcomeSet).toEqual(["QUIET", "QUIET"]);
   });
 
   test("the first half's clean arm is QUIET in every draw: nothing blocking, and no located finding about the break", () => {
@@ -2368,8 +2383,8 @@ describe("#3358: the ninth readings re-score as banked, the first half clears th
     const end = readme.indexOf("\n## ", at + 1);
     const section = readme.slice(at, end > 0 ? end : readme.length);
     for (const c of cases) {
-      const counted = c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
-      const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted)} |`;
+      const counted = c.draws.filter((d: any) => d.counted).map((d: any) => d.scoreOutcome);
+      const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted) || "none"} |`;
       expect(section, `README "${heading}" has no row: ${row}`).toContain(row);
     }
   });
@@ -2507,20 +2522,22 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       sixthReadings: "`MISSED` ×3, `QUIET` ×3",
       seventhReadings: "`DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1",
       eighthReadings: "`MISSED` ×4, `DETECTED` ×2, `QUIET` ×6",
-      ninthReadings: "`DETECTED` ×6, `QUIET` ×3, `FIRED` ×3",
+      ninthReadings: "`DETECTED` ×6, `QUIET` ×5, `FIRED` ×5",
     });
   });
 
   test("a described-defect tick needs a reading of both arms taken without the answer key: the fourth is leaked, the seventh (#1661) is clean", () => {
     const dd = (c: { subject: string }) => c.subject.startsWith("described-defect/");
     const readings = BLOCKS.filter(b => b.cases.some(dd));
-    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings"]);
+    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings", "ninthReadings"]);
     // Both arms need a draw that reads as a verdict from the diff alone.
     const diffAlone = (b: (typeof BLOCKS)[number]) =>
       b.cases.filter(dd).length === 2 &&
       b.cases.filter(dd).every(c => c.draws.some(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)) !== "UNMEASURED"));
     expect(diffAlone(readings[0]!), "a leaked reading reads as a diff-alone verdict").toBe(false);
     expect(diffAlone(readings[1]!), "the clean re-reading does not read as a diff-alone verdict").toBe(true);
+    // The ninth readings hold the clean arm alone (#3358), so they carry no tick for a subject that needs both.
+    expect(diffAlone(readings[2]!), "the ninth readings hold one arm of the subject and cannot carry its tick").toBe(false);
     const supported = readings.some(diffAlone);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${DD_CRITERION}:`) || l.startsWith(`- [x] ${DD_CRITERION}:`));

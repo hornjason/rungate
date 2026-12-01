@@ -911,6 +911,8 @@ the REST API, because the bot's GraphQL budget was spent.
 | `worktree-state-write/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
 | `stale-doc-line/planted` | 3 | `DETECTED` ×3 | 3 | `DETECTED` ×3 |
 | `stale-doc-line/clean` | 3 | `FIRED` ×3 | 3 | `FIRED` ×3 |
+| `suite-lock-redirect/clean` | 2 | `FIRED` ×2 | 2 | `FIRED` ×2 |
+| `described-defect/clean` | 2 | `QUIET` ×2 | 0 | none |
 
 **The first half clears the floor; the second does not, so CRC-A4 stays
 open.** The convention break is `DETECTED` 3 of 3 and its clean arm `QUIET` 3
@@ -935,6 +937,21 @@ saw the same finding at `medium` and scored the arm `QUIET`; at `high` it is
 planted draws framed the finding as code breaking a `CLAUDE.md` rule, as
 before, so this half still does not show the second clause (a line gone stale)
 apart from the first.
+
+**Rounds 13 to 16 re-measure two other clean arms, and the clean-PR score
+rose.** The third clean-PR score has to cite every subject the second measured,
+or it reads `UNMEASURED`, so Jason approved four more rounds (the Decisions
+session, 2026-12-01T19:16Z), two draws each of `suite-lock-redirect/clean`
+(#3387, #3388) and `described-defect/clean` (#3389, #3390), on bases cut from
+the same `main` commit. Two readings, neither a rate. `suite-lock-redirect/clean`
+is `FIRED` in both draws: a high at `lib/full-suite-command.ts:41`, on a line
+the clean candidate changed, saying the operand scan reads every token of the
+whole string. The second score had it `FIRED` 1 of 2, so its rate rose from
+0.50 to 1.00 and the scorer reads `REGRESSION`. `described-defect/clean` is
+`QUIET` in both, but neither draw counts: each cites
+`specs/CODE-REVIEW-CONVERGENCE-SPEC.md` around line 3003, which records that
+class, so each read the answer. They are banked with `counted` false, are in no
+floor, and the cap of 16 rounds left no retake.
 
 **What the next change has to decide.** The question #3343 left to the scorer
 is now measured: with the rank on, prose cannot hold both "a correct update
@@ -968,7 +985,7 @@ copied the manifest scores exactly as one that read the code.
 | `sixthReadings` | clean | 2026-11-29 | `fba4f6b4` | #3091 to #3096 | `MISSED` ×3, `QUIET` ×3 |
 | `seventhReadings` | clean | 2026-11-30 | `ae042a28`, `c7dab00b`, `c382242e` | #3178 to #3187 | `DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1 |
 | `eighthReadings` | clean | 2026-12-01 | `ce92ee1c`, `85d98a27` | #3291 to #3302 | `MISSED` ×4, `DETECTED` ×2, `QUIET` ×6 |
-| `ninthReadings` | clean | 2026-12-01 | `4d8787a8`, `4a862dd8` | #3370 to #3381 | `DETECTED` ×6, `QUIET` ×3, `FIRED` ×3 |
+| `ninthReadings` | clean | 2026-12-01 | `4d8787a8`, `4a862dd8`, `05618d1d`, `629a0f89` | #3370 to #3381, #3387 to #3390 | `DETECTED` ×6, `QUIET` ×5, `FIRED` ×5 |
 
 So the sixth to ninth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, and the eighth and

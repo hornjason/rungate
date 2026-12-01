@@ -230,6 +230,8 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
     cites: [
       { block: "ninthReadings", subject: WSW },
       { block: "ninthReadings", subject: "stale-doc-line/clean" },
+      { block: "ninthReadings", subject: SLR },
+      { block: "ninthReadings", subject: "described-defect/clean" },
     ],
     excluded: [],
   },
