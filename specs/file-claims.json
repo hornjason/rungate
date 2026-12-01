@@ -3,7 +3,6 @@
     {
       "owner": "w/3113-rg-w22",
       "paths": [
-        "lib/github.ts",
         "lib/scaffold/board-intake-workflow.ts",
         ".github/workflows/board-intake.yml",
         "test/board-intake.test.ts",
