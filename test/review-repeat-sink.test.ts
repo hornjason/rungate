@@ -21,6 +21,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
+import { AI_REVIEW_LEDGER_COMMENT_MARKER } from "../lib/ai-review-rounds";
 import { findingRecurrence } from "../lib/finding-recurrence";
 import {
   CROSS_PR_THRESHOLD,
@@ -28,7 +29,7 @@ import {
   REVIEW_REPEAT_END,
   applyReviewRepeatBlock,
   crossPrRepeats,
-  readLedger,
+  readLedgerComment,
   renderReviewRepeatBlock,
   type LedgerReading,
 } from "../lib/review-repeat-sink";
@@ -37,12 +38,14 @@ import { promoteCandidates } from "../lib/rule-promotion";
 const CLASS = "fail-open-catch";
 const DATE = "2026-12-01T12:00:00Z";
 
-function ledgerText(rounds: Array<Array<{ defectClass: string | null; summary: string }>>): string {
-  return JSON.stringify({ rounds: rounds.map((findings, i) => ({ round: i + 1, findings })) });
+const comment = (json: string) => `${AI_REVIEW_LEDGER_COMMENT_MARKER}\n## findings\n\n\`\`\`json\n${json}\n\`\`\`\n`;
+
+function ledgerText(rounds: Array<Array<{ defectClass: string | null; summary: string }> | null>): string {
+  return comment(JSON.stringify({ rounds: rounds.map((findings, i) => ({ round: i + 1, findings })) }));
 }
 
-function reading(pr: string, rounds: Array<Array<{ defectClass: string | null; summary: string }>>): LedgerReading {
-  const r = readLedger(pr, ledgerText(rounds));
+function reading(pr: string, rounds: Array<Array<{ defectClass: string | null; summary: string }> | null>): LedgerReading {
+  const r = readLedgerComment(pr, ledgerText(rounds));
   if (r.status === "UNMEASURED") throw new Error(`fixture unreadable: ${r.reason}`);
   return r;
 }
@@ -106,13 +109,22 @@ describe("#3318: a class that recurs across pull requests is written into an ins
   });
 
   test("RS-6: an unreadable ledger is UNMEASURED and named; a readable one with no findings is MEASURED and empty", () => {
-    for (const text of ["not json", "{}", '{"rounds": 7}', "null", '{"rounds":[{"findings":"x"}]}']) {
-      const r = readLedger("9", text);
+    const bad = ["not json", "", comment("not json"), comment("{}"), comment('{"rounds": 7}'), comment("null"), comment('{"rounds":[{"findings":"x"}]}'), comment('{"rounds":[7]}'), `${AI_REVIEW_LEDGER_COMMENT_MARKER}\nno fence`];
+    for (const text of bad) {
+      const r = readLedgerComment("9", text);
       expect(r.status, text).toBe("UNMEASURED");
       expect(r.status === "UNMEASURED" ? r.reason : "", text).toMatch(/\S/);
     }
-    const empty = readLedger("9", ledgerText([]));
-    expect(empty.status).toBe("MEASURED");
+    expect(readLedgerComment("9", ledgerText([])).status).toBe("MEASURED");
+  });
+
+  test("RS-6b: the shapes real ledgers have are read — a round nobody read (findings null) is skipped, and the pre-#1405 bare array is read", () => {
+    const withUnread = readLedgerComment("9", ledgerText([null, one(CLASS, "kept")]));
+    expect(withUnread.status).toBe("MEASURED");
+    expect(withUnread.status === "MEASURED" ? withUnread.findings.map(f => f.summary) : []).toEqual(["kept"]);
+    const bare = readLedgerComment("9", comment(JSON.stringify([{ round: 1, findings: one(CLASS, "old") }])));
+    expect(bare.status).toBe("MEASURED");
+    expect(bare.status === "MEASURED" ? bare.findings.map(f => f.defectClass) : []).toEqual([CLASS]);
   });
 
   test("RS-7: a block with no end marker is refused, not extended", () => {
@@ -144,14 +156,14 @@ describe("#3318: the command", () => {
   test("RS-8: three ledgers carrying a class are written into the target only with --write; an unreadable one refuses and writes nothing", () => {
     const target = join(dir, "AGENTS.md");
     writeFileSync(target, "# Rules\n\n- keep me\n");
-    const good = ["pr-1.json", "pr-2.json", "pr-3.json"].map((n, i) => ledgerFile(n, ledgerText([one(CLASS, `s${i}`)])));
+    const good = ["pr-1.md", "pr-2.md", "pr-3.md"].map((n, i) => ledgerFile(n, ledgerText([one(CLASS, `s${i}`)])));
 
     const dry = run(["--into", target, "--date", DATE, ...good]);
     expect(dry.code, dry.out).toBe(0);
     expect(dry.out).toContain(CLASS);
     expect(readFileSync(target, "utf-8")).toBe("# Rules\n\n- keep me\n");
 
-    const bad = ledgerFile("pr-4.json", "not json");
+    const bad = ledgerFile("pr-4.md", "not json");
     const refused = run(["--into", target, "--date", DATE, "--write", ...good, bad]);
     expect(refused.code, refused.out).not.toBe(0);
     expect(refused.out).toContain("UNMEASURED");
@@ -173,7 +185,29 @@ describe("#3318: the command", () => {
     const target = join(dir, "other.md");
     writeFileSync(target, "x\n");
     expect(run(["--into", target, "--write"]).code).not.toBe(0);
-    expect(run(["--write", ledgerFile("pr-x.json", ledgerText([]))]).code).not.toBe(0);
+    expect(run(["--write", ledgerFile("pr-x.md", ledgerText([]))]).code).not.toBe(0);
     expect(readFileSync(target, "utf-8")).toBe("x\n");
+  });
+
+  test("RS-10: a window where nothing qualifies, a file named twice, a flag with no value and a missing target are each refused, and the target is untouched", () => {
+    const target = join(dir, "kept.md");
+    writeFileSync(target, `# R\n${REVIEW_REPEAT_BEGIN}\n- earlier\n${REVIEW_REPEAT_END}\n`);
+    const before = readFileSync(target, "utf-8");
+    const lone = ledgerFile("pr-20.md", ledgerText([one(CLASS)]));
+    const nothing = run(["--into", target, "--date", DATE, "--write", lone]);
+    expect(nothing.code, nothing.out).not.toBe(0);
+    expect(nothing.out).toMatch(/threshold/);
+
+    const a = ledgerFile("pr-30.md", ledgerText([one(CLASS)]));
+    const twin = ledgerFile("ledger-30.txt", ledgerText([one(CLASS)]));
+    const dup = run(["--into", target, "--date", DATE, "--write", a, twin]);
+    expect(dup.code, dup.out).not.toBe(0);
+    expect(dup.out).toMatch(/two ledger files name pull request 30/);
+
+    expect(run(["--into", "--write", a]).code).not.toBe(0);
+    const missing = run(["--into", join(dir, "absent.md"), "--date", DATE, "--write", ...["41", "42", "43"].map(n => ledgerFile(`pr-${n}.md`, ledgerText([one(CLASS)])))]);
+    expect(missing.code, missing.out).toBe(2);
+    expect(missing.out).toMatch(/cannot read --into/);
+    expect(readFileSync(target, "utf-8")).toBe(before);
   });
 });

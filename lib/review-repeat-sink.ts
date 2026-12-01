@@ -28,6 +28,12 @@
 import { classHash } from "./finding-recurrence";
 import type { CandidateEvidence } from "./failure-intake";
 import type { PromotableCandidate } from "./rule-promotion";
+import {
+  AI_REVIEW_LEDGER_ABSENT,
+  AI_REVIEW_LEDGER_UNREADABLE,
+  ledgerRawRounds,
+  readLedger,
+} from "./ai-review-rounds";
 import { defectClassSlug } from "./scaffold/ai-review-findings";
 
 /**
@@ -45,22 +51,30 @@ export type LedgerReading =
   | { status: "MEASURED"; pr: string; findings: Array<{ defectClass: string | null; summary: string }> }
   | { status: "UNMEASURED"; pr: string; reason: string };
 
-/** One pull request's ledger text, read into the classes its findings carry. */
-export function readLedger(pr: string, text: string): LedgerReading {
+/**
+ * One pull request's ledger COMMENT body (marker, fence and all), read into the
+ * classes its findings carry. The comment is read by `lib/ai-review-rounds.ts`,
+ * the one reader of that format: the fence, the legacy bare-array shape and
+ * what counts as unreadable are decided there, not re-decided here.
+ *
+ * A round whose `findings` is `null` is one nobody read (the writer records it
+ * so, `lib/ai-review-unmeasured.ts`); it can add no class, and is skipped. A
+ * `findings` that is anything else but a list is unreadable, and so is the
+ * whole ledger.
+ */
+export function readLedgerComment(pr: string, body: string): LedgerReading {
   const unmeasured = (reason: string): LedgerReading => ({ status: "UNMEASURED", pr, reason });
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (err) {
-    return unmeasured(`not JSON: ${(err as Error).message}`);
-  }
-  if (parsed === null || typeof parsed !== "object") return unmeasured("not an object");
-  const rounds = (parsed as { rounds?: unknown }).rounds;
-  if (!Array.isArray(rounds)) return unmeasured("no rounds list");
+  const reading = readLedger(body);
+  if (reading.status === AI_REVIEW_LEDGER_ABSENT) return unmeasured("no ledger comment marker in the text");
+  if (reading.status === AI_REVIEW_LEDGER_UNREADABLE) return unmeasured(reading.reason);
+  const rounds = ledgerRawRounds(body);
+  if (rounds === null) return unmeasured("the ledger's rounds could not be handed back");
   const findings: Array<{ defectClass: string | null; summary: string }> = [];
   for (const round of rounds) {
-    const list = round !== null && typeof round === "object" ? (round as { findings?: unknown }).findings : undefined;
-    if (!Array.isArray(list)) return unmeasured("a round carries no findings list");
+    if (round === null || typeof round !== "object") return unmeasured("a round entry is not an object");
+    const list = (round as { findings?: unknown }).findings;
+    if (list === null || list === undefined) continue;
+    if (!Array.isArray(list)) return unmeasured("a round's findings is not a list");
     for (const f of list) {
       if (f === null || typeof f !== "object") continue;
       const rec = f as Record<string, unknown>;

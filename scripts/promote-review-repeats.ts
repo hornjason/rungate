@@ -3,13 +3,17 @@
  * promote-review-repeats — write the classes the reviewer keeps raising across
  * pull requests into an instruction file (#3318, toward CRC-A8).
  *
- *   bun scripts/promote-review-repeats.ts --into AGENTS.md --date <ISO> ledger-101.json ledger-102.json ...
+ *   bun scripts/promote-review-repeats.ts --into AGENTS.md --date <ISO> pr-101.md pr-102.md ...
  *
- * Each positional argument is one pull request's findings ledger (the JSON in
- * its ledger comment); the file's base name, minus a `.json` extension and a
- * `pr-` prefix, is the pull request's name. Without `--write` it prints what
- * would be written and changes nothing. Refuses (exit 2) when any ledger is
- * unreadable: a window with an unread ledger has not shown there is no repeat.
+ * Each positional argument is one pull request's ledger COMMENT body, saved
+ * whole (marker and ```json fence included; `gh api` on the comment's `.body`
+ * gives it). The file's base name, minus a `pr-` or `ledger-` prefix and an
+ * extension, is the pull request's number; two files naming one are refused.
+ * Without `--write` it prints what would be written and changes nothing.
+ * Refuses (exit 2) when any ledger is unreadable (a window with an unread
+ * ledger has not shown there is no repeat), and refuses `--write` when no class
+ * qualifies, because the block is the whole window's reading and an empty one
+ * would erase what an earlier, wider window promoted.
  *
  * Thin CLI over `lib/review-repeat-sink.ts`; all decisions live there.
  */
@@ -19,7 +23,7 @@ import { basename } from "path";
 import {
   applyReviewRepeatBlock,
   crossPrRepeats,
-  readLedger,
+  readLedgerComment,
   renderReviewRepeatBlock,
 } from "../lib/review-repeat-sink";
 import { promoteCandidates, PROMOTION_BUDGET_RULES } from "../lib/rule-promotion";
@@ -32,18 +36,23 @@ function fail(message: string): never {
 }
 
 const args = process.argv.slice(2);
-let into: string | null = null;
-let date: string | null = null;
-let write = false;
-const ledgers: string[] = [];
-for (let i = 0; i < args.length; i++) {
-  const a = args[i]!;
-  if (a === "--write") write = true;
-  else if (a === "--into") into = args[++i] ?? null;
-  else if (a === "--date") date = args[++i] ?? null;
-  else if (a.startsWith("--")) fail(`unknown option ${a}`);
-  else ledgers.push(a);
-}
+const flagValue = (name: string): string | null => {
+  const at = args.indexOf(name);
+  if (at === -1) return null;
+  const value = args[at + 1];
+  if (value === undefined || value.startsWith("--")) fail(`${name} needs a value`);
+  return value;
+};
+const into = flagValue("--into");
+const date = flagValue("--date");
+const write = args.includes("--write");
+const valueSlots = new Set(args.flatMap((a, i) => (a === "--into" || a === "--date" ? [i + 1] : [])));
+const ledgers = args.filter((a, i) => {
+  if (valueSlots.has(i)) return false;
+  if (a === "--write" || a === "--into" || a === "--date") return false;
+  if (a.startsWith("--")) fail(`unknown option ${a}`);
+  return true;
+});
 
 if (write && into === null) fail("--write needs --into <file>: nothing is written to a default file");
 if (write && ledgers.length === 0) fail("--write with no ledger would write an empty block");
@@ -56,8 +65,14 @@ const readings = ledgers.map(path => {
   } catch (err) {
     return { status: "UNMEASURED" as const, pr: basename(path), reason: `unreadable: ${(err as Error).message}` };
   }
-  return readLedger(basename(path).replace(/\.json$/, "").replace(/^pr-/, ""), text);
+  return readLedgerComment(basename(path).replace(/\.[^.]+$/, "").replace(/^(pr|ledger)-/, ""), text);
 });
+
+const names = new Set<string>();
+for (const r of readings) {
+  if (names.has(r.pr)) fail(`two ledger files name pull request ${r.pr}; one would be counted as two pull requests`);
+  names.add(r.pr);
+}
 
 const unmeasured = readings.filter(r => r.status === "UNMEASURED");
 if (unmeasured.length > 0) {
@@ -73,12 +88,21 @@ const block = renderReviewRepeatBlock(promotion.promoted);
 console.log(block);
 
 if (write) {
-  const before = readFileSync(into!, "utf-8");
+  if (promotion.promoted.length === 0) {
+    fail("no class reached the threshold in this window, so nothing is written: an empty block would erase earlier promotions");
+  }
+  const target: string = into ?? fail("--write needs --into <file>");
+  let before: string;
+  try {
+    before = readFileSync(target, "utf-8");
+  } catch (err) {
+    fail(`cannot read --into ${target}: ${(err as Error).message}`);
+  }
   let after: string;
   try {
     after = applyReviewRepeatBlock(before, block);
   } catch (err) {
     fail((err as Error).message);
   }
-  if (after !== before) writeFileSync(into!, after);
+  if (after !== before) writeFileSync(target, after);
 }
