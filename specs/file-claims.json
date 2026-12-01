@@ -14,6 +14,24 @@
       "issue": 3215
     },
     {
+      "owner": "w/3213-rg-w25",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/review-execution-reading.ts",
+        "test/review-execution-reading.test.ts"
+      ],
+      "issue": 3213
+    },
+    {
+      "owner": "w/3192-rg-w24",
+      "paths": [
+        "lib/issue-file-overlap.ts",
+        "scripts/work-status.ts",
+        "test/work-status-marked-files.test.ts"
+      ],
+      "issue": 3192
+    },
+    {
       "owner": "w/3113-rg-w22",
       "paths": [
         "lib/scaffold/board-intake-workflow.ts",
@@ -90,6 +108,19 @@
         "evals/incident-cases/README.md"
       ],
       "issue": 3230
+    },
+    {
+      "owner": "w/1667-rg-w21",
+      "paths": [
+        ".github/workflows/nightly-review.yml",
+        "scripts/nightly-review.ts",
+        "test/nightly-review.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "scripts/contract-parity.ts",
+        ".claude/spec-write-opaque-ratchet.json",
+        "test/bun-version-agreement.test.ts"
+      ],
+      "issue": 1667
     },
     {
       "owner": "w/1816-w8",

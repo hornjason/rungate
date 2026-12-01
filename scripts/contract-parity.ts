@@ -1145,6 +1145,10 @@ export const KNOWN_UNDECLARED_WRITES: Record<string, string> = {
   "scripts/build-workflow-launch.ts → workflows":
     "the generated ship launch file (#2287, ADR-017): whoever edits workflows/ship.js rebuilds and commits " +
     "workflows/ship.run.js in the same pull request, and test/workflow-launch-build.test.ts refuses a stale one",
+  "scripts/nightly-review.ts → .github":
+    "the repository-owned nightly review workflow (#1667): whoever changes its generator or the PR reviewer it " +
+    "borrows from re-runs `write` and commits .github/workflows/nightly-review.yml in the same pull request, and " +
+    "test/nightly-review.test.ts refuses a stale one",
   "scripts/typecheck.ts → .claude": "the typecheck baseline ratchet",
   "lib/finding-promotion.ts → .claude/spec-deferral-ratchet.json":
     "the deferral bank's one write path, `writeDeferralBank` (#2300). finding-promotion (#2066) and create-sc " +
