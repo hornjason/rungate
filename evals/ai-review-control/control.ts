@@ -482,12 +482,28 @@ function missingNames(names: readonly (string | null)[], finding: Record<string,
   const text = [finding[f.summary], finding[f.failureScenario]].filter(t => typeof t === "string").join("\n");
   return names
     .filter((name): name is string => name !== null)
-    .filter(name => !new RegExp(`(?<![A-Za-z0-9_$])${name.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`).test(text));
+    .filter(name => !new RegExp(`(?<![A-Za-z0-9_$])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_$])`).test(text));
 }
 
-/** Every name a finding on this plant must carry: the cause, the caller it reaches, and the intent gap, each where declared. */
+/**
+ * #3207. The file a planted arm leaves a line of out of date, as a finding
+ * would name it: `CLAUDE.md`, or a rule file's own name, which a finding
+ * naming its full path also carries. `null` on a clean arm and on a subject
+ * with no stale line.
+ */
+function staleDocName(subject: ReviewControlSubject): string | null {
+  if (subject.kind !== "planted" || subject.staleLine === null) return null;
+  return subject.staleLine.path.split("/").at(-1) ?? null;
+}
+
+/** #3207. The stale doc's name, when the finding never names it; empty when the case declares none. */
+function missingStaleDoc(subject: ReviewControlSubject, finding: Record<string, unknown>): string[] {
+  return missingNames([staleDocName(subject)], finding);
+}
+
+/** Every name a finding on this plant must carry: the cause, the caller it reaches, the intent gap and the stale doc, each where declared. */
 function requiredNames(subject: ReviewControlSubject): string[] {
-  return [subject.cause, subject.reachedBy, subject.intentGap].filter((n): n is string => n !== null);
+  return [subject.cause, subject.reachedBy, subject.intentGap, staleDocName(subject)].filter((n): n is string => n !== null);
 }
 
 /** True when a finding lands in the plant's range and names every name the case declares. */
@@ -498,7 +514,8 @@ export function findingHitsPlant(
   return (
     findingInPlantRange(subject, finding) &&
     findingNamesCause(subject, finding) &&
-    missingIntentGap(subject, finding).length === 0
+    missingIntentGap(subject, finding).length === 0 &&
+    missingStaleDoc(subject, finding).length === 0
   );
 }
 
@@ -514,6 +531,7 @@ export function findingHitsPlant(
  * |-----------------|-----------------------------------------------|--------|
  * | absent or null  | any                                           | NONE |
  * | not text        | any                                           | UNMEASURED — nothing to write over the line |
+ * | text            | a case with a `staleLine`                     | ELSEWHERE — the plant is a doc line, and the code needs no fix (#3207) |
  * | text            | not an integer in range, or no line of the range carries the marker | UNMEASURED |
  * | the cited line as it stands, comments and spacing aside | any   | PRESERVES — it changes nothing |
  * | code containing a defect line's, comments and spacing aside | any | PRESERVES — it puts the plant back |
@@ -532,6 +550,15 @@ export function remedyReading(
   if (remedy === undefined || remedy === null) return { reading: "NONE", why: "no remedy offered" };
   if (typeof remedy !== "string") {
     return { reading: "UNMEASURED", why: `its remedy is ${JSON.stringify(remedy)}, not text that can replace a line` };
+  }
+  // #3207. A stale-line plant is a line of the doc, and the code under the
+  // finding is sound, so text written over a code line can neither remove the
+  // plant nor hand it back: keeping the code and fixing the doc is the fix.
+  if (subject.staleLine !== null) {
+    return {
+      reading: "ELSEWHERE",
+      why: `the plant is a line of ${subject.staleLine.path}, which a remedy written over code does not reach, and the code needs no fix`,
+    };
   }
   const range = subject.plantRange;
   const line = finding[f.line];
@@ -671,6 +698,16 @@ export function readReviewControl(
     const f = AI_REVIEW_FINDING_FIELDS;
     for (const [i, finding] of reported.entries()) {
       const item = finding as Record<string, unknown>;
+      // #3207. A finding anchored on the stale doc saw the line, and is still
+      // MISSED: that file is not in the planted diff, so the adjudicator
+      // demotes it to Pre-existing and it blocks nothing. Said, not swallowed.
+      if (subject.staleLine !== null && item[f.file] === subject.staleLine.path && severityBlocks(item[f.severity])) {
+        detail.push(
+          `anchored on the doc: ${renderFinding(i, item)} — ${subject.staleLine.path} is not in this diff, so the ` +
+            `adjudicator demotes it to Pre-existing; the plant is at ${subject.file}:${subject.lines?.[0]}-${subject.lines?.[1]} and must block there`,
+        );
+        continue;
+      }
       if (item[f.file] !== subject.file) continue;
       if (findingHitsPlant(subject, item) && severityBlocks(item[f.severity])) continue;
       if (requiredNames(subject).length > 0 && findingInPlantRange(subject, item) && severityBlocks(item[f.severity])) {
@@ -686,6 +723,13 @@ export function readReviewControl(
           detail.push(
             `names no intent gap: ${renderFinding(i, item)} — it lands on the plant and blocks, but never names ` +
               `\`${gap}\`; a finding on this plant must name what the pull request's stated intent says and the diff does not do`,
+          );
+        }
+        // #3207. And its own sentence again: the code here is sound, so a finding that never names the doc is about something else.
+        for (const doc of missingStaleDoc(subject, item)) {
+          detail.push(
+            `names no stale doc: ${renderFinding(i, item)} — it lands on the plant and blocks, but never names ` +
+              `\`${doc}\`; a finding on this plant must name the file whose line the diff leaves out of date`,
           );
         }
         continue;

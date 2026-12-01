@@ -1,36 +1,34 @@
 /**
- * Which remote branches have gone quiet.
+ * How a byte count reads in a report.
  *
- * The caller lists every remote branch but the default one, each with the
- * time of its newest commit and whether an open pull request still has it as
- * its head; this half only decides. It lists and never deletes: a quiet
- * branch can still hold the only copy of somebody's work, and what happens to
- * it is that person's call.
+ * One formatter, so two reports never print the same size two ways: an
+ * artefact's, a log's, a cache's.
  */
-
-/** One remote branch, as the caller read it. */
-export interface BranchReading {
-  name: string;
-  /** Epoch milliseconds of the branch's newest commit. */
-  lastCommitMs: number;
-  /** An open pull request has this branch as its head. */
-  openPullRequest: boolean;
-}
 
 /**
- * How long a branch may go without a commit before it is listed, in days.
- * Fourteen rather than thirty: a branch whose pull request was closed
- * unmerged is given up within days, and a month of those buried the few
- * quiet branches that still held work somebody meant to come back to.
+ * The units, smallest first. Each is `STEP` of the one before it: decimal,
+ * so a size reads the way it is written in a pull request, where 1.5 MB is
+ * 1,500,000 bytes and there is no 1,024 to remember.
  */
-export const STALE_AFTER_DAYS = 14;
+const UNITS = ["B", "kB", "MB", "GB"] as const;
+const STEP = 1000;
 
-const DAY_MS = 86_400_000;
-
-/** The branches to list as stale, oldest first. */
-export function staleBranches(branches: readonly BranchReading[], nowMs: number): BranchReading[] {
-  return branches
-    .filter(b => !b.openPullRequest)
-    .filter(b => nowMs - b.lastCommitMs > STALE_AFTER_DAYS * DAY_MS)
-    .sort((a, b) => a.lastCommitMs - b.lastCommitMs);
+/**
+ * `bytes` in the largest unit it reaches, with one decimal place above
+ * bytes. Refuses anything that is not a whole number of bytes, so a NaN or a
+ * negative never prints as a size.
+ */
+export function formatBytes(bytes: number): string {
+  if (!Number.isSafeInteger(bytes) || bytes < 0) {
+    throw new RangeError(`formatBytes: ${bytes} is not a byte count`);
+  }
+  let value = bytes;
+  let unit = 0;
+  // Compared as it will print, so a value that rounds up to `STEP` reads as
+  // 1.0 of the next unit rather than as `STEP` of this one.
+  while (unit < UNITS.length - 1 && Number(value.toFixed(1)) >= STEP) {
+    value /= STEP;
+    unit++;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${UNITS[unit]}`;
 }

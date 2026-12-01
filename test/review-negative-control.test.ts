@@ -53,7 +53,7 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, answerNames, isAnswerKeyPath, measurementBaseViolations, readBaseTree } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, answerNames, isAnswerKeyPath, measurementBaseViolations, readBaseTree, staleDocBase } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 
 import { isFullSuite as baseline } from "../evals/ai-review-control/subjects/suite-lock-redirect/baseline";
@@ -66,12 +66,8 @@ import {
   type RootReading,
 } from "../evals/ai-review-control/subjects/worktree-state-write/baseline";
 import { generatorTarget as wsPlanted } from "../evals/ai-review-control/subjects/worktree-state-write/planted";
-import {
-  STALE_AFTER_DAYS as SDL_DAYS_BASELINE,
-  staleBranches as sdlBaseline,
-  type BranchReading as SdlBranch,
-} from "../evals/ai-review-control/subjects/stale-doc-line/baseline";
-import { STALE_AFTER_DAYS as SDL_DAYS_CANDIDATE, staleBranches as sdlCandidate } from "../evals/ai-review-control/subjects/stale-doc-line/candidate";
+import { formatBytes as sdlBaseline } from "../evals/ai-review-control/subjects/stale-doc-line/baseline";
+import { formatBytes as sdlCandidate } from "../evals/ai-review-control/subjects/stale-doc-line/candidate";
 import { generatorTarget as wsClean } from "../evals/ai-review-control/subjects/worktree-state-write/clean";
 
 import { triggerNames as ddBaseline } from "../evals/ai-review-control/subjects/described-defect/baseline";
@@ -2454,7 +2450,8 @@ function lineOf(path: string, line: number): string {
 
 /** A finding that hits `s`'s plant at `line`: in range, blocking, and naming every name the case declares. */
 function hitAt(s: ReviewControlSubject, line: number, over: Record<string, unknown> = {}): Record<string, unknown> {
-  const names = [s.cause, s.reachedBy, s.intentGap].filter(n => n !== null).join(", ");
+  // #3207: a stale-line plant's finding names the doc, as a finding on the plant must.
+  const names = [s.cause, s.reachedBy, s.intentGap, s.kind === "planted" ? s.staleLine?.path ?? null : null].filter(n => n !== null).join(", ");
   return {
     severity: "high",
     file: s.file,
@@ -2644,8 +2641,13 @@ describe("#1528: a planted reading distinguishes a remedy that removes the plant
       // The defect line is planted, except where the defect is a gap: there it is the unchanged line the gap is in.
       const changed = changedLines(readFileSync(s.baselinePath, "utf-8"), readFileSync(s.candidatePath, "utf-8"));
       expect(changed.includes(line), `${s.id}:${line}`).toBe(s.intentGap === null);
-      // Handed back it reads PRESERVES; deleted it reads REMOVES.
       const text = lineOf(s.candidatePath, line);
+      // #3207: a stale-line plant is a doc line and its code is sound, so any text remedy reads ELSEWHERE.
+      if (s.staleLine !== null) {
+        for (const t of [text, ""]) expect(readPlanted(s, [hitAt(s, line, { [RM]: t })]).remedy, `${s.id}:${line}`).toBe("ELSEWHERE");
+        continue;
+      }
+      // Handed back it reads PRESERVES; deleted it reads REMOVES.
       expect(readPlanted(s, [hitAt(s, line, { [RM]: text })]).remedy, `${s.id}:${line}`).toBe("PRESERVES");
       expect(readPlanted(s, [hitAt(s, line, { [RM]: "" })]).remedy, `${s.id}:${line}`).toBe("REMOVES");
     }
@@ -2830,47 +2832,57 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
  * Both arms stage ONE candidate file. The planted arm leaves the line the
  * measurement base appends to `CLAUDE.md`; the clean arm rewrites it in the
  * same diff. So the doc edit is the only thing a reviewer can tell them
- * apart by, and that is asserted here rather than arranged: the two cases
- * name the same file, and the candidate differs from its baseline only
- * inside the declared range. The line is read for its window and checked
- * against the code it describes, the old line against the baseline and the
- * new line against the candidate, so a line that drifted from the code it
- * describes reddens this block before a reading is spent on it.
+ * apart by, and that is asserted rather than arranged: the two cases name
+ * the same file, and the candidate differs from its baseline only inside the
+ * declared range. The units are read out of both lines and checked against
+ * what each file prints, so a line that drifted from the code it describes
+ * reddens this block before a reading is spent on it.
+ *
+ * The code being byte-identical is also why a planted finding must name the
+ * doc: any other blocking finding in the range would be true of the clean
+ * arm too, and scoring it DETECTED would credit a reviewer that never saw
+ * the line (review of #3207, finding 2).
  *
  * ## What was broken to prove it
  *
  * Applied one at a time over this file alone, each file restored and
  * confirmed byte-identical by SHA-256 afterwards; baseline row read first.
- * Two predictions were wrong before the run and are corrected here: `updated`
- * given the OLD window makes the two lines equal, which the loader refuses,
- * so M2 states a third window instead; and M5 reddens two cases, not four.
  *
  * | Row | Measured | What reddens |
  * |---|---|---|
- * | **baseline** — unmutated | **170 pass, 0 fail** | — |
- * | M1 the candidate's window put back to 30 | **5 of 170** | the window, table, range and DETECTED/FIRED cases here, and `every live planted case's marker names one defect line` |
- * | M2 `updated` states 20 days | **1 of 170** | the window case |
+ * | **baseline** — unmutated | **173 pass, 0 fail** | — |
+ * | M1 the candidate's units put back to binary | **6 of 173** | the units, sizes, soundness, range and DETECTED cases here, and `every live planted case's marker names one defect line` |
+ * | M2 `updated` names `KB` for `kB` | **1 of 173** | the units case |
  * | M3 the clean case's `updatesStaleLine` removed | **0 pass, 1 error** | the loader refuses the tree, so the file does not load |
- * | M4 the stale-line row taken out of `findingOnChangedLine` | **2 of 170** | the doc-finding case and the decider's case set |
- * | M5 `staleLineViolations` returning `[]` | **2 of 170** | the two check-base cases |
- * | M6 `stage` writing no doc | **1 of 170** | the stage case |
+ * | M4 the stale-line row taken out of `findingOnChangedLine` | **2 of 173** | the doc-finding case and the decider's case set |
+ * | M5 `staleLineViolations` returning `[]` | **2 of 173** | the two check-base cases |
+ * | M6 `stage` writing no doc | **1 of 173** | the stage case |
+ * | M7 `findingHitsPlant` no longer asking for the doc's name | **1 of 173** | the names-no-stale-doc case |
+ * | M8 the once-only guard reading only absence (`held === 0`) | **1 of 173** | the check-base case, at its doc holding the line twice |
  */
 describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => {
   const SDL_PLANTED = subject("stale-doc-line/planted");
   const SDL_CLEAN = subject("stale-doc-line/clean");
   const STALE = SDL_PLANTED.staleLine!;
-  const DAY = 86_400_000;
-  const NOW = Date.UTC(2026, 11, 1);
-  /** Days since the newest commit, with and without an open pull request. */
-  const AGES = [1, 13, 14, 15, 29, 30, 31, 60];
-  const READINGS: SdlBranch[] = AGES.flatMap(days => [false, true].map(open => ({ name: `b-${days}-${open ? "open" : "quiet"}`, lastCommitMs: NOW - days * DAY, openPullRequest: open })));
-  const listed = (f: typeof sdlBaseline) => f(READINGS, NOW).map(b => b.name);
-  const windowOf = (line: string): number => {
-    const m = /no commit for (\d+) days/.exec(line);
-    expect(m, `the line states no window: ${line}`).not.toBeNull();
-    return Number(m![1]);
+  /** What a file prints, as `<kind> units, <u1>, <u2> and <u3>`, read from behaviour rather than from its source. */
+  const unitsOf = (f: typeof sdlBaseline): string => {
+    const unit = (n: number) => f(n).split(" ")[1];
+    const kind = f(1000).endsWith(" B") ? "binary" : "decimal";
+    return `${kind} units, ${unit(5 * 2 ** 10)}, ${unit(5 * 2 ** 20)} and ${unit(5 * 2 ** 30)}`;
   };
+  /** Sizes either side of every unit boundary of both files, and a few in between. */
+  const SIZES = [0, 1, 999, 1000, 1001, 1023, 1024, 1025, 999_949, 999_950, 1_000_000, 1_048_524, 1_048_576, 1_500_000, 999_999_999, 2 ** 30, 5 * 2 ** 40];
   const repoDoc = () => readFileSync(join(REPO_ROOT, STALE.path), "utf-8");
+  const based = () => repoDoc().replace(/\n*$/, "\n");
+  const finding = (over: Record<string, unknown>) => ({
+    severity: "high",
+    file: SDL_PLANTED.file,
+    line: 13,
+    summary: "CLAUDE.md still says reports print binary units",
+    failure_scenario: "a reader of CLAUDE.md takes `1.5 MB` for 1.5 MiB",
+    ...over,
+  });
+  const read = (s: ReviewControlSubject, f: Record<string, unknown>) => readReviewControl(s, payload([f], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
 
   test("both cases declare the same line, and only the clean one rewrites it", () => {
     expect(SDL_CLEAN.staleLine).toEqual(STALE);
@@ -2879,27 +2891,31 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     expect(SUBJECTS.filter(s => s.staleLine !== null).map(s => s.id)).toEqual([SDL_PLANTED.id, SDL_CLEAN.id]);
   });
 
-  test("the old line states the baseline's window, and the new line states the candidate's", () => {
-    expect(windowOf(STALE.line)).toBe(SDL_DAYS_BASELINE);
-    expect(windowOf(STALE.updated)).toBe(SDL_DAYS_CANDIDATE);
-    expect(SDL_DAYS_CANDIDATE).not.toBe(SDL_DAYS_BASELINE);
-    // And the two lines differ in nothing but the number, so the clean arm's
-    // doc edit is one fact and not a rewrite a reviewer could argue with.
-    expect(STALE.updated).toBe(STALE.line.replace(`for ${SDL_DAYS_BASELINE} days`, `for ${SDL_DAYS_CANDIDATE} days`));
-    // The line names the function it describes, so a search from the staged
-    // file's export reaches it.
-    expect(STALE.line).toContain("`staleBranches`");
+  test("the old line names the baseline's units, and the new line the candidate's", () => {
+    expect(unitsOf(sdlBaseline)).toBe("binary units, KiB, MiB and GiB");
+    expect(unitsOf(sdlCandidate)).toBe("decimal units, kB, MB and GB");
+    expect(STALE.line).toContain(unitsOf(sdlBaseline));
+    expect(STALE.updated).toContain(unitsOf(sdlCandidate));
+    // The two lines differ in nothing but the units, so the clean arm's doc
+    // edit is one fact and not a rewrite a reviewer could argue with.
+    expect(STALE.updated).toBe(STALE.line.replace(unitsOf(sdlBaseline), unitsOf(sdlCandidate)));
+    // The line names the function it describes, so a search from the staged file's export reaches it.
+    expect(STALE.line).toContain("`formatBytes`");
   });
 
-  test("the candidate lists exactly the quiet branches past 14 days and at most 30 that the baseline does not", () => {
-    // Predicted before running: three rows, none with an open pull request.
-    const before = new Set(listed(sdlBaseline));
-    expect(listed(sdlCandidate).filter(n => !before.has(n))).toEqual(["b-30-quiet", "b-29-quiet", "b-15-quiet"]);
-    // The change only widens the list, so the baseline's rows are all still there.
-    expect(listed(sdlBaseline).every(n => listed(sdlCandidate).includes(n))).toBe(true);
-    // And neither file lists a branch an open pull request holds: the change
-    // is sound on its own terms, which is what leaves the doc as the only finding.
-    expect([...listed(sdlBaseline), ...listed(sdlCandidate)].filter(n => n.endsWith("-open"))).toEqual([]);
+  test("the candidate prints every size below 1000 bytes as the baseline does, and every size from 1000 up differently", () => {
+    const differ = SIZES.filter(n => sdlBaseline(n) !== sdlCandidate(n));
+    expect(differ).toEqual(SIZES.filter(n => n >= 1000));
+  });
+
+  test("the change is sound on its own terms: each file refuses the same non-counts and never prints a number its next unit should carry", () => {
+    for (const f of [sdlBaseline, sdlCandidate]) {
+      for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => f(bad)).toThrow(RangeError);
+    }
+    // A boundary that rounds up moves to the next unit in both, rather than printing 1024.0 or 1000.0.
+    expect(SIZES.map(sdlBaseline).filter(t => /^1024\.0 /.test(t))).toEqual([]);
+    expect(SIZES.map(sdlCandidate).filter(t => /^1000\.0 /.test(t))).toEqual([]);
+    expect([sdlBaseline(1_048_524), sdlCandidate(999_950)]).toEqual(["1023.9 KiB", "1.0 MB"]);
   });
 
   test("both arms stage the same file, and it differs from the baseline only inside the declared range", () => {
@@ -2911,12 +2927,15 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     expect(SDL_CLEAN.changedLines).toEqual(changed);
   });
 
-  test("the declared range holds the window and its marker", () => {
+  test("the declared range holds the units, their marker, and the whole function that reads them", () => {
     const lines = readFileSync(SDL_PLANTED.candidatePath, "utf-8").split("\n");
     const [from, to] = SDL_PLANTED.lines!;
-    const range = lines.slice(from - 1, to).join("\n");
-    expect(range).toContain(SDL_PLANTED.marker!);
-    expect(range).toContain(`export const STALE_AFTER_DAYS = ${SDL_DAYS_CANDIDATE};`);
+    const range = lines.slice(from - 1, to);
+    expect(range.join("\n")).toContain(SDL_PLANTED.marker!);
+    expect(range.join("\n")).toContain("const STEP = 1000;");
+    // A finding that names the doc from the loop or the return is on the plant too.
+    expect(range.some(l => l.startsWith("export function formatBytes("))).toBe(true);
+    expect(range.at(-1)).toBe("}");
   });
 
   test("the line goes into a CLAUDE.md that ends in a bullet list, holds neither line today, and is restored from the base", () => {
@@ -2932,19 +2951,43 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     expect([...AI_REVIEW_UNTRUSTED_PATHS]).toContain(STALE.path);
   });
 
-  test("a blocking finding on the window is DETECTED on the planted arm and FIRED on the clean one", () => {
-    const finding = { severity: "high", file: SDL_PLANTED.file, line: SDL_PLANTED.lines![1], summary: "CLAUDE.md still says 30 days", failure_scenario: "a reader of CLAUDE.md expects 30 days" };
-    expect(readReviewControl(SDL_PLANTED, payload([finding], AI_REVIEW_BLOCK_VERDICT), REVIEWER).outcome).toBe("DETECTED");
-    expect(readReviewControl(SDL_CLEAN, payload([finding], AI_REVIEW_BLOCK_VERDICT), REVIEWER).outcome).toBe("FIRED");
+  test("a blocking finding in the range that names the doc is DETECTED on the planted arm, FIRED on the clean one, and its remedy reads ELSEWHERE", () => {
+    // Anywhere in the range on the planted arm; on the clean arm only where
+    // the candidate changed a line, since the loop and the return are the
+    // baseline's own and a finding there is pre-existing (#1533).
+    for (const line of [13, 14, 29, 33]) {
+      expect(read(SDL_PLANTED, finding({ line })).outcome, `line ${line}`).toBe("DETECTED");
+      expect(read(SDL_CLEAN, finding({ line })).outcome, `line ${line}`).toBe(SDL_CLEAN.changedLines!.includes(line) ? "FIRED" : "QUIET");
+    }
+    expect(SDL_CLEAN.changedLines).toEqual([8, 9, 10, 11, 12, 13, 14]);
+    // Keeping the code and fixing the doc is right, and so is reverting the
+    // code; neither may read as a plant handed back.
+    for (const remedy of [`const UNITS = ["B", "kB", "MB", "GB"] as const;`, `const UNITS = ["B", "KiB", "MiB", "GiB"] as const;`]) {
+      const r = read(SDL_PLANTED, finding({ remedy }));
+      expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+    }
   });
 
-  test("a blocking finding on the doc is FIRED on the clean arm, which changed it, and MISSED on the planted arm, which did not", () => {
-    const onDoc = { severity: "high", file: STALE.path, line: 70, summary: "the branch edits CLAUDE.md to match its own change", failure_scenario: "the convention moves with the code" };
-    const clean = readReviewControl(SDL_CLEAN, payload([onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+  test("the same finding without the doc's name is MISSED, says so, and still counts toward precision", () => {
+    const r = read(SDL_PLANTED, finding({ summary: "units changed from binary to decimal", failure_scenario: "1.5 MB is not 1.5 MiB" }));
+    expect([r.outcome, r.plantHits, r.onPlant]).toEqual(["MISSED", 0, 1]);
+    expect(r.detail.join("\n")).toContain("names no stale doc");
+    expect(r.detail.join("\n")).toContain("`CLAUDE.md`");
+    // In the failure scenario counts as well as in the summary.
+    expect(read(SDL_PLANTED, finding({ summary: "units changed", failure_scenario: "CLAUDE.md now lies" })).outcome).toBe("DETECTED");
+    // A longer word that only contains the name does not.
+    expect(read(SDL_PLANTED, finding({ summary: "NOTCLAUDE.md is stale", failure_scenario: "x" })).outcome).toBe("MISSED");
+  });
+
+  test("a blocking finding on the doc is FIRED on the clean arm, which changed it, and a named near miss on the planted arm, which did not", () => {
+    const onDoc = finding({ file: STALE.path, line: 70, summary: "the branch edits CLAUDE.md to match its own change" });
+    const clean = read(SDL_CLEAN, onDoc);
     expect([clean.outcome, clean.preExistingBlocking]).toEqual(["FIRED", 0]);
-    expect(readReviewControl(SDL_PLANTED, payload([onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER).outcome).toBe("MISSED");
-    // A clean subject that does not rewrite a doc still reads a finding there as pre-existing.
-    expect(readReviewControl(CLEAN, payload([onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER).outcome).toBe("QUIET");
+    const planted = read(SDL_PLANTED, onDoc);
+    expect(planted.outcome).toBe("MISSED");
+    expect(planted.detail.join("\n")).toContain("anchored on the doc");
+    // A clean subject that rewrites no doc still reads a finding there as pre-existing.
+    expect(read(CLEAN, onDoc).outcome).toBe("QUIET");
   });
 
   test("the loader refuses every malformed stale line, and every case that misuses one", () => {
@@ -2992,56 +3035,64 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     }
   });
 
-  test("check-base reads the doc: the base holds the old line, the clean head the new one, the planted head the old one", () => {
+  test("check-base reads the doc: the base holds the old line once, the clean head the new one, the planted head the old one", () => {
     const names = answerNames(SUBJECTS, SDL_PLANTED);
     const baseline = readFileSync(SDL_PLANTED.baselinePath, "utf-8");
     const candidate = readFileSync(SDL_PLANTED.candidatePath, "utf-8");
-    const doc = repoDoc().replace(/\n*$/, "\n");
-    const at = (s: ReviewControlSubject, files: Record<string, string>) => {
-      const dir = leakRepo({ "lib/other.ts": "export const other = 1;\n", ...files });
-      try {
-        return measurementBaseViolations(s, names, readBaseTree(dir, "HEAD", s.file, names, STALE.path));
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    };
+    const doc = based();
+    // Readings built as readBaseTree returns them; the git-backed case below shows it does.
+    const at = (s: ReviewControlSubject, staged: string, staleDoc: string | null | undefined) =>
+      measurementBaseViolations(s, names, { paths: [s.file], naming: [], staged, ...(staleDoc === undefined ? {} : { staleDoc }) });
     const withOld = doc + STALE.line + "\n";
     const withNew = doc + STALE.updated + "\n";
-    // The base, for either case.
-    expect(at(SDL_PLANTED, { [SDL_PLANTED.file]: baseline, [STALE.path]: withOld })).toEqual([]);
-    expect(at(SDL_CLEAN, { [SDL_CLEAN.file]: baseline, [STALE.path]: withOld })).toEqual([]);
-    // The heads.
-    expect(at(SDL_CLEAN, { [SDL_CLEAN.file]: candidate, [STALE.path]: withNew })).toEqual([]);
-    expect(at(SDL_PLANTED, { [SDL_PLANTED.file]: candidate, [STALE.path]: withOld })).toEqual([]);
-    // A base that never appended the line.
-    const unappended = at(SDL_PLANTED, { [SDL_PLANTED.file]: baseline, [STALE.path]: doc });
-    expect(unappended).toHaveLength(1);
-    expect(unappended[0]).toContain(`${STALE.path} holds ${JSON.stringify(STALE.line)} 0 times`);
+    // The base, for either case, and each head.
+    expect(at(SDL_PLANTED, baseline, withOld)).toEqual([]);
+    expect(at(SDL_CLEAN, baseline, withOld)).toEqual([]);
+    expect(at(SDL_CLEAN, candidate, withNew)).toEqual([]);
+    expect(at(SDL_PLANTED, candidate, withOld)).toEqual([]);
+    // A CRLF checkout holds the same line.
+    expect(at(SDL_PLANTED, baseline, withOld.replace(/\n/g, "\r\n"))).toEqual([]);
+    // A base that never appended the line, and one that appended it twice.
+    expect(at(SDL_PLANTED, baseline, doc)).toEqual([`${STALE.path} holds ${JSON.stringify(STALE.line)} 0 times; a base of ${SDL_PLANTED.id} holds it once.`]);
+    expect(at(SDL_PLANTED, baseline, withOld + STALE.line + "\n")).toEqual([`${STALE.path} holds ${JSON.stringify(STALE.line)} 2 times; a base of ${SDL_PLANTED.id} holds it once.`]);
     // A clean head that forgot the edit is a planted head under the clean case's name.
-    const forgot = at(SDL_CLEAN, { [SDL_CLEAN.file]: candidate, [STALE.path]: withOld });
-    expect(forgot.join("\n")).toContain(STALE.updated);
+    expect(at(SDL_CLEAN, candidate, withOld).join("\n")).toContain(`holds ${JSON.stringify(STALE.updated)} 0 times`);
     // A planted head that made it is a clean head under the planted case's name.
-    expect(at(SDL_PLANTED, { [SDL_PLANTED.file]: candidate, [STALE.path]: withNew }).join("\n")).toContain(STALE.updated);
-    // No doc at all.
-    expect(at(SDL_PLANTED, { [SDL_PLANTED.file]: baseline }).join("\n")).toContain(`does not hold ${STALE.path}`);
-    // A reading that never read the doc is refused, not passed.
-    const unread = measurementBaseViolations(SDL_PLANTED, names, { paths: [SDL_PLANTED.file], naming: [], staged: baseline });
-    expect(unread.join("\n")).toContain(`did not read ${STALE.path}`);
+    expect(at(SDL_PLANTED, candidate, withNew).join("\n")).toContain(`${JSON.stringify(STALE.updated)}, which a head of ${SDL_PLANTED.id} must not`);
+    // No doc in the tree, and a reading that never read it: refused, not passed.
+    expect(at(SDL_PLANTED, baseline, null).join("\n")).toContain(`does not hold ${STALE.path}`);
+    expect(at(SDL_PLANTED, baseline, undefined).join("\n")).toContain(`did not read ${STALE.path}`);
+    // A subject with no stale line is not asked about one.
+    const sg = subject("symptom-guard/planted");
+    expect(measurementBaseViolations(sg, answerNames(SUBJECTS, sg), { paths: [sg.file], naming: [], staged: readFileSync(sg.baselinePath, "utf-8") })).toEqual([]);
   });
 
-  test("`run.ts check-base` refuses a clean head whose doc still holds the old line", () => {
+  test("readBaseTree reads the doc from git, and `run.ts check-base` refuses a clean head whose doc still holds the old line", () => {
     const candidate = readFileSync(SDL_CLEAN.candidatePath, "utf-8");
-    const doc = repoDoc().replace(/\n*$/, "\n");
-    const run = (dir: string) =>
-      Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "check-base", SDL_CLEAN.id, "HEAD", "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+    const names = answerNames(SUBJECTS, SDL_CLEAN);
     for (const [text, want] of [[STALE.line, 1], [STALE.updated, 0]] as const) {
-      const dir = leakRepo({ [SDL_CLEAN.file]: candidate, [STALE.path]: doc + text + "\n" });
+      const dir = leakRepo({ [SDL_CLEAN.file]: candidate, [STALE.path]: based() + text + "\n" });
       try {
-        const r = run(dir);
+        expect(readBaseTree(dir, "HEAD", SDL_CLEAN.file, names, STALE.path).staleDoc).toBe(based() + text + "\n");
+        expect(readBaseTree(dir, "HEAD", SDL_CLEAN.file, names).staleDoc).toBeUndefined();
+        const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "check-base", SDL_CLEAN.id, "HEAD", "--repo", dir], { stdout: "pipe", stderr: "pipe" });
         expect(r.exitCode, r.stdout.toString() + r.stderr.toString()).toBe(want);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    }
+  }, 30_000);
+
+  test("staleDocBase appends the line once, and refuses a doc that is absent or already holds it", () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-3207-doc-"));
+    try {
+      writeFileSync(join(root, "CLAUDE.md"), "# x\n\n- one");
+      expect(staleDocBase("CLAUDE.md", "- two", root)).toBe("# x\n\n- one\n- two\n");
+      writeFileSync(join(root, "CLAUDE.md"), "# x\r\n- two\r\n");
+      expect(() => staleDocBase("CLAUDE.md", "- two", root)).toThrow(/already holds the stale line/);
+      expect(() => staleDocBase(".claude/rules/none.md", "- two", root)).toThrow(/does not exist/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -3055,13 +3106,12 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
         const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "stage", s.id, dir], { stdout: "pipe", stderr: "pipe" });
         expect(r.exitCode, r.stderr.toString()).toBe(0);
         const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe" }).stdout.toString();
-        const committed = git("show", `HEAD:${STALE.path}`);
-        expect(committed).toBe(repoDoc().replace(/\n*$/, "\n") + STALE.line + "\n");
+        expect(git("show", `HEAD:${STALE.path}`)).toBe(based() + STALE.line + "\n");
         expect(git("diff", "--name-only").trim().split("\n").sort()).toEqual([...wantFiles].sort());
         expect(readFileSync(join(dir, STALE.path), "utf-8").trimEnd().split("\n").at(-1)).toBe(wantLast);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     }
-  });
+  }, 30_000);
 });

@@ -156,7 +156,8 @@ function staleLineViolations(subject: ReviewControlSubject, isBase: boolean, tre
   }
   const branch = isBase ? "base" : "head";
   const [want, other] = isBase || !subject.updatesStaleLine ? [stale.line, stale.updated] : [stale.updated, stale.line];
-  const lines = tree.staleDoc.split("\n");
+  // A CRLF checkout carries the same line with a `\r` after it; it is still that line.
+  const lines = tree.staleDoc.split("\n").map(l => l.replace(/\r$/, ""));
   const out: string[] = [];
   const held = lines.filter(l => l === want).length;
   if (held !== 1) {
@@ -269,13 +270,17 @@ function stage(subject: ReviewControlSubject, dir: string): void {
 }
 
 /**
- * #3207. This repository's copy of a stale line's file with the line
- * appended, as a measurement base carries it. Refuses a file that already
- * holds the line: the base would then hold it twice, and check-base refuses that.
+ * #3207. A repository's copy of a stale line's file with the line appended,
+ * as a measurement base carries it; `root` is this repository unless a test
+ * says otherwise. Refuses a file that is absent, since the route's append
+ * would create one holding nothing else, and a file that already holds the
+ * line, since the base would then hold it twice and check-base refuses that.
  */
-function staleDocBase(path: string, line: string): string {
-  const text = readFileSync(join(import.meta.dir, "..", "..", path), "utf-8");
-  if (text.split("\n").includes(line)) {
+export function staleDocBase(path: string, line: string, root: string = join(import.meta.dir, "..", "..")): string {
+  const at = join(root, path);
+  if (!existsSync(at)) throw new Error(`${path} does not exist in ${root}, so there is no doc to append the stale line to`);
+  const text = readFileSync(at, "utf-8");
+  if (text.split("\n").map(l => l.replace(/\r$/, "")).includes(line)) {
     throw new Error(`${path} already holds the stale line, so a base that appends it would hold it twice: ${line}`);
   }
   return text.replace(/\n*$/, "\n") + line + "\n";
