@@ -258,8 +258,9 @@ function retakeLiveItems<T extends { id: string; verify: string }>(short: readon
       const fresh = mkdtempSync(join(tmpdir(), "rg-3246-reread-"));
       try {
         return items.filter((i) => {
-          const r = run(i.verify, REREAD_COMMAND_BUDGET_MS, fresh);
-          return r.status !== 0 && r.status !== COMMAND_NOT_FOUND;
+          // Anything but exit 0 stays short: a kill (null) or a missing tool
+          // (127) on a re-read is not a lag that cleared.
+          return run(i.verify, REREAD_COMMAND_BUDGET_MS, fresh).status !== 0;
         });
       } finally {
         rmSync(fresh, { recursive: true, force: true });
