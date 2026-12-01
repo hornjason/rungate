@@ -166,7 +166,8 @@ describe("the command, on a real git history", () => {
   test("a removal that landed on the base after the branch point is not this change's", () => {
     const dir = repo();
     Bun.spawnSync(["git", "checkout", "-q", "base"], { cwd: dir });
-    writeFileSync(join(dir, "templates", "agent-briefs", "rook.md"), "one\n");
+    // main ADDS a line the branch never had: a two-dot diff would read that as a removal by the branch.
+    writeFileSync(join(dir, "templates", "agent-briefs", "rook.md"), "one\ntwo\nthree\n");
     for (const a of [["add", "-A"], ["commit", "-q", "-m", "main moves"]]) {
       Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: dir });
     }
