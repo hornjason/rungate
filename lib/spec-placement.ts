@@ -1057,7 +1057,7 @@ export interface MilestoneAction {
    */
   reword?: true;
   /** Set for everything but `create`: the live milestone this matched. */
-  existing?: { number: number; title: string; description: string | null };
+  existing?: LiveMilestone;
 }
 
 export interface LiveMilestone {
@@ -1076,6 +1076,11 @@ export interface LiveMilestone {
    * it is a different fact from `""`.
    */
   description: string | null;
+  /**
+   * `closed` is a milestone no issue is placed into (SC-2832). Absent reads as
+   * open: only the tracker reads that carry it (`plan-issues`'s) say otherwise.
+   */
+  state?: "open" | "closed";
 }
 
 /**

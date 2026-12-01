@@ -184,11 +184,11 @@ describe("SC-2782: one decider gives a consumer's issue exactly one verdict, the
 
   test("SC-2832: a criterion whose phase milestone is closed is not PLACED into it, and the verdict falls through", () => {
     const closed: PlacingFamily = { ...FAMILY, closedPhases: new Set([9]) };
-    const t = triageVerdict(consumer(218, "Needs SC-9811."), ctx({ families: [closed] }));
+    // A closed milestone holds no open work, so the fixture has none in P9.
+    const t = triageVerdict(consumer(218, "Needs SC-9811."), ctx({ families: [closed], openIssues: [LATER_WORK, UNPLACED_WORK, ORIGINAL] }));
     expect(t.kind).not.toBe("PLACED");
     expect(t.kind).not.toBe("REFUSED");
-    expect(t.kind).toBe("ACTIVE");
-    if (t.kind === "ACTIVE") expect(t.milestone).not.toBe(P9);
+    expect(t).toMatchObject({ kind: "ACTIVE", milestone: P10 });
   });
 
   test("no open issue in any phase milestone: ACTIVE has nowhere to go, so it is REFUSED", () => {

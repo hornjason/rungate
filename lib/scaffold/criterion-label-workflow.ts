@@ -30,6 +30,15 @@
  * label, milestone or body by hand. The label step does not run on a close.
  * The command shipped in 0.8.40 (#2490, #2536).
  *
+ * ## An opened or edited issue is placed from its criterion (SC-2832)
+ *
+ * ADR-035 row 2, #3317: on `opened` and `edited` the job runs
+ * `plan-issues --place --issue <N> --write`, which moves that issue alone into
+ * the phase milestone its criteria hold, by the decider the push to `specs/`
+ * runs. A closed milestone is never a target, a milestone with no phase in its
+ * title is never moved, and a phase with no milestone refuses, which turns the
+ * job red on purpose: the plan is missing a milestone and `plan-spec` makes it.
+ *
  * ## The daily run sweeps, and a filing reaches the board (#2542)
  *
  * The schedule and a by-hand run also run `criterion-successor --sweep`
@@ -65,7 +74,7 @@ export const CRITERION_LABEL_WORKFLOW_FILE = "criterion-label.yml";
 export const CRITERION_LABEL_JOB = "criterion-label";
 
 /** Every command the job calls. Each must be registered in `lib/cli-commands.ts`. */
-export const CRITERION_LABEL_COMMANDS = ["criterion-label", "criterion-successor", "board-mirror", "board-id"] as const;
+export const CRITERION_LABEL_COMMANDS = ["criterion-label", "plan-issues", "criterion-successor", "board-mirror", "board-id"] as const;
 
 /** The successor steps' ids; the mirror steps read each one's `filed` output. */
 export const CRITERION_SUCCESSOR_STEP_ID = "successor";
@@ -168,6 +177,17 @@ ${opts.setupBunEnv}
             if [ "$ACTION" = "opened" ]; then args+=(--comment); fi
           fi
           ${cli} criterion-label "\${args[@]}"
+
+      # SC-2832 (ADR-035 row 2): the issue this event names is placed in the
+      # phase milestone its criteria hold. That issue alone: another issue that
+      # would refuse never stops it. A phase with no milestone refuses, and the
+      # job goes red on purpose.
+      - name: Place the issue in its criterion's phase
+        if: github.event_name == 'issues' && (github.event.action == 'opened' || github.event.action == 'edited')
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          ISSUE: \${{ github.event.issue.number }}
+        run: ${cli} plan-issues --place --issue "$ISSUE" --repo "$GITHUB_REPOSITORY" --write
 
       # #2532: a criterion this close left unticked and named by no open issue
       # gets one successor, in its phase milestone. A second run files none.
