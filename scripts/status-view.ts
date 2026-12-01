@@ -451,7 +451,7 @@ function render(v: StatusView, f: Fmt, markdown: boolean): string {
   if (markdown) {
     out.push(STATUS_MARKER);
     out.push(
-      `> Rewritten from live readings by \`scripts/status-view.ts\` on every change. Do not edit by hand; ` +
+      `> Rewritten from live readings by \`scripts/status-view.ts\` on each push to main and progress-changing issue event; a Ready-lane move shows at the next one. Do not edit by hand; ` +
         `edits are overwritten. Read at ${v.generatedAt}${v.commit ? ` from \`${v.commit.slice(0, 8)}\`` : ""}.`,
     );
   } else {

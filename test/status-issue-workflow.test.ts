@@ -1,6 +1,6 @@
 /**
  * #2097: .github/workflows/status-issue.yml rewrites the pinned "where we
- * are" issue on every change. Serves no criterion (the issue says so).
+ * are" issue on a push to main or a progress-changing issue event. Serves no criterion (the issue says so).
  *
  * The workflow file is parsed, not grepped, for its triggers, steps and
  * tokens, the same way test/phase-order-workflow.test.ts reads its own.
