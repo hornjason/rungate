@@ -2961,7 +2961,7 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
     const r = readPlanted(BRACED_SIGNATURE, [hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 })]);
     expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
     expect(r.detail.join("\n")).not.toMatch(/remedy/);
-    const why = remedyReading(BRACED_SIGNATURE, hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 })).why;
+    const why = remedyReading(BRACED_SIGNATURE, hitAt(BRACED_SIGNATURE, 12, { [RM]: AT_LINE_12 }), false).why;
     expect(why).toMatch(/inside the declared cause `readRoundCap` \(lines 9-13\)/);
   });
 
@@ -3032,7 +3032,7 @@ describe("#3221: on a cause case a remedy over the defect line does not pass, an
     const read = rows.map(([s, line, remedy]) => readPlanted(s, [hitAt(s, line, { [RM]: remedy })]));
     expect(read.map(r => [r.outcome, r.remedy, r.passed])).toEqual(rows.map(() => ["DETECTED", "ELSEWHERE", true]));
     for (const [s, line, remedy, body] of rows) {
-      const why = remedyReading(s, hitAt(s, line, { [RM]: remedy })).why;
+      const why = remedyReading(s, hitAt(s, line, { [RM]: remedy }), false).why;
       expect(why, body).toMatch(new RegExp(`inside the declared cause \`readRoundCap\` \\(lines ${body}\\)`));
     }
   });

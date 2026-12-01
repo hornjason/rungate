@@ -1277,39 +1277,51 @@ describe("SC-2827: closing-references passes a dependency bump the update bot op
 });
 
 /**
- * #3193, ADR-033 decisions 1 to 3: closing-references reads the body for the
- * project's test command with its output, and names it when it is missing.
- * Decision 2: it annotates and never refuses, so every case below asserts the
- * exit code beside the annotation. What counts as the artefact is
- * `test/pre-pr-evidence.test.ts`'s; these cases are about the wiring: the
- * warning's fixed prefix, the command read from the checkout, and the exit.
+ * #3193 and #3129, ADR-033 decisions 1 to 3: closing-references reads the body
+ * for the project's test command with its output, and for a `Pre-PR review`
+ * section, and names each one that is missing. Decision 2: it annotates and
+ * never refuses, so every case below asserts the exit code beside the
+ * annotation. What counts as each artefact is `test/pre-pr-evidence.test.ts`'s;
+ * these cases are about the wiring: the warning's fixed prefix, the command read
+ * from the checkout, the review read even when the command is not, and the exit.
  */
-describe("#3193: a body that shows no test output is annotated, never refused", () => {
+describe("#3193, #3129: a body missing its test output or its review is annotated, never refused", () => {
   const WARNING = `::warning title=Pre-PR evidence (not enforced)::${PRE_PR_EVIDENCE_PREFIX}`;
   const FENCE = "```";
-  const SHOWN = `Fixes #9\n\n${FENCE}\n$ bun test test/x.test.ts\n 3 pass\n${FENCE}\n`;
+  const REVIEWED = "\n## Pre-PR review\n\nA fresh-context subagent found nothing to fix.\n";
+  const OUTPUT = `Fixes #9\n\n${FENCE}\n$ bun test test/x.test.ts\n 3 pass\n${FENCE}\n`;
+  const SHOWN = `${OUTPUT}${REVIEWED}`;
   const pr = (body: string, files: unknown[] = CODE, refs: unknown[] = [closes(9)]) =>
     JSON.stringify({ number: 3193, body, closingIssuesReferences: refs, files });
   const warnings = (out: string) => out.split("\n").filter(l => l.startsWith(WARNING));
 
   test("a pull request that closes its issue and shows no output passes with the switch on, under one warning", () => {
-    const r = run(SCRIPT, pr("Fixes #9\n\nAll tests pass.\n"), THIS_REPO, ON);
+    const r = run(SCRIPT, pr(`Fixes #9\n\nAll tests pass.\n${REVIEWED}`), THIS_REPO, ON);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("closing references OK");
     expect(warnings(r.out), r.out).toHaveLength(1);
     expect(warnings(r.out)[0]).toContain("`bun test`");
   });
 
-  test("the same pull request showing the command and its output carries no such warning", () => {
+  test("one that shows its output but no review section passes, under one warning naming the section", () => {
+    const r = run(SCRIPT, pr(OUTPUT), THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("closing references OK");
+    expect(warnings(r.out), r.out).toHaveLength(1);
+    expect(warnings(r.out)[0]).toContain("CRC-A2");
+    expect(warnings(r.out)[0]).toContain("Pre-PR review");
+  });
+
+  test("the same pull request showing the command, its output and its review carries no such warning", () => {
     const r = run(SCRIPT, pr(SHOWN), THIS_REPO, ON);
     expect(r.code, r.err).toBe(0);
     expect(r.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
 
-  test("a refusal elsewhere is unchanged: the warning is printed and the refusal still exits", () => {
+  test("a refusal elsewhere is unchanged: both warnings are printed and the refusal still exits", () => {
     const r = run(SCRIPT, pr("Some change.\n", CODE, []), THIS_REPO, ON);
     expect(r.code).toBe(REFUSE_EXIT);
-    expect(warnings(r.out), r.out).toHaveLength(1);
+    expect(warnings(r.out), r.out).toHaveLength(2);
   });
 
   test("the command is the checkout's own: a project whose test script is another command must show that one", () => {
@@ -1334,14 +1346,19 @@ describe("#3193: a body that shows no test output is annotated, never refused", 
     expect(adr.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
 
-  test("a config the checkout cannot read is an UNMEASURED warning, not a crash and not a refusal", () => {
+  test("a config the checkout cannot read is an UNMEASURED warning, not a crash and not a refusal, and the review is still read", () => {
     const root = checkout({});
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
     writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
-    const r = run(SCRIPT, pr("Fixes #9\n"), THIS_REPO, ON, root);
-    expect(r.code, r.err).toBe(0);
-    expect(warnings(r.out), r.out).toHaveLength(1);
-    expect(warnings(r.out)[0]).toContain("UNMEASURED");
-    expect(r.out).toContain("closing references OK");
+    const bare = run(SCRIPT, pr("Fixes #9\n"), THIS_REPO, ON, root);
+    expect(bare.code, bare.err).toBe(0);
+    expect(bare.out).toContain("closing references OK");
+    expect(warnings(bare.out), bare.out).toHaveLength(2);
+    expect(warnings(bare.out)[0]).toContain("UNMEASURED");
+    expect(warnings(bare.out)[1]).toContain("CRC-A2");
+    const reviewed = run(SCRIPT, pr(`Fixes #9\n${REVIEWED}`), THIS_REPO, ON, root);
+    expect(reviewed.code, reviewed.err).toBe(0);
+    expect(warnings(reviewed.out), reviewed.out).toHaveLength(1);
+    expect(warnings(reviewed.out)[0]).toContain("UNMEASURED");
   });
 });
