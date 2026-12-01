@@ -14,6 +14,8 @@
  * reviewer against cases nobody has checked measures the agent that wrote
  * them. A row with a missing or malformed field refuses the WHOLE set: a
  * reading that silently drops a row is a smaller set that looks complete.
+ * So does one incident entered twice, which would be a larger set that
+ * looks complete: the scorer would count the repeated case twice.
  *
  * ## The candidates are a population, not a list
  *
@@ -80,6 +82,34 @@ function rowProblems(raw: unknown, at: number): string[] {
   return out;
 }
 
+/**
+ * One problem per incident entered more than once, naming every row that
+ * holds it. An incident is one causing pull request undone by one fixing
+ * one, so `causedBy` and `fixedBy` together identify it whatever the other
+ * fields say. One cause fixed by two pull requests, or one fix for two
+ * causes, is two incidents. The scorer counts every confirmed row and
+ * compares case lists with their multiplicity, so a repeated row would
+ * weight its case double (#3230). It runs only on a set whose rows all
+ * passed `rowProblems`: a malformed row has no pair to compare, so a set
+ * holding both names the malformed row first and the repeat once it is
+ * fixed.
+ */
+function duplicateProblems(rows: IncidentCase[]): string[] {
+  const at = new Map<string, number[]>();
+  rows.forEach((r, i) => {
+    const key = `${r.causedBy}:${r.fixedBy}`;
+    at.set(key, [...(at.get(key) ?? []), i + 1]);
+  });
+  const out: string[] = [];
+  for (const [key, where] of at) {
+    if (where.length < 2) continue;
+    const [causedBy, fixedBy] = key.split(":");
+    const named = `${where.slice(0, -1).join(", ")} and ${where[where.length - 1]}`;
+    out.push(`rows ${named} are one incident, #${causedBy} fixed by #${fixedBy}: a case entered more than once is scored more than once`);
+  }
+  return out;
+}
+
 /** Read the set from its text. */
 export function parseIncidentCases(text: string): IncidentCaseReading {
   let parsed: unknown;
@@ -95,6 +125,8 @@ export function parseIncidentCases(text: string): IncidentCaseReading {
   const problems = cases.flatMap((c, i) => rowProblems(c, i + 1));
   if (problems.length > 0) return { reading: "REFUSED", problems };
   const rows = cases as IncidentCase[];
+  const repeated = duplicateProblems(rows);
+  if (repeated.length > 0) return { reading: "REFUSED", problems: repeated };
   const confirmed = rows.filter(r => r.confirmedBy !== null);
   return { reading: confirmed.length === 0 ? "UNMEASURED" : "MEASURED", rows, confirmed };
 }

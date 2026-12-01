@@ -38,7 +38,11 @@ first commit, is not a case: there is no change a reviewer could have read.
 | `confirmedBy` | the person who confirmed the case, or `null` until one has |
 
 `lib/incident-cases.ts` reads the set. A row with a missing or malformed
-field refuses the whole set, naming the row and the field. A set with no
+field refuses the whole set, naming the row and the field. So do two rows
+with the same `causedBy` and `fixedBy`, confirmed or not: they are one
+incident entered twice, and once confirmed the scorer would count it
+twice. The refusal names every row holding it. One cause fixed by two
+pull requests is two rows, and so is one fix for two causes. A set with no
 confirmed row reads **UNMEASURED**, whether it holds zero rows or fifty. It
 never reads as an empty pass.
 
