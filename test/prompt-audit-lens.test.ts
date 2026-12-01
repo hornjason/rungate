@@ -5,8 +5,8 @@
  * the reviewer is expected to flag and a clean control it is expected not to.
  *
  * What this file can prove, and what it cannot. It proves the wiring and the
- * subject: the generated prompt names the paths and the REVIEW.md section the
- * lens lives in, REVIEW.md carries that section, and the planted-cruft pair
+ * subject: REVIEW.md carries the lens section and names its paths, the prompt
+ * sends the reviewer to that file first, and the planted-cruft pair
  * differs from its baseline by exactly the one line each, in the one
  * property the lens is about. It does NOT prove a model flags the plant: that
  * is a reading of the deployed reviewer, taken by `evals/ai-review-control`
@@ -15,21 +15,26 @@
  *
  * ## What was broken to prove it
  *
- * Mutations applied by hand to one file at a time, run over this file alone,
- * and reverted. The baseline row (all green) was read first.
+ * Mutations applied by hand to one file at a time, each run over this file
+ * alone and reverted from a saved copy. Baseline first: 11 pass, 0 fail.
  *
- * | Row | Mutation | Cases that go red |
- * |---|---|---|
- * | M1 | the lens paragraph deleted from `buildReviewPrompt` | the prompt names the lens paths, the prompt names the REVIEW.md section |
- * | M2 | `lib/doc-routing.ts` dropped from `AI_REVIEW_PROMPT_AUDIT_PATHS` | the prompt names every path, the subject's file is inside the lens |
- * | M3 | the `## Instruction-surface pull requests` heading renamed in REVIEW.md | REVIEW.md carries the section the prompt names |
- * | M4 | `clean.ts` given a count too | the clean arm states no count |
- * | M5 | `planted.ts`'s count removed | the planted arm states a count that goes stale |
+ * | Row | Mutation | Measured | Cases that went red |
+ * |---|---|---|---|
+ * | M1 | `lib/doc-routing.ts` replaced in REVIEW.md's section | 1 of 11 | the section names every path |
+ * | M2 | `lib/doc-routing.ts` dropped from `AI_REVIEW_PROMPT_AUDIT_PATHS` | 1 of 11 | the lens covers the three paths |
+ * | M3 | the section heading renamed in REVIEW.md | 2 of 11 | the section exists, the cruft classes are listed |
+ * | M4 | `clean.ts` given the planted line | 2 of 11 | the clean arm states no count, the count goes stale only on the planted arm |
+ * | M5 | `planted.ts` given the clean line | 3 of 11 | the same two, and the declared range no longer holds its marker |
+ *
+ * The lens text could not live in the prompt: FP-24 measured the prompt at
+ * 20,913 of GitHub's 21,000 bytes, and a routing paragraph there took it to
+ * 21,595. See the docblock on `AI_REVIEW_PROMPT_AUDIT_PATHS`.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  AI_REVIEW_CONVENTIONS_FILE,
   AI_REVIEW_PROMPT_AUDIT_PATHS,
   AI_REVIEW_PROMPT_AUDIT_SECTION,
   buildReviewPrompt,
@@ -61,29 +66,30 @@ function countsStated(rendered: string): string[] {
   return (rendered.replace(/docs\/[a-z]\.md/g, "").match(/\d+/g) ?? []);
 }
 
-describe("SC-2803: the generated review prompt installs the prompt-audit lens", () => {
-  const prompt = buildReviewPrompt();
+describe("SC-2803: the lens is installed in the file the reviewer is told to read first", () => {
+  const section = REVIEW_MD.split(`\n${AI_REVIEW_PROMPT_AUDIT_SECTION}\n`)[1]?.split(/\n## /)[0] ?? "";
 
   test("the lens covers the three instruction-surface paths the criterion names", () => {
     expect([...AI_REVIEW_PROMPT_AUDIT_PATHS]).toEqual(["templates/", "lib/generators/", "lib/doc-routing.ts"]);
   });
 
-  test("the prompt names every path the lens covers", () => {
-    for (const p of AI_REVIEW_PROMPT_AUDIT_PATHS) expect(prompt, p).toContain(`\`${p}\``);
+  test("REVIEW.md carries the section, and the section names every path the lens covers", () => {
+    expect(section, `REVIEW.md has no ${AI_REVIEW_PROMPT_AUDIT_SECTION}`).not.toBe("");
+    for (const p of AI_REVIEW_PROMPT_AUDIT_PATHS) expect(section, p).toContain(`\`${p}\``);
   });
 
-  test("the prompt names the REVIEW.md section the lens lives in, and says findings are ordinary findings", () => {
-    expect(prompt).toContain(`\`${AI_REVIEW_PROMPT_AUDIT_SECTION}\``);
-    expect(prompt).toMatch(/ordinary finding/);
+  test("the section lists the cruft classes the lens looks for, and says its findings are ordinary", () => {
+    expect(section).toMatch(/count/i);
+    expect(section).toMatch(/does not exist|dangling/i);
+    expect(section).toMatch(/pressure/i);
+    expect(section).toMatch(/contradict/i);
+    expect(section).toMatch(/ordinary findings/);
   });
 
-  test("REVIEW.md carries the section the prompt names, with the cruft classes the lens looks for", () => {
-    expect(REVIEW_MD).toContain(`\n${AI_REVIEW_PROMPT_AUDIT_SECTION}\n`);
-    const body = REVIEW_MD.split(`\n${AI_REVIEW_PROMPT_AUDIT_SECTION}\n`)[1]?.split(/\n## /)[0] ?? "";
-    expect(body).toMatch(/count/i);
-    expect(body).toMatch(/does not exist|dangling/i);
-    expect(body).toMatch(/pressure/i);
-    expect(body).toMatch(/contradict/i);
+  test("the prompt sends the reviewer to REVIEW.md first and to apply it, which is how the section is reached", () => {
+    const prompt = buildReviewPrompt().replace(/\s+/g, " ");
+    expect(prompt).toContain(`\`${AI_REVIEW_CONVENTIONS_FILE}\``);
+    expect(prompt).toMatch(/Read it before you read the diff, and apply it/);
   });
 });
 

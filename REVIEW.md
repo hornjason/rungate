@@ -73,9 +73,11 @@ the finding.
 
 ## Instruction-surface pull requests
 
-You read this section only when the changed files include something under
-`templates/`, `lib/generators/` or `lib/doc-routing.ts` (the prompt tells you
-which). Those paths write text that every consumer's agents load, so a defect
+You read this section only when the diff changes something under
+`templates/`, `lib/generators/` or `lib/doc-routing.ts`: take it from the paths
+in the diff, or from the changed-file list when you were given one. If it
+changes none of them, this section does not apply and you do not mention it.
+Those paths write text that every consumer's agents load, so a defect
 in a line costs every session in every consumer, and the line looks fine in
 the diff because the template or generator that makes it is correct. Read the
 text the change **produces**, and hold each line to these four questions:
