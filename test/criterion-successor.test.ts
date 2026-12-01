@@ -491,6 +491,7 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     const root = tree();
     writeFileSync(join(root, "specs", "FIX.md"), spec);
     const { api, created, reads } = gh({
+      mainSpec: spec,
       closed: async () => [{ number: 50, title: "the lot", body: serves(ids.join(", ")), closedAt: "2026-11-01T00:00:00Z", stateReason: "completed", ...OWNER }],
     });
     const r = await run(["--sweep", "--repo", "o/n", "--write"], root, api);

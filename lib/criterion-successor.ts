@@ -225,3 +225,35 @@ export function sweepSuccessors(
   file.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   return { file, leave };
 }
+
+/**
+ * Confirm a plan against the default branch (#3350). A run reads the specs of
+ * its own tree, and a tree can be older than the branch it was cut from: #3338
+ * and #3341 were filed for criteria main had ticked 20 and 10 minutes before.
+ * `mainText` returns a spec as the default branch holds it, read when the
+ * successors are about to be written. A successor whose criterion is ticked
+ * there, or no longer stated there, is left, naming why. A spec that cannot be
+ * read there refuses the whole plan: filing on the tree's word is the defect.
+ */
+export function confirmOnDefaultBranch(plan: { file: Successor[]; leave: { id: string; why: string }[] }, mainText: (path: string) => string | null): SuccessorPlan {
+  const file: Successor[] = [];
+  const leave = [...plan.leave];
+  const refusals: string[] = [];
+  for (const s of plan.file) {
+    const content = mainText(s.source);
+    if (content === null) {
+      refusals.push(`${s.id}: ${s.source} could not be read on the default branch, so whether it is still unticked there is unknown`);
+      continue;
+    }
+    const there = parseCriteria(content).find(c => c.id === s.id);
+    if (there === undefined) {
+      leave.push({ id: s.id, why: `${s.source} on the default branch no longer states it, so there is nothing to succeed` });
+    } else if (there.ticked) {
+      leave.push({ id: s.id, why: `ticked on the default branch in ${s.source}, after this tree was read` });
+    } else {
+      file.push(s);
+    }
+  }
+  if (refusals.length > 0) return { why: refusals.join("; ") };
+  return { file, leave };
+}
