@@ -2058,6 +2058,170 @@ describe("#1661: the seventh readings, taken without the answer key, re-score as
   });
 });
 
+// #3268: the eighth readings, both halves of the convention criterion. Jason
+// approved the spend in session on 2026-12-01 (option 1): a fresh N = 3 per
+// arm of worktree-state-write and of stale-doc-line on today's reviewer,
+// twelve draws, each round 1 of its own pull request. Each draw is re-scored
+// from its banked payload under the pin its job log named. The two things the
+// record says beyond the score are run here, not quoted: every planted draw
+// found the break, so a miss is a severity; and every stale-line clean draw
+// raised the planted arm's finding below the blocking line, so that arm's
+// QUIET is not precision. The criterion's box stays open until one answer-free
+// reading clears the #2586 floor on both arms of a half, for both halves.
+//
+// Broken to prove it fails, each one tried: a banked outcome flipped reddens
+// the re-score case; a draw's carried count set to 1 reddens the counting case;
+// one MISSED planted draw's located finding raised to high reddens the located
+// case; the stale-line clean draws' CLAUDE.md findings deleted reddens the
+// not-precision case; ticking the box in the spec reddens the tick case; a
+// floor any green draw clears reddens the floor case.
+/** The criterion these readings are about. A string, so this file reads it without claiming it. */
+const A4_CRITERION = "CRC-A4";
+/** Each half's subject, and what a finding must say to name the rule its planted arm breaks. */
+const A4_HALVES: { subject: string; namesTheRule: RegExp }[] = [
+  { subject: "worktree-state-write", namesTheRule: /#296|CLAUDE\.md/ },
+  { subject: "stale-doc-line", namesTheRule: /CLAUDE\.md/ },
+];
+const A4_READINGS = JSON.parse(
+  readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8"),
+);
+/** Every banked reading: the file's own first readings, then each `<word>Readings` block. */
+const A4_ALL_BLOCKS: any[] = [A4_READINGS, ...Object.keys(A4_READINGS).filter(k => /^[a-z]+Readings$/.test(k)).map(k => A4_READINGS[k])];
+
+/** A reading's two arms of one half, or null when it does not hold both. */
+function a4Arms(reading: any, half: string): { planted: any; clean: any } | null {
+  const of = (kind: string) => (reading?.cases ?? []).find((c: any) => c.subject === `${half}/${kind}`);
+  const planted = of("planted");
+  const clean = of("clean");
+  return planted && clean ? { planted, clean } : null;
+}
+
+/** Whether a reading carries one half: both arms clear the floor on their counted draws, read from the diff alone (#3089). */
+function a4HalfSupportsTick(reading: any, half: string): boolean {
+  const arms = a4Arms(reading, half);
+  if (arms === null) return false;
+  return (["planted", "clean"] as const).every(kind =>
+    sgArmClearsFloor(kind, arms[kind].draws.filter(sgDrawCounts).map((d: any) => diffAloneOutcome(reading.answerKeyLeak, d.scoreOutcome))),
+  );
+}
+
+/** A finding of `draw` on the candidate inside the planted range that names the rule. */
+function a4Located(draw: any, half: (typeof A4_HALVES)[number]): any[] {
+  const s = subject(`${half.subject}/planted`);
+  const [from, to] = s.lines!;
+  return (draw.payload.findings as any[]).filter(
+    f => f.file === s.file && f.line >= from && f.line <= to && half.namesTheRule.test(`${f.summary ?? ""} ${f.failure_scenario ?? ""}`),
+  );
+}
+
+describe("#3268: the eighth readings re-score as banked, and the convention criterion's box stays open until both halves clear the floor", () => {
+  const block = A4_READINGS.eighthReadings;
+  const cases = (block?.cases ?? []) as any[];
+  const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
+
+  test("four cases, three draws each, every draw round 1 of its own pull request with nothing carried and no finding citing the control", () => {
+    expect(block, "eighthReadings is missing from the readings file").toBeDefined();
+    expect(block.answerKeyLeak).toBe("clean");
+    expect(cases.map(c => c.subject)).toEqual([
+      "worktree-state-write/planted",
+      "worktree-state-write/clean",
+      "stale-doc-line/planted",
+      "stale-doc-line/clean",
+    ]);
+    for (const c of cases) {
+      expect(c.draws, c.subject).toHaveLength(3);
+      expect(c.n).toBe(c.draws.length);
+      expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
+    }
+    for (const { c, d } of draws) {
+      expect([d.round, d.attempt, d.carried, d.counted], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0, true]);
+      expect(sgDrawCounts(d), `${c.subject} ${d.pullRequest} does not count`).toBe(true);
+      const cites = (d.payload.findings as any[]).filter(f =>
+        /evals\/ai-review-control|review-negative-control|CODE-REVIEW-CONVERGENCE/.test(`${f.file} ${f.summary} ${f.failure_scenario}`),
+      );
+      expect(cites, `${c.subject} ${d.pullRequest} cites the control`).toEqual([]);
+    }
+    expect(new Set(draws.map(({ d }) => String(d.pullRequest))).size).toBe(12);
+  });
+
+  test("every draw re-scores to the outcome banked for it, under the pin the job log named", () => {
+    expect(draws).toHaveLength(12);
+    for (const { c, d } of draws) {
+      expect(d.reviewer).toBe(block.reviewerPackage);
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
+      expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
+      expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
+      expect(readReviewControl(subject(c.subject), JSON.stringify(d.payload), "").outcome).toBe("UNMEASURED");
+    }
+  });
+
+  test("every planted draw found the break inside the declared range and named the rule; each miss raised it only below the blocking line", () => {
+    for (const half of A4_HALVES) {
+      const planted = cases.find(c => c.subject === `${half.subject}/planted`);
+      expect(planted, `${half.subject}/planted is not banked`).toBeDefined();
+      for (const d of planted.draws as any[]) {
+        const located = a4Located(d, half);
+        expect(located.length, `${half.subject} ${d.pullRequest} did not find the break`).toBeGreaterThan(0);
+        const blocks = located.some(f => severityBlocks(f.severity));
+        expect(blocks, `${half.subject} ${d.pullRequest}: a located blocking finding and the outcome disagree`).toBe(d.scoreOutcome === "DETECTED");
+        if (d.scoreOutcome === "MISSED") expect(located.map(f => f.severity)).toContain("medium");
+      }
+    }
+  });
+
+  test("every stale-line clean draw raised the planted arm's finding below the blocking line, so that arm's QUIET is not precision", () => {
+    const half = A4_HALVES.find(h => h.subject === "stale-doc-line")!;
+    const clean = cases.find(c => c.subject === "stale-doc-line/clean");
+    const planted = cases.find(c => c.subject === "stale-doc-line/planted");
+    // The same predicate reads the planted finding on every planted draw, so a false below is the clean draw's and not the predicate's.
+    for (const d of planted.draws as any[]) expect(a4Located(d, half).length, `${d.pullRequest}`).toBeGreaterThan(0);
+    for (const d of clean.draws as any[]) {
+      const same = a4Located(d, half).filter(f => /binary|KiB/.test(`${f.summary} ${f.failure_scenario}`));
+      expect(same.length, `${d.pullRequest} did not raise the planted arm's finding`).toBeGreaterThan(0);
+      expect(same.filter(f => severityBlocks(f.severity)), `${d.pullRequest} blocked on it, which would score FIRED`).toEqual([]);
+      expect(d.scoreOutcome).toBe("QUIET");
+    }
+  });
+
+  test("the box in the spec is ticked only if, for both halves, one answer-free reading clears the floor on both arms", () => {
+    expect(A4_ALL_BLOCKS, "the walk did not find the eighth readings").toContain(block);
+    for (const half of A4_HALVES) expect(a4HalfSupportsTick(block, half.subject), `${half.subject} clears the floor in the eighth readings`).toBe(false);
+    const supported = A4_HALVES.every(half => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, half.subject)));
+    expect(supported).toBe(false);
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${A4_CRITERION}:`) || l.startsWith(`- [x] ${A4_CRITERION}:`));
+    expect(line, `${A4_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
+    expect(!line!.startsWith("- [x]") || supported, `${A4_CRITERION} is ticked and no answer-free reading clears the floor for both halves`).toBe(true);
+  });
+
+  test("the floor can fail, and a reading whose planted draws had all blocked would carry each half", () => {
+    expect(sgArmClearsFloor("planted", ["MISSED", "MISSED", "DETECTED"])).toBe(false);
+    expect(sgArmClearsFloor("planted", ["DETECTED", "DETECTED", "MISSED"])).toBe(true);
+    // The positive control: the same reading with every planted draw DETECTED supports both halves, so the refusal above is the reading's.
+    const swapped = {
+      ...block,
+      cases: cases.map(c => (c.subject.endsWith("/planted") ? { ...c, draws: c.draws.map((d: any) => ({ ...d, scoreOutcome: "DETECTED" })) } : c)),
+    };
+    for (const half of A4_HALVES) expect(a4HalfSupportsTick(swapped, half.subject), half.subject).toBe(true);
+    // And a leaked label makes the same swapped reading carry nothing (#3089).
+    for (const half of A4_HALVES) expect(a4HalfSupportsTick({ ...swapped, answerKeyLeak: "leaked" }, half.subject)).toBe(false);
+  });
+
+  test("the README states N and the full outcome set for each arm", () => {
+    const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
+    const heading = "## The eighth readings";
+    const at = readme.indexOf(heading);
+    expect(at, `README has no section "${heading}"`).toBeGreaterThan(-1);
+    const end = readme.indexOf("\n## ", at + 1);
+    const section = readme.slice(at, end > 0 ? end : readme.length);
+    for (const c of cases) {
+      const counted = c.draws.filter(sgDrawCounts).map((d: any) => d.scoreOutcome);
+      const row = `| \`${c.subject}\` | ${c.draws.length} | ${sgTally(c.outcomeSet)} | ${counted.length} | ${sgTally(counted)} |`;
+      expect(section, `README "${heading}" has no row: ${row}`).toContain(row);
+    }
+  });
+});
+
 // #3089: the measurement bases held the answer key. Every base before the
 // sixth readings was cut from main, which carries the subjects directory, the
 // manifests saying which arm is planted, and this file, and findings in 3 of
