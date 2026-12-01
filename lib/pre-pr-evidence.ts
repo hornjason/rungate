@@ -64,11 +64,12 @@ interface PrePrEvidenceRule {
 }
 
 /**
- * An HTML comment, or one that opens a line and never closes. CommonMark runs
- * an HTML block opened by `<!--` to the end of the body when nothing closes
- * it; an unclosed `<!--` inside a line is literal text.
+ * An HTML comment as CommonMark reads it. One that opens a line is an HTML
+ * block: it runs to the next `-->` across blank lines, or to the end of the
+ * body when nothing closes it. One opened inside a line is inline HTML: it
+ * must close before a blank line, or it is literal text.
  */
-const COMMENT = /<!--[\s\S]*?-->|^ {0,3}<!--[\s\S]*/gm;
+const COMMENT = /^ {0,3}<!--[\s\S]*?(?:-->|(?![\s\S]))|<!--(?:(?!\n[ \t]*\n)[\s\S])*?-->/gm;
 
 /**
  * The body with each HTML comment that starts outside a fence blanked, its
