@@ -5,7 +5,6 @@
       "paths": [
         "lib/publish-window.ts",
         "test/publish-window.test.ts",
-        "test/release-tag-evidence.test.ts",
         "test/release-run-evidence.test.ts",
         "test/distribution-standing.test.ts",
         "lib/distribution-standing.ts"

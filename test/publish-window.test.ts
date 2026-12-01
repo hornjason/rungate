@@ -161,6 +161,25 @@ describe("#1226 the three states a version question actually has", () => {
     ).toBe("NEVER_PUBLISHED");
   });
 
+  test("#1266: a run that FAILED after npm published — PUBLISHED once the versions list shows it", () => {
+    // A run can fail AFTER `npm publish` succeeds: postflight runs out of its
+    // budget with the versions list still lagging and npm printed no lag
+    // warning (#472 passes the case where it did). The run's failure then
+    // reads NEVER_PUBLISHED, but only until the list catches up, because
+    // existence is read from the versions list BEFORE the run is consulted.
+    // Asking the run first makes this row read NEVER_PUBLISHED for a version
+    // a consumer can install (PR #3239 review).
+    const failed = run("2026-11-29T23:18:11Z", "completed", "failure");
+    expect(
+      publishState({
+        treeVersion: "0.8.2",
+        packument: { ...REGISTRY, latest: "0.8.2", versions: [...REGISTRY.versions, "0.8.2"] },
+        releaseRun: failed,
+        now: at("2026-11-29T23:40:00Z"),
+      }),
+    ).toBe("PUBLISHED");
+  });
+
   test("#1266: the same run, still in progress at 23:30 — PUBLISH_PENDING", () => {
     // The row above differs from this one in the run's status only, at an
     // earlier instant inside the same window. Without it, a classifier that
