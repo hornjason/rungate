@@ -316,6 +316,17 @@
         "evals/incident-cases/README.md"
       ],
       "issue": 3220
+    },
+    {
+      "owner": "w/3262-rg-w44",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/ai-review-rounds.ts",
+        "evals/ai-review-control/capture.ts",
+        "evals/ai-review-control/control.ts",
+        "test/review-control-capture.test.ts"
+      ],
+      "issue": 3262
     }
   ]
 }
