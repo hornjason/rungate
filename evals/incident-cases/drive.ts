@@ -361,8 +361,10 @@ export function githubForge(root: string, repo: string, token: string, ghBin = "
       ).map(l => JSON.parse(l) as LedgerCandidate);
     },
     async close(pr, comment) {
-      gh(["api", `repos/${repo}/issues/${pr}/comments`, "-f", `body=${comment}`]);
+      // Closed first: the note is a courtesy, and a failed POST must not
+      // leave the measurement open.
       gh(["api", "-X", "PATCH", `repos/${repo}/pulls/${pr}`, "-f", "state=closed"]);
+      gh(["api", `repos/${repo}/issues/${pr}/comments`, "-f", `body=${comment}`]);
     },
     async deleteBranch(branch) {
       gh(["api", "-X", "DELETE", `repos/${repo}/git/refs/heads/${branch}`]);
@@ -403,8 +405,8 @@ export type DriveResult =
   | { status: "REFUSED"; why: string }
   | { status: "DONE"; written: number[]; unmeasured: { causedBy: number; why: string }[] };
 
-const CLOSING_NOTE =
-  "Closed by the Reviewer eval run that opened it (#1659). It measured the reviewer; it is not a change to merge.";
+/** No issue reference: a daily run must cross-reference no issue. */
+const CLOSING_NOTE = "Closed by the Reviewer eval run that opened it. It measured the reviewer; it is not a change to merge.";
 
 async function sweep(forge: Forge, tag: string, say: (s: string) => void): Promise<void> {
   // Each listing is read on its own: a forge error in one must not stop the

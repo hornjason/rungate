@@ -385,6 +385,8 @@ describe("driving the cases", () => {
     expect(scored.cases.map(c => c.verdict)).toEqual(["CAUGHT"]);
 
     expect(rec.calls.filter(c => c.startsWith("close")).length).toBe(1);
+    // The closing note references no issue, so a daily run cross-references none.
+    for (const c of rec.calls.filter(c => c.startsWith("close"))) expect(c.slice(c.indexOf(": ") + 2)).not.toMatch(/#\d/);
     expect(rec.calls.filter(c => c.startsWith("delete")).sort()).toEqual([
       "delete measurement/t1-c1-base",
       "delete measurement/t1-c1-head",
@@ -586,6 +588,19 @@ describe("the GitHub forge, against a stand-in gh", () => {
     expect(await forgeWith("[]").reviewState(1, "a".repeat(40))).toBe("pending");
     expect(await forgeWith('["queued","completed"]').reviewState(1, "a".repeat(40))).toBe("pending");
     expect(await forgeWith('["completed"]').reviewState(1, "a".repeat(40))).toBe("done");
+  });
+
+  test("close shuts the pull request before it comments, so a failed comment cannot leave it open", async () => {
+    // A gh that records each call and refuses the comment POST.
+    const d = tmp();
+    const log = join(d, "calls");
+    const p = join(d, "gh");
+    writeFileSync(p, `#!/bin/sh\necho "$*" >> '${log}'\ncase "$*" in *"/comments"*) exit 1 ;; esac\n`);
+    chmodSync(p, 0o755);
+    await githubForge(tmp(), "o/r", "token", p).close(7, "note").catch(() => {});
+    const calls = readFileSync(log, "utf-8").trim().split("\n");
+    expect(calls[0]).toContain("PATCH");
+    expect(calls[0]).toContain("state=closed");
   });
 
   test("an unmerged pull request is not replayed, and a merged one is replayed from its own head and base", async () => {
