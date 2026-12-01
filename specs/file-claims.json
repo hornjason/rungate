@@ -1,3 +1,14 @@
 {
-  "claims": []
+  "claims": [
+    {
+      "owner": "w/3050-w7",
+      "paths": [
+        "docs/adr/ADR-035-ready-draws-unplaced-work-after-planned-work.md",
+        "docs/adr/ADR-035-flow.html",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3050
+    }
+  ]
 }
