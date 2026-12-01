@@ -336,6 +336,20 @@ describe("driving the cases", () => {
     expect(rec.calls.filter(c => c.startsWith("push"))).toEqual([]);
   });
 
+  test("a cause the forge cannot read is that case's reason, and the next case is still measured", async () => {
+    // A row naming an issue rather than a pull request reads as a 404.
+    const h = history([row({ causedBy: 1659 }), row()]);
+    const rec = recordingForge(h, {
+      mergeCommit: async n => {
+        if (n === 1659) throw new Error("gh: Not Found (HTTP 404)");
+        return { sha: h.merge };
+      },
+    });
+    const r = await run(h, rec.forge);
+    expect(r.out).toContain("#1659 UNMEASURED: #1659 could not be read as a pull request: gh: Not Found (HTTP 404)");
+    expect(existsSync(join(r.findings, `${CAUSE}.json`))).toBe(true);
+  });
+
   test("the sweep closes every measurement this tag left open, and deletes its branches", async () => {
     const h = history();
     const rec = recordingForge(h, {

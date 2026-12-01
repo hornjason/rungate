@@ -366,7 +366,14 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
 
   try {
     for (const [i, c] of set.confirmed.entries()) {
-      const merge = await forge.mergeCommit(c.causedBy);
+      // One unreadable cause is that case's reason, not the run's: a row
+      // naming an issue rather than a pull request reads as a 404.
+      let merge: { sha: string } | { why: string };
+      try {
+        merge = await forge.mergeCommit(c.causedBy);
+      } catch (e) {
+        merge = { why: `#${c.causedBy} could not be read as a pull request: ${(e as Error).message}` };
+      }
       if ("why" in merge) {
         miss(c, merge.why);
         continue;
