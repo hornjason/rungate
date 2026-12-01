@@ -78,6 +78,9 @@ jobs:
     permissions:
       contents: read
       id-token: write # the OIDC credential npm publish authenticates with
+      # #1266: `bun test` reads this job's own release run with the job's own
+      # token (RELEASE_RUN_TOKEN below). Read-only, and only this job.
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
 
@@ -214,6 +217,12 @@ jobs:
           # 41649310261), twice. The built-in token is repository-scoped and
           # cannot see a board, so it is not a substitute.
           GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # #1266: test/distribution-standing.test.ts reads this release's own
+          # run from the Actions API, on every release. The job's own token can,
+          # through the job's `actions: read`; nothing records whether the
+          # secret above carries Actions read, and a refused read here costs a
+          # version number.
+          RELEASE_RUN_TOKEN: ${{ github.token }}
           # #2594: the same key `ci.yml` hands the suite through ci.testSecrets.
           # Anonymous RepoRails checks are 5 an hour per address, and an
           # unread surface already cost v0.8.32 and v0.8.33.
