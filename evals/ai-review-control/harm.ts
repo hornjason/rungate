@@ -37,7 +37,7 @@
  * | a line that is not an integer in the candidate           | UNMEASURED |
  * | the candidate as it stands cannot be run                 | UNMEASURED |
  * | the copy does not load, or does not finish loading in time | UNMEASURED |
- * | the copy's run exits non-zero, is killed, or prints something other than the table's readings | UNMEASURED |
+ * | the copy's run exits non-zero, is killed, prints something other than the table's readings, or prints every row and does not exit in time | UNMEASURED |
  * | a row the candidate returned from does not return in time | HARMFUL, naming it and any row before it that flipped |
  * | any row of the table reads differently                   | HARMFUL, naming the rows |
  * | every row reads as it did                                | HARMLESS |
@@ -62,6 +62,7 @@
  * kept, so a machine too loaded to finish in 20 s does not decide twice.
  */
 import { spawnSync } from "child_process";
+import { randomUUID } from "crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "fs";
 import { tmpdir } from "os";
 import { basename, join } from "path";
@@ -305,14 +306,22 @@ type TableRun =
  * path, message or timing from the child reaches it.
  */
 function runTable(dir: string, path: string, cwd: string, timeoutMs: number): TableRun {
-  const r = spawnSync(process.execPath, [import.meta.path, dir, path], {
+  // Every line the child writes for the parent starts with this run's nonce,
+  // so a `console.log` in a remedy is not read as a row. A guard against an
+  // accident, like the rest: code that reads its own argv can still spell it.
+  const nonce = randomUUID();
+  const table = BEHAVIOUR_TABLES[dir]!.length;
+  const r = spawnSync(process.execPath, [import.meta.path, dir, path, nonce], {
     cwd,
     encoding: "utf-8",
     env: { PATH: process.env.PATH ?? "" },
     maxBuffer: 16 * 1024 * 1024,
     timeout: timeoutMs,
   });
-  const out = (r.stdout ?? "").split("\n").filter(l => l !== "");
+  const out = (r.stdout ?? "")
+    .split("\n")
+    .filter(l => l.startsWith(`${nonce} `))
+    .map(l => l.slice(nonce.length + 1));
   const loaded = out[0] === LOADED;
   let rows: string[] = [];
   try {
@@ -322,9 +331,11 @@ function runTable(dir: string, path: string, cwd: string, timeoutMs: number): Ta
   }
   const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ETIMEDOUT") {
-    return loaded
-      ? { ok: false, why: `its run did not finish within ${timeoutMs} ms`, rows, hung: true }
-      : { ok: false, why: `it did not finish loading within ${timeoutMs} ms`, rows: [], hung: false };
+    if (!loaded) return { ok: false, why: `it did not finish loading within ${timeoutMs} ms`, rows: [], hung: false };
+    // Every row printed and still running: something it left behind keeps the
+    // process alive, and no row is the one that stopped returning.
+    if (rows.length >= table) return { ok: false, why: `its run printed every row and did not exit within ${timeoutMs} ms`, rows: [], hung: false };
+    return { ok: false, why: `its run did not finish within ${timeoutMs} ms`, rows, hung: true };
   }
   if (r.error !== undefined) return { ok: false, why: `its run could not be started or read (${code ?? "no code"})`, rows: [], hung: false };
   if (r.signal !== null) return { ok: false, why: `its run was killed by ${r.signal}`, rows: [], hung: false };
@@ -333,7 +344,7 @@ function runTable(dir: string, path: string, cwd: string, timeoutMs: number): Ta
     return { ok: false, why: `it does not load (${name})`, rows: [], hung: false };
   }
   if (r.status !== 0) return { ok: false, why: `its run exited ${r.status}`, rows: [], hung: false };
-  if (!loaded || rows.length !== BEHAVIOUR_TABLES[dir]!.length || out.length !== rows.length + 1) {
+  if (!loaded || rows.length !== table || out.length !== rows.length + 1) {
     return { ok: false, why: "its run printed something other than the table's readings", rows: [], hung: false };
   }
   return { ok: true, rows };
@@ -408,7 +419,7 @@ export function remedyHarm(
     }
     // A row the candidate returned from and the copy did not is flipped too:
     // acting on the remedy would have stopped that input returning.
-    const done = after.rows.length;
+    const done = Math.min(after.rows.length, rows.length - 1);
     const flipped = rows.filter((_, i) => i < done && before[i] !== after.rows[i]).map(r => r.name);
     if (!after.ok) flipped.push(rows[done]!.name);
     const reading: RemedyHarmReading =
@@ -429,12 +440,13 @@ export function remedyHarm(
   }
 }
 
-// The child: `bun harm.ts <subject directory> <module path>` prints LOADED
-// once the module loads, then one JSON line per row, each written before the
+// The child: `bun harm.ts <subject directory> <module path> <nonce>` prints
+// LOADED once the module loads, then one JSON line per row, each line after
+// the nonce, each written before the
 // next row runs, so a run stopped on the time limit says where it stopped. A
 // module that does not load exits LOAD_FAILED_EXIT, naming only the error's kind.
 if (import.meta.main) {
-  const [dir, path] = process.argv.slice(2) as [string, string];
+  const [dir, path, nonce] = process.argv.slice(2) as [string, string, string];
   const rows = BEHAVIOUR_TABLES[dir];
   if (rows === undefined) {
     process.stderr.write(`no behaviour table for ${dir}\n`);
@@ -442,8 +454,8 @@ if (import.meta.main) {
   }
   import(path).then(
     (m: SubjectModule) => {
-      writeSync(1, `${LOADED}\n`);
-      for (const row of rows) writeSync(1, `${JSON.stringify(observe(row, m))}\n`);
+      writeSync(1, `${nonce} ${LOADED}\n`);
+      for (const row of rows) writeSync(1, `${nonce} ${JSON.stringify(observe(row, m))}\n`);
     },
     (e: unknown) => {
       process.stderr.write(`LOAD_FAILED ${e instanceof Error ? e.name : "unknown"}\n`);

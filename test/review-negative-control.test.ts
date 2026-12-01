@@ -1016,6 +1016,16 @@ describe("#3194: a FIRED finding's remedy is written over the clean candidate an
     expect(remedyHarm(CLEAN, finding(CLEAN, line, 'import "./nowhere";'), false)).toEqual(r);
   }, SPAWNS_MS);
 
+  test("a remedy that keeps the process alive after every row reads UNMEASURED, and one that prints reads as it runs", () => {
+    const [line, text] = lineWith(CLEAN, "REDIRECT =");
+    const alive = remedyHarm(CLEAN, finding(CLEAN, line, `setInterval(() => {}, 1000); ${text}`), false, { timeoutMs: 1500 });
+    expect([alive.reading, alive.flipped], alive.why).toEqual(["UNMEASURED", []]);
+    expect(alive.why).toContain("printed every row and did not exit");
+    // Its own `loaded` line and a row-shaped line carry no nonce, so neither is read as the protocol.
+    const loud = remedyHarm(CLEAN, finding(CLEAN, line, `console.log("loaded"); console.log(JSON.stringify("x")); ${text}`), false);
+    expect([loud.reading, loud.flipped], loud.why).toEqual(["HARMLESS", []]);
+  }, SPAWNS_MS);
+
   test("a subject with no behaviour table, and a planted arm, read UNMEASURED", () => {
     const [line, text] = lineWith(CLEAN, "REDIRECT =");
     const unknown: ReviewControlSubject = { ...CLEAN, id: "no-such-subject/clean" };
