@@ -746,6 +746,15 @@
         "scripts/board-ready.ts"
       ],
       "issue": 3367
+    },
+    {
+      "owner": "w/3393-rg-w90",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ticked-sc-cover.test.ts",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3393
     }
   ]
 }
