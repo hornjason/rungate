@@ -607,7 +607,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "request, not all reviews; nothing produces the file counts any more, and without them the reading " +
       "is DIFF_SCOPE_UNAVAILABLE; exit 1 on any UNMEASURED reading, naming its reason: EXECUTION_FILE_ABSENT, " +
       "EXECUTION_FILE_UNREADABLE, NO_TOOL_CALLS, NO_REVIEW_POSTED, REVIEW_COUNT_UNAVAILABLE, DIFF_TRUNCATED, " +
-      "DIFF_SCOPE_UNAVAILABLE)",
+      "DIFF_SCOPE_UNAVAILABLE)   [--checkout-root <dir> --changed-files <file> --carry-file <file> " +
+      "--conventions-file <path>... --input-dir <dir>... [--scope-json]]   (the scope reading: what the run read, " +
+      "path by path, against the changed files, the carried findings' files and the conventions files; a read " +
+      "under an --input-dir is neutral, any other read outside the checkout is outside the scope; a scope entry " +
+      "that is a directory is dropped; it reads CONFINED, WIDENED with each path, or UNMEASURED naming " +
+      "EXECUTION_FILE_ABSENT, EXECUTION_FILE_UNREADABLE, NO_CHANGED_FILES, CHECKOUT_ROOT_UNUSABLE, " +
+      "UNRESOLVED_CALL or NO_READ_IN_SCOPE; --scope-json prints only that reading as one JSON line, takes no " +
+      "census and exits 0)",
   },
 };
 
