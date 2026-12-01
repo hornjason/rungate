@@ -148,7 +148,23 @@ MEASURED one there. A pull request that touches the reviewer is **KEEP**
 only when it raises that score, and **DROP** otherwise. The daily run reads
 **DRIFT** when the reviewer on `main` scores below it. A baseline scored over
 a different case list cannot be compared, so the verdict is UNMEASURED until
-the baseline is taken again. DROP, DRIFT and every refusal exit 2.
+the baseline is taken again. The same goes for a row whose `where` now lists
+different files, because the scorer reads `cases.json` from the pull
+request's tree. Each case in a reading records its `where` so this can be
+checked (#3220). DROP, DRIFT and every refusal exit 2.
+
+Every reading also names the findings reader that scored it. `score.ts`
+imports the reader from its own checkout. The live gate adjudicates with the
+release that `.github/workflows/ai-review.yml` pins
+(`bunx rungate@<version> ai-review-findings`). The reading lists the files of
+the checkout's reader with their git blob ids. It reads **SAME** when each
+file is byte-identical at the release tag `v<version>`, **DIFFERENT** when
+one is not, and UNMEASURED when it cannot compare them, for example when
+the tags were not fetched. In `change` mode a pull request is KEEP or DROP
+only when its reader is SAME and the baseline was scored by the same
+release's reader. Otherwise the verdict is UNMEASURED, because a score the
+reader moved is not the reviewer's. To score a reader change on purpose, run
+it by hand with `--reader-change`. So commit a baseline from a SAME reading.
 
 `.github/workflows/reviewer-eval.yml` runs it daily, on demand, and on every
 pull request touching the reviewer's files. Its reading appears in the job

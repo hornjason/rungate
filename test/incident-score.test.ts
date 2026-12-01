@@ -624,7 +624,7 @@ describe("#3220: which findings reader scored, and whether the live gate runs it
       [checkout({ tag: false }), "v1.2.3"],
       [checkout({ pins: [] }), "ai-review-findings"],
       [checkout({ pins: ["1.2.3", "1.2.4"] }), "1.2.4"],
-      [checkout({ pins: ["${{ inputs.v }}"] }), "exact version"],
+      [checkout({ pins: ["latest"] }), "rungate@latest is not an exact version"],
     ];
     for (const [root, named] of cases) {
       const r = readFindingsReader(root);

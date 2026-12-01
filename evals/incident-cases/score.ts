@@ -5,7 +5,7 @@
  *
  *   bun evals/incident-cases/score.ts --reviewer <id> --findings <dir> \
  *       [--project <root>] [--date YYYY-MM-DD] \
- *       [--baseline-ref <git ref> --mode change|drift] \
+ *       [--baseline-ref <git ref> --mode change|drift [--reader-change]] \
  *       [--out <file>] [--summary <file>] [--annotate]
  *
  * ## What a score is
@@ -48,7 +48,26 @@
  * daily run of the reviewer on `main`, a score below the baseline is DRIFT
  * and anything else is HELD. A baseline taken over a different case list is
  * not comparable: the verdict is UNMEASURED and names the cases that differ.
+ * So is one whose rows list different files: `cases.json` is read from the
+ * pull request's tree, and moving a row's `where` onto a file the payload
+ * flags would turn MISSED into CAUGHT with the reviewer unchanged (#3220).
  * Once the set changes, the baseline is re-taken.
+ *
+ * ## Which reader scored it
+ *
+ * The score depends on the findings reader as much as on the reviewer, and
+ * this script imports the reader from its own checkout, while the live gate
+ * adjudicates with the release `.github/workflows/ai-review.yml` pins
+ * (`bunx rungate@<version> ai-review-findings`). Every reading names the
+ * reader that scored it: the files of the checkout's reader, each with its
+ * git blob id, the gate's release, and whether every file is byte-identical
+ * at that release's tag `v<version>` (SAME), is not (DIFFERENT), or could not
+ * be compared (UNMEASURED). In `change` mode a verdict is reached only when
+ * the reader is SAME and the baseline was scored by the same release's
+ * reader; otherwise it is UNMEASURED, because a score the reader moved is
+ * not the reviewer's (#3220). `--reader-change` says the run is scoring a
+ * reader change on purpose, and lifts both conditions. The daily `drift` run
+ * records the reader and is not gated on it.
  *
  * Every refusal (bad arguments, a refused set, an unreadable baseline, DROP,
  * DRIFT) exits with `REFUSAL_EXIT`. UNMEASURED exits zero. With `--annotate`
@@ -61,8 +80,9 @@
  * findings payload.
  */
 import { spawnSync } from "child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "fs";
-import { join, resolve } from "path";
+import { appendFileSync, readFileSync, statSync, writeFileSync } from "fs";
+import { isBuiltin } from "module";
+import { join, posix, resolve } from "path";
 
 import { readIncidentCases, type IncidentCaseReading } from "../../lib/incident-cases";
 import {
@@ -77,6 +97,15 @@ import {
 /** The accepted score, relative to a project root. */
 export const BASELINE_PATH = "evals/incident-cases/baseline.json";
 
+/** The findings reader this script imports, relative to the checkout it runs from. */
+export const READER_ENTRY = "lib/scaffold/ai-review-findings.ts";
+
+/** The workflow whose adjudication step pins the release the live gate reads findings with. */
+export const GATE_WORKFLOW = ".github/workflows/ai-review.yml";
+
+/** The checkout this script, and so the reader it imports, runs from. */
+const SCRIPT_ROOT = resolve(import.meta.dir, "../..");
+
 /** A refused input, a refused set, DROP or DRIFT. The one non-zero exit. */
 export const REFUSAL_EXIT = 2;
 
@@ -84,6 +113,8 @@ export type CaseVerdict = "CAUGHT" | "MISSED" | "UNMEASURED";
 
 export interface CaseScore {
   causedBy: number;
+  /** The row's `where`, as it wrote it: part of what was scored (#3220). */
+  where: string[];
   verdict: CaseVerdict;
   /** Which finding caught it, or why it could not be scored. Empty for a plain miss. */
   why: string;
@@ -101,7 +132,20 @@ export interface ScoreReading {
   scored: number;
   /** `caught / scored`, and `null` unless MEASURED. */
   score: number | null;
+  /** The findings reader that scored it, and whether the live gate runs it. */
+  reader: ReaderReading;
   why: string[];
+}
+
+/** Which findings reader scored a reading (#3220). */
+export interface ReaderReading {
+  /** The checkout's reader, which is the one that scored: each of its files with its git blob id. */
+  files: Record<string, string>;
+  /** The release the live gate adjudicates with, `rungate@<version>`, or `null` when it could not be read. */
+  gate: string | null;
+  /** SAME when every file in `files` is byte-identical at the gate's release tag. */
+  match: "SAME" | "DIFFERENT" | "UNMEASURED";
+  why: string;
 }
 
 export interface ScoreInput {
@@ -110,6 +154,8 @@ export interface ScoreInput {
   date: string;
   /** The raw payload for a causing pull request, or `null` when there is none. */
   payload: (causedBy: number) => string | null;
+  /** The reader that scores it, as `readFindingsReader` read it. */
+  reader: ReaderReading;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -132,7 +178,7 @@ function lineCountsFrom(value: unknown): AiReviewLineCountReading | null {
 }
 
 function scoreCase(where: string[], causedBy: number, reviewer: string, raw: string | null): CaseScore {
-  const unmeasured = (why: string): CaseScore => ({ causedBy, verdict: "UNMEASURED", why });
+  const unmeasured = (why: string): CaseScore => ({ causedBy, where, verdict: "UNMEASURED", why });
   if (raw === null) return unmeasured(`no findings payload for #${causedBy}`);
   let parsed: unknown;
   try {
@@ -173,15 +219,15 @@ function scoreCase(where: string[], causedBy: number, reviewer: string, raw: str
     const file = normaliseRepoPath(item[AI_REVIEW_FINDING_FIELDS.file]);
     if (file !== null && files.has(file)) {
       const severity = item[AI_REVIEW_FINDING_FIELDS.severity];
-      return { causedBy, verdict: "CAUGHT", why: `a ${String(severity)} finding in ${String(item[AI_REVIEW_FINDING_FIELDS.file])}` };
+      return { causedBy, where, verdict: "CAUGHT", why: `a ${String(severity)} finding in ${String(item[AI_REVIEW_FINDING_FIELDS.file])}` };
     }
   }
-  return { causedBy, verdict: "MISSED", why: "" };
+  return { causedBy, where, verdict: "MISSED", why: "" };
 }
 
 /** Score the reviewer against every confirmed row, or say why it cannot be. */
 export function scoreIncidentCases(input: ScoreInput): ScoreReading {
-  const base = { date: input.date, reviewer: input.reviewer, caught: 0, scored: 0, score: null };
+  const base = { date: input.date, reviewer: input.reviewer, caught: 0, scored: 0, score: null, reader: input.reader };
   if (input.set.reading === "REFUSED") {
     return { ...base, reading: "REFUSED", cases: [], why: input.set.problems };
   }
@@ -242,6 +288,8 @@ export function parseBaseline(text: string): ScoreReading | { problems: string[]
   const cases = parsed.cases;
   if (!Array.isArray(cases) || cases.length === 0 || !cases.every(c => isObject(c) && Number.isInteger(c.causedBy))) {
     problems.push("the baseline does not list the cases it was scored over");
+  } else if (!cases.every(c => Array.isArray(c.where) && c.where.every((w: unknown) => typeof w === "string"))) {
+    problems.push("the baseline does not record each case's where, so a row whose files moved cannot be told from one that did not");
   } else {
     // The score is recomputed from the baseline's own cases, so a hand edit to
     // one number cannot hide a DRIFT or force a KEEP.
@@ -250,11 +298,30 @@ export function parseBaseline(text: string): ScoreReading | { problems: string[]
       problems.push(`the baseline's score, caught and scored do not match its own cases (${caught} of ${cases.length} CAUGHT)`);
     }
   }
+  const reader = parsed.reader;
+  if (
+    !isObject(reader) ||
+    !(reader.gate === null || typeof reader.gate === "string") ||
+    !["SAME", "DIFFERENT", "UNMEASURED"].includes(reader.match as string)
+  ) {
+    problems.push("the baseline does not name the findings reader that scored it");
+  }
   return problems.length > 0 ? { problems } : (parsed as unknown as ScoreReading);
 }
 
-/** Keep or drop a change, or hold or flag a daily reading, against the baseline. */
-export function compareToBaseline(current: ScoreReading, baseline: BaselineRead, mode: "change" | "drift"): Verdict {
+/** A row's files the way the scorer compares them: the reader's spelling, each once, sorted. */
+const filesKey = (where: string[]) => [...new Set(where.map(w => normaliseRepoPath(w) ?? JSON.stringify(w)))].sort().join(", ");
+
+/**
+ * Keep or drop a change, or hold or flag a daily reading, against the baseline.
+ * `readerChange` is `--reader-change`: the run scores a reader change on purpose.
+ */
+export function compareToBaseline(
+  current: ScoreReading,
+  baseline: BaselineRead,
+  mode: "change" | "drift",
+  { readerChange = false }: { readerChange?: boolean } = {},
+): Verdict {
   if (current.reading !== "MEASURED" || current.score === null) {
     return { verdict: "UNMEASURED", why: "the reviewer under test could not be scored over the whole set" };
   }
@@ -276,13 +343,46 @@ export function compareToBaseline(current: ScoreReading, baseline: BaselineRead,
         `removed ${list(wasList.filter(n => !now.has(n)))}; ${wasList.length} cases then, ${nowList.length} now); re-take it`,
     };
   }
+  // The same causes over different files are a different set (#3220). Each
+  // cause's where lists compare as a sorted multiset, so a duplicated cause
+  // pairs by content rather than by position.
+  const filesOf = (cases: CaseScore[], n: number) =>
+    cases
+      .filter(c => c.causedBy === n)
+      .map(c => filesKey(c.where))
+      .sort()
+      .join(" | ");
+  const movedRows = [...new Set(nowList)].filter(n => filesOf(baseline.reading.cases, n) !== filesOf(current.cases, n));
+  if (movedRows.length > 0) {
+    const each = movedRows.map(n => `#${n} where was [${filesOf(baseline.reading.cases, n)}], now [${filesOf(current.cases, n)}]`);
+    return {
+      verdict: "UNMEASURED",
+      why: `the baseline scored the same cases over different files (${each.join("; ")}); a score a where edit moved is not the reviewer's; re-take it`,
+    };
+  }
   const from = baseline.reading.score as number;
   const to = current.score;
   const moved = `${from} -> ${to}`;
   if (mode === "change") {
+    const was = baseline.reading.reader;
+    const now = current.reader;
+    const lift = "pass --reader-change to score a reader change on purpose";
+    if (!readerChange && now.match !== "SAME") {
+      return {
+        verdict: "UNMEASURED",
+        why: `the findings reader that scored this is not shown to be the one the live gate runs (${now.match}: ${now.why}); a score the reader moved is not the reviewer's; ${lift}`,
+      };
+    }
+    if (!readerChange && (was.match !== "SAME" || was.gate !== now.gate)) {
+      return {
+        verdict: "UNMEASURED",
+        why: `the baseline was scored by ${was.match === "SAME" ? `${was.gate}'s reader` : `a reader not shown to be the gate's (${was.match})`}, and this by ${now.gate}'s; a score the reader moved is not the reviewer's; ${lift}`,
+      };
+    }
+    const purpose = readerChange ? `; scored by the checkout's reader on purpose (--reader-change), reader ${now.match}` : "";
     return to > from
-      ? { verdict: "KEEP", why: `the change raises the score (${moved})` }
-      : { verdict: "DROP", why: `the change does not raise the score (${moved}); a change to the reviewer is kept only when it does` };
+      ? { verdict: "KEEP", why: `the change raises the score (${moved})${purpose}` }
+      : { verdict: "DROP", why: `the change does not raise the score (${moved}); a change to the reviewer is kept only when it does${purpose}` };
   }
   return to < from
     ? { verdict: "DRIFT", why: `the reviewer on main scores below its baseline (${moved})` }
@@ -300,22 +400,130 @@ function readBaselineAt(root: string, ref: string): BaselineRead | { problems: s
   return "problems" in parsed ? parsed : { state: "READ", reading: parsed };
 }
 
+// ── The reader ───────────────────────────────────────────────────────────
+
+/** A relative import's file, or `null` when it names none inside the checkout. */
+function resolveModule(root: string, spec: string): string | null {
+  const base = posix.normalize(spec);
+  if (base.startsWith("../") || posix.isAbsolute(base)) return null;
+  for (const candidate of [base, `${base}.ts`, base.replace(/\.js$/, ".ts"), `${base}/index.ts`]) {
+    try {
+      if (statSync(join(root, candidate)).isFile()) return candidate;
+    } catch {
+      // Not this spelling; try the next.
+    }
+  }
+  return null;
+}
+
+/**
+ * Which findings reader a run in `root` scores with, and whether it is the one
+ * the live gate runs (#3220). The reader is `READER_ENTRY` and every module it
+ * imports, followed through Bun's own import scanner: a regex over this much
+ * prose reads a quoted `from "./x"` in a comment as an import. A package
+ * import is UNMEASURED, because its version is the lockfile's and is not
+ * compared here.
+ */
+export function readFindingsReader(root: string): ReaderReading {
+  const files: Record<string, string> = {};
+  const unmeasured = (why: string, gate: string | null = null): ReaderReading => ({ files, gate, match: "UNMEASURED", why });
+  const scanner = new Bun.Transpiler({ loader: "ts" });
+  const seen = new Set<string>();
+  const queue = [READER_ENTRY];
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let source: string;
+    try {
+      source = readFileSync(join(root, file), "utf-8");
+    } catch {
+      return unmeasured(`the reader's ${file} cannot be read in ${root}`);
+    }
+    for (const { path } of scanner.scanImports(source)) {
+      if (!path.startsWith(".")) {
+        if (isBuiltin(path)) continue;
+        return unmeasured(`${file} imports the package ${path}, whose version this comparison does not read`);
+      }
+      const next = resolveModule(root, posix.join(posix.dirname(file), path));
+      if (next === null) return unmeasured(`${file} imports ${path}, which names no file in the checkout`);
+      queue.push(next);
+    }
+  }
+  for (const file of [...seen].sort()) {
+    const hashed = spawnSync("git", ["-C", root, "hash-object", "--", file], { encoding: "utf-8" });
+    if (hashed.status !== 0) return unmeasured(`git could not hash ${file} (${(hashed.stderr || "").trim()})`);
+    files[file] = hashed.stdout.trim();
+  }
+
+  let workflow: string;
+  try {
+    workflow = readFileSync(join(root, GATE_WORKFLOW), "utf-8");
+  } catch {
+    return unmeasured(`${GATE_WORKFLOW} cannot be read, so which reader the live gate runs is unknown`);
+  }
+  const pins = [...new Set([...workflow.matchAll(/\bbunx rungate@(\S+) ai-review-findings\b/g)].map(m => m[1]!))];
+  if (pins.length !== 1) {
+    return unmeasured(
+      pins.length === 0
+        ? `${GATE_WORKFLOW} runs no 'bunx rungate@<version> ai-review-findings', so which reader the live gate runs is unknown`
+        : `${GATE_WORKFLOW} adjudicates with ${pins.length} releases (${pins.join(", ")}), so which reader the live gate runs is not one answer`,
+    );
+  }
+  const version = pins[0]!;
+  const gate = `rungate@${version}`;
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+    return unmeasured(`the gate's pin ${gate} is not an exact version, so no release tag names its reader`, gate);
+  }
+  // RELEASING.md tags the commit a release publishes from as v<version>.
+  const tag = `refs/tags/v${version}`;
+  const tagged = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${tag}^{commit}`], { encoding: "utf-8" });
+  if (tagged.status !== 0) {
+    return unmeasured(`git has no tag v${version} for ${gate} (a shallow clone, or tags not fetched), so its reader cannot be compared`, gate);
+  }
+  const differs: string[] = [];
+  for (const [file, blob] of Object.entries(files)) {
+    // ls-tree prints nothing for a path the tag lacks, and fails only when git cannot read the tag.
+    const ls = spawnSync("git", ["-C", root, "ls-tree", tag, "--", file], { encoding: "utf-8" });
+    if (ls.status !== 0) return unmeasured(`git could not read ${file} at v${version} (${(ls.stderr || "").trim()})`, gate);
+    const released = ls.stdout.trim().split(/\s+/)[2];
+    if (released === undefined) differs.push(`${file} (absent at v${version})`);
+    else if (released !== blob) differs.push(file);
+  }
+  return differs.length === 0
+    ? { files, gate, match: "SAME", why: `every file of the checkout's reader is byte-identical at v${version}` }
+    : { files, gate, match: "DIFFERENT", why: `the checkout's reader differs from ${gate}'s: ${differs.join(", ")} changed since v${version}` };
+}
+
+/** One line naming the reader, for the log and the job summary. */
+function describeReader(r: ReaderReading): string {
+  const files = Object.keys(r.files);
+  const scored = files.length === 0 ? `the checkout's ${READER_ENTRY}` : `the checkout's (${files.join(", ")})`;
+  return `${scored}; the live gate runs ${r.gate ?? "an unknown release"}; ${r.match}: ${r.why}`;
+}
+
 // ── The script ───────────────────────────────────────────────────────────
 
 const USAGE =
   "usage: score.ts --reviewer <id> --findings <dir> [--project <root>] [--date YYYY-MM-DD] " +
-  "[--baseline-ref <ref> --mode change|drift] [--out <file>] [--summary <file>] [--annotate]";
+  "[--baseline-ref <ref> --mode change|drift [--reader-change]] [--out <file>] [--summary <file>] [--annotate]";
 
 /** Annotation text is one line, with the workflow-command escapes applied. */
 const oneLine = (s: string) => escapeAnnotation(s.replace(/\s+/g, " ").trim());
 
-export async function main(argv: string[]): Promise<number> {
+/** `readReader` stands in for `readFindingsReader` in tests; the default reads this script's own checkout. */
+export async function main(argv: string[], readReader: (root: string) => ReaderReading = readFindingsReader): Promise<number> {
   const opts: Record<string, string> = {};
   let annotate = false;
+  let readerChange = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--annotate") {
       annotate = true;
+      continue;
+    }
+    if (a === "--reader-change") {
+      readerChange = true;
       continue;
     }
     const known = ["--reviewer", "--findings", "--project", "--date", "--baseline-ref", "--mode", "--out", "--summary"];
@@ -350,6 +558,7 @@ export async function main(argv: string[]): Promise<number> {
     return refuse("--baseline-ref and --mode go together");
   }
   if (mode !== undefined && mode !== "change" && mode !== "drift") return refuse(`--mode must be change or drift, not ${mode}`);
+  if (readerChange && mode !== "change") return refuse("--reader-change goes with --mode change: only a change can be a reader change");
 
   const root = resolve(opts.project ?? ".");
   const findingsDir = resolve(opts.findings);
@@ -357,6 +566,7 @@ export async function main(argv: string[]): Promise<number> {
     set: readIncidentCases(root),
     reviewer,
     date,
+    reader: readReader(SCRIPT_ROOT),
     payload: n => {
       try {
         return readFileSync(join(findingsDir, `${n}.json`), "utf-8");
@@ -371,6 +581,7 @@ export async function main(argv: string[]): Promise<number> {
 
   const scoreText = reading.score === null ? "no score" : `score ${reading.caught}/${reading.scored} = ${reading.score}`;
   say(`incident-eval: ${reading.reading}, ${date}, reviewer ${reviewer}: ${scoreText}`);
+  say(`  reader: ${describeReader(reading.reader)}`);
   for (const w of reading.why) say(`  ${w}`);
   for (const c of reading.cases) say(`  #${c.causedBy} ${c.verdict}${c.why ? `: ${c.why}` : ""}`);
 
@@ -382,7 +593,7 @@ export async function main(argv: string[]): Promise<number> {
       if (opts.out !== undefined) writeFileSync(opts.out, JSON.stringify({ ...reading, verdict: null }, null, 2) + "\n");
       return refuse(`the baseline cannot be read: ${baseline.problems.join("; ")}`);
     }
-    verdict = compareToBaseline(reading, baseline, mode);
+    verdict = compareToBaseline(reading, baseline, mode, { readerChange });
     say(`verdict: ${verdict.verdict}: ${verdict.why}`);
   }
 
