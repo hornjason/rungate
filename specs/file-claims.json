@@ -194,17 +194,6 @@
       "issue": 3250
     },
     {
-      "owner": "w/1659-w4",
-      "paths": [
-        "evals/incident-cases/score.ts",
-        "evals/incident-cases/README.md",
-        "test/incident-score.test.ts",
-        ".github/workflows/reviewer-eval.yml",
-        "test/bun-version-agreement.test.ts"
-      ],
-      "issue": 1659
-    },
-    {
       "owner": "w/1167-w2",
       "paths": [
         "evals/ai-review-control/control.ts",
@@ -475,6 +464,21 @@
       "issue": 3246
     },
     {
+      "owner": "w/3251-rg-w56",
+      "paths": [
+        "lib/issue-file-overlap.ts",
+        "lib/issue-filing-gate.ts",
+        "lib/github.ts",
+        "lib/consumer-triage.ts",
+        "scripts/consumer-triage.ts",
+        "test/issue-file-overlap.test.ts",
+        "test/triage-consumer-issues.test.ts",
+        "test/issue-filing-gate.test.ts",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3251
+    },
+    {
       "owner": "w/3277-rg-w57",
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
@@ -484,6 +488,19 @@
         "evals/ai-review-control/README.md"
       ],
       "issue": 3277
+    },
+    {
+      "owner": "w/1659-w4-driver",
+      "paths": [
+        "evals/incident-cases/drive.ts",
+        "test/incident-drive.test.ts",
+        ".github/workflows/reviewer-eval.yml",
+        "evals/incident-cases/README.md",
+        "evals/incident-cases/score.ts",
+        "test/incident-score.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 1659
     }
   ]
 }

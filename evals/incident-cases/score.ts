@@ -25,8 +25,9 @@
  *
  * The live gate also demotes a blocking finding that names a file outside the
  * pull request, or cites a line past the end of its file. To apply the same
- * demotions, the payload carries the inputs the causing review run had:
- * `changedFiles` (the paths it changed) and `lineCounts` (path to line count).
+ * demotions, the payload carries the gate's inputs for the measurement:
+ * `changedFiles` (the paths it changed) and `lineCounts` (path to line
+ * count), which `drive.ts` recomputes from the measurement's two trees.
  * A payload without them reads UNMEASURED, because scoring without them would
  * count CAUGHT a finding the gate let through.
  *
@@ -78,10 +79,9 @@
  * it prints a warning annotation, so a run that scored nothing never looks
  * like a run that passed.
  *
- * What puts each case in front of the reviewer under test is not here yet.
- * #1659 builds it: measurement pull requests the deployed `ai-review` job
- * reviews. Until it lands, every confirmed case reads UNMEASURED: no
- * findings payload.
+ * What puts each case in front of the reviewer under test is `drive.ts`
+ * beside this file (#1659): a measurement pull request per case, reviewed by
+ * the deployed `ai-review` job, captured into `<findings>/<causedBy>.json`.
  */
 import { spawnSync } from "child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";

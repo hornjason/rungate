@@ -35,6 +35,7 @@ import {
   type Triage,
   type TriageIssue,
 } from "../lib/consumer-triage";
+import { attachFileComments, type IssueComment as FileComment, markerLines } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readQueueLabel } from "../lib/config-readers";
 import type { PlacingFamily } from "../lib/issue-repair";
 import { ghWithoutGhToken, readLiveIssues } from "../lib/live-issues";
@@ -78,6 +79,11 @@ export interface TriageGitHub {
   openPulls: (repo: string) => Promise<OpenPull[]>;
   /** Every comment on one issue, with its author, paged to the end. */
   comments: (repo: string, number: number) => Promise<IssueComment[]>;
+  /**
+   * One issue's comments with who wrote each, as the `rungate:files` reader
+   * takes them (#3251). Called only for an issue `needsCommentRead` picks.
+   */
+  fileComments: (repo: string, number: number) => Promise<FileComment[]>;
   comment: (repo: string, number: number, body: string) => Promise<void>;
   setMilestone: (repo: string, number: number, title: string) => Promise<void>;
   addLabel: (repo: string, number: number, label: string) => Promise<void>;
@@ -87,7 +93,24 @@ export interface TriageGitHub {
 
 const LIVE: TriageGitHub = {
   milestones: LIVE_PLACE.milestones,
-  openIssues: async repo => (await readLiveIssues(repo, false)).filter(i => i.state === "OPEN"),
+  openIssues: async repo => {
+    const open = (await readLiveIssues(repo, false)).filter(i => i.state === "OPEN");
+    // The live query carries no comment count, and an issue with no count reads
+    // as "maybe has comments", so each silent one would cost a request (#3251).
+    // One paged listing supplies the counts. A failed listing leaves them
+    // absent, which only costs those requests; it never reads as zero.
+    const counts = new Map<number, number>();
+    try {
+      for (const l of ghWithoutGhToken(["api", "--paginate", `repos/${repo}/issues?state=open&per_page=100`, "--jq", ".[] | [.number, .comments] | @json"]).split("\n")) {
+        if (l.trim() === "") continue;
+        const [n, c] = JSON.parse(l) as [number, number];
+        counts.set(n, c);
+      }
+    } catch {
+      counts.clear();
+    }
+    return open.map(i => (counts.has(i.number) ? { ...i, comments: counts.get(i.number)! } : i));
+  },
   openPulls: async repo => {
     const rows = JSON.parse(
       ghWithoutGhToken(["pr", "list", "--repo", repo, "--state", "open", "--limit", String(PULL_LIMIT), "--json", "number,title,body,milestone,files,changedFiles"]),
@@ -112,6 +135,14 @@ const LIVE: TriageGitHub = {
       .map(l => {
         const [body, author, association] = JSON.parse(l) as [string, string, string];
         return { body, author, association };
+      }),
+  fileComments: async (repo, number) =>
+    ghWithoutGhToken(["api", "--paginate", `repos/${repo}/issues/${number}/comments?per_page=100`, "--jq", ".[] | [.body, .user.login, .user.type, .author_association, .created_at] | @json"])
+      .split("\n")
+      .filter(l => l.trim() !== "")
+      .map(l => {
+        const [body, login, type, association, createdAt] = JSON.parse(l) as [string, string, string, string, string];
+        return { body, user: { login, type }, author_association: association, created_at: createdAt };
       }),
   comment: async (repo, number, body) => void ghWithoutGhToken(["issue", "comment", String(number), "--repo", repo, "--body", body]),
   setMilestone: async (repo, number, title) => void ghWithoutGhToken(["issue", "edit", String(number), "--repo", repo, "--milestone", title]),
@@ -170,6 +201,10 @@ export async function main(argv: string[], gh: TriageGitHub = LIVE): Promise<num
     families = read.families;
     issues = (await gh.openIssues(repo)).sort((a, b) => a.number - b.number);
     pulls = await gh.openPulls(repo);
+    // #3251: an issue whose body names no file may name them in a trusted
+    // marked comment, which is how work-status reads it. Only the issues
+    // `needsCommentRead` picks cost a request.
+    await attachFileComments([issues], n => gh.fileComments(repo, n));
     const cut = issues.filter(i => i.labelsTruncated === true && !i.labels.includes(CONSUMER_LABEL));
     if (cut.length > 0) {
       throw new Error(`${cut.map(i => `#${i.number}`).join(", ")} carry more labels than one page holds, so whether they are from a consumer is unread`);
@@ -213,9 +248,11 @@ export async function main(argv: string[], gh: TriageGitHub = LIVE): Promise<num
   const exit = refused.length > 0 || failed.length > 0 ? REFUSAL_EXIT : 0;
 
   if (values.json === true) {
-    console.log(JSON.stringify({ repo, write, queueLabel, rows }, null, 2));
+    // `ignoredMarkers`: an untrusted `rungate:files` comment was ignored, said here too (#3251).
+    console.log(JSON.stringify({ repo, write, queueLabel, rows, ignoredMarkers: markerLines(issues) }, null, 2));
     return exit;
   }
+  for (const line of markerLines(issues)) console.log(line);
   console.log(`consumer-triage — ${repo}: ${rows.length} open ${CONSUMER_LABEL} issue(s), ${pending.length} with no verdict`);
   if (queueLabel === null) console.log(`  board.queueLabel is not configured, so no queue label is given (UNMEASURED, not an empty queue)`);
   for (const r of rows) {
