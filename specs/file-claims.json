@@ -322,7 +322,8 @@
       "paths": [
         "lib/board-init.ts",
         "test/board-init.test.ts",
-        "scripts/board-init.ts"
+        "scripts/board-init.ts",
+        "docs/guides/HOW-WORK-FLOWS.md"
       ],
       "issue": 3248
     }

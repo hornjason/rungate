@@ -8,7 +8,8 @@
  * it creates the project (or adopts the one `board.id` names), links it to
  * the repository, gives it the six lanes, a Criteria text field and a board
  * view, turns off the two built-in automations that write lanes `board-flow`
- * owns, puts every open issue the board lacks on it (#2941), and writes
+ * owns, puts every open issue the board lacks on it (#2941) except what the
+ * update bot opened, which it names as left off (#3248), and writes
  * `board.id` and `board.fields` into `.claude/rungate/`. A second run changes
  * nothing unless an issue opened, or left the board, since the first: then it
  * adds that issue. `lib/board-init.ts` decides; this reads, writes and reports.
