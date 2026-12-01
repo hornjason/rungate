@@ -73,18 +73,23 @@ interface Evidence {
   readonly workflows: Readonly<Record<string, string | null>>;
 }
 
+const VALUE_FLAGS: readonly string[] = ["--date", "--as-of", "--repo", "--store", "--from", "--write-spec"];
+
 function parseArgs(argv: readonly string[]): Args | { error: string } {
   const out: Args = { date: "", asOf: "", repo: null, store: DEFAULT_STORE, from: null, writeSpec: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    const next = () => argv[++i] ?? "";
-    if (a === "--date") out.date = next();
-    else if (a === "--as-of") out.asOf = next();
-    else if (a === "--repo") out.repo = next();
-    else if (a === "--store") out.store = next();
-    else if (a === "--from") out.from = next();
-    else if (a === "--write-spec") out.writeSpec = next();
-    else return { error: `unexpected argument ${JSON.stringify(a)}` };
+    if (!VALUE_FLAGS.includes(a)) return { error: `unexpected argument ${JSON.stringify(a)}` };
+    // A flag given last would otherwise read as "", which `--store` and
+    // `--write-spec` resolve to the working directory itself.
+    const v = argv[++i];
+    if (v === undefined || v === "") return { error: `${a} needs a value` };
+    if (a === "--date") out.date = v;
+    else if (a === "--as-of") out.asOf = v;
+    else if (a === "--repo") out.repo = v;
+    else if (a === "--store") out.store = v;
+    else if (a === "--from") out.from = v;
+    else out.writeSpec = v;
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(out.date)) return { error: "--date must be the stored row's ISO day" };
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(out.asOf) || Number.isNaN(Date.parse(out.asOf))) {

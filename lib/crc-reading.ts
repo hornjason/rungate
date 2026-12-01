@@ -485,11 +485,13 @@ export function pinInWorkflow(text: string): string | null {
  * The version tally, with a version derived for every round that names none
  * (#3200).
  *
- * A round's own `version` wins. Otherwise its `merge` sha, the commit the
+ * A round's own `version` wins. Only a round with no `version` key at all,
+ * one written before #3133, is derived: its `merge` sha, the commit the
  * review job ran on, is handed to `pinAt`, which answers with the pin in the
- * workflow at that commit or `null`. A round with no `merge`, or whose pin is
- * `null`, stays `unrecorded`. The walk is `countedRounds`, the split's own, so
- * the tally still sums to the split's `total`.
+ * workflow at that commit or `null`. A key holding `null` is a step handed no
+ * version, and stays `unrecorded`, as `tallyVersions` counts it. So does a
+ * round with no `merge`, or whose pin is `null`. The walk is `countedRounds`,
+ * the split's own, so the tally still sums to the split's `total`.
  */
 export function deriveVersions(
   entries: readonly CrcEntry[],
@@ -501,7 +503,8 @@ export function deriveVersions(
   let derivedRounds = 0;
   for (const { raw } of countedRounds(entries)) {
     let version = roundString(raw, AI_REVIEW_LEDGER_VERSION_KEY);
-    if (version === null) {
+    const keyed = raw !== null && typeof raw === "object" && Object.hasOwn(raw, AI_REVIEW_LEDGER_VERSION_KEY);
+    if (version === null && !keyed) {
       const sha = roundString(raw, AI_REVIEW_LEDGER_MERGE_KEY);
       version = sha === null ? null : pinAt(sha);
       if (version !== null) derivedRounds++;
@@ -655,8 +658,11 @@ const clip = (s: string): string => (s.length > 160 ? `${s.slice(0, 160)}…` : 
  * and the zero-measured list. A round evicted since, or added since, moves at
  * least one of them, so a derived tally cannot silently describe the ledgers
  * as they are today. What the counts cannot do is tell apart two different
- * rounds that score the same. A row that already names a version for every
- * round has nothing to backfill. Nothing but `versions` changes.
+ * rounds that score the same. So a row stored with a tally of its own must
+ * also get that tally back from the rebuilt rounds, or the backfill refuses,
+ * naming `versions`; a tally already derived is not the rounds' own and
+ * refuses the same way. A row that already names a version for every round
+ * has nothing to backfill. Nothing but `versions` changes.
  */
 export function backfillVersions(
   stored: CrcReadingRow,
@@ -671,7 +677,8 @@ export function backfillVersions(
     };
   }
   const fresh = takeCrcReading(rebuilt, stored.lo, stored.hi, stored.date);
-  const differ = POPULATION_FIELDS.filter(f => canonical(fresh[f]) !== canonical(stored[f]));
+  const differ: (keyof CrcReadingRow)[] = POPULATION_FIELDS.filter(f => canonical(fresh[f]) !== canonical(stored[f]));
+  if (stored.versions !== undefined && canonical(fresh.versions) !== canonical(stored.versions)) differ.push("versions");
   if (differ.length > 0) {
     return {
       refusal: "POPULATION_DIFFERS",

@@ -1394,6 +1394,19 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
     expect(deriveVersions(entries, () => null, AS_OF).derived).toBeUndefined();
   });
 
+  test("an explicit null version stays unrecorded, as the live tally counts it; only a missing key is derived", () => {
+    // `null` is a step handed no version (a hand edit of the workflow), not
+    // a round written before #3133. The two deciders must agree on it.
+    const entries = [
+      entry({ number: 10, body: ledgerBody([{ ...at(1, SHA_A), [AI_REVIEW_LEDGER_VERSION_KEY]: null }, at(2, SHA_A)]) }),
+    ];
+    const v = deriveVersions(entries, () => "0.8.51", AS_OF);
+    expect(v.recorded).toEqual({ "0.8.51": 1 });
+    expect(v.unrecorded).toBe(1);
+    expect(v.derived?.rounds).toBe(1);
+    expect(tallyVersions(entries).unrecorded).toBe(2);
+  });
+
   const storedFrom = (entries: CrcEntry[]): CrcReadingRow => {
     const { versions: _taken, ...before } = takeCrcReading(entries, 1607, 1607, "2026-10-27");
     return before;
@@ -1454,6 +1467,31 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
     const gaps = { ...storedFrom(counted), versions: { recorded: {}, unrecorded: 1 } };
     const filled = backfillVersions(gaps, counted, pinA, AS_OF);
     expect("row" in filled && filled.row.versions?.recorded).toEqual({ "0.8.5": 1 });
+  });
+
+  test("a stored tally of the row's own is kept: the rebuilt rounds must name the same versions", () => {
+    // The counts cannot see a version, so two rounds that score the same and
+    // name different versions pass every population field.
+    const counted = [
+      entry({ number: 1607, body: ledgerBody([{ ...at(1, SHA_A), [AI_REVIEW_LEDGER_VERSION_KEY]: "0.8.51" }, at(2, SHA_A)]) }),
+    ];
+    const own = { ...storedFrom(counted), versions: { recorded: { "0.8.51": 1 }, unrecorded: 1 } };
+    const filled = backfillVersions(own, counted, pinA, AS_OF);
+    expect("row" in filled && filled.row.versions?.recorded).toEqual({ "0.8.51": 1, "0.8.5": 1 });
+
+    const other = { ...own, versions: { recorded: { "0.8.7": 1 }, unrecorded: 1 } };
+    const refused = backfillVersions(other, counted, pinA, AS_OF);
+    expect(refused).toEqual(expect.objectContaining({ refusal: "POPULATION_DIFFERS" }));
+    expect("detail" in refused && refused.detail).toContain("versions");
+
+    // A tally already derived is not the rounds' own, and is not derived again.
+    const derived: CrcReadingRow = {
+      ...own,
+      versions: { ...own.versions, derived: { from: CRC_VERSIONS_DERIVED_FROM, asOf: AS_OF, rounds: 1 } },
+    };
+    expect(backfillVersions(derived, counted, pinA, AS_OF)).toEqual(
+      expect.objectContaining({ refusal: "POPULATION_DIFFERS" }),
+    );
   });
 
   test("a derived tally says it was derived, and from what; a recorded one does not", () => {
@@ -1537,6 +1575,21 @@ describe("#3200: a stored row gets the version tally it was taken without", () =
       expect(mutant.stderr).toContain("POPULATION_DIFFERS");
       expect(mutant.status).toBe(0);
       expect(readFileSync(join(dir, "store.json"), "utf-8")).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a value flag given last, with nothing after it, refuses rather than throwing", () => {
+    const counted = [entry({ number: 1607, passed: false, body: ledgerBody([at(1, SHA_A)]) })];
+    const dir = rig(storedFrom(counted), evidenceFor(evicting));
+    try {
+      for (const flag of ["--store", "--write-spec", "--from", "--date", "--as-of", "--repo"]) {
+        const real = spawnSync("bun", [BACKFILL, ...args, flag], { encoding: "utf8", cwd: dir });
+        expect(real.stderr).toContain(`${flag} needs a value`);
+        expect(real.stderr).not.toContain("EISDIR");
+        expect(real.status).toBe(1);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
