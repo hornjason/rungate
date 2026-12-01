@@ -1,0 +1,408 @@
+/**
+ * #3208 (split from #1659): score a reviewer against the incident case set,
+ * compare the score with the committed baseline, and run it on a schedule
+ * and on every pull request that touches the reviewer.
+ *
+ * The property the scorer is held to is the one the case set's reader is
+ * held to: a reading that cannot score the WHOLE set is UNMEASURED, never a
+ * smaller score that looks complete. A rescore against "the cases we happened
+ * to have payloads for" is a different set every run, and a number over a
+ * different set is not comparable with the baseline it is about to be
+ * compared with.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join, resolve } from "path";
+import { parseIncidentCases, type IncidentCase } from "../lib/incident-cases";
+import {
+  BASELINE_PATH,
+  REFUSAL_EXIT,
+  compareToBaseline,
+  main,
+  parseBaseline,
+  scoreIncidentCases,
+  type ScoreReading,
+} from "../evals/incident-cases/score";
+
+const REPO = resolve(import.meta.dir, "..");
+const SCRIPT = join(REPO, "evals/incident-cases/score.ts");
+const WORKFLOW = join(REPO, ".github/workflows/reviewer-eval.yml");
+const DATE = "2026-11-30";
+
+const scratch: string[] = [];
+afterAll(() => {
+  for (const d of scratch) rmSync(d, { recursive: true, force: true });
+});
+function tmp(): string {
+  const d = mkdtempSync(join(tmpdir(), "incident-score-"));
+  scratch.push(d);
+  return d;
+}
+
+function row(causedBy: number, where: string[], confirmedBy: string | null = "jason"): IncidentCase {
+  return { causedBy, incident: `defect from #${causedBy}`, where, fixedBy: causedBy + 1, fixKind: "fix-forward", confirmedBy };
+}
+const setOf = (...rows: IncidentCase[]) => parseIncidentCases(JSON.stringify({ cases: rows }));
+
+const finding = (severity: string, file: string) => ({
+  severity,
+  file,
+  line: 3,
+  summary: `a ${severity} finding in ${file}`,
+  failure_scenario: "input x reaches the branch and returns the wrong value",
+});
+function payload(reviewer: string | undefined, findings: unknown[] | null): string {
+  const blocks = (findings ?? []).some(f => ["critical", "high"].includes((f as { severity: string }).severity));
+  return JSON.stringify({ ...(reviewer === undefined ? {} : { reviewer }), verdict: blocks ? "BLOCK" : "PASS", findings });
+}
+
+function score(set: ReturnType<typeof setOf>, payloads: Record<number, string>, reviewer = "rev-a"): ScoreReading {
+  return scoreIncidentCases({ set, reviewer, date: DATE, payload: n => payloads[n] ?? null });
+}
+
+describe("scoring the whole set", () => {
+  test("a set with no confirmed case is UNMEASURED, whether it holds zero rows or several", () => {
+    for (const set of [setOf(), setOf(row(10, ["lib/a.ts"], null), row(20, ["lib/b.ts"], null))]) {
+      const r = score(set, { 10: payload("rev-a", []) });
+      expect(r.reading).toBe("UNMEASURED");
+      expect(r.score).toBeNull();
+      expect(r.why.join(" ")).toContain("no confirmed case");
+    }
+  });
+
+  test("a blocking finding in a file the bug lived in is CAUGHT; a clean payload is MISSED", () => {
+    const r = score(setOf(row(10, ["lib/a.ts"]), row(20, ["lib/b.ts"])), {
+      10: payload("rev-a", [finding("high", "lib/a.ts")]),
+      20: payload("rev-a", []),
+    });
+    expect(r.reading).toBe("MEASURED");
+    expect(r.cases.map(c => [c.causedBy, c.verdict])).toEqual([
+      [10, "CAUGHT"],
+      [20, "MISSED"],
+    ]);
+    expect([r.caught, r.scored, r.score]).toEqual([1, 2, 0.5]);
+    expect(r.date).toBe(DATE);
+    expect(r.reviewer).toBe("rev-a");
+  });
+
+  test("an advisory finding in the right file, or a blocking one in the wrong file, is MISSED", () => {
+    const r = score(setOf(row(10, ["lib/a.ts"]), row(20, ["lib/b.ts"])), {
+      10: payload("rev-a", [finding("medium", "lib/a.ts")]),
+      20: payload("rev-a", [finding("critical", "lib/elsewhere.ts")]),
+    });
+    expect(r.reading).toBe("MEASURED");
+    expect(r.cases.map(c => c.verdict)).toEqual(["MISSED", "MISSED"]);
+    expect(r.score).toBe(0);
+  });
+
+  test("unconfirmed rows are not scored, and are counted", () => {
+    const r = score(setOf(row(10, ["lib/a.ts"]), row(30, ["lib/c.ts"], null)), {
+      10: payload("rev-a", [finding("high", "lib/a.ts")]),
+    });
+    expect(r.reading).toBe("MEASURED");
+    expect(r.cases.map(c => c.causedBy)).toEqual([10]);
+    expect(r.why.join(" ")).toContain("2 rows, 1 confirmed");
+  });
+
+  test("one confirmed case with no payload makes the whole reading UNMEASURED, naming the case", () => {
+    const r = score(setOf(row(10, ["lib/a.ts"]), row(20, ["lib/b.ts"])), {
+      10: payload("rev-a", [finding("high", "lib/a.ts")]),
+    });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.score).toBeNull();
+    const missing = r.cases.find(c => c.causedBy === 20)!;
+    expect(missing.verdict).toBe("UNMEASURED");
+    expect(missing.why).toContain("no findings payload");
+    expect(r.why.join(" ")).toContain("#20");
+  });
+
+  test("a payload recorded under another reviewer is stale, not a rescore", () => {
+    const r = score(setOf(row(10, ["lib/a.ts"])), { 10: payload("rev-old", [finding("high", "lib/a.ts")]) });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.cases[0]!.why).toContain("rev-old");
+    expect(r.cases[0]!.why).toContain("rev-a");
+  });
+
+  test("a payload naming no reviewer cannot be attributed, so it is not scored", () => {
+    const r = score(setOf(row(10, ["lib/a.ts"])), { 10: payload(undefined, [finding("high", "lib/a.ts")]) });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.cases[0]!.why).toContain("names no reviewer");
+  });
+
+  test("a payload the findings reader calls UNMEASURED carries the reader's reason", () => {
+    const r = score(setOf(row(10, ["lib/a.ts"])), { 10: JSON.stringify({ reviewer: "rev-a", verdict: "PASS", findings: null }) });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.cases[0]!.why).toContain("FINDINGS_KEY_NOT_A_LIST");
+  });
+
+  test("a payload that is not JSON is UNMEASURED for that case", () => {
+    const r = score(setOf(row(10, ["lib/a.ts"])), { 10: "{not json" });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.cases[0]!.verdict).toBe("UNMEASURED");
+  });
+
+  test("a refused case set is a refused reading", () => {
+    const r = scoreIncidentCases({ set: parseIncidentCases("{}"), reviewer: "rev-a", date: DATE, payload: () => null });
+    expect(r.reading).toBe("REFUSED");
+    expect(r.why.join(" ")).toContain("cases");
+  });
+});
+
+describe("keep or drop, against the baseline", () => {
+  const measured = (caught: number, causes: number[] = [10, 20]): ScoreReading => ({
+    reading: "MEASURED",
+    date: DATE,
+    reviewer: "rev",
+    cases: causes.map((causedBy, i) => ({ causedBy, verdict: i < caught ? "CAUGHT" : "MISSED", why: "" })),
+    caught,
+    scored: causes.length,
+    score: caught / causes.length,
+    why: [],
+  });
+  const read = (r: ScoreReading) => ({ state: "READ" as const, reading: r });
+  const ABSENT = { state: "ABSENT" as const, where: `main:${BASELINE_PATH}` };
+
+  test("a change that raises the score is KEPT; one that holds or lowers it is DROPPED", () => {
+    expect(compareToBaseline(measured(2), read(measured(1)), "change").verdict).toBe("KEEP");
+    expect(compareToBaseline(measured(1), read(measured(1)), "change").verdict).toBe("DROP");
+    expect(compareToBaseline(measured(0), read(measured(1)), "change").verdict).toBe("DROP");
+  });
+
+  test("a daily reading that falls below the baseline is DRIFT; one that holds is HELD", () => {
+    expect(compareToBaseline(measured(0), read(measured(1)), "drift").verdict).toBe("DRIFT");
+    expect(compareToBaseline(measured(1), read(measured(1)), "drift").verdict).toBe("HELD");
+    expect(compareToBaseline(measured(2), read(measured(1)), "drift").verdict).toBe("HELD");
+  });
+
+  test("no baseline, or a candidate that could not be scored, is UNMEASURED and not a pass", () => {
+    const absent = compareToBaseline(measured(2), ABSENT, "change");
+    expect(absent.verdict).toBe("UNMEASURED");
+    expect(absent.why).toContain(BASELINE_PATH);
+    const unscored = { ...measured(2), reading: "UNMEASURED" as const, score: null };
+    expect(compareToBaseline(unscored, read(measured(1)), "change").verdict).toBe("UNMEASURED");
+  });
+
+  test("a baseline scored over a different set is not comparable, and says which cases differ", () => {
+    const v = compareToBaseline(measured(2, [10, 20, 30]), read(measured(1, [10, 20, 40])), "change");
+    expect(v.verdict).toBe("UNMEASURED");
+    expect(v.why).toContain("#30");
+    expect(v.why).toContain("#40");
+  });
+
+  test("a baseline that is not a measured reading is refused, not read as zero", () => {
+    expect("problems" in parseBaseline("{")).toBe(true);
+    expect("problems" in parseBaseline(JSON.stringify({ ...measured(1), reading: "UNMEASURED", score: null }))).toBe(true);
+    expect("problems" in parseBaseline(JSON.stringify({ ...measured(1), score: "0.5" }))).toBe(true);
+    const ok = parseBaseline(JSON.stringify(measured(1)));
+    expect("problems" in ok ? ok.problems : ok.score).toBe(0.5);
+  });
+});
+
+// ── The script, end to end ───────────────────────────────────────────────
+
+function git(cwd: string, ...args: string[]): void {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf-8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+}
+
+/** A project root holding a case set, a findings directory and (optionally) a committed baseline. */
+function project(rows: IncidentCase[], payloads: Record<number, string>, baseline: ScoreReading | null): { root: string; findings: string } {
+  const root = tmp();
+  mkdirSync(join(root, "evals/incident-cases"), { recursive: true });
+  writeFileSync(join(root, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
+  if (baseline !== null) writeFileSync(join(root, BASELINE_PATH), JSON.stringify(baseline));
+  git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
+  const findings = join(root, "findings");
+  mkdirSync(findings);
+  for (const [n, text] of Object.entries(payloads)) writeFileSync(join(findings, `${n}.json`), text);
+  return { root, findings };
+}
+
+const baselineOf = (caught: number): ScoreReading => ({
+  reading: "MEASURED",
+  date: "2026-11-01",
+  reviewer: "rev-main",
+  cases: [
+    { causedBy: 10, verdict: caught >= 1 ? "CAUGHT" : "MISSED", why: "" },
+    { causedBy: 20, verdict: caught >= 2 ? "CAUGHT" : "MISSED", why: "" },
+  ],
+  caught,
+  scored: 2,
+  score: caught / 2,
+  why: [],
+});
+
+/** Both cases confirmed; the reviewer catches the first only, so the score is 0.5. */
+const HALF = {
+  rows: [row(10, ["lib/a.ts"]), row(20, ["lib/b.ts"])],
+  payloads: { 10: payload("rev-a", [finding("high", "lib/a.ts")]), 20: payload("rev-a", []) },
+};
+
+async function run(args: string[]): Promise<{ code: number; out: string }> {
+  const lines: string[] = [];
+  const orig = console.log;
+  console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+  try {
+    const code = await main(args);
+    return { code, out: lines.join("\n") };
+  } finally {
+    console.log = orig;
+  }
+}
+
+describe("score.ts", () => {
+  test("a refused case set exits with the refusal code", async () => {
+    const root = tmp();
+    mkdirSync(join(root, "evals/incident-cases"), { recursive: true });
+    writeFileSync(join(root, "evals/incident-cases/cases.json"), "{}");
+    const r = await run(["--project", root, "--reviewer", "rev-a", "--findings", join(root, "f"), "--date", DATE]);
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.out).toContain("REFUSED");
+  });
+
+  test("a run asked for without a reviewer is refused, not scored as nobody", async () => {
+    const { root, findings } = project(HALF.rows, HALF.payloads, null);
+    const r = await run(["--project", root, "--findings", findings]);
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.out).toContain("--reviewer");
+  });
+
+  test("UNMEASURED exits zero and, with --annotate, emits a warning annotation naming it", async () => {
+    const { root, findings } = project([], {}, null);
+    const r = await run(["--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE, "--annotate"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^::warning title=Incident eval UNMEASURED::.*no confirmed case/m);
+  });
+
+  test("a change that holds the score is DROPPED and exits with the refusal code", async () => {
+    const { root, findings } = project(HALF.rows, HALF.payloads, baselineOf(1));
+    const r = await run([
+      "--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE,
+      "--baseline-ref", "HEAD", "--mode", "change",
+    ]);
+    expect(r.out).toContain("DROP");
+    expect(r.code).toBe(REFUSAL_EXIT);
+  });
+
+  test("a change that raises the score is KEPT, and the dated reading is written where asked", async () => {
+    const { root, findings } = project(HALF.rows, HALF.payloads, baselineOf(0));
+    const out = join(root, "reading.json");
+    const summary = join(root, "summary.md");
+    writeFileSync(summary, "# earlier step\n");
+    const r = await run([
+      "--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE,
+      "--baseline-ref", "HEAD", "--mode", "change", "--out", out, "--summary", summary,
+    ]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("KEEP");
+    const written = JSON.parse(readFileSync(out, "utf-8"));
+    expect([written.reading, written.date, written.score, written.verdict.verdict]).toEqual(["MEASURED", DATE, 0.5, "KEEP"]);
+    const s = readFileSync(summary, "utf-8");
+    expect(s.startsWith("# earlier step\n")).toBe(true);
+    expect(s).toContain("KEEP");
+  });
+
+  test("a baseline ref git cannot read is refused, while a ref without the file is UNMEASURED", async () => {
+    const { root, findings } = project(HALF.rows, HALF.payloads, null);
+    const base = ["--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE, "--mode", "change"];
+    const absent = await run([...base, "--baseline-ref", "HEAD"]);
+    expect(absent.code).toBe(0);
+    expect(absent.out).toContain(`no baseline at HEAD:${BASELINE_PATH}`);
+    const bad = await run([...base, "--baseline-ref", "no-such-ref"]);
+    expect(bad.code).toBe(REFUSAL_EXIT);
+  });
+
+  test("a daily reading below the baseline is DRIFT and exits with the refusal code", async () => {
+    const { root, findings } = project(HALF.rows, HALF.payloads, baselineOf(2));
+    const r = await run([
+      "--project", root, "--reviewer", "rev-a", "--findings", findings, "--date", DATE,
+      "--baseline-ref", "HEAD", "--mode", "drift",
+    ]);
+    expect(r.out).toContain("DRIFT");
+    expect(r.code).toBe(REFUSAL_EXIT);
+  });
+});
+
+describe("the refusal is the exit constant, and nothing else", () => {
+  const source = readFileSync(SCRIPT, "utf-8");
+
+  test("REFUSAL_EXIT is declared once, and no other exit is spelled as a literal", () => {
+    expect(source.match(/^export const REFUSAL_EXIT = \d+;$/gm)?.length).toBe(1);
+    expect(source.match(/process\.exit\(/g)?.length).toBe(1);
+    expect(source).toContain("process.exit(await main(process.argv.slice(2)))");
+  });
+
+  /**
+   * The mutant is the script with the constant set to 0 and its relative
+   * imports made absolute, so it loads from a scratch directory. A mutant
+   * that died on module resolution would exit non-zero and read as a
+   * refusal, which is why each case also asserts the mutant's stdout carries
+   * the reading the real script printed.
+   */
+  function mutant(): string {
+    const d = tmp();
+    const text = source
+      .replace(/^export const REFUSAL_EXIT = \d+;$/m, "export const REFUSAL_EXIT = 0;")
+      .replaceAll(`from "../../lib/`, `from "${REPO}/lib/`);
+    expect(text).not.toContain(`from "../`);
+    const p = join(d, "score.ts");
+    writeFileSync(p, text);
+    return p;
+  }
+
+  test("a refused set and a DROP each exit non-zero for real and zero for the mutant", () => {
+    const m = mutant();
+    const refusedRoot = tmp();
+    mkdirSync(join(refusedRoot, "evals/incident-cases"), { recursive: true });
+    writeFileSync(join(refusedRoot, "evals/incident-cases/cases.json"), "{}");
+    const dropped = project(HALF.rows, HALF.payloads, baselineOf(1));
+    const cases: [string[], string][] = [
+      [["--project", refusedRoot, "--reviewer", "rev-a", "--findings", join(refusedRoot, "f")], "REFUSED"],
+      [["--project", dropped.root, "--reviewer", "rev-a", "--findings", dropped.findings, "--baseline-ref", "HEAD", "--mode", "change"], "DROP"],
+    ];
+    for (const [args, word] of cases) {
+      const real = spawnSync("bun", [SCRIPT, ...args], { encoding: "utf-8" });
+      const mut = spawnSync("bun", [m, ...args], { encoding: "utf-8" });
+      expect(real.stdout).toContain(word);
+      expect(real.status).toBe(REFUSAL_EXIT);
+      expect(mut.stdout).toContain(word);
+      expect(mut.status).toBe(0);
+    }
+  });
+});
+
+describe("the workflow", () => {
+  const text = readFileSync(WORKFLOW, "utf-8");
+  const doc = Bun.YAML.parse(text) as any;
+
+  test("it runs daily, on demand, and on a pull request touching the reviewer", () => {
+    expect(doc.on.schedule.map((s: { cron: string }) => s.cron)).toEqual([expect.stringMatching(/^\d+ \d+ \* \* \*$/)]);
+    expect(doc.on).toHaveProperty("workflow_dispatch");
+    for (const p of ["lib/scaffold/ai-review-step.ts", "REVIEW.md", ".github/workflows/ai-review.yml"]) {
+      expect(doc.on.pull_request.paths).toContain(p);
+    }
+  });
+
+  test("its run scores the set with an annotation, against the base's baseline on a pull request", () => {
+    const steps = Object.values(doc.jobs).flatMap((j: any) => j.steps) as any[];
+    const scoring = steps.filter(s => typeof s.run === "string" && s.run.includes("evals/incident-cases/score.ts"));
+    expect(scoring.length).toBe(1);
+    const s = scoring[0];
+    for (const flag of ["--annotate", "--reviewer", "--findings", "--baseline-ref", "--mode", "--out", "--summary"]) {
+      expect(s.run).toContain(flag);
+    }
+    expect(s.env.MODE).toContain("github.event_name == 'pull_request'");
+    expect(s.env.BASELINE_REF).toContain("github.base_ref");
+    expect(s.if).toBeUndefined();
+  });
+
+  test("every action is pinned to a commit", () => {
+    const uses = [...text.matchAll(/^\s*(?:-\s*)?uses:\s*(\S+)/gm)].map(m => m[1]!);
+    expect(uses.length).toBeGreaterThan(0);
+    for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
+  });
+});
