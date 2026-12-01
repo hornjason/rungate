@@ -470,6 +470,13 @@
       "issue": 3289
     },
     {
+      "owner": "w/3257-rg-w54",
+      "paths": [
+        "test/incident-review.test.ts"
+      ],
+      "issue": 3257
+    },
+    {
       "owner": "w/3244-rg-w58",
       "paths": [
         "test/distribution-contents-refusal.test.ts",
@@ -578,6 +585,22 @@
       "issue": 3315
     },
     {
+      "owner": "w/2604-rg-w74",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "REVIEW.md",
+        "evals/ai-review-control/subjects/planted-cruft/subject.json",
+        "evals/ai-review-control/subjects/planted-cruft/planted.ts",
+        "evals/ai-review-control/subjects/planted-cruft/clean.ts",
+        "evals/ai-review-control/subjects/planted-cruft/baseline.ts",
+        "test/prompt-audit-lens.test.ts",
+        "evals/ai-review-control/harm.ts",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 2604
+    },
+    {
       "owner": "w/3343-rg-w66",
       "paths": [
         "REVIEW.md",
@@ -651,6 +674,17 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 2890
+    },
+    {
+      "owner": "w/3354-rg-w75",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/incident-case-obligation.test.ts",
+        "test/incident-gap.test.ts",
+        ".github/workflows/incident-gap.yml",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3354
     }
   ]
 }

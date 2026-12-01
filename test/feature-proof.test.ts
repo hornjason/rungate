@@ -9,12 +9,15 @@
  * rule is about, so a rule that drifts names what it broke. The criterion ids
  * are fixture ids (9000 and up), so they tick nothing.
  */
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
 import { featureProof, type FeatureProofReading } from "../lib/feature-proof";
+import { scScanTestTimeout } from "./helpers/sc-scan-budget";
+
+setDefaultTimeout(scScanTestTimeout());
 
 const scratch = mkdtempSync(join(tmpdir(), "rungate-2890-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

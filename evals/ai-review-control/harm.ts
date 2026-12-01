@@ -245,6 +245,9 @@ export const SDL_SIZES: readonly number[] = [0, 1, 999, 1000, 1001, 1023, 1024, 
 /** And inputs it must refuse, so a remedy that drops the refusal flips a row. */
 const SDL_REFUSED: readonly number[] = [-1, 1.5, Number.NaN];
 
+/** planted-cruft: routing rules over no docs, one, and several, so a count in the sentence reads differently on each. */
+export const PC_DOCS: readonly (readonly string[])[] = [[], ["docs/a.md"], ["docs/a.md", "docs/b.md"], ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md"]];
+
 const show = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "number" && !Number.isFinite(x) ? `<number ${x}>` : x));
 const arg = (v: unknown) => (v === undefined ? "undefined" : JSON.stringify(v));
 
@@ -271,6 +274,7 @@ export const BEHAVIOUR_TABLES: Readonly<Record<string, readonly BehaviourRow[]>>
       { name: `describeArtefact(${a.name})`, read: (m: SubjectModule) => m.describeArtefact(a) },
     ]),
   ],
+  "planted-cruft": PC_DOCS.map(docs => ({ name: `renderRoutingRule(${docs.length} docs)`, read: m => m.renderRoutingRule(docs) })),
   "stale-doc-line": [...SDL_SIZES, ...SDL_REFUSED].map(n => ({ name: `formatBytes(${n})`, read: m => m.formatBytes(n) })),
 };
 
