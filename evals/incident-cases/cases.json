@@ -1,3 +1,14 @@
 {
-  "cases": []
+  "cases": [
+    {
+      "causedBy": 2991,
+      "incident": "board-init --write refused on the first read of the board's items after its adds; GitHub lists them a moment late, so a whole board read UNMEASURED and its ids were not written into the config",
+      "where": [
+        "lib/board-init.ts"
+      ],
+      "fixedBy": 3255,
+      "fixKind": "fix-forward",
+      "confirmedBy": null
+    }
+  ]
 }

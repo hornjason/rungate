@@ -1,6 +1,19 @@
 {
   "claims": [
     {
+      "owner": "w/3202-rg-w23",
+      "paths": [
+        "lib/board-init.ts",
+        "lib/scaffold/adr-accepted-workflow.ts",
+        ".github/workflows/adr-accepted.yml",
+        "test/board-init.test.ts",
+        "test/adr-accepted-workflow.test.ts",
+        "scripts/board-init.ts",
+        "evals/incident-cases/cases.json"
+      ],
+      "issue": 3202
+    },
+    {
       "owner": "w/3213-rg-w25",
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
