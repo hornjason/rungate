@@ -183,8 +183,60 @@ export type CandidateReading =
 export function revertOf(subject: string): { reverted: number | null; revertPr: number | null } | null {
   const m = /^Revert "(.*)"(?: \(#(\d+)\))?$/.exec(subject);
   if (m === null) return null;
-  const inner = / \(#(\d+)\)$/.exec(m[1]!);
-  return { reverted: inner ? Number(inner[1]) : null, revertPr: m[2] === undefined ? null : Number(m[2]) };
+  return { reverted: squashSuffix(m[1]!), revertPr: m[2] === undefined ? null : Number(m[2]) };
+}
+
+/**
+ * The pull request a squash commit's subject names: the ` (#N)` GitHub
+ * appends, which ends the subject. A branch commit's own issue number may sit
+ * before it (`… (#3222) (#3223)`), so only the last one counts, and a number
+ * anywhere else, `fix(#1103): …` or a mid-title `(#12)`, is not it (#3125).
+ */
+export function squashSuffix(subject: string): number | null {
+  const m = / \(#(\d+)\)$/.exec(subject);
+  return m === null ? null : Number(m[1]);
+}
+
+// ── Every new incident adds a case: the revert half (#3127) ───────────────
+
+/** A commit that reverts commits already on the base, and those commits' subjects. */
+export interface LandedRevert {
+  sha: string;
+  subject: string;
+  reverts: { sha: string; subject: string }[];
+}
+
+/**
+ * The reverts that owe a row and have none, one line each, naming the row to
+ * add. An empty list means every one is recorded.
+ *
+ * A reverted commit owes a row when a pull request put it on the base, read
+ * from its squash suffix, and the set holds no `revert` row whose `causedBy`
+ * is that pull request. Two kinds owe nothing:
+ *
+ * - **No suffix.** No pull request landed it, so no reviewer read it, and
+ *   the README says a defect no pull request introduced is not a case.
+ * - **A revert itself.** Reverting a revert reapplies a change. The
+ *   incident was the first revert's, and its row is already owed there.
+ */
+export function unrecordedReverts(reverts: LandedRevert[], set: IncidentCase[]): string[] {
+  const recorded = new Set(set.filter(c => c.fixKind === "revert").map(c => c.causedBy));
+  const out: string[] = [];
+  for (const r of reverts) {
+    for (const t of r.reverts) {
+      if (revertOf(t.subject) !== null) continue;
+      const cause = squashSuffix(t.subject);
+      if (cause === null || recorded.has(cause)) continue;
+      out.push(
+        `${r.sha.slice(0, 7)} "${r.subject}" reverts #${cause} (${t.sha.slice(0, 7)} "${t.subject}"), and ` +
+          `${INCIDENT_CASES_PATH} holds no revert row whose causedBy is ${cause}. Add one in this pull request: ` +
+          `{"causedBy": ${cause}, "incident": "<what broke>", "where": ["<file>"], "fixedBy": <this pull request>, ` +
+          `"fixKind": "revert", "confirmedBy": null}. Never fill in confirmedBy yourself ` +
+          `(.claude/rules/incident-cases.md).`,
+      );
+    }
+  }
+  return out;
 }
 
 /** Closed as completed, or before GitHub recorded a reason. */
