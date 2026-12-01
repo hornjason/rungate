@@ -127,6 +127,14 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n### Findings\n\n## Notes\n\nx\n") })).toEqual([A2]);
   });
 
+  test("a placeholder comment or a rule renders as nothing, so it is not what the review found", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here -->\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<!--\npaste the findings\nhere\n-->\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n---\n\n* * *\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<!-- one finding: --> A test title.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n- a test title\n") })).toEqual([]);
+  });
+
   test("findings in a fenced block are content; a fence with nothing inside is not", () => {
     expect(named({ body: withReview(`## Pre-PR review\n\n${FENCE}\nfinding 1: a test title\n${FENCE}\n`) })).toEqual([]);
     expect(named({ body: withReview(`## Pre-PR review\n\n${FENCE}\n\n${FENCE}\n`) })).toEqual([A2]);

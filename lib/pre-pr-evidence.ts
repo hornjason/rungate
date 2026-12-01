@@ -17,11 +17,12 @@
  * one place and printed by one loop.
  *
  * The section may also be headed `Fresh-context review`, the name the work
- * loop's step 5 gives the review. Of the 60 pull requests merged from
- * 2026-11-30T00:41Z to 2026-12-01T08:03Z, 18 headed a section that way and 5
- * used `Pre-PR review`, so reading only the ADR's name would warn on most of
- * the bodies that did carry the review.
- * That widening is a default decision on #3129 and can be reversed there.
+ * loop's step 5 gives the review. Of the 51 pull requests merged from
+ * 2026-11-30T14:03:32Z, when #3124 added that step, to 2026-12-01T08:10Z, 18
+ * headed a section that way, 5 used `Pre-PR review` and 28 used neither, so
+ * reading only the ADR's name would warn on most of the bodies that did carry
+ * the review. That widening is a default decision recorded on #3129, and it
+ * can be reversed there.
  *
  * ## What this cannot tell
  *
@@ -90,13 +91,18 @@ function atxHeading(line: string): { level: number; text: string } | null {
   return { level: m[1]!.length, text: (m[2] ?? "").replace(/[ \t]+#+[ \t]*$/, "").trim() };
 }
 
+/** A line of three or more `-`, `*` or `_`, which renders as a rule. */
+const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+
 /**
- * A review heading outside any fence, with a non-empty line under it that is
- * not itself a heading or a fence marker, before the next heading of the same
- * or a higher level. A subheading stays inside the section.
+ * A review heading outside any fence, with a line under it that renders as
+ * text, before the next heading of the same or a higher level. A subheading
+ * stays inside the section. A heading, a fence marker, a rule and an HTML
+ * comment render as no text, so a section holding only a template's
+ * `<!-- paste the findings here -->` says nothing about what the review found.
  */
 function showsReview(body: string): boolean {
-  const lines = body.split("\n");
+  const lines = body.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\n]/g, "")).split("\n");
   const { roles } = readFences(lines);
   const heading = (i: number) => (roles[i] === "prose" ? atxHeading(lines[i]!) : null);
   for (let i = 0; i < lines.length; i++) {
@@ -105,7 +111,9 @@ function showsReview(body: string): boolean {
     for (let j = i + 1; j < lines.length; j++) {
       const next = heading(j);
       if (next !== null && next.level <= h.level) break;
-      if (next === null && roles[j] !== "fence" && lines[j]!.trim() !== "") return true;
+      const text = lines[j]!;
+      if (next !== null || text.trim() === "") continue;
+      if (roles[j] === "code" || (roles[j] === "prose" && !THEMATIC_BREAK.test(text))) return true;
     }
   }
   return false;
