@@ -396,13 +396,11 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
       ["seventhReadings", SLR, 2, 1, 1, 0, 0],
       ["seventhReadings", "described-defect/clean", 2, 2, 0, 0, 0],
     ]);
-    // #3205: intent-gap/clean, read for CRC-B1, measures no subject this entry does.
-    expect(second.excluded.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
-      ["ninthReadings", "intent-gap/clean", 3, 3, 0, 0, 0],
     // #3268: the eighth readings re-measure two clean subjects and not the other two, so they are excluded here.
     expect(second.excluded.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
       ["eighthReadings", WSW, 3, 3, 0, 0, 0],
       ["eighthReadings", "stale-doc-line/clean", 3, 3, 0, 0, 0],
+      ["ninthReadings", "intent-gap/clean", 3, 3, 0, 0, 0], // #3205: read for CRC-B1, measures no subject this entry does.
     ]);
   });
 
