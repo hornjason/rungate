@@ -1,6 +1,15 @@
 {
   "claims": [
     {
+      "owner": "w/3229-rg-w18",
+      "paths": [
+        "lib/incident-cases.ts",
+        "scripts/incident-candidates.ts",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 3229
+    },
+    {
       "owner": "w/3127-rg-w15",
       "paths": [
         "lib/incident-cases.ts",
