@@ -247,9 +247,11 @@ export function reviewReadingReport(r: ReviewExecutionReading): string {
  *   A search reads the contents of every file it reaches to decide what to
  *   return, whatever its output mode returns, so it is held to the same
  *   scope as a read.
- * - **Outside the checkout**: the job's own inputs (the carry file, the
- *   intent, the changed-file list) live outside it and are not branch files,
- *   so they say nothing about the scope either way. Counted, not judged.
+ * - **Outside the checkout**: any path outside it, whether the job's own
+ *   inputs (the carry file, the intent, the changed-file list) or any other
+ *   file on the runner, is not a branch file. The scope is a set of branch
+ *   files, so such a read says nothing about it either way. Counted, not
+ *   judged, and the count is in the reading for anyone who wants to look.
  * - **Names only**: `Glob` returns file names and no contents. Counted.
  * - `Write` and `TodoWrite` read nothing.
  * - **Unresolved**: any other tool, or a `Read`/`Grep`/`Glob` whose target
@@ -388,9 +390,11 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
       continue;
     }
     let rel = checkoutRelative(root, target);
-    // A search aimed above the checkout reaches all of it; a Read of a
-    // directory reads no file.
-    if (rel === "above") rel = name === "Grep" ? "." : null;
+    // A search aimed at the root or above it reaches all of the checkout; a
+    // Read of the root or a directory above it reads no file. A Read of a
+    // directory inside the checkout cannot be told from a file by its name,
+    // so it is sorted as one: the error runs toward WIDENED.
+    if (rel === "above" || rel === ".") rel = name === "Grep" ? "." : null;
     if (rel === null) outsideCheckout++;
     else if (allowed.has(rel)) inScope.add(rel);
     else outside.set(`${name}\0${rel}`, { tool: name, path: rel });

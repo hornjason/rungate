@@ -811,4 +811,16 @@ describe("#3213: a narrowed round's reads, by path, against the files in its sco
       ]);
     }
   });
+
+  test("NS-12: a Read of the checkout root or a directory above it reads no file, so it widens nothing", () => {
+    for (const file_path of [ROOT, `${ROOT}/`, ".", "/w"]) {
+      const r = scopeReadsReading({
+        executionFileRaw: sessionOf([...CONFINED_CALLS, { name: "Read", input: { file_path } }]),
+        ...SCOPE,
+      });
+      expect(r.outcome).toBe("CONFINED");
+      expect(r.outsideScope).toEqual([]);
+      expect(r.outsideCheckout).toBe(2);
+    }
+  });
 });
