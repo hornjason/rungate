@@ -550,6 +550,16 @@
         "test/status-view.test.ts"
       ],
       "issue": 3315
+    },
+    {
+      "owner": "w/3316-rg-w73",
+      "paths": [
+        "scripts/work-status.ts",
+        "test/work-status.test.ts",
+        "scripts/board-mirror.ts",
+        "docs/guides/HOW-WORK-FLOWS.md"
+      ],
+      "issue": 3316
     }
   ]
 }
