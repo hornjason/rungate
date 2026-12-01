@@ -84,6 +84,17 @@
         "scripts/incident-candidates.ts"
       ],
       "issue": 3125
+    },
+    {
+      "owner": "w/3127-rg-w15",
+      "paths": [
+        "lib/incident-cases.ts",
+        "lib/incident-case-obligation.ts",
+        "test/incident-case-obligation.test.ts",
+        "evals/incident-cases/README.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3127
     }
   ]
 }
