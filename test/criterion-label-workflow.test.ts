@@ -236,3 +236,41 @@ describe("#2997: a dispatched run sweeps only; the labelling pass stays on the s
     expect(yml(), "the header still offers a run by hand as the label backfill").not.toContain("a run by hand with no issue is the backfill");
   });
 });
+
+describe("SC-2832: an issue is placed from its criterion when it is opened or edited (ADR-035)", () => {
+  const placeStep = () => doc().jobs[CRITERION_LABEL_JOB]!.steps.find(s => (s.run ?? "").includes("plan-issues"));
+
+  test("SC-2832: the job runs the published plan-issues --place for the event's issue alone, writing", () => {
+    const step = placeStep();
+    expect(step, "no step runs plan-issues").toBeDefined();
+    const run = step!.run ?? "";
+    expect(run).toContain("bunx rungate@9.9.9 plan-issues --place");
+    expect(run).toContain('--issue "$ISSUE"');
+    expect(run).toContain("--write");
+    expect(run).toContain('--repo "$GITHUB_REPOSITORY"');
+    expect(CRITERION_LABEL_COMMANDS).toContain("plan-issues");
+  });
+
+  test("SC-2832: only on opened and edited, never on a close, a reopen, the schedule or a dispatch", () => {
+    const cond = placeStep()!.if ?? "";
+    expect(cond).toContain("github.event_name == 'issues'");
+    expect(cond).toContain("github.event.action == 'opened'");
+    expect(cond).toContain("github.event.action == 'edited'");
+    expect(cond).not.toMatch(/closed|reopened|schedule|workflow_dispatch/);
+  });
+
+  test("SC-2832: the issue number reaches the script through env, never spliced in, with a token that can write the milestone", () => {
+    const step = placeStep()!;
+    expect(step.env?.ISSUE).toMatch(/github\.event\.issue\.number/);
+    expect(step.env?.GITHUB_TOKEN).toMatch(/secrets\.GITHUB_TOKEN/);
+    expect(step.run ?? "").not.toMatch(/\$\{\{/);
+    expect(doc().permissions.issues).toBe("write");
+  });
+});
+
+describe("SC-2832: the placement step's probe reads text the CLI really prints", () => {
+  test("SC-2832: plan-issues --help names --issue, so the probe in the generated step can match", () => {
+    const r = Bun.spawnSync(["bun", "bin/rungate.ts", "plan-issues", "--help"], { cwd: join(import.meta.dir, "..") });
+    expect(new TextDecoder().decode(r.stdout)).toContain("--issue");
+  });
+});

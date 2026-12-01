@@ -277,7 +277,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary:
       "Apply an approved issue plan: --decompose files issues, --repair links and demotes them",
     usage:
-      "rungate plan-issues (--repair | --decompose) <plan.md> --repo <owner/name> [--write] [--json]",
+      "rungate plan-issues ((--repair | --decompose) <plan.md> | --place [--issue <N>]) --repo <owner/name> [--write] [--json]",
     projectRootFlag: true,
   },
   // ADR-020 Decision 1 (SC-2782): every open `from-consumer` issue with no
