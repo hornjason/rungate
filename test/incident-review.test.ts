@@ -237,13 +237,13 @@ function reviewViolations(review: string, skeleton: string, layers: string[]): s
 function riskyPaths(rule: string): string[] {
   const body = readReview(rule).sections.get("The risky paths")?.prose;
   if (body === undefined) return [];
-  return [...body.matchAll(/^ {0,3}[-*+] `([^`]+)`/gm)].map((m) => m[1].replace(/\/$/, ""));
+  return [...body.matchAll(/^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+`([^`]+)`/gm)].map((m) => m[1].replace(/\/$/, ""));
 }
 
-/** Every markdown file under docs/incidents/, in subfolders too, whatever the case of its extension. */
+/** Every markdown file under docs/incidents/, in subfolders too, whatever the case of its `.md` or `.markdown` extension. */
 const reviewFiles = (): string[] =>
   existsSync(REVIEWS)
-    ? (readdirSync(REVIEWS, { recursive: true }) as string[]).filter((f) => /\.md$/i.test(f)).sort()
+    ? (readdirSync(REVIEWS, { recursive: true }) as string[]).filter((f) => /\.(?:md|markdown)$/i.test(f)).sort()
     : [];
 
 describe("IR: the incident review template asks which layer should have caught it (#1666)", () => {
@@ -457,6 +457,7 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     // A section twice, the second blank, is refused rather than read as its first.
     expect(reviewViolations(good.replace("## What broke", "## What broke\n\nx\n\n## What broke\n"), skeleton, layers)).toEqual(["duplicate section: What broke"]);
     expect(riskyPaths("## The risky paths\n\n* `lib/a.ts` — x\n  + `lib/b.ts` — y\n")).toEqual(["lib/a.ts", "lib/b.ts"]);
+    expect(riskyPaths("## The risky paths\n\n-   `lib/a.ts` — x\n1. `lib/b.ts` — y\n2) `lib/c.ts` — z\n")).toEqual(["lib/a.ts", "lib/b.ts", "lib/c.ts"]);
     // Tilde fences hide a heading; an indented heading is still a heading.
     expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
     expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
