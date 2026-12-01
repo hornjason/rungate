@@ -526,6 +526,17 @@
       "issue": 1659
     },
     {
+      "owner": "w/3318-rg-w62",
+      "paths": [
+        "lib/review-repeat-sink.ts",
+        "scripts/promote-review-repeats.ts",
+        "test/review-repeat-sink.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/finding-recurrence.ts"
+      ],
+      "issue": 3318
+    },
+    {
       "owner": "w/3317-rg-w61",
       "paths": [
         "lib/scaffold/criterion-label-workflow.ts",
@@ -583,6 +594,14 @@
       "issue": 2604
     },
     {
+      "owner": "w/3343-rg-w66",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-convention-rank.test.ts"
+      ],
+      "issue": 3343
+    },
+    {
       "owner": "w/1574-rg-w71",
       "paths": [
         ".claude/rules/checks-must-be-able-to-fail.md"
@@ -603,6 +622,17 @@
       "issue": 3140
     },
     {
+      "owner": "w/3316-rg-w73",
+      "paths": [
+        "scripts/work-status.ts",
+        "test/work-status.test.ts",
+        "scripts/board-mirror.ts",
+        "docs/guides/HOW-WORK-FLOWS.md",
+        "lib/work-status.ts"
+      ],
+      "issue": 3316
+    },
+    {
       "owner": "w/1046-rg-w70",
       "paths": [
         "lib/scaffold/ci-reading-workflow.ts",
@@ -617,6 +647,15 @@
         "test/release-guard.test.ts"
       ],
       "issue": 1046
+    },
+    {
+      "owner": "w/3350-rg-w72",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 3350
     }
   ]
 }
