@@ -75,17 +75,21 @@ const packument = await readPackument("rungate");
  * version (#1266). It is the only question it answers, and `publishState`
  * never reads it otherwise. Two populations, and they differ:
  *
- * - `ci.yml` on a pull request or on `main`: the release order in
- *   `docs/guides/RELEASING.md` publishes before it merges, so the version is
- *   on npm and these runs make no Actions API call at all.
+ * - `ci.yml` on a pull request or on `main`: in the order
+ *   `docs/guides/RELEASING.md` documents, the package publishes (step 6)
+ *   before the release PR opens (step 8), so the version is on npm and these
+ *   runs make no Actions API call. A PR whose version is not on npm yet, opened
+ *   out of that order, does make the call, and reads NEVER_PUBLISHED until its
+ *   release run starts, as it did against the pushed tag.
  * - `release.yml`'s own `bun test`, which runs after the preflight has
  *   established the version is NOT on npm: EVERY release makes this call,
  *   on the job that then publishes, and reads its own run as in progress.
- *   It carries `GITHUB_TOKEN` (`RUNGATE_PROJECT_TOKEN`), the same secret
- *   the board reads in that suite already need, so it adds no credential.
- *   An Actions API outage or an expired token now stops a release before
- *   `npm publish`, where the `ls-remote` it replaces depended on git
- *   reaching origin. Closed, and named — the throw says which.
+ *   It reads with `RELEASE_RUN_TOKEN`, the job's own token under the job's
+ *   `actions: read`, not the step's `GITHUB_TOKEN` (`RUNGATE_PROJECT_TOKEN`,
+ *   for the board), whose Actions scope nothing records. An Actions API
+ *   outage now stops a release before `npm publish`, where the `ls-remote`
+ *   it replaces depended on git reaching origin. Closed, and named — the
+ *   throw says which.
  *
  * A failed read throws, as `readPackument` does: it names the instrument, not
  * the tree, as what went wrong.
@@ -93,7 +97,7 @@ const packument = await readPackument("rungate");
 const releaseRun = packument.versions.includes(PKG.version)
   ? null
   : await readReleaseRun(REPO, PKG.version, {
-      token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
+      token: process.env.RELEASE_RUN_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
     });
 
 /** The live reading, taken the way `distributionViolations`'s caller takes it. */

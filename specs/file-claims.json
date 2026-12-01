@@ -7,7 +7,9 @@
         "test/publish-window.test.ts",
         "test/release-run-evidence.test.ts",
         "test/distribution-standing.test.ts",
-        "lib/distribution-standing.ts"
+        "lib/distribution-standing.ts",
+        ".github/workflows/release.yml",
+        "docs/guides/RELEASING.md"
       ],
       "issue": 1266
     },

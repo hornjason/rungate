@@ -110,6 +110,31 @@ describe("#1266 the request names the release workflow, the tag, and a push", ()
     expect(push, "release.yml no longer triggers on push at all").toBeDefined();
     expect(Object.keys(push!).sort()).toEqual(["tags"]);
   });
+
+  test("the release job reads its own run with its own token, granted actions: read", () => {
+    // Every release makes the live read, in release.yml's `bun test`, before
+    // `npm publish`. That step's GITHUB_TOKEN is RUNGATE_PROJECT_TOKEN, for the
+    // board, and nothing records that secret carrying Actions read. A refused
+    // read there stops the release after the tag is pushed and costs a version
+    // number. The job's own token can read its own repository's runs once the
+    // job grants `actions: read`, so the read does not depend on the secret's
+    // scopes (PR #3239 review).
+    type Step = { run?: string; env?: Record<string, string> };
+    const yaml = Bun.YAML.parse(
+      readFileSync(join(ROOT, ".github", "workflows", RELEASE_WORKFLOW), "utf-8"),
+    ) as { jobs?: { release?: { permissions?: Record<string, string>; steps?: Step[] } } };
+    const job = yaml.jobs?.release;
+    expect(job?.permissions?.actions, "the release job does not grant actions: read").toBe("read");
+    const suite = (job?.steps ?? []).filter(s => s.run?.trim() === "bun test");
+    expect(suite, "release.yml has no single plain `bun test` step").toHaveLength(1);
+    expect(suite[0]!.env?.RELEASE_RUN_TOKEN).toBe("${{ github.token }}");
+
+    // The reader has to prefer that variable, or the grant is decoration.
+    const standing = readFileSync(join(ROOT, "test", "distribution-standing.test.ts"), "utf-8");
+    expect(standing).toContain(
+      "token: process.env.RELEASE_RUN_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN,",
+    );
+  });
 });
 
 describe("#1266 the reply is read, and only this tag's push runs count", () => {
