@@ -139,9 +139,10 @@ describe("#2490: rungate criterion-successor, end to end over a real spec", () =
     writeFileSync(join(root, "specs", "FIX.md"), SPEC);
     return root;
   };
-  const gh = (over: Partial<{ closed: { number: number; state: string; title: string; body: string }; open: { number: number; title: string; body: string | null }[] }> = {}) => {
+  const gh = (over: Partial<{ closed: { number: number; state: string; title: string; body: string }; open: { number: number; title: string; body: string | null }[]; mainSpec: string | null }> = {}) => {
     const created: { title: string; body: string; milestone: number }[] = [];
     const api: SuccessorGitHub = {
+      specOnDefaultBranch: async () => ("mainSpec" in over ? over.mainSpec! : SPEC),
       issue: async () => over.closed ?? { number: 5, state: "CLOSED", title: "the first thing", body: "## Criteria this serves\n\nTST-1, TST-2" },
       openIssues: async () => over.open ?? [],
       milestones: async () => MILESTONES,
@@ -189,6 +190,67 @@ describe("#2490: rungate criterion-successor, end to end over a real spec", () =
     expect(created).toEqual([]);
     expect(r.out).toContain("would file");
     expect(r.out).toContain("TST-1");
+  });
+
+  // #3350: #3338 and #3341 were filed for CRC-C1 and CRC-M7, which main had
+  // ticked 20 and 10 minutes before. The filing was by a run whose tree was
+  // older than main; the workflow's own run had left both ("ticked"). The tree
+  // a run reads is not the default branch, so a successor is confirmed against
+  // the default branch as GitHub holds it, at the moment it would be written.
+  const TICKED_ON_MAIN = SPEC.replace("- [ ] TST-1:", "- [x] TST-1:");
+
+  test("#3350: a criterion unticked in this tree but ticked on the default branch is left, naming the tick, and nothing is filed", async () => {
+    const { api, created } = gh({ mainSpec: TICKED_ON_MAIN });
+    const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created, "filed a successor for a criterion the default branch has ticked").toEqual([]);
+    expect(r.out).toMatch(/leave TST-1: .*ticked on the default branch.*specs\/FIX\.md/);
+    expect(r.out).not.toContain("filed #");
+  });
+
+  test("#3350: the same read applies without --write, so a dry run never promises a successor main would refuse", async () => {
+    const { api } = gh({ mainSpec: TICKED_ON_MAIN });
+    const r = await run(["--issue", "5", "--repo", "o/n"], tree(), api);
+    expect(r.out).not.toContain("would file");
+    expect(r.out).toContain("leave TST-1");
+  });
+
+  test("#3350: a spec the default branch cannot be read for refuses and files nothing, rather than file on a stale tree", async () => {
+    const { api, created } = gh({ mainSpec: null });
+    const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(REFUSAL_EXIT);
+    expect(created).toEqual([]);
+    expect(r.out).toContain("specs/FIX.md");
+  });
+
+  test("#3350: a criterion the default branch no longer states is left, not filed", async () => {
+    const { api, created } = gh({ mainSpec: SPEC.replace("- [ ] TST-1: the first thing a consumer can observe is true\n", "") });
+    const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([]);
+    expect(r.out).toContain("leave TST-1");
+  });
+
+  test("#3350: a criterion main has moved to another phase, or reworded, is left rather than filed from this tree's reading", async () => {
+    const variants = [
+      SPEC.replace("| **Phase 1** | TST-1, TST-2 |", "| **Phase 1** | TST-2 |").replace("| **Phase 2** | TST-3 |", "| **Phase 2** | TST-1, TST-3 |"),
+      SPEC.replace("the first thing a consumer can observe is true", "the first thing, reworded on main, is true"),
+    ];
+    for (const mainSpec of variants) {
+      const { api, created } = gh({ mainSpec });
+      const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+      expect(r.code, r.out).toBe(0);
+      expect(created, "filed from a stale placement or wording").toEqual([]);
+      expect(r.out).toMatch(/leave TST-1: .*differently/);
+    }
+  });
+
+  test("#3350: a spec the default branch has taken off the board (scope not active) is left, not filed", async () => {
+    const { api, created } = gh({ mainSpec: SPEC.replace("  scope: active", "  scope: deferred") });
+    const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([]);
+    expect(r.out).toMatch(/leave TST-1: .*differently/);
   });
 
   test("another open issue still naming the criterion — or the first run's successor — means none is filed", async () => {
@@ -321,10 +383,11 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     { number: 6, title: "third", body: serves("TST-3"), closedAt: "2026-11-05T00:00:00Z", stateReason: null, authorAssociation: "NONE", authorIsBot: true },
     { number: 11, title: "drive-by, third", body: serves("TST-3"), closedAt: "2026-11-19T00:00:00Z", stateReason: "completed", authorAssociation: "CONTRIBUTOR", authorIsBot: false },
   ];
-  const gh = (over: { open?: { number: number; title: string; body: string | null }[]; closed?: () => Promise<Closed[]> } = {}) => {
+  const gh = (over: { open?: { number: number; title: string; body: string | null }[]; closed?: () => Promise<Closed[]>; mainSpec?: string } = {}) => {
     const created: { title: string; body: string; milestone: number }[] = [];
     let reads = 0;
     const api: SuccessorGitHub = {
+      specOnDefaultBranch: async () => over.mainSpec ?? SPEC,
       issue: async () => {
         throw new Error("a sweep reads no single issue");
       },
@@ -355,6 +418,16 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
       console.error = err;
     }
   };
+
+  // #3350: the sweep files through the same planner, so it confirms the same way.
+  test("#3350: a sweep leaves every criterion the default branch has ticked, whatever this tree reads", async () => {
+    const { api, created } = gh({ mainSpec: SPEC.replace(/- \[ \] /g, "- [x] ") });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created, "filed for criteria the default branch has ticked").toEqual([]);
+    expect(r.out).toContain("leave TST-1");
+    expect(r.out).toContain("leave TST-3");
+  });
 
   test("with --write it files one successor per owed criterion, citing the newest trusted issue closed as completed that names it", async () => {
     const { api, created, reads } = gh();
@@ -440,6 +513,7 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     const root = tree();
     writeFileSync(join(root, "specs", "FIX.md"), spec);
     const { api, created, reads } = gh({
+      mainSpec: spec,
       closed: async () => [{ number: 50, title: "the lot", body: serves(ids.join(", ")), closedAt: "2026-11-01T00:00:00Z", stateReason: "completed", ...OWNER }],
     });
     const r = await run(["--sweep", "--repo", "o/n", "--write"], root, api);
@@ -525,6 +599,7 @@ describe("#3160: a merge that accepts an ADR planning a criterion and closes its
     };
     const open = () => issues.filter(i => i.open);
     const successorApi: SuccessorGitHub = {
+      specOnDefaultBranch: async () => readFileSync(join(root, "specs", "FIX.md"), "utf-8"),
       issue: async (_r, n) => {
         const i = issues.find(x => x.number === n)!;
         return { number: i.number, state: i.open ? "OPEN" : "CLOSED", title: i.title, body: i.body };
