@@ -69,6 +69,7 @@ import {
   specPathSweep,
 } from "../lib/board-mirror";
 import { placementCoverage } from "../lib/spec-placement";
+import { placementCell, waitingLines } from "../lib/work-status";
 
 /**
  * THE one non-zero exit, so `test/board-mirror.test.ts` can build a mutant
@@ -896,11 +897,11 @@ export async function main(argv: string[]): Promise<number> {
     if (fieldChanges.length === 0) console.log(`  every cell already agrees with its issue body`);
     if (values.ready) {
       console.log(
-        `\n  Ready lane — unblocked, unclaimed, and in a placed phase (SC-2741)`,
+        `\n  Ready lane — unblocked and unclaimed; placed phases first, then unplaced work (SC-2741, ADR-035)`,
       );
       console.log(`    Focus: ${active.why}`);
-      if (outOfScope.length > 0) {
-        console.log(`    ${outOfScope.length} eligible issue(s) wait because no phase milestone places them`);
+      for (const line of waitingLines(outOfScope.map(c => ({ number: c.item.number, labels: c.item.labels })))) {
+        console.log(line);
       }
       console.log(`    depth: ${cap ?? "UNMEASURED"}. ${selection.why}`);
       // Under `--ready` only (#1962, round 2): this run did attempt a Ready
@@ -919,10 +920,10 @@ export async function main(argv: string[]): Promise<number> {
         // fresh here one pull request later, with the fix exported and
         // in the tree. `test/board-ready-rule.test.ts` now refuses the
         // string anywhere but its own binding.
-        console.log(`    #${c.item.number} eligible but held: ${heldReason(occ)}`);
+        console.log(`    #${c.item.number} (${placementCell(c.item.milestone)}) eligible but held: ${heldReason(occ)}`);
       }
       for (const c of readyWritable) {
-        console.log(`    #${c.item.number}  ${c.item.status || "(none)"} -> ${c.to}  (${c.item.milestone || "no milestone"}; ${c.item.blockedByOpen} open of ${c.item.blockedByTotal} blockers, ${c.item.assignees} assignee(s))`);
+        console.log(`    #${c.item.number}  ${c.item.status || "(none)"} -> ${c.to}  (${placementCell(c.item.milestone)}; ${c.item.blockedByOpen} open of ${c.item.blockedByTotal} blockers, ${c.item.assignees} assignee(s))`);
       }
       for (const c of readySkipped) {
         const why =

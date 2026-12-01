@@ -26,6 +26,7 @@ import {
   ladderReport,
   netGrowthLine,
   readyRefusal,
+  readyScopeLines,
   resolveFocus,
 } from "../lib/work-status";
 import {
@@ -63,8 +64,6 @@ import {
   placementOf,
   readyCap,
   rankableFromRestIssue,
-  readyOrderFor,
-  scopedCandidates,
   needsCriterionLine,
   workNextReading,
   type Throughput,
@@ -865,31 +864,18 @@ const active = activeMilestone(
   open.map((i: any) => ({ milestone: i.milestone?.title ?? null })),
   enginePrefix,
 );
-const scoped = scopedCandidates(candidateRankables, active, workNext.honoured);
+const scope = readyScopeLines(candidateRankables, active, enginePrefix, workNext.honoured, pickable.length);
 console.log(`\n  Focus: ${active.why}`);
-console.log(
-  `  in a placed phase ${scoped.inScope.length}, waiting unplaced ${scoped.outOfScope.length} — of ${pickable.length}`,
-);
+for (const line of scope.lines) console.log(line);
 
 const census = placementCensus(candidateRankables, enginePrefix, workNext.honoured);
 console.log(
   `  work-this-next ${census.next}, placed by milestone ${census.phase}, ` +
     `UNPLACED ${census.unplaced} — of ${pickable.length}`,
 );
-if (census.unplaced > 0) {
-  const names = candidateRankables
-    .filter(r => placementOf(r, enginePrefix, workNext.honoured).tier === "UNPLACED")
-    .map(r => `#${r.number}`);
-  console.log(
-    `  UNPLACED means no milestone, so nothing in the repository says where these belong\n` +
-      "  and Ready never draws them (SC-2741). Give each one a milestone, or the expedite\n" +
-      `  label if it must go now:\n` +
-      `    ${names.join(" ")}`,
-  );
-}
-if (scoped.inScope.length > 0) {
-  const top = [...scoped.inScope].sort(readyOrderFor(enginePrefix, workNext.honoured)).slice(0, 5);
-  console.log("\n  next out of the backlog, from every placed phase, in plan order:");
+if (scope.drawn.length > 0) {
+  const top = scope.drawn.slice(0, 5);
+  console.log("\n  next out of the backlog, placed phases first and then unplaced work, in plan order:");
   for (const r of top) {
     const title = pickable.find((i: any) => i.number === r.number)?.title ?? "";
     console.log(
