@@ -56,6 +56,16 @@
       "issue": 1167
     },
     {
+      "owner": "w/1528-w9",
+      "paths": [
+        "evals/ai-review-control/control.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 1528
+    },
+    {
       "owner": "w/3146-rg-w11",
       "paths": [
         "docs/adr/ADR-034-crc-m6-human-half-waits-on-a-second-person.md",
