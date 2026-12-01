@@ -642,6 +642,15 @@
       "issue": 3140
     },
     {
+      "owner": "w/2801-rg-w77",
+      "paths": [
+        "scripts/update-project-state.ts",
+        "test/helpers/project-state-temp-root.ts",
+        "test/update-project-state.test.ts"
+      ],
+      "issue": 2801
+    },
+    {
       "owner": "w/2605-rg-w76",
       "paths": [
         "scripts/brief-eval-cases.ts",
@@ -749,6 +758,16 @@
         "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
       ],
       "issue": 3366
+    },
+    {
+      "owner": "w/3365-rg-w87",
+      "paths": [
+        "lib/review-ledger-collect.ts",
+        "scripts/collect-review-ledgers.ts",
+        "test/review-ledger-collect.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3365
     }
   ]
 }
