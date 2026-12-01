@@ -585,6 +585,22 @@
         "test/scaffold-load-harness-config.test.ts"
       ],
       "issue": 3140
+    },
+    {
+      "owner": "w/1046-rg-w70",
+      "paths": [
+        "lib/scaffold/ci-reading-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".github/workflows/ci-reading.yml",
+        ".claude/rules/harness-managed.md",
+        "test/ci-reading-workflow.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 1046
     }
   ]
 }

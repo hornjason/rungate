@@ -56,6 +56,7 @@ import { buildConsumerIntakeWorkflow } from "./consumer-intake-workflow";
 import { buildCriterionLabelWorkflow } from "./criterion-label-workflow";
 import { buildClosingReferencesWorkflow } from "./closing-references-workflow";
 import { buildIntakeWorkflow } from "./intake-workflow";
+import { buildCiReadingWorkflow } from "./ci-reading-workflow";
 import { buildBoardReadyWorkflow } from "./board-ready-workflow";
 import { buildBoardFlowWorkflow } from "./board-flow-workflow";
 import { buildBoardIntakeWorkflow } from "./board-intake-workflow";
@@ -4802,6 +4803,18 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     version: harnessVersion(),
   });
 
+  // #1046, SC-2767: each merged pull request's CI breakdown, written to the
+  // run's job summary (Jason's 2026-11-16 decision). It calls the published
+  // CLI's `ci-reading`, first shipped in 0.8.51.
+  const ciReadingYml = buildCiReadingWorkflow({
+    runsOn,
+    checkout: actionRef("actions/checkout"),
+    setupBun: actionRef("oven-sh/setup-bun"),
+    setupBunWith: bunStep,
+    setupBunEnv: setupBunEnv("        "),
+    version: harnessVersion(),
+  });
+
   // #2166, ADR-014 row 4: new issues and pull requests onto the board. It
   // names no board: the published CLI prints board.id from the default
   // branch's config (#2173), and the add uses that node id.
@@ -4829,7 +4842,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // lib/conformity.ts reads back, and the two are held together by
   // test/ai-review-workflow.test.ts AC-1, which looks for the constant's
   // filename in what this loop actually wrote.
-  for (const [name, content] of [["ci.yml", ciYml], ["gates.yml", gatesYml], ["ai-review.yml", aiReviewYml], ["ai-review-unmeasured.yml", aiReviewUnmeasuredYml], ["adr-accepted.yml", adrAcceptedYml], ["closing-references.yml", closingReferencesYml], ["board-ready.yml", boardReadyYml], ["board-intake.yml", boardIntakeYml], ["intake.yml", intakeYml], ["specs-placed.yml", specsPlacedYml], ["consumer-intake.yml", consumerIntakeYml], ["criterion-label.yml", criterionLabelYml], ["board-flow.yml", boardFlowYml]] as const) {
+  for (const [name, content] of [["ci.yml", ciYml], ["gates.yml", gatesYml], ["ai-review.yml", aiReviewYml], ["ai-review-unmeasured.yml", aiReviewUnmeasuredYml], ["adr-accepted.yml", adrAcceptedYml], ["closing-references.yml", closingReferencesYml], ["board-ready.yml", boardReadyYml], ["board-intake.yml", boardIntakeYml], ["intake.yml", intakeYml], ["specs-placed.yml", specsPlacedYml], ["consumer-intake.yml", consumerIntakeYml], ["criterion-label.yml", criterionLabelYml], ["board-flow.yml", boardFlowYml], ["ci-reading.yml", ciReadingYml]] as const) {
     const label = `.github/workflows/${name}`;
     try {
       // Keyed by FILE, and the lookup is here because this loop is the only
