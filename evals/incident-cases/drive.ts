@@ -165,9 +165,11 @@ export function stageCase(input: StageInput): Staged | { why: string } {
     const treeOf = (rev: string): string => {
       const env = { GIT_INDEX_FILE: join(scratch, `index-${rev}`) };
       must(root, ["read-tree", rev], env);
-      for (const d of DROPPED_PATHS) must(root, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", d.replace(/\/$/, "")], env);
+      // -f: this index is scratch, so git's check that the path matches HEAD
+      // or the working tree protects nothing and refuses any historical tree.
+      for (const d of DROPPED_PATHS) must(root, ["rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--", d.replace(/\/$/, "")], env);
       for (const o of overlay) {
-        if (o.blob === null) must(root, ["rm", "-q", "--cached", "--ignore-unmatch", "--", o.path], env);
+        if (o.blob === null) must(root, ["rm", "-f", "-q", "--cached", "--ignore-unmatch", "--", o.path], env);
         else must(root, ["update-index", "--add", "--cacheinfo", `100644,${o.blob},${o.path}`], env);
       }
       return must(root, ["write-tree"], env);

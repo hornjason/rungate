@@ -88,6 +88,8 @@ function history(rows: IncidentCase[] = [row()]) {
     "REVIEW.md": "old conventions\n",
     ".github/workflows/ai-review.yml": "name: old reviewer\n",
     ".github/workflows/reviewer-eval.yml": "name: eval\n",
+    // An older case set, so dropping the answer key is observable.
+    "evals/incident-cases/cases.json": JSON.stringify({ cases: [] }),
   });
   const merge = commit(
     root,
