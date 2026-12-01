@@ -1,3 +1,16 @@
 {
-  "claims": []
+  "claims": [
+    {
+      "owner": "w/3203-w1",
+      "paths": [
+        "lib/finding-reply-disposition.ts",
+        "evals/ai-review-control/outcomes.ts",
+        "evals/ai-review-control/outcomes-run.ts",
+        "evals/ai-review-control/README.md",
+        "test/finding-reply-disposition.test.ts",
+        "test/review-outcome-taxonomy.test.ts"
+      ],
+      "issue": 3203
+    }
+  ]
 }
