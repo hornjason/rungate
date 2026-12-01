@@ -258,10 +258,16 @@ export function reviewReadingReport(r: ReviewExecutionReading): string {
  *   told it could read, so it is outside the scope, by absolute path. A
  *   `Read` of the checkout's root or a directory above it is not one: it
  *   reads no file, and is counted with the inputs.
- * - **Names only**: `Glob` returns file names and no contents. Counted.
+ * - **Names only**: `Glob` returns file names and no contents, so one aimed
+ *   inside the checkout or under an input directory is counted, not judged.
+ *   One aimed anywhere else — elsewhere on the runner, or above the
+ *   checkout, where it reaches beyond it — listed a directory the round was
+ *   not told it could look in, so it is outside the scope by absolute path
+ *   (PR #3279 review).
  * - `Write` and `TodoWrite` read nothing.
- * - **Unresolved**: any other tool, or a `Read`/`Grep`/`Glob` whose target
- *   is not a string. Its reach cannot be read.
+ * - **Unresolved**: any other tool, a `Read`/`Grep`/`Glob` whose target is
+ *   not a string, or a `Glob` whose pattern is absolute or climbs with `..`,
+ *   which its path cannot place. Its reach cannot be read.
  *
  * The outcome errs toward NOT confined, because the two errors cost
  * different amounts: a false WIDENED sends someone to read a transcript; a
@@ -395,11 +401,25 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
   let namesOnly = 0;
   let unresolved = 0;
 
+  const underAnInput = (abs: string) =>
+    inputs.some(d => {
+      const within = checkoutRelative(d, abs);
+      return within !== null && within !== "above";
+    });
+
   for (const { name, input: args } of calls) {
     if (NON_READING_TOOLS.has(name)) continue;
     if (name === "Glob") {
-      if (args.path === undefined || typeof args.path === "string") namesOnly++;
-      else unresolved++;
+      const pattern = typeof args.pattern === "string" ? args.pattern : "";
+      if ((args.path !== undefined && typeof args.path !== "string") || posix.isAbsolute(pattern) || pattern.split("/").includes("..")) {
+        unresolved++;
+        continue;
+      }
+      const at = typeof args.path === "string" && args.path !== "" ? args.path : ".";
+      const rel = checkoutRelative(root, at);
+      const abs = posix.resolve(root, at);
+      if ((rel !== null && rel !== "above") || (rel === null && underAnInput(abs))) namesOnly++;
+      else outside.set(`${name}\0${abs}`, { tool: name, path: abs });
       continue;
     }
     let target: unknown;
@@ -429,11 +449,7 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
       const abs = posix.resolve(root, target);
       // Under an input directory, or that directory itself. A path ABOVE one
       // reaches the inputs and everything beside them, so it is not neutral.
-      const underInput = inputs.some(d => {
-        const within = checkoutRelative(d, abs);
-        return within !== null && within !== "above";
-      });
-      if (underInput) {
+      if (underAnInput(abs)) {
         outsideCheckout++;
         continue;
       }

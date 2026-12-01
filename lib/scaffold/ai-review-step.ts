@@ -6008,15 +6008,19 @@ echo "ai-review replies: re-read just before the adjudicator decides"
  * (`carriedFilesFromCarry` in `lib/review-execution-reading.ts`), so a test
  * runs this program and that parser against each other.
  *
- * One finding, one line: a file or summary holding a line break would
+ * One finding, one line: any field holding a line break — the file, the
+ * summary, and the round, line and severity too (PR #3279 review) — would
  * otherwise write a second line in this list's own format, and the scope
- * reading would admit whatever file it named.
+ * reading would admit whatever file it named. Every interpolated field goes
+ * through the same collapse, so no field is left out of it.
  */
+const carryField = (expr: string, absent: string): string =>
+  `\\(${expr} // "${absent}" | tostring | gsub("[\\r\\n]"; " "))`;
 export const AI_REVIEW_CARRY_LINE_JQ =
-  `.[] | "  - [round \\(.round // "unknown")] ` +
-  `\\(.${AI_REVIEW_FINDING_FIELDS.file} // "(no file)" | tostring | gsub("[\\r\\n]"; " ")):` +
-  `\\(.${AI_REVIEW_FINDING_FIELDS.line} // "?") [\\(.${AI_REVIEW_FINDING_FIELDS.severity} // "unknown")] — ` +
-  `\\(.${AI_REVIEW_FINDING_FIELDS.summary} // "(no summary)" | tostring | gsub("[\\r\\n]"; " "))"`;
+  `.[] | "  - [round ${carryField(".round", "unknown")}] ` +
+  `${carryField(`.${AI_REVIEW_FINDING_FIELDS.file}`, "(no file)")}:` +
+  `${carryField(`.${AI_REVIEW_FINDING_FIELDS.line}`, "?")} [${carryField(`.${AI_REVIEW_FINDING_FIELDS.severity}`, "unknown")}] — ` +
+  `${carryField(`.${AI_REVIEW_FINDING_FIELDS.summary}`, "(no summary)")}"`;
 
 export function buildCarryScript(): string {
   const fence = "```";

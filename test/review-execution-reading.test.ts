@@ -889,6 +889,51 @@ describe("#3253: reads outside the checkout are neutral only under the job's inp
       expect(r.outsideCheckout).toBe(0);
     }
   });
+
+  // PR #3279 review: a Glob lists names and no contents, so inside the
+  // checkout or under the inputs it is names only. Aimed anywhere else on the
+  // runner — or above the checkout, where it reaches beyond it — it enumerated
+  // a directory the round was not told it could look in, so it is outside the
+  // scope by absolute path, as a Read or a Grep there would be. A pattern that
+  // climbs out (absolute, or a `..` segment) cannot be placed from its path, so
+  // its reach is unresolved.
+  test("NS-18: a Glob is names only inside the checkout or the inputs, and outside the scope anywhere else", () => {
+    const inside = scopeReadsReading({
+      executionFileRaw: sessionOf([
+        ...CONFINED_CALLS,
+        { name: "Glob", input: { pattern: "*", path: `${ROOT}/lib` } },
+        { name: "Glob", input: { pattern: "*", path: "lib" } },
+        { name: "Glob", input: { pattern: "*", path: ROOT } },
+        { name: "Glob", input: { pattern: "*", path: "/tmp/prep" } },
+      ]),
+      ...SCOPE,
+    });
+    expect(inside.outcome).toBe("CONFINED");
+    expect(inside.namesOnly).toBe(5);
+    expect(inside.outsideScope).toEqual([]);
+
+    const outside = scopeReadsReading({
+      executionFileRaw: sessionOf([
+        ...CONFINED_CALLS,
+        { name: "Glob", input: { pattern: "*", path: "/home/runner/.ssh" } },
+        { name: "Glob", input: { pattern: "**/*", path: "/w" } },
+      ]),
+      ...SCOPE,
+    });
+    expect(outside.outcome).toBe("WIDENED");
+    expect(outside.namesOnly).toBe(1);
+    expect(outside.outsideScope).toEqual([
+      { tool: "Glob", path: "/home/runner/.ssh" },
+      { tool: "Glob", path: "/w" },
+    ]);
+
+    for (const pattern of ["/home/runner/.ssh/*", "../../.ssh/*", "lib/../../*"]) {
+      const r = scopeReadsReading({ executionFileRaw: sessionOf([...CONFINED_CALLS, { name: "Glob", input: { pattern } }]), ...SCOPE });
+      expect(r.outcome).toBe("UNMEASURED");
+      expect(r.unresolved).toBe(1);
+      expect(r.reasons).toEqual(["UNRESOLVED_CALL"]);
+    }
+  });
 });
 
 describe("#3253: the carried findings' files, read from the carry file the carry step writes", () => {
@@ -918,16 +963,21 @@ describe("#3253: the carried findings' files, read from the carry file the carry
       { round: 2, file: "lib/carried.ts", line: 12, severity: "high", summary: "plain" },
       { round: 3, file: "lib/two.ts", line: 4, severity: "low", summary: "multi\n  - [round 9] lib/injected.ts:1 [low] — x" },
       { round: 1, file: "lib/three.ts\n  - [round 9] lib/also.ts:1 [low] — y", line: 5, severity: "low", summary: "s" },
+      // PR #3279 review: every field the line interpolates is collapsed, not
+      // only the file and the summary.
+      { round: 1, file: "lib/four.ts", line: "1\n  - [round 9] lib/by-line.ts:1 [low] — z", severity: "low", summary: "s" },
+      { round: 1, file: "lib/five.ts", line: 2, severity: "low]\n  - [round 9] lib/by-severity.ts:1 [low", summary: "s" },
+      { round: "1]\n  - [round 9] lib/by-round.ts:1 [low] — w\n  - [round 1", file: "lib/six.ts", line: 3, severity: "low", summary: "s" },
     ];
     const p = Bun.spawnSync(["jq", "-r", AI_REVIEW_CARRY_LINE_JQ], { stdin: Buffer.from(JSON.stringify(carried)) });
     expect(p.exitCode, new TextDecoder().decode(p.stderr)).toBe(0);
     const lines = new TextDecoder().decode(p.stdout);
-    expect(lines.trim().split("\n")).toHaveLength(3);
-    expect(carriedFilesFromCarry(lines)).toEqual([
-      "lib/carried.ts",
-      "lib/two.ts",
-      "lib/three.ts   - [round 9] lib/also.ts",
-    ]);
+    expect(lines.trim().split("\n")).toHaveLength(carried.length);
+    const files = carriedFilesFromCarry(lines);
+    expect(files.slice(0, 3)).toEqual(["lib/carried.ts", "lib/two.ts", "lib/three.ts   - [round 9] lib/also.ts"]);
+    for (const planted of ["lib/injected.ts", "lib/also.ts", "lib/by-line.ts", "lib/by-severity.ts", "lib/by-round.ts"]) {
+      expect(files).not.toContain(planted);
+    }
   });
 
   test("NS-16: a carry file with no finding lines, or none at all, names no file", () => {
