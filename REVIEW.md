@@ -41,7 +41,7 @@ nit — see the cap below.
 | A test | **It cannot fail.** Name the input on which the code and a plausible mutant of it disagree. If you cannot, say the test is unfalsifiable rather than that it is thin. |
 | A doc, a rule file, a comment | **It lies.** A line that was true of a previous revision and is now false, or a cited path, symbol or line number that does not resolve. |
 | Config reading | **A corrupt config reads as a missing one**, and a missing one as a default. |
-| Any code, against what this repo already decided | **It does what `CLAUDE.md` or an always-loaded `.claude/rules/*.md` says not to do.** Nothing in the diff looks wrong, because nothing in it *is* wrong on its own terms — the rule is what makes it wrong, and the pull request will not restate the rule for you. Quote the sentence you are holding it against and name the file it is in; a convention break you cannot quote is an opinion. |
+| Any code, against what this repo already decided | **It does what `CLAUDE.md` or an always-loaded `.claude/rules/*.md` says not to do.** Nothing in the diff looks wrong, because nothing in it *is* wrong on its own terms — the rule is what makes it wrong, and the pull request will not restate the rule for you. Quote the sentence you are holding it against and name the file it is in; a convention break you cannot quote is an opinion. One you can quote, against code that plainly does the thing, is `high`, with the file and line that do it: the sentence is the input that breaks, and ranking it `medium` lets it merge. |
 
 `CLAUDE.md` and `.claude/` are restored from the pull request's base before
 you start, exactly as this file is. So the conventions you read are the ones
@@ -135,7 +135,9 @@ Measured on 2026-11-03 across three pull requests open at once: five
 pagination findings, every one `medium`, over seven rounds.
 
 `critical` and `high` block the pull request and are not capped. Raise one
-only when you can name the file, the line, and the input that breaks.
+only when you can name the file, the line, and the input that breaks. For a
+convention break the input is the quoted sentence and the line that does what
+it forbids; that meets this bar.
 
 ## Open the summary with the count
 

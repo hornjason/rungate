@@ -567,6 +567,14 @@
       "issue": 3315
     },
     {
+      "owner": "w/3343-rg-w66",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-convention-rank.test.ts"
+      ],
+      "issue": 3343
+    },
+    {
       "owner": "w/1574-rg-w71",
       "paths": [
         ".claude/rules/checks-must-be-able-to-fail.md"
