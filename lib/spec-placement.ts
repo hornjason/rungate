@@ -1175,7 +1175,11 @@ export function milestonePlan(
   const liveByPhase = new Map<number, LiveMilestone>();
   for (const l of live) {
     const n = phaseOf(l.title);
-    if (n !== null) liveByPhase.set(n, l);
+    if (n === null) continue;
+    // Two milestones for one phase: an open one is never displaced by a closed
+    // one, or issues for that phase would be left rather than placed (SC-2832).
+    if (l.state === "closed" && liveByPhase.get(n)?.state !== "closed" && liveByPhase.has(n)) continue;
+    liveByPhase.set(n, l);
   }
   const previousByPhase = new Map<number, LiveMilestone>();
   if (renameFrom !== undefined) {

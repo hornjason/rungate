@@ -1020,6 +1020,18 @@ describe("SC-2832: plan-issues --place --issue places one issue, and never into 
     expect(r.out).toMatch(/LEFT +#30 .*"Fam Phase 6 — the one" is closed/);
   });
 
+  test("SC-2832: two milestones for one phase, the closed one listed last: the open one is the target", async () => {
+    // Review of #3317: the later milestone used to win the phase, so a closed duplicate hid the open one.
+    const both = [
+      ...LIVE_MILESTONES.filter(m => m.number !== 2),
+      { number: 2, title: "Fam Phase 6 — the one", description: null, state: "open" as const },
+      { number: 9, title: "Fam Phase 6 — old", description: null, state: "closed" as const },
+    ];
+    const r = await run(["--issue", "30", "--write"], both);
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls).toStrictEqual(["place#30:Fam Phase 6 — the one"]);
+  });
+
   test("SC-2832: a number that is not an open issue places nothing and says so", async () => {
     const r = await run(["--issue", "999", "--write"]);
     expect(r.code, r.out).toBe(0);
