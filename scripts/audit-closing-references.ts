@@ -48,9 +48,10 @@
  *  5. **A closed issue naming a criterion this tree leaves unticked**, unless
  *     the description says `does not complete <id>` (#2005).
  *
- * And one reading that never refuses (#3193, ADR-033 decision 2), taken just
- * before refusals 4 and 5 are decided: a body that does not show the
- * checkout's test command with its output gets a warning annotation under
+ * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
+ * just before refusals 4 and 5 are decided: a body that does not show the
+ * checkout's test command with its output, or has no `Pre-PR review` section
+ * saying what the review found, gets a warning annotation for each under
  * `PRE_PR_EVIDENCE_PREFIX`, from `prePrEvidenceViolations`. A run refused
  * before that point, by refusals 1 to 3 or by a reading that could not be
  * taken (an UNMEASURED payload field or spec sweep), prints none. The exit
@@ -462,10 +463,11 @@ async function main(): Promise<void> {
     criteria = read;
   }
 
-  // ADR-033 decisions 1 to 3 (#3193): the body shows the checkout's test
-  // command with its output. Annotated and never refused (decision 2), so
-  // nothing here reaches `refuse`: a config that cannot be read is reported
-  // UNMEASURED by name, not thrown, which would turn this required check red.
+  // ADR-033 decisions 1 to 3 (#3193, #3129): the body shows the checkout's
+  // test command with its output, and a `Pre-PR review` section. Annotated and
+  // never refused (decision 2), so nothing here reaches `refuse`: a config
+  // that cannot be read is reported UNMEASURED by name, not thrown, which would
+  // turn this required check red, and the review section is still read.
   const evidenceWarning = (message: string) =>
     console.log(`::warning title=Pre-PR evidence (not enforced)::${message.replace(/\n/g, "%0A")}`);
   let testCommand: string | null = null;
@@ -477,8 +479,9 @@ async function main(): Promise<void> {
         `(${(e as Error).message}), so whether this body shows its output was never read.`,
     );
   }
-  if (testCommand !== null) {
-    for (const v of prePrEvidenceViolations({ body: pr.body, changedPaths, author, testCommand })) evidenceWarning(v);
+  const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
+  for (const v of prePrEvidenceViolations({ body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted })) {
+    evidenceWarning(v);
   }
 
   const runId = process.env.GITHUB_RUN_ID;
