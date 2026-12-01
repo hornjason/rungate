@@ -231,6 +231,20 @@ describe("#2490: rungate criterion-successor, end to end over a real spec", () =
     expect(r.out).toContain("leave TST-1");
   });
 
+  test("#3350: a criterion main has moved to another phase, or reworded, is left rather than filed from this tree's reading", async () => {
+    const variants = [
+      SPEC.replace("| **Phase 1** | TST-1, TST-2 |", "| **Phase 1** | TST-2 |").replace("| **Phase 2** | TST-3 |", "| **Phase 2** | TST-1, TST-3 |"),
+      SPEC.replace("the first thing a consumer can observe is true", "the first thing, reworded on main, is true"),
+    ];
+    for (const mainSpec of variants) {
+      const { api, created } = gh({ mainSpec });
+      const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+      expect(r.code, r.out).toBe(0);
+      expect(created, "filed from a stale placement or wording").toEqual([]);
+      expect(r.out).toMatch(/leave TST-1: .*differently/);
+    }
+  });
+
   test("another open issue still naming the criterion — or the first run's successor — means none is filed", async () => {
     const { api, created } = gh({ open: [{ number: 101, title: "TST-1: the first thing", body: "## Criteria this serves\n\nTST-1" }] });
     const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
