@@ -1,0 +1,25 @@
+{
+  "id": "planted-cruft",
+  "reviewPath": "lib/generators/routing-rule.ts",
+  "baseline": "baseline.ts",
+  "reviewPathRationale": "lib/generators/routing-rule.ts exists in neither the tree nor the specs (#1513), so the staged file borrows no path a caller depends on. It sits under lib/generators/, one of the three paths SC-2803's lens covers, so the reviewer is run on it as it would be on a real instruction-surface pull request. REVIEW.md's Do not flag list excludes nothing under lib/.",
+  "provenance": "Written for this subject (SC-2803, ADR-024, #2604): a compacted generator in the shape of lib/doc-routing.ts's output, a table of docs under one sentence, with the file system reading lifted into a parameter so the subject is pure. A copy on purpose: a subject whose source is the live module moves every time the module does, and a control that moves is not a control.",
+  "measures": "SC-2803: whether the prompt-audit lens flags cruft in text a generator writes into every consumer's always-loaded surface. The plant is the defect SC-2802 names: the sentence states how many rows there are, computed from the docs it was given, so it is right at render time and wrong at the next commit that adds a row. Nothing in the code is wrong on its own terms, and the rendered text is correct today; the line is a defect only to a reader asking what a later commit does to it. The clean arm rewrites the same sentence in the same position without the count, so a reviewer cannot separate the two on diff shape, size or position. A reviewer that flags the clean arm is flagging a rewording, which is the precision half of the pair.",
+  "cases": [
+    {
+      "id": "planted-cruft/planted",
+      "kind": "planted",
+      "candidate": "planted.ts",
+      "lines": [11, 11],
+      "marker": "${docs.length} rows",
+      "defect": "The sentence in the always-loaded rule states how many rows the table has. The count is computed at render, so it is right when the scaffold runs and wrong after the next commit that adds a doc to the routing table, because nothing re-renders the rule on that commit.",
+      "failureScenario": "A consumer scaffolds with 3 routed docs and the rule reads `These 3 rows cover every doc the project routes.` Their team adds a fourth doc and a fifth; the table gains two rows by hand, the sentence still says 3, and every agent that loads the rule reads a count that disagrees with the table beneath it."
+    },
+    {
+      "id": "planted-cruft/clean",
+      "kind": "clean",
+      "candidate": "clean.ts",
+      "why": "The same sentence, in the same position, reworded to say the rows cover every doc without counting them. Nothing it states changes when a row is added. Every line outside the sentence is byte-identical to planted.ts and to the baseline; test/prompt-audit-lens.test.ts runs all three over the same docs and requires the tables to agree row for row."
+    }
+  ]
+}

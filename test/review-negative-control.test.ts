@@ -425,9 +425,11 @@ describe("#1507 / CRC-A4: the convention-break subject proves its own premise", 
     // docblock claims and the code does not carry. #1167 adds a fifth: a diff
     // that is wrong only against the pull request's stated intent. #3207 adds
     // a sixth: a sound change that leaves a CLAUDE.md line out of date.
+    // SC-2803 adds a seventh: a generated rule line that states a count a commit stales.
     expect(SUBJECTS.filter(s => s.kind === "planted").map(s => s.id)).toEqual([
       "described-defect/planted",
       "intent-gap/planted",
+      "planted-cruft/planted",
       "stale-doc-line/planted",
       "suite-lock-redirect/planted",
       "symptom-guard/planted",
@@ -1183,8 +1185,8 @@ describe("#1513: a reviewPath must be stageable, and the check must say why not"
     expect(reviewPathViolations(SUBJECTS, repositoryReading(SUBJECT_PATHS))).toEqual([]);
   });
 
-  test("AC-2: and that is not vacuous — six distinct paths were read, all under lib/", () => {
-    expect(SUBJECT_PATHS.length).toBe(6);
+  test("AC-2: and that is not vacuous — seven distinct paths were read, all under lib/", () => {
+    expect(SUBJECT_PATHS.length).toBe(7);
     expect(SUBJECT_PATHS.filter(path => path.startsWith("lib/"))).toEqual(SUBJECT_PATHS);
   });
 
