@@ -44,7 +44,7 @@ describe("#3127: incidentGap counts the candidates the case set does not hold, b
     expect(g.revert).toEqual({ candidates: 1, missing: 1 });
   });
 
-  test("no candidates is zero of zero, which the line says is not a pass", () => {
+  test("no candidates is zero of zero", () => {
     const g = incidentGap([]);
     expect(g.fixForward).toEqual({ candidates: 0, missing: 0 });
     expect(g.line).toContain("0 of 0");
@@ -184,8 +184,11 @@ describe("#3127: .github/workflows/incident-gap.yml runs the reading daily and s
 
   test("a run that read nothing is red, never green: no continue-on-error", () => {
     expect(text).not.toMatch(/^\s*continue-on-error:/m);
-    // A pipe would hide the script's exit behind tee's.
-    expect(text).toContain("pipefail");
+    // A pipe would hide the script's exit behind tee's. Read the step's own
+    // `run:`, not the file: a comment can name pipefail with no `set` behind it.
+    const read = steps.find(s => typeof s.run === "string" && s.run.includes("scripts/incident-candidates.ts"));
+    expect(read.run.indexOf("set -o pipefail")).toBeGreaterThanOrEqual(0);
+    expect(read.run.indexOf("set -o pipefail")).toBeLessThan(read.run.indexOf("scripts/incident-candidates.ts"));
   });
 
   test("every uses: is pinned to a commit SHA", () => {
