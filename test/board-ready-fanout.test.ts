@@ -19,7 +19,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { isReady, isUnblocked } from "../lib/board-mirror";
+import { NEEDS_CRITERION_LABEL, isReady, isUnblocked } from "../lib/board-mirror";
 import {
   actorMayWrite,
   WRITING_PERMISSIONS,
@@ -33,7 +33,7 @@ import {
   type Incumbent,
 } from "../lib/board-ready-fanout";
 import { laneFor } from "../lib/board-flow";
-import { activeMilestone } from "../lib/board-ready-rule";
+import { STATUS_VIEW_LABEL, activeMilestone } from "../lib/board-ready-rule";
 import { readBoardInputs, readExpediteLabel } from "../lib/config-readers";
 import { resolveApiBase } from "../lib/github-api-base";
 import { structuralCut } from "../lib/source-slice";
@@ -2521,18 +2521,20 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
-  test("#2430: a payload-phase incumbent keeps its slot and an unplaced one is demoted, end to end", async () => {
+  test("#2430 / ADR-035 row 1a: a payload-phase incumbent and an unplaced one keep their slots; a held-out unplaced one is demoted, end to end", async () => {
     // BR-76's board. Before #2430 the payload incumbent (#1764 was this card)
     // was demoted because engine work was open elsewhere; ADR-021 makes phase
-    // an order, not a gate, so only the card no milestone places goes back.
+    // an order, not a gate. ADR-035 makes an unplaced card stay too, unless it
+    // carries needs-criterion or the status-view label.
     const fake = startFakeGitHub(
       plan({
         items: [
           { itemId: "PVTI_b", number: 202, status: "Ready", blockedBy: 0, assignees: 0, milestone: "Convergence Phase 3" },
-          { itemId: "PVTI_d", number: 404, status: "Ready", blockedBy: 0, assignees: 0, milestone: null },
+          { itemId: "PVTI_d", number: 404, status: "Ready", blockedBy: 0, assignees: 0, milestone: null, labels: [NEEDS_CRITERION_LABEL] },
+          { itemId: "PVTI_e", number: 505, status: "Ready", blockedBy: 0, assignees: 0, milestone: null },
           { itemId: "PVTI_c", number: 303, status: "In progress", blockedBy: 0, assignees: 1, milestone: FOCUS },
         ],
-        openIssues: [202, 303, 404],
+        openIssues: [202, 303, 404, 505],
       }),
     );
     try {
@@ -2563,10 +2565,43 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     try {
       const { code, out } = await run(fake, ["--top-up", "--write"]);
       expect(code, out).toBe(0);
-      expect(out, "a later phase is not a reason to wait").not.toContain("wait because no phase milestone places them");
+      expect(out, "a later phase is not a reason to wait").not.toContain("held out of Ready");
       expect(fake.writes, out).toEqual([
         { itemId: "PVTI_a", optionId: READY_OPT, fieldId: FIELD, projectId: PROJECT },
       ]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("ADR-035 row 1a: a top-up with no placed work draws the unplaced cards, and holds the held-out ones back, end to end", async () => {
+    const card = (number: number, labels: readonly string[], milestone: string | null) => ({
+      itemId: `PVTI_${number}`,
+      number,
+      status: "Backlog",
+      blockedBy: 0,
+      assignees: 0,
+      milestone,
+      labels,
+    });
+    const fake = startFakeGitHub(
+      plan({
+        delivered: 0,
+        items: [
+          card(101, [STATUS_VIEW_LABEL], null),
+          card(102, [NEEDS_CRITERION_LABEL], null),
+          card(103, [], null),
+        ],
+        openIssues: [101, 102, 103],
+      }),
+    );
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(out, "the two held-out cards are counted, with the reason").toContain(
+        "2 eligible issue(s) are held out of Ready",
+      );
+      expect(fake.writes, out).toEqual([{ itemId: "PVTI_103", optionId: READY_OPT, fieldId: FIELD, projectId: PROJECT }]);
     } finally {
       await fake.stop();
     }
@@ -2736,19 +2771,50 @@ describe("#2430: Ready's incumbents are held to a placed phase", () => {
     expect(d.demote).toBe(false);
   });
 
-  test("#2430: a label-only card in Ready is demoted, to laneFor's backwards lane, saying why", () => {
-    const [d] = incumbentDecisions(
-      [inc({ number: 9, milestone: null, labels: ["engine"] })],
+  test("ADR-035 row 1a: an unplaced card in Ready keeps its slot, and its reason names it unplaced", () => {
+    const out = incumbentDecisions(
+      [
+        inc({ number: 9, milestone: null, labels: ["engine"] }),
+        inc({ number: 10, milestone: "Focus: hooks" }),
+      ],
       "Ready",
       scope("Zqengine Phase 6"),
     );
-    expect(d.demote, "label-only work never holds a Ready slot").toBe(true);
-    if (d.demote) {
-      expect(d.why).toContain("no milestone");
-      expect(d.to, "the destination is laneFor's backwards lane").toBe(
-        laneFor({ kind: "issue_blocked_in_ready" }).lane!,
-      );
+    expect(out.map(d => d.demote), "ADR-035 decision 4: no pre-emption, and no milestone is no longer a reason").toEqual([
+      false,
+      false,
+    ]);
+    for (const d of out) {
+      expect(d.why).toContain("unplaced");
+      expect(d.why, "never the placed-phase sentence for a card no phase places").not.toContain("in a placed phase");
     }
+  });
+
+  test("ADR-035 row 1a: an unplaced card that carries needs-criterion or the status-view label is demoted, with THAT reason", () => {
+    for (const label of [NEEDS_CRITERION_LABEL, STATUS_VIEW_LABEL]) {
+      const [d] = incumbentDecisions(
+        [inc({ number: 9, milestone: null, labels: [label] })],
+        "Ready",
+        scope("Zqengine Phase 6"),
+      );
+      expect(d.demote, `${label} holds an unplaced card out of Ready`).toBe(true);
+      if (d.demote) {
+        expect(d.why).toContain(label);
+        expect(d.why, "the old reason said it has no milestone").not.toContain("no milestone");
+        expect(d.to, "the destination is laneFor's backwards lane").toBe(
+          laneFor({ kind: "issue_blocked_in_ready" }).lane!,
+        );
+      }
+    }
+  });
+
+  test("ADR-035 row 1a: a PLACED needs-criterion carrier in Ready is untouched (ADR-035 decision 3)", () => {
+    const [d] = incumbentDecisions(
+      [inc({ number: 3202, milestone: "Zqengine Phase 7", labels: [NEEDS_CRITERION_LABEL] })],
+      "Ready",
+      scope("Zqengine Phase 7"),
+    );
+    expect(d.demote).toBe(false);
   });
 
   test("#2430: a card carrying the expedite label stays wherever it comes from", () => {
@@ -2760,7 +2826,7 @@ describe("#2430: Ready's incumbents are held to a placed phase", () => {
     expect(d.demote, "the expedite lane is the one way in for unplaced work").toBe(false);
   });
 
-  test("#2430: with no focus at all, placed and expedite work stay and unplaced work goes", () => {
+  test("#2430 / ADR-035 row 1a: with no focus at all, placed, expedite and unplaced work all stay", () => {
     const out = incumbentDecisions(
       [
         inc({ number: 1, milestone: "Zqengine Phase 6" }),
@@ -2770,7 +2836,11 @@ describe("#2430: Ready's incumbents are held to a placed phase", () => {
       "Ready",
       scope(null),
     );
-    expect(out.map(d => d.demote), "the decision no longer reads the focus").toEqual([false, false, true]);
+    expect(out.map(d => d.demote), "the decision no longer reads the focus, and unplaced work stays").toEqual([
+      false,
+      false,
+      false,
+    ]);
   });
 
   test("#2430: a blocked card is demoted ONCE, for the blocker, whatever its phase", () => {
