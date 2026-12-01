@@ -7,7 +7,7 @@
  * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30T14:03:33Z
  * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30T14:03:33Z --until 2026-12-01T08:24:26Z
  * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30 --repo owner/name --limit 300
- * bun scripts/pre-pr-evidence-reading.ts --from saved.json     # gh pr list's JSON, saved
+ * bun scripts/pre-pr-evidence-reading.ts --from saved.json --limit 300   # gh pr list's JSON, saved with -L 300
  * ```
  *
  * `--criterion` names the artefact's criterion (default `CRC-A1`), `--project`
@@ -15,8 +15,8 @@
  * directory). The reading is `lib/pre-pr-evidence-reading.ts`; this fetches
  * and prints. It exits 0 on a MEASURED reading whatever it reads, because it
  * is a reading and not a gate, and non-zero when the reading could not be
- * taken: no start, a fetch that failed, a page that filled its limit, or a
- * window where nothing owed the artefact.
+ * taken: no start, a fetch that failed, a page that filled its limit, a saved
+ * page with no limit, or a window where nothing owed the artefact.
  *
  * ## The window is named by its ends, not by a count
  *
@@ -26,12 +26,20 @@
  * what a re-take passes. Each bound is a date, or a date and time with an
  * explicit zone (`windowBound`), and a page that fills `--limit` is refused
  * rather than read as the whole window.
+ *
+ * ## A saved page names the limit it was saved with
+ *
+ * gh's JSON records no page size, and `gh pr list` with no `-L` stops at 30,
+ * so a saved file cut short looks exactly like a whole window. `--from`
+ * therefore needs `--limit`, the `-L` the file was saved with, and the page is
+ * checked against it exactly as a fetched page is (#3269).
  */
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import {
+  GITHUB_SEARCH_CAP,
   parseGhPrList,
   readPrePrEvidence,
   renderPrePrEvidenceReading,
@@ -41,6 +49,9 @@ import { testCommandDecision } from "../lib/test-command.ts";
 
 /** The one exit code every refusal routes through. */
 export const UNMEASURED_EXIT = 1;
+
+/** The page size a fetch asks for when `--limit` is not passed. A saved page has no default. */
+const DEFAULT_LIMIT = 200;
 
 function refuse(message: string): never {
   process.stderr.write(`pre-pr-evidence-reading: UNMEASURED: ${message}\n`);
@@ -52,13 +63,13 @@ interface Args {
   until?: string;
   from?: string;
   repo?: string;
-  limit: number;
+  limit?: number;
   criterion: string;
   project: string;
 }
 
 function parseArgs(argv: readonly string[]): Args {
-  const out: Args = { limit: 200, criterion: "CRC-A1", project: process.cwd() };
+  const out: Args = { criterion: "CRC-A1", project: process.cwd() };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]!;
     const value = argv[i + 1];
@@ -74,7 +85,9 @@ function parseArgs(argv: readonly string[]): Args {
       const n = Number(value);
       if (!Number.isInteger(n) || n < 1) refuse(`--limit must be a whole number above 0, not "${value}"`);
       // GitHub's search returns at most 1000 results, so a larger page never fills and a truncated window reads MEASURED.
-      if (n > 1000) refuse(`--limit must be 1000 or less, GitHub's search cap, not ${n}: narrow the window with --since and --until instead`);
+      if (n > GITHUB_SEARCH_CAP) {
+        refuse(`--limit must be ${GITHUB_SEARCH_CAP} or less, GitHub's search cap, not ${n}: narrow the window with --since and --until instead`);
+      }
       out.limit = n;
     } else refuse(`unknown argument "${flag}"`);
   }
@@ -93,6 +106,12 @@ function parseArgs(argv: readonly string[]): Args {
   if (out.from === undefined && out.since === undefined) {
     refuse("pass --since <ISO time> to name the window's start, or --from <file> to read a saved one");
   }
+  if (out.from !== undefined && out.limit === undefined) {
+    refuse(
+      "--from needs --limit, the -L the file was saved with: a saved page records no limit, and gh pr list " +
+        "with no -L stops at 30, so a page cut short would read as the whole window",
+    );
+  }
   return out;
 }
 
@@ -100,7 +119,7 @@ function fetchMerged(args: Args): unknown {
   const gh = [
     "pr", "list", "--state", "merged",
     "--search", args.until === undefined ? `merged:>=${args.since}` : `merged:${args.since}..${args.until}`,
-    "-L", String(args.limit),
+    "-L", String(args.limit ?? DEFAULT_LIMIT),
     "--json", "number,mergedAt,body,files,changedFiles,author",
     ...(args.repo ? ["-R", args.repo] : []),
   ];
@@ -144,8 +163,8 @@ try {
 const reading = readPrePrEvidence(parsed.prs, args.criterion, testCommand, {
   since: args.since,
   until: args.until,
-  // A saved file is the window as written, so only a fetched page can fall short of its start.
-  limit: args.from === undefined ? args.limit : undefined,
+  // A saved page is checked against the -L it was saved with, as a fetched page is against the one it asked for.
+  limit: args.limit ?? DEFAULT_LIMIT,
   malformed: parsed.malformed,
 });
 process.stdout.write(renderPrePrEvidenceReading(reading));

@@ -57,6 +57,12 @@ export interface MalformedPullRequest {
 
 export type PullRequestRead = "shown" | "missing" | "exempt" | "unmeasured";
 
+/**
+ * GitHub's search returns at most this many results, whatever page size was
+ * asked for, so a page that holds this many may be cut even under a larger limit.
+ */
+export const GITHUB_SEARCH_CAP = 1000;
+
 export interface PullRequestReadRow {
   readonly number: number;
   readonly mergedAt: string;
@@ -92,7 +98,10 @@ export interface ReadingOptions {
   readonly since?: string;
   /** Pull requests merged after this ISO time are dropped, so a reading names both ends of its cohort. */
   readonly until?: string;
-  /** The page size the source was fetched with. A page that filled it may not reach back to `since`. */
+  /**
+   * The page size the source was fetched with. A page that filled it, or
+   * filled `GITHUB_SEARCH_CAP` when the limit is larger, may not reach back to `since`.
+   */
   readonly limit?: number;
   /** Elements the parser could not read; each is an unmeasured row. */
   readonly malformed?: readonly MalformedPullRequest[];
@@ -198,13 +207,18 @@ export function readPrePrEvidence(
 
   const counted = { criterion, testCommand, rows, owed, shown, missing, exempt, unmeasured, streak };
   const total = prs.length + (options.malformed?.length ?? 0);
-  if (options.limit !== undefined && total >= options.limit) {
+  // A caller's limit above the cap would never fill, so a page GitHub cut would read as the whole window.
+  const capped = options.limit !== undefined && options.limit >= GITHUB_SEARCH_CAP;
+  const fill = options.limit === undefined ? undefined : Math.min(options.limit, GITHUB_SEARCH_CAP);
+  if (fill !== undefined && total >= fill) {
     return {
       ...counted,
       reading: "UNMEASURED",
-      reason:
-        `the page held ${total} pull requests, its limit of ${options.limit}, so it may not reach back to the ` +
-        `start of the window. Raise the limit.`,
+      reason: capped
+        ? `the page held ${total} pull requests, GitHub's search cap of ${GITHUB_SEARCH_CAP} (the limit was ` +
+          `${options.limit}), so it may not reach back to the start of the window. Narrow the window with its start and end.`
+        : `the page held ${total} pull requests, its limit of ${options.limit}, so it may not reach back to the ` +
+          `start of the window. Raise the limit.`,
     };
   }
   if (owed === 0) {
