@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { NAMES_NONE, criteriaNamedBy } from "../lib/board-mirror";
+import { STATUS_VIEW_LABEL } from "../lib/board-ready-rule";
 import { ladderReport } from "../lib/work-status";
 import {
   LIST_LIMIT,
@@ -498,6 +499,72 @@ describe("#2097: publish writes only the marked pinned issue", () => {
     expect(r.ok).toBe(false);
     expect(r.message).toContain("UNMEASURED");
     expect(b.calls.some(c => c[0] === "issue")).toBe(false);
+  });
+});
+
+/**
+ * SC-2831 (ADR-035 decision 8): the status view is not work, and a label says so.
+ *
+ * Mutants: labelling only a newly created issue leaves the edit fixture's
+ * issue unlabelled; skipping the label's creation fails the add on a
+ * repository that does not define it yet (the fake refuses `--add-label` for
+ * an undefined label, as `gh` does).
+ */
+describe("SC-2831: publishing puts the status-view label on its own issue", () => {
+  const body = `${STATUS_MARKER}\nhello\n`;
+  const fake = (pinned: unknown) => {
+    const calls: string[][] = [];
+    const defined = new Set<string>();
+    const gh = (args: string[]) => {
+      calls.push(args);
+      if (args[0] === "api" && args[1] === "graphql") return { ok: true as const, out: JSON.stringify(pinned) };
+      if (args[0] === "label" && args[1] === "create") {
+        defined.add(args[2]);
+        return { ok: true as const, out: "" };
+      }
+      const wanted = args.flatMap((a, i) => (a === "--add-label" || a === "--label" ? [args[i + 1]] : []));
+      for (const l of wanted) {
+        if (!defined.has(l)) return { ok: false as const, why: `gh issue exited 1: '${l}' not found` };
+      }
+      if (args[0] === "issue" && args[1] === "create") return { ok: true as const, out: "https://github.com/o/r/issues/42\n" };
+      return { ok: true as const, out: "" };
+    };
+    return { gh, calls };
+  };
+  const pinnedWith = (...issues: { number: number; body: string }[]) => ({
+    data: { repository: { pinnedIssues: { nodes: issues.map(issue => ({ issue })) } } },
+  });
+
+  test("an existing, unlabelled status issue gets the label, in a repository that does not define it yet", () => {
+    const { gh, calls } = fake(pinnedWith({ number: 2106, body: `${STATUS_MARKER}\nold` }));
+    expect(publish(body, "o/r", "t", gh)).toEqual({ ok: true, message: "updated #2106" });
+    const create = calls.findIndex(c => c[0] === "label" && c[1] === "create");
+    const edit = calls.findIndex(c => c[0] === "issue" && c[1] === "edit");
+    expect(create, "the label is created before it is added").toBeGreaterThanOrEqual(0);
+    expect(create).toBeLessThan(edit);
+    expect(calls[create]).toContain(STATUS_VIEW_LABEL);
+    expect(calls[create], "created with --force, so a defined label is not an error").toContain("--force");
+    expect(calls[edit]).toEqual(expect.arrayContaining(["--add-label", STATUS_VIEW_LABEL]));
+  });
+
+  test("a newly created status issue carries it too", () => {
+    const { gh, calls } = fake(pinnedWith());
+    expect(publish(body, "o/r", "t", gh).ok).toBe(true);
+    const made = calls.find(c => c[0] === "issue" && c[1] === "create")!;
+    expect(made).toEqual(expect.arrayContaining(["--label", STATUS_VIEW_LABEL]));
+  });
+
+  test("a label that cannot be created refuses before any write to the issue", () => {
+    const calls: string[][] = [];
+    const gh = (args: string[]) => {
+      calls.push(args);
+      if (args[0] === "api") return { ok: true as const, out: JSON.stringify(pinnedWith({ number: 9, body })) };
+      if (args[0] === "label") return { ok: false as const, why: "gh label exited 1: forbidden" };
+      return { ok: true as const, out: "" };
+    };
+    const r = publish(body, "o/r", "t", gh);
+    expect(r.ok, "an unlabelled status issue would be admitted to Ready by the wider predicate").toBe(false);
+    expect(calls.some(c => c[0] === "issue")).toBe(false);
   });
 });
 

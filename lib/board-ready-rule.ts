@@ -256,6 +256,15 @@ export function familyRank(milestone: string | null, enginePrefix: string | null
 /** Which source placed an issue — or that nothing did. */
 export type PlacementTier = "NEXT" | "PHASE" | "UNPLACED";
 
+/**
+ * The label `scripts/status-view.ts` puts on the issue it publishes (ADR-035
+ * decision 8). The pinned status view is open, unplaced and unassigned but it
+ * is not work, so the one scope predicate holds an unplaced card carrying it
+ * out of Ready. Declared here, imported by the status view: the name is
+ * rungate's own artifact and must exist in exactly one file.
+ */
+export const STATUS_VIEW_LABEL = "status-view";
+
 /** What the expedite label did, and why — `UNCONFIGURED` when the tree names none. */
 export type WorkNextStatus = "NONE" | "HONOURED" | "OVER_BOUND" | "UNMEASURED" | "UNCONFIGURED" | "REFUSED";
 
