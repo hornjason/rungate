@@ -48,6 +48,13 @@ export interface IncidentCase {
   /** The pull request that fixed it forward or reverted the cause. */
   fixedBy: number;
   fixKind: FixKind;
+  /**
+   * The issue this row records (#3237). Optional: a row without one keeps
+   * its meaning, which is "the incident whose fix is {@link fixedBy}".
+   * A fix-forward candidate is an issue, and one pull request may close
+   * several, so only a row naming the issue holds it.
+   */
+  issue?: number;
   /** The person who confirmed the case. `null` until one has. */
   confirmedBy: string | null;
 }
@@ -74,6 +81,11 @@ function rowProblems(raw: unknown, at: number): string[] {
   }
   if (!isPrNumber(r.fixedBy)) out.push(`${name}: fixedBy must be the number of the fixing or reverting pull request`);
   if (!FIX_KINDS.includes(r.fixKind as FixKind)) out.push(`${name}: fixKind must be one of ${FIX_KINDS.join(", ")}`);
+  // Optional, but a present one must name an issue: `issue: null` or `0` is
+  // a row claiming to record an issue and naming none (#3237).
+  if ("issue" in r && !isPrNumber(r.issue)) {
+    out.push(`${name}: issue must be the number of the issue it records, or absent`);
+  }
   // Present and null is a statement: nobody has confirmed it yet. Absent
   // (undefined) is not, and neither is a blank, which names no person.
   if (r.confirmedBy !== null && !isText(r.confirmedBy)) {
@@ -450,7 +462,10 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
         fixKind: "fix-forward",
         fixedBy: merged,
         cause: { from: "none" },
-        inSet: merged.some(n => fixedInSet.has(n)),
+        // A row naming an issue holds that issue and no other, even one
+        // sharing its fixing pull request. A row naming none holds by the
+        // fixing pull request, as it did before the field existed (#3237).
+        inSet: input.set.some(row => (row.issue === undefined ? merged.includes(row.fixedBy) : row.issue === i.number)),
       });
     }
     searched.push(
