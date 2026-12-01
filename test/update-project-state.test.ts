@@ -1155,6 +1155,9 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("UNMEASURED");
     expect(r.out).toContain("not a commit and an instant");
+    // Cleared, so the new session is stamped afresh rather than keeping a non-measurement (round 4).
+    expect(read().session.base).toBe(origin);
+    expect(read().session.written_at).toMatch(/^\d{4}-/);
   });
 
   it("a stamp this session wrote on an earlier uncommitted run keeps its first instant", () => {

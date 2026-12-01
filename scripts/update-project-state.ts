@@ -591,7 +591,7 @@ if (misdated.length > 0) {
  * #2801: stamp a session the first time it is written, from git and the clock.
  *
  * "New" is read, not typed: the record committed at HEAD carries a different
- * `session.number`. A session already stamped keeps its stamp, and a session
+ * `session.number`. A session already stamped keeps its stamp (unless it is the stamp HEAD carries on another number, which is the previous session's span and is restamped), and a session
  * HEAD already carries is left alone, so a later run never moves a span. Both
  * fields are written together or not at all: `written_at` without `base` would
  * read as a measured span with no start.
@@ -604,10 +604,13 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
   if (s === undefined) return null;
   // Half a stamp is never completed (a span read from it would be a guess), and never silent.
   if ((s.base === undefined) !== (s.written_at === undefined)) return "the session carries only one of base and written_at";
-  const stamped = s.base !== undefined;
-  // A null or non-sha stamp is a non-measurement, not a span to keep (round 3).
+  let stamped = s.base !== undefined;
+  // A null or non-sha stamp is a non-measurement, not a span to keep: it is cleared, and the session is stamped afresh if it is new (round 4).
   if (stamped && (typeof s.base !== "string" || !/^[0-9a-f]{40}$/.test(s.base) || typeof s.written_at !== "string" || Number.isNaN(Date.parse(s.written_at)))) {
-    return "the session's base and written_at are not a commit and an instant";
+    s.base = undefined;
+    s.written_at = undefined;
+    stamped = false;
+    console.warn("project-state: session stamp UNMEASURED — the session's base and written_at are not a commit and an instant, so they were cleared.");
   }
   // The record is a few hundred KB and grows; a 1 MiB default buffer would truncate it to an unreadable error.
   const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024, env: withoutAmbientGitOverrides() });
