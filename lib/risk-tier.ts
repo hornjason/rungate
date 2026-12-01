@@ -747,14 +747,21 @@ export function ceilingsFromEvidence(
   return result("MEASURED");
 }
 
-/** The line a reading carries when its LOW ceiling is not the strict rung, saying what moved it. */
+/**
+ * The line a reading carries about its LOW ceiling: why the record could not
+ * be read, or what moved the ceiling off the strict rung. An unreadable record
+ * says so, and is not mistaken for no record. No record, or a record that
+ * moved nothing, carries no line.
+ */
 function ceilingNote(read: EvidenceCeilings): string | null {
+  if (read.evidence === "UNMEASURED") return read.detail.join(" ");
   const low = read.tiers.low;
   if (low.step === STRICT_STEP) return null;
   return (
     `The LOW ceiling is ${read.low.maxFiles} file(s) and ${read.low.maxLines} line(s), ` +
     `rung ${low.step} of ${LOW_LADDER.length - 1}, loosened by recorded outcomes: ` +
-    `${low.outcomes} LOW merge(s) read, each counted once it stood ${SETTLE_DAYS} day(s), ` +
-    `and no revert since the ceiling was last strict.`
+    `each rung took ${CLEAN_OUTCOMES_PER_STEP} LOW merge(s) that stood ${SETTLE_DAYS} day(s) without a revert, ` +
+    `${low.outcomes} LOW merge(s) were read in all, settled or not, ` +
+    `and no revert has landed since the ceiling was last strict.`
   );
 }

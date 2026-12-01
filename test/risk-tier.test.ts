@@ -797,6 +797,27 @@ const EVIDENCE_GUARDS: readonly EvidenceGuard[] = [
     replace: "const rung = (maxFiles: number, maxLines: number): TierCeiling => ({ maxFiles, maxLines });",
     mutant: [false, 50, "low"],
   },
+  {
+    // Round 2 of the AI review of #3217: the reading dropped the evidence
+    // detail, so an unreadable record and no record read the same.
+    name: "EV-21: an unreadable record says so in the reading, and no record says nothing",
+    observe: m => {
+      const unread: OutcomeRecord = {
+        reading: "UNMEASURED",
+        unmeasuredReasons: ["REF_UNREAD"],
+        commands: [],
+        asOf: LONG_AFTER,
+        outcomes: [],
+      };
+      const says = (r: { detail: readonly string[] }) => r.detail.some(d => d.includes("outcome record"));
+      const r = m.classifyChange(SIX_FILES, unread);
+      return [r.tier, says(r), r.detail.some(d => d.includes("REF_UNREAD")), says(m.classifyChange(SIX_FILES))];
+    },
+    real: ["medium", true, true, false],
+    find: '  if (read.evidence === "UNMEASURED") return read.detail.join(" ");',
+    replace: "",
+    mutant: ["medium", false, false, false],
+  },
 ];
 
 describe("#3105: tiers start strict and loosen with evidence", () => {
@@ -915,5 +936,22 @@ describe("#3105: tiers start strict and loosen with evidence", () => {
     const said = r.detail.join("\n");
     expect(said).toContain(`${LOW_LADDER[1]!.maxFiles} file(s)`);
     expect(said).toContain("recorded outcomes");
+  });
+
+  test("EV-22: the loosened note does not count unsettled merges as settled ones", () => {
+    // Round 2 of the AI review of #3217: N settled LOW merges then five more,
+    // none of them settled by `asOf`. The first lands a full settle after the
+    // N-th, so the N-th has stood by then; the other four land an hour apart.
+    // The note used to print N + 5 merges "each counted once it stood" the settle.
+    const settled = cleanLow(N);
+    const fresh = [...cleanLow(1), ...cleanLow(4, 3_600_000)];
+    const asOf = new Date(Date.parse(fresh[fresh.length - 1]!.date) + 3_600_000).toISOString();
+    const rec = recorded([...settled, ...fresh], asOf);
+    const read = ceilingsFromEvidence(rec);
+    expect([read.tiers.low.step, read.tiers.low.clean, read.tiers.low.outcomes]).toEqual([1, 0, N + 5]);
+    const said = classifyChange(SIX_FILES, rec).detail.join("\n");
+    expect(said).toContain(`each rung took ${N} LOW merge(s) that stood ${SETTLE_DAYS} day(s) without a revert`);
+    expect(said).toContain(`${N + 5} LOW merge(s) were read in all, settled or not`);
+    expect(said).not.toContain("each counted once it stood");
   });
 });
