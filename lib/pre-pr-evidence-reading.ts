@@ -22,7 +22,7 @@
  * never disagree with the annotation `closing-references` prints. A pull
  * request is exempt when the check finds nothing missing even from an empty
  * body: every exemption it has (`owesNoClosingReference`, docs/adr only) is
- * decided by the paths and the author, never the body, and no artefact can be
+ * decided by the paths, their count and the author, never the body, and no artefact can be
  * shown by an empty body. A criterion the check has no rule for therefore
  * reads every pull request exempt, and the reading says so by name instead of
  * printing a rate of nothing.
@@ -112,7 +112,7 @@ function readOne(pr: MergedPullRequest, criterion: string, testCommand: string):
       detail: `GitHub counts ${pr.changedFiles} changed files and the list held ${pr.changedPaths.length}, so whether it is exempt was never read`,
     };
   }
-  const input = { body: pr.body, changedPaths: pr.changedPaths, author: pr.author, testCommand };
+  const input = { body: pr.body, changedPaths: pr.changedPaths, author: pr.author, testCommand, filesTotal: pr.changedFiles };
   if (!names(prePrEvidenceViolations({ ...input, body: "" }), criterion)) return { ...at, read: "exempt" };
   return { ...at, read: names(prePrEvidenceViolations(input), criterion) ? "missing" : "shown" };
 }

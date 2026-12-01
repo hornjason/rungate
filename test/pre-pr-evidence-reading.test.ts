@@ -69,6 +69,16 @@ describe("what the reading counts", () => {
     expect(readPrePrEvidence(window, A1, "npm test").missing).toEqual([1, 2]);
   });
 
+  test("each criterion is read by its own violation: output with no review section is shown for one and missing for the other", () => {
+    const A2 = "CRC-A2";
+    const window = [pr(1, true)];
+    expect(readPrePrEvidence(window, A1, CMD).rows[0]!.read).toBe("shown");
+    expect(readPrePrEvidence(window, A2, CMD).rows[0]!.read).toBe("missing");
+    const reviewed = [pr(2, false, { body: `${MISSING_BODY}\n## Pre-PR review\n\nNo findings.\n` })];
+    expect(readPrePrEvidence(reviewed, A1, CMD).rows[0]!.read).toBe("missing");
+    expect(readPrePrEvidence(reviewed, A2, CMD).rows[0]!.read).toBe("shown");
+  });
+
   test("a session record and an ADR-only pull request are exempt, counted apart from the owing ones", () => {
     const r = readPrePrEvidence([pr(1, false, SESSION_RECORD), pr(2, true), pr(3, false, ADR_ONLY)], A1, CMD);
     expect(r.owed).toBe(1);
