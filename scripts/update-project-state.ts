@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
-import { execSync } from "child_process";
+import { execSync, spawnSync } from "child_process";
 
 /** How many sessions the handoff shows. One site, so the count can be mutated. */
 const RENDERED_SESSIONS = 3;
@@ -64,6 +64,14 @@ interface CurrentSession {
   issues_closed?: readonly (number | string)[];
   /** #3004: the pull requests the session merged, so their count is derived like the issues'. */
   prs_merged?: readonly (number | string)[];
+  /**
+   * #2801: where `origin/main` stood when this session was first written, and
+   * when. Stamped by the writer, never typed: a span is read from one record's
+   * `base` to the next's, so a PR that merges while a write PR is open falls
+   * in exactly one span.
+   */
+  base?: string;
+  written_at?: string;
 }
 
 /** The English numbers from zero to nineteen, by value. */
@@ -576,6 +584,43 @@ if (misdated.length > 0) {
   for (const reason of misdated) console.error(`project-state: ${reason}`);
   console.error(`project-state: nothing was written.`);
   process.exit(PROJECT_STATE_REFUSE_EXIT);
+}
+
+/**
+ * #2801: stamp a session the first time it is written, from git and the clock.
+ *
+ * "New" is read, not typed: the record committed at HEAD carries a different
+ * `session.number`. A session already stamped keeps its stamp, and a session
+ * HEAD already carries is left alone, so a later run never moves a span. Both
+ * fields are written together or not at all: `written_at` without `base` would
+ * read as a measured span with no start.
+ *
+ * What git cannot answer (no repository, no committed record, no `origin/main`)
+ * is UNMEASURED, said once on stderr, and never a refusal: the stamp is an
+ * input to a later check, so its absence is that check's UNMEASURED to report.
+ */
+function stampNewSession(s: CurrentSession | undefined): string | null {
+  if (s === undefined || s.base !== undefined || s.written_at !== undefined) return null;
+  const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8" });
+  const committed = git("show", "HEAD:project-state.json");
+  if (committed.status !== 0) return "no record is committed at HEAD to compare the session with";
+  let previous: unknown;
+  try {
+    previous = (JSON.parse(committed.stdout) as { session?: { number?: unknown } }).session?.number;
+  } catch {
+    return "the record committed at HEAD is not JSON";
+  }
+  if (previous === s.number) return null;
+  const origin = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}");
+  const sha = origin.stdout.trim();
+  if (origin.status !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return "origin/main does not resolve";
+  s.base = sha;
+  s.written_at = new Date().toISOString();
+  return null;
+}
+const unstamped = stampNewSession(state.session);
+if (unstamped !== null) {
+  console.warn(`project-state: session stamp UNMEASURED — ${unstamped}, so session.base and session.written_at are not set.`);
 }
 
 // Sync SC status from spec files (promote-only: specs can mark done, never undo)

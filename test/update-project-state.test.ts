@@ -24,11 +24,11 @@
  *
  * Guarded by `test/project-state-suite-isolation.test.ts`.
  */
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "fs";
 import { join } from "path";
 import { spawnSync } from "child_process";
-import { makeProjectStateTempRoot, type ProjectStateTempRoot } from "./helpers/project-state-temp-root";
+import { gitInitTempRoot, makeProjectStateTempRoot, type ProjectStateTempRoot, type TempRootGit } from "./helpers/project-state-temp-root";
 import { PROJECT_STATE_ZONE, RENDERED_PRIORITIES_MAX, boundedPriorities, projectStateDay } from "../lib/project-state-shape";
 import { localCalendarDay } from "../lib/local-calendar-day";
 
@@ -1033,5 +1033,112 @@ describe("update-project-state", () => {
     expect(status, out).toBe(0);
     expect(out).toContain("rendered 1 of 1 session(s)");
     expect(out, "the summary does not say which session reached the file").toContain("2026-10-17");
+  });
+});
+
+// #2801 (piece 1 of the split): the writer stamps the span a session covers.
+// `base` is origin/main when the session first appears; `written_at` is the
+// instant. A later check reads a span as (previous base, base].
+describe("update-project-state: the session stamp (#2801)", () => {
+  const BASE_SHA = /^[0-9a-f]{40}$/;
+  let t: ProjectStateTempRoot;
+  let g: TempRootGit;
+  let origin: string;
+
+  const record = (number: number, extra: Record<string, unknown> = {}) => ({
+    updated: "2026-01-01",
+    notes: "",
+    priorities: [],
+    phases: [],
+    sessions: [{ date: "2026-10-17 session 48", items: ["x"] }],
+    session: { number, date: projectStateDay(), summary: "s", suite: "green", ...extra },
+  });
+  const put = (state: unknown) => writeFileSync(join(t.root, "project-state.json"), JSON.stringify(state, null, 2));
+  const read = () => JSON.parse(readFileSync(join(t.root, "project-state.json"), "utf-8"));
+  const run = (...args: string[]) => {
+    const r = spawnSync("bun", [t.script, ...args], { cwd: t.root, encoding: "utf-8", timeout: 20000 });
+    return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  };
+
+  beforeEach(() => {
+    t = makeProjectStateTempRoot("ps-stamp-");
+    g = gitInitTempRoot(t.root);
+    put(record(10));
+    expect(run().status).toBe(0); // render the committed pair
+    const head = g.commit("session 10");
+    // origin/main is a commit the test chose, deliberately not HEAD.
+    writeFileSync(join(t.root, "other.txt"), "x");
+    origin = g.commit("origin side");
+    g.setOriginMain(origin);
+    g.git("reset", "-q", "--hard", head);
+  });
+  afterEach(() => t?.cleanup());
+
+  test("a session new against HEAD is stamped with origin/main and the instant", () => {
+    put(record(11));
+    const before = Date.now();
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    const s = read().session;
+    expect(s.base, "base is not origin/main").toBe(origin);
+    expect(s.base).toMatch(BASE_SHA);
+    expect(s.base, "base was read from HEAD, not origin/main").not.toBe(g.git("rev-parse", "HEAD"));
+    const at = Date.parse(s.written_at);
+    expect(Number.isNaN(at), `written_at ${s.written_at} is not an instant`).toBe(false);
+    expect(at).toBeGreaterThanOrEqual(before - 1000);
+    expect(at).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+
+  test("a session HEAD already carries is not stamped", () => {
+    put(record(10));
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(read().session.base).toBeUndefined();
+    expect(read().session.written_at).toBeUndefined();
+  });
+
+  test("a stamp is never overwritten, by this run or the next", () => {
+    put(record(11, { base: "a".repeat(40), written_at: "2026-11-01T00:00:00.000Z" }));
+    expect(run().status).toBe(0);
+    expect(read().session.base).toBe("a".repeat(40));
+    expect(read().session.written_at).toBe("2026-11-01T00:00:00.000Z");
+
+    put(record(11));
+    run();
+    const first = read().session;
+    g.setOriginMain(g.git("rev-parse", "HEAD")); // origin/main moves
+    run();
+    expect(read().session, "a second run restamped the session").toEqual(first);
+  });
+
+  test("--check writes nothing, so it stamps nothing", () => {
+    put(record(11));
+    run("--check");
+    expect(read().session.base).toBeUndefined();
+  });
+
+  test("a root git cannot read is reported UNMEASURED and left unstamped, not refused", () => {
+    // No repository at all: the stamp has no HEAD to compare with.
+    const bare = makeProjectStateTempRoot("ps-stamp-bare-");
+    try {
+      writeFileSync(join(bare.root, "project-state.json"), JSON.stringify(record(11), null, 2));
+      const r = spawnSync("bun", [bare.script], { cwd: bare.root, encoding: "utf-8", timeout: 20000 });
+      const out = (r.stdout ?? "") + (r.stderr ?? "");
+      expect(r.status, out).toBe(0);
+      expect(out).toContain("UNMEASURED");
+      expect(JSON.parse(readFileSync(join(bare.root, "project-state.json"), "utf-8")).session.base).toBeUndefined();
+    } finally {
+      bare.cleanup();
+    }
+  });
+
+  test("no origin/main is UNMEASURED, and no written_at is stamped alone", () => {
+    g.git("update-ref", "-d", "refs/remotes/origin/main");
+    put(record(11));
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("UNMEASURED");
+    expect(read().session.base).toBeUndefined();
+    expect(read().session.written_at, "a half stamp: written_at without base").toBeUndefined();
   });
 });
