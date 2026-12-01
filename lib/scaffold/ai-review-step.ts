@@ -5987,10 +5987,10 @@ echo "ai-review replies: re-read just before the adjudicator decides"
  * reading would admit whatever file it named.
  */
 export const AI_REVIEW_CARRY_LINE_JQ =
-  `def oneline: tostring | gsub("[\\r\\n]"; " "); ` +
-  `.[] | "  - [round \\(.round // "unknown")] \\(.${AI_REVIEW_FINDING_FIELDS.file} // "(no file)" | oneline):` +
+  `.[] | "  - [round \\(.round // "unknown")] ` +
+  `\\(.${AI_REVIEW_FINDING_FIELDS.file} // "(no file)" | tostring | gsub("[\\r\\n]"; " ")):` +
   `\\(.${AI_REVIEW_FINDING_FIELDS.line} // "?") [\\(.${AI_REVIEW_FINDING_FIELDS.severity} // "unknown")] — ` +
-  `\\(.${AI_REVIEW_FINDING_FIELDS.summary} // "(no summary)" | oneline)"`;
+  `\\(.${AI_REVIEW_FINDING_FIELDS.summary} // "(no summary)" | tostring | gsub("[\\r\\n]"; " "))"`;
 
 export function buildCarryScript(): string {
   const fence = "```";
