@@ -316,6 +316,18 @@
         "evals/incident-cases/README.md"
       ],
       "issue": 3220
+    },
+    {
+      "owner": "w/3200-rg-w37",
+      "paths": [
+        "lib/crc-reading.ts",
+        "scripts/crc-version-backfill.ts",
+        "test/crc-reading.test.ts",
+        "specs/crc-readings.json",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3200
     }
   ]
 }
