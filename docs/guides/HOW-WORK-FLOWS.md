@@ -177,7 +177,7 @@ the repository, or adopts the one `board.id` names. It gives the project the
 six lanes (Backlog, Ready, In progress, In review, Done, Cancelled), a Criteria
 text field and a board view. It deletes GitHub's "Item closed" and "Pull
 request linked to issue" automations, because `board-flow` owns those
-moves, and its "Auto-add to project" automation when that is on, because its
+moves, and its "Auto-add to project" automation when that is on and the board links only this repository (a shared board keeps it: `board-intake` covers one repository), because its
 filter cannot exclude the update bot and `board-intake` is the one producer
 of items opened from then on (#3280). GitHub's API can only delete a
 workflow, so undoing it means recreating the automation, filter included, on
