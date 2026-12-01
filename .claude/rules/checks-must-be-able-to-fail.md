@@ -55,7 +55,10 @@ one before it — why, per shape:
   read as covered; one of them is dead and nobody can see which. At N sites
   rather than two, **a behavioural suite catches only the last one to
   regress**, so assert the property across the sites instead of repairing
-  them one at a time.
+  them one at a time. **Before collapsing two parsers into one, test that they
+  are one decider:** name an input on which they must disagree for both to be
+  correct. None: one decider, collapse them. One exists: different questions
+  sharing a surface, and collapsing them deletes a guard silently (SC-2547).
 - **A case that goes green under the WRONG fix.** It fails today, for a true
   reason, against exactly what it is pointed at. It also stops failing under
   the cheapest repair somebody reaches for — so it certifies the regression

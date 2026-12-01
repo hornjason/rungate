@@ -683,7 +683,9 @@ acceptance test, so it is also the honest answer to *when is the engine done*
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
-- [ ] SC-2832: When an issue is opened or edited, `plan-issues --place` places that issue alone: if its body names criteria an opted-in spec places in one phase, it moves into that phase's milestone by the same decider the push to `specs/` runs, and a closed milestone is never a target, so the issue is left where it is and named rather than moved or refused (ADR-035)
+- [x] SC-2832: When an issue is opened or edited, `plan-issues --place` places that issue alone: if its body names criteria an opted-in spec places in one phase, it moves into that phase's milestone by the same decider the push to `specs/` runs, and a closed milestone is never a target, so the issue is left where it is and named rather than moved or refused (ADR-035)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       needs: test
       placement: Phase 7
+      proved-by: test/criterion-label-workflow.test.ts "SC-2832: an issue is placed from its criterion when it is opened or edited (ADR-035)"
+      fingerprint: 632ff679
