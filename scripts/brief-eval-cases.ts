@@ -39,10 +39,15 @@ export interface Run {
   cases: string[];
 }
 
-/** The briefs that lost at least one line, from `git diff --numstat` text. Sorted, once each. */
+/**
+ * The briefs that lost at least one line, from `git diff --numstat -z` text
+ * (NUL-terminated entries: without -z git quotes a path with a space or a
+ * non-ASCII letter, and a quoted path would be read as "not a brief"). Sorted,
+ * once each.
+ */
 export function briefsThatLostALine(numstat: string): string[] {
   const briefs = new Set<string>();
-  for (const line of numstat.split("\n")) {
+  for (const line of numstat.split("\0")) {
     if (line === "") continue;
     const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
     if (!m) throw new Error(`not a numstat line: ${JSON.stringify(line)}`);
@@ -91,7 +96,7 @@ function main(argv: string[]): number {
   const head = arg(argv, "--head") ?? "HEAD";
   const project = arg(argv, "--project") ?? process.cwd();
 
-  const diff = spawnSync("git", ["diff", "--numstat", "--no-renames", `${base}...${head}`, "--", BRIEFS_DIR], { cwd: project, encoding: "utf-8" });
+  const diff = spawnSync("git", ["diff", "--numstat", "-z", "--no-renames", `${base}...${head}`, "--", BRIEFS_DIR], { cwd: project, encoding: "utf-8" });
   if (diff.status !== 0) {
     console.error(`brief-eval-cases: git diff ${base}...${head} failed, so no brief was read: ${(diff.stderr || String(diff.error)).trim()}`);
     return REFUSE_EXIT;

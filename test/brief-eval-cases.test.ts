@@ -33,38 +33,49 @@ function tmp(): string {
   return d;
 }
 
-describe("briefsThatLostALine reads `git diff --numstat`", () => {
+/** `git diff --numstat -z` text: NUL-terminated entries. */
+const z = (lines: string) => lines.replaceAll("\n", "\0");
+
+describe("briefsThatLostALine reads `git diff --numstat -z`", () => {
   test("a brief with a deleted line is named", () => {
-    expect(briefsThatLostALine("0\t3\ttemplates/agent-briefs/aditi.md\n")).toEqual(["aditi"]);
+    expect(briefsThatLostALine(z("0\t3\ttemplates/agent-briefs/aditi.md\n"))).toEqual(["aditi"]);
   });
 
   test("a modified line counts: the old wording is removed", () => {
-    expect(briefsThatLostALine("1\t1\ttemplates/agent-briefs/marcus.md\n")).toEqual(["marcus"]);
+    expect(briefsThatLostALine(z("1\t1\ttemplates/agent-briefs/marcus.md\n"))).toEqual(["marcus"]);
   });
 
   test("a brief that only gained lines is not named", () => {
-    expect(briefsThatLostALine("12\t0\ttemplates/agent-briefs/aditi.md\n")).toEqual([]);
+    expect(briefsThatLostALine(z("12\t0\ttemplates/agent-briefs/aditi.md\n"))).toEqual([]);
   });
 
   test("a file outside the briefs directory is not named", () => {
-    expect(briefsThatLostALine("0\t9\tlib/other.ts\n0\t1\ttemplates/agent-briefs/sub/aditi.md\n")).toEqual([]);
+    expect(briefsThatLostALine(z("0\t9\tlib/other.ts\n0\t1\ttemplates/agent-briefs/sub/aditi.md\n"))).toEqual([]);
   });
 
   test("the shared file is not a brief and has no cases to owe", () => {
-    expect(briefsThatLostALine("0\t4\ttemplates/agent-briefs/_shared.md\n")).toEqual([]);
+    expect(briefsThatLostALine(z("0\t4\ttemplates/agent-briefs/_shared.md\n"))).toEqual([]);
   });
 
   test("several briefs come back sorted and once each", () => {
     const numstat = "0\t1\ttemplates/agent-briefs/rook.md\n0\t2\ttemplates/agent-briefs/aditi.md\n";
-    expect(briefsThatLostALine(numstat)).toEqual(["aditi", "rook"]);
+    expect(briefsThatLostALine(z(numstat))).toEqual(["aditi", "rook"]);
+  });
+
+  test("a path git would quote (a space, a non-ASCII letter) is still read", () => {
+    expect(briefsThatLostALine(z("0\t1\ttemplates/agent-briefs/caf\u00e9 x.md\n"))).toEqual(["caf\u00e9 x"]);
+  });
+
+  test("a wholly deleted brief file counts: every line was removed", () => {
+    expect(briefsThatLostALine(z("0\t40\ttemplates/agent-briefs/rook.md\n"))).toEqual(["rook"]);
   });
 
   test("a binary entry is refused, not read as no removal", () => {
-    expect(() => briefsThatLostALine("-\t-\ttemplates/agent-briefs/aditi.md\n")).toThrow(/binary|numstat/i);
+    expect(() => briefsThatLostALine(z("-\t-\ttemplates/agent-briefs/aditi.md\n"))).toThrow(/binary|numstat/i);
   });
 
   test("a line that is not numstat is refused, not skipped", () => {
-    expect(() => briefsThatLostALine("garbage\n")).toThrow(/numstat/i);
+    expect(() => briefsThatLostALine(z("garbage\n"))).toThrow(/numstat/i);
   });
 });
 
@@ -152,6 +163,17 @@ describe("the command, on a real git history", () => {
     expect(r.out).toBe("");
   });
 
+  test("a removal that landed on the base after the branch point is not this change's", () => {
+    const dir = repo();
+    Bun.spawnSync(["git", "checkout", "-q", "base"], { cwd: dir });
+    writeFileSync(join(dir, "templates", "agent-briefs", "rook.md"), "one\n");
+    for (const a of [["add", "-A"], ["commit", "-q", "-m", "main moves"]]) {
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: dir });
+    }
+    Bun.spawnSync(["git", "checkout", "-q", "change"], { cwd: dir });
+    expect(run(dir, "--base", "base")).toEqual({ code: 0, out: "", err: "" });
+  });
+
   test("a change that only adds lines prints nothing and exits 0", () => {
     const dir = repo();
     writeFileSync(join(dir, "templates", "agent-briefs", "aditi.md"), "one\ntwo\nthree\nfour\n");
@@ -235,6 +257,19 @@ describe(".github/workflows/brief-evals.yml", () => {
     const selecting = steps.map(s => String(s.run ?? "")).filter(r => r.includes("scripts/brief-eval-cases.ts"));
     expect(selecting.length).toBeGreaterThan(0);
     for (const r of selecting) expect(r).toContain("--base");
+  });
+
+  test("the loop fails the job when an eval fails, and does not hand the CLI the glob list", () => {
+    const run = steps.map(s => String(s.run ?? "")).find(r => r.includes("plugin eval")) ?? "";
+    expect(run).toContain("--case");
+    expect(run).toContain("|| status=1");
+    expect(run).toContain('exit "${status}"');
+    expect(run, "claude would inherit the glob file as stdin and could swallow the rest").toMatch(/--max-cost-usd 5[^\n]*< \/dev\/null/);
+  });
+
+  test("a fork's pull request is skipped, and the job says so in its condition", () => {
+    const job = Object.values<any>(wf.jobs)[0];
+    expect(String(job.if)).toContain("github.event.pull_request.head.repo.full_name == github.repository");
   });
 
   test("every `uses:` is pinned to a commit SHA", () => {
