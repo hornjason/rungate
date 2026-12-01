@@ -190,6 +190,34 @@ describe("a window bound is one GitHub's search reads as a time", () => {
     expect(windowBound("Nov 30 2026")).toBeNull();
     expect(windowBound("2026-13-45")).toBeNull();
   });
+
+  test("a day the month does not have is refused, not rolled into the next month", () => {
+    // Bun's Date.parse reads 2026-02-31 as 2026-03-03: the window would start where nobody typed.
+    expect(windowBound("2026-02-31")).toBeNull();
+    expect(windowBound("2026-02-29")).toBeNull();
+    expect(windowBound("2026-04-31T10:00:00Z")).toBeNull();
+    // Hour 24 is ISO for the next day's midnight, the same roll by another name.
+    expect(windowBound("2026-11-30T24:00Z")).toBeNull();
+    expect(windowBound("2028-02-29")).toBe("2028-02-29T00:00:00Z");
+  });
+
+  test("a date-only end bound runs through the day it names, as a date-only start bound begins it", () => {
+    expect(windowBound("2026-12-01", "end")).toBe("2026-12-01T23:59:59Z");
+    expect(windowBound("2026-12-01", "start")).toBe("2026-12-01T00:00:00Z");
+    // A time the caller typed is the time they meant, at either end.
+    expect(windowBound("2026-12-01T08:44:36Z", "end")).toBe("2026-12-01T08:44:36Z");
+    const window = [pr(1, true, { mergedAt: "2026-12-01T03:00:00Z" }), pr(2, true, { mergedAt: "2026-12-02T00:00:00Z" })];
+    const r = readPrePrEvidence(window, A1, CMD, { until: windowBound("2026-12-01", "end")! });
+    expect(r.rows.map(x => x.number)).toEqual([1]);
+  });
+});
+
+describe("a bound the library cannot read is refused, never read as no bound", () => {
+  test("an unparseable since or until throws rather than keeping every row", () => {
+    const window = [pr(1, true, { mergedAt: "2020-01-01T00:00:00Z" })];
+    expect(() => readPrePrEvidence(window, A1, CMD, { since: "yesterday" })).toThrow("since");
+    expect(() => readPrePrEvidence(window, A1, CMD, { until: "soon" })).toThrow("until");
+  });
 });
 
 describe("reading gh's own output", () => {

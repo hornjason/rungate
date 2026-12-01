@@ -79,7 +79,7 @@ function parseArgs(argv: readonly string[]): Args {
   for (const flag of ["since", "until"] as const) {
     const value = out[flag];
     if (value === undefined) continue;
-    const bound = windowBound(value);
+    const bound = windowBound(value, flag === "until" ? "end" : "start");
     if (bound === null) {
       refuse(
         `--${flag} must be a date, or a date and time with a zone, such as 2026-11-30 or ` +

@@ -135,10 +135,19 @@ function byMergeTime(a: PullRequestReadRow, b: PullRequestReadRow): number {
  * `2026-11-30 00:00` pasted into `merged:>=` makes GitHub search the text
  * `00:00` instead, which returned 8 of 69 pull requests and read MEASURED.
  * The result is UTC and whole seconds.
+ *
+ * A day the month does not have is refused: `Date.parse` rolls 2026-02-31
+ * into 3 March, a window nobody typed. So is hour 24, the same roll. A
+ * date-only `end` bound runs through the day it names, so `--since D --until
+ * D` reads all of day D, as GitHub's own `merged:D..D` does.
  */
-export function windowBound(value: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
-  const t = Date.parse(value);
+export function windowBound(value: string, edge: "start" | "end" = "start"): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(T([01]\d|2[0-3]):\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2}))?$/.exec(value);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return null;
+  const t = Date.parse(m[4] === undefined && edge === "end" ? `${value}T23:59:59Z` : value);
   return Number.isNaN(t) ? null : new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -149,8 +158,15 @@ export function readPrePrEvidence(
   testCommand: string,
   options: ReadingOptions = {},
 ): PrePrEvidenceReading {
-  const since = options.since === undefined ? -Infinity : Date.parse(options.since);
-  const until = options.until === undefined ? Infinity : Date.parse(options.until);
+  const bound = (name: "since" | "until", value: string | undefined, open: number) => {
+    if (value === undefined) return open;
+    const t = Date.parse(value);
+    // NaN fails every comparison, so an unread bound would keep every row and still read MEASURED.
+    if (Number.isNaN(t)) throw new Error(`${name} "${value}" is not a time; pass it through windowBound first`);
+    return t;
+  };
+  const since = bound("since", options.since, -Infinity);
+  const until = bound("until", options.until, Infinity);
   // A row with no merge time is kept: dropping it would hide a pull request nobody could read.
   const inWindow = (mergedAt: string | undefined) => {
     if (mergedAt === undefined) return true;
