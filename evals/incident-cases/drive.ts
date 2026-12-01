@@ -6,15 +6,17 @@
  *
  *   bun evals/incident-cases/drive.ts --project . --repo <owner/name> --tag <run> \
  *       --reviewer <id> --findings <dir> [--reviewer-ref HEAD] \
+ *       [--default-ref origin/main] [--unchanged-from <ref>] \
  *       [--deadline-minutes 60] [--poll-seconds 30]
  *   bun evals/incident-cases/drive.ts --project . --repo <owner/name> --tag <run> --sweep-only
  *
  * ## The route (Jason's choice on #1659, 2026-12-01)
  *
  * The deployed reviewer only runs as the `ai-review` job on a pull request,
- * so each case gets one: a draft MEASUREMENT pull request between two
- * branches this script pushes with rungate-bot's token (`RUNGATE_BOT_TOKEN`).
- * A pull request opened with `GITHUB_TOKEN` starts no workflow.
+ * so each case gets one: a draft pull request between two branches this
+ * script pushes with rungate-bot's token (`RUNGATE_BOT_TOKEN`, which needs
+ * the `repo` and `workflow` scopes: the base rewrites a workflow file). A pull
+ * request opened with `GITHUB_TOKEN` starts no workflow.
  *
  * - **base** is the commit just before the causing pull request merged, with
  *   the reviewer under test's `.github/workflows/ai-review.yml` and
@@ -24,12 +26,17 @@
  * - **head** is the causing pull request's merge commit with the same
  *   overlay, committed on top of base. Its diff is the incident's diff.
  *
+ * The reviewer reads the pull request's title and body as its intent, so the
+ * measurement carries the causing pull request's own. `@` mentions, `#`
+ * references and links to github.com are defanged with a zero-width space,
+ * so a daily run notifies nobody and cross-references no issue. Branches are
+ * `measurement/<tag>-c<index>-{base,head}`.
+ *
  * Both trees drop `evals/incident-cases/`, which names the case, and
  * `.github/workflows/reviewer-eval.yml`, so a measurement can never open
- * measurements of its own. An incident whose diff touched any of those paths
- * cannot be replayed under another reviewer without changing what the
- * reviewer reads, so it reads UNMEASURED. Branch names, titles and commit
- * messages carry the run's tag and an index, never the case.
+ * measurements of its own. An incident whose diff touched any of those paths,
+ * renames included, cannot be replayed under another reviewer without
+ * changing what the reviewer reads, so it reads UNMEASURED.
  *
  * Once the job has finished, round 1 is captured from the ledger comment
  * (`evals/ai-review-control/capture.ts`). It is written to
@@ -37,19 +44,31 @@
  * and line counts the gate demotes by, recomputed from the two trees by the
  * gate's own rules.
  *
+ * ## What it will not measure, and says so
+ *
+ * - **A changed `ai-review.yml`.** claude-code-action declines a run whose
+ *   workflow file differs from the default branch's copy
+ *   (`lib/ai-review-unmeasured.ts`). So when `--default-ref`'s copy differs,
+ *   nothing is opened: a prompt, tools or model change can only be scored by
+ *   the daily run after it merges.
+ * - **An unchanged reviewer.** With `--unchanged-from` (the pull request's
+ *   base), nothing is opened when both overlaid files match it. The run would
+ *   pay to score the base's reviewer again.
+ *
  * ## Every failure is a named case, and nothing is left open
  *
- * The cases that read UNMEASURED: an unmerged cause, a merge commit missing
- * from the clone, an unreplayable diff, a review that does not finish by the
- * deadline, a ledger that cannot be read, a round that cannot be captured,
- * and a forge error. None of them gets a payload, so `score.ts` names each
- * one. With no token, nothing is opened, and a warning annotation names the
- * secret. Every pull request it opened is closed and every branch it pushed
- * is deleted, however the run ends. `--sweep-only` does the same from the
- * tag alone, for a job that was cancelled before the run could.
+ * These read UNMEASURED: an unreadable or unmerged cause, a merge commit
+ * missing from the clone, an unreplayable diff, a review unfinished at the
+ * deadline, an unreadable ledger, a round that cannot be captured, and three
+ * forge errors in a row on one measurement. None of them gets a payload, so
+ * `score.ts` names each one. With no token, nothing is opened, and a warning
+ * annotation names the secret. Every pull request the run opened is closed
+ * and every branch it pushed is deleted, however the run ends.
+ * `--sweep-only` does the same from the tag alone, for a cancelled job.
  *
- * What it costs: each measurement pull request also starts the CI suite and
- * the other `pull_request` workflows its historical tree carries.
+ * What it costs per confirmed case per run: three reviewer passes, the CI
+ * suite and the other `pull_request` workflows the historical tree carries,
+ * and a card `board-intake` adds to the project board.
  */
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
@@ -61,7 +80,7 @@ import { readIncidentCases, type IncidentCase } from "../../lib/incident-cases";
 import { escapeAnnotation } from "../../lib/scaffold/ai-review-findings";
 import { captureRoundPayload } from "../ai-review-control/capture";
 
-/** Bad arguments or a refused case set. The one non-zero exit. */
+/** Bad arguments, an unreadable ref, or a refused case set. The one non-zero exit. */
 export const DRIVE_REFUSAL_EXIT = 2;
 
 /** The secret holding rungate-bot's token, read from the environment. */
@@ -70,14 +89,20 @@ export const TOKEN_ENV = "RUNGATE_BOT_TOKEN";
 /** What the reviewer under test is, written over both trees. */
 export const OVERLAY_PATHS = [".github/workflows/ai-review.yml", "REVIEW.md"] as const;
 
+/** The overlay file claude-code-action holds to the default branch's copy. */
+export const GATE_WORKFLOW_PATH = OVERLAY_PATHS[0];
+
 /** Dropped from both trees: the answer key, and the eval itself. */
 export const DROPPED_PATHS = ["evals/incident-cases/", ".github/workflows/reviewer-eval.yml"] as const;
 
-export const BRANCH_PREFIX = "measurement/incident-eval-";
-export const TITLE = "MEASUREMENT — DO NOT MERGE: incident eval reading";
+/** Every measurement branch starts with this; the workflow never evaluates one. */
+export const BRANCH_PREFIX = "measurement/";
 
 /** The check run the `ai-review` job reports. */
 export const REVIEW_CHECK = "ai-review";
+
+/** Consecutive forge errors on one measurement before it is given up. */
+export const FORGE_ERRORS_TOLERATED = 3;
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "rungate-bot",
@@ -100,6 +125,17 @@ export function countLines(text: string): number {
   return n;
 }
 
+/**
+ * Text that GitHub will not turn into a notification or a cross-reference:
+ * a zero-width space after `@` and `#`, and inside `github.com/` links.
+ */
+export function defang(text: string): string {
+  return text
+    .replace(/@(?=[A-Za-z0-9_-])/g, "@\u200b")
+    .replace(/#(?=\d)/g, "#\u200b")
+    .replace(/github\.com\//gi, m => `${m.slice(0, 6)}\u200b${m.slice(6)}`);
+}
+
 // ── Staging ──────────────────────────────────────────────────────────────
 
 function gitIn(root: string, args: string[], env: Record<string, string> = {}): { ok: boolean; out: string; err: string } {
@@ -111,15 +147,31 @@ function gitIn(root: string, args: string[], env: Record<string, string> = {}): 
   return { ok: r.status === 0, out: r.stdout ?? "", err: (r.stderr ?? "").trim() };
 }
 
+/** A command's output, trimmed: for ids and lists, never for file content. */
 function must(root: string, args: string[], env: Record<string, string> = {}): string {
   const r = gitIn(root, args, env);
   if (!r.ok) throw new Error(`git ${args.join(" ")} failed: ${r.err}`);
   return r.out.trim();
 }
 
+/** A blob's bytes as text, untrimmed: its leading and trailing lines count. */
+function blobText(root: string, rev: string, path: string): string | null {
+  const kind = gitIn(root, ["cat-file", "-t", `${rev}:${path}`]);
+  if (!kind.ok || kind.out.trim() !== "blob") return null;
+  const r = gitIn(root, ["cat-file", "blob", `${rev}:${path}`]);
+  if (!r.ok) throw new Error(`git cat-file blob ${rev}:${path} failed: ${r.err}`);
+  return r.out;
+}
+
+/** The blob id at `ref:path`, `null` when the path is absent; throws when git cannot read the ref. */
+export function blobAt(root: string, ref: string, path: string): string | null {
+  if (!gitIn(root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok) throw new Error(`git cannot read ${ref}`);
+  const r = gitIn(root, ["rev-parse", "--verify", "-q", `${ref}:${path}`]);
+  return r.ok ? r.out.trim() : null;
+}
+
 const dropped = (p: string) => DROPPED_PATHS.some(d => (d.endsWith("/") ? p.startsWith(d) : p === d));
-const changed = (root: string, from: string, to: string) =>
-  must(root, ["-c", "core.quotePath=false", "diff", "--name-only", from, to]).split("\n").filter(p => p !== "");
+const listed = (out: string) => out.split("\n").filter(p => p !== "");
 
 export interface StageInput {
   root: string;
@@ -128,6 +180,8 @@ export interface StageInput {
   tag: string;
   /** 1-based position among this run's cases. Names the branches instead of the case. */
   index: number;
+  /** The causing pull request's title: the head commit's message, defanged. */
+  subject: string;
 }
 
 export interface Staged {
@@ -135,7 +189,6 @@ export interface Staged {
   head: string;
   baseBranch: string;
   headBranch: string;
-  title: string;
   changedFiles: string[];
   lineCounts: Record<string, number>;
 }
@@ -147,7 +200,9 @@ export function stageCase(input: StageInput): Staged | { why: string } {
     return { why: `the merge commit ${mergeSha} is not in this clone's history (the checkout needs fetch-depth: 0)` };
   }
   const parent = must(root, ["rev-parse", `${mergeSha}^1`]);
-  const touched = changed(root, parent, mergeSha).filter(p => dropped(p) || (OVERLAY_PATHS as readonly string[]).includes(p));
+  // --no-renames: a rename out of a dropped or overlaid path is a change to it.
+  const touched = listed(must(root, ["-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", parent, mergeSha]))
+    .filter(p => dropped(p) || (OVERLAY_PATHS as readonly string[]).includes(p));
   if (touched.length > 0) {
     return {
       why:
@@ -156,10 +211,7 @@ export function stageCase(input: StageInput): Staged | { why: string } {
     };
   }
 
-  const overlay = OVERLAY_PATHS.map(p => {
-    const r = gitIn(root, ["rev-parse", "--verify", "-q", `${input.reviewerRef}:${p}`]);
-    return { path: p, blob: r.ok ? r.out.trim() : null };
-  });
+  const overlay = OVERLAY_PATHS.map(p => ({ path: p, blob: blobAt(root, input.reviewerRef, p) }));
   const scratch = mkdtempSync(join(tmpdir(), "incident-stage-"));
   try {
     const treeOf = (rev: string): string => {
@@ -175,27 +227,21 @@ export function stageCase(input: StageInput): Staged | { why: string } {
       return must(root, ["write-tree"], env);
     };
     const label = `${input.tag}-c${input.index}`;
-    const base = must(root, ["commit-tree", treeOf(parent), "-p", parent, "-m", `MEASUREMENT base (${label})`], IDENTITY);
-    const head = must(root, ["commit-tree", treeOf(mergeSha), "-p", base, "-m", `MEASUREMENT candidate (${label})`], IDENTITY);
+    const base = must(root, ["commit-tree", treeOf(parent), "-p", parent, "-m", "Base"], IDENTITY);
+    const head = must(root, ["commit-tree", treeOf(mergeSha), "-p", base, "-m", defang(input.subject) || "Change"], IDENTITY);
 
-    const changedFiles = changed(root, base, head);
+    // The gate's own command, so the list is the one it would demote by.
+    const changedFiles = listed(must(root, ["-c", "core.quotePath=false", "diff", "--name-only", base, head]));
     const lineCounts: Record<string, number> = {};
     for (const p of changedFiles) {
-      let n: number | null = null;
-      for (const rev of [head, base]) {
-        const kind = gitIn(root, ["cat-file", "-t", `${rev}:${p}`]);
-        if (!kind.ok || kind.out.trim() !== "blob") continue;
-        const here = countLines(must(root, ["cat-file", "blob", `${rev}:${p}`]));
-        n = n === null ? here : Math.max(n, here);
-      }
-      if (n !== null) lineCounts[p] = n;
+      const counts = [head, base].map(rev => blobText(root, rev, p)).filter((t): t is string => t !== null).map(countLines);
+      if (counts.length > 0) lineCounts[p] = Math.max(...counts);
     }
     return {
       base,
       head,
       baseBranch: `${BRANCH_PREFIX}${label}-base`,
       headBranch: `${BRANCH_PREFIX}${label}-head`,
-      title: `${TITLE} (${label})`,
       changedFiles,
       lineCounts,
     };
@@ -206,9 +252,16 @@ export function stageCase(input: StageInput): Staged | { why: string } {
 
 // ── The forge ────────────────────────────────────────────────────────────
 
+export interface CausingPull {
+  sha: string;
+  title: string;
+  body: string;
+}
+
 /** Everything the run asks of GitHub. Injected so a test never reaches it. */
 export interface Forge {
-  mergeCommit(pr: number): Promise<{ sha: string } | { why: string }>;
+  /** The causing pull request's merge commit, title and body, or why it has none. */
+  causingPull(pr: number): Promise<CausingPull | { why: string }>;
   push(sha: string, branch: string): Promise<void>;
   openDraft(head: string, base: string, title: string, body: string): Promise<number>;
   reviewState(pr: number, headSha: string): Promise<"pending" | "done">;
@@ -221,26 +274,31 @@ export interface Forge {
   branches(prefix: string): Promise<string[]>;
 }
 
-/** GitHub through `gh`, authenticated as rungate-bot for every call and every push. */
-export function githubForge(root: string, repo: string, token: string): Forge {
+/**
+ * GitHub through `gh`, authenticated as rungate-bot for every call and every
+ * push. `ghBin` is the executable, injectable so a test can stand in for it.
+ */
+export function githubForge(root: string, repo: string, token: string, ghBin = "gh"): Forge {
   const env = { ...process.env, GH_TOKEN: token };
   const gh = (args: string[]): string => {
-    const r = spawnSync("gh", args, { encoding: "utf-8", env, maxBuffer: 64 * 1024 * 1024 });
+    const r = spawnSync(ghBin, args, { encoding: "utf-8", env, maxBuffer: 64 * 1024 * 1024 });
     if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")} failed: ${(r.stderr ?? "").trim()}`);
     return r.stdout ?? "";
   };
   const lines = (out: string) => out.split("\n").filter(l => l.trim() !== "");
+  const tagPrefix = (tag: string) => `${BRANCH_PREFIX}${tag}-`;
   return {
-    async mergeCommit(pr) {
-      const v = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{merged_at, merge_commit_sha}"]));
-      return v.merged_at && typeof v.merge_commit_sha === "string" ? { sha: v.merge_commit_sha } : { why: `#${pr} is not merged` };
+    async causingPull(pr) {
+      const v = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{merged_at, merge_commit_sha, title, body}"]));
+      if (!v.merged_at || typeof v.merge_commit_sha !== "string") return { why: `#${pr} is not merged` };
+      return { sha: v.merge_commit_sha, title: String(v.title ?? ""), body: String(v.body ?? "") };
     },
     async push(sha, branch) {
       // The checkout keeps no credential (persist-credentials: false), so the
       // only one git can use is gh's, which answers with GH_TOKEN.
       const r = spawnSync(
         "git",
-        ["-C", root, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+        ["-C", root, "-c", "credential.helper=", "-c", `credential.helper=!${ghBin} auth git-credential`,
           "push", "-q", `https://github.com/${repo}.git`, `${sha}:refs/heads/${branch}`],
         { encoding: "utf-8", env },
       );
@@ -257,6 +315,7 @@ export function githubForge(root: string, repo: string, token: string): Forge {
         gh(["api", `repos/${repo}/commits/${headSha}/check-runs?check_name=${REVIEW_CHECK}&per_page=100`,
           "--jq", "[.check_runs[].status]"]),
       ) as string[];
+      // No check run yet is a review that has not started, never one that finished.
       return states.length > 0 && states.every(s => s === "completed") ? "done" : "pending";
     },
     async ledgerComments(pr) {
@@ -273,10 +332,9 @@ export function githubForge(root: string, repo: string, token: string): Forge {
       gh(["api", "-X", "DELETE", `repos/${repo}/git/refs/heads/${branch}`]);
     },
     async openMeasurements(tag) {
-      const prefix = `${BRANCH_PREFIX}${tag}-`;
       return lines(
         gh(["api", "--paginate", `repos/${repo}/pulls?state=open&per_page=100`, "--jq",
-          `.[] | select(.head.ref | startswith(${JSON.stringify(prefix)})) | {pr: .number, head: .head.ref, base: .base.ref} | @json`]),
+          `.[] | select(.head.ref | startswith(${JSON.stringify(tagPrefix(tag))})) | {pr: .number, head: .head.ref, base: .base.ref} | @json`]),
       ).map(l => JSON.parse(l));
     },
     async branches(prefix) {
@@ -299,6 +357,10 @@ export interface DriveInput {
   pollMs: number;
   say: (line: string) => void;
   sweepOnly?: boolean;
+  /** The default branch: a gate workflow differing from its copy is declined by the action. */
+  defaultRef?: string;
+  /** A pull request's base: an overlay identical to it has nothing new to measure. */
+  unchangedFrom?: string;
 }
 
 export type DriveResult =
@@ -330,6 +392,25 @@ async function sweep(forge: Forge, tag: string, say: (s: string) => void): Promi
   }
 }
 
+/** Why the reviewer under test is not measured this run, or `null` to measure it. Throws on a ref git cannot read. */
+function notMeasurable(input: DriveInput): string | null {
+  const at = (ref: string, p: string) => blobAt(input.root, ref, p);
+  if (input.unchangedFrom) {
+    const same = OVERLAY_PATHS.every(p => at(input.reviewerRef, p) === at(input.unchangedFrom!, p));
+    if (same) {
+      return `the reviewer the job runs (${OVERLAY_PATHS.join(", ")}) is unchanged from ${input.unchangedFrom}, so there is nothing new to measure`;
+    }
+  }
+  if (input.defaultRef && at(input.reviewerRef, GATE_WORKFLOW_PATH) !== at(input.defaultRef, GATE_WORKFLOW_PATH)) {
+    return (
+      `${GATE_WORKFLOW_PATH} differs from ${input.defaultRef}'s, and claude-code-action declines a run whose workflow ` +
+      `file differs from the default branch's, so this reviewer cannot be put in front of a pull request before it ` +
+      `merges; the daily run scores it after`
+    );
+  }
+  return null;
+}
+
 export async function drive(input: DriveInput): Promise<DriveResult> {
   const { forge, say } = input;
   const warn = (why: string) => say(`::warning title=Incident eval UNMEASURED::${escapeAnnotation(why.replace(/\s+/g, " "))}`);
@@ -346,18 +427,23 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
     say(`drive: the set holds ${set.rows.length} rows and no confirmed case, so nothing was put in front of the reviewer`);
     return { status: "DONE", written: [], unmeasured: [] };
   }
-  if (forge === null) {
-    warn(
-      `${TOKEN_ENV} is not set, so none of the ${set.confirmed.length} confirmed case(s) was put in front of the reviewer ` +
-        `(a fork's pull request is never given it)`,
-    );
-    return { status: "DONE", written: [], unmeasured: set.confirmed.map(c => ({ causedBy: c.causedBy, why: `${TOKEN_ENV} is not set` })) };
+  const all = (why: string): DriveResult => {
+    warn(`none of the ${set.confirmed.length} confirmed case(s) was put in front of the reviewer: ${why}`);
+    return { status: "DONE", written: [], unmeasured: set.confirmed.map(c => ({ causedBy: c.causedBy, why })) };
+  };
+  let skip: string | null;
+  try {
+    skip = notMeasurable(input);
+  } catch (e) {
+    return { status: "REFUSED", why: (e as Error).message };
   }
+  if (skip !== null) return all(skip);
+  if (forge === null) return all(`${TOKEN_ENV} is not set (a fork's pull request is never given it)`);
 
   mkdirSync(input.findingsDir, { recursive: true });
   const unmeasured: { causedBy: number; why: string }[] = [];
   const written: number[] = [];
-  const opened: { pr: number; c: IncidentCase; staged: Staged }[] = [];
+  const opened: { pr: number; c: IncidentCase; staged: Staged; errors: number }[] = [];
   const pushed: string[] = [];
   const miss = (c: IncidentCase, why: string) => {
     unmeasured.push({ causedBy: c.causedBy, why });
@@ -368,17 +454,19 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
     for (const [i, c] of set.confirmed.entries()) {
       // One unreadable cause is that case's reason, not the run's: a row
       // naming an issue rather than a pull request reads as a 404.
-      let merge: { sha: string } | { why: string };
+      let cause: CausingPull | { why: string };
       try {
-        merge = await forge.mergeCommit(c.causedBy);
+        cause = await forge.causingPull(c.causedBy);
       } catch (e) {
-        merge = { why: `#${c.causedBy} could not be read as a pull request: ${(e as Error).message}` };
+        cause = { why: `#${c.causedBy} could not be read as a pull request: ${(e as Error).message}` };
       }
-      if ("why" in merge) {
-        miss(c, merge.why);
+      if ("why" in cause) {
+        miss(c, cause.why);
         continue;
       }
-      const staged = stageCase({ root: input.root, mergeSha: merge.sha, reviewerRef: input.reviewerRef, tag: input.tag, index: i + 1 });
+      const staged = stageCase({
+        root: input.root, mergeSha: cause.sha, reviewerRef: input.reviewerRef, tag: input.tag, index: i + 1, subject: cause.title,
+      });
       if ("why" in staged) {
         miss(c, staged.why);
         continue;
@@ -387,9 +475,10 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
       pushed.push(staged.baseBranch);
       await forge.push(staged.head, staged.headBranch);
       pushed.push(staged.headBranch);
-      const body = "Opened by the Reviewer eval workflow (#1659) and closed by the same run. Do not merge, label or review it.";
-      const pr = await forge.openDraft(staged.headBranch, staged.baseBranch, staged.title, body);
-      opened.push({ pr, c, staged });
+      // The reviewer reads the title and body as the change's intent, so they
+      // are the causing pull request's own, defanged.
+      const pr = await forge.openDraft(staged.headBranch, staged.baseBranch, defang(cause.title), defang(cause.body));
+      opened.push({ pr, c, staged, errors: 0 });
       say(`drive: #${c.causedBy} is measurement #${pr}`);
     }
 
@@ -397,9 +486,23 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
     const deadline = Date.now() + input.deadlineMs;
     while (pending.size > 0 && Date.now() < deadline) {
       for (const o of [...pending]) {
-        if ((await forge.reviewState(o.pr, o.staged.head)) !== "done") continue;
+        let comments: LedgerCandidate[];
+        try {
+          if ((await forge.reviewState(o.pr, o.staged.head)) !== "done") continue;
+          comments = await forge.ledgerComments(o.pr);
+        } catch (e) {
+          // A forge error is retried on the next poll; only a run of them gives up.
+          o.errors++;
+          say(`drive: reading measurement #${o.pr} failed (${o.errors} of ${FORGE_ERRORS_TOLERATED}): ${(e as Error).message}`);
+          if (o.errors >= FORGE_ERRORS_TOLERATED) {
+            pending.delete(o);
+            miss(o.c, `reading measurement #${o.pr} failed ${o.errors} times in a row: ${(e as Error).message}`);
+          }
+          continue;
+        }
+        o.errors = 0;
         pending.delete(o);
-        const sel = selectLedgerComment(await forge.ledgerComments(o.pr));
+        const sel = selectLedgerComment(comments);
         if (sel.status !== AI_REVIEW_LEDGER_READ) {
           miss(o.c, `the ledger on measurement #${o.pr} could not be read (${sel.status})`);
           continue;
@@ -454,12 +557,16 @@ export async function drive(input: DriveInput): Promise<DriveResult> {
 
 const USAGE =
   "usage: drive.ts --project <root> --repo <owner/name> --tag <run> " +
-  "(--reviewer <id> --findings <dir> [--reviewer-ref <ref>] [--deadline-minutes N] [--poll-seconds N] | --sweep-only)";
+  "(--reviewer <id> --findings <dir> [--reviewer-ref <ref>] [--default-ref <ref>] [--unchanged-from <ref>] " +
+  "[--deadline-minutes N] [--poll-seconds N] | --sweep-only)";
 
 export async function main(argv: string[]): Promise<number> {
   const opts: Record<string, string> = {};
   let sweepOnly = false;
-  const known = ["--project", "--repo", "--tag", "--reviewer", "--findings", "--reviewer-ref", "--deadline-minutes", "--poll-seconds"];
+  const known = [
+    "--project", "--repo", "--tag", "--reviewer", "--findings", "--reviewer-ref",
+    "--default-ref", "--unchanged-from", "--deadline-minutes", "--poll-seconds",
+  ];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--sweep-only") {
@@ -499,6 +606,9 @@ export async function main(argv: string[]): Promise<number> {
     pollMs: seconds * 1000,
     say: s => console.log(s),
     sweepOnly,
+    // An empty value is "not given": the workflow passes one on every event.
+    defaultRef: opts["default-ref"] || undefined,
+    unchangedFrom: opts["unchanged-from"] || undefined,
   });
   if (result.status === "REFUSED") return refuse(result.why);
   return 0;

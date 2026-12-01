@@ -43,6 +43,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request supersedes a run still waiting on its
+# measurements; the cancelled run's sweep step closes what it opened.
+concurrency:
+  group: reviewer-eval-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   score-incident-cases:
     # A measurement pull request is reviewed, never evaluated: its own run
@@ -76,15 +82,25 @@ jobs:
       # says UNMEASURED. On a same-repository pull request the token reaches
       # code from the pull request's tree; so does every secret this workflow
       # holds, because the workflow file itself comes from that tree.
+      #
+      # --default-ref: claude-code-action declines a workflow file that differs
+      # from the default branch's, so a changed ai-review.yml opens nothing and
+      # is scored by the daily run after it merges. --unchanged-from: on a pull
+      # request whose reviewer files match its base, there is nothing new to
+      # measure. Empty on a scheduled or manual run, which measures main.
       - name: Put each confirmed case in front of the reviewer
         env:
           RUNGATE_BOT_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+          DEFAULT_REF: ${{ format('origin/{0}', github.event.repository.default_branch) }}
+          UNCHANGED_FROM: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: >-
           bun evals/incident-cases/drive.ts --project .
           --repo "$GITHUB_REPOSITORY"
           --tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --reviewer "$GITHUB_SHA"
           --reviewer-ref HEAD
+          --default-ref "$DEFAULT_REF"
+          --unchanged-from "$UNCHANGED_FROM"
           --findings "$RUNNER_TEMP/incident-findings"
 
       # --reviewer is the commit this run checked out: on a pull request, the
