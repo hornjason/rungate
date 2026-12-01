@@ -1,0 +1,5 @@
+# Merging an ADR is Jason's (AGENTS.md rule 9, step 2). With "Require review
+# from Code Owners" on main and zero other required approvals, a PR that adds or
+# changes a file under docs/adr/ waits for his approving review, whoever armed
+# auto-merge. PRs that touch no ADR are unaffected. #3369
+/docs/adr/ @hornjason
