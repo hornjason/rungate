@@ -63,6 +63,39 @@ interface PrePrEvidenceRule {
   readonly missing: (pr: PrePrEvidenceInput) => string | null;
 }
 
+/**
+ * An HTML comment, or one that opens a line and never closes. CommonMark runs
+ * an HTML block opened by `<!--` to the end of the body when nothing closes
+ * it; an unclosed `<!--` inside a line is literal text.
+ */
+const COMMENT = /<!--[\s\S]*?-->|^ {0,3}<!--[\s\S]*/gm;
+
+/**
+ * The body with each HTML comment that starts outside a fence blanked, its
+ * line breaks kept, so both rules read what GitHub renders: a comment hides a
+ * fenced block inside it, and a `<!--` inside a fenced block is code that
+ * hides nothing. Where a comment starts is read from the raw lines, so a fence
+ * opened inside one comment can still shelter a later comment from this pass.
+ */
+function withoutComments(body: string): string {
+  const { roles } = readFences(body.split("\n"));
+  const comment = new RegExp(COMMENT.source, COMMENT.flags);
+  let out = "";
+  let copied = 0;
+  let line = 0;
+  let scanned = 0;
+  for (let m = comment.exec(body); m !== null; m = comment.exec(body)) {
+    for (; scanned < m.index; scanned++) if (body[scanned] === "\n") line++;
+    if (roles[line] !== "prose") {
+      comment.lastIndex = m.index + 1;
+      continue;
+    }
+    out += body.slice(copied, m.index) + m[0].replace(/[^\n]/g, "");
+    copied = comment.lastIndex;
+  }
+  return out + body.slice(copied);
+}
+
 /** Each fenced block's content lines, in order. An unclosed fence runs to the end, as a renderer shows it. */
 function fencedContents(body: string): string[][] {
   const lines = body.split("\n");
@@ -107,13 +140,6 @@ const EMPTY_MARKER = /^ {0,3}(?:[-*+]|\d{1,9}[.)]|>)[ \t]*$/;
 /** A link reference definition, such as a template's `[//]: # (paste here)`, which renders as nothing. */
 const LINK_DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
 
-/**
- * An HTML comment, or one that opens a line and never closes. CommonMark runs
- * an HTML block opened by `<!--` to the end of the body when nothing closes
- * it; an unclosed `<!--` inside a line is literal text.
- */
-const COMMENT = /<!--[\s\S]*?-->|^ {0,3}<!--[\s\S]*/gm;
-
 /** A prose line that renders as text: not a rule, an empty marker or a link definition. */
 const rendersText = (line: string) =>
   !THEMATIC_BREAK.test(line) && !EMPTY_MARKER.test(line) && !LINK_DEFINITION.test(line);
@@ -127,7 +153,7 @@ const rendersText = (line: string) =>
  * `<!-- paste the findings here -->` says nothing about what the review found.
  */
 function showsReview(body: string): boolean {
-  const lines = body.replace(COMMENT, comment => comment.replace(/[^\n]/g, "")).split("\n");
+  const lines = body.split("\n");
   const { roles } = readFences(lines);
   const heading = (i: number) => (roles[i] === "prose" ? atxHeading(lines[i]!) : null);
   for (let i = 0; i < lines.length; i++) {
@@ -178,7 +204,8 @@ export function prePrEvidenceViolations(pr: PrePrEvidenceInput): string[] {
   if (everyFileRead && pr.changedPaths.length > 0 && pr.changedPaths.every(p => p.startsWith("docs/adr/"))) return [];
   // A body edited in GitHub's web form is stored with CRLF line ends, and a
   // fence marker or a heading followed by `\r` matches neither reader.
-  const read = { ...pr, body: pr.body.replace(/\r\n?/g, "\n") };
+  // Both rules then read the body as rendered, with its comments blanked.
+  const read = { ...pr, body: withoutComments(pr.body.replace(/\r\n?/g, "\n")) };
   return RULES.flatMap(rule => {
     const missing = rule.missing(read);
     return missing === null ? [] : [`${PRE_PR_EVIDENCE_PREFIX} ${rule.criterion} not shown: ${missing}`];
