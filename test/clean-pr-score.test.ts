@@ -400,6 +400,7 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
     expect(second.excluded.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
       ["eighthReadings", WSW, 3, 3, 0, 0, 0],
       ["eighthReadings", "stale-doc-line/clean", 3, 3, 0, 0, 0],
+      ["ninthReadings", "intent-gap/clean", 3, 3, 0, 0, 0], // #3205: read for CRC-B1, measures no subject this entry does.
     ]);
   });
 
