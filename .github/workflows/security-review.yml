@@ -1,4 +1,4 @@
-# generated-sha: c70dc46cfbb6f0d4
+# generated-sha: df8dfeb9ed518ead
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # CodeQL, the separate security pass (ADR-032, #3156). It runs beside
@@ -13,6 +13,7 @@ on:
   # on a feature branch would run nothing (#1136), and a skipped pull request
   # leaves a required check pending forever.
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   # No filter either: a merge queue builds a gh-readonly-queue/ ref that no
   # branch list matches, and without this a queue waits on CodeQL forever (#765).
   merge_group:

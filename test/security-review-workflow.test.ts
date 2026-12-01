@@ -92,8 +92,10 @@ describe("CRC-C1: security review is a separate automated pass — CodeQL, gener
       expect(Object.keys(trigger), `${event} carries a path filter`).not.toContain("paths-ignore");
     }
     // No base filter on a pull request (#1136): a stacked one would run nothing.
-    // A bare key parses to null, the shape wanted.
-    expect(doc.on.pull_request, "pull_request is filtered").toBeNull();
+    // Types, and nothing else: `edited` hears a stacked pull request retargeted to main.
+    expect(doc.on.pull_request, "pull_request is filtered").toEqual({
+      types: ["opened", "synchronize", "reopened", "edited"],
+    });
     // A queue's gh-readonly-queue/ ref matches no branch list (#765).
     expect(doc.on.merge_group, "merge_group is filtered").toBeNull();
     expect((doc.on.push ?? {}).branches, "push runs on the default branch").toEqual(["main"]);
@@ -197,7 +199,7 @@ describe("CRC-C1 / ADR-032 decision 5: only a tree that sets ci.codeql to true g
     expect(doc.jobs[SECURITY_REVIEW_JOB]!["runs-on"]).toBe("ubuntu-24.04");
     expect((doc.on.push ?? {}).branches).toEqual(["main", "release/*"]);
     // ci.branches never narrows the pull requests it analyses (#1136).
-    expect(doc.on.pull_request).toBeNull();
+    expect(doc.on.pull_request).toEqual({ types: ["opened", "synchronize", "reopened", "edited"] });
   });
 });
 
