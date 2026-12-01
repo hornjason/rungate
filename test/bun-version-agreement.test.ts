@@ -203,6 +203,7 @@ describe("AC-2: no workflow under .github/workflows resolves Bun from a moving t
       "criterion-label.yml",
       "forge-probe.yml",
       "gates.yml",
+      "incident-gap.yml",
       "intake.yml",
       "issue-audit.yml",
       "nightly-review.yml",
