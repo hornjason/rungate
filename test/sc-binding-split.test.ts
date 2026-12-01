@@ -617,7 +617,11 @@ const UNCLAIMED_RATCHET = 150;
 // no-payload routes, a reading of a generated script's annotations that no
 // registered pattern expresses; the CRC-M13 describes in
 // test/ai-review-reviewer-read-census.test.ts name it (2026-11-30).
-const CLAIMED_UNBINDABLE = 229;
+// 230: CRC-E9 (#3105) ticked by `sync-sc-status --only CRC-E9` — the tier
+// standing read off a ref through readOutcomeRecord, a reading of a git
+// history that no registered pattern expresses; the CRC-E9 describe in
+// test/revert-rate.test.ts names it (2026-11-30).
+const CLAIMED_UNBINDABLE = 230;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
