@@ -142,6 +142,44 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
     expect(repairedPastStepBack(PAST, `<!--\n${RESCOPE_DECLARATION_PREFIX} hint\n-->`).state).toBe(STEP_BACK_REPAIRED);
   });
 
+  test("SB-18: an indented line that continues a paragraph or a list item is shown, so it declares", () => {
+    // Every case here was rendered with GitHub's own renderer (POST /markdown,
+    // mode gfm) on 2026-11-30. An indented code block cannot interrupt a
+    // paragraph, so each of these shows the indented line as text.
+    for (const before of ["Fixed the round-three finding.", "- a list item", "Para <!-- inline --> text"]) {
+      expect(rescopeDeclaration(`${before}\n    ${RESCOPE_DECLARATION_PREFIX} continues it`)).toBe("continues it");
+    }
+    expect(repairedPastStepBack(PAST, `Fixed it.\n\t${RESCOPE_DECLARATION_PREFIX} a tab continues it too`).state)
+      .toBe(STEP_BACK_RESCOPED);
+    // A continued paragraph is still a paragraph on the line after.
+    expect(rescopeDeclaration(`Para.\n    more of it\n    ${RESCOPE_DECLARATION_PREFIX} still the paragraph`))
+      .toBe("still the paragraph");
+
+    // CONTROLS, from the same renderer: after a line that is not paragraph
+    // text, or at the start of the body, the indented line is code.
+    const notParagraph = [
+      "",
+      "## A heading",
+      "Title\n---",
+      "***",
+      "- - -",
+      "```\nx\n```",
+      "Para.\n<!-- a comment on its own line -->",
+      "Para.\n  ",
+      "Para.\n\n    a line of indented code",
+    ];
+    for (const before of notParagraph) {
+      expect(rescopeDeclaration(`${before}\n    ${RESCOPE_DECLARATION_PREFIX} code`)).toBeNull();
+    }
+    expect(rescopeDeclaration(`    ${RESCOPE_DECLARATION_PREFIX} code at the start of the body`)).toBeNull();
+
+    // A STATED LIMIT, held here so the docblock cannot drift from it: a line
+    // reader cannot see list containers, so a line indented under a list item
+    // AFTER a blank line reads as code, although GitHub shows it. It errs
+    // toward REPAIRED, the direction that reports.
+    expect(rescopeDeclaration(`- a list item\n\n    ${RESCOPE_DECLARATION_PREFIX} under it`)).toBeNull();
+  });
+
   test("SB-8: an unreadable round is UNMEASURED, never a round inside the budget", () => {
     for (const raw of [null, undefined, "", "0", 0, "abc", "2.5", -1, {}]) {
       const r = repairedPastStepBack(raw, UNDECLARED);

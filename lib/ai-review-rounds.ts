@@ -1859,6 +1859,12 @@ export interface StepBackReading {
 }
 
 /**
+ * A line that is not paragraph text, so an indented line after it opens a
+ * code block: an ATX heading, a thematic break, or a setext underline.
+ */
+const ENDS_PARAGRAPH = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$|=+[ \t]*$)/;
+
+/**
  * The re-scope statement in a pull request body, or null when it has none.
  *
  * Only text a reader of the rendered body sees can declare anything, so a
@@ -1874,7 +1880,11 @@ export interface StepBackReading {
  *  - a fenced code block, by `lib/markdown-fence.ts`'s grammar (#2130), with
  *    CommonMark's three-space limit on the marker;
  *  - an indented code block: a line indented four columns or by a tab. Three
- *    spaces is still a line the author wrote.
+ *    spaces is still a line the author wrote. An indented code block cannot
+ *    interrupt a paragraph, so an indented line right after paragraph or
+ *    list-item text continues it and is shown. A line reader cannot see list
+ *    containers, so a line indented under a list item AFTER a blank line is
+ *    still read as code, though GitHub shows it — toward REPAIRED again.
  *
  * A prefix with nothing after it states nothing and is not a declaration.
  */
@@ -1883,6 +1893,8 @@ export function rescopeDeclaration(body: string): string | null {
   const unclosed = closed.indexOf("<!--");
   const shown = unclosed === -1 ? closed : closed.slice(0, unclosed);
   let fence: FenceOpening | null = null;
+  // The line before was paragraph text, which an indented line continues.
+  let paragraph = false;
   for (const raw of shown.split(/\r?\n/)) {
     const indented = /^( {0,3}\t| {4,})/.test(raw);
     if (fence !== null) {
@@ -1892,15 +1904,19 @@ export function rescopeDeclaration(body: string): string | null {
     const opening = indented ? null : fenceOpening(raw);
     if (opening !== null) {
       fence = opening;
+      paragraph = false;
       continue;
     }
+    if (indented && !paragraph) continue;
     const line = raw.trim();
-    if (indented || !line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
+    paragraph = line !== "" && !ENDS_PARAGRAPH.test(raw);
+    if (!line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
     const text = line.slice(RESCOPE_DECLARATION_PREFIX.length).trim();
     if (text !== "") return text;
   }
   return null;
 }
+
 
 /**
  * Was this pull request repaired past the round-three step-back, or did its
