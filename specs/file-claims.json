@@ -470,6 +470,15 @@
       "issue": 3289
     },
     {
+      "owner": "w/3244-rg-w58",
+      "paths": [
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3244
+    },
+    {
       "owner": "w/3246-rg-w60",
       "paths": [
         "test/stage-ladder.test.ts",
@@ -528,6 +537,19 @@
         "evals/incident-cases/README.md"
       ],
       "issue": 3127
+    },
+    {
+      "owner": "w/3315-rg-w63",
+      "paths": [
+        "lib/board-ready-rule.ts",
+        "lib/board-ready-fanout.ts",
+        "test/board-ready-rule.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "scripts/board-ready.ts",
+        "scripts/status-view.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 3315
     }
   ]
 }
