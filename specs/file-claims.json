@@ -316,6 +316,20 @@
         "evals/incident-cases/README.md"
       ],
       "issue": 3220
+    },
+    {
+      "owner": "w/3156-rg-w41",
+      "paths": [
+        "lib/scaffold/security-review-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "lib/workflow-actions.ts",
+        ".claude/rungate/config.json",
+        ".github/workflows/security-review.yml",
+        "test/security-review-workflow.test.ts"
+      ],
+      "issue": 3156
     }
   ]
 }
