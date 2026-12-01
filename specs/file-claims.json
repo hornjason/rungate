@@ -603,7 +603,9 @@
         "test/bun-version-agreement.test.ts",
         "evals/README.md"
       ],
-      "issue": 2605,
+      "issue": 2605
+    },
+    {
       "owner": "w/1046-rg-w70",
       "paths": [
         "lib/scaffold/ci-reading-workflow.ts",
