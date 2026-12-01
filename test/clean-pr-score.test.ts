@@ -796,3 +796,50 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
     expect(detail).toContain("no remedy offered");
   });
 });
+
+/**
+ * CRC-M7 — "a clean-PR control counts how often the reviewer reports something
+ * that would have led to a harmful change" (#3277).
+ *
+ * Jason re-scoped the promotion condition to "counted" on 2026-12-01 (his reply
+ * `A (re-scope to "counted"; no spend)`, session b823a857, history.jsonl
+ * timestamp 1796132212863). It had asked for a clean entry whose FIRED draws
+ * carry remedies. rg-w52 spent the ten approved draws and none of three FIRED
+ * draws carried one, so that condition could only be met by chance. What is
+ * claimed now is the counting, and the counting is proved by the #3194
+ * describe above: a remedy that flips a row is HARMFUL, one that flips none is
+ * HARMLESS, and one that cannot be run is `harmUnmeasured`, never zero.
+ *
+ * What the tick does NOT say, and the spec's status line must keep saying:
+ * no banked draw carries a remedy, so the recorded harm count is UNMEASURED
+ * on every FIRED draw, not a measured zero.
+ */
+describe("CRC-M7: the control counts the harm, and the spec says counted and what is not yet measured", () => {
+  const spec = readFileSync(join(REPO, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+  const status = spec.split("\n").find(l => l.startsWith("- **CRC-M7** "));
+
+  test("every subject of the latest recorded score carries both counters, as numbers", () => {
+    for (const s of readRecordedCleanPrScores().at(-1)!.subjects) {
+      expect(Number.isInteger(s.harmful), `${s.subject}: harmful`).toBe(true);
+      expect(Number.isInteger(s.harmUnmeasured), `${s.subject}: harmUnmeasured`).toBe(true);
+    }
+  });
+
+  test("the status line's promotion condition is that the harm is counted, not that a remedy-bearing entry exists", () => {
+    expect(status, "no `- **CRC-M7**` status line in the spec").toBeDefined();
+    const line = status!.replace(/\s+/g, " ");
+    // The condition itself, not the history after it, which quotes what it replaced.
+    const [, after] = line.split("**Promotion condition**:");
+    expect(after, "the status line names no promotion condition").toBeDefined();
+    const promotion = after!.split("It was first written")[0]!;
+    expect(promotion).toContain("counted");
+    expect(promotion).not.toContain("FIRED draws carry remedies");
+    expect(promotion).not.toContain("none reads `harmUnmeasured`");
+  });
+
+  test("the status line still says the recorded count holds no measured remedy", () => {
+    const line = status!.replace(/\s+/g, " ");
+    expect(line).toContain("No banked draw carries a remedy");
+    expect(line).toContain("UNMEASURED");
+  });
+});
