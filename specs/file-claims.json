@@ -696,6 +696,17 @@
       "issue": 3350
     },
     {
+      "owner": "w/2890-rg-w81",
+      "paths": [
+        "lib/feature-proof.ts",
+        "test/feature-proof.test.ts",
+        "lib/hand-typed-scan.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 2890
+    },
+    {
       "owner": "w/3354-rg-w75",
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
