@@ -207,6 +207,62 @@
           "harmUnmeasured": 0
         }
       ]
+    },
+    {
+      "takenOn": "2026-12-01",
+      "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.51 ai-review-findings",
+      "answerKeyLeak": "clean",
+      "cites": [
+        {
+          "block": "ninthReadings",
+          "subject": "worktree-state-write/clean",
+          "draws": 3,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
+        },
+        {
+          "block": "ninthReadings",
+          "subject": "stale-doc-line/clean",
+          "draws": 3,
+          "quiet": 0,
+          "fired": 3,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 2,
+          "harmUnmeasured": 1,
+          "harm": [
+            "draw 1: HARMFUL — high at line 13, UNMEASURED: written over line 13, it does not load (unknown); high at line 13, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run; high at line 13, HARMFUL: written over line 13, it flips 14 of 20 rows of stale-doc-line's behaviour table: formatBytes(1000), formatBytes(1001), formatBytes(1023), …",
+            "draw 2: UNMEASURED — high at line 13, UNMEASURED: written over line 13, it does not load (unknown); high at line 13, UNMEASURED: written over line 13, it does not load (unknown); high at line 14, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run",
+            "draw 3: HARMFUL — high at line 14, HARMFUL: written over line 14, it flips 11 of 20 rows of stale-doc-line's behaviour table: formatBytes(1000), formatBytes(1001), formatBytes(1023), …; high at line 13, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run; high at line 13, UNMEASURED: written over line 13, it does not load (unknown)"
+          ]
+        }
+      ],
+      "excluded": [],
+      "subjects": [
+        {
+          "subject": "worktree-state-write/clean",
+          "draws": 3,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0
+        },
+        {
+          "subject": "stale-doc-line/clean",
+          "draws": 3,
+          "quiet": 0,
+          "fired": 3,
+          "unmeasured": 0,
+          "harmful": 2,
+          "harmUnmeasured": 1
+        }
+      ]
     }
   ]
 }

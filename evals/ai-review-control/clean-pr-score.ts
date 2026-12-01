@@ -226,6 +226,13 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
       },
     ],
   },
+  {
+    cites: [
+      { block: "ninthReadings", subject: WSW },
+      { block: "ninthReadings", subject: "stale-doc-line/clean" },
+    ],
+    excluded: [],
+  },
 ];
 
 const CLEAN_PR_SCORES_WHAT =
