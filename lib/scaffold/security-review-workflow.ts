@@ -45,8 +45,9 @@
  * (ADR-032 Steps, item 2, still to be done), a fork whose check never reports
  * is refused the merge; until then main requires test, ai-review and
  * closing-references only, and nothing refuses it. A maintainer recovers by
- * pushing the commits to a branch in this repository, where the ordinary
- * token applies. So the workflow carries
+ * pushing the commits to a branch in this repository and opening a new pull
+ * request from it, where the ordinary token applies; the fork's own pull
+ * request keeps its unreported check. So the workflow carries
  *
  * - `pull_request`, never `pull_request_target`, which would run a fork's
  *   change with a write token and secrets;
