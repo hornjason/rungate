@@ -82,7 +82,7 @@ export const WRITE_FAILED_EXIT = 1;
 export interface SuccessorGitHub {
   /** A spec as the default branch holds it now, or null when it cannot be read there (#3350). */
   specOnDefaultBranch: (repo: string, path: string) => Promise<string | null>;
-  issue: (repo: string, n: number) => Promise<{ number: number; state: string; title: string; body: string | null }>;
+  issue: (repo: string, n: number) => Promise<{ number: number; state: string; title: string; body: string | null; stateReason?: string | null }>;
   openIssues: (repo: string) => Promise<{ number: number; title: string; body: string | null }[]>;
   /** The open milestones. */
   milestones: (repo: string) => Promise<SuccessorMilestone[]>;
@@ -111,11 +111,12 @@ export const LIVE_GITHUB: SuccessorGitHub = {
     }
   },
   issue: async (repo, n) => {
-    const r = JSON.parse(gh(["api", `repos/${repo}/issues/${n}`, "--jq", "{number, state, title, body}"])) as {
+    const r = JSON.parse(gh(["api", `repos/${repo}/issues/${n}`, "--jq", "{number, state, title, body, stateReason: .state_reason}"])) as {
       number: number;
       state: string;
       title: string;
       body: string | null;
+      stateReason: string | null;
     };
     return { ...r, state: String(r.state).toUpperCase() };
   },
@@ -221,22 +222,27 @@ export async function main(
       // read, and not at all when nothing is owed (#2546). A read that fails
       // files nothing.
       const lastNamer = new Map<string, number>();
-      const citable =
+      const deferred = new Map<string, number>();
+      const trusted =
         owed.length === 0
           ? []
           : (await api.closedIssues(repo))
               // A trusted author only: see the header.
               .filter(i => i.authorIsBot || TRUSTED_ASSOCIATIONS.includes(i.authorAssociation))
-              // Done work only. A maintainer's "not planned" or "duplicate" is
-              // not the work a successor should send the next reader to.
-              .filter(i => i.stateReason === "completed" || i.stateReason === null)
-              .map(i => ({ number: i.number, closedAt: i.closedAt, names: criterionAnswer({ title: i.title, body: i.body }, ids).names }))
+              .map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names }))
               .sort((a, b) => b.closedAt.localeCompare(a.closedAt));
       for (const id of [...new Set(owed.map(o => o.id))]) {
-        const newest = citable.find(i => i.names.includes(id));
-        if (newest !== undefined) lastNamer.set(id, newest.number);
+        // A "duplicate" is not work and not a decision, so it is skipped. A
+        // "not planned" is a decision (#3351): when it is the newest close that
+        // names the criterion, it is the latest word on it, and nothing older
+        // may outvote it. A completed close after it is a newer word still.
+        const named = trusted.filter(i => i.names.includes(id) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"));
+        const newest = named[0];
+        if (newest === undefined) continue;
+        if (newest.stateReason === "not_planned") deferred.set(id, newest.number);
+        else lastNamer.set(id, newest.number);
       }
-      plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo));
+      plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo), deferred);
     } else {
       const closed = await api.issue(repo, Number(issueArg));
       if (closed.state !== "CLOSED") return refuse(`#${closed.number} is ${closed.state.toLowerCase()}, not closed`);
@@ -246,7 +252,7 @@ export async function main(
         return 0;
       }
       const owed = await owedNow();
-      plan = planSuccessors({ number: closed.number, names }, owed, specText, await api.milestones(repo));
+      plan = planSuccessors({ number: closed.number, names, declined: closed.stateReason === "not_planned" }, owed, specText, await api.milestones(repo));
     }
     if ("why" in plan) return refuse(plan.why);
 

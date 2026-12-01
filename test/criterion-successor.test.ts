@@ -369,9 +369,9 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
   const CLOSED: Closed[] = [
     { number: 5, title: "older", body: serves("TST-1"), closedAt: "2026-11-01T00:00:00Z", stateReason: "completed", ...OWNER },
     { number: 7, title: "newer", body: serves("TST-1"), closedAt: "2026-11-10T00:00:00Z", stateReason: "completed", ...OWNER },
-    // Newer still, and closed as not planned: a maintainer's "not planned" is
-    // not the work it names.
-    { number: 8, title: "declined", body: serves("TST-1"), closedAt: "2026-11-12T00:00:00Z", stateReason: "not_planned", ...OWNER },
+    // Closed as not planned, between #5 and #7: never the citation, and #7's
+    // later completed close is the newer word (#3351 covers the opposite order).
+    { number: 8, title: "declined", body: serves("TST-1"), closedAt: "2026-11-08T00:00:00Z", stateReason: "not_planned", ...OWNER },
     // Newest of all, about a criterion that is ticked: never a citation for TST-1.
     { number: 9, title: "about the second thing", body: serves("TST-2"), closedAt: "2026-11-15T00:00:00Z", stateReason: "completed", ...OWNER },
     // #2546: an outsider files an issue naming TST-1 and closes it as completed
@@ -490,6 +490,56 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     expect(r.code, r.out).toBe(REFUSAL_EXIT);
     expect(created).toEqual([]);
     expect(r.out).toContain("API rate limit exceeded");
+  });
+
+  // #3351: "Leave as is" has to be a state the tracker keeps. #3258 (CRC-H2)
+  // was closed as not planned at 16:45Z and #3349 was filed for it at 16:46Z.
+  test("#3351: a not-planned close newer than a completed one defers the criterion: nothing is filed for it", async () => {
+    const declined: Closed = { number: 12, title: "leave it", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", ...OWNER };
+    const { api, created } = gh({ closed: async () => [...CLOSED, declined] });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone), "refiled TST-1 though #12 declined it, or lost TST-3").toEqual([12]);
+    expect(r.out).toMatch(/leave TST-1: #12 was closed as not planned/);
+  });
+
+  test("#3351: a completed close after a not-planned one is the newer word, and files", async () => {
+    const declined: Closed = { number: 12, title: "leave it", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", ...OWNER };
+    const later: Closed = { number: 13, title: "did it after all", body: serves("TST-1"), closedAt: "2026-11-21T00:00:00Z", stateReason: "completed", ...OWNER };
+    const { api, created } = gh({ closed: async () => [...CLOSED, declined, later] });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone)).toEqual([11, 12]);
+    expect(created[0]!.body).toContain("#13");
+  });
+
+  test("#3351: an outsider's not-planned close defers nothing", async () => {
+    const outsider: Closed = { number: 12, title: "drive-by", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", authorAssociation: "NONE", authorIsBot: false };
+    const { api, created } = gh({ closed: async () => [...CLOSED, outsider] });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone)).toEqual([11, 12]);
+  });
+
+  test("#3351: the close event of an issue closed as not planned files no successor", async () => {
+    for (const [reason, filed] of [["not_planned", 0], ["completed", 1], [null, 1], ["duplicate", 1]] as const) {
+      const created: { title: string; body: string; milestone: number }[] = [];
+      const api: SuccessorGitHub = {
+        specOnDefaultBranch: async () => SPEC,
+        issue: async () => ({ number: 5, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: reason }),
+        openIssues: async () => [],
+        milestones: async () => MILESTONES,
+        closedIssues: async () => [],
+        createIssue: async (_r, i) => {
+          created.push(i);
+          return 300 + created.length;
+        },
+      };
+      const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+      expect(r.code, r.out).toBe(0);
+      expect(created.length, `state_reason ${reason}: ${r.out}`).toBe(filed);
+      if (reason === "not_planned") expect(r.out).toMatch(/leave TST-1: #5 was closed as not planned/);
+    }
   });
 
   // #2546: forty owed criteria, more than the search API's ~30 a minute. One

@@ -37,6 +37,16 @@ export interface ClosedIssue {
   number: number;
   /** The criteria it names, by `criterionAnswer` — the one decider of what an issue names. */
   names: readonly string[];
+  /**
+   * Closed as not planned by a trusted author (#3351): a decision to leave its
+   * criteria as they are, not work that failed to finish. It files nothing.
+   */
+  declined?: boolean;
+}
+
+/** The reason a declined close leaves a criterion, said once for both modes. */
+export function deferredWhy(n: number): string {
+  return `#${n} was closed as not planned, which is the decision to leave it as it is for now: no successor is filed, and declared-work still reports it as a gap`;
 }
 
 /** An owed criterion, as `declaredWorkUnaccounted` reports it. */
@@ -135,6 +145,10 @@ export function planSuccessors(
   const leave: { id: string; why: string }[] = [];
   const refusals: string[] = [];
   for (const id of closed.names) {
+    if (closed.declined === true) {
+      leave.push({ id, why: deferredWhy(closed.number) });
+      continue;
+    }
     const owners = owedById.get(id) ?? [];
     if (owners.length > 1) {
       refusals.push(`${id}: ${owners.map(o => o.source).join(" and ")} both state it, so which phase its successor belongs in cannot be decided`);
@@ -193,18 +207,26 @@ export function planSuccessors(
  * about (#2541). `lastNamer` maps an owed id to the most recent issue that
  * named it and was closed as completed, read by the caller. An owed id with
  * no entry has nothing to succeed, and declared-work already reports it as a
- * gap, so it is left rather than filed. One refusal refuses
- * the whole sweep, the per-issue path's rule.
+ * gap, so it is left rather than filed. `deferred` maps an owed id to the
+ * issue whose not-planned close is its latest decision (#3351): it is left
+ * before `lastNamer` is asked, so an older completed issue cannot outvote the
+ * decision. One refusal refuses the whole sweep, the per-issue path's rule.
  */
 export function sweepSuccessors(
   owed: readonly OwedCriterion[],
   lastNamer: ReadonlyMap<string, number>,
   specText: (path: string) => string | null,
   milestones: readonly SuccessorMilestone[],
+  deferred: ReadonlyMap<string, number> = new Map(),
 ): SuccessorPlan {
   const byIssue = new Map<number, string[]>();
   const leave: { id: string; why: string }[] = [];
   for (const id of [...new Set(owed.map(o => o.id))]) {
+    const decided = deferred.get(id);
+    if (decided !== undefined) {
+      leave.push({ id, why: deferredWhy(decided) });
+      continue;
+    }
     const n = lastNamer.get(id);
     if (n === undefined) {
       leave.push({
