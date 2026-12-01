@@ -36,6 +36,10 @@ describe("#3343: REVIEW.md ranks a quoted convention break", () => {
     expect(sentence).not.toMatch(/`(high|critical)`/);
   });
 
+  test("a break against a sentence the diff itself rewrites is ranked `medium`, so a correct rule update does not block", () => {
+    expect(conventionRow).toMatch(/rewrites the sentence you quote[^.]*`medium`/);
+  });
+
   test("the blocking-severity rule says a quoted convention break meets its input bar", () => {
     expect(reviewMd).toMatch(/For a\s+convention break the input is the quoted sentence/);
   });
