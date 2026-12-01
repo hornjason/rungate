@@ -470,6 +470,15 @@
       "issue": 3289
     },
     {
+      "owner": "w/3244-rg-w58",
+      "paths": [
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3244
+    },
+    {
       "owner": "w/3246-rg-w60",
       "paths": [
         "test/stage-ladder.test.ts",
@@ -530,6 +539,19 @@
         "lib/spec-placement.ts"
       ],
       "issue": 3317
+    },
+    {
+      "owner": "w/3127-rg-w65",
+      "paths": [
+        "lib/incident-cases.ts",
+        "scripts/incident-candidates.ts",
+        ".github/workflows/incident-gap.yml",
+        "test/incident-gap.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3127
     },
     {
       "owner": "w/3315-rg-w63",
