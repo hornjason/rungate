@@ -704,7 +704,7 @@ export function readyScopeLines(
   if (unplaced.length > 0) {
     lines.push(
       "  Unplaced issues eligible for Ready, in the order it would pull them (milestone due date, then what each\n" +
-        "  unblocks, then number; a dated milestone with no phase focuses the work in it):",
+        "  unblocks, then number; a dated milestone with no phase ranks its issues first):",
       `    ${unplaced.map(r => `#${r.number}`).join(" ")}`,
     );
   }
