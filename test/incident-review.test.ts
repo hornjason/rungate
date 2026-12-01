@@ -145,7 +145,7 @@ function readReview(doc: string): Reading {
     open?.text.push(line);
     open?.prose.push(line);
     if (open !== null) continue; // header-table rows live before the first `## `
-    const row = /^\|([^|\n]*)\|([^|\n]*)\|\s*$/.exec(line);
+    const row = /^\|([^|\n]*)\|([^|\n]*)(?:\|.*)?$/.exec(line); // a third cell is allowed; the value is the second
     if (row) {
       const label = row[1].trim();
       if (label && !/^-+$/.test(label) && !reading.rows.has(label)) reading.rows.set(label, row[2].trim());
@@ -446,6 +446,7 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     expect(unanswered("<TBD:>")).toBe(true);
     expect(unanswered("<what:happened>")).toBe(true);
     expect(unanswered("<https://example.com/x>")).toBe(false);
+    expect(tableRows("# T\n\n| Found | 2026-10-28 | by CI |\n").get("Found")).toBe("2026-10-28");
     // Tilde fences hide a heading; an indented heading is still a heading.
     expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
     expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
