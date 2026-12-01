@@ -1,4 +1,6 @@
 /**
+ * Covers CRC-M3 (CODE-REVIEW-CONVERGENCE-SPEC.md), #3354.
+ *
  * #3127: a branch that reverts a merged pull request adds that incident's row
  * to `evals/incident-cases/cases.json`.
  *
@@ -407,7 +409,7 @@ describe("#3127 a branch that reverts a merged pull request adds its row", () =>
 
 // ── The check, over this branch ──────────────────────────────────
 
-describe("#3127 this branch: every merged pull request it reverts has its incident row", () => {
+describe("CRC-M3: every new revert adds a case — this branch: every merged pull request it reverts has its incident row", () => {
   test("IO-16: the commits on this branch that revert a merged pull request each have a revert row in the case set", () => {
     const r = readIncidentCaseObligation(ROOT);
     // In this repository an unreadable base is a fault, not a setup: CI

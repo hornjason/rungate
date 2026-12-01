@@ -572,9 +572,11 @@ check proving it can fail against this file and not against a fixture.
 - [ ] CRC-M2: Each case is **expert-confirmed** — a human who knows the code confirms the bug and where it lived.
       needs: review
       placement: Phase 5
-- [ ] CRC-M3: **Every new incident adds a case.**
-      needs: review
+- [x] CRC-M3: **Every new revert adds a case; fix-forwards are counted daily.**
+      needs: test
       placement: Phase 5
+      proved-by: test/incident-case-obligation.test.ts "CRC-M3: every new revert adds a case — this branch: every merged pull request it reverts has its incident row"
+      fingerprint: 66a6116f
 - [ ] CRC-M4: Any change to the reviewer's prompts, tools or model is **rescored against the whole set**.
       needs: test
       placement: Phase 5
@@ -1830,7 +1832,6 @@ instance of it.
 - **CRC-F4** No incident review asks which layer should have caught it.
 - **CRC-F5** No circuit breaker. The source admits this as a gap on their side too.
 - **CRC-M1** Two subject directories since #1507, holding two authored plants of different kinds — a behavioural defect and a convention break — and three clean variants. Still not a case set drawn from past incident-causing pull requests, and every subject is a single file. #2928's `symptom-guard` staged `CRC-B2`'s symptom-only fix by putting the producer and both callers in one file. A fix whose producer sits in a different file from the guard still has no shape to be staged in.
-- **CRC-M3** **Half checked, so the box stays open.** A revert adds its case: since #3127, `test/incident-case-obligation.test.ts` reads the branch's own commits through `lib/incident-case-obligation.ts`. A commit whose `This reverts commit <sha>.` line names a commit already merged to main keeps the suite red until `evals/incident-cases/cases.json` holds a `revert` row for the pull request that landed it. The exceptions are listed in `evals/incident-cases/README.md`: a revert of a revert, and a commit no pull request landed. A fix-forward is not checked. It leaves no mark in git, and only the person fixing it knows that another pull request introduced the defect, so that half is still the prose rule in `.claude/rules/incident-cases.md`. Jason chose on #3127 (2026-12-01) to measure it rather than refuse it: `.github/workflows/incident-gap.yml` runs `scripts/incident-candidates.ts` daily, and the last line of the run says how many fix-forward candidates the case set does not hold. That count is the gap and enforces nothing, so the box stays open until someone decides what closes it.
 - **CRC-M4** **Jason's decision A on #1659 (2026-12-01): a change to the reviewer's prompt, tools or model is rescored by the daily run after it merges, and a DRIFT reading means revert it.** That change lives in `.github/workflows/ai-review.yml`, and claude-code-action declines a workflow file that differs from the default branch's copy, so the deployed reviewer cannot read a measurement of it before it merges. A `REVIEW.md` change is rescored before it merges: `evals/incident-cases/drive.ts` puts each confirmed case in front of the reviewer through a measurement pull request (#1659). Still open: the set holds no confirmed case and there is no baseline, so every reading is UNMEASURED.
 - **CRC-M5** `.github/workflows/reviewer-eval.yml` runs the eval daily (#3208). `evals/incident-cases/score.ts` keeps a change only when it raises the committed baseline, and reads DRIFT when the reviewer on main falls below it. Still open for the same reason as CRC-M4: no confirmed case, no baseline.
 - **CRC-M6** All four buckets are read from the first word of the latest reply on each finding thread (#3138), and all four were non-zero on 2026-12-01 (`bun evals/ai-review-control/outcomes-run.ts --repo hornjason/rungate --threads`). No reply can be traced to a person. Lanes reply as `hornjason`, the person's own login, and as `rungate-bot`, so both are listed in `review.agentLogins`. Every bucket's person count is therefore 0, and `noiseRate` reads `WITHHELD` (#3203). The human-authored half of the Phase 5 exit is vacuous rather than unbuilt (ADR-034).

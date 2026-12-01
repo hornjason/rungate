@@ -585,6 +585,16 @@
         "test/scaffold-load-harness-config.test.ts"
       ],
       "issue": 3140
+    },
+    {
+      "owner": "w/3354-rg-w75",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/incident-case-obligation.test.ts",
+        "test/incident-gap.test.ts",
+        ".github/workflows/incident-gap.yml"
+      ],
+      "issue": 3354
     }
   ]
 }
