@@ -606,8 +606,11 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
   // Half a stamp is never completed (a span read from it would be a guess), and never silent.
   if ((s.base === undefined) !== (s.written_at === undefined)) return "the session carries only one of base and written_at";
   let stamped = s.base !== undefined;
+  const validStamp = (b: unknown, at: unknown) => typeof b === "string" && /^[0-9a-f]{40}$/.test(b) && typeof at === "string" && !Number.isNaN(Date.parse(at));
+  let malformed = false;
   // A null or non-sha stamp is a non-measurement, not a span to keep: it is cleared, and the session is stamped afresh if it is new (round 4).
-  if (stamped && (typeof s.base !== "string" || !/^[0-9a-f]{40}$/.test(s.base) || typeof s.written_at !== "string" || Number.isNaN(Date.parse(s.written_at)))) {
+  if (stamped && !validStamp(s.base, s.written_at)) {
+    malformed = true;
     s.base = undefined;
     s.written_at = undefined;
     stamped = false;
@@ -627,7 +630,14 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
   } catch {
     return "the record committed at HEAD is not JSON";
   }
-  if (previous?.number === s.number) return null;
+  if (previous?.number === s.number) {
+    // The session HEAD already carries keeps HEAD's span: a malformed edit is put back, not erased (round 6).
+    if (malformed && validStamp(previous?.base, previous?.written_at)) {
+      s.base = previous?.base as string;
+      s.written_at = previous?.written_at as string;
+    }
+    return null;
+  }
   // A stamp this session wrote on an earlier uncommitted run is kept; one that is HEAD's own, carried onto a new
   // number, is the previous session's span and is restamped (round 2).
   if (stamped && (previous?.base !== s.base || previous?.written_at !== s.written_at)) return null;

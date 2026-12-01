@@ -1160,6 +1160,16 @@ describe("update-project-state: the session stamp (#2801)", () => {
     expect(read().session.written_at).toMatch(/^\d{4}-/);
   });
 
+  it("a malformed edit of a session HEAD already stamps is put back from HEAD", () => {
+    const stamp = { base: "a".repeat(40), written_at: "2026-11-01T00:00:00.000Z" };
+    put(record(11, stamp));
+    g.commit("session 11 stamped");
+    put(record(11, { base: null, written_at: null }));
+    expect(run().status).toBe(0);
+    expect(read().session.base).toBe(stamp.base);
+    expect(read().session.written_at).toBe(stamp.written_at);
+  });
+
   it("a stamp this session wrote on an earlier uncommitted run keeps its first instant", () => {
     // HEAD has session 10 stamped with origin's sha, the same base the new session will take.
     put(record(10, { base: origin, written_at: "2026-11-01T00:00:00.000Z" }));
