@@ -65,7 +65,7 @@ interface Reading {
  * The only function in this file that reads fence lines. A fence opens on a
  * line of three or more backticks and closes on a line of only backticks, at
  * least as many, with trailing whitespace allowed (CommonMark); an unclosed
- * fence runs to the end. A `# `, `## ` or table line inside one is not read.
+ * fence runs to the end. Tilde fences are not read: reviews do not use them. A `# `, `## ` or table line inside one is not read.
  *
  * `body` keeps a section's fence lines and text, so a section holding only a
  * log excerpt is answered; `text` drops the fence lines, so an empty fence is
@@ -81,7 +81,8 @@ function readReview(doc: string): Reading {
     }
     open = null;
   };
-  for (const line of doc.split("\n")) {
+  for (const raw of doc.split("\n")) {
+    const line = raw.replace(/\r$/, "");
     const ticks = /^ {0,3}(`{3,})(.*)$/.exec(line);
     const closes = ticks !== null && fence > 0 && ticks[1].length >= fence && ticks[2].trim() === "";
     const opens = ticks !== null && fence === 0 && !ticks[2].includes("`");
@@ -128,6 +129,9 @@ const sectionBody = (doc: string, heading: string): string | null => readReview(
 /** `| label | value |` rows outside fences, label → value. */
 const tableRows = (doc: string): Map<string, string> => readReview(doc).rows;
 
+/** `<https://…>` or `<a@b.c>`: a link is an answer, not a placeholder. */
+const AUTOLINK = /^<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>$/i;
+
 /**
  * Blank, or only a stub such as `TBD`, `TODO`, `?` or `<TBD>`, however it is
  * dressed (`**TBD**`, `- TBD`, `> TBD`): either way it answers nothing. Takes
@@ -137,10 +141,10 @@ function unanswered(text: string): boolean {
   return text.split("\n").every((line) => {
     const bare = line
       .trim()
-      .replace(/^(?:(?:[-*+>]|\d+[.)])\s+)+/, "")
+      .replace(/^(?:(?:[-*+>]|\d+[.)])\s*)+/, "")
       .replace(/[*_~`]/g, "")
       .trim();
-    return /^<[^<>]*>$/.test(bare) || /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(bare);
+    return (/^<[^<>]*>$/.test(bare) && !AUTOLINK.test(bare)) || /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(bare);
   });
 }
 
@@ -340,6 +344,16 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
         "the layer answer gives no reason",
       ]);
     }
+    // An empty list marker or quote answers nothing either; a link, as a whole value, does.
+    for (const empty of ["-", "- ", ">", "> ", "1.", "*"]) {
+      expect(reviewViolations(good.replace(body, empty), skeleton, layers)).toEqual(["blank section: What broke"]);
+    }
+    for (const link of ["<https://github.com/a/b/pull/1>", "<me@example.com>"]) {
+      expect(reviewViolations(good.replace(body, link), skeleton, layers)).toEqual([]);
+      expect(reviewViolations(good.replace("| 2026-10-28 |", `| ${link} |`), skeleton, layers)).toEqual([]);
+    }
+    // A CRLF document reads the same as an LF one.
+    expect(reviewViolations(good.replace(/\n/g, "\r\n"), skeleton, layers)).toEqual([]);
     // A real answer that merely contains an angle token or a stub word still answers.
     for (const real of ["Array<string> broke", "the <TBD> field was TBD for a week", "- a list item\n- TBD"]) {
       expect(reviewViolations(good.replace(body, real), skeleton, layers)).toEqual([]);
