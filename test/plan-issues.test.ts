@@ -737,7 +737,12 @@ describe("SC-2779: plan-issues --place reads every opted-in spec and writes only
 
   async function run(
     extra: string[],
-    opts: { tree?: Record<string, string>; issues?: typeof ISSUES; failing?: "milestones" | "openIssues" } = {},
+    opts: {
+      tree?: Record<string, string>;
+      issues?: typeof ISSUES;
+      failing?: "milestones" | "openIssues";
+      milestones?: typeof LIVE_MILESTONES;
+    } = {},
   ) {
     const dir = mkdtempSync(join(tmpdir(), "rg-plan-issues-2779-"));
     const out: string[] = [];
@@ -746,7 +751,7 @@ describe("SC-2779: plan-issues --place reads every opted-in spec and writes only
     const gh: PlaceGitHub = {
       milestones: async () => {
         if (opts.failing === "milestones") throw new Error("HTTP 502 from the milestones read");
-        return LIVE_MILESTONES;
+        return opts.milestones ?? LIVE_MILESTONES;
       },
       openIssues: async () => {
         issueReads++;
@@ -908,6 +913,126 @@ describe("SC-2779: plan-issues --place reads every opted-in spec and writes only
       expect(r.issueReads, extra.join(" ")).toBe(0);
       expect(r.out, extra.join(" ")).toContain("--place reads every opted-in spec itself");
     }
+  });
+});
+
+/**
+ * SC-2832: an issue is placed from its criterion when it is opened or edited
+ * (ADR-035 row 2). `plan-issues --place --issue <N>` is the run the generated
+ * `criterion-label.yml` calls on those events: the named issue alone, by the
+ * same decider the push to `specs/` runs, and never into a closed milestone.
+ */
+describe("SC-2832: plan-issues --place --issue places one issue, and never into a closed milestone", () => {
+  const FAM: PlacingFamily = {
+    prefix: "Fam",
+    stated: ["ZZ-1", "ZZ-2"],
+    placements: new Map([
+      ["ZZ-2", "Phase 5"],
+      ["ZZ-1", "Phase 6"],
+    ]),
+    milestones: new Map([
+      [5, "Fam Phase 5 — earlier"],
+      [6, "Fam Phase 6 — the one"],
+    ]),
+    closedPhases: new Set([5]),
+  };
+  const at = (body: string, milestone: string | null = null) => issuePlacement({ title: "t", body, milestone }, [FAM]);
+
+  test("SC-2832: a phase whose milestone is closed is never a target: left, and the closed milestone named", () => {
+    for (const milestone of [null, "Fam Phase 6 — the one"]) {
+      const m = at("Serves ZZ-2.", milestone);
+      expect(m.kind, String(milestone)).toBe("left");
+      expect("why" in m && m.why, String(milestone)).toContain('"Fam Phase 5 — earlier" is closed');
+    }
+  });
+
+  test("SC-2832: an open phase still moves, and an issue already in a closed phase's milestone stays", () => {
+    expect(at("Serves ZZ-1.").kind).toBe("move");
+    expect(at("Serves ZZ-2.", "Fam Phase 5 — earlier").kind).toBe("stay");
+  });
+
+  test("SC-2832: a milestone with no phase in its title is never moved, so a focus milestone survives an edit", () => {
+    const m = at("Serves ZZ-1.", "Focus: hooks");
+    expect(m.kind).toBe("left");
+    expect("why" in m && m.why).toContain('"Focus: hooks"');
+  });
+
+  const front = (board: string) => `---\ndoc-type: spec\n${board}---\n\n`;
+  const TREE: Record<string, string> = { "specs/FAM.md": front("board:\n  scope: active\n  prefix: Fam\n") + FAMILY_SPEC };
+  const ISSUES = [
+    { number: 30, title: "moves", body: "Serves ZZ-1.", milestone: null },
+    { number: 31, title: "also moves", body: "Serves ZZ-1.", milestone: null },
+    { number: 35, title: "unbuilt phase", body: "Serves ZZ-3.", milestone: null },
+  ];
+
+  async function run(extra: string[], milestones: typeof LIVE_MILESTONES & { state?: string }[] = LIVE_MILESTONES, issues = ISSUES) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-plan-issues-2832-"));
+    const out: string[] = [];
+    const calls: string[] = [];
+    const gh: PlaceGitHub = {
+      milestones: async () => milestones,
+      openIssues: async () => issues,
+      setMilestone: async (_r, n, title) => void calls.push(`place#${n}:${title}`),
+    };
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      mkdirSync(join(dir, "specs"));
+      for (const [path, text] of Object.entries(TREE)) writeFileSync(join(dir, path), text);
+      const code = await planIssuesMain(["--place", "--repo", "o/r", "--project-root", dir, ...extra], undefined, undefined, gh);
+      return { code, out: out.join("\n"), calls };
+    } finally {
+      console.log = log;
+      console.error = err;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("SC-2832: --issue places that issue alone, though another open issue would move too", async () => {
+    const issues = ISSUES.filter(i => i.number !== 35);
+    const r = await run(["--issue", "31", "--write"], LIVE_MILESTONES, issues);
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls).toStrictEqual(["place#31:Fam Phase 6 — the one"]);
+  });
+
+  test("SC-2832: where another issue would refuse, the named issue is still placed", async () => {
+    // #35 belongs in Fam Phase 7, which has no milestone: the whole-board run refuses.
+    expect((await run(["--write"])).code).toBe(REFUSAL_EXIT);
+    const r = await run(["--issue", "30", "--write"]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls).toStrictEqual(["place#30:Fam Phase 6 — the one"]);
+  });
+
+  test("SC-2832: when the named issue's own phase has no milestone, the run refuses, names the phase, and writes nothing", async () => {
+    const r = await run(["--issue", "35", "--write"]);
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.calls).toStrictEqual([]);
+    expect(r.out).toContain("Fam Phase 7");
+  });
+
+  test("SC-2832: a closed milestone, read from the tracker, is left where it is and named — never moved into, never a refusal", async () => {
+    const closed = LIVE_MILESTONES.map(m => (m.number === 2 ? { ...m, state: "closed" as const } : m));
+    const r = await run(["--issue", "30", "--write"], closed);
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls, "moved an issue into a closed milestone").toStrictEqual([]);
+    expect(r.out).toMatch(/LEFT +#30 .*"Fam Phase 6 — the one" is closed/);
+  });
+
+  test("SC-2832: a number that is not an open issue places nothing and says so", async () => {
+    const r = await run(["--issue", "999", "--write"]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls).toStrictEqual([]);
+    expect(r.out).toContain("#999 is not an open issue");
+  });
+
+  test("SC-2832: --issue is a number, and only a --place flag", async () => {
+    for (const extra of [["--issue", "abc"], ["--issue", "0"], ["--issue", "1.5"]]) {
+      expect((await run(extra)).code, extra.join(" ")).toBe(REFUSAL_EXIT);
+    }
+    const r = await planIssuesMain(["--issue", "30", "--repo", "o/r"]);
+    expect(r).toBe(REFUSAL_EXIT);
   });
 });
 
