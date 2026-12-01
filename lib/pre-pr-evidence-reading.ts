@@ -1,0 +1,297 @@
+/**
+ * The run reading for one pre-PR artefact, over merged pull requests (#3201,
+ * ADR-033 decision 5 and "Not decided here").
+ *
+ * `prePrEvidenceViolations` judges one body. This reads a window of merged
+ * pull requests through that same function and returns, for one criterion:
+ * how many owed the artefact, how many showed it, which did not, and the
+ * streak — how many owing pull requests in a row, most recent merge first,
+ * showed it.
+ *
+ * ## What it decides, and what it leaves open
+ *
+ * It decides nothing about a tick. ADR-033 leaves open how long a streak an
+ * observed run needs and which tool records the reading as `proved-by:`, so
+ * this prints the reading and stops. A threshold chosen after looking at the
+ * numbers would be a tick chosen, not measured.
+ *
+ * ## One judge
+ *
+ * Whether a pull request owes the artefact, and whether its body shows it,
+ * are both read off `prePrEvidenceViolations` and nothing else, so this can
+ * never disagree with the annotation `closing-references` prints. A pull
+ * request is exempt when the check finds nothing missing even from an empty
+ * body: every exemption it has (`owesNoClosingReference`, docs/adr only) is
+ * decided by the paths, their count and the author, never the body, and no artefact can be
+ * shown by an empty body. A criterion the check has no rule for therefore
+ * reads every pull request exempt, and the reading says so by name instead of
+ * printing a rate of nothing.
+ *
+ * ## What it cannot tell
+ *
+ * The same gap as the check: that the command ran, or that the output is what
+ * it printed. And the command is the one passed in, today's, not the one each
+ * pull request's own checkout named.
+ */
+import type { PullRequestAuthor } from "./closing-reference-audit";
+import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceViolations } from "./pre-pr-evidence";
+
+/** One merged pull request, as the reading needs it. */
+export interface MergedPullRequest {
+  readonly number: number;
+  /** ISO 8601, as GitHub reports it. */
+  readonly mergedAt: string;
+  readonly body: string;
+  readonly changedPaths: readonly string[];
+  /** GitHub's own count. More than `changedPaths` holds means the list was cut. */
+  readonly changedFiles: number;
+  readonly author: PullRequestAuthor | null;
+}
+
+/** An element of the source that could not be read as a pull request. */
+export interface MalformedPullRequest {
+  readonly number: number;
+  readonly mergedAt?: string;
+  readonly detail: string;
+}
+
+export type PullRequestRead = "shown" | "missing" | "exempt" | "unmeasured";
+
+export interface PullRequestReadRow {
+  readonly number: number;
+  readonly mergedAt: string;
+  readonly read: PullRequestRead;
+  readonly detail?: string;
+}
+
+export interface PrePrEvidenceReading {
+  readonly criterion: string;
+  readonly testCommand: string;
+  readonly reading: "MEASURED" | "UNMEASURED";
+  /** Why the reading is UNMEASURED; absent when MEASURED. */
+  readonly reason?: string;
+  /** Oldest merge first. */
+  readonly rows: readonly PullRequestReadRow[];
+  /** `shown + missing.length`. Exempt and unmeasured pull requests are counted apart. */
+  readonly owed: number;
+  readonly shown: number;
+  readonly missing: readonly number[];
+  readonly exempt: number;
+  readonly unmeasured: readonly number[];
+  /**
+   * Owing pull requests, most recent merge first, that showed the artefact,
+   * up to the first that did not. An exempt one neither extends nor ends it;
+   * an unmeasured one ends it, because a pull request nobody read is not one
+   * that showed it.
+   */
+  readonly streak: number;
+}
+
+export interface ReadingOptions {
+  /** Pull requests merged before this ISO time are dropped, whatever the source returned. */
+  readonly since?: string;
+  /** Pull requests merged after this ISO time are dropped, so a reading names both ends of its cohort. */
+  readonly until?: string;
+  /** The page size the source was fetched with. A page that filled it may not reach back to `since`. */
+  readonly limit?: number;
+  /** Elements the parser could not read; each is an unmeasured row. */
+  readonly malformed?: readonly MalformedPullRequest[];
+}
+
+/** Does the check name `criterion` as missing from this body? */
+function names(violations: readonly string[], criterion: string): boolean {
+  return violations.some(v => v.startsWith(`${PRE_PR_EVIDENCE_PREFIX} ${criterion} not shown:`));
+}
+
+function readOne(pr: MergedPullRequest, criterion: string, testCommand: string): PullRequestReadRow {
+  const at = { number: pr.number, mergedAt: pr.mergedAt };
+  if (pr.changedFiles > pr.changedPaths.length) {
+    return {
+      ...at,
+      read: "unmeasured",
+      detail: `GitHub counts ${pr.changedFiles} changed files and the list held ${pr.changedPaths.length}, so whether it is exempt was never read`,
+    };
+  }
+  const input = { body: pr.body, changedPaths: pr.changedPaths, author: pr.author, testCommand, filesTotal: pr.changedFiles };
+  if (!names(prePrEvidenceViolations({ ...input, body: "" }), criterion)) return { ...at, read: "exempt" };
+  return { ...at, read: names(prePrEvidenceViolations(input), criterion) ? "missing" : "shown" };
+}
+
+/**
+ * Oldest merge first. A row with no readable merge time sorts newest, so it
+ * ends the streak rather than landing wherever its number would put it.
+ */
+function byMergeTime(a: PullRequestReadRow, b: PullRequestReadRow): number {
+  const ta = Date.parse(a.mergedAt);
+  const tb = Date.parse(b.mergedAt);
+  const ka = Number.isNaN(ta) ? Infinity : ta;
+  const kb = Number.isNaN(tb) ? Infinity : tb;
+  return ka === kb ? a.number - b.number : ka < kb ? -1 : 1;
+}
+
+/**
+ * A window bound as GitHub's search reads it, or `null`. Only a date, or a
+ * date and time with an explicit zone: `Date.parse` takes far more, and
+ * `2026-11-30 00:00` pasted into `merged:>=` makes GitHub search the text
+ * `00:00` instead, which returned 8 of 69 pull requests and read MEASURED.
+ * The result is UTC and whole seconds.
+ *
+ * A day the month does not have is refused: `Date.parse` rolls 2026-02-31
+ * into 3 March, a window nobody typed. So is hour 24, the same roll. A
+ * date-only `end` bound runs through the day it names, so `--since D --until
+ * D` reads all of day D, as GitHub's own `merged:D..D` does.
+ */
+export function windowBound(value: string, edge: "start" | "end" = "start"): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(T([01]\d|2[0-3]):\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2}))?$/.exec(value);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return null;
+  const t = Date.parse(m[4] === undefined && edge === "end" ? `${value}T23:59:59Z` : value);
+  return Number.isNaN(t) ? null : new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** Read a window of merged pull requests for one criterion's artefact. */
+export function readPrePrEvidence(
+  prs: readonly MergedPullRequest[],
+  criterion: string,
+  testCommand: string,
+  options: ReadingOptions = {},
+): PrePrEvidenceReading {
+  const bound = (name: "since" | "until", value: string | undefined, open: number) => {
+    if (value === undefined) return open;
+    const t = Date.parse(value);
+    // NaN fails every comparison, so an unread bound would keep every row and still read MEASURED.
+    if (Number.isNaN(t)) throw new Error(`${name} "${value}" is not a time; pass it through windowBound first`);
+    return t;
+  };
+  const since = bound("since", options.since, -Infinity);
+  const until = bound("until", options.until, Infinity);
+  // A row with no merge time is kept: dropping it would hide a pull request nobody could read.
+  const inWindow = (mergedAt: string | undefined) => {
+    if (mergedAt === undefined) return true;
+    const t = Date.parse(mergedAt);
+    return !(t < since) && !(t > until);
+  };
+
+  const rows: PullRequestReadRow[] = [
+    ...prs.filter(pr => inWindow(pr.mergedAt)).map(pr => readOne(pr, criterion, testCommand)),
+    ...(options.malformed ?? [])
+      .filter(m => inWindow(m.mergedAt))
+      .map(m => ({ number: m.number, mergedAt: m.mergedAt ?? "", read: "unmeasured" as const, detail: m.detail })),
+  ].sort(byMergeTime);
+
+  const of = (read: PullRequestRead) => rows.filter(r => r.read === read);
+  const shown = of("shown").length;
+  const missing = of("missing").map(r => r.number);
+  const exempt = of("exempt").length;
+  const unmeasured = of("unmeasured").map(r => r.number);
+  const owed = shown + missing.length;
+
+  let streak = 0;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const read = rows[i]!.read;
+    if (read === "exempt") continue;
+    if (read !== "shown") break;
+    streak++;
+  }
+
+  const counted = { criterion, testCommand, rows, owed, shown, missing, exempt, unmeasured, streak };
+  const total = prs.length + (options.malformed?.length ?? 0);
+  if (options.limit !== undefined && total >= options.limit) {
+    return {
+      ...counted,
+      reading: "UNMEASURED",
+      reason:
+        `the page held ${total} pull requests, its limit of ${options.limit}, so it may not reach back to the ` +
+        `start of the window. Raise the limit.`,
+    };
+  }
+  if (owed === 0) {
+    return {
+      ...counted,
+      reading: "UNMEASURED",
+      reason:
+        `no merged pull request owed ${criterion}'s artefact in this window (${rows.length} read, ${exempt} exempt, ` +
+        `${unmeasured.length} unmeasured). If every one was exempt, check that ${criterion} is a rule of ` +
+        `prePrEvidenceViolations.`,
+    };
+  }
+  return { ...counted, reading: "MEASURED" };
+}
+
+/** Print a reading: the counts, the streak, the command, then every pull request's read, oldest first. */
+export function renderPrePrEvidenceReading(r: PrePrEvidenceReading): string {
+  const span = r.rows.length > 0 ? ` (${r.rows[0]!.mergedAt} .. ${r.rows[r.rows.length - 1]!.mergedAt})` : "";
+  const head = `${r.criterion}: ${r.reading} over ${r.rows.length} merged pull requests${span}, command \`${r.testCommand}\``;
+  const lines = [head];
+  if (r.reading === "UNMEASURED") {
+    lines.push(`  ${r.reason}`);
+  } else {
+    lines.push(
+      `  shown by ${r.shown} of ${r.owed} that owed it; missing from ${r.missing.length}` +
+        `${r.missing.length > 0 ? `: ${r.missing.map(n => `#${n}`).join(" ")}` : ""}`,
+      `  exempt ${r.exempt}; unmeasured ${r.unmeasured.length}${r.unmeasured.length > 0 ? `: ${r.unmeasured.map(n => `#${n}`).join(" ")}` : ""}`,
+      `  streak ${r.streak}: owing pull requests in a row, most recent merge first, that showed it`,
+    );
+  }
+  for (const row of r.rows) {
+    lines.push(`  #${row.number} ${row.mergedAt || "(no merge time)"} ${row.read}${row.detail ? ` — ${row.detail}` : ""}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+const isString = (v: unknown): v is string => typeof v === "string";
+
+/**
+ * Read `gh pr list --json number,mergedAt,body,files,changedFiles,author`.
+ *
+ * An element missing a field is returned in `malformed`, named by its number,
+ * and the rest are still read. A missing `author` is one of those: without it
+ * the update bot's bump would read as owing. A `null` author, a deleted
+ * account, is read as nobody. One without a number cannot be named, and a
+ * payload that is not a list is not an empty window: both throw.
+ *
+ * gh writes a bot's login as `app/<name>` with `is_bot`; GraphQL, which the
+ * closing-references workflow reads, writes `<name>` with `__typename: Bot`.
+ * The author is put in GraphQL's form, so the update-bot exemption reads it.
+ */
+export function parseGhPrList(raw: unknown): { prs: MergedPullRequest[]; malformed: MalformedPullRequest[] } {
+  if (!Array.isArray(raw)) throw new Error("gh pr list output is not a list of pull requests");
+  const prs: MergedPullRequest[] = [];
+  const malformed: MalformedPullRequest[] = [];
+  for (const item of raw as Record<string, unknown>[]) {
+    const number = item?.number;
+    if (typeof number !== "number") throw new Error(`a pull request in the list carries no number: ${JSON.stringify(item)}`);
+    const mergedAt = isString(item.mergedAt) && !Number.isNaN(Date.parse(item.mergedAt)) ? item.mergedAt : undefined;
+    const files = item.files;
+    const a = item.author as { login?: unknown; is_bot?: unknown } | null | undefined;
+    const problems = [
+      mergedAt === undefined ? "mergedAt" : null,
+      isString(item.body) ? null : "body",
+      Array.isArray(files) && files.every(f => isString((f as { path?: unknown })?.path)) ? null : "files",
+      typeof item.changedFiles === "number" ? null : "changedFiles",
+      // Absent is a payload that never asked for it; null is a deleted account. Only null is read.
+      a === null || (a !== undefined && isString(a.login)) ? null : "author",
+    ].filter(isString);
+    if (problems.length > 0) {
+      malformed.push({ number, mergedAt, detail: `the list gave no readable ${problems.join(", ")}` });
+      continue;
+    }
+    const author: PullRequestAuthor | null =
+      a && isString(a.login)
+        ? a.is_bot === true
+          ? { login: a.login.replace(/^app\//, ""), __typename: "Bot" }
+          : { login: a.login, __typename: "User" }
+        : null;
+    prs.push({
+      number,
+      mergedAt: mergedAt!,
+      body: item.body as string,
+      changedPaths: (files as { path: string }[]).map(f => f.path),
+      changedFiles: item.changedFiles as number,
+      author,
+    });
+  }
+  return { prs, malformed };
+}
