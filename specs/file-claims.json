@@ -14,6 +14,15 @@
       "issue": 3231
     },
     {
+      "owner": "w/3125-rg-w16",
+      "paths": [
+        "lib/incident-cases.ts",
+        "test/incident-cases.test.ts",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3230
+    },
+    {
       "owner": "w/1816-w8",
       "paths": [
         "lib/ai-review-rounds.ts",
