@@ -265,8 +265,7 @@
     {
       "owner": "w/3253-rg-w35",
       "paths": [
-        "lib/review-execution-reading.ts",
-        "lib/cli-commands.ts"
+        "test/ai-review-changed-files-step.test.ts"
       ],
       "issue": 3253
     }
