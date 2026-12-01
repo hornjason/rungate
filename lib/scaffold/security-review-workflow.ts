@@ -52,8 +52,9 @@
  *   leaves the required check pending with no reason on the page.
  *
  * Whether the upload actually succeeds on a fork's token is UNMEASURED:
- * GitHub's docs say code scanning accepts an upload on a `pull_request` run,
- * and other repositories report "Resource not accessible by integration".
+ * GitHub's Dependabot guidance says code scanning allows an upload on a
+ * `pull_request` run, and public issues report "Resource not accessible by
+ * integration" on forks (search results, 2026-12-01, not reproduced).
  * Either answer leaves this policy as it is. The tests assert it across the
  * configs this generator accepts.
  *

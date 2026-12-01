@@ -244,7 +244,7 @@ describe("CRC-C1: the scaffold owns it, and this repository runs it", () => {
   });
 });
 
-describe("CRC-C2 / #3334: a pull request from a fork — the policy is fail-closed, and it is written down", () => {
+describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy is fail-closed, and it is written down", () => {
   // The configs the generator accepts: the default, a custom runner, and a branch list.
   const CONFIGS: Record<string, unknown>[] = [
     { codeql: true },
@@ -252,7 +252,7 @@ describe("CRC-C2 / #3334: a pull request from a fork — the policy is fail-clos
     { codeql: true, branches: ["main", "release/*"] },
   ];
 
-  test("CRC-C2: a fork's pull request runs on pull_request with a read-only token, never pull_request_target", () => {
+  test("#3334: a fork's pull request runs on pull_request, never pull_request_target, and the only write grant is the upload's", () => {
     for (const ci of CONFIGS) {
       const { root } = scaffold(ci);
       const text = readFileSync(generatedPath(root), "utf-8");
@@ -270,7 +270,7 @@ describe("CRC-C2 / #3334: a pull request from a fork — the policy is fail-clos
     }
   });
 
-  test("CRC-C2: nothing turns a fork's failed upload into a pass — no continue-on-error, no fork skip, no if on the job or its steps", () => {
+  test("#3334: nothing turns a fork's failed upload into a pass — no continue-on-error, no fork skip, no if on the job or its steps", () => {
     for (const ci of CONFIGS) {
       const { root } = scaffold(ci);
       const text = readFileSync(generatedPath(root), "utf-8");
@@ -288,13 +288,16 @@ describe("CRC-C2 / #3334: a pull request from a fork — the policy is fail-clos
     }
   });
 
-  test("CRC-C2: the policy is stated in the generator and in ADR-032", () => {
+  test("#3334: the policy is stated in the generator and in ADR-032", () => {
     const generator = readFileSync(join(ROOT, "lib", "scaffold", "security-review-workflow.ts"), "utf-8");
     const adrFile = readdirSync(join(ROOT, "docs", "adr")).find(f => f.startsWith("ADR-032"))!;
     const adr = readFileSync(join(ROOT, "docs", "adr", adrFile), "utf-8");
     for (const [name, body] of [["generator", generator], ["ADR-032", adr]] as const) {
       expect(body, `${name} does not state the fork policy`).toMatch(/fork[^\n]*fail[- ]closed|fail[- ]closed[^\n]*fork/i);
     }
+    // The declined options are what make it a policy rather than a heading.
+    expect(adr, "ADR-032 decision 7 omits the declined neutral result").toMatch(/Declined: a neutral result/);
+    expect(adr, "ADR-032 decision 7 omits the declined pull_request_target").toMatch(/Declined: `pull_request_target`/);
     expect(adr, "ADR-032 still lists the fork policy as undecided").not.toMatch(/## Not decided here[\s\S]*A pull request from a fork\.[\s\S]*## Steps/);
   });
 });
