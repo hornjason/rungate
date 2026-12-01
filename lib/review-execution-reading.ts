@@ -106,24 +106,10 @@ export type ReviewExecutionInput = {
 };
 
 function countToolUses(raw: string): Record<string, number> | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(parsed)) return null;
+  const calls = toolUses(raw);
+  if (calls === null) return null;
   const byName: Record<string, number> = {};
-  for (const message of parsed) {
-    const content = (message as { message?: { content?: unknown } })?.message?.content;
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      const b = block as { type?: unknown; name?: unknown };
-      if (b?.type !== "tool_use") continue;
-      const name = typeof b.name === "string" ? b.name : "<unnamed>";
-      byName[name] = (byName[name] ?? 0) + 1;
-    }
-  }
+  for (const { name } of calls) byName[name] = (byName[name] ?? 0) + 1;
   return byName;
 }
 
@@ -255,10 +241,12 @@ export function reviewReadingReport(r: ReviewExecutionReading): string {
  *   finding names (the prompt puts those in scope whatever the diff
  *   touches), or a conventions file the prompt names on every round.
  * - **Outside scope**: any other checkout path a `Read` or `Grep` reached.
- *   A `Grep` with no `path` searches the whole checkout and is recorded as
- *   `.`; one whose path is a directory is recorded as that directory. A
- *   search returns the lines of every file it reaches, so it is held to the
- *   same scope as a read.
+ *   A `Grep` with no `path`, or one aimed at the checkout's root or any
+ *   directory above it, searches the whole checkout and is recorded as `.`;
+ *   one whose path is a directory inside it is recorded as that directory.
+ *   A search reads the contents of every file it reaches to decide what to
+ *   return, whatever its output mode returns, so it is held to the same
+ *   scope as a read.
  * - **Outside the checkout**: the job's own inputs (the carry file, the
  *   intent, the changed-file list) live outside it and are not branch files,
  *   so they say nothing about the scope either way. Counted, not judged.
@@ -313,6 +301,8 @@ export type ScopeReadsReading = {
 
 const NON_READING_TOOLS = new Set(["Write", "TodoWrite"]);
 
+/** Every `tool_use` block on every message, in order — the one parser of the
+ * execution file, which both the census and the scope reading read. */
 function toolUses(raw: string): Array<{ name: string; input: Record<string, unknown> }> | null {
   let parsed: unknown;
   try {
@@ -335,12 +325,14 @@ function toolUses(raw: string): Array<{ name: string; input: Record<string, unkn
   return calls;
 }
 
-/** The checkout-relative form of `target`, `"."` for the root itself, or
- * `null` when it lies outside the checkout. */
-function checkoutRelative(root: string, target: string): string | null {
+/** The checkout-relative form of `target`, `"."` for the root itself,
+ * `"above"` for a directory the checkout sits inside, or `null` when it lies
+ * elsewhere outside the checkout. */
+function checkoutRelative(root: string, target: string): string | "above" | null {
   const abs = posix.resolve(root, target);
   if (abs === root) return ".";
-  return abs.startsWith(`${root}/`) ? abs.slice(root.length + 1) : null;
+  if (abs.startsWith(`${root}/`)) return abs.slice(root.length + 1);
+  return root.startsWith(abs === "/" ? "/" : `${abs}/`) ? "above" : null;
 }
 
 export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
@@ -360,10 +352,15 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
   if (!posix.isAbsolute(input.checkoutRoot)) return empty("CHECKOUT_ROOT_UNUSABLE");
   const root = posix.resolve(input.checkoutRoot);
 
+  // A scope entry names a FILE. An empty line, a directory spelled with a
+  // trailing slash, or anything that resolves to the root or outside the
+  // checkout would widen the scope to whatever it contains, so it admits
+  // nothing.
   const allowed = new Set<string>();
   for (const p of [...input.changedFiles, ...input.carriedFiles, ...input.conventionFiles]) {
+    if (p.trim() === "" || p.endsWith("/")) continue;
     const rel = checkoutRelative(root, p);
-    if (rel !== null) allowed.add(rel);
+    if (rel !== null && rel !== "." && rel !== "above") allowed.add(rel);
   }
 
   const inScope = new Set<string>();
@@ -390,7 +387,10 @@ export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
       unresolved++;
       continue;
     }
-    const rel = checkoutRelative(root, target);
+    let rel = checkoutRelative(root, target);
+    // A search aimed above the checkout reaches all of it; a Read of a
+    // directory reads no file.
+    if (rel === "above") rel = name === "Grep" ? "." : null;
     if (rel === null) outsideCheckout++;
     else if (allowed.has(rel)) inScope.add(rel);
     else outside.set(`${name}\0${rel}`, { tool: name, path: rel });

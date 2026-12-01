@@ -622,11 +622,13 @@ describe("#1663: the reader is published as a CLI command", () => {
  * conventions file the prompt names first.
  *
  * Three outcomes, and the cases are arranged so that each wrong reader fails
- * one of them: one that calls every checkout file in scope fails the second
- * case, one that ignores the carried list fails the first and third, and one
- * that answers CONFINED when it could not see a call fails the UNMEASURED
- * cases. A search is held to the same scope as a read, because a `Grep`
- * returns the lines of whatever files it reaches.
+ * one of them: one that calls every checkout file in scope fails NS-2, one
+ * that ignores the carried list fails NS-1, one that compares scope entries
+ * as raw strings fails NS-3, one that answers CONFINED when it could not see
+ * a call fails NS-7, and one that lets a search above the checkout or a
+ * blank scope entry through fails NS-10 and NS-11. A search is held to the
+ * same scope as a read, because a `Grep` reads the contents of whatever
+ * files it reaches to decide what to return.
  */
 function sessionOf(calls: Array<{ name: string; input: Record<string, unknown> }>): string {
   return JSON.stringify([
@@ -677,10 +679,15 @@ describe("#3213: a narrowed round's reads, by path, against the files in its sco
     expect(r.inScope).toEqual(["REVIEW.md", "lib/a.ts", "lib/carried.ts"]);
   });
 
-  test("NS-3: a carried finding's file is in scope only because it is carried", () => {
+  test("NS-3: a carried finding's file is in scope only because it is carried, however its path is spelled", () => {
     const r = scopeReadsReading({ executionFileRaw: sessionOf(CONFINED_CALLS), ...SCOPE, carriedFiles: [] });
     expect(r.outcome).toBe("WIDENED");
     expect(r.outsideScope).toEqual([{ tool: "Read", path: "lib/carried.ts" }]);
+    for (const spelled of [`${ROOT}/lib/carried.ts`, "./lib/carried.ts"]) {
+      const s = scopeReadsReading({ executionFileRaw: sessionOf(CONFINED_CALLS), ...SCOPE, carriedFiles: [spelled] });
+      expect(s.outcome).toBe("CONFINED");
+      expect(s.inScope).toEqual(["REVIEW.md", "lib/a.ts", "lib/carried.ts"]);
+    }
   });
 
   test("NS-4: a search of the tree or of a directory is WIDENED — it returns lines of files outside the diff", () => {
@@ -738,6 +745,8 @@ describe("#3213: a narrowed round's reads, by path, against the files in its sco
       { name: "Read", input: {} },
       { name: "Grep", input: { pattern: "x", path: 7 } },
       { name: "Bash", input: { command: "cat lib/other.ts" } },
+      { name: "Read", input: { file_path: "" } },
+      { name: "Glob", input: { pattern: "*", path: 3 } },
     ]) {
       const r = scopeReadsReading({ executionFileRaw: sessionOf([...CONFINED_CALLS, odd]), ...SCOPE });
       expect(r.outcome).toBe("UNMEASURED");
@@ -769,5 +778,37 @@ describe("#3213: a narrowed round's reads, by path, against the files in its sco
     });
     expect(r.outcome).toBe("UNMEASURED");
     expect(r.reasons).toEqual(["NO_READ_IN_SCOPE"]);
+  });
+
+  test("NS-10: a search aimed at the root or above it reaches the whole checkout, and is WIDENED as `.`", () => {
+    for (const path of [ROOT, "/", "/w", `${ROOT}/..`]) {
+      const r = scopeReadsReading({
+        executionFileRaw: sessionOf([...CONFINED_CALLS, { name: "Grep", input: { pattern: "x", path, glob: "**/*.ts" } }]),
+        ...SCOPE,
+      });
+      expect(r.outcome).toBe("WIDENED");
+      expect(r.outsideScope).toEqual([{ tool: "Grep", path: "." }]);
+      expect(r.outsideCheckout).toBe(1);
+    }
+  });
+
+  test("NS-11: a blank, root or directory entry in the scope admits nothing", () => {
+    for (const entry of ["", " ", ".", `${ROOT}`, "lib/", "/w"]) {
+      const r = scopeReadsReading({
+        executionFileRaw: sessionOf([
+          ...CONFINED_CALLS,
+          { name: "Grep", input: { pattern: "x" } },
+          { name: "Grep", input: { pattern: "x", path: `${ROOT}/lib` } },
+        ]),
+        ...SCOPE,
+        changedFiles: ["lib/a.ts", entry],
+      });
+      expect(r.outcome).toBe("WIDENED");
+      expect(r.inScope).toEqual(["REVIEW.md", "lib/a.ts", "lib/carried.ts"]);
+      expect(r.outsideScope).toEqual([
+        { tool: "Grep", path: "." },
+        { tool: "Grep", path: "lib" },
+      ]);
+    }
   });
 });
