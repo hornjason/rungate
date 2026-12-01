@@ -8,8 +8,11 @@
  * Searches two places and says how much of each it read:
  *
  *   - the history of `--ref`: every commit whose subject is git's revert
- *     form, `Revert "<title>"`. When the quoted title ends ` (#N)`, N is
- *     the cause; when it does not, a person names it.
+ *     form, `Revert "<title>"`. When it was squash-merged as `(#M)`, the
+ *     body of pull request M is read, and a `Reverts owner/name#N` line
+ *     there names the cause. Otherwise a quoted title ending ` (#N)` gives N
+ *     as a hint from the subject, and with neither a person names it. A body
+ *     that was not read lists the cause as UNMEASURED (#3229).
  *   - the tracker: every closed issue labelled `bug` or `from-consumer`, and
  *     the merged pull requests that closed it. These are fix-forwards, and
  *     which pull request caused each one is for a person to name.
@@ -34,6 +37,8 @@ import { nextCursor } from "../lib/graphql-cursor";
 import {
   incidentCandidates,
   readIncidentCases,
+  revertOf,
+  type CauseReading,
   type Commit,
   type LabelPopulation,
   type TrackerIssue,
@@ -52,6 +57,8 @@ export interface CandidateSources {
   closedIssues: (repo: string, label: string) => Promise<LabelPopulation>;
   /** Every commit on `ref`. Throws on a history it cannot read whole. */
   history: (root: string, ref: string) => Promise<Commit[]>;
+  /** Each pull request's body by number, null for a number that is an issue. Throws on a read it cannot finish. */
+  pullRequestBodies: (repo: string, numbers: number[]) => Promise<Map<number, string | null>>;
 }
 
 const CLOSED_BY_LABEL_QUERY = `query($owner: String!, $name: String!, $label: String!, $after: String) {
@@ -128,6 +135,64 @@ export async function readClosedLabel(repo: string, label: string, exec: GraphQl
   }
 }
 
+/** How many numbers one body query asks for. A body can run to 65,536 characters. */
+const BODIES_PER_QUERY = 50;
+
+/**
+ * The body of each numbered pull request, `BODIES_PER_QUERY` to a query.
+ * A number that is an issue maps to null: the subject's `(#N)` was not a
+ * squash suffix, so there is no body to read. Throws on a call that fails
+ * (one naming no issue or pull request at all fails the call), and on a
+ * reply missing a number or a body, so an unread body never reads as one
+ * with no `Reverts` line.
+ */
+export async function readPullRequestBodies(
+  repo: string,
+  numbers: number[],
+  exec: GraphQlExec = ghWithoutGhToken,
+): Promise<Map<number, string | null>> {
+  const [owner, name] = repo.split("/");
+  const out = new Map<number, string | null>();
+  for (let at = 0; at < numbers.length; at += BODIES_PER_QUERY) {
+    const chunk = numbers.slice(at, at + BODIES_PER_QUERY);
+    // Each number is an integer the subject parse produced, so it is safe
+    // inside the query text; GraphQL has no variable for an alias.
+    const fields = chunk.map(n => `n${n}: issueOrPullRequest(number: ${n}) { __typename ... on PullRequest { number body } }`);
+    const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
+    const raw = exec(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`]);
+    const nodes = (JSON.parse(raw) as { data?: { repository?: Record<string, { __typename?: string; body?: unknown } | null> | null } }).data
+      ?.repository;
+    for (const n of chunk) {
+      const node = nodes?.[`n${n}`];
+      if (node === undefined || node === null) throw new Error(`#${n}: the reply did not include it`);
+      if (node.__typename === "Issue") {
+        out.set(n, null);
+        continue;
+      }
+      if (node.__typename !== "PullRequest" || typeof node.body !== "string") {
+        throw new Error(`#${n}: its body did not come back as text`);
+      }
+      out.set(n, node.body);
+    }
+  }
+  return out;
+}
+
+/** How the listing says where a cause came from. */
+function describeCause(cause: CauseReading, fixedBy: number[]): string {
+  const subject = (n: number | null) => (n === null ? "" : `; its subject names #${n}`);
+  switch (cause.from) {
+    case "body":
+      return `cause: #${cause.cause}, from #${fixedBy[0]}'s body${cause.subject === cause.cause ? "" : subject(cause.subject)}`;
+    case "subject":
+      return `cause: #${cause.cause}, a hint from the subject that a person confirms`;
+    case "unmeasured":
+      return `cause: UNMEASURED, ${cause.why}${subject(cause.subject)}`;
+    case "none":
+      return "cause: a person names it";
+  }
+}
+
 function git(root: string, args: string[]): string {
   const p = Bun.spawnSync(["git", "-C", root, ...args]);
   if (p.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${new TextDecoder().decode(p.stderr).trim().slice(0, 300)}`);
@@ -136,6 +201,7 @@ function git(root: string, args: string[]): string {
 
 export const LIVE_SOURCES: CandidateSources = {
   closedIssues: async (repo, label) => readClosedLabel(repo, label),
+  pullRequestBodies: async (repo, numbers) => readPullRequestBodies(repo, numbers),
   history: async (root, ref) => {
     // A shallow clone holds a slice of the history, and a slice with no
     // revert in it reads exactly like a history with none.
@@ -179,23 +245,25 @@ export async function main(
   if (set.reading === "REFUSED") return refuse(`the case set could not be read (${set.problems.join("; ")})`);
 
   let commits: Commit[];
+  let revertBodies: Map<number, string | null>;
   const labels: LabelPopulation[] = [];
   try {
     commits = await sources.history(projectRoot, ref);
+    const revertPrs = new Set(commits.flatMap(c => revertOf(c.subject)?.revertPr ?? []));
+    revertBodies = await sources.pullRequestBodies(repo, [...revertPrs]);
     for (const label of LABELS) labels.push(await sources.closedIssues(repo, label));
   } catch (e) {
     return refuse(`a source could not be read (${(e as Error).message})`);
   }
 
-  const r = incidentCandidates({ ref, commits, labels, set: set.rows });
+  const r = incidentCandidates({ ref, repo, commits, labels, set: set.rows, revertBodies });
   if (r.reading === "UNMEASURED") return refuse(r.why);
 
   console.log(`incident-candidates: ${r.reading} — searched ${repo}:`);
   for (const s of r.searched) console.log(`  ${s}`);
   for (const c of r.candidates) {
     const fix = c.fixedBy.length === 0 ? "no pull request" : c.fixedBy.map(n => `#${n}`).join(", ");
-    const cause = c.causedBy === null ? "cause: a person names it" : `cause: #${c.causedBy}`;
-    console.log(`${c.inSet ? "in set " : "missing"}  ${c.source}  ${c.fixKind} by ${fix}; ${cause} — ${c.title}`);
+    console.log(`${c.inSet ? "in set " : "missing"}  ${c.source}  ${c.fixKind} by ${fix}; ${describeCause(c.cause, c.fixedBy)} — ${c.title}`);
   }
   if (r.reading === "EMPTY") {
     console.log("incident-candidates: EMPTY is a reading of the populations above, not a pass. A person can still add a case by hand.");

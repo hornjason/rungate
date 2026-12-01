@@ -466,7 +466,7 @@ describe("#3229: a revert's cause comes from its pull request's body, and the su
       subject: null,
     });
   });
-  test("the population line counts how many causes came from a body and how many bodies were not read", () => {
+  test("the population line counts how many causes came from a body and how many are UNMEASURED", () => {
     const r = incidentCandidates(
       input({
         commits: [
@@ -478,7 +478,7 @@ describe("#3229: a revert's cause comes from its pull request's body, and the su
       }),
     );
     if (r.reading === "UNMEASURED") throw new Error(r.why);
-    expect(r.searched.join("\n")).toContain("2 with a pull request of their own: 1 named its cause in the body, 1 body not read");
+    expect(r.searched.join("\n")).toContain("2 with a pull request of their own: 1 named its cause in the body, 1 UNMEASURED");
   });
 });
 

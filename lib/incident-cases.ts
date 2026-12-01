@@ -169,12 +169,37 @@ export interface Commit {
 export interface CandidateInput {
   /** The ref whose history was read. */
   ref: string;
+  /** `owner/name`: the repository a body's `Reverts owner/name#N` must name. */
+  repo: string;
   /** Every commit on it. Which are reverts is decided here, by {@link revertOf}. */
   commits: Commit[];
   labels: LabelPopulation[];
   /** The rows already in the set, confirmed or not. */
   set: IncidentCase[];
+  /**
+   * The body of each revert's own pull request, by its number: text when it
+   * was read, null when the number is not a pull request. A number with no
+   * entry was not read.
+   */
+  revertBodies: ReadonlyMap<number, string | null>;
 }
+
+/**
+ * Where a candidate's cause was read from. A person confirms every one.
+ *
+ * `subject` beside a body's cause or an unread body is the number the
+ * squash suffix ending the quoted title named, so a person can see where the
+ * two disagree, or what the subject alone would have said.
+ */
+export type CauseReading =
+  /** The revert's own pull request says `Reverts <repo>#N` in its body. */
+  | { from: "body"; cause: number; subject: number | null }
+  /** Only the subject names it: a hint, because a squash suffix and a hand-written `(#N)` are the same characters. */
+  | { from: "subject"; cause: number }
+  /** The revert has a pull request whose body was not read, or did not name one cause: unknown, not absent. */
+  | { from: "unmeasured"; why: string; subject: number | null }
+  /** Nothing read names one: a person names it. Every fix-forward. */
+  | { from: "none" };
 
 export interface IncidentCandidate {
   /** `#<issue>` for a tracker issue, the short sha for a revert commit. */
@@ -182,11 +207,7 @@ export interface IncidentCandidate {
   title: string;
   fixKind: FixKind;
   fixedBy: number[];
-  /**
-   * For a revert, the number ending its quoted title as ` (#N)`, when it does.
-   * Otherwise, and for every fix-forward, null: a person names it.
-   */
-  causedBy: number | null;
+  cause: CauseReading;
   inSet: boolean;
 }
 
@@ -210,13 +231,57 @@ export type CandidateReading =
  * issue, and a revert of such a commit with no suffix names no cause (#3125).
  * GitHub's Revert button quotes the pull request's title, which carries no
  * number, and names the cause only in its body (`Reverts owner/repo#12`), so
- * its revert reads no cause here and a person names it.
+ * its revert reads no cause here. {@link revertCause} reads the body, and
+ * keeps what this returns only as a hint (#3229).
  */
 export function revertOf(subject: string): { reverted: number | null; revertPr: number | null } | null {
   const m = /^Revert "(.*)"(?: \(#(\d+)\))?$/.exec(subject);
   if (m === null) return null;
   const inner = / \(#(\d+)\)$/.exec(m[1]!);
   return { reverted: inner ? Number(inner[1]) : null, revertPr: m[2] === undefined ? null : Number(m[2]) };
+}
+
+/**
+ * The causes a pull request body names, in GitHub's Revert-button form: a
+ * line that is exactly `Reverts <repo>#N`. The repository is matched without
+ * regard to case, as GitHub's names are; one naming another repository is
+ * not this one's cause, and the words inside a sentence are not the line.
+ * Distinct, in the order written.
+ */
+export function bodyCauses(body: string, repo: string): number[] {
+  const out: number[] = [];
+  for (const line of body.split(/\r?\n/)) {
+    const m = /^Reverts ([^/\s]+\/[^#\s]+)#(\d+)$/.exec(line.trim());
+    if (m === null || m[1]!.toLowerCase() !== repo.toLowerCase()) continue;
+    const n = Number(m[2]);
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * A revert's cause: its own pull request's body first, then the subject's
+ * squash suffix as a hint. A body that was not read is UNMEASURED, never "no
+ * cause", and so is one naming more than one: which of them this commit
+ * undid is for a person to say. A revert with no pull request of its own has
+ * no body, so its subject is all there is.
+ */
+export function revertCause(
+  r: { reverted: number | null; revertPr: number | null },
+  bodies: ReadonlyMap<number, string | null>,
+  repo: string,
+): CauseReading {
+  const hint: CauseReading = r.reverted === null ? { from: "none" } : { from: "subject", cause: r.reverted };
+  if (r.revertPr === null) return hint;
+  const body = bodies.get(r.revertPr);
+  if (body === undefined) return { from: "unmeasured", why: `the body of #${r.revertPr} was not read`, subject: r.reverted };
+  if (body === null) return { from: "unmeasured", why: `#${r.revertPr} is not a pull request, so it has no body to read`, subject: r.reverted };
+  const named = bodyCauses(body, repo);
+  if (named.length === 1) return { from: "body", cause: named[0]!, subject: r.reverted };
+  if (named.length > 1) {
+    return { from: "unmeasured", why: `the body of #${r.revertPr} names ${named.map(n => `#${n}`).join(" and ")}`, subject: r.reverted };
+  }
+  return hint;
 }
 
 /** Closed as completed, or before GitHub recorded a reason. */
@@ -245,18 +310,35 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
     const r = revertOf(c.subject);
     return r === null ? [] : [{ c, r }];
   });
-  searched.push(`${input.commits.length} commits on ${input.ref}: ${reverts.length} git revert, subject Revert "<title>"`);
+  let withPr = 0;
+  let fromBody = 0;
+  let unmeasured = 0;
   for (const { c, r } of reverts) {
     const fixedBy = r.revertPr === null ? [] : [r.revertPr];
+    const cause = revertCause(r, input.revertBodies, input.repo);
+    if (r.revertPr !== null) withPr++;
+    if (cause.from === "body") fromBody++;
+    if (cause.from === "unmeasured") unmeasured++;
     candidates.push({
       source: c.sha.slice(0, 7),
       title: c.subject,
       fixKind: "revert",
       fixedBy,
-      causedBy: r.reverted,
-      inSet: fixedBy.some(n => fixedInSet.has(n)) || (r.reverted !== null && revertedInSet.has(r.reverted)),
+      cause,
+      // A cause read from the body is the incident's own, so only a row for
+      // that pair holds it: a row for the same fix and another cause is a
+      // different incident. A subject's hint does not overrule the cause a
+      // person named in a row for the same fix (PR #3233's review).
+      inSet:
+        cause.from === "body"
+          ? input.set.some(row => row.causedBy === cause.cause && row.fixedBy === r.revertPr)
+          : fixedBy.some(n => fixedInSet.has(n)) || (r.reverted !== null && revertedInSet.has(r.reverted)),
     });
   }
+  searched.push(
+    `${input.commits.length} commits on ${input.ref}: ${reverts.length} git revert, subject Revert "<title>", ` +
+      `${withPr} with a pull request of their own: ${fromBody} named its cause in the body, ${unmeasured} UNMEASURED`,
+  );
 
   const listed = new Set<number>();
   for (const p of input.labels) {
@@ -281,7 +363,7 @@ export function incidentCandidates(input: CandidateInput): CandidateReading {
         title: i.title,
         fixKind: "fix-forward",
         fixedBy: merged,
-        causedBy: null,
+        cause: { from: "none" },
         inSet: merged.some(n => fixedInSet.has(n)),
       });
     }
