@@ -7398,6 +7398,17 @@ describe("FG-310..FG-313: the overlap note reads a trusted marked comment too", 
     expect(r.note ?? "").toContain("UNMEASURED");
     expect(r.note ?? "").not.toContain("--add-blocked-by 1500");
   });
+
+  test("FG-313 CONTROL: a corpus with no comment counts is not GitHub's, so no comment is read for its numbers", async () => {
+    const reads: number[] = [];
+    const r = await gateReading([silentIssue(1500)], undefined, async n => {
+      reads.push(n);
+      return [marked("OWNER")];
+    });
+
+    expect(reads, "a number from another tracker must not be looked up on GitHub").toEqual([]);
+    expect(r.note ?? "").not.toContain("--add-blocked-by 1500");
+  });
 });
 
 /**

@@ -373,21 +373,27 @@ export function needsCommentRead(issue: { readonly body?: string | null; readonl
  * Takes the LISTS, not one list: work-status prints collision rows for the
  * Ready lane and for the pickable set, and an assigned Ready issue is in the
  * first and not the second — feeding only one would read the other from
- * bodies alone while looking wired. Writes onto the issue objects, so every
- * list holding an issue sees the same comments; the caller's objects must be
- * its own copies.
+ * bodies alone while looking wired. Writes onto the issue objects, and onto every
+ * object carrying the same number, so every list holding an issue sees the
+ * same comments; the caller's objects must be its own copies.
  */
 export async function attachFileComments(
   lists: readonly (readonly { number: number; body?: string | null; comments?: number | null; fileComments?: readonly IssueComment[] }[])[],
   read: (issue: number) => Promise<readonly IssueComment[]>,
 ): Promise<void> {
-  const seen = new Set<number>();
+  // One request per issue number, but every copy of that number gets the
+  // comments: a caller holding the same issue as two objects (a spread copy)
+  // must not have one list read from its body alone.
+  const reads = new Map<number, readonly IssueComment[]>();
   for (const list of lists) {
     for (const issue of list) {
-      if (seen.has(issue.number)) continue;
-      seen.add(issue.number);
       if (!needsCommentRead(issue)) continue;
-      issue.fileComments = await read(issue.number);
+      let comments = reads.get(issue.number);
+      if (comments === undefined) {
+        comments = await read(issue.number);
+        reads.set(issue.number, comments);
+      }
+      issue.fileComments = comments;
     }
   }
 }

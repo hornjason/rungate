@@ -4278,7 +4278,11 @@ export async function filingGate(
             : [];
         });
         const unread: number[] = [];
-        if (declaredFiles(finding.body).length > 0) {
+        // Only a corpus that carries GitHub's comment counts came from the
+        // tracker the comments are read from: a RUNGATE_OPEN_FINDINGS file
+        // from another tracker has numbers that mean nothing on GitHub, so
+        // reading #7's comments there would match an unrelated issue's marker.
+        if (corpus.commentCounts !== undefined && declaredFiles(finding.body).length > 0) {
           await attachFileComments([rows], async n => {
             const key = `${attempt.repo ?? ""}#${n}`;
             let read = commentReads.get(key);
