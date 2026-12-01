@@ -64,6 +64,15 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 1528
+    },
+    {
+      "owner": "w/3125-rg-w12",
+      "paths": [
+        "lib/incident-cases.ts",
+        "test/incident-cases.test.ts",
+        "scripts/incident-candidates.ts"
+      ],
+      "issue": 3125
     }
   ]
 }
