@@ -18,7 +18,7 @@
  *
  * Thin CLI over `lib/review-repeat-sink.ts`; all decisions live there.
  */
-import { readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import { basename } from "path";
 
 import {
@@ -85,11 +85,20 @@ if (unmeasured.length > 0) {
 }
 
 const repeats = crossPrRepeats(readings, { date: stamp });
-const promotion = promoteCandidates(repeats.map(r => r.candidate), { budget: PROMOTION_BUDGET_RULES });
+// A class a maintainer vetoed in reference/rejected-constraints.md (SC-137) is not promoted again.
+const rejectedHashes = new Set<string>();
+if (existsSync("reference/rejected-constraints.md")) {
+  for (const line of readFileSync("reference/rejected-constraints.md", "utf-8").split("\n")) {
+    const m = line.match(/^\|\s*([a-f0-9]+)\s*\|/);
+    if (m) rejectedHashes.add(m[1]!);
+  }
+}
+const promotion = promoteCandidates(repeats.map(r => r.candidate), { budget: PROMOTION_BUDGET_RULES, rejectedHashes });
+const caveats = readings.flatMap(r => (r.status === "MEASURED" ? r.notes.map(n => `pull request ${r.pr}: ${n}`) : []));
 for (const r of readings) {
   if (r.status === "MEASURED") for (const n of r.notes) console.error(`note: pull request ${r.pr}: ${n}`);
 }
-console.log(renderReviewRepeatBlock(promotion.promoted));
+console.log(renderReviewRepeatBlock(promotion.promoted, [], caveats));
 
 if (write) {
   if (promotion.promoted.length === 0) {
@@ -104,7 +113,7 @@ if (write) {
   }
   let after: string;
   try {
-    after = applyReviewRepeatBlock(before, renderReviewRepeatBlock(promotion.promoted, keptBlockLines(before, promotion.promoted)));
+    after = applyReviewRepeatBlock(before, renderReviewRepeatBlock(promotion.promoted, keptBlockLines(before, promotion.promoted), caveats));
   } catch (err) {
     fail((err as Error).message);
   }

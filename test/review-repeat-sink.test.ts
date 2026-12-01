@@ -200,6 +200,20 @@ describe("#3318: the command", () => {
     expect(after.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
   });
 
+  test("RS-13: the block never holds more rules than the budget, the oldest evicted first, and caveats are written", () => {
+    const old = Array.from({ length: 16 }, (_, i) => `- old rule ${i} (review:old${i})`);
+    const target = join(dir, "AGENTS-budget.md");
+    writeFileSync(target, `# R\n${REVIEW_REPEAT_BEGIN}\n${old.join("\n")}\n${REVIEW_REPEAT_END}\n`);
+    const files = ["1", "2", "3"].map((n, i) => ledgerFile(`pr-c${n}.md`, ledgerText(i === 0 ? [null, one("fresh", "s")] : [one("fresh", "s")])));
+    expect(run(["--into", target, "--date", DATE, "--write", ...files]).code).toBe(0);
+    const after = readFileSync(target, "utf-8");
+    expect(after.split("\n").filter(l => l.startsWith("- ")).length).toBe(16);
+    expect(after).toContain("fresh");
+    expect(after).not.toContain("old rule 0 ");
+    expect(after).toContain("old rule 15");
+    expect(after).toContain("not counted: pull request c1");
+  });
+
   test("RS-9: --write with no ledger, or with no --into, is refused rather than writing an empty block", () => {
     const target = join(dir, "other.md");
     writeFileSync(target, "x\n");

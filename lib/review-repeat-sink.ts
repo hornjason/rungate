@@ -25,6 +25,7 @@
  * - **An unreadable ledger is UNMEASURED, never an empty one.** A window with a
  *   ledger nobody could read has not shown there is no recurrence.
  */
+import { PROMOTION_BUDGET_RULES } from "./rule-promotion";
 import { classHash } from "./finding-recurrence";
 import type { CandidateEvidence } from "./failure-intake";
 import type { PromotableCandidate } from "./rule-promotion";
@@ -155,8 +156,16 @@ export function crossPrRepeats(
 export function renderReviewRepeatBlock(
   promoted: readonly PromotableCandidate[],
   kept: readonly string[] = [],
+  caveats: readonly string[] = [],
 ): string {
-  const lines = [...promoted.map(c => `- ${c.rule} (${c.source})`), ...kept];
+  // The budget bounds the rules active at once: the oldest kept lines are evicted first.
+  const room = Math.max(0, PROMOTION_BUDGET_RULES - promoted.length);
+  const keptWithin = kept.slice(Math.max(0, kept.length - room));
+  const lines = [
+    ...promoted.map(c => `- ${c.rule} (${c.source})`),
+    ...keptWithin,
+    ...caveats.map(c => `<!-- not counted: ${c.replace(/-->/g, "")} -->`),
+  ];
   return [REVIEW_REPEAT_BEGIN, ...lines, REVIEW_REPEAT_END, ""].join("\n");
 }
 
@@ -190,5 +199,5 @@ export function keptBlockLines(content: string, promoted: readonly PromotableCan
   return content
     .slice(start + REVIEW_REPEAT_BEGIN.length, end)
     .split("\n")
-    .filter(l => l.trim() !== "" && ![...sources].some(src => l.endsWith(src)));
+    .filter(l => l.startsWith("- ") && ![...sources].some(src => l.endsWith(src)));
 }
