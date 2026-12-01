@@ -341,8 +341,9 @@ export function readPipelineSince(projectRoot: string): string | null {
  */
 export function readReviewAgentLogins(projectRoot: string): string[] | null {
   const review = (tryLoadRungateConfig(projectRoot) as Record<string, unknown> | null)?.review;
-  if (review === undefined || review === null) return null;
-  if (typeof review !== "object" || Array.isArray(review)) {
+  if (review === undefined) return null;
+  // `"review": null` is a key that is present and malformed (review of #3209).
+  if (review === null || typeof review !== "object" || Array.isArray(review)) {
     throw new Error(`the rungate config's \`review\` is ${JSON.stringify(review)}, not an object`);
   }
   const logins = (review as Record<string, unknown>).agentLogins;
