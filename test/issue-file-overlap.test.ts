@@ -30,10 +30,12 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { readFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 
 import {
+  asIssueFiles,
   collisionsWith,
   contestedFiles,
   declaredFiles,
@@ -433,5 +435,108 @@ describe("#1976 / SC-2761: fileOverlapGroups", () => {
     const src = readFileSync(join(import.meta.dir, "..", "scripts", "work-status.ts"), "utf-8");
     expect(src).toContain("fileOverlapGroups(readyNow)");
     expect(src).toContain("fileOverlapGroups(pickable)");
+  });
+});
+
+/**
+ * #3251 — the filing gate's overlap note reads an issue's files the way
+ * work-status does: the body's, or else a trusted marked comment's.
+ *
+ * `asIssueFiles` is the corpus-to-files step both the gate and these cases
+ * go through, so it is where "the body alone" used to be decided.
+ */
+describe("FO-80: asIssueFiles takes an issue's files through issueFilesReading", () => {
+  const UNNAMED_BODY = `Something is wrong.\n\n${FILES}\n\nNot named yet — name the files before starting.\n`;
+  const MARKED = ["<!-- rungate:files -->", "- `lib/cli-commands.ts`"].join("\n");
+  const fromComment = (association: string, login = "someone", type = "User") => ({
+    body: MARKED,
+    author_association: association,
+    user: { login, type },
+    created_at: "2026-01-01T00:00:00Z",
+  });
+
+  test("FO-80: an issue naming no file in its body is read from a trusted marked comment", () => {
+    const rows = [{ id: "20", body: UNNAMED_BODY, fileComments: [fromComment("OWNER")] }];
+    expect(asIssueFiles(rows)).toEqual([{ id: 20, files: ["lib/cli-commands.ts"] }]);
+    // and the note the gate prints follows from it
+    expect(overlapNote(bodyWith(["lib/cli-commands.ts"]), asIssueFiles(rows))).toContain("#20");
+  });
+
+  test("FO-81 CONTROL: the same marker from an untrusted author is not read", () => {
+    const rows = [{ id: "20", body: UNNAMED_BODY, fileComments: [fromComment("NONE", "drive-by")] }];
+    expect(asIssueFiles(rows)).toEqual([]);
+  });
+
+  test("FO-82: a body that names files wins over a comment", () => {
+    const rows = [{ id: "20", body: bodyWith(["lib/a.ts"]), fileComments: [fromComment("OWNER")] }];
+    expect(asIssueFiles(rows)).toEqual([{ id: 20, files: ["lib/a.ts"] }]);
+  });
+
+  test("FO-83: rows with no comments read exactly as before", () => {
+    expect(asIssueFiles([{ id: "7", body: bodyWith(["lib/a.ts"]) }, { id: "new", body: bodyWith(["lib/b.ts"]) }])).toEqual([
+      { id: 7, files: ["lib/a.ts"] },
+    ]);
+  });
+});
+
+/**
+ * #3251 — the mutant: dropping the shared comment read takes the issue back
+ * out of `asIssueFiles`, and so out of the gate's overlap note. It is the one
+ * site `issueFilesReading` reads comments through, so it removes work-status,
+ * the gate and consumer-triage together.
+ */
+describe("FO-84: dropping the comment read removes the overlap note's comment source", () => {
+  const ROOT = join(import.meta.dir, "..");
+  const SRC = join(ROOT, "lib", "issue-file-overlap.ts");
+  const ANCHOR = "const marked = filesFromComments(comments ?? []);";
+  const DROPPED = "const marked = { files: null, ignored: [] as IgnoredMarker[] };";
+
+  test("real: read. mutant: not read", async () => {
+    const src = readFileSync(SRC, "utf-8");
+    expect(src.split(ANCHOR).length - 1).toBe(1);
+    const mutantSrc = src
+      .replace(/from "\.\/([^"]+)"/g, (_m, name) => `from "${join(ROOT, "lib", `${name}.ts`)}"`)
+      .replace(ANCHOR, DROPPED);
+    const dir = mkdtempSync(join(tmpdir(), "issue-file-overlap-mutant-"));
+    try {
+      const path = join(dir, "issue-file-overlap.mutant.ts");
+      writeFileSync(path, mutantSrc);
+      const mutant = (await import(path)) as typeof import("../lib/issue-file-overlap");
+      const rows = [
+        {
+          id: "20",
+          body: `x\n\n${FILES}\n\nNot named yet.\n`,
+          fileComments: [
+            { body: "<!-- rungate:files -->\n- `lib/a.ts`\n", author_association: "OWNER", user: { login: "o", type: "User" }, created_at: "2026-01-01T00:00:00Z" },
+          ],
+        },
+      ];
+      expect(asIssueFiles(rows)).toEqual([{ id: 20, files: ["lib/a.ts"] }]);
+      expect(mutant.asIssueFiles(rows)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * #3251 — the sites that read ANOTHER issue's files all go through
+ * `issueFilesReading`. A new caller reading `declaredFiles(otherBody)` would
+ * disagree with work-status about the same tracker and no behavioural case
+ * would go red, so this asserts the property across the sites.
+ */
+describe("FO-85: no reader of another issue's files takes the body alone", () => {
+  const ROOT = join(import.meta.dir, "..");
+  test("lib/consumer-triage.ts does not call declaredFiles", () => {
+    expect(readFileSync(join(ROOT, "lib", "consumer-triage.ts"), "utf-8")).not.toContain("declaredFiles(");
+  });
+  test("lib/issue-filing-gate.ts calls declaredFiles only on the filing's own body", () => {
+    const calls = readFileSync(join(ROOT, "lib", "issue-filing-gate.ts"), "utf-8").match(/declaredFiles\([^)]*\)/g) ?? [];
+    expect(calls).toEqual(["declaredFiles(finding.body)"]);
+  });
+  test("asIssueFiles does not call declaredFiles", () => {
+    const src = readFileSync(join(ROOT, "lib", "issue-file-overlap.ts"), "utf-8");
+    const body = src.slice(src.indexOf("export function asIssueFiles("), src.indexOf("export function collisionsWith("));
+    expect(body).not.toContain("declaredFiles(");
   });
 });

@@ -103,6 +103,7 @@ import { githubSlugFromRemoteUrl, resolveRepoSlug } from "./branch-cleanup";
 import { answerableIds, criterionAnswer, NAMES_NONE, specCriteriaIn, type SpecSweep } from "./board-mirror";
 import {
   createGitHubClient,
+  listIssueCommentRows,
   listOpenIssues,
   listPRs,
   parseOwnerRepo,
@@ -147,7 +148,7 @@ import {
 } from "./issue-create-override";
 import { headingFor, missingSections, requiredSections } from "./issue-shape";
 import { readSuccessDoc, successClaimNumbers, UNREADABLE as SUCCESS_UNREADABLE } from "./success-doc";
-import { asIssueFiles, overlapNote } from "./issue-file-overlap";
+import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, overlapNote } from "./issue-file-overlap";
 import { gitSource, plannedFiling, type PlanSource } from "./filing-plan";
 import { resolveShipPolicy, type ShipPolicy } from "./ship-mode";
 import {
@@ -3082,15 +3083,31 @@ export interface CorpusDrop {
  * cannot ask afterwards.
  */
 export type CorpusReading =
-  | { reading: "MEASURED"; findings: readonly Finding[]; dropped: readonly CorpusDrop[] }
+  | {
+      reading: "MEASURED";
+      findings: readonly Finding[];
+      dropped: readonly CorpusDrop[];
+      /**
+       * GitHub's comment count per finding id, where the tracker said one.
+       * Absent for an id means "maybe", never zero — `needsCommentRead` — so
+       * a corpus that carries none reads as before, every silent issue asked.
+       */
+      commentCounts?: Readonly<Record<string, number>>;
+    }
   | { reading: "UNMEASURED"; why: string; dropped: readonly CorpusDrop[] };
 
 /** A reading that was taken. */
 export function measuredCorpus(
   findings: readonly Finding[],
   dropped: readonly CorpusDrop[] = [],
+  commentCounts?: Readonly<Record<string, number>>,
 ): CorpusReading {
-  return { reading: "MEASURED", findings, dropped };
+  return {
+    reading: "MEASURED",
+    findings,
+    dropped,
+    ...(commentCounts !== undefined && Object.keys(commentCounts).length > 0 ? { commentCounts } : {}),
+  };
 }
 
 /** A reading that was not taken, and why. */
@@ -3251,6 +3268,24 @@ export async function openPrForBranch(
 }
 
 /**
+ * One open issue's comments, whole, for the file-marker reader (#3251).
+ *
+ * Through Octokit like every read in this file, under the same ceiling as the
+ * corpus read. A failure THROWS: the caller says which issue went unread and
+ * reads it from its body alone, because "no comments" is a claim about the
+ * tracker that a failed read cannot make.
+ */
+export async function openIssueComments(
+  projectRoot: string,
+  repo: string | null,
+  issue: number,
+): Promise<FileComment[]> {
+  const slug = corpusSlug(projectRoot, repo);
+  if (slug === null) throw new Error("no repository slug resolved");
+  return (await withTimeout(listIssueCommentRows(createGitHubClient(), slug, issue), OPEN_ISSUE_TIMEOUT_MS)) as FileComment[];
+}
+
+/**
  * The open issues that may be used to suppress a filing.
  *
  * Two filters, and both exist because **this repository is public, so the
@@ -3304,8 +3339,9 @@ function corpusReading(
   findings: readonly Finding[],
   dropped: readonly CorpusDrop[],
   source: string,
+  commentCounts?: Readonly<Record<string, number>>,
 ): CorpusReading {
-  if (considered === 0 || findings.length > 0) return measuredCorpus(findings, dropped);
+  if (considered === 0 || findings.length > 0) return measuredCorpus(findings, dropped, commentCounts);
   return unmeasuredCorpus(
     `the ${source} held ${considered} issue(s) and every one of them was filtered out of the ` +
       "comparison set, so whether this symptom is already filed was never asked — an empty " +
@@ -3355,6 +3391,7 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
   const { issues } = page;
   const out: Finding[] = [];
   const dropped: CorpusDrop[] = [];
+  const commentCounts: Record<string, number> = {};
   for (const row of page.droppedRows) {
     dropped.push({
       id: row.number === null ? null : String(row.number),
@@ -3411,9 +3448,10 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
       continue;
     }
     out.push(finding);
+    if (typeof issue.comments === "number") commentCounts[id] = issue.comments;
   }
   // `page.considered`, never `issues.length`. That one substitution is #1374.
-  return corpusReading(page.considered, out, dropped, "tracker");
+  return corpusReading(page.considered, out, dropped, "tracker", commentCounts);
 }
 
 /** Supplied rows as `Finding`s, or UNMEASURED if the shape is not what we asked for. */
@@ -3641,6 +3679,12 @@ export async function filingGate(
     projectRoot: string;
     now?: string;
     readExisting?: (projectRoot: string, repo: string | null) => Promise<CorpusReading>;
+    /**
+     * One open issue's comments, for the `rungate:files` marker (#3251).
+     * Called only for an issue whose body names no file and which has
+     * comments. Injectable for the reason `readExisting` is.
+     */
+    readIssueComments?: (projectRoot: string, repo: string | null, issue: number) => Promise<readonly FileComment[]>;
     /** The adjudications already on the ledger. `null` means unreadable. */
     readLedger?: () => FilingLedgerRow[] | null;
     /**
@@ -3796,6 +3840,8 @@ export async function filingGate(
   const rows: FilingLedgerRow[] = [];
   const refusals: string[] = [];
   const notes: string[] = [];
+  // One read per open issue per command, so two clauses share it (#3251).
+  const commentReads = new Map<string, Promise<readonly FileComment[]>>();
 
   // A cap the config could not justify is still enforced, and now it says so.
   // Pushed here rather than at the resolve above because `notes` does not
@@ -4221,8 +4267,43 @@ export async function filingGate(
     if (cleared) {
       const corpus = await readFor(attempt.repo);
       if (corpus.reading === "MEASURED") {
-        const note = overlapNote(finding.body, asIssueFiles(corpus.findings));
+        // #3251: an open issue whose body names no file may name them in a
+        // trusted marked comment, as work-status reads it. Only when this
+        // filing names a file — otherwise there is nothing to collide — and
+        // only for the issues `needsCommentRead` picks.
+        const rows = corpus.findings.flatMap(f => {
+          const number = Number(f.id);
+          return Number.isInteger(number) && number > 0
+            ? [{ number, id: f.id, body: f.body, comments: corpus.commentCounts?.[f.id] ?? null, fileComments: undefined as readonly FileComment[] | undefined }]
+            : [];
+        });
+        const unread: number[] = [];
+        if (declaredFiles(finding.body).length > 0) {
+          await attachFileComments([rows], async n => {
+            const key = `${attempt.repo ?? ""}#${n}`;
+            let read = commentReads.get(key);
+            if (read === undefined) {
+              read = Promise.resolve().then(() => (options.readIssueComments ?? openIssueComments)(root, attempt.repo, n));
+              commentReads.set(key, read);
+            }
+            try {
+              return await read;
+            } catch {
+              unread.push(n);
+              return [];
+            }
+          });
+        }
+        const note = overlapNote(finding.body, asIssueFiles(rows));
         if (note !== null) notes.push(note);
+        const ignored = markerLines(rows);
+        if (ignored.length > 0) notes.push(ignored.join("\n"));
+        if (unread.length > 0) {
+          notes.push(
+            `[FindingArbiter] UNMEASURED — the comments of ${unread.map(n => `#${n}`).join(", ")} could not be read, ` +
+              "so their files were read from the body alone and an overlap named only in a comment is unseen.",
+          );
+        }
       }
     }
   }

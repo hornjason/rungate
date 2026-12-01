@@ -441,9 +441,13 @@
       "paths": [
         "lib/issue-file-overlap.ts",
         "lib/issue-filing-gate.ts",
+        "lib/github.ts",
         "lib/consumer-triage.ts",
+        "scripts/consumer-triage.ts",
         "test/issue-file-overlap.test.ts",
-        "test/triage-consumer-issues.test.ts"
+        "test/triage-consumer-issues.test.ts",
+        "test/issue-filing-gate.test.ts",
+        "specs/sc-reservations.json"
       ],
       "issue": 3251
     }

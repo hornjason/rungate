@@ -453,12 +453,17 @@ export function overlapLines(groups: readonly FileContention[], listed: number):
  * unfiled finding, and `Number("new")` is `NaN` — an id that would print as
  * `#NaN` in a warning and point at nothing.
  */
-export function asIssueFiles(rows: readonly { id: string; body: string }[]): IssueFiles[] {
+export function asIssueFiles(
+  rows: readonly { id: string; body: string; fileComments?: readonly IssueComment[] }[],
+): IssueFiles[] {
   const out: IssueFiles[] = [];
   for (const row of rows) {
     const id = Number(row.id);
     if (!Number.isInteger(id) || id <= 0) continue;
-    const files = declaredFiles(row.body);
+    // `issueFilesReading`, never the body-only reader: the body's list,
+    // or else a trusted marked comment's (#3251), the reading work-status
+    // and board-ready take, so the three agree about one tracker.
+    const { files } = issueFilesReading(row.body, row.fileComments);
     if (files.length > 0) out.push({ id, files });
   }
   return out;

@@ -7309,6 +7309,98 @@ describe("FG-225..FG-231: a filing is told when an open issue names the same fil
 });
 
 /**
+ * #3251 — the overlap note reads an open issue's files the way work-status
+ * does: the body's, or else the newest trusted marked comment's. An issue
+ * `criterion-successor` filed with "Not named yet" names its files only there,
+ * so a note built from bodies alone said nothing about it.
+ */
+describe("FG-310..FG-313: the overlap note reads a trusted marked comment too", () => {
+  const CONTESTED = "lib/cli-commands.ts";
+  const FILES_HEADING = headingFor(ISSUE_SECTIONS.find(s => s.id === "files")!);
+  const FILE_MARKER = "<!-- rungate:files -->";
+
+  const bodyNaming = (paths: readonly string[]) =>
+    [
+      "`zqxjOverlapProbe` in lib/zqxj-overlap.ts drops 17 of 41 commands. Claim 7.",
+      `${EXEMPTION_PREFIX} out-of-pr-diff`,
+      ...requiredSections("everyday-work").map(s =>
+        s.id === "files"
+          ? `${headingFor(s)}\n\n${paths.map(p => `- \`${p}\``).join("\n")}\n`
+          : `${headingFor(s)}\n\nx\n`,
+      ),
+    ].join("\n\n");
+  const filing =
+    'gh issue create --title "zqxjOverlapProbe drops a sweep it started" ' +
+    `--body ${shellQuoted(bodyNaming([CONTESTED]))}`;
+
+  /** An open issue that names no file in its body — the shape criterion-successor files. */
+  const silentIssue = (id: number) => ({
+    id: String(id),
+    title: `an open issue ${id} that names its files elsewhere`,
+    body: `\`probe${id}\` in lib/probe-${id}.ts drops ${id} of 41 commands.\n\n${FILES_HEADING}\n\nNot named yet — name the files before starting.\n`,
+  });
+  const marked = (association: string, login = "someone") => ({
+    body: `Named by the lane.\n\n${FILE_MARKER}\n- \`${CONTESTED}\`\n`,
+    author_association: association,
+    user: { login, type: "User" },
+    created_at: "2026-01-01T00:00:00Z",
+  });
+
+  const gateReading = async (
+    corpus: ReturnType<typeof silentIssue>[],
+    counts: Record<string, number> | undefined,
+    read: (n: number) => Promise<Record<string, any>[]>,
+    cmd = filing,
+  ) =>
+    filingGate(cmd, {
+      projectRoot: freshRun(),
+      readExisting: async () => measuredCorpus(corpus, [], counts),
+      readIssueComments: async (_root, _repo, n) => read(n),
+      readLedger: () => [],
+    });
+
+  test("FG-310: an open issue whose files are named only in a trusted marked comment is NAMED in the note", async () => {
+    const r = await gateReading([silentIssue(1500)], { "1500": 1 }, async () => [marked("OWNER")]);
+
+    expect(r.refusal, "a conflict is not a refusal").toBeNull();
+    expect(r.note ?? "").toContain("#1500");
+    expect(r.note ?? "").toContain(CONTESTED);
+  });
+
+  test("FG-311 CONTROL: the same marker from an untrusted author produces no overlap, and the note says it was ignored", async () => {
+    const r = await gateReading([silentIssue(1500)], { "1500": 1 }, async () => [marked("NONE", "drive-by")]);
+
+    expect(r.note ?? "").not.toContain("--add-blocked-by 1500");
+    expect(r.note ?? "").toContain(`ignored a ${FILE_MARKER} comment by drive-by (NONE)`);
+  });
+
+  test("FG-312: comments are read only for an issue whose body names no file and which has comments", async () => {
+    const named = {
+      ...silentIssue(1501),
+      body: `\`probe1501\` in lib/probe-1501.ts drops 1501 of 41 commands.\n\n${FILES_HEADING}\n\n- \`lib/elsewhere.ts\`\n`,
+    };
+    const asked: number[] = [];
+    await gateReading([silentIssue(1500), silentIssue(1502), named], { "1500": 2, "1502": 0, "1501": 4 }, async n => {
+      asked.push(n);
+      return [];
+    });
+
+    expect(asked, "1502 has no comments and 1501 names a file in its body").toEqual([1500]);
+  });
+
+  test("FG-313: a comment read that fails is said, and the issue is read from its body alone", async () => {
+    const r = await gateReading([silentIssue(1500)], { "1500": 1 }, async () => {
+      throw new Error("rate limited");
+    });
+
+    expect(r.refusal).toBeNull();
+    expect(r.note ?? "").toContain("#1500");
+    expect(r.note ?? "").toContain("UNMEASURED");
+    expect(r.note ?? "").not.toContain("--add-blocked-by 1500");
+  });
+});
+
+/**
  * #1833 — a filing resolves from where the COMMAND ran, not from the session.
  *
  * An issue is a repository object. GitHub never sees the filer's branch, so
