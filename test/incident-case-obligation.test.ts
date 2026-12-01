@@ -157,7 +157,7 @@ describe("#3127 which reverts owe a row", () => {
 
   test("IO-5: reapplying a reverted change undoes a revert, not a defect, so it owes nothing", () => {
     expect(unrecordedReverts([reverting('Revert "The sweep reads the list (#12)" (#15)', true)], [])).toEqual([]);
-    // The flag decides, not the subject: a landed revert titled in prose is still a revert.
+    // The flag decides here; the reader sets it from the title (IO-17, IO-21).
     expect(unrecordedReverts([reverting("Back out the sweep (#15)", true)], [])).toEqual([]);
     expect(unrecordedReverts([reverting("Back out the sweep (#15)")], [])).toHaveLength(1);
   });
@@ -282,11 +282,14 @@ describe("#3127 a branch that reverts a merged pull request adds its row", () =>
     expect(r.why).toContain("simulated");
   }, CASE_TIMEOUT);
 
-  test("IO-17: reverting a landed revert owes nothing, even when its subject was written in prose", () => {
+  test("IO-17: reverting a landed revert owes nothing when its title is git's `Revert \"…\"` form", () => {
     const { dir, merged } = repoWithMergedPr("landed-revert");
     git(dir, ["checkout", "-q", "main"]);
     revert(dir, merged);
-    git(dir, ["commit", "-q", "--amend", "-m", `Back out the sweep change (#15)\n\nThis reverts commit ${merged}.`]);
+    git(dir, [
+      "commit", "-q", "--amend", "-m",
+      `Revert "The sweep reads the list it was given (#12)" (#15)\n\nThis reverts commit ${merged}.`,
+    ]);
     const backout = git(dir, ["rev-parse", "HEAD"]);
     git(dir, ["update-ref", "refs/remotes/origin/main", "main"]);
     git(dir, ["checkout", "-q", "-B", "work"]);
@@ -298,6 +301,30 @@ describe("#3127 a branch that reverts a merged pull request adds its row", () =>
     expect(r.reverts).toHaveLength(1);
     expect(r.reverts[0]!.reverts[0]!.revert).toBe(true);
     expect(r.missing).toEqual([]);
+  }, CASE_TIMEOUT);
+
+  test("IO-21: a landed commit titled in prose owes a row when reverted, though its body carries git's line — a squash body pastes every branch commit", () => {
+    // This repository squashes with COMMIT_MESSAGES: a pull request whose
+    // branch ran `git revert` of an older landed commit, then did its own
+    // work, lands with that commit's `This reverts commit` line in its body.
+    // Reverting it undoes #30's work, so #30 owes the row (#3238 round 1).
+    const { dir, merged } = repoWithMergedPr("pasted-line");
+    git(dir, ["checkout", "-q", "main"]);
+    const feature = commit(
+      dir,
+      `Rework the sweep (#30)\n\n* Revert "The sweep reads the list it was given (#12)"\n\nThis reverts commit ${merged}.\n\n* The sweep reads the list twice`,
+    );
+    git(dir, ["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, ["checkout", "-q", "-B", "work"]);
+    revert(dir, feature);
+
+    const r = read(dir);
+    expect(r.reading).toBe("READ");
+    if (r.reading !== "READ") return;
+    expect(r.reverts).toHaveLength(1);
+    expect(r.reverts[0]!.reverts[0]!.revert).toBe(false);
+    expect(r.missing).toHaveLength(1);
+    expect(r.missing[0]).toContain("#30");
   }, CASE_TIMEOUT);
 
   test("IO-18: a revert the same branch reverts again owes nothing — the branch undoes nothing", () => {
