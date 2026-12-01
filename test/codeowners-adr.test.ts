@@ -40,8 +40,19 @@ function ownersOf(rules: Rule[], file: string): string[] {
     // A glob could override /docs/adr/ in a way it cannot see, so refuse
     // rather than answer: an unmodelled pattern is UNMEASURED, not "no owner".
     if (/[*?!\[\\]/.test(pattern)) throw new Error(`unmodelled CODEOWNERS pattern: ${pattern}`);
-    const path = pattern.replace(/^\//, "");
-    const covers = pattern.endsWith("/") ? file.startsWith(path) : file === path;
+    // gitignore semantics: a trailing slash means directories only; a pattern
+    // with a leading or a middle slash is anchored at the root; any other
+    // pattern is a single name that matches at any depth.
+    const dirOnly = pattern.endsWith("/");
+    const body = pattern.replace(/^\//, "").replace(/\/$/, "");
+    const anchored = pattern.startsWith("/") || body.includes("/");
+    let covers: boolean;
+    if (anchored) {
+      covers = file.startsWith(`${body}/`) || (!dirOnly && file === body);
+    } else {
+      const segs = file.split("/");
+      covers = segs.slice(0, dirOnly ? -1 : undefined).includes(body);
+    }
     if (covers) owners = o;
   }
   return owners;
@@ -75,6 +86,13 @@ describe("CODEOWNERS covers docs/adr/ (#3369)", () => {
     expect(ownersOf(commented, "docs/adr/TEMPLATE.md")).toEqual([]);
     const overridden = parseCodeowners("/docs/adr/ @hornjason\n/docs/adr/\n");
     expect(ownersOf(overridden, "docs/adr/TEMPLATE.md")).toEqual([]);
+  });
+
+  test("an unanchored or slashless override is read the way GitHub reads it", () => {
+    const deep = parseCodeowners("/docs/adr/ @hornjason\nadr/ @someone-else\n");
+    expect(ownersOf(deep, "docs/adr/TEMPLATE.md")).toEqual(["@someone-else"]);
+    const noSlash = parseCodeowners("/docs/adr/ @hornjason\ndocs/adr @someone-else\n");
+    expect(ownersOf(noSlash, "docs/adr/TEMPLATE.md")).toEqual(["@someone-else"]);
   });
 
   test("a glob override is refused, not read as 'no override'", () => {
