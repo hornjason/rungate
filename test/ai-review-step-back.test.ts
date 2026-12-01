@@ -174,6 +174,18 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
     }
     expect(rescopeDeclaration(`    ${RESCOPE_DECLARATION_PREFIX} code at the start of the body`)).toBeNull();
 
+    // ai-review round 2 on #3219: an indented fence marker right after
+    // list-item text opens a fence inside the item, so its content is code;
+    // the same marker after a paragraph is an inline code span. Both hide.
+    expect(rescopeDeclaration(`- Step one\n    \`\`\`\n    ${RESCOPE_DECLARATION_PREFIX} drop the tests\n    \`\`\``))
+      .toBeNull();
+    expect(rescopeDeclaration(`Para.\n    \`\`\`\n    ${RESCOPE_DECLARATION_PREFIX} inline code\n    \`\`\``)).toBeNull();
+    // ...and the indented closer closes it, so a line after it is shown.
+    expect(rescopeDeclaration(`- Step one\n    \`\`\`\n    x\n    \`\`\`\n${RESCOPE_DECLARATION_PREFIX} after the list fence`))
+      .toBe("after the list fence");
+    // CONTROL: inside a fence opened at the margin, an indented marker is content, not a close.
+    expect(rescopeDeclaration(`\`\`\`\n    \`\`\`\n${RESCOPE_DECLARATION_PREFIX} still in the fence\n\`\`\``)).toBeNull();
+
     // A STATED LIMIT, held here so the docblock cannot drift from it: a line
     // reader cannot see list containers, so a line indented under a list item
     // AFTER a blank line reads as code, although GitHub shows it. It errs
@@ -286,6 +298,13 @@ describe("#1816: scripts/step-back-reading.ts reads one pull request", () => {
     const cut = readPull(node(UNDECLARED, [{ login: "someone", body: "hi" }], 250));
     expect(cut.state).toBe(STEP_BACK_UNMEASURED);
     expect(cut.detail).toContain("of 250 comments");
+
+    // ai-review round 2 on #3219: one ledger in a cut list is not the only
+    // ledger — a second may sit past the cut, which is #1412's UNMEASURED.
+    const cutWithOne = readPull(node(UNDECLARED, [bot([1, 2])], 120));
+    expect(cutWithOne.state).toBe(STEP_BACK_UNMEASURED);
+    expect(cutWithOne.detail).toContain("of 120 comments");
+    expect(readPull(node(UNDECLARED, [bot([1, 2])])).state).toBe(STEP_BACK_NOT_REACHED);
 
     const broken = readPull(node(UNDECLARED, [{ login: "github-actions", body: `${AI_REVIEW_LEDGER_COMMENT_MARKER}\nno fence` }]));
     expect(broken.state).toBe(STEP_BACK_UNMEASURED);

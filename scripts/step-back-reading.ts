@@ -24,9 +24,9 @@
  *    stopped before recording its round is not in the ledger, so this bucket
  *    can hold a pull request one round past it (`lastLedgerRound`);
  *  - NO_LEDGER — no ai-review ledger comment, so no review round to read;
- *  - UNMEASURED — two ledgers (#1412), a comment list cut before a ledger
- *    was found, an unreadable ledger, round or body. Counted apart, never
- *    folded into NOT_REACHED.
+ *  - UNMEASURED — two ledgers (#1412), a comment list cut short (a ledger,
+ *    or a second one, may sit past the cut), an unreadable ledger, round or
+ *    body. Counted apart, never folded into NOT_REACHED.
  *
  * Exit 0 means the reading was taken, whatever it found. A reading that
  * could not be taken at all — no repository, a failed fetch — exits
@@ -109,17 +109,17 @@ export function readPull(node: PullNode): PullRow {
       `${ledgers.length} comments carry the ledger marker, so which one holds the rounds is not knowable (#1412)`,
     );
   }
-  if (ledgers.length === 0) {
-    if (node.comments.totalCount > node.comments.nodes.length) {
-      return row(
-        STEP_BACK_UNMEASURED,
-        null,
-        `only ${node.comments.nodes.length} of ${node.comments.totalCount} comments were read and none ` +
-          `was the ledger, so it may sit past the ones read`,
-      );
-    }
-    return row(STEP_BACK_NO_LEDGER, null, null);
+  if (node.comments.totalCount > node.comments.nodes.length) {
+    const read = `only ${node.comments.nodes.length} of ${node.comments.totalCount} comments were read`;
+    return row(
+      STEP_BACK_UNMEASURED,
+      null,
+      ledgers.length === 0
+        ? `${read} and none was the ledger, so it may sit past the ones read`
+        : `${read}, so a second ledger may sit past them, and two make the rounds unknowable (#1412)`,
+    );
   }
+  if (ledgers.length === 0) return row(STEP_BACK_NO_LEDGER, null, null);
   const ledger = readLedger(ledgers[0].body);
   if (ledger.status === AI_REVIEW_LEDGER_UNREADABLE) {
     return row(STEP_BACK_UNMEASURED, null, ledger.reason);

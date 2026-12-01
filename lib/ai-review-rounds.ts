@@ -1882,9 +1882,12 @@ const ENDS_PARAGRAPH = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]
  *  - an indented code block: a line indented four columns or by a tab. Three
  *    spaces is still a line the author wrote. An indented code block cannot
  *    interrupt a paragraph, so an indented line right after paragraph or
- *    list-item text continues it and is shown. A line reader cannot see list
- *    containers, so a line indented under a list item AFTER a blank line is
- *    still read as code, though GitHub shows it — toward REPAIRED again.
+ *    list-item text continues it and is shown — except an indented fence
+ *    marker there, which opens a fence: inside a list item it is one, and
+ *    after a paragraph it is an inline code span, or with no closer plain
+ *    text read here as code. A line reader cannot see list containers, so a
+ *    line indented under a list item AFTER a blank line is still read as
+ *    code, though GitHub shows it. Both err toward REPAIRED again.
  *
  * A prefix with nothing after it states nothing and is not a declaration.
  */
@@ -1893,21 +1896,24 @@ export function rescopeDeclaration(body: string): string | null {
   const unclosed = closed.indexOf("<!--");
   const shown = unclosed === -1 ? closed : closed.slice(0, unclosed);
   let fence: FenceOpening | null = null;
+  // The fence opened on an indented line, inside a list item, so its closer is indented too.
+  let fenceIndented = false;
   // The line before was paragraph text, which an indented line continues.
   let paragraph = false;
   for (const raw of shown.split(/\r?\n/)) {
     const indented = /^( {0,3}\t| {4,})/.test(raw);
     if (fence !== null) {
-      if (!indented && closesFence(raw, fence)) fence = null;
-      continue;
-    }
-    const opening = indented ? null : fenceOpening(raw);
-    if (opening !== null) {
-      fence = opening;
-      paragraph = false;
+      if ((fenceIndented || !indented) && closesFence(raw, fence)) fence = null;
       continue;
     }
     if (indented && !paragraph) continue;
+    const opening = fenceOpening(raw);
+    if (opening !== null) {
+      fence = opening;
+      fenceIndented = indented;
+      paragraph = false;
+      continue;
+    }
     const line = raw.trim();
     paragraph = line !== "" && !ENDS_PARAGRAPH.test(raw);
     if (!line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
