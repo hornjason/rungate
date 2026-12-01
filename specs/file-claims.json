@@ -14,6 +14,26 @@
       "issue": 1266
     },
     {
+      "owner": "w/3229-rg-w18",
+      "paths": [
+        "lib/incident-cases.ts",
+        "scripts/incident-candidates.ts",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 3229
+    },
+    {
+      "owner": "w/3127-rg-w15",
+      "paths": [
+        "lib/incident-cases.ts",
+        "lib/incident-case-obligation.ts",
+        "test/incident-case-obligation.test.ts",
+        "evals/incident-cases/README.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3127
+    },
+    {
       "owner": "w/3105-rg-w14",
       "paths": [
         "scripts/revert-rate.ts",
