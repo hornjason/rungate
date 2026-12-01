@@ -1,0 +1,498 @@
+#!/usr/bin/env bun
+/**
+ * evals/incident-cases/drive.ts: put each confirmed incident case in front of
+ * the reviewer under test, and write what it found where `score.ts` reads it
+ * (#1659).
+ *
+ *   bun evals/incident-cases/drive.ts --project . --repo <owner/name> --tag <run> \
+ *       --reviewer <id> --findings <dir> [--reviewer-ref HEAD] \
+ *       [--deadline-minutes 60] [--poll-seconds 30]
+ *   bun evals/incident-cases/drive.ts --project . --repo <owner/name> --tag <run> --sweep-only
+ *
+ * ## The route (Jason's choice on #1659, 2026-12-01)
+ *
+ * The deployed reviewer only runs as the `ai-review` job on a pull request,
+ * so each case gets one: a draft MEASUREMENT pull request between two
+ * branches this script pushes with rungate-bot's token (`RUNGATE_BOT_TOKEN`).
+ * A pull request opened with `GITHUB_TOKEN` starts no workflow.
+ *
+ * - **base** is the commit just before the causing pull request merged, with
+ *   the reviewer under test's `.github/workflows/ai-review.yml` and
+ *   `REVIEW.md` written over it. The job runs its workflow from the merge ref
+ *   and reads `REVIEW.md` from the base. Everything else it runs comes from
+ *   the release that workflow pins, so nothing else needs to match.
+ * - **head** is the causing pull request's merge commit with the same
+ *   overlay, committed on top of base. Its diff is the incident's diff.
+ *
+ * Both trees drop `evals/incident-cases/`, which names the case, and
+ * `.github/workflows/reviewer-eval.yml`, so a measurement can never open
+ * measurements of its own. An incident whose diff touched any of those paths
+ * cannot be replayed under another reviewer without changing what the
+ * reviewer reads, so it reads UNMEASURED. Branch names, titles and commit
+ * messages carry the run's tag and an index, never the case.
+ *
+ * Once the job has finished, round 1 is captured from the ledger comment
+ * (`evals/ai-review-control/capture.ts`). It is written to
+ * `<findings>/<causedBy>.json` with the reviewer id, plus the changed files
+ * and line counts the gate demotes by, recomputed from the two trees by the
+ * gate's own rules.
+ *
+ * ## Every failure is a named case, and nothing is left open
+ *
+ * The cases that read UNMEASURED: an unmerged cause, a merge commit missing
+ * from the clone, an unreplayable diff, a review that does not finish by the
+ * deadline, a ledger that cannot be read, a round that cannot be captured,
+ * and a forge error. None of them gets a payload, so `score.ts` names each
+ * one. With no token, nothing is opened, and a warning annotation names the
+ * secret. Every pull request it opened is closed and every branch it pushed
+ * is deleted, however the run ends. `--sweep-only` does the same from the
+ * tag alone, for a job that was cancelled before the run could.
+ *
+ * What it costs: each measurement pull request also starts the CI suite and
+ * the other `pull_request` workflows its historical tree carries.
+ */
+import { spawnSync } from "child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join, resolve } from "path";
+
+import { AI_REVIEW_LEDGER_READ, readLedger, selectLedgerComment, type LedgerCandidate } from "../../lib/ai-review-rounds";
+import { readIncidentCases, type IncidentCase } from "../../lib/incident-cases";
+import { escapeAnnotation } from "../../lib/scaffold/ai-review-findings";
+import { captureRoundPayload } from "../ai-review-control/capture";
+
+/** Bad arguments or a refused case set. The one non-zero exit. */
+export const DRIVE_REFUSAL_EXIT = 2;
+
+/** The secret holding rungate-bot's token, read from the environment. */
+export const TOKEN_ENV = "RUNGATE_BOT_TOKEN";
+
+/** What the reviewer under test is, written over both trees. */
+export const OVERLAY_PATHS = [".github/workflows/ai-review.yml", "REVIEW.md"] as const;
+
+/** Dropped from both trees: the answer key, and the eval itself. */
+export const DROPPED_PATHS = ["evals/incident-cases/", ".github/workflows/reviewer-eval.yml"] as const;
+
+export const BRANCH_PREFIX = "measurement/incident-eval-";
+export const TITLE = "MEASUREMENT — DO NOT MERGE: incident eval reading";
+
+/** The check run the `ai-review` job reports. */
+export const REVIEW_CHECK = "ai-review";
+
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "rungate-bot",
+  GIT_AUTHOR_EMAIL: "rungate-bot@users.noreply.github.com",
+  GIT_COMMITTER_NAME: "rungate-bot",
+  GIT_COMMITTER_EMAIL: "rungate-bot@users.noreply.github.com",
+};
+
+/**
+ * A file's line count as the gate's changed-files step takes it: an
+ * unterminated last line counts, a lone `\r` is a break and `\r\n` is one.
+ * `test/incident-drive.test.ts` holds this to awk running the step's program.
+ */
+export function countLines(text: string): number {
+  if (text === "") return 0;
+  const records = text.split("\n");
+  if (records[records.length - 1] === "") records.pop();
+  let n = 0;
+  for (const r of records) n += 1 + (r.replace(/\r$/, "").match(/\r/g)?.length ?? 0);
+  return n;
+}
+
+// ── Staging ──────────────────────────────────────────────────────────────
+
+function gitIn(root: string, args: string[], env: Record<string, string> = {}): { ok: boolean; out: string; err: string } {
+  const r = spawnSync("git", ["-C", root, ...args], {
+    encoding: "utf-8",
+    maxBuffer: 512 * 1024 * 1024,
+    env: { ...process.env, ...env },
+  });
+  return { ok: r.status === 0, out: r.stdout ?? "", err: (r.stderr ?? "").trim() };
+}
+
+function must(root: string, args: string[], env: Record<string, string> = {}): string {
+  const r = gitIn(root, args, env);
+  if (!r.ok) throw new Error(`git ${args.join(" ")} failed: ${r.err}`);
+  return r.out.trim();
+}
+
+const dropped = (p: string) => DROPPED_PATHS.some(d => (d.endsWith("/") ? p.startsWith(d) : p === d));
+const changed = (root: string, from: string, to: string) =>
+  must(root, ["-c", "core.quotePath=false", "diff", "--name-only", from, to]).split("\n").filter(p => p !== "");
+
+export interface StageInput {
+  root: string;
+  mergeSha: string;
+  reviewerRef: string;
+  tag: string;
+  /** 1-based position among this run's cases. Names the branches instead of the case. */
+  index: number;
+}
+
+export interface Staged {
+  base: string;
+  head: string;
+  baseBranch: string;
+  headBranch: string;
+  title: string;
+  changedFiles: string[];
+  lineCounts: Record<string, number>;
+}
+
+/** Build the two measurement commits for one case, or say why it cannot be replayed. */
+export function stageCase(input: StageInput): Staged | { why: string } {
+  const { root, mergeSha } = input;
+  if (!gitIn(root, ["cat-file", "-e", `${mergeSha}^{commit}`]).ok) {
+    return { why: `the merge commit ${mergeSha} is not in this clone's history (the checkout needs fetch-depth: 0)` };
+  }
+  const parent = must(root, ["rev-parse", `${mergeSha}^1`]);
+  const touched = changed(root, parent, mergeSha).filter(p => dropped(p) || (OVERLAY_PATHS as readonly string[]).includes(p));
+  if (touched.length > 0) {
+    return {
+      why:
+        `the incident's diff touches ${touched.join(", ")}, which a measurement overwrites or drops, ` +
+        `so it cannot be replayed under another reviewer without changing what the reviewer reads`,
+    };
+  }
+
+  const overlay = OVERLAY_PATHS.map(p => {
+    const r = gitIn(root, ["rev-parse", "--verify", "-q", `${input.reviewerRef}:${p}`]);
+    return { path: p, blob: r.ok ? r.out.trim() : null };
+  });
+  const scratch = mkdtempSync(join(tmpdir(), "incident-stage-"));
+  try {
+    const treeOf = (rev: string): string => {
+      const env = { GIT_INDEX_FILE: join(scratch, `index-${rev}`) };
+      must(root, ["read-tree", rev], env);
+      for (const d of DROPPED_PATHS) must(root, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", d.replace(/\/$/, "")], env);
+      for (const o of overlay) {
+        if (o.blob === null) must(root, ["rm", "-q", "--cached", "--ignore-unmatch", "--", o.path], env);
+        else must(root, ["update-index", "--add", "--cacheinfo", `100644,${o.blob},${o.path}`], env);
+      }
+      return must(root, ["write-tree"], env);
+    };
+    const label = `${input.tag}-c${input.index}`;
+    const base = must(root, ["commit-tree", treeOf(parent), "-p", parent, "-m", `MEASUREMENT base (${label})`], IDENTITY);
+    const head = must(root, ["commit-tree", treeOf(mergeSha), "-p", base, "-m", `MEASUREMENT candidate (${label})`], IDENTITY);
+
+    const changedFiles = changed(root, base, head);
+    const lineCounts: Record<string, number> = {};
+    for (const p of changedFiles) {
+      let n: number | null = null;
+      for (const rev of [head, base]) {
+        const kind = gitIn(root, ["cat-file", "-t", `${rev}:${p}`]);
+        if (!kind.ok || kind.out.trim() !== "blob") continue;
+        const here = countLines(must(root, ["cat-file", "blob", `${rev}:${p}`]));
+        n = n === null ? here : Math.max(n, here);
+      }
+      if (n !== null) lineCounts[p] = n;
+    }
+    return {
+      base,
+      head,
+      baseBranch: `${BRANCH_PREFIX}${label}-base`,
+      headBranch: `${BRANCH_PREFIX}${label}-head`,
+      title: `${TITLE} (${label})`,
+      changedFiles,
+      lineCounts,
+    };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+// ── The forge ────────────────────────────────────────────────────────────
+
+/** Everything the run asks of GitHub. Injected so a test never reaches it. */
+export interface Forge {
+  mergeCommit(pr: number): Promise<{ sha: string } | { why: string }>;
+  push(sha: string, branch: string): Promise<void>;
+  openDraft(head: string, base: string, title: string, body: string): Promise<number>;
+  reviewState(pr: number, headSha: string): Promise<"pending" | "done">;
+  ledgerComments(pr: number): Promise<LedgerCandidate[]>;
+  close(pr: number, comment: string): Promise<void>;
+  deleteBranch(branch: string): Promise<void>;
+  /** Open pull requests whose head is one of this tag's measurement branches. */
+  openMeasurements(tag: string): Promise<{ pr: number; head: string; base: string }[]>;
+  /** Branches on the remote starting with `prefix`. */
+  branches(prefix: string): Promise<string[]>;
+}
+
+/** GitHub through `gh`, authenticated as rungate-bot for every call and every push. */
+export function githubForge(root: string, repo: string, token: string): Forge {
+  const env = { ...process.env, GH_TOKEN: token };
+  const gh = (args: string[]): string => {
+    const r = spawnSync("gh", args, { encoding: "utf-8", env, maxBuffer: 64 * 1024 * 1024 });
+    if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")} failed: ${(r.stderr ?? "").trim()}`);
+    return r.stdout ?? "";
+  };
+  const lines = (out: string) => out.split("\n").filter(l => l.trim() !== "");
+  return {
+    async mergeCommit(pr) {
+      const v = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{merged_at, merge_commit_sha}"]));
+      return v.merged_at && typeof v.merge_commit_sha === "string" ? { sha: v.merge_commit_sha } : { why: `#${pr} is not merged` };
+    },
+    async push(sha, branch) {
+      // The checkout keeps no credential (persist-credentials: false), so the
+      // only one git can use is gh's, which answers with GH_TOKEN.
+      const r = spawnSync(
+        "git",
+        ["-C", root, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+          "push", "-q", `https://github.com/${repo}.git`, `${sha}:refs/heads/${branch}`],
+        { encoding: "utf-8", env },
+      );
+      if (r.status !== 0) throw new Error(`git push ${branch} failed: ${(r.stderr ?? "").trim()}`);
+    },
+    async openDraft(head, base, title, body) {
+      return Number(
+        gh(["api", `repos/${repo}/pulls`, "-f", `title=${title}`, "-f", `head=${head}`, "-f", `base=${base}`,
+          "-f", `body=${body}`, "-F", "draft=true", "--jq", ".number"]).trim(),
+      );
+    },
+    async reviewState(_pr, headSha) {
+      const states = JSON.parse(
+        gh(["api", `repos/${repo}/commits/${headSha}/check-runs?check_name=${REVIEW_CHECK}&per_page=100`,
+          "--jq", "[.check_runs[].status]"]),
+      ) as string[];
+      return states.length > 0 && states.every(s => s === "completed") ? "done" : "pending";
+    },
+    async ledgerComments(pr) {
+      return lines(
+        gh(["api", "--paginate", `repos/${repo}/issues/${pr}/comments?per_page=100`,
+          "--jq", ".[] | {id, body, login: .user.login, type: .user.type} | @json"]),
+      ).map(l => JSON.parse(l) as LedgerCandidate);
+    },
+    async close(pr, comment) {
+      gh(["api", `repos/${repo}/issues/${pr}/comments`, "-f", `body=${comment}`]);
+      gh(["api", "-X", "PATCH", `repos/${repo}/pulls/${pr}`, "-f", "state=closed"]);
+    },
+    async deleteBranch(branch) {
+      gh(["api", "-X", "DELETE", `repos/${repo}/git/refs/heads/${branch}`]);
+    },
+    async openMeasurements(tag) {
+      const prefix = `${BRANCH_PREFIX}${tag}-`;
+      return lines(
+        gh(["api", "--paginate", `repos/${repo}/pulls?state=open&per_page=100`, "--jq",
+          `.[] | select(.head.ref | startswith(${JSON.stringify(prefix)})) | {pr: .number, head: .head.ref, base: .base.ref} | @json`]),
+      ).map(l => JSON.parse(l));
+    },
+    async branches(prefix) {
+      return lines(gh(["api", "--paginate", `repos/${repo}/git/matching-refs/heads/${prefix}`, "--jq", '.[].ref | sub("^refs/heads/"; "")']));
+    },
+  };
+}
+
+// ── The run ──────────────────────────────────────────────────────────────
+
+export interface DriveInput {
+  root: string;
+  reviewer: string;
+  reviewerRef: string;
+  findingsDir: string;
+  tag: string;
+  /** `null` when the token is absent: nothing is opened, and the run says so. */
+  forge: Forge | null;
+  deadlineMs: number;
+  pollMs: number;
+  say: (line: string) => void;
+  sweepOnly?: boolean;
+}
+
+export type DriveResult =
+  | { status: "REFUSED"; why: string }
+  | { status: "DONE"; written: number[]; unmeasured: { causedBy: number; why: string }[] };
+
+const CLOSING_NOTE =
+  "Closed by the Reviewer eval run that opened it (#1659). It measured the reviewer; it is not a change to merge.";
+
+async function sweep(forge: Forge, tag: string, say: (s: string) => void): Promise<void> {
+  const branches = new Set<string>();
+  for (const m of await forge.openMeasurements(tag)) {
+    branches.add(m.head);
+    branches.add(m.base);
+    try {
+      await forge.close(m.pr, CLOSING_NOTE);
+      say(`drive: closed measurement #${m.pr}`);
+    } catch (e) {
+      say(`drive: could not close measurement #${m.pr}: ${(e as Error).message}`);
+    }
+  }
+  for (const b of await forge.branches(`${BRANCH_PREFIX}${tag}-`)) branches.add(b);
+  for (const b of branches) {
+    try {
+      await forge.deleteBranch(b);
+    } catch (e) {
+      say(`drive: could not delete ${b}: ${(e as Error).message}`);
+    }
+  }
+}
+
+export async function drive(input: DriveInput): Promise<DriveResult> {
+  const { forge, say } = input;
+  const warn = (why: string) => say(`::warning title=Incident eval UNMEASURED::${escapeAnnotation(why.replace(/\s+/g, " "))}`);
+
+  if (input.sweepOnly) {
+    if (forge === null) warn(`${TOKEN_ENV} is not set, so the sweep could not close this run's measurements`);
+    else await sweep(forge, input.tag, say);
+    return { status: "DONE", written: [], unmeasured: [] };
+  }
+
+  const set = readIncidentCases(input.root);
+  if (set.reading === "REFUSED") return { status: "REFUSED", why: `the case set is refused: ${set.problems.join("; ")}` };
+  if (set.confirmed.length === 0) {
+    say(`drive: the set holds ${set.rows.length} rows and no confirmed case, so nothing was put in front of the reviewer`);
+    return { status: "DONE", written: [], unmeasured: [] };
+  }
+  if (forge === null) {
+    warn(
+      `${TOKEN_ENV} is not set, so none of the ${set.confirmed.length} confirmed case(s) was put in front of the reviewer ` +
+        `(a fork's pull request is never given it)`,
+    );
+    return { status: "DONE", written: [], unmeasured: set.confirmed.map(c => ({ causedBy: c.causedBy, why: `${TOKEN_ENV} is not set` })) };
+  }
+
+  mkdirSync(input.findingsDir, { recursive: true });
+  const unmeasured: { causedBy: number; why: string }[] = [];
+  const written: number[] = [];
+  const opened: { pr: number; c: IncidentCase; staged: Staged }[] = [];
+  const pushed: string[] = [];
+  const miss = (c: IncidentCase, why: string) => {
+    unmeasured.push({ causedBy: c.causedBy, why });
+    say(`drive: #${c.causedBy} UNMEASURED: ${why}`);
+  };
+
+  try {
+    for (const [i, c] of set.confirmed.entries()) {
+      const merge = await forge.mergeCommit(c.causedBy);
+      if ("why" in merge) {
+        miss(c, merge.why);
+        continue;
+      }
+      const staged = stageCase({ root: input.root, mergeSha: merge.sha, reviewerRef: input.reviewerRef, tag: input.tag, index: i + 1 });
+      if ("why" in staged) {
+        miss(c, staged.why);
+        continue;
+      }
+      await forge.push(staged.base, staged.baseBranch);
+      pushed.push(staged.baseBranch);
+      await forge.push(staged.head, staged.headBranch);
+      pushed.push(staged.headBranch);
+      const body = "Opened by the Reviewer eval workflow (#1659) and closed by the same run. Do not merge, label or review it.";
+      const pr = await forge.openDraft(staged.headBranch, staged.baseBranch, staged.title, body);
+      opened.push({ pr, c, staged });
+      say(`drive: #${c.causedBy} is measurement #${pr}`);
+    }
+
+    const pending = new Set(opened);
+    const deadline = Date.now() + input.deadlineMs;
+    while (pending.size > 0 && Date.now() < deadline) {
+      for (const o of [...pending]) {
+        if ((await forge.reviewState(o.pr, o.staged.head)) !== "done") continue;
+        pending.delete(o);
+        const sel = selectLedgerComment(await forge.ledgerComments(o.pr));
+        if (sel.status !== AI_REVIEW_LEDGER_READ) {
+          miss(o.c, `the ledger on measurement #${o.pr} could not be read (${sel.status})`);
+          continue;
+        }
+        const cap = captureRoundPayload(readLedger(sel.comment.body), 1, null);
+        if (cap.status !== "CAPTURED" || cap.payload === null) {
+          miss(o.c, `round 1 on measurement #${o.pr} could not be captured: ${cap.detail.join(" ")}`);
+          continue;
+        }
+        const payload = {
+          ...(JSON.parse(cap.payload) as Record<string, unknown>),
+          reviewer: input.reviewer,
+          changedFiles: o.staged.changedFiles,
+          lineCounts: o.staged.lineCounts,
+        };
+        writeFileSync(join(input.findingsDir, `${o.c.causedBy}.json`), JSON.stringify(payload, null, 2) + "\n");
+        written.push(o.c.causedBy);
+        say(`drive: #${o.c.causedBy} payload written from measurement #${o.pr}`);
+      }
+      if (pending.size > 0) await new Promise(r => setTimeout(r, input.pollMs));
+    }
+    for (const o of pending) miss(o.c, `the review on measurement #${o.pr} did not finish within ${Math.round(input.deadlineMs / 60000)} minute(s)`);
+  } catch (e) {
+    const why = `the forge failed mid-run: ${(e as Error).message}`;
+    say(`drive: ${why}`);
+    const done = new Set([...written, ...unmeasured.map(u => u.causedBy)]);
+    for (const c of set.confirmed) if (!done.has(c.causedBy)) miss(c, why);
+  } finally {
+    for (const o of opened) {
+      try {
+        await forge.close(o.pr, CLOSING_NOTE);
+      } catch (e) {
+        say(`drive: could not close measurement #${o.pr}: ${(e as Error).message}`);
+      }
+    }
+    for (const b of pushed) {
+      try {
+        await forge.deleteBranch(b);
+      } catch (e) {
+        say(`drive: could not delete ${b}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  if (unmeasured.length > 0) {
+    warn(`${unmeasured.length} of ${set.confirmed.length} confirmed case(s) got no payload: ${unmeasured.map(u => `#${u.causedBy}: ${u.why}`).join("; ")}`);
+  }
+  return { status: "DONE", written, unmeasured };
+}
+
+// ── The script ───────────────────────────────────────────────────────────
+
+const USAGE =
+  "usage: drive.ts --project <root> --repo <owner/name> --tag <run> " +
+  "(--reviewer <id> --findings <dir> [--reviewer-ref <ref>] [--deadline-minutes N] [--poll-seconds N] | --sweep-only)";
+
+export async function main(argv: string[]): Promise<number> {
+  const opts: Record<string, string> = {};
+  let sweepOnly = false;
+  const known = ["--project", "--repo", "--tag", "--reviewer", "--findings", "--reviewer-ref", "--deadline-minutes", "--poll-seconds"];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--sweep-only") {
+      sweepOnly = true;
+      continue;
+    }
+    const value = argv[i + 1];
+    if (!known.includes(a) || value === undefined || value.startsWith("--")) {
+      console.log(`drive: REFUSED: unexpected or incomplete argument ${a}\n${USAGE}`);
+      return DRIVE_REFUSAL_EXIT;
+    }
+    opts[a.slice(2)] = value;
+    i++;
+  }
+  const refuse = (why: string) => {
+    console.log(`drive: REFUSED: ${why}\n${USAGE}`);
+    return DRIVE_REFUSAL_EXIT;
+  };
+  if (!sweepOnly && !opts.reviewer?.trim()) return refuse("--reviewer is required: the payloads must name the reviewer they came from");
+  if (!sweepOnly && !opts.findings) return refuse("--findings is required");
+  if (!opts.repo || !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) return refuse("--repo must be <owner>/<name>");
+  if (!opts.tag || !/^[\w.-]+$/.test(opts.tag)) return refuse("--tag is required, and is letters, digits, dots, dashes or underscores");
+  const minutes = Number(opts["deadline-minutes"] ?? "60");
+  const seconds = Number(opts["poll-seconds"] ?? "30");
+  if (!(minutes > 0) || !(seconds > 0)) return refuse("--deadline-minutes and --poll-seconds must be positive numbers");
+
+  const root = resolve(opts.project ?? ".");
+  const token = process.env[TOKEN_ENV]?.trim();
+  const result = await drive({
+    root,
+    reviewer: opts.reviewer?.trim() ?? "",
+    reviewerRef: opts["reviewer-ref"] ?? "HEAD",
+    findingsDir: resolve(opts.findings ?? "."),
+    tag: opts.tag,
+    forge: token ? githubForge(root, opts.repo, token) : null,
+    deadlineMs: minutes * 60_000,
+    pollMs: seconds * 1000,
+    say: s => console.log(s),
+    sweepOnly,
+  });
+  if (result.status === "REFUSED") return refuse(result.why);
+  return 0;
+}
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

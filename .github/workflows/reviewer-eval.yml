@@ -45,25 +45,47 @@ permissions:
 
 jobs:
   score-incident-cases:
+    # A measurement pull request is reviewed, never evaluated: its own run
+    # would open measurements of its own. drive.ts also drops this file from
+    # every measurement tree; this is the guard for a tree that kept it.
+    if: ${{ !startsWith(github.head_ref, 'measurement/') }}
     runs-on: "ubuntu-latest"
+    # The driver waits up to 60 minutes for the reviews.
+    timeout-minutes: 120
     steps:
       # Full history, so a pull request reads the baseline from its base
       # branch. Only the baseline: cases.json and score.ts come from the pull
       # request's own tree, which is one reason this check is not required.
+      #
+      # No persisted credential: the driver pushes as rungate-bot, and a
+      # GITHUB_TOKEN header left in the git config would be sent instead.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.0.2
         with:
           bun-version-file: ".bun-version"
       - run: bun install
 
-      # #1659: the step that writes $RUNNER_TEMP/incident-findings/<causedBy>.json
-      # for the reviewer under test goes here. Jason chose the route on
-      # 2026-12-01: measurement pull requests the deployed `ai-review` job
-      # reviews, opened with rungate-bot's token from the secret
-      # RUNGATE_BOT_TOKEN, because a pull request GITHUB_TOKEN opens starts no
-      # workflow.
+      # #1659: each confirmed case becomes a draft MEASUREMENT pull request
+      # the deployed `ai-review` job reviews, opened with rungate-bot's token
+      # (Jason's choice, 2026-12-01): a pull request GITHUB_TOKEN opens starts
+      # no workflow. What it writes is $RUNNER_TEMP/incident-findings/<causedBy>.json.
+      # No token (a fork's pull request is never given one) opens nothing and
+      # says UNMEASURED. On a same-repository pull request the token reaches
+      # code from the pull request's tree; so does every secret this workflow
+      # holds, because the workflow file itself comes from that tree.
+      - name: Put each confirmed case in front of the reviewer
+        env:
+          RUNGATE_BOT_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+        run: >-
+          bun evals/incident-cases/drive.ts --project .
+          --repo "$GITHUB_REPOSITORY"
+          --tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --reviewer "$GITHUB_SHA"
+          --reviewer-ref HEAD
+          --findings "$RUNNER_TEMP/incident-findings"
 
       # --reviewer is the commit this run checked out: on a pull request, the
       # merge commit, which is the reviewer under test. #1659's step records its
@@ -86,6 +108,19 @@ jobs:
           --out "$RUNNER_TEMP/incident-eval.json"
           --summary "$GITHUB_STEP_SUMMARY"
           --annotate
+
+      # However the job ends, cancelled included: close every measurement
+      # this run opened and delete its branches. The driver already does on
+      # every path it controls; this is the path it does not.
+      - name: Close every measurement this run opened
+        if: always()
+        env:
+          RUNGATE_BOT_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+        run: >-
+          bun evals/incident-cases/drive.ts --project .
+          --repo "$GITHUB_REPOSITORY"
+          --tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --sweep-only
 
       # The dated reading, kept even when the verdict is DROP or DRIFT.
       - name: Keep the reading

@@ -87,8 +87,13 @@ function history(rows: IncidentCase[] = [row()]) {
     "lib/gone.ts": "a\r\nb\r\nc\r\n",
     "REVIEW.md": "old conventions\n",
     ".github/workflows/ai-review.yml": "name: old reviewer\n",
+    ".github/workflows/reviewer-eval.yml": "name: eval\n",
   });
-  const merge = commit(root, { "lib/a.ts": "line 1\nline 2 changed\nline 3\nline 4\n", "lib/b.ts": "x\ry" }, ["lib/gone.ts"]);
+  const merge = commit(
+    root,
+    { "lib/a.ts": "line 1\nline 2 changed\nline 3\nline 4\n", "lib/b.ts": "x\ry" },
+    ["lib/gone.ts"],
+  );
   const tip = commit(root, {
     "REVIEW.md": "new conventions\n",
     ".github/workflows/ai-review.yml": "name: new reviewer\n",
@@ -151,6 +156,11 @@ describe("staging a case", () => {
       expect(git(h.root, "ls-tree", "-r", "--name-only", rev)).not.toContain("evals/incident-cases");
     }
     for (const b of [s.baseBranch, s.headBranch]) expect(b).not.toContain(String(CAUSE));
+    // A measurement never carries the eval itself, so its own pull request
+    // cannot open measurements of its own.
+    for (const rev of [s.base, s.head]) {
+      expect(git(h.root, "ls-tree", "-r", "--name-only", rev)).not.toContain(".github/workflows/reviewer-eval.yml");
+    }
     expect(s.title).not.toContain(String(CAUSE));
   });
 
@@ -211,6 +221,7 @@ function recordingForge(h: ReturnType<typeof history>, over: Partial<Forge> = {}
     close: async (pr, comment) => void calls.push(`close #${pr}: ${comment}`),
     deleteBranch: async branch => void calls.push(`delete ${branch}`),
     openMeasurements: async tag => [],
+    branches: async prefix => [],
     ...over,
   };
   return { calls, forge };
@@ -327,10 +338,14 @@ describe("driving the cases", () => {
     const h = history();
     const rec = recordingForge(h, {
       openMeasurements: async () => [{ pr: 950, head: "measurement/incident-eval-t1-c1-head", base: "measurement/incident-eval-t1-c1-base" }],
+      branches: async () => ["measurement/incident-eval-t1-c2-base"],
     });
     await run(h, rec.forge, { sweepOnly: true });
     expect(rec.calls.filter(c => c.startsWith("open"))).toEqual([]);
     expect(rec.calls).toContain("delete measurement/incident-eval-t1-c1-head");
+    expect(rec.calls).toContain("delete measurement/incident-eval-t1-c1-base");
+    // A branch pushed before its pull request opened is swept too.
+    expect(rec.calls).toContain("delete measurement/incident-eval-t1-c2-base");
     expect(rec.calls.some(c => c.startsWith("close #950"))).toBe(true);
   });
 });
@@ -371,5 +386,9 @@ describe("the workflow", () => {
     const checkout = steps.find(s => typeof s.uses === "string" && s.uses.startsWith("actions/checkout@"));
     expect(checkout.with["persist-credentials"]).toBe(false);
     expect(job["timeout-minutes"]).toBeGreaterThan(0);
+  });
+
+  test("a measurement pull request never runs the eval", () => {
+    expect(job.if).toContain("startsWith(github.head_ref, 'measurement/')");
   });
 });
