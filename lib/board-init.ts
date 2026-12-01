@@ -208,7 +208,12 @@ export type BoardStep =
 const newOption = (name: string) => ({ name, color: "GRAY", description: "" });
 
 /** One line per step, as the run prints it. */
-export function describeStep(s: BoardStep, repo: string): string {
+export /** GitHub's API can only delete a workflow, so the line says so: its filter goes with it. */
+function turnOffText(name: string): string {
+  return `turn off the built-in automation "${name}" (deleted: GitHub's API has no switch, and its filter goes with it)`;
+}
+
+function describeStep(s: BoardStep, repo: string): string {
   switch (s.kind) {
     case "link-repository":
       return `link the project to ${repo}`;
@@ -223,7 +228,7 @@ export function describeStep(s: BoardStep, repo: string): string {
     case "create-view":
       return `create a board view, "${BOARD_VIEW_NAME}", by ${STATUS_FIELD}`;
     case "turn-off-automation":
-      return `turn off the built-in automation "${s.name}"`;
+      return turnOffText(s.name);
   }
 }
 
@@ -262,6 +267,9 @@ export function boardPlan(p: ProjectReading, repo: string, fresh: boolean): { st
   if (!p.views.some(v => v.layout === "BOARD_LAYOUT")) steps.push({ kind: "create-view" });
 
   for (const name of AUTOMATIONS_OFF) {
+    // board-intake covers this repository only, so Auto-add on a board that
+    // also links other repositories is left on: it may be their only producer.
+    if (name === AUTO_ADD_AUTOMATION && p.linkedRepositories.some(r => r.toLowerCase() !== repo.toLowerCase())) continue;
     for (const w of p.workflows.filter(x => x.name === name && x.enabled)) steps.push({ kind: "turn-off-automation", id: w.id, name });
   }
   return { steps };
@@ -354,8 +362,8 @@ export async function boardInit(opts: {
               // unverified (#3280), so the preview names every automation the
               // write may turn off, and says Auto-add only goes when it is on.
               ...AUTOMATIONS_OFF.map(name => name === AUTO_ADD_AUTOMATION
-                ? `turn off the built-in automation "${name}" if it is on`
-                : `turn off the built-in automation "${name}"`),
+                ? `${turnOffText(name)} if it is on and the board links only this repository`
+                : turnOffText(name)),
               ...addSteps(lacking),
             ],
             leftOff,

@@ -283,13 +283,25 @@ describe("SC-2789: board-init makes a board and wires it", () => {
 
   // Review of #3319: if GitHub does list Auto-add enabled on a new project, the
   // write deletes it, so the preview has to have named it.
+  test("#3280: Auto-add stays on a board that also links another repository, and the step text says it is a deletion", async () => {
+    const multi = freshProject("MULTI", "Shared board");
+    multi.linkedRepositories = [REPO, "acme/other"];
+    multi.workflows.push({ id: "MULTI-wf-autoadd", name: "Auto-add to project", enabled: true });
+    const b = memoryBoard([multi]);
+    const preview = await boardInit({ repo: REPO, owner: "acme", boardId: "MULTI", write: false, api: b.api });
+    expect("steps" in preview && preview.steps.join("\n")).not.toContain("Auto-add");
+    expect("steps" in preview && preview.steps.join("\n")).toContain("deleted");
+    await boardInit({ repo: REPO, owner: "acme", boardId: "MULTI", write: true, api: b.api });
+    expect(b.projects.get("MULTI")!.workflows.map(w => w.name)).toContain("Auto-add to project");
+  });
+
   test("#3280: the preview of a new board names the Auto-add turn-off the write performs when GitHub enables it", async () => {
     const planned = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: false, api: memoryBoard().api });
     const done = await boardInit({ repo: REPO, owner: "acme", boardId: null, write: true, api: memoryBoard([], { autoAddOnNew: true }).api });
     expect(planned.kind).toBe("PLANNED");
     expect(done.kind, "why" in done ? done.why : "").toBe("DONE");
     if (planned.kind !== "PLANNED" || done.kind !== "DONE") return;
-    const named = (steps: string[]) => steps.filter(s => s.includes("Auto-add")).map(s => s.replace(" if it is on", ""));
+    const named = (steps: string[]) => steps.filter(s => s.includes("Auto-add")).map(s => s.split(")")[0]);
     expect(named(done.changed)).toHaveLength(1);
     expect(named(planned.steps)).toEqual(named(done.changed));
   });
@@ -706,7 +718,7 @@ describe("SC-2789: what cannot be created or read is UNMEASURED, and no config f
     const on = memoryBoard([enabled]);
     const preview = await boardInit({ repo: REPO, owner: "acme", boardId: "ADOPT", write: false, api: on.api });
     expect(preview.kind).toBe("PLANNED");
-    expect("steps" in preview && preview.steps).toContain('turn off the built-in automation "Auto-add to project"');
+    expect("steps" in preview && preview.steps).toContainEqual(expect.stringContaining('turn off the built-in automation "Auto-add to project"'));
     const r = await boardInit({ repo: REPO, owner: "acme", boardId: "ADOPT", write: true, api: on.api });
     expect(r.kind, "why" in r ? r.why : "").toBe("DONE");
     expect(on.projects.get("ADOPT")!.workflows.map(w => w.name)).not.toContain("Auto-add to project");
