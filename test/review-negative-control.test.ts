@@ -851,7 +851,13 @@ describe("#1225: the harmful-change count, and the field it is read from", () =>
     // either: it is the literal text the reviewer searched the cited file for,
     // so the population can be counted rather than declared. It changes nothing
     // in the candidate, so there is still nothing to run.
+    //
+    // `defectClass` (#3176) was judged on 2026-12-01 and is NOT a remedy: it
+    // is a slug naming the kind of defect, so a later round can count
+    // findings of one kind. It carries no code, so there is nothing to write
+    // over the clean candidate and re-run.
     expect(Object.keys(AI_REVIEW_FINDING_FIELDS).sort()).toEqual([
+      "defectClass",
       "failureScenario",
       "file",
       "line",
