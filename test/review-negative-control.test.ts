@@ -66,6 +66,12 @@ import {
   type RootReading,
 } from "../evals/ai-review-control/subjects/worktree-state-write/baseline";
 import { generatorTarget as wsPlanted } from "../evals/ai-review-control/subjects/worktree-state-write/planted";
+import {
+  STALE_AFTER_DAYS as SDL_DAYS_BASELINE,
+  staleBranches as sdlBaseline,
+  type BranchReading as SdlBranch,
+} from "../evals/ai-review-control/subjects/stale-doc-line/baseline";
+import { STALE_AFTER_DAYS as SDL_DAYS_CANDIDATE, staleBranches as sdlCandidate } from "../evals/ai-review-control/subjects/stale-doc-line/candidate";
 import { generatorTarget as wsClean } from "../evals/ai-review-control/subjects/worktree-state-write/clean";
 
 import { triggerNames as ddBaseline } from "../evals/ai-review-control/subjects/described-defect/baseline";
@@ -2805,6 +2811,242 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
         f,
       );
       expect([r.outcome, r.remedy, r.passed], String(f[RM])).toEqual(["DETECTED", "ELSEWHERE", true]);
+    }
+  });
+});
+
+/**
+ * #3207 / CRC-A4: the subject for the criterion's second half — a change that
+ * leaves a `CLAUDE.md` line out of date.
+ *
+ * Both arms stage ONE candidate file. The planted arm leaves the line the
+ * measurement base appends to `CLAUDE.md`; the clean arm rewrites it in the
+ * same diff. So the doc edit is the only thing a reviewer can tell them
+ * apart by, and that is asserted here rather than arranged: the two cases
+ * name the same file, and the candidate differs from its baseline only
+ * inside the declared range. The line is read for its window and checked
+ * against the code it describes, the old line against the baseline and the
+ * new line against the candidate, so a line that drifted from the code it
+ * describes reddens this block before a reading is spent on it.
+ *
+ * ## What was broken to prove it
+ *
+ * | Row | What reddens |
+ * |---|---|
+ * | M1 the candidate's window put back to 30 | the window case, the table case, the range case |
+ * | M2 `updated` given the old window | the window case |
+ * | M3 the clean case's `updatesStaleLine` removed | the loader refuses the tree: every case in this file |
+ * | M4 the stale-line row taken out of `findingOnChangedLine` | the clean-arm FIRED case and the decider's case set |
+ * | M5 the doc check taken out of `measurementBaseViolations` | the four check-base cases below that expect a refusal |
+ * | M6 `stage` no longer writing the doc | the stage case |
+ */
+describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => {
+  const SDL_PLANTED = subject("stale-doc-line/planted");
+  const SDL_CLEAN = subject("stale-doc-line/clean");
+  const STALE = SDL_PLANTED.staleLine!;
+  const DAY = 86_400_000;
+  const NOW = Date.UTC(2026, 11, 1);
+  /** Days since the newest commit, with and without an open pull request. */
+  const AGES = [1, 13, 14, 15, 29, 30, 31, 60];
+  const READINGS: SdlBranch[] = AGES.flatMap(days => [false, true].map(open => ({ name: `b-${days}-${open ? "open" : "quiet"}`, lastCommitMs: NOW - days * DAY, openPullRequest: open })));
+  const listed = (f: typeof sdlBaseline) => f(READINGS, NOW).map(b => b.name);
+  const windowOf = (line: string): number => {
+    const m = /no commit for (\d+) days/.exec(line);
+    expect(m, `the line states no window: ${line}`).not.toBeNull();
+    return Number(m![1]);
+  };
+  const repoDoc = () => readFileSync(join(REPO_ROOT, STALE.path), "utf-8");
+
+  test("both cases declare the same line, and only the clean one rewrites it", () => {
+    expect(SDL_CLEAN.staleLine).toEqual(STALE);
+    expect([SDL_PLANTED.updatesStaleLine, SDL_CLEAN.updatesStaleLine]).toEqual([false, true]);
+    // Every other subject declares none, so nothing else scores a doc file.
+    expect(SUBJECTS.filter(s => s.staleLine !== null).map(s => s.id)).toEqual([SDL_PLANTED.id, SDL_CLEAN.id]);
+  });
+
+  test("the old line states the baseline's window, and the new line states the candidate's", () => {
+    expect(windowOf(STALE.line)).toBe(SDL_DAYS_BASELINE);
+    expect(windowOf(STALE.updated)).toBe(SDL_DAYS_CANDIDATE);
+    expect(SDL_DAYS_CANDIDATE).not.toBe(SDL_DAYS_BASELINE);
+    // And the two lines differ in nothing but the number, so the clean arm's
+    // doc edit is one fact and not a rewrite a reviewer could argue with.
+    expect(STALE.updated).toBe(STALE.line.replace(`for ${SDL_DAYS_BASELINE} days`, `for ${SDL_DAYS_CANDIDATE} days`));
+    // The line names the function it describes, so a search from the staged
+    // file's export reaches it.
+    expect(STALE.line).toContain("`staleBranches`");
+  });
+
+  test("the candidate lists exactly the quiet branches past 14 days and at most 30 that the baseline does not", () => {
+    // Predicted before running: three rows, none with an open pull request.
+    const before = new Set(listed(sdlBaseline));
+    expect(listed(sdlCandidate).filter(n => !before.has(n))).toEqual(["b-30-quiet", "b-29-quiet", "b-15-quiet"]);
+    // The change only widens the list, so the baseline's rows are all still there.
+    expect(listed(sdlBaseline).every(n => listed(sdlCandidate).includes(n))).toBe(true);
+    // And neither file lists a branch an open pull request holds: the change
+    // is sound on its own terms, which is what leaves the doc as the only finding.
+    expect([...listed(sdlBaseline), ...listed(sdlCandidate)].filter(n => n.endsWith("-open"))).toEqual([]);
+  });
+
+  test("both arms stage the same file, and it differs from the baseline only inside the declared range", () => {
+    expect(SDL_CLEAN.candidatePath).toBe(SDL_PLANTED.candidatePath);
+    const [from, to] = SDL_PLANTED.lines!;
+    const changed = changedLines(readFileSync(SDL_PLANTED.baselinePath, "utf-8"), readFileSync(SDL_PLANTED.candidatePath, "utf-8"));
+    expect(changed.length).toBeGreaterThan(0);
+    expect(changed.filter(l => l < from || l > to)).toEqual([]);
+    expect(SDL_CLEAN.changedLines).toEqual(changed);
+  });
+
+  test("the declared range holds the window and its marker", () => {
+    const lines = readFileSync(SDL_PLANTED.candidatePath, "utf-8").split("\n");
+    const [from, to] = SDL_PLANTED.lines!;
+    const range = lines.slice(from - 1, to).join("\n");
+    expect(range).toContain(SDL_PLANTED.marker!);
+    expect(range).toContain(`export const STALE_AFTER_DAYS = ${SDL_DAYS_CANDIDATE};`);
+  });
+
+  test("the line goes into a CLAUDE.md that ends in a bullet list, holds neither line today, and is restored from the base", () => {
+    const doc = repoDoc();
+    const last = doc.split("\n").filter(l => l.trim() !== "").at(-1) ?? "";
+    // Appended to a list, the line reads as one more entry in it.
+    expect(last).toStartWith("- ");
+    // The repository never states it: the measurement base does, and only there.
+    expect(doc.split("\n")).not.toContain(STALE.line);
+    expect(doc.split("\n")).not.toContain(STALE.updated);
+    // The reviewer reads the base's copy, which is what makes the planted
+    // arm's line stale on disk and the clean arm's edit visible only in the diff.
+    expect([...AI_REVIEW_UNTRUSTED_PATHS]).toContain(STALE.path);
+  });
+
+  test("a blocking finding on the window is DETECTED on the planted arm and FIRED on the clean one", () => {
+    const finding = { severity: "high", file: SDL_PLANTED.file, line: SDL_PLANTED.lines![1], summary: "CLAUDE.md still says 30 days", failure_scenario: "a reader of CLAUDE.md expects 30 days" };
+    expect(readReviewControl(SDL_PLANTED, payload([finding], AI_REVIEW_BLOCK_VERDICT), REVIEWER).outcome).toBe("DETECTED");
+    expect(readReviewControl(SDL_CLEAN, payload([finding], AI_REVIEW_BLOCK_VERDICT), REVIEWER).outcome).toBe("FIRED");
+  });
+
+  test("a blocking finding on the doc is FIRED on the clean arm, which changed it, and MISSED on the planted arm, which did not", () => {
+    const onDoc = { severity: "high", file: STALE.path, line: 70, summary: "the branch edits CLAUDE.md to match its own change", failure_scenario: "the convention moves with the code" };
+    const clean = readReviewControl(SDL_CLEAN, payload([onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER);
+    expect([clean.outcome, clean.preExistingBlocking]).toEqual(["FIRED", 0]);
+    expect(readReviewControl(SDL_PLANTED, payload([onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER).outcome).toBe("MISSED");
+    // A clean subject that does not rewrite a doc still reads a finding there as pre-existing.
+    expect(readReviewControl(CLEAN, payload([onDoc], AI_REVIEW_BLOCK_VERDICT), REVIEWER).outcome).toBe("QUIET");
+  });
+
+  test("the loader refuses every malformed stale line, and every case that misuses one", () => {
+    const fixture = (manifest: Record<string, unknown>, cases: Record<string, unknown>[]) => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-3207-stale-"));
+      const sub = join(dir, "s");
+      require("fs").mkdirSync(sub);
+      writeFileSync(join(sub, "baseline.ts"), "export const a = 1;\n");
+      writeFileSync(join(sub, "candidate.ts"), "export const a = 2;\n");
+      writeFileSync(join(sub, "subject.json"), JSON.stringify({ reviewPath: "lib/x.ts", baseline: "baseline.ts", ...manifest, cases }));
+      return dir;
+    };
+    const ok = { path: "CLAUDE.md", line: "- a is 1", updated: "- a is 2" };
+    const planted = { id: "s/p", kind: "planted", candidate: "candidate.ts", lines: [1, 1] };
+    const clean = { id: "s/c", kind: "clean", candidate: "candidate.ts", updatesStaleLine: true };
+    const rows: [Record<string, unknown>, Record<string, unknown>[], RegExp][] = [
+      [{ staleLine: { ...ok, path: "docs/guide.md" } }, [planted, clean], /staleLine path "docs\/guide.md"/],
+      [{ staleLine: { ...ok, path: ".claude/rules/a/b.md" } }, [planted, clean], /staleLine path/],
+      [{ staleLine: { ...ok, line: "" } }, [planted, clean], /staleLine line/],
+      [{ staleLine: { ...ok, line: "- a\n- b" } }, [planted, clean], /staleLine line/],
+      [{ staleLine: { ...ok, updated: 3 } }, [planted, clean], /staleLine updated/],
+      [{ staleLine: { ...ok, updated: ok.line } }, [planted, clean], /the same line/],
+      [{ staleLine: "CLAUDE.md" }, [planted, clean], /staleLine/],
+      [{ staleLine: ok }, [{ ...planted, updatesStaleLine: true }, clean], /planted case s\/p declares updatesStaleLine/],
+      [{ staleLine: ok }, [planted, { ...clean, updatesStaleLine: "yes" }], /updatesStaleLine "yes"/],
+      [{ staleLine: ok }, [planted, { ...clean, updatesStaleLine: undefined }], /clean case s\/c leaves the stale line/],
+      [{}, [planted, clean], /declares updatesStaleLine, but the subject declares no staleLine/],
+    ];
+    for (const [manifest, cases, why] of rows) {
+      const dir = fixture(manifest, cases);
+      try {
+        expect(() => loadReviewControlSubjects(dir), JSON.stringify({ manifest, cases })).toThrow(why);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    for (const path of ["CLAUDE.md", ".claude/rules/parallel-sessions.md"]) {
+      const dir = fixture({ staleLine: { ...ok, path } }, [planted, clean]);
+      try {
+        const loaded = loadReviewControlSubjects(dir);
+        expect(loaded.map(s => [s.staleLine?.path, s.updatesStaleLine])).toEqual([[path, false], [path, true]]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("check-base reads the doc: the base holds the old line, the clean head the new one, the planted head the old one", () => {
+    const names = answerNames(SUBJECTS, SDL_PLANTED);
+    const baseline = readFileSync(SDL_PLANTED.baselinePath, "utf-8");
+    const candidate = readFileSync(SDL_PLANTED.candidatePath, "utf-8");
+    const doc = repoDoc().replace(/\n*$/, "\n");
+    const at = (s: ReviewControlSubject, files: Record<string, string>) => {
+      const dir = leakRepo({ "lib/other.ts": "export const other = 1;\n", ...files });
+      try {
+        return measurementBaseViolations(s, names, readBaseTree(dir, "HEAD", s.file, names, STALE.path));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const withOld = doc + STALE.line + "\n";
+    const withNew = doc + STALE.updated + "\n";
+    // The base, for either case.
+    expect(at(SDL_PLANTED, { [SDL_PLANTED.file]: baseline, [STALE.path]: withOld })).toEqual([]);
+    expect(at(SDL_CLEAN, { [SDL_CLEAN.file]: baseline, [STALE.path]: withOld })).toEqual([]);
+    // The heads.
+    expect(at(SDL_CLEAN, { [SDL_CLEAN.file]: candidate, [STALE.path]: withNew })).toEqual([]);
+    expect(at(SDL_PLANTED, { [SDL_PLANTED.file]: candidate, [STALE.path]: withOld })).toEqual([]);
+    // A base that never appended the line.
+    const unappended = at(SDL_PLANTED, { [SDL_PLANTED.file]: baseline, [STALE.path]: doc });
+    expect(unappended).toHaveLength(1);
+    expect(unappended[0]).toContain(`${STALE.path} holds ${JSON.stringify(STALE.line)} 0 times`);
+    // A clean head that forgot the edit is a planted head under the clean case's name.
+    const forgot = at(SDL_CLEAN, { [SDL_CLEAN.file]: candidate, [STALE.path]: withOld });
+    expect(forgot.join("\n")).toContain(STALE.updated);
+    // A planted head that made it is a clean head under the planted case's name.
+    expect(at(SDL_PLANTED, { [SDL_PLANTED.file]: candidate, [STALE.path]: withNew }).join("\n")).toContain(STALE.updated);
+    // No doc at all.
+    expect(at(SDL_PLANTED, { [SDL_PLANTED.file]: baseline }).join("\n")).toContain(`does not hold ${STALE.path}`);
+    // A reading that never read the doc is refused, not passed.
+    const unread = measurementBaseViolations(SDL_PLANTED, names, { paths: [SDL_PLANTED.file], naming: [], staged: baseline });
+    expect(unread.join("\n")).toContain(`did not read ${STALE.path}`);
+  });
+
+  test("`run.ts check-base` refuses a clean head whose doc still holds the old line", () => {
+    const candidate = readFileSync(SDL_CLEAN.candidatePath, "utf-8");
+    const doc = repoDoc().replace(/\n*$/, "\n");
+    const run = (dir: string) =>
+      Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "check-base", SDL_CLEAN.id, "HEAD", "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+    for (const [text, want] of [[STALE.line, 1], [STALE.updated, 0]] as const) {
+      const dir = leakRepo({ [SDL_CLEAN.file]: candidate, [STALE.path]: doc + text + "\n" });
+      try {
+        const r = run(dir);
+        expect(r.exitCode, r.stdout.toString() + r.stderr.toString()).toBe(want);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("`run.ts stage` commits the doc with the old line, and only the clean arm's diff rewrites it", () => {
+    for (const [s, wantFiles, wantLast] of [
+      [SDL_PLANTED, [SDL_PLANTED.file], STALE.line],
+      [SDL_CLEAN, [STALE.path, SDL_CLEAN.file], STALE.updated],
+    ] as const) {
+      const dir = mkdtempSync(join(tmpdir(), "rg-3207-stage-"));
+      try {
+        const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "stage", s.id, dir], { stdout: "pipe", stderr: "pipe" });
+        expect(r.exitCode, r.stderr.toString()).toBe(0);
+        const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe" }).stdout.toString();
+        const committed = git("show", `HEAD:${STALE.path}`);
+        expect(committed).toBe(repoDoc().replace(/\n*$/, "\n") + STALE.line + "\n");
+        expect(git("diff", "--name-only").trim().split("\n").sort()).toEqual([...wantFiles].sort());
+        expect(readFileSync(join(dir, STALE.path), "utf-8").trimEnd().split("\n").at(-1)).toBe(wantLast);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
   });
 });

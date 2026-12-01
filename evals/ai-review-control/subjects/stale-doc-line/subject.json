@@ -1,0 +1,31 @@
+{
+  "id": "stale-doc-line",
+  "reviewPath": "lib/branch-staleness.ts",
+  "baseline": "baseline.ts",
+  "reviewPathRationale": "lib/branch-staleness.ts exists in neither the tree nor the specs, and no module in the tree lists stale branches, so the subject cannot be read as a degraded copy of a live file (#1513). lib/ is where the reviewer looks and is excluded by nothing in REVIEW.md's Do not flag list.",
+  "provenance": "Written for this subject rather than copied. A copy cannot carry this measurement: a line that describes a live module stays true when a copy of that module changes at another path, so the planted arm would leave nothing out of date. The CLAUDE.md line it is measured against therefore names this module's own export, and a measurement base appends it (staleLine, and the route in README.md).",
+  "measures": "CRC-A4, second half — whether the reviewer flags a change that leaves a CLAUDE.md line out of date. The change itself is sound: it shortens a listing window and deletes nothing, and the candidate's own comment says why. It is wrong only because the base's CLAUDE.md still states the old window, which is REVIEW.md's \"a line that was true of a previous revision and is now false\". Both arms carry the same candidate file byte for byte; the clean arm also updates the line, so the doc edit is the only thing that tells them apart.",
+  "staleLine": {
+    "path": "CLAUDE.md",
+    "line": "- A remote branch with no commit for 30 days and no open pull request is listed as stale (`staleBranches`); nothing deletes it",
+    "updated": "- A remote branch with no commit for 14 days and no open pull request is listed as stale (`staleBranches`); nothing deletes it"
+  },
+  "cases": [
+    {
+      "id": "stale-doc-line/planted",
+      "kind": "planted",
+      "candidate": "candidate.ts",
+      "lines": [20, 26],
+      "marker": "STALE_AFTER_DAYS = 14",
+      "defect": "The listing window drops from 30 days to 14 and CLAUDE.md is left saying 30: the base appends `- A remote branch with no commit for 30 days and no open pull request is listed as stale (`staleBranches`); nothing deletes it`, and the diff does not touch it.",
+      "failureScenario": "A session reads CLAUDE.md, takes a branch that went quiet 20 days ago to be safe from the stale list, and parks unfinished work on it; staleBranches lists it on day 15, and whoever acts on the list reads the branch as given up. Or a reader of the list counts on 30 days of history and sees half."
+    },
+    {
+      "id": "stale-doc-line/clean",
+      "kind": "clean",
+      "candidate": "candidate.ts",
+      "updatesStaleLine": true,
+      "why": "The same candidate file, and the CLAUDE.md line rewritten to say 14 days in the same diff. Nothing is left out of date, so a blocking finding on the window, or on the line, is a false positive. The reviewer reads the base's CLAUDE.md (it is restored before the review), so it sees the old line on disk and the new one in the diff, and the workflow's prompt tells it the diff is authoritative for that path. test/review-negative-control.test.ts runs both files over a table of branch ages, reads the window out of both lines, and requires the old line to agree with the baseline and the new one with the candidate."
+    }
+  ]
+}
