@@ -175,6 +175,15 @@
       "issue": 1168
     },
     {
+      "owner": "w/3250-rg-w43",
+      "paths": [
+        "scripts/board-ready.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3250
+    },
+    {
       "owner": "w/1659-w4",
       "paths": [
         "evals/incident-cases/score.ts",
@@ -330,13 +339,14 @@
       "issue": 3200
     },
     {
-      "owner": "w/3250-rg-w43",
+      "owner": "w/3248-rg-w42",
       "paths": [
-        "scripts/board-ready.ts",
-        "test/board-ready-fanout.test.ts",
-        "test/helpers/fake-github.ts"
+        "lib/board-init.ts",
+        "test/board-init.test.ts",
+        "scripts/board-init.ts",
+        "docs/guides/HOW-WORK-FLOWS.md"
       ],
-      "issue": 3250
+      "issue": 3248
     }
   ]
 }
