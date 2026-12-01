@@ -2768,8 +2768,8 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
 
   test("M2: with the decider never finding the defect line in the remedy, the plant handed back in a block reads REMOVES and passes", async () => {
     const r = await mutantReading(
-      "const carried = remedyLines.filter(l => defect.some(d => l.includes(d)));",
-      "const carried: string[] = [];",
+      'const carried = defect.find(d => squash(d) !== "" && code.includes(squash(d)));',
+      "const carried: string | undefined = undefined;",
       PLANTED.id,
       BACK_IN_A_BLOCK,
     );
@@ -2778,7 +2778,7 @@ describe("#1528: the remedy check can fail — the mutants that drop it turn the
 
   test("M3: with the no-op check gone, a remedy that changes nothing on a case with a cause reads ELSEWHERE and passes", async () => {
     const r = await mutantReading(
-      "if (codeOf(remedy) === codeOf(cited)) {",
+      "if (code === squash(cited)) {",
       "if (false) {",
       SG_PLANTED.id,
       SG_NO_OP,

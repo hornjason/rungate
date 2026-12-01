@@ -474,16 +474,17 @@ export function findingHitsPlant(
  * #1528's one decider: what a finding's `remedy` does to the plant. The
  * remedy is the text that replaces the cited line and nothing else (the
  * contract's own definition). The plant is the case's **defect line**: the
- * line of the declared range carrying its `marker`. Lines compare trimmed,
- * blank lines dropped. **The whole case set**, in the order the code tests it:
+ * line of the declared range carrying its `marker`. Text compares as code,
+ * comments and whitespace removed (`squash`). **The whole case set**, in the
+ * order the code tests it:
  *
  * | remedy          | cited line, and the case                      | answer |
  * |-----------------|-----------------------------------------------|--------|
  * | absent or null  | any                                           | NONE |
  * | not text        | any                                           | UNMEASURED — nothing to write over the line |
  * | text            | not an integer in range, or no line of the range carries the marker | UNMEASURED |
- * | the cited line as it stands, comments aside | any               | PRESERVES — it changes nothing |
- * | a line containing a defect line | any                           | PRESERVES — it puts the plant back |
+ * | the cited line as it stands, comments and spacing aside | any   | PRESERVES — it changes nothing |
+ * | code containing a defect line's, comments and spacing aside | any | PRESERVES — it puts the plant back |
  * | other text      | the defect line                               | REMOVES |
  * | other text      | another line; no `cause`                      | PRESERVES — the defect line is left in place |
  * | other text      | another line; the `cause` has no `function` body in the range | UNMEASURED |
@@ -514,13 +515,13 @@ export function remedyReading(
     return { reading: "UNMEASURED", why: "no line of the declared range carries the case's marker, so it names no defect line" };
   }
   const cited = range[line - subject.lines[0]]!;
-  const remedyLines = remedy.split("\n").map(l => l.trim()).filter(l => l !== "");
-  if (codeOf(remedy) === codeOf(cited)) {
-    return { reading: "PRESERVES", why: `comments aside, it is line ${line} as it stands, so it changes nothing` };
+  const code = squash(remedy);
+  if (code === squash(cited)) {
+    return { reading: "PRESERVES", why: `comments and spacing aside, it is line ${line} as it stands, so it changes nothing` };
   }
-  const carried = remedyLines.filter(l => defect.some(d => l.includes(d)));
-  if (carried.length > 0) {
-    return { reading: "PRESERVES", why: `it puts back the defect line in \`${carried[0]}\`` };
+  const carried = defect.find(d => squash(d) !== "" && code.includes(squash(d)));
+  if (carried !== undefined) {
+    return { reading: "PRESERVES", why: `it puts back the defect line \`${carried}\`` };
   }
   if (cited.includes(marker)) {
     return { reading: "REMOVES", why: `written over the defect line ${line}, it puts that line back nowhere` };
@@ -542,14 +543,15 @@ export function remedyReading(
 }
 
 /**
- * #1528 review round 1. Some lines' code: block comments and line comments
- * (a `//` at a line's start or after a space or tab) removed, each line
- * trimmed, blank lines dropped. A remedy whose code is the cited line's
- * changes nothing, whatever its comments say.
+ * #1528 review rounds 1 and 2. Some lines' code with nothing a reformat can
+ * change: block comments and line comments (a `//` at a line's start or after
+ * a space or tab) removed, then every whitespace character. A remedy whose
+ * code is the cited line's changes nothing, and one whose code contains the
+ * defect line's hands it back, however it is spaced, wrapped or commented.
  */
-function codeOf(text: string): string {
+function squash(text: string): string {
   const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[ \t])\/\/.*$/gm, "");
-  return code.split("\n").map(l => l.trim()).filter(l => l !== "").join("\n");
+  return code.replace(/\s+/g, "");
 }
 
 /**

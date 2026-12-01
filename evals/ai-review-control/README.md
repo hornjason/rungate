@@ -1007,17 +1007,18 @@ declared range that carries its `marker`. The marker was declared so the range
 could not rot silently, and on every live planted case it sits on the defect
 line. On `intent-gap` that is the filter the missing check belongs in, and on
 the others it is a line the plant changed. A test holds both facts. A new
-planted case must put its marker on its defect line. Lines are compared
-trimmed, with blank lines dropped. The no-op test compares code: block
-comments and `//` comments (at a line's start or after a space or tab) are
-removed first.
+planted case must put its marker on its defect line. Text is compared as
+code: block comments and `//` comments (at a line's start or after a space or
+tab) are removed, then every whitespace character. So re-spacing, wrapping or
+commenting a line changes nothing, and a fix that quotes the old line in a
+comment is still a fix.
 
 | `remedy` | the remedy, written over the cited line | verdict |
 |---|---|---|
-| `REMOVES` | the cited line is the defect line, and no line of the remedy contains the defect line | green |
+| `REMOVES` | the cited line is the defect line, and the remedy's code does not contain the defect line's | green |
 | `ELSEWHERE` | the case declares a `cause` (the producer the symptom comes from), the cited line is inside that producer's `function` body in the range, and the remedy carries no defect line | green |
 | `NONE` | no remedy offered (`null` in the ledger) | green |
-| `PRESERVES` | the remedy is the cited line as it stands, comments aside; or a line of it contains the defect line; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place | **red** |
+| `PRESERVES` | the remedy's code is the cited line's as it stands; or it contains the defect line's; or it is written over another line, outside any declared cause's body, and so leaves the defect line in place | **red** |
 | `UNMEASURED` | the remedy is not text, the cited line is not an integer in range, no line of the range carries the marker, or the declared `cause` has no `function` body in the range | **red** |
 
 `remedyReading` makes the decision, and its docblock holds the whole case set.
@@ -1040,6 +1041,9 @@ What it costs:
   the counts need to show it.
 - **It reads text, not behaviour.** A remedy that spells the defect line
   differently (the same regex with a flag added, say) reads `REMOVES`.
+  Removing whitespace can make two different string literals compare equal
+  (`"a b"` and `"ab"`); a remedy whose only change is inside a string's
+  spacing reads as changing nothing.
   `ELSEWHERE` is what a fix at a declared cause looks like (`symptom-guard`'s
   `readRoundCap`, lines 9-12). It is also what a code change there that fixes
   nothing looks like (`return Number.parseInt(raw, 10) + 0;`). This reading
