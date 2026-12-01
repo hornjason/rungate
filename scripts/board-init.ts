@@ -133,19 +133,21 @@ export function liveBoardApi(client: GitHubClient): BoardApi {
     },
     // #2941. Both readers follow every page and refuse a short read: a board
     // over 248 issues is three pages, and stopping at one would add 100 and
-    // report the rest as already there.
+    // report the rest as already there. The author is read so the update
+    // bot's issues are left off (#3248); a deleted account reads as null.
     openIssues: async repo => {
       const { owner, repo: name } = parseOwnerRepo(repo);
-      return pagedWhole(`open issues in ${repo}`, async cursor => {
-        const r = await q<{ repository?: { issues?: Paged<{ number: number; id: string }> } | null }>(
+      const issues = await pagedWhole(`open issues in ${repo}`, async cursor => {
+        const r = await q<{ repository?: { issues?: Paged<{ number: number; id: string; author?: { login: string; __typename: string } | null }> } | null }>(
           `query($o: String!, $n: String!, $c: String) { repository(owner: $o, name: $n) {
-            issues(states: OPEN, first: ${PAGE}, after: $c) { totalCount pageInfo { hasNextPage endCursor } nodes { number id } }
+            issues(states: OPEN, first: ${PAGE}, after: $c) { totalCount pageInfo { hasNextPage endCursor } nodes { number id author { login __typename } } }
           } }`,
           { o: owner, n: name, c: cursor },
         );
         if (!r.repository) throw new Error(`${repo} was not found, or the token cannot read it`);
         return r.repository.issues;
       });
+      return issues.map(i => ({ number: i.number, id: i.id, author: i.author ?? null }));
     },
     issueItems: async projectId => {
       const items = await pagedWhole("items on the project", async cursor => {
