@@ -271,6 +271,15 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3201
+    },
+    {
+      "owner": "w/3220-rg-w38",
+      "paths": [
+        "evals/incident-cases/score.ts",
+        "test/incident-score.test.ts",
+        "evals/incident-cases/README.md"
+      ],
+      "issue": 3220
     }
   ]
 }
