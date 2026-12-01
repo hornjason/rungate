@@ -606,16 +606,6 @@
       "issue": 3140
     },
     {
-      "owner": "w/3354-rg-w75",
-      "paths": [
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/incident-case-obligation.test.ts",
-        "test/incident-gap.test.ts",
-        ".github/workflows/incident-gap.yml"
-      ],
-      "issue": 3354
-    },
-    {
       "owner": "w/3316-rg-w73",
       "paths": [
         "scripts/work-status.ts",
@@ -650,6 +640,17 @@
         "test/criterion-successor.test.ts"
       ],
       "issue": 3350
+    },
+    {
+      "owner": "w/3354-rg-w75",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/incident-case-obligation.test.ts",
+        "test/incident-gap.test.ts",
+        ".github/workflows/incident-gap.yml",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3354
     }
   ]
 }
