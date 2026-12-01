@@ -339,6 +339,31 @@ describe("#3127 a branch that reverts a merged pull request adds its row", () =>
     expect(r.missing).toEqual([]);
   }, CASE_TIMEOUT);
 
+  test("IO-22: a revert chain on the branch owes the row when its length is odd — the branch as a whole undoes #12 — and nothing when it is even", () => {
+    // R1 reverts landed #12, R2 reverts R1, R3 reverts R2: #12 is undone
+    // again, so R1 is live (#3238 rounds 2 and 3).
+    const odd = repoWithMergedPr("chain-odd");
+    const r1 = revert(odd.dir, odd.merged);
+    revert(odd.dir, revert(odd.dir, r1));
+    const three = read(odd.dir);
+    expect(three.reading).toBe("READ");
+    if (three.reading !== "READ") return;
+    expect(three.commits).toBe(3);
+    expect(three.reverts.map(r => r.sha)).toEqual([r1]);
+    expect(three.missing).toHaveLength(1);
+    expect(three.missing[0]).toContain("#12");
+
+    // A fourth reapplies #12, and the branch undoes nothing.
+    const even = repoWithMergedPr("chain-even");
+    let tip = revert(even.dir, even.merged);
+    for (let i = 0; i < 3; i++) tip = revert(even.dir, tip);
+    const four = read(even.dir);
+    expect(four.reading).toBe("READ");
+    if (four.reading !== "READ") return;
+    expect(four.commits).toBe(4);
+    expect(four.missing).toEqual([]);
+  }, CASE_TIMEOUT);
+
   test("IO-19: `git revert -m 1` of a GitHub merge commit owes the row for the pull request it merged", () => {
     const { dir } = repoWithMergedPr("merge-commit");
     git(dir, ["checkout", "-q", "main"]);
