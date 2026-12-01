@@ -16,6 +16,9 @@
  * UNMEASURED on every merge: the one reading it exists to take. A
  * `pull_request_target` run is stamped with the BASE sha, so it is never one of
  * the runs the command looks for. That is why this is `pull_request_target`.
+ * It does not make the reading immune: a `workflow_run` workflow
+ * (ai-review-unmeasured.yml) carries the head sha and may still be open when
+ * the merge lands, which is why the step retries that one refusal.
  *
  * It is safe for the reason board-flow.yml's is: no contributor code runs. The
  * checkout is the base branch, and the number arrives through `env`, never
@@ -58,17 +61,31 @@ export const CI_READING_COMMAND = "ci-reading";
  * runner provides; the repository comes from `$GITHUB_REPOSITORY`, which the
  * command reads itself. The output is captured so it can be both appended and
  * inspected. Under `bash -e` a failing command substitution in an assignment
- * stops the step, which is the red a broken tool should produce.
+ * stops the step, which is the red a broken tool should produce. A reading
+ * refused only because another run on the head sha is still open is retried
+ * (6 tries, 30 s apart); any other UNMEASURED reason is final.
  */
 export function buildCiReadingScript(version: string): string {
-  return `out=$(bunx rungate@${version} ${CI_READING_COMMAND} --pr "$PR" --format markdown)
+  return `# A run this workflow did not start can still be in progress when the merge lands:
+# ai-review-unmeasured.yml fires on workflow_run and carries the head sha, and no
+# merge waits for it. The reading is refused while any run is open, so retry that
+# one reason (and only it) before reporting UNMEASURED.
+tries=\${CI_READING_TRIES:-6}
+n=1
+while :; do
+  out=$(bunx rungate@${version} ${CI_READING_COMMAND} --pr "$PR" --format markdown)
+  if printf '%s\\n' "$out" | grep -Eq '^UNMEASURED — run .* is (queued|in_progress|waiting|pending|requested)' && [ "$n" -lt "$tries" ]; then
+    n=$((n + 1))
+    sleep "\${CI_READING_SLEEP:-30}"
+    continue
+  fi
+  break
+done
 printf '%s\\n' "$out" >> "$GITHUB_STEP_SUMMARY"
 printf '%s\\n' "$out"
-case "$out" in
-  *UNMEASURED*)
-    echo "::warning::UNMEASURED — the CI reading for #$PR could not be taken; the reason is in the job summary. This is not zero minutes of CI."
-    ;;
-esac
+if printf '%s\\n' "$out" | grep -q '^UNMEASURED'; then
+  echo "::warning::UNMEASURED — the CI reading for #$PR could not be taken; the reason is in the job summary. This is not zero minutes of CI."
+fi
 `;
 }
 

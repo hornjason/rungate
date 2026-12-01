@@ -77,7 +77,7 @@ describe("#1046: scaffold emits ci-reading.yml as an owned workflow", () => {
     const run = steps().find(s => String(s.run ?? "").includes(CI_READING_COMMAND));
     expect(run?.env?.PR).toBe("${{ github.event.pull_request.number }}");
     expect(String(run?.run)).not.toContain("${{");
-    expect(yml, "no step may check out the pull request's head").not.toMatch(/ref:\s*\$\{\{\s*github\.event\.pull_request\.head/);
+    expect(yml, "no step may check out the pull request's head").not.toMatch(/github\.(event\.pull_request\.head|head_ref)|^\s+(ref|repository):/m);
   });
 
   test("it calls the published CLI with the markdown format, never a script path", () => {
@@ -110,14 +110,14 @@ describe("#1046: scaffold emits ci-reading.yml as an owned workflow", () => {
  * `bunx` that records its arguments and prints a reading.
  */
 describe("#1046: a reading never fails the run, and UNMEASURED is never silent", () => {
-  function runWith(bunxBody: string): { status: number | null; out: string; calls: string; summary: string } {
+  function runWith(bunxBody: string, extraEnv: Record<string, string> = {}): { status: number | null; out: string; calls: string; summary: string } {
     const dir = mkdtempSync(join(tmpdir(), "rg-ci-reading-step-"));
     try {
       const log = join(dir, "calls.log");
       const summary = join(dir, "summary.md");
       writeFileSync(join(dir, "bunx"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n${bunxBody}\n`, { mode: 0o755 });
       const r = spawnSync("bash", ["-e", "-c", buildCiReadingScript("9.9.9")], {
-        env: { PATH: `${dir}:${process.env.PATH}`, PR: "42", GITHUB_STEP_SUMMARY: summary },
+        env: { PATH: `${dir}:${process.env.PATH}`, PR: "42", GITHUB_STEP_SUMMARY: summary, CI_READING_SLEEP: "0", ...extraEnv },
         encoding: "utf-8",
       });
       return {
@@ -152,5 +152,59 @@ describe("#1046: a reading never fails the run, and UNMEASURED is never silent",
     const r = runWith(`echo 'ci-reading: --pr needs a number' >&2; exit 2`);
     expect(r.status).not.toBe(0);
     expect(r.summary).toBe("");
+  });
+});
+
+/**
+ * ai-review-unmeasured.yml fires on workflow_run and carries the PR's head sha,
+ * and no merge waits for it, so one run can still be open when this workflow
+ * reads. That single refusal is retried; every other UNMEASURED is final.
+ */
+describe("#1046: only the open-run refusal is retried", () => {
+  function runCounting(openRuns: number, reason: string): { status: number | null; out: string; summary: string; calls: number } {
+    const dir = mkdtempSync(join(tmpdir(), "rg-ci-reading-retry-"));
+    try {
+      const count = join(dir, "count");
+      const summary = join(dir, "summary.md");
+      writeFileSync(count, "0");
+      writeFileSync(
+        join(dir, "bunx"),
+        `#!/bin/sh\nn=$(($(cat "${count}") + 1)); echo $n > "${count}"\n` +
+          `if [ "$n" -le ${openRuns} ]; then printf '### CI reading — #42\\n\\nUNMEASURED — ${reason}\\n'; else printf '### CI reading — #42\\n\\n| ai-review / review | 5m 30s | 1 |\\n'; fi\n`,
+        { mode: 0o755 },
+      );
+      const r = spawnSync("bash", ["-e", "-c", buildCiReadingScript("9.9.9")], {
+        env: { PATH: `${dir}:${process.env.PATH}`, PR: "42", GITHUB_STEP_SUMMARY: summary, CI_READING_SLEEP: "0", CI_READING_TRIES: "4" },
+        encoding: "utf-8",
+      });
+      return { status: r.status, out: `${r.stdout}${r.stderr}`, summary: readFileSync(summary, "utf-8"), calls: Number(readFileSync(count, "utf-8")) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("a run still in progress is retried until the reading is taken, and the summary holds the final one only", () => {
+    const r = runCounting(2, "run 7 attempt 1 is in_progress");
+    expect(r.calls).toBe(3);
+    expect(r.summary).toContain("| ai-review / review | 5m 30s | 1 |");
+    expect(r.summary).not.toContain("UNMEASURED");
+    expect(r.out).not.toContain("::warning::");
+    expect(r.status).toBe(0);
+  });
+
+  test("the retry is bounded: a run that never completes ends UNMEASURED with a warning after the last try", () => {
+    const r = runCounting(99, "run 7 attempt 1 is in_progress");
+    expect(r.calls).toBe(4);
+    expect(r.summary).toContain("UNMEASURED — run 7 attempt 1 is in_progress");
+    expect(r.out).toMatch(/::warning::UNMEASURED/);
+    expect(r.status).toBe(0);
+  });
+
+  test("any other UNMEASURED reason is final on the first try — the control", () => {
+    // Without this, the retry cases pass against a step that retries every UNMEASURED.
+    const r = runCounting(99, "the pull request is not merged");
+    expect(r.calls).toBe(1);
+    expect(r.out).toMatch(/::warning::UNMEASURED/);
+    expect(r.status).toBe(0);
   });
 });

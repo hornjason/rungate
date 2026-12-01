@@ -1,4 +1,4 @@
-# generated-sha: ed201176c7234743
+# generated-sha: ff8176a856611dba
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Writes each merged pull request's CI breakdown — per-check duration, queue
@@ -44,11 +44,23 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          out=$(bunx rungate@0.8.51 ci-reading --pr "$PR" --format markdown)
+          # A run this workflow did not start can still be in progress when the merge lands:
+          # ai-review-unmeasured.yml fires on workflow_run and carries the head sha, and no
+          # merge waits for it. The reading is refused while any run is open, so retry that
+          # one reason (and only it) before reporting UNMEASURED.
+          tries=${CI_READING_TRIES:-6}
+          n=1
+          while :; do
+            out=$(bunx rungate@0.8.51 ci-reading --pr "$PR" --format markdown)
+            if printf '%s\n' "$out" | grep -Eq '^UNMEASURED — run .* is (queued|in_progress|waiting|pending|requested)' && [ "$n" -lt "$tries" ]; then
+              n=$((n + 1))
+              sleep "${CI_READING_SLEEP:-30}"
+              continue
+            fi
+            break
+          done
           printf '%s\n' "$out" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$out"
-          case "$out" in
-            *UNMEASURED*)
-              echo "::warning::UNMEASURED — the CI reading for #$PR could not be taken; the reason is in the job summary. This is not zero minutes of CI."
-              ;;
-          esac
+          if printf '%s\n' "$out" | grep -q '^UNMEASURED'; then
+            echo "::warning::UNMEASURED — the CI reading for #$PR could not be taken; the reason is in the job summary. This is not zero minutes of CI."
+          fi
