@@ -54,6 +54,15 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 1167
+    },
+    {
+      "owner": "w/3146-rg-w11",
+      "paths": [
+        "docs/adr/ADR-034-crc-m6-human-half-waits-on-a-second-person.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 3146
     }
   ]
 }
