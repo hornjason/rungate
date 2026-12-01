@@ -44,6 +44,33 @@ export function deferredWhy(n: number): string {
   return `#${n} was closed as not planned, which is the decision to leave what it names as it is for now: no successor is filed, and an unticked criterion it names stays a gap in declared-work`;
 }
 
+/** A trusted author's closed issue, with the criteria it names. */
+export interface TrustedClose {
+  number: number;
+  closedAt: string;
+  stateReason: string | null;
+  names: readonly string[];
+}
+
+/**
+ * The one rule both modes read (#3351): the newest trusted close that names a
+ * criterion is its latest word. "Not planned" leaves it, "completed" (or no
+ * reason yet) is the issue to succeed, and any other reason, "duplicate"
+ * included, is neither and is skipped, whichever path asked.
+ */
+export function decideCloses(closes: readonly TrustedClose[], wanted: readonly string[]): { lastNamer: Map<string, number>; deferred: Map<string, number> } {
+  const lastNamer = new Map<string, number>();
+  const deferred = new Map<string, number>();
+  const newestFirst = [...closes].sort((a, b) => b.closedAt.localeCompare(a.closedAt));
+  for (const id of new Set(wanted)) {
+    const newest = newestFirst.find(i => i.names.includes(id) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"));
+    if (newest === undefined) continue;
+    if (newest.stateReason === "not_planned") deferred.set(id, newest.number);
+    else lastNamer.set(id, newest.number);
+  }
+  return { lastNamer, deferred };
+}
+
 /** An owed criterion, as `declaredWorkUnaccounted` reports it. */
 export interface OwedCriterion {
   id: string;

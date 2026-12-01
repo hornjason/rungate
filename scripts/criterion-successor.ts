@@ -50,7 +50,7 @@ import { readFileSync } from "fs";
 import { join, resolve } from "path";
 
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
-import { confirmOnDefaultBranch, planSuccessors, sweepSuccessors, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
+import { confirmOnDefaultBranch, decideCloses, planSuccessors, sweepSuccessors, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
 import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { readLiveIssues } from "../lib/live-issues";
 import { placementCoverage } from "../lib/spec-placement";
@@ -227,19 +227,10 @@ export async function main(
       closes: readonly { number: number; closedAt: string; stateReason: string | null; title: string; body: string | null; authorIsBot?: boolean; authorAssociation?: string }[],
       wanted: readonly string[],
     ) => {
-      const lastNamer = new Map<string, number>();
-      const deferred = new Map<string, number>();
-      const trusted = closes
-        .filter(isTrusted)
-        .map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names }))
-        .sort((a, b) => b.closedAt.localeCompare(a.closedAt));
-      for (const id of new Set(wanted)) {
-        const newest = trusted.find(i => i.names.includes(id) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"));
-        if (newest === undefined) continue;
-        if (newest.stateReason === "not_planned") deferred.set(id, newest.number);
-        else lastNamer.set(id, newest.number);
-      }
-      return { lastNamer, deferred };
+      return decideCloses(
+        closes.filter(isTrusted).map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names })),
+        wanted,
+      );
     };
     let plan: SuccessorPlan;
     if (sweep) {
@@ -259,8 +250,7 @@ export async function main(
         return 0;
       }
       const listed = await api.closedIssues(repo);
-      // The event itself always cites unless it is a not-planned decision: a duplicate close files as it always did.
-      const self = { number: closed.number, closedAt: closed.closedAt ?? "9999", stateReason: closed.stateReason === "not_planned" ? "not_planned" : "completed", title: closed.title, body: closed.body, authorIsBot: closed.authorIsBot, authorAssociation: closed.authorAssociation };
+      const self = { number: closed.number, closedAt: closed.closedAt ?? "9999", stateReason: closed.stateReason ?? null, title: closed.title, body: closed.body, authorIsBot: closed.authorIsBot, authorAssociation: closed.authorAssociation };
       const { lastNamer, deferred } = decide([...listed.filter(i => i.number !== closed.number), self], names);
       // Only what the event's issue names is in play; the rest is the sweep's.
       const owed = (await owedNow()).filter(o => names.includes(o.id));
