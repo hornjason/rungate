@@ -251,8 +251,8 @@ neither `needs-criterion` nor `status-view`; those two hold an unplaced card
 out, and `work-status` and `board-mirror --ready` name each one with its label.
 Among unplaced cards the order is the milestone's due date, then how many open
 issues each unblocks, then the lowest number, and `work-this-next` still ranks
-first. To focus a set of unplaced work, put it in a dated milestone whose title
-has no phase, such as "Focus: hooks"; clearing that date drops the focus.
+first. To rank a set of unplaced work first, put it in a dated milestone whose title
+has no phase, such as "Focus: hooks"; clearing that date drops the ranking (it never becomes the Focus line, which names a phase milestone only).
 `work-status` lists the unplaced issues eligible for Ready, in the writer's order (a run moves only as many as the lane has free slots, skips file collisions, and leaves an issue not yet on the board until `board-init --write` adds it), and
 `board-mirror --ready` prints the milestone of each card it moves, or holds, as "unplaced" when
 none places it.
