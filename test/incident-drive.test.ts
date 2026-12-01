@@ -119,8 +119,12 @@ function history(rows: IncidentCase[] = [row()]) {
 }
 
 const show = (root: string, rev: string, path: string) => git(root, "show", `${rev}:${path}`);
-const stage = (h: ReturnType<typeof history>, mergeSha = h.merge, files: string[] | undefined = undefined) =>
-  stageCase({ root: h.root, mergeSha, reviewerRef: h.tip, tag: "t1", index: 1, subject: CAUSE_TITLE, files });
+/** What GitHub reports for the causing pull request's whole diff. */
+type Listed = { files: string[]; additions: number; deletions: number };
+const stage = (h: ReturnType<typeof history>, mergeSha = h.merge, listed: Listed | undefined = undefined) =>
+  stageCase({ root: h.root, mergeSha, reviewerRef: h.tip, tag: "t1", index: 1, subject: CAUSE_TITLE, listed });
+/** The merge's own diff: 5 files, 10 lines added, 4 removed. */
+const CAUSE_LISTED: Listed = { files: CAUSE_FILES, additions: 10, deletions: 4 };
 
 describe("the gate's line count", () => {
   /**
@@ -215,10 +219,21 @@ describe("staging a case", () => {
     git(h.root, "checkout", "-q", h.parent);
     commit(h.root, { "lib/x.ts": "first commit of the pull request\n" });
     const last = commit(h.root, { "lib/y.ts": "second commit\n" });
-    const s = stage(h, last, ["lib/x.ts", "lib/y.ts"]);
+    const s = stage(h, last, { files: ["lib/x.ts", "lib/y.ts"], additions: 2, deletions: 0 });
     expect("why" in s && s.why).toContain("lib/x.ts");
     // The control: the merge whose diff IS the listed files stages.
-    expect("why" in stage(h, h.merge, CAUSE_FILES)).toBe(false);
+    const control = stage(h, h.merge, CAUSE_LISTED);
+    expect("why" in control ? control.why : "staged").toBe("staged");
+  });
+
+  test("a rebase merge whose last commit touches every listed file is refused on its line counts", () => {
+    const h = history();
+    git(h.root, "checkout", "-q", h.parent);
+    commit(h.root, { "lib/x.ts": "one\n" });
+    const last = commit(h.root, { "lib/x.ts": "one\ntwo\n" });
+    // The pull request added two lines to lib/x.ts; its last commit alone adds one.
+    const s = stage(h, last, { files: ["lib/x.ts"], additions: 2, deletions: 0 });
+    expect("why" in s && s.why).toContain("2 added");
   });
 
   test("a merge commit the clone does not hold is named, not staged", () => {
@@ -254,7 +269,7 @@ function recordingForge(h: ReturnType<typeof history>, over: Partial<Forge> = {}
   const forge: Forge = {
     causingPull: async n => {
       calls.push(`causing-pull #${n}`);
-      return n === CAUSE ? { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY, files: CAUSE_FILES } : { why: `#${n} is not merged` };
+      return n === CAUSE ? { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY, ...CAUSE_LISTED } : { why: `#${n} is not merged` };
     },
     push: async (_sha, branch) => void calls.push(`push ${branch}`),
     openDraft: async (head, base, title, body) => {
@@ -418,6 +433,18 @@ describe("driving the cases", () => {
     expect(r.out).not.toContain("times in a row");
   });
 
+  test("a ledger read that fails on every poll gives the case up, though the review state answers", async () => {
+    const h = history();
+    const rec = recordingForge(h, {
+      ledgerComments: async () => {
+        throw new Error("502 reading comments");
+      },
+    });
+    const r = await run(h, rec.forge);
+    expect(r.out).toContain(`failed ${FORGE_ERRORS_TOLERATED} times in a row: 502 reading comments`);
+    expect(r.out).not.toContain("did not finish");
+  });
+
   test("a run of forge errors gives the case up, and still closes what was opened and deletes what was pushed", async () => {
     const h = history();
     const rec = recordingForge(h, {
@@ -460,7 +487,7 @@ describe("driving the cases", () => {
     const rec = recordingForge(h, {
       causingPull: async n => {
         if (n === 1659) throw new Error("gh: Not Found (HTTP 404)");
-        return { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY, files: CAUSE_FILES };
+        return { sha: h.merge, title: CAUSE_TITLE, body: CAUSE_BODY, ...CAUSE_LISTED };
       },
     });
     const r = await run(h, rec.forge);
@@ -506,12 +533,14 @@ describe("the GitHub forge, against a stand-in gh", () => {
   test("an unmerged pull request has no merge commit to replay", async () => {
     const unmerged = JSON.stringify({ merged_at: null, merge_commit_sha: "c".repeat(40), title: "t", body: null });
     expect(await forgeWith(unmerged).causingPull(5)).toEqual({ why: "#5 is not merged" });
-    const merged = JSON.stringify({ merged_at: "2026-11-01T00:00:00Z", merge_commit_sha: "c".repeat(40), title: "t", body: null });
+    const merged = JSON.stringify({ merged_at: "2026-11-01T00:00:00Z", merge_commit_sha: "c".repeat(40), title: "t", body: null, additions: 7, deletions: 2 });
     expect(await forgeWith(merged, " lead.ts\nlib/a.ts\n").causingPull(5)).toEqual({
       sha: "c".repeat(40),
       title: "t",
       body: "",
       files: [" lead.ts", "lib/a.ts"],
+      additions: 7,
+      deletions: 2,
     });
   });
 });
