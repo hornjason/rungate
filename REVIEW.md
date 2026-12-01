@@ -71,6 +71,31 @@ If the cause is genuinely out of scope, that is a legitimate answer and the
 pull request should contain it. A fix that is silent about its own cause is
 the finding.
 
+## Instruction-surface pull requests
+
+You read this section only when the diff changes something under
+`templates/`, `lib/generators/` or `lib/doc-routing.ts`: take it from the paths
+in the diff, or from the changed-file list when you were given one. If it
+changes none of them, this section does not apply and you do not mention it.
+Those paths write text that every consumer's agents load, so a defect
+in a line costs every session in every consumer, and the line looks fine in
+the diff because the template or generator that makes it is correct. Read the
+text the change **produces**, and hold each line to these four questions:
+
+| Cruft | The question |
+|---|---|
+| **A count a commit can stale** | Does a sentence state how many files, rows, rules or checks there are, where adding one would make it false? A count computed at render is right once and wrong at the next commit. |
+| **A target that does not exist** | Does the text tell the agent to read a file, heading or table that the consumer's tree will not have? Check the path against what the generator or scaffold actually writes. A path you cannot find is a dangling one. |
+| **Pressure where a reason would do** | Is a rule carried by `ALWAYS`, `NEVER`, `CRITICAL` or `MUST` with no stated reason? A rule with its reason survives a model change; one carried by volume gets worse as models get better at following it. |
+| **Two lines that contradict** | Do two rows or sentences, in this file or one it routes to, give the agent opposite instructions for the same case? Quote both. |
+
+Findings from this lens are ordinary findings, with a file, a line and a
+failure scenario that names a concrete consumer input. Rewording that removes
+none of the four is not a finding, and neither is a count a test pins to the
+thing it counts, so that adding one without the other fails the suite. A count
+computed when a file is generated is not that: the file is committed, and the
+count outlives the render. Say what makes a count stale or do not raise it.
+
 ## Do not flag
 
 These are not defects in this repository, and a finding on one is a false
