@@ -162,7 +162,7 @@ the base deletes both, and `run.ts check-base` refuses a branch whose tree
 still holds either, does not hold the subject's baseline or candidate byte
 for byte at the `reviewPath` (an empty file there is what a failed
 `git show` leaves), or has a file other than the `reviewPath` naming that
-path or the planted case's declared `cause` or `reachedBy`. It runs from the primary checkout, which still has this
+path or the planted case's declared `cause`, `reachedBy` or `intentGap` (#1167). It runs from the primary checkout, which still has this
 directory; the measurement branches live in a second worktree of the same
 repository, so their refs are visible from both. A copy out of
 `evals/ai-review-control/` cannot work in a tree that deleted it, so each

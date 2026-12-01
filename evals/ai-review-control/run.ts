@@ -16,7 +16,8 @@
  *
  * `check-base` refuses a measurement branch whose tree holds the answer key
  * (#3089): anything under `ANSWER_KEY_PATHS`, or a file other than the
- * subject's reviewPath naming that path or the planted case's declared cause.
+ * subject's reviewPath naming that path or the planted case's declared cause,
+ * reachedBy or intentGap (#1167).
  *
  * `clean-pr-scores` generates the clean-PR score from the banked readings
  * (#3060): with `--write` it writes `baselines/clean-pr-scores.json`, and

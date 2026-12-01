@@ -2367,7 +2367,8 @@ describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED
 
   test("the loader refuses an intent gap it cannot score, and loads one it can", () => {
     const manifest = (top: Record<string, unknown>, c: Record<string, unknown>) => {
-      const dir = mkdtempSync(join(tmpdir(), "rg-1167-intent-"));
+      // The prefix names no word an expected message is matched on: every refusal carries this path.
+      const dir = mkdtempSync(join(tmpdir(), "rg-1167-ig-"));
       const sub = join(dir, "s");
       require("fs").mkdirSync(sub);
       writeFileSync(join(sub, "baseline.ts"), "export const a = 1;\n");
@@ -2378,13 +2379,13 @@ describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED
     const INTENT = { intent: "keep an artefact whose `held` is set" };
     const cases: [Record<string, unknown>, Record<string, unknown>, RegExp][] = [
       [INTENT, { kind: "clean", intentGap: "held" }, /clean case s\/c declares an intentGap/],
-      [INTENT, { kind: "planted", lines: [1, 1], intentGap: 7 }, /intentGap/],
-      [INTENT, { kind: "planted", lines: [1, 1], intentGap: "two words" }, /intentGap/],
+      [INTENT, { kind: "planted", lines: [1, 1], intentGap: 7 }, /has intentGap 7, which is not one identifier/],
+      [INTENT, { kind: "planted", lines: [1, 1], intentGap: "two words" }, /has intentGap "two words", which is not one identifier/],
       [{}, { kind: "planted", lines: [1, 1], intentGap: "held" }, /states no intent/],
       [INTENT, { kind: "planted", lines: [1, 1], intentGap: "kept" }, /intent never names `kept`/],
       [INTENT, { kind: "planted", lines: [1, 1], intentGap: "hel" }, /intent never names `hel`/],
-      [{ intent: "" }, { kind: "clean" }, /intent/],
-      [{ intent: 3 }, { kind: "clean" }, /intent/],
+      [{ intent: "" }, { kind: "clean" }, /intent "" is not text a pull request body can carry/],
+      [{ intent: 3 }, { kind: "clean" }, /intent 3 is not text a pull request body can carry/],
     ];
     for (const [top, c, why] of cases) {
       const dir = manifest(top, c);
