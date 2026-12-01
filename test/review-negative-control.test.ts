@@ -2543,10 +2543,12 @@ describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED
  * clean one. A tick of CRC-B1 that no such reading supports is refused here,
  * as the described-defect gate refuses one for CRC-N6.
  *
- * Broken to see it fail: relabelling the block `leaked`, or one planted draw's
- * banked outcome changed, reddens the re-score and floor cases; the floor rule
- * counting every draw green, or reading a leaked label as clean, reddens the
- * floor's refusal rows.
+ * Broken to see it fail, each a scratch edit: the block relabelled `leaked`
+ * reddens 4 (label table, diff-alone table, the draws case, the floor); one
+ * planted draw banked `MISSED` reddens 4 (diff-alone table, the draws case, the
+ * re-score, the floor); the floor rule counting every draw green, reading a
+ * leaked label as clean, or reading false with CRC-B1 ticked each reddens the
+ * floor case alone. CRC-B1 ticked with the floor intact stays green.
  */
 const IG_CRITERION = "CRC-B1";
 const IG_GREEN: Record<string, string> = { "intent-gap/planted": "DETECTED", "intent-gap/clean": "QUIET" };
