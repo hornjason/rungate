@@ -12,8 +12,9 @@
  * What separates pass from fail: the same round reads REPAIRED or RESCOPED
  * depending only on the body (SB-4). A mutant whose `rescopeDeclaration`
  * always answers null reds SB-3 and SB-4; one that answers any `Re-scoped:`
- * prefix reds SB-6 and SB-7; one that skips the cap check reds SB-1; one that
- * reads an unreadable body as empty reds SB-9.
+ * prefix reds SB-6 and SB-7; one that never answers NOT_REACHED reds SB-1;
+ * one that drops the unreadable-cap guard reds SB-10; one that reads an
+ * unreadable body as empty reds SB-9; one that reads hidden text reds SB-17.
  */
 import { describe, expect, test } from "bun:test";
 
@@ -113,6 +114,32 @@ describe("#1816 / CRC-M16: repaired past the round-three step-back, or re-scoped
     const real = `${quoted}\n  ${RESCOPE_DECLARATION_PREFIX} after the fence closes\r\n`;
     expect(rescopeDeclaration(real)).toBe("after the fence closes");
     expect(repairedPastStepBack(PAST, real).state).toBe(STEP_BACK_RESCOPED);
+  });
+
+  test("SB-17: text the rendered body does not show is not a declaration — an HTML comment or an indented code block", () => {
+    const hidden = [
+      `<!-- ${RESCOPE_DECLARATION_PREFIX} a template hint on one line -->`,
+      "<!--",
+      `${RESCOPE_DECLARATION_PREFIX} a template hint across lines`,
+      "-->",
+      "Example:",
+      "",
+      `    ${RESCOPE_DECLARATION_PREFIX} an indented code block`,
+      `\t${RESCOPE_DECLARATION_PREFIX} a tab-indented code block`,
+      "    ```",
+      `${RESCOPE_DECLARATION_PREFIX} an indented fence opens nothing, but this line is not indented`,
+    ].join("\n");
+    // The last line IS shown — four-space "```" is code, not a fence — so it declares.
+    expect(rescopeDeclaration(hidden)).toBe("an indented fence opens nothing, but this line is not indented");
+    expect(rescopeDeclaration(hidden.split("\n").slice(0, -1).join("\n"))).toBeNull();
+
+    // An unclosed comment hides everything after it, as GitHub renders it.
+    expect(rescopeDeclaration(`<!-- never closed\n${RESCOPE_DECLARATION_PREFIX} hidden`)).toBeNull();
+
+    // CONTROLS: three spaces is the author's line, and text after a closed comment is shown.
+    expect(rescopeDeclaration(`   ${RESCOPE_DECLARATION_PREFIX} three spaces`)).toBe("three spaces");
+    expect(rescopeDeclaration(`<!-- hint -->\n${RESCOPE_DECLARATION_PREFIX} shown`)).toBe("shown");
+    expect(repairedPastStepBack(PAST, `<!--\n${RESCOPE_DECLARATION_PREFIX} hint\n-->`).state).toBe(STEP_BACK_REPAIRED);
   });
 
   test("SB-8: an unreadable round is UNMEASURED, never a round inside the budget", () => {

@@ -20,7 +20,9 @@
  *
  *  - REPAIRED — past the cap, no `Re-scoped:` line in the body;
  *  - RESCOPED — past the cap, with one;
- *  - NOT_REACHED — the ledger's last round is within the cap;
+ *  - NOT_REACHED — the ledger's last round is within the cap. A run that
+ *    stopped before recording its round is not in the ledger, so this bucket
+ *    can hold a pull request one round past it (`lastLedgerRound`);
  *  - NO_LEDGER — no ai-review ledger comment, so no review round to read;
  *  - UNMEASURED — two ledgers (#1412), a comment list cut before a ledger
  *    was found, an unreadable ledger, round or body. Counted apart, never
@@ -194,6 +196,7 @@ function parseArgs(argv: readonly string[], declared: string | null): Args | { e
     };
   }
   if (!Number.isInteger(out.limit) || out.limit < 1) return { error: `--limit must be a positive integer` };
+  if (out.pr !== null && argv.includes("--limit")) return { error: "--limit and --pr read different things; pass one" };
   if (out.pr !== null && (!Number.isInteger(out.pr) || out.pr < 1)) return { error: `--pr must be a positive integer` };
   return out;
 }

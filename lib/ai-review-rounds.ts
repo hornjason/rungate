@@ -1821,8 +1821,9 @@ export { SECURITY_REREVIEW_EXHAUSTED };
  * repair does not include is a STATEMENT, and a statement can be read. This
  * prefix is where it goes.
  *
- * ONE SPELLING, matched exactly, at the start of a line (after indentation)
- * and outside a code fence. `Rescoped:`, `re-scoped:` or `**Re-scoped:**`
+ * ONE SPELLING, matched exactly, at the start of a line indented by at most
+ * three spaces, and only where a reader of the rendered body sees it — not in
+ * a code block or an HTML comment. `Rescoped:`, `re-scoped:` or `**Re-scoped:**`
  * is not a declaration and reads as a repair. That is the wrong direction to
  * be wrong in only if it hides something, and it hides nothing: the reading
  * reports a repair, names this prefix in its reason, and the author fixes it
@@ -1859,18 +1860,29 @@ export interface StepBackReading {
 /**
  * The re-scope statement in a pull request body, or null when it has none.
  *
- * Lines inside a fenced code block are skipped, so a body that QUOTES the
- * convention — this repository's own pull request introducing it, or a
- * template showing an example — is not read as using it. A fence closes on
- * a line of the same character, at least as long as the opener, with nothing
- * after it (CommonMark's rule). A prefix with nothing after it states nothing
- * and is not a declaration.
+ * Only text a reader of the rendered body sees can declare anything, so a
+ * body that QUOTES the convention — this repository's own pull request
+ * introducing it, or a template showing an example — is not read as using
+ * it. Three places are skipped, each by CommonMark's own rule:
+ *
+ *  - an HTML comment, where templates keep their hints. An unclosed `<!--`
+ *    hides the rest of the body, as it does when rendered;
+ *  - a fenced code block. A fence closes on a line of the same character, at
+ *    least as long as the opener, with nothing after it;
+ *  - an indented code block: a line indented four columns or by a tab. Three
+ *    spaces is still a line the author wrote.
+ *
+ * A prefix with nothing after it states nothing and is not a declaration.
  */
 export function rescopeDeclaration(body: string): string | null {
+  const closed = body.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\r\n]/g, ""));
+  const unclosed = closed.indexOf("<!--");
+  const shown = unclosed === -1 ? closed : closed.slice(0, unclosed);
   let fence: { ch: string; len: number } | null = null;
-  for (const raw of body.split(/\r?\n/)) {
+  for (const raw of shown.split(/\r?\n/)) {
+    const indented = /^( {0,3}\t| {4,})/.test(raw);
     const line = raw.trim();
-    const marker = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    const marker = indented ? null : /^(`{3,}|~{3,})(.*)$/.exec(line);
     if (marker) {
       const run = marker[1];
       if (fence === null) {
@@ -1880,7 +1892,7 @@ export function rescopeDeclaration(body: string): string | null {
       }
       continue;
     }
-    if (fence !== null || !line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
+    if (fence !== null || indented || !line.startsWith(RESCOPE_DECLARATION_PREFIX)) continue;
     const text = line.slice(RESCOPE_DECLARATION_PREFIX.length).trim();
     if (text !== "") return text;
   }
@@ -1990,8 +2002,16 @@ export function repairedPastStepBack(
  * Measured 2026-11-30 over the 400 newest pull requests on this repository:
  * of 104 whose last round was past the cap, 1 (#3064, round 5) had reviewed
  * only 3 distinct heads. The error runs toward reporting a repair that was a
- * re-run, never toward hiding one, and it is the reviewer's own count, so the
- * reading and the step-back cannot disagree about which round is which.
+ * re-run, and it is the reviewer's own count, so the reading and the
+ * step-back cannot disagree about which round is which.
+ *
+ * **One gap runs the other way, toward hiding.** The counter counts a run when
+ * it starts; the ledger gains an entry only from a run that reaches the
+ * step persisting the round's findings. A run that stops before it — the
+ * refusal of a reviewer that modified the tree, say — leaves the ledger a
+ * round behind the counter, so a pull request whose fourth run died there
+ * reads NOT_REACHED at round 3. Reading the counter's own run list would
+ * close it at one more API call per pull request; it is not done here.
  */
 export function lastLedgerRound(reading: LedgerReading): number | null {
   if (reading.status !== AI_REVIEW_LEDGER_READ || reading.rounds.length === 0) return null;
