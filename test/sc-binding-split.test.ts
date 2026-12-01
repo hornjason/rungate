@@ -649,7 +649,11 @@ const UNCLAIMED_RATCHET = 150;
 // issue open/edit is a generated-workflow step plus a CLI flag, which no
 // registered pattern expresses; the SC-2832 describe in
 // test/criterion-label-workflow.test.ts names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 236;
+// 237: CRC-M3 (#3354) ticked by `sync-sc-status --only CRC-M3` — the obligation
+// that an incident case follows a revert is a reading of a case file against
+// the merge history, which no registered pattern expresses;
+// test/incident-case-obligation.test.ts names it (2026-12-01).
+const CLAIMED_UNBINDABLE = 237;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

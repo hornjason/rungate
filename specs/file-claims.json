@@ -453,6 +453,19 @@
       "issue": 3262
     },
     {
+      "owner": "w/3205-rg-w29",
+      "paths": [
+        "evals/ai-review-control/baselines/review-control-readings.json",
+        "evals/ai-review-control/README.md",
+        "test/review-negative-control.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3205
+    },
+    {
       "owner": "w/3280-rg-w51",
       "paths": [
         "lib/board-init.ts",
@@ -468,6 +481,13 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3289
+    },
+    {
+      "owner": "w/3257-rg-w54",
+      "paths": [
+        "test/incident-review.test.ts"
+      ],
+      "issue": 3257
     },
     {
       "owner": "w/3244-rg-w58",
@@ -631,6 +651,17 @@
       "issue": 2801
     },
     {
+      "owner": "w/2605-rg-w76",
+      "paths": [
+        "scripts/brief-eval-cases.ts",
+        "test/brief-eval-cases.test.ts",
+        ".github/workflows/brief-evals.yml",
+        "test/bun-version-agreement.test.ts",
+        "evals/README.md"
+      ],
+      "issue": 2605
+    },
+    {
       "owner": "w/3316-rg-w73",
       "paths": [
         "scripts/work-status.ts",
@@ -658,6 +689,13 @@
       "issue": 1046
     },
     {
+      "owner": "w/2806-rg-w78",
+      "paths": [
+        "test/user-settings-guard.test.ts"
+      ],
+      "issue": 2806
+    },
+    {
       "owner": "w/3350-rg-w72",
       "paths": [
         "lib/criterion-successor.ts",
@@ -665,6 +703,17 @@
         "test/criterion-successor.test.ts"
       ],
       "issue": 3350
+    },
+    {
+      "owner": "w/3354-rg-w75",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/incident-case-obligation.test.ts",
+        "test/incident-gap.test.ts",
+        ".github/workflows/incident-gap.yml",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3354
     }
   ]
 }

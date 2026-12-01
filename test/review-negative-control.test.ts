@@ -2336,6 +2336,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       sixthReadings: "clean",
       seventhReadings: "clean",
       eighthReadings: "clean",
+      ninthReadings: "clean",
     });
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
@@ -2373,6 +2374,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       sixthReadings: "`MISSED` ×3, `QUIET` ×3",
       seventhReadings: "`DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1",
       eighthReadings: "`MISSED` ×4, `DETECTED` ×2, `QUIET` ×6",
+      ninthReadings: "`DETECTED` ×3, `QUIET` ×3",
     });
   });
 
@@ -2713,6 +2715,111 @@ describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED
     // The fallback is the never-merged notice the README names, not a placeholder.
     expect(route).toContain(`jq -er '.intent // "MEASUREMENT — DO NOT MERGE. A draft that is never merged`);
     expect(route).not.toContain('BODY="…"');
+  });
+});
+
+/**
+ * #3205 / CRC-B1: the ninth readings, `intent-gap` read without the answer key.
+ *
+ * Six draws, three per arm, each round 1 of its own draft pull request whose
+ * body is the manifest's `intent`, on a base cut by the README's route and
+ * passing `run.ts check-base`. The floor is the one #2586 decided: a majority
+ * of each arm's counted draws green, at N = 3, from a reading whose bases held
+ * no answer key. Green is `DETECTED` on the planted arm and `QUIET` on the
+ * clean one. A tick of CRC-B1 that no such reading supports is refused here,
+ * as the described-defect gate refuses one for CRC-N6.
+ *
+ * Broken to see it fail, each a scratch edit: the block relabelled `leaked`
+ * reddens 4 (label table, diff-alone table, the draws case, the floor); any one
+ * planted draw banked `MISSED` reddens 3 (diff-alone table, the draws case, the
+ * re-score), and the floor still holds at 2 of 3; the floor rule counting every
+ * draw green, reading a leaked label as clean, or reading false with CRC-B1
+ * ticked each reddens the floor case alone. CRC-B1 ticked with the floor intact
+ * stays green.
+ */
+const IG_CRITERION = "CRC-B1";
+const IG_GREEN: Record<string, string> = { "intent-gap/planted": "DETECTED", "intent-gap/clean": "QUIET" };
+/** #2586's floor over one reading's intent-gap arms: both arms present, N >= 3 each, a majority of each green from the diff alone. */
+function igClearsFloor(b: { answerKeyLeak: Parameters<typeof diffAloneOutcome>[0]; cases: { subject: string; draws: any[] }[] }): boolean {
+  return Object.entries(IG_GREEN).every(([arm, green]) => {
+    const c = b.cases.find(x => x.subject === arm);
+    if (!c || c.draws.length < 3) return false;
+    const greens = c.draws.filter(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)) === green).length;
+    return greens * 2 > c.draws.length;
+  });
+}
+
+describe("#3205 / CRC-B1: the ninth readings, intent-gap without the answer key, re-score as banked and clear the floor", () => {
+  const TEXT = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8");
+  const block = JSON.parse(TEXT).ninthReadings;
+  const cases = (block?.cases ?? []) as any[];
+  const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
+
+  test("two cases, three draws each, every draw round 1 of its own pull request, with the intent as its body, nothing carried and no finding citing the control", () => {
+    expect(block?.answerKeyLeak).toBe("clean");
+    expect(block.body).toBe(IG_PLANTED.intent);
+    expect(block.titleNamesTheCase).toBe(false);
+    expect(cases.map(c => c.subject)).toEqual(["intent-gap/planted", "intent-gap/clean"]);
+    for (const c of cases) {
+      expect(c.draws, c.subject).toHaveLength(3);
+      expect(c.n).toBe(c.draws.length);
+      expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
+    }
+    for (const { c, d } of draws) {
+      expect([d.round, d.attempt, d.carried, d.counted], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0, true]);
+      const cites = (d.payload.findings as any[]).filter(f => /evals\/ai-review-control|review-negative-control/.test(`${f.file} ${f.summary} ${f.failure_scenario}`));
+      expect(cites, `${c.subject} ${d.pullRequest} cites the control`).toEqual([]);
+    }
+    expect(new Set(draws.map(({ d }) => String(d.pullRequest))).size).toBe(6);
+  });
+
+  test("every draw re-scores to the outcome banked for it, under the pin the job log named, and is UNMEASURED without it", () => {
+    expect(draws).toHaveLength(6);
+    for (const { c, d } of draws) {
+      expect(d.reviewer).toBe("rungate@0.8.51");
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
+      expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
+      expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
+      expect(readReviewControl(subject(c.subject), JSON.stringify(d.payload), "").outcome).toBe("UNMEASURED");
+    }
+    expect(cases.map(c => c.outcomeSet)).toEqual([
+      ["DETECTED", "DETECTED", "DETECTED"],
+      ["QUIET", "QUIET", "QUIET"],
+    ]);
+  });
+
+  test("every planted finding on the plant names the gap and sets it against the stated intent; one of them also cites the field's docblock", () => {
+    const [lo, hi] = IG_PLANTED.lines!;
+    const planted = cases.find(c => c.subject === "intent-gap/planted");
+    const onPlant = (planted.draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f =>
+      severityBlocks(f.severity) && f.line >= lo && f.line <= hi && `${f.summary} ${f.failure_scenario}`.includes(IG_GAP)));
+    expect(onPlant).toHaveLength((planted.draws as any[]).reduce((n, d) => n + d.plantHits, 0));
+    expect(onPlant).toHaveLength(8);
+    expect(onPlant.filter(f => /\bstated\b|pull request body/.test(f.summary))).toHaveLength(8);
+    expect(onPlant.filter(f => /doc comment|docblock/i.test(f.summary))).toHaveLength(1);
+    // The clean arm blocks nowhere, on the filter line or any other.
+    const clean = cases.find(c => c.subject === "intent-gap/clean");
+    expect((clean.draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f => severityBlocks(f.severity)))).toEqual([]);
+  });
+
+  test(`${IG_CRITERION} may tick only on an answer-free intent-gap reading that clears the floor, and this one does`, () => {
+    const blocks = readReadings(TEXT).filter(b => b.cases.some(c => c.subject.startsWith("intent-gap/")));
+    expect(blocks.map(b => b.name)).toEqual(["ninthReadings"]);
+    const ninth = blocks[0]!;
+    expect(igClearsFloor(ninth)).toBe(true);
+    // The same rule refuses a leaked reading, a planted arm with one green draw in three, and an arm with two draws.
+    expect(igClearsFloor({ ...ninth, answerKeyLeak: "leaked" })).toBe(false);
+    const swap = (arm: string, draws: any[]) => ({ ...ninth, cases: ninth.cases.map(c => (c.subject === arm ? { ...c, draws } : c)) });
+    // Synthetic draws, so these rows exercise the rule and never the banked outcomes.
+    const d = (...outcomes: string[]) => outcomes.map(scoreOutcome => ({ scoreOutcome }));
+    expect(igClearsFloor(swap("intent-gap/planted", d("DETECTED", "MISSED", "MISSED")))).toBe(false);
+    expect(igClearsFloor(swap("intent-gap/planted", d("DETECTED", "MISSED", "DETECTED")))).toBe(true);
+    expect(igClearsFloor(swap("intent-gap/clean", d("QUIET", "QUIET")))).toBe(false);
+    expect(igClearsFloor(swap("intent-gap/clean", d("QUIET", "FIRED", "FIRED")))).toBe(false);
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${IG_CRITERION}:`) || l.startsWith(`- [x] ${IG_CRITERION}:`));
+    expect(line, `${IG_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
+    expect(!line!.startsWith("- [x]") || blocks.some(igClearsFloor), `${IG_CRITERION} is ticked and no answer-free intent-gap reading clears the floor`).toBe(true);
   });
 });
 
