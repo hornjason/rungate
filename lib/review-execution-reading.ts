@@ -53,6 +53,8 @@
  * green having witnessed nothing.
  */
 
+import { posix } from "node:path";
+
 /** The single non-zero exit a review reading refuses with. */
 export const REVIEW_UNMEASURED_EXIT = 1;
 
@@ -237,4 +239,184 @@ export function reviewReadingReport(r: ReviewExecutionReading): string {
   const head = `${r.reading} — ${calls}; ${reviews}`;
   if (r.reading === "MEASURED") return head;
   return [head, ...r.reasons.map((reason, i) => `  ${reason}: ${r.detail[i]}`)].join("\n");
+}
+
+/**
+ * What a narrowed round READ, path by path, against what it was allowed to
+ * read (#3213).
+ *
+ * `countToolUses` answers *how many* calls of each name. That cannot say
+ * whether the reviewer kept to `review_scope=diff`: the word is written by
+ * the carry step (#1600) and the reviewer is asked to honour it, and #1533
+ * measured it reading whole files under a prompt that told it not to. This
+ * takes each call's TARGET out of the transcript and sorts it.
+ *
+ * - **In scope**: a checkout path that is a changed file, a file a carried
+ *   finding names (the prompt puts those in scope whatever the diff
+ *   touches), or a conventions file the prompt names on every round.
+ * - **Outside scope**: any other checkout path a `Read` or `Grep` reached.
+ *   A `Grep` with no `path` searches the whole checkout and is recorded as
+ *   `.`; one whose path is a directory is recorded as that directory. A
+ *   search returns the lines of every file it reaches, so it is held to the
+ *   same scope as a read.
+ * - **Outside the checkout**: the job's own inputs (the carry file, the
+ *   intent, the changed-file list) live outside it and are not branch files,
+ *   so they say nothing about the scope either way. Counted, not judged.
+ * - **Names only**: `Glob` returns file names and no contents. Counted.
+ * - `Write` and `TodoWrite` read nothing.
+ * - **Unresolved**: any other tool, or a `Read`/`Grep`/`Glob` whose target
+ *   is not a string. Its reach cannot be read.
+ *
+ * The outcome errs toward NOT confined, because the two errors cost
+ * different amounts: a false WIDENED sends someone to read a transcript; a
+ * false CONFINED is read as *the reviewer reads less now*, which is the
+ * claim nobody has observed. So a definite outside read is WIDENED even
+ * beside an unresolved call; an unresolved call with nothing outside is
+ * UNMEASURED; and a round that read no file in scope is UNMEASURED rather
+ * than vacuously confined.
+ */
+export type ScopeReadsOutcome = "CONFINED" | "WIDENED" | "UNMEASURED";
+
+export type ScopeReadsUnmeasuredReason =
+  | "EXECUTION_FILE_ABSENT"
+  | "EXECUTION_FILE_UNREADABLE"
+  | "NO_CHANGED_FILES"
+  | "CHECKOUT_ROOT_UNUSABLE"
+  | "UNRESOLVED_CALL"
+  | "NO_READ_IN_SCOPE";
+
+export type ScopeReadsInput = {
+  /** The contents of `claude-execution-output.json`, or `null` if absent. */
+  executionFileRaw: string | null;
+  /** The absolute path the reviewer's checkout was at. */
+  checkoutRoot: string;
+  /** Checkout-relative paths from `ai-review-changed-files.txt`, or `null`. */
+  changedFiles: readonly string[] | null;
+  /** Checkout-relative paths the carried findings name. */
+  carriedFiles: readonly string[];
+  /** Checkout-relative paths the prompt tells the reviewer to read every round. */
+  conventionFiles: readonly string[];
+};
+
+export type ScopeReadsReading = {
+  outcome: ScopeReadsOutcome;
+  /** Distinct in-scope checkout paths read, sorted. */
+  inScope: string[];
+  /** Distinct (tool, checkout path) pairs outside the scope, sorted by path. */
+  outsideScope: Array<{ tool: string; path: string }>;
+  outsideCheckout: number;
+  namesOnly: number;
+  unresolved: number;
+  /** Why the reading is UNMEASURED; empty otherwise. */
+  reasons: ScopeReadsUnmeasuredReason[];
+};
+
+const NON_READING_TOOLS = new Set(["Write", "TodoWrite"]);
+
+function toolUses(raw: string): Array<{ name: string; input: Record<string, unknown> }> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
+  for (const message of parsed) {
+    const content = (message as { message?: { content?: unknown } })?.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      const b = block as { type?: unknown; name?: unknown; input?: unknown };
+      if (b?.type !== "tool_use") continue;
+      const input = typeof b.input === "object" && b.input !== null ? (b.input as Record<string, unknown>) : {};
+      calls.push({ name: typeof b.name === "string" ? b.name : "<unnamed>", input });
+    }
+  }
+  return calls;
+}
+
+/** The checkout-relative form of `target`, `"."` for the root itself, or
+ * `null` when it lies outside the checkout. */
+function checkoutRelative(root: string, target: string): string | null {
+  const abs = posix.resolve(root, target);
+  if (abs === root) return ".";
+  return abs.startsWith(`${root}/`) ? abs.slice(root.length + 1) : null;
+}
+
+export function scopeReadsReading(input: ScopeReadsInput): ScopeReadsReading {
+  const empty = (reason: ScopeReadsUnmeasuredReason): ScopeReadsReading => ({
+    outcome: "UNMEASURED",
+    inScope: [],
+    outsideScope: [],
+    outsideCheckout: 0,
+    namesOnly: 0,
+    unresolved: 0,
+    reasons: [reason],
+  });
+  if (input.executionFileRaw === null) return empty("EXECUTION_FILE_ABSENT");
+  const calls = toolUses(input.executionFileRaw);
+  if (calls === null) return empty("EXECUTION_FILE_UNREADABLE");
+  if (input.changedFiles === null || input.changedFiles.length === 0) return empty("NO_CHANGED_FILES");
+  if (!posix.isAbsolute(input.checkoutRoot)) return empty("CHECKOUT_ROOT_UNUSABLE");
+  const root = posix.resolve(input.checkoutRoot);
+
+  const allowed = new Set<string>();
+  for (const p of [...input.changedFiles, ...input.carriedFiles, ...input.conventionFiles]) {
+    const rel = checkoutRelative(root, p);
+    if (rel !== null) allowed.add(rel);
+  }
+
+  const inScope = new Set<string>();
+  const outside = new Map<string, { tool: string; path: string }>();
+  let outsideCheckout = 0;
+  let namesOnly = 0;
+  let unresolved = 0;
+
+  for (const { name, input: args } of calls) {
+    if (NON_READING_TOOLS.has(name)) continue;
+    if (name === "Glob") {
+      if (args.path === undefined || typeof args.path === "string") namesOnly++;
+      else unresolved++;
+      continue;
+    }
+    let target: unknown;
+    if (name === "Read") target = args.file_path;
+    else if (name === "Grep") target = args.path === undefined ? "." : args.path;
+    else {
+      unresolved++;
+      continue;
+    }
+    if (typeof target !== "string" || target === "") {
+      unresolved++;
+      continue;
+    }
+    const rel = checkoutRelative(root, target);
+    if (rel === null) outsideCheckout++;
+    else if (allowed.has(rel)) inScope.add(rel);
+    else outside.set(`${name}\0${rel}`, { tool: name, path: rel });
+  }
+
+  const outsideScope = [...outside.values()].sort((a, b) =>
+    a.path === b.path ? a.tool.localeCompare(b.tool) : a.path < b.path ? -1 : 1,
+  );
+  const reasons: ScopeReadsUnmeasuredReason[] = [];
+  let outcome: ScopeReadsOutcome;
+  if (outsideScope.length > 0) outcome = "WIDENED";
+  else if (unresolved > 0) {
+    outcome = "UNMEASURED";
+    reasons.push("UNRESOLVED_CALL");
+  } else if (inScope.size === 0) {
+    outcome = "UNMEASURED";
+    reasons.push("NO_READ_IN_SCOPE");
+  } else outcome = "CONFINED";
+
+  return {
+    outcome,
+    inScope: [...inScope].sort(),
+    outsideScope,
+    outsideCheckout,
+    namesOnly,
+    unresolved,
+    reasons,
+  };
 }
