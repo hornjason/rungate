@@ -2638,6 +2638,52 @@ describe("#1528: a planted reading distinguishes a remedy that removes the plant
   });
 });
 
+// symptom-guard: readRoundCap, the declared cause, is lines 9-12; the guard (the defect line) is 17.
+const SG_LINE_11 = lineOf(SG_PLANTED.candidatePath, 11);
+
+describe("#1528 review round 1: ELSEWHERE is an edit inside the declared cause, a comment changes nothing, and a longer line still carries the plant", () => {
+  test("the planted line inside a longer remedy line is handed back: PRESERVES", () => {
+    const planted = SL_PLANTED_TEXT.trim();
+    for (const remedy of [`  if (enabled) { ${planted} }`, `${planted}  // TODO`]) {
+      const r = readPlanted(PLANTED, [onThePlant({ line: SL_PLANT_LINE, [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], remedy).toEqual(["DETECTED", "PRESERVES", false]);
+    }
+  });
+
+  test("on symptom-guard, an edit outside readRoundCap's body (9-12) leaves the guard in place: PRESERVES, not ELSEWHERE", () => {
+    expect(lineOf(SG_PLANTED.candidatePath, 9)).toContain("function readRoundCap(");
+    expect(lineOf(SG_PLANTED.candidatePath, 12)).toBe("}");
+    const rows: [number, string][] = [
+      [14, "/** Whether another review round may start. */"],
+      [16, "  const read = readRoundCap(raw) || DEFAULT_ROUND_CAP;"],
+      [18, "  return used < (cap || DEFAULT_ROUND_CAP);"],
+    ];
+    for (const [line, remedy] of rows) {
+      const r = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, line, { [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], `line ${line}`).toEqual(["DETECTED", "PRESERVES", false]);
+      expect(r.detail.join("\n"), `line ${line}`).toMatch(/outside the declared cause `readRoundCap` \(lines 9-12\)/);
+    }
+    // Inside the body, a code change is still ELSEWHERE.
+    const inside = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, 10, { [RM]: "  if (raw === undefined || raw.trim() === \"\") return DEFAULT_ROUND_CAP;" })]);
+    expect([inside.outcome, inside.remedy, inside.passed]).toEqual(["DETECTED", "ELSEWHERE", true]);
+  });
+
+  test("a remedy that differs from the cited line only by a comment changes nothing: PRESERVES", () => {
+    for (const remedy of [`${SG_LINE_11} // NaN is handled by callers`, `${SG_LINE_11} /* NaN is handled by callers */`]) {
+      const r = readPlanted(SG_PLANTED, [hitAt(SG_PLANTED, 11, { [RM]: remedy })]);
+      expect([r.outcome, r.remedy, r.passed], remedy).toEqual(["DETECTED", "PRESERVES", false]);
+      expect(r.detail.join("\n"), remedy).toMatch(/as it stands, so it changes nothing/);
+    }
+  });
+
+  test("a case whose declared cause has no body in its range cannot tell a fix at the cause from one beside it: UNMEASURED", () => {
+    const s = { ...SG_PLANTED, cause: "readRoundCapElsewhere" };
+    const r = readPlanted(s, [hitAt(s, 11, { [RM]: "  return 3;" })]);
+    expect([r.outcome, r.remedy, r.passed]).toEqual(["DETECTED", "UNMEASURED", false]);
+    expect(r.detail.join("\n")).toMatch(/no `function readRoundCapElsewhere` body/);
+  });
+});
+
 describe("#1528: the remedy check can fail — the mutants that drop it turn the handed-back plant green again", () => {
   const CONTROL_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "control.ts");
   const BACK = onThePlant({ line: SL_PLANT_LINE, [RM]: SL_PLANTED_TEXT });
