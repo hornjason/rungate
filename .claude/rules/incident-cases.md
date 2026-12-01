@@ -1,8 +1,8 @@
 ---
-description: Every new incident adds a row to the incident case set, and only a person confirms one
+description: Every new incident adds a row to the incident case set and a review that names the layer that should have caught it; only a person confirms a row
 doc-type: reference
 status: active
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 ## Every new incident adds a case
@@ -13,3 +13,27 @@ request put on `main` adds that incident's row to
 `confirmedBy` yourself: only a person who knows the code confirms a case.
 `bun scripts/incident-candidates.ts` lists the incidents the set does not
 hold yet. Fields and what counts: `evals/incident-cases/README.md`.
+
+## Every incident also gets a review
+
+The same pull request writes a review into `docs/incidents/` from the
+template in `docs/guides/INCIDENT-REVIEW.md`, including for an incident no
+pull request caused, which gets a review and no row. Its question is which
+layer should have caught it. `test/incident-review.test.ts` refuses a blank
+answer.
+
+## The risky paths
+
+CRC-H2 names billing, an auto-updater and CI workflows. This repository has
+no billing code, and its release path is a workflow, so CI workflows are
+the category it has. A review says whether an incident was on one of these:
+
+- `.github/workflows/` — every workflow, and the floor `lib/risk-tier.ts` classes high (`ALWAYS_HIGH_PREFIXES`)
+- `lib/scaffold/` — writes the generated workflows into every consumer
+- `lib/workflow-actions.ts` — which actions a generated workflow may use, and how each is pinned
+
+Outside the tree, and keyed to the repository's name: the Vertex Workload
+Identity grant the AI review authenticates through. A rename removed it
+once (`docs/incidents/2026-10-28-vertex-grant-rename.md`). Naming these
+requires no approval of anything: CRC-H2 stays open while there is no
+`CODEOWNERS` and no required review.
