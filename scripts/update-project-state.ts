@@ -591,7 +591,7 @@ if (misdated.length > 0) {
  * #2801: stamp a session the first time it is written, from git and the clock.
  *
  * "New" is read, not typed: the record committed at HEAD carries a different
- * `session.number`. A session already stamped keeps its stamp (unless it is the stamp HEAD carries on another number, which is the previous session's span and is restamped), and a session
+ * `session.number`. A session already stamped keeps its stamp (unless it is the stamp HEAD carries on another number, which is the previous session's span and is restamped, or dropped when origin/main does not resolve), and a session
  * HEAD already carries is left alone, so a later run never moves a span. Both
  * fields are written together or not at all: `written_at` without `base` would
  * read as a measured span with no start.
@@ -614,7 +614,7 @@ function stampNewSession(s: CurrentSession | undefined): string | null {
     s.base = undefined;
     s.written_at = undefined;
     stamped = false;
-    console.warn("project-state: session stamp UNMEASURED — the session's base and written_at are not a commit and an instant, so they were cleared.");
+    console.warn("project-state: session stamp UNMEASURED — the session's base and written_at are not a commit and an instant, so they were not kept (HEAD's stamp is put back where HEAD has one, else the session is stamped afresh if new).");
   }
   // The record is a few hundred KB and grows; a 1 MiB default buffer would truncate it to an unreadable error.
   const git = (...args: string[]) => spawnSync("git", ["-C", ROOT, ...args], { encoding: "utf-8", maxBuffer: 256 * 1024 * 1024, env: withoutAmbientGitOverrides() });
