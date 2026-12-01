@@ -135,7 +135,9 @@ Measured on 2026-11-03 across three pull requests open at once: five
 pagination findings, every one `medium`, over seven rounds.
 
 `critical` and `high` block the pull request and are not capped. Raise one
-only when you can name the file, the line, and the input that breaks.
+only when you can name the file, the line, and the input that breaks. For a
+convention break the input is the quoted sentence and the line that does what
+it forbids; that meets this bar.
 
 ## Open the summary with the count
 

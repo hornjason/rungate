@@ -30,6 +30,13 @@ describe("#3343: REVIEW.md ranks a quoted convention break", () => {
   });
 
   test("a break the reviewer cannot quote is still an opinion, not a blocker", () => {
-    expect(conventionRow).toMatch(/cannot quote is an opinion/);
+    // The unquotable clause is its own sentence and must not carry a blocking rank.
+    const sentence = (conventionRow ?? "").split(/(?<=\.)\s/).find(s => /cannot quote is an opinion/.test(s));
+    expect(sentence, "the unquotable-break sentence is gone").toBeDefined();
+    expect(sentence).not.toMatch(/`(high|critical)`/);
+  });
+
+  test("the blocking-severity rule says a quoted convention break meets its input bar", () => {
+    expect(reviewMd).toMatch(/For a\s+convention break the input is the quoted sentence/);
   });
 });
