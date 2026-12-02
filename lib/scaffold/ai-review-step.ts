@@ -7441,7 +7441,7 @@ The payload is a single JSON object shaped exactly like this:
       "${f.populationSearch}": ["literal text you searched the cited file for"],
       "${f.remedy}": "the code that replaces the cited line",
       "${f.defectClass}": "kind-of-defect",
-      "${f.citedIdentifiers}": ["an identifier as spelled in the code you cite"]
+      "${f.citedIdentifiers}": ["a name in the cited code"]
     }
   ],
   "${AI_REVIEW_VERDICT_KEY}": "${AI_REVIEW_VERDICTS.join(" or ")}",
@@ -7449,9 +7449,7 @@ The payload is a single JSON object shaped exactly like this:
 }
 
 Every member name above except ${optionalList} is
-required on every finding. A finding missing \`${f.file}\` or \`${f.summary}\` reaches a
-maintainer as an annotation naming no code and no defect, which is the same
-as not reporting it.
+required on every finding. One missing \`${f.file}\` or \`${f.summary}\` is no report.
 
 \`${f.population}\` is how many places have the shape you just described,
 counting the one you cited and the ones OUTSIDE the diff. Scope it to the
@@ -7465,26 +7463,18 @@ characters on one line, matched as plain text (not a pattern). A later step
 counts the lines of \`${f.file}\` that carry any of them, and THAT is the
 population. A \`${f.population}\` with no search beside it is read as
 unmeasured and not believed, and one the search does not return is refused,
-with the search's count used instead. Use several strings when one class is
-spelled several ways. A search matching no line of the cited file is
+with the search's count used instead. A search matching no line of the cited file is
 unmeasured too.
 
 Both are optional, and the only honest reason to omit them is that you did not
 sweep. Leave them off in that case — absent reads as unmeasured, which is
 true. Do not write \`1\` for a class you did not check: that says you looked
-and found nothing else, and a maintainer who believes it stops looking. The non-blocking cap counts CLASSES, so a finding carrying
-\`"${f.population}": 9\` costs the same one slot as a finding carrying 1 —
-there is never a reason to split a class across findings or to hold
-instances back for a later round.
+and found nothing else, and a maintainer who believes it stops looking. The non-blocking cap counts CLASSES: a class costs one slot at any
+\`${f.population}\`, so never split one or hold instances back.
 
-\`${f.citedIdentifiers}\` is optional: the names (a constant, a function, a
-field) your finding is about, spelled exactly as they appear in the cited file
-at the head you reviewed, one to five strings of 3 to 200 characters. A later
-step searches the cited file for them, and a finding NONE of whose names occurs
-there is demoted, because it is about code that is not at the head: a name from
-a comment or from code an earlier commit removed. List only names you SAW in
-the cited file; never a name you expect to be missing, so a finding that
-something is absent leaves this off.
+\`${f.citedIdentifiers}\`, optional: one to five names the finding is about, as
+spelled in the cited file at the head. A finding none of whose names is there
+is demoted, so list only names you SAW, never one expected missing.
 
 \`${f.remedy}\` is optional too: the exact text that should replace the cited
 line, as the fixed code reads (several lines if the fix needs them). Code
