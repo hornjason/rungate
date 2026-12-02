@@ -278,9 +278,10 @@ jobs:
       - name: Postflight — what the registry says about this version
         run: bun scripts/release-guard.ts --phase postflight --publish-log "$RUNNER_TEMP/publish.log"
 
-      # CRC-M15 (#3347): the criterion this step meets is that a package whose
-      # version is acceptable and whose CONTENTS differ from the tree is refused,
-      # by a check a release depends on. Here the tree IS the release, so the
+      # CRC-M15 (#3347): the criterion asks that a package whose version is
+      # acceptable and whose CONTENTS differ from the tree is refused by a check
+      # a release depends on. This step does NOT meet it: it runs after the
+      # publish (successor #3427). It reads contents, not a version string: the
       # tarball npm serves for this version must hold exactly these bytes.
       #
       # It cannot run on a merge: the tree is meant to differ from `latest`
