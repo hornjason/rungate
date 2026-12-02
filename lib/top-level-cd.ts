@@ -530,7 +530,7 @@ function stripComments(text: string): string {
  */
 export function commandWordSegments(command: string): string[][] {
   const out: string[][] = [];
-  const body = stripComments(stripHeredocBodies(command));
+  const body = stripComments(command);
   for (const segment of topLevelSegments(body)) {
     const text = segment.trim();
     for (const inner of substitutionsIn(text)) out.push(...commandWordSegments(inner));
