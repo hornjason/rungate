@@ -1039,7 +1039,9 @@
       "owner": "w/3188-rg-w143",
       "paths": [
         "scripts/work-status.ts",
-        "test/work-status*.test.ts"
+        "lib/work-status.ts",
+        "test/work-status-json.test.ts",
+        "test/work-status.test.ts"
       ],
       "issue": 3188
     },
