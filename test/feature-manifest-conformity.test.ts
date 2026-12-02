@@ -10,7 +10,7 @@
  * The criterion ids in the planted files are fixtures, never real ids.
  */
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -163,6 +163,8 @@ describe("SC-2816: a reading the check could not complete is never a false refus
     const fresh = { ...old, features: [{ ...old.features[0], summary: "New" }] };
     const root = repo(old, fresh);
     expect(reading(root).state).toBe("stale");
+    expect(readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8")).toBe(json(old));
+    expect(reading(root).state).toBe("stale");
   });
 
   test("an adapter that rewrites only the spelling of the manifest is not stale", () => {
@@ -171,11 +173,11 @@ describe("SC-2816: a reading the check could not complete is never a false refus
     expect(reading(root).state).toBe("current");
   });
 
-  test("an adapter that deletes the manifest is UNMEASURED this run, and the report says so", () => {
+  test("an adapter that deletes the manifest is STALE, and the file is put back so the next run fails too", () => {
     const m = { ...MANIFEST, generatedBy: "rm -f feature-manifest.json; exit 1" };
-    const r = reading(repo(m));
-    if (r.state !== "unmeasured") throw new Error(`expected unmeasured, got ${r.state}`);
-    expect(r.unmeasured.join("\n")).toContain("could not be read back");
+    const root = repo(m);
+    expect(reading(root).state).toBe("stale");
+    expect(readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8")).toBe(json(m));
   });
 
   test("a manifest that is a dangling symlink is refused, not read as absent", () => {

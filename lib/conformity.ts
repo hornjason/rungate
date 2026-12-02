@@ -5427,14 +5427,29 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
   const run = spawnSync("sh", ["-c", manifest.generatedBy], { cwd: root, encoding: "utf-8", timeout: FEATURE_ADAPTER_TIMEOUT_MS });
   const command = `'${manifest.generatedBy}'`;
   // The contract is that the adapter prints the manifest and writes nothing
-  // (decided by default, #2893). One that changes the file anyway is reported
-  // this run, and the file is not touched: undoing a write is a second reading of
-  // the adapter's side effects, and git shows what it changed.
-  let after: string;
+  // (decided by default, #2893). One that changes or deletes the file anyway is
+  // reported this run and the committed bytes are put back, so the next run
+  // reads the same manifest against the same adapter and fails again. If they
+  // cannot be put back the verdict says so, and is never left to read current.
+  const target = join(root, FEATURE_MANIFEST_PATH);
+  const putBack = (): string => {
+    try {
+      rmSync(target, { force: true });
+      writeFileSync(target, onDisk);
+      return "";
+    } catch (e) {
+      return `; it could not be put back (${(e as Error).message}), so restore it from git`;
+    }
+  };
+  let after: string | null;
   try {
-    after = readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8");
+    after = readFileSync(target, "utf-8");
   } catch {
-    return { kind: "unmeasured", why: `${FEATURE_MANIFEST_PATH} could not be read back after the adapter ${command} ran (an adapter writes nothing; did it delete the file?), so the manifest was not shown to be current` };
+    after = null;
+  }
+  if (after === null) {
+    const note = putBack();
+    return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} deleted it (an adapter prints the manifest and writes nothing)${note}` };
   }
   // A rewrite that changes only spelling (whitespace, key order) is not a change of content.
   let rewritten = after !== onDisk;
@@ -5443,7 +5458,10 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
       rewritten = canonicalJson(JSON.parse(after.replace(/^\uFEFF/, ""))) !== canonicalJson(JSON.parse(onDisk.replace(/^\uFEFF/, "")));
     } catch { /* not JSON: the rewrite is a change */ }
   }
-  if (rewritten) return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it (an adapter prints the manifest and writes nothing). Run it, commit its output, and change it to print` };
+  if (after !== onDisk) {
+    const note = putBack();
+    if (rewritten) return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it (an adapter prints the manifest and writes nothing). Run it, commit its output, and change it to print${note}` };
+  }
   if (run.error) return { kind: "unmeasured", why: `the adapter ${command} could not run (${run.error.message}), so the manifest was not shown to be current` };
   if (run.status !== 0) {
     const tail = (run.stderr ?? "").trim().split("\n").slice(-1)[0] ?? "";
