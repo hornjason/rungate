@@ -1338,7 +1338,7 @@ export function aiReviewRunDigestVar(k: number, what: "DRAFT" | "EXECUTION"): st
 /**
  * CRC-B14 (#2923, ADR-030 decision 4): one spare run per round, for a run that
  * failed before its first model call (a connection that was refused, as on the
- * DailyBriefDashboard consumer's run 45858831620). The spare is a fourth slot
+ * a consumer's run 45858831620). The spare is a fourth slot
  * beside the three runs, so everything that counts a round's runs by
  * `AI_REVIEW_RUNS` still counts three: the spare takes the place of the run it
  * repeats in the merge and is never a fourth vote.
