@@ -7,7 +7,7 @@
  * repository sets it, and its copy is the generated one.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -241,5 +241,73 @@ describe("CRC-C1: the scaffold owns it, and this repository runs it", () => {
       analyze: actionRef("github/codeql-action/analyze"),
     });
     expect(readFileSync(generatedPath(root), "utf-8")).toContain(body.split("\n").slice(1).join("\n"));
+  });
+});
+
+describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy is fail-closed, and it is written down", () => {
+  // The configs the generator accepts: the default, a custom runner, and a branch list.
+  const CONFIGS: Record<string, unknown>[] = [
+    { codeql: true },
+    { codeql: true, runner: "ubuntu-24.04" },
+    { codeql: true, branches: ["main", "release/*"] },
+  ];
+
+  test("#3334: a fork's pull request runs on pull_request, never pull_request_target, and the only write grant is the upload's", () => {
+    for (const ci of CONFIGS) {
+      const { root } = scaffold(ci);
+      const text = readFileSync(generatedPath(root), "utf-8");
+      const doc = Bun.YAML.parse(text) as Doc;
+      // pull_request_target hands a fork's change a write token and secrets.
+      expect(Object.keys(doc.on), `ci = ${JSON.stringify(ci)}`).not.toContain("pull_request_target");
+      expect(text, `ci = ${JSON.stringify(ci)}`).not.toContain("pull_request_target");
+      // The only write grant is the upload's, on the job: a fork's token is downgraded to read.
+      expect(doc.permissions).toEqual({ contents: "read" });
+      expect(doc.jobs[SECURITY_REVIEW_JOB]!.permissions).toEqual({
+        actions: "read",
+        contents: "read",
+        "security-events": "write",
+      });
+    }
+  });
+
+  test("#3334: nothing turns a fork's failed upload into a pass — no continue-on-error, no fork skip, no if on the job or its steps", () => {
+    for (const ci of CONFIGS) {
+      const { root } = scaffold(ci);
+      const text = readFileSync(generatedPath(root), "utf-8");
+      const job = (Bun.YAML.parse(text) as Doc).jobs[SECURITY_REVIEW_JOB]! as unknown as Record<string, unknown> & { steps: Record<string, unknown>[] };
+      // An allowlist per level: a key that is not named here (continue-on-error, if,
+      // needs, timeout-minutes) is refused, so a tolerance nobody thought of fails too.
+      expect(Object.keys(job).sort(), "an unlisted job key could let a fork's failure pass").toEqual(["permissions", "runs-on", "steps", "strategy"]);
+      const strategy = job.strategy as Record<string, unknown>;
+      expect(Object.keys(strategy).sort(), "an unlisted strategy key").toEqual(["fail-fast", "matrix"]);
+      expect(strategy["fail-fast"]).toBe(false);
+      for (const step of job.steps) {
+        expect(Object.keys(step).every(k => k === "uses" || k === "with"), "an unlisted step key (continue-on-error, if, timeout-minutes)").toBe(true);
+      }
+      expect(text, "a fork test on head.repo is a skip written as an expression").not.toContain("head.repo");
+    }
+  });
+
+  test("#3334: the generator docblock states the fork policy beside the ADR", () => {
+    // Fails if the docblock section is deleted or its three commitments are dropped.
+    const src = readFileSync(join(ROOT, "lib", "scaffold", "security-review-workflow.ts"), "utf-8").replace(/\n \*\s+/g, " ");
+    expect(src.includes("## A pull request from a fork: fail-closed"), "docblock fork heading removed").toBe(true);
+    expect(src.includes("nothing here turns a fork's missing result into a pass"), "docblock policy sentence removed").toBe(true);
+    expect(src.includes("`pull_request`, never `pull_request_target`"), "docblock pull_request_target line removed").toBe(true);
+    expect(src.includes("no `continue-on-error`"), "docblock continue-on-error line removed").toBe(true);
+  });
+
+  test("#3334: ADR-032 the ADR-032 decision 7 lines (the ADR only; the docblock is prose)", () => {
+    // The behaviour is bound by the workflow assertions above; this binds the
+    // decision's text to its exact lines, so a reversal edits a line this test names.
+    const adrFile = readdirSync(join(ROOT, "docs", "adr")).find(f => f.startsWith("ADR-032"))!;
+    const adr = readFileSync(join(ROOT, "docs", "adr", adrFile), "utf-8");
+    const lines = adr.split("\n");
+    expect(lines.some(l => l.startsWith("   - **Chosen:** run the analysis as for any pull request and accept the outcome.")), "decision 7 Chosen bullet changed").toBe(true);
+    expect(lines.some(l => l.startsWith("   - **Declined: a neutral result**")), "decision 7 omits the declined neutral result").toBe(true);
+    expect(lines.some(l => l.startsWith("   - **Declined: `pull_request_target`.**")), "decision 7 omits the declined pull_request_target").toBe(true);
+    const undecided = adr.match(/## Not decided here([\s\S]*?)(?:\n## |$)/)?.[1];
+    expect(undecided, "ADR-032 has no Not decided here section to check").toBeDefined();
+    expect(undecided!, "ADR-032 still lists the fork policy as undecided").not.toMatch(/\bfork/i);
   });
 });

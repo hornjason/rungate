@@ -2,7 +2,7 @@
 doc-type: adr
 status: accepted
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # ADR-032 — CodeQL is the separate security pass, and an open finding from either review blocks the merge
@@ -58,7 +58,7 @@ Once both rows ship and Jason has taken the steps under "Steps only Jason can ta
 
 1. **The separate security pass is CodeQL, running beside `ai-review` and not instead of it — Jason, 2026-11-30, on #1664.** It is a non-AI scanner, so it adds no AI spend and ADR-025 does not apply.
 2. **The scaffold owns the workflow; this is advanced setup, not default setup — the DA recommends.** `lib/scaffold/security-review-workflow.ts` emits `.github/workflows/security-review.yml`, a job-preserving owned file listed in `OWNED_FILES` and `.claude/rules/harness-managed.md`. Its job `analyze`, named so that its own check cannot be read as the `CodeQL` result check, analyses `javascript-typescript` and `actions` with `build-mode: none` and the `default` query suite, on `ci.runner`. The `actions` language includes every generated workflow.
-   - **It runs on every pull request to `main`, with no `paths` or `paths-ignore` under its triggers.** A required check whose workflow skips a pull request never reports. A manifest-only bump would then wait forever, and Renovate's automerge (ADR-031 decision 5) would stall behind it. An exclusion, if one is ever needed, goes in CodeQL's own configuration, which narrows what is analysed and still reports. The CRC-C1 row's test asserts that the trigger carries no path filter. It also runs on `push` to `main`, the base each pull request is compared with, and weekly.
+   - **It runs on every pull request, whatever its base branch (#1136), with no `paths` or `paths-ignore` under its triggers.** A required check whose workflow skips a pull request never reports. A manifest-only bump would then wait forever, and Renovate's automerge (ADR-031 decision 5) would stall behind it. An exclusion, if one is ever needed, goes in CodeQL's own configuration, which narrows what is analysed and still reports. The CRC-C1 row's test asserts that the trigger carries no path filter. It also runs on `push` to `main`, the base each pull request is compared with, and weekly.
    - `github/codeql-action` is declared in `lib/workflow-actions.ts`, pinned to a full commit SHA (it is not in `actions/*`). So Renovate leaves it alone, and it moves with the rungate pin (ADR-031 decision 2).
    - Default setup is a repository setting, so no test can read it and no re-scaffold can give it to a consumer. It stays off.
 3. **What blocks under CRC-C2: a classic required `CodeQL` check, beside the three there today — decided under Jason's delegation; the stricter ruleset is declined.** The required context is the check run code scanning creates from the uploaded results. GitHub's checks list shows it as "Code scanning results / CodeQL", and a required context matches the check run's own name, which is expected to be `CodeQL`. It is not the `analyze` job, which passes whatever it finds. Classic required contexts are how this repository already gates merges. This one has never run here, so Jason's step 2 confirms its name from the first run. It holds a CodeQL alert the way `ai-review` holds a finding. A `critical` or `high` alert keeps the check red until a commit fixes it or someone dismisses it with a reason. A lower alert on a changed line is held by its code scanning conversation, which must be resolved. A check that has not reported refuses the merge. CRC-C3's text names closing a review thread, so this ADR claims none of it for dismissing an alert.
@@ -85,10 +85,15 @@ Once both rows ship and Jason has taken the steps under "Steps only Jason can ta
    Under A, the scaffold's human-steps report names the required check as owed in a tree that sets `ci.codeql`. The scaffold writes no protection itself (`lib/branch-protection.ts`, "Reads. Never writes.").
 6. **Cost: zero dollars for rungate, and CodeQL's run time joins the merge's critical path — the DA recommends accepting it.** Code scanning is free on a public repository. Rungate's `ci.runner` is `ubuntu-24.04`, a standard hosted runner, free in public repositories. A consumer pays for what its own `ci.runner` costs. A pull request waits for the `CodeQL` check, so if the analysis takes longer than #3056's 5m 51s critical path, it becomes the critical path. Its duration here is UNMEASURED, and the CRC-C1 row records the first run's duration in its pull request body.
 
+7. **A pull request from a fork: fail-closed — decided by default on #3334, reply to reverse.** A fork's `pull_request` run gets a read-only token, so `CodeQL`'s upload may be refused. Whether it is refused here is UNMEASURED: GitHub's Dependabot guidance says code scanning allows an upload when a `pull_request` event triggers the run, and public issue threads on `github/codeql-action` report "Resource not accessible by integration" on fork pull requests (read from search results on 2026-12-01, not reproduced here). The policy does not depend on the answer.
+   - **Chosen:** run the analysis as for any pull request and accept the outcome. Once `CodeQL` is a required context (Steps item 2, still to be done; today only `test`, `ai-review` and `closing-references` are required), a fork whose check never reports is refused the merge. A maintainer recovers by pushing the contributor's commits to a branch in this repository and opening a new pull request from it, where the ordinary token applies; the fork's own pull request keeps its unreported check. This is the direction decision 3 already takes for a check that has not reported.
+   - **Declined: a neutral result** (`continue-on-error`, or a job that skips forks). A fork's change would merge with no security pass and nothing on the page to say so. It is fail-open.
+   - **Declined: `pull_request_target`.** It would give a fork's change a write token and secrets.
+   - The generator's tests assert it across the configs it accepts: `pull_request` only, no `continue-on-error`, no `if:` on the job or its steps, and the only write grant is the job's `security-events: write`. Whether this repository has received a fork pull request is unchecked; when one arrives and its upload succeeds, the policy is unchanged and this paragraph gets a reading.
+
 ## Not decided here
 
 - **Alerts already on `main`.** Jason's step 2 waits until `main` has no open alert, so whether an old alert blocks a pull request that did not raise it never has to be answered under load.
-- **A pull request from a fork.** Whether CodeQL's upload works with a fork's read-only token is UNMEASURED. If it fails, the check never reports and the merge is refused: the fail-closed direction.
 - **The query suite.** `default` is chosen. `security-extended` is revisited after a month of alerts.
 
 ## Steps only Jason can take
