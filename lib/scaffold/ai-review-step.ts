@@ -4975,6 +4975,16 @@ export const AI_REVIEW_FINDING_FIELDS = {
    * so the prompt asks for consistency within one review only.
    */
   defectClass: "defectClass",
+  /**
+   * CRC-B4 (#3446): the identifiers the finding is about, as they are spelled
+   * in the code at the cited location, 1 to 5 strings. A mechanical pre-check
+   * reads the cited file at the reviewed head, and a finding none of whose
+   * identifiers occurs there is demoted: it is about code that is not there.
+   * Optional: absent reads as not checked, and "UNMEASURED" is its own
+   * reading, never "present".
+   * `absentCitedIdentifiers` in `lib/scaffold/ai-review-findings.ts` decides.
+   */
+  citedIdentifiers: "citedIdentifiers",
 } as const;
 
 /**
@@ -5008,6 +5018,7 @@ export const AI_REVIEW_OPTIONAL_FINDING_FIELDS: readonly string[] = [
   AI_REVIEW_FINDING_FIELDS.populationSearch,
   AI_REVIEW_FINDING_FIELDS.remedy,
   AI_REVIEW_FINDING_FIELDS.defectClass,
+  AI_REVIEW_FINDING_FIELDS.citedIdentifiers,
 ];
 
 /**
@@ -7429,7 +7440,8 @@ The payload is a single JSON object shaped exactly like this:
       "${f.population}": 1,
       "${f.populationSearch}": ["literal text you searched the cited file for"],
       "${f.remedy}": "the code that replaces the cited line",
-      "${f.defectClass}": "kind-of-defect"
+      "${f.defectClass}": "kind-of-defect",
+      "${f.citedIdentifiers}": ["an identifier as spelled in the code you cite"]
     }
   ],
   "${AI_REVIEW_VERDICT_KEY}": "${AI_REVIEW_VERDICTS.join(" or ")}",
@@ -7464,6 +7476,15 @@ and found nothing else, and a maintainer who believes it stops looking. The non-
 \`"${f.population}": 9\` costs the same one slot as a finding carrying 1 —
 there is never a reason to split a class across findings or to hold
 instances back for a later round.
+
+\`${f.citedIdentifiers}\` is optional: the names (a constant, a function, a
+field) your finding is about, spelled exactly as they appear in the cited file
+at the head you reviewed, one to five strings of 3 to 200 characters. A later
+step searches the cited file for them, and a finding NONE of whose names occurs
+there is demoted, because it is about code that is not at the head: a name from
+a comment or from code an earlier commit removed. List only names you SAW in
+the cited file; never a name you expect to be missing, so a finding that
+something is absent leaves this off.
 
 \`${f.remedy}\` is optional too: the exact text that should replace the cited
 line, as the fixed code reads (several lines if the fix needs them). Code
@@ -12838,7 +12859,7 @@ findings="null"
 # docstring rather than left for a reader to discover.
 verdict="null"
 if [ -n "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ] && [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" ]; then
-  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end), ${AI_REVIEW_FINDING_FIELDS.defectClass}: (if has("${AI_REVIEW_FINDING_FIELDS.defectClass}") then .${AI_REVIEW_FINDING_FIELDS.defectClass} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
+  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end), ${AI_REVIEW_FINDING_FIELDS.defectClass}: (if has("${AI_REVIEW_FINDING_FIELDS.defectClass}") then .${AI_REVIEW_FINDING_FIELDS.defectClass} else null end), ${AI_REVIEW_FINDING_FIELDS.citedIdentifiers}: (if has("${AI_REVIEW_FINDING_FIELDS.citedIdentifiers}") then .${AI_REVIEW_FINDING_FIELDS.citedIdentifiers} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
     # Record the TEXT at each cited line, out of the checkout this round
     # reviewed. A later round cannot obtain it: \`actions/checkout\` above runs
     # at \`fetch-depth: 1\`, so the commit a finding was raised against is not

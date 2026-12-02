@@ -1,4 +1,4 @@
-# generated-sha: 0f4f70a92b5fc4ef
+# generated-sha: 237621b00492812e
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1770,14 +1770,15 @@ jobs:
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
                   "remedy": "the code that replaces the cited line",
-                  "defectClass": "kind-of-defect"
+                  "defectClass": "kind-of-defect",
+                  "citedIdentifiers": ["an identifier as spelled in the code you cite"]
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population`, `populationSearch`, `remedy` and `defectClass` is
+            Every member name above except `population`, `populationSearch`, `remedy`, `defectClass` and `citedIdentifiers` is
             required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
@@ -1805,6 +1806,15 @@ jobs:
             `"population": 9` costs the same one slot as a finding carrying 1 —
             there is never a reason to split a class across findings or to hold
             instances back for a later round.
+
+            `citedIdentifiers` is optional: the names (a constant, a function, a
+            field) your finding is about, spelled exactly as they appear in the cited file
+            at the head you reviewed, one to five strings of 3 to 200 characters. A later
+            step searches the cited file for them, and a finding NONE of whose names occurs
+            there is demoted, because it is about code that is not at the head: a name from
+            a comment or from code an earlier commit removed. List only names you SAW in
+            the cited file; never a name you expect to be missing, so a finding that
+            something is absent leaves this off.
 
             `remedy` is optional too: the exact text that should replace the cited
             line, as the fixed code reads (several lines if the fix needs them). Code
@@ -2537,14 +2547,15 @@ jobs:
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
                   "remedy": "the code that replaces the cited line",
-                  "defectClass": "kind-of-defect"
+                  "defectClass": "kind-of-defect",
+                  "citedIdentifiers": ["an identifier as spelled in the code you cite"]
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population`, `populationSearch`, `remedy` and `defectClass` is
+            Every member name above except `population`, `populationSearch`, `remedy`, `defectClass` and `citedIdentifiers` is
             required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
@@ -2572,6 +2583,15 @@ jobs:
             `"population": 9` costs the same one slot as a finding carrying 1 —
             there is never a reason to split a class across findings or to hold
             instances back for a later round.
+
+            `citedIdentifiers` is optional: the names (a constant, a function, a
+            field) your finding is about, spelled exactly as they appear in the cited file
+            at the head you reviewed, one to five strings of 3 to 200 characters. A later
+            step searches the cited file for them, and a finding NONE of whose names occurs
+            there is demoted, because it is about code that is not at the head: a name from
+            a comment or from code an earlier commit removed. List only names you SAW in
+            the cited file; never a name you expect to be missing, so a finding that
+            something is absent leaves this off.
 
             `remedy` is optional too: the exact text that should replace the cited
             line, as the fixed code reads (several lines if the fix needs them). Code
@@ -3304,14 +3324,15 @@ jobs:
                   "population": 1,
                   "populationSearch": ["literal text you searched the cited file for"],
                   "remedy": "the code that replaces the cited line",
-                  "defectClass": "kind-of-defect"
+                  "defectClass": "kind-of-defect",
+                  "citedIdentifiers": ["an identifier as spelled in the code you cite"]
                 }
               ],
               "verdict": "PASS or BLOCK",
               "review_summary": "the number of findings above, as a numeral, then one plain sentence"
             }
 
-            Every member name above except `population`, `populationSearch`, `remedy` and `defectClass` is
+            Every member name above except `population`, `populationSearch`, `remedy`, `defectClass` and `citedIdentifiers` is
             required on every finding. A finding missing `file` or `summary` reaches a
             maintainer as an annotation naming no code and no defect, which is the same
             as not reporting it.
@@ -3339,6 +3360,15 @@ jobs:
             `"population": 9` costs the same one slot as a finding carrying 1 —
             there is never a reason to split a class across findings or to hold
             instances back for a later round.
+
+            `citedIdentifiers` is optional: the names (a constant, a function, a
+            field) your finding is about, spelled exactly as they appear in the cited file
+            at the head you reviewed, one to five strings of 3 to 200 characters. A later
+            step searches the cited file for them, and a finding NONE of whose names occurs
+            there is demoted, because it is about code that is not at the head: a name from
+            a comment or from code an earlier commit removed. List only names you SAW in
+            the cited file; never a name you expect to be missing, so a finding that
+            something is absent leaves this off.
 
             `remedy` is optional too: the exact text that should replace the cited
             line, as the fixed code reads (several lines if the fix needs them). Code
@@ -4095,14 +4125,15 @@ jobs:
                 "population": 1,
                 "populationSearch": ["literal text you searched the cited file for"],
                 "remedy": "the code that replaces the cited line",
-                "defectClass": "kind-of-defect"
+                "defectClass": "kind-of-defect",
+                "citedIdentifiers": ["an identifier as spelled in the code you cite"]
               }
             ],
             "verdict": "PASS or BLOCK",
             "review_summary": "the number of findings above, as a numeral, then one plain sentence"
           }
 
-          Every member name above except `population`, `populationSearch`, `remedy` and `defectClass` is
+          Every member name above except `population`, `populationSearch`, `remedy`, `defectClass` and `citedIdentifiers` is
           required on every finding. A finding missing `file` or `summary` reaches a
           maintainer as an annotation naming no code and no defect, which is the same
           as not reporting it.
@@ -4130,6 +4161,15 @@ jobs:
           `"population": 9` costs the same one slot as a finding carrying 1 —
           there is never a reason to split a class across findings or to hold
           instances back for a later round.
+
+          `citedIdentifiers` is optional: the names (a constant, a function, a
+          field) your finding is about, spelled exactly as they appear in the cited file
+          at the head you reviewed, one to five strings of 3 to 200 characters. A later
+          step searches the cited file for them, and a finding NONE of whose names occurs
+          there is demoted, because it is about code that is not at the head: a name from
+          a comment or from code an earlier commit removed. List only names you SAW in
+          the cited file; never a name you expect to be missing, so a finding that
+          something is absent leaves this off.
 
           `remedy` is optional too: the exact text that should replace the cited
           line, as the fixed code reads (several lines if the fix needs them). Code
@@ -4912,7 +4952,7 @@ jobs:
           findings="null"
           verdict="null"
           if [ -n "${AI_REVIEW_FINDINGS_PATH:-}" ] && [ -s "${AI_REVIEW_FINDINGS_PATH}" ]; then
-            if parsed=$(jq -c 'if (.findings | type) == "array" then [ .findings[] | {severity, file, line, summary, failure_scenario, population: (.population // null), populationSearch: (.populationSearch // null), remedy: (if has("remedy") then .remedy else null end), defectClass: (if has("defectClass") then .defectClass else null end)} ] else error("findings is not a list") end' "${AI_REVIEW_FINDINGS_PATH}" 2>/dev/null); then
+            if parsed=$(jq -c 'if (.findings | type) == "array" then [ .findings[] | {severity, file, line, summary, failure_scenario, population: (.population // null), populationSearch: (.populationSearch // null), remedy: (if has("remedy") then .remedy else null end), defectClass: (if has("defectClass") then .defectClass else null end), citedIdentifiers: (if has("citedIdentifiers") then .citedIdentifiers else null end)} ] else error("findings is not a list") end' "${AI_REVIEW_FINDINGS_PATH}" 2>/dev/null); then
               if texts=$(mktemp); then
                 printf '%s' "${parsed}" | jq -c '.[]' | while IFS= read -r row; do
                   rf=$(printf '%s' "${row}" | jq -r '.file // ""') || true
