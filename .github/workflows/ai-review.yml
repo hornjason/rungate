@@ -1,4 +1,4 @@
-# generated-sha: be9029b74705bc1d
+# generated-sha: 98afe468d62f1879
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -3598,7 +3598,7 @@ jobs:
             if GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' cat-file -e "${base}:${p}" 2>/dev/null; then
               GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' show "${base}:${p}" > "${evidence}/base/${p}" 2>/dev/null || rm -f "${evidence}/base/${p}"
             fi
-            GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' -c core.quotePath=false diff --no-ext-diff "${base}" HEAD -- "${p}" > "${evidence}/diff/${p}.diff" 2>/dev/null || rm -f "${evidence}/diff/${p}.diff"
+            GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' -c core.quotePath=false diff --no-ext-diff "${base}" HEAD -- ":(literal)${p}" > "${evidence}/diff/${p}.diff" 2>/dev/null || rm -f "${evidence}/diff/${p}.diff"
             files=$((files + 1))
           done < <(jq -r '[.[].file | select(type == "string")] | unique | .[]' "${evidence}/findings.json" 2>/dev/null)
           if [ -n "${skipped}" ]; then

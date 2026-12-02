@@ -5189,7 +5189,7 @@ while IFS= read -r p; do
   if ${AI_REVIEW_GIT_ISOLATED} cat-file -e "\${base}:\${p}" 2>/dev/null; then
     ${AI_REVIEW_GIT_ISOLATED} show "\${base}:\${p}" > "\${evidence}/base/\${p}" 2>/dev/null || rm -f "\${evidence}/base/\${p}"
   fi
-  ${AI_REVIEW_GIT_ISOLATED} -c core.quotePath=false diff --no-ext-diff "\${base}" HEAD -- "\${p}" > "\${evidence}/diff/\${p}.diff" 2>/dev/null || rm -f "\${evidence}/diff/\${p}.diff"
+  ${AI_REVIEW_GIT_ISOLATED} -c core.quotePath=false diff --no-ext-diff "\${base}" HEAD -- ":(literal)\${p}" > "\${evidence}/diff/\${p}.diff" 2>/dev/null || rm -f "\${evidence}/diff/\${p}.diff"
   files=$((files + 1))
 done < <(jq -r '[.[].${f.file} | select(type == "string")] | unique | .[]' "\${evidence}/${AI_REVIEW_EVIDENCE_FINDINGS_BASENAME}" 2>/dev/null)
 if [ -n "\${skipped}" ]; then

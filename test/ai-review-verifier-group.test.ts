@@ -276,6 +276,16 @@ describe("#1481: the verifier's evidence is the base copy, never the head checko
     expect(r.ballots.startsWith(f.temp) && r.evidence.startsWith(f.temp), "the directories are not under RUNNER_TEMP").toBe(true);
   });
 
+  test("a cited path with glob characters is a literal path, never another file's diff", () => {
+    // lib/x.ts changed between base and head; a glob citation must not pull its diff in.
+    const f = fixture([{ severity: BLOCKING, file: "lib/*.ts", line: 1, summary: "s", failure_scenario: "s" }]);
+    const r = run(f, f.base);
+    expect(r.code, r.stderr).toBe(0);
+    const diffFile = join(r.evidence, "diff", "lib/*.ts.diff");
+    const diff = existsSync(diffFile) ? readFileSync(diffFile, "utf-8") : "";
+    expect(diff, "the glob matched lib/x.ts and handed the verifier its diff").not.toContain("+export const value = 'HEAD'");
+  });
+
   test("a cited path outside the repository is skipped and named, and nothing is written outside the evidence", () => {
     const f = fixture([{ severity: BLOCKING, file: "../escaped.ts", line: 1, summary: "s", failure_scenario: "s" }]);
     const r = run(f, f.base);
