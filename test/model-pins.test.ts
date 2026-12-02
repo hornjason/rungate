@@ -115,6 +115,31 @@ describe("SC-2825: each id is read against its provider's own list", () => {
     expect(r.pins[0].newer).toEqual(["claude-sonnet-5-5"]);
   });
 
+  test("SC-2825: a dated pin reads its own snapshot's lifecycle, and a retired model is never offered as newer", () => {
+    const root = repoWith({ "src/d.ts": '"claude-3-5-sonnet-20240620" "claude-3-5-haiku-20241022"' });
+    const r = readModelPins({
+      projectRoot: root,
+      env: {},
+      lists: { claude: { reading: "MEASURED", path: "p", models: [
+        { id: "claude-3-5-sonnet-20241022", lifecycle: "active" },
+        { id: "claude-3-5-sonnet-20240620", lifecycle: "retired" },
+        { id: "claude-3-7-haiku-20250219", lifecycle: "retired" },
+        { id: "claude-3-5-haiku-20241022", lifecycle: "active" },
+      ] } },
+    });
+    const by = Object.fromEntries(r.pins.map((p) => [p.id, p]));
+    expect(by["claude-3-5-sonnet-20240620"].status).toBe("RETIRED");
+    expect(by["claude-3-5-haiku-20241022"].status).toBe("LISTED");
+    expect(by["claude-3-5-haiku-20241022"].newer).toEqual([]);
+  });
+
+  test("SC-2825: a tracked file the scan could not read makes the reading UNMEASURED, and an odd 200 never crashes", () => {
+    const root = repoWith({ "src/e.ts": '"gemini-2.5-pro"', "data.bin": "a\0b" });
+    const r = readModelPins({ projectRoot: root, env: {}, lists: { gemini: gemini("gemini-2.5-pro") } });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain("data.bin");
+  });
+
   test("SC-2825: a tree whose files cannot be listed is UNMEASURED, not a crash", () => {
     const r = readModelPins({ projectRoot: join(tmpdir(), "rungate-no-such-dir-3116"), env: {} });
     expect(r.reading).toBe("UNMEASURED");

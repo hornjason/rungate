@@ -115,7 +115,7 @@ const SKIP_FILE = /(\.md$|\.lock$|\.lockb$|(^|\/)bun\.lock$|\.(png|jpe?g|gif|ico
 const MAX_FILE_BYTES = 1_000_000;
 
 /** Every id a tracked, non-markdown text file pins, with each site. */
-export function findModelPins(projectRoot: string): ModelPin[] {
+export function findModelPins(projectRoot: string, skipped: string[] = []): ModelPin[] {
   const ls = spawnSync("git", ["ls-files", "-z"], { cwd: projectRoot, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 });
   if (ls.status !== 0) throw new Error(`git ls-files failed in ${projectRoot}: ${String(ls.stderr).trim()}`);
   const byId = new Map<string, ModelPin>();
@@ -124,7 +124,10 @@ export function findModelPins(projectRoot: string): ModelPin[] {
     let text: string;
     try {
       const buf = readFileSync(join(projectRoot, file));
-      if (buf.length > MAX_FILE_BYTES || buf.includes(0)) continue;
+      if (buf.length > MAX_FILE_BYTES || buf.includes(0)) {
+        skipped.push(file);
+        continue;
+      }
       text = buf.toString("utf-8");
     } catch {
       // A tracked path that is not on disk (deleted, not yet committed) pins nothing.
@@ -168,11 +171,18 @@ function laterThan(a: number[], b: number[]): boolean {
 function classify(pin: ModelPin, list: Extract<ProviderList, { reading: "MEASURED" }>): ReadPin {
   const norm = normalise(pin.id);
   // A pinned alias matches a listed `-001` style version of itself.
-  const found = list.models.find((m) => normalise(m.id) === norm) ?? list.models.find((m) => new RegExp(`^${norm.replace(/[.]/g, "\\.")}-\\d{3}$`).test(normalise(m.id)));
+  // A dated pin is that snapshot only; an undated one may stand for any snapshot or `-001` version.
+  const dated = /-\d{8}$/.test(pin.id);
+  const bare = (id: string) => id.replace(/@.*$/, "");
+  const aliasOf = (id: string) => id.startsWith(`${norm}-`) && /^\d{3}$/.test(id.slice(norm.length + 1));
+  const found =
+    list.models.find((m) => bare(m.id) === pin.id) ??
+    (dated ? undefined : list.models.find((m) => normalise(m.id) === norm)) ??
+    (dated ? undefined : list.models.find((m) => aliasOf(normalise(m.id))));
   if (!found) return { ...pin, status: "NOT_LISTED", detail: `not in ${list.path}`, newer: [] };
   const mine = parseFamily(norm);
   const newer = mine
-    ? [...new Set(list.models.map((m) => normalise(m.id)))].filter((id) => {
+    ? [...new Set(list.models.filter((m) => !m.lifecycle || m.lifecycle === "active").filter((m) => !m.deprecatedAt).map((m) => normalise(m.id)))].filter((id) => {
         const f = parseFamily(id);
         return f !== null && f.family === mine.family && laterThan(f.version, mine.version);
       })
@@ -207,7 +217,9 @@ function httpGetJson(url: string, headers: string[]): { ok: true; json: any } | 
   const code = out.slice(cut + 1).trim();
   if (code !== "200") return { ok: false, reason: `HTTP ${code} from ${url.split("?")[0]}` };
   try {
-    return { ok: true, json: JSON.parse(out.slice(0, cut)) };
+    const json = JSON.parse(out.slice(0, cut));
+    if (json === null || typeof json !== "object") return { ok: false, reason: `non-object JSON from ${url.split("?")[0]}` };
+    return { ok: true, json };
   } catch {
     return { ok: false, reason: `unparseable JSON from ${url.split("?")[0]}` };
   }
@@ -287,8 +299,9 @@ function defaultList(provider: Provider, env: Env): ProviderList {
 export function readModelPins(input: ModelPinsInput): ModelPinsReading {
   const env = input.env ?? process.env;
   let pins: ModelPin[];
+  const skipped: string[] = [];
   try {
-    pins = findModelPins(input.projectRoot);
+    pins = findModelPins(input.projectRoot, skipped);
   } catch (e) {
     const reason = `could not list the tree's files: ${(e as Error).message}`;
     return { reading: "UNMEASURED", unmeasuredReasons: [reason], providers: {}, pins: [] };
@@ -296,6 +309,9 @@ export function readModelPins(input: ModelPinsInput): ModelPinsReading {
   const providers: ModelPinsReading["providers"] = {};
   const unmeasuredReasons: string[] = [];
   const out: ReadPin[] = [];
+  if (skipped.length > 0) {
+    unmeasuredReasons.push(`${skipped.length} tracked file(s) over ${MAX_FILE_BYTES} bytes or binary were not read: ${skipped.slice(0, 5).join(", ")}`);
+  }
 
   for (const provider of ["gemini", "claude"] as const) {
     const mine = pins.filter((p) => p.provider === provider);
