@@ -14,7 +14,9 @@
  * points the tarball fetch at another base, so a test can serve one.
  *
  * Reads only: `npm pack --dry-run --json` against the tree, a GET for the
- * registry's `latest`, a GET for that version's tarball, and `git rev-list`.
+ * registry's `latest` (default mode only; with `--version` it makes no such
+ * GET and compares against that version's tarball), a GET for that version's
+ * tarball, and `git rev-list`.
  * Nothing here publishes, tags, bumps a version, or writes to the registry —
  * cutting a release is a decision this script reports the need for and never
  * makes.

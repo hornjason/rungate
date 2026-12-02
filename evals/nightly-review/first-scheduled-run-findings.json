@@ -1,0 +1,45 @@
+{
+  "review_summary": "5 findings: a CI gate that certifies a commit from a truncated check-run list, a CI verdict that reads an unrecognised conclusion as PASS, a hand-edit window that compares ISO times as strings and can hide a person's write, a tracker read that treats a malformed page as a clean empty tracker, and a range form of the default-branch rewrite that is not rewritten. All 10 listed files were read. Defects were found in lib/github.ts, lib/hand-edits.ts and lib/git-ref-normalizer.ts; the other seven were read without a defect that meets the evidence bar, though lib/hand-typed-scan.ts and lib/guardrail-rates.ts were read less closely than the rest and were not swept for every instance of their shapes. The unpaginated-read class in lib/github.ts has population 2 (listCheckRuns, listMilestones); only listCheckRuns is cited.",
+  "findings": [
+    {
+      "severity": "high",
+      "file": "lib/github.ts",
+      "line": 1304,
+      "summary": "listCheckRuns requests one page of 100 check runs and never reads total_count or pages further, so readCi classifies a truncated population as the whole of it and can return PASS while checks beyond the first 100 failed or are still pending.",
+      "failure_scenario": "A commit with 130 check runs where check run #120 concluded 'failure': listForRef returns the first 100 (all 'success'), readCi returns verdict PASS with reason 'all 100 checks passed', and the gate in scripts/github-op.ts (waitForCi) lets the merge proceed. The response's total_count (130) is discarded, so the 30 unseen runs are never reported as unmeasured.",
+      "why_diff_missed": "The function is a thin mapper over one call that looks complete in isolation; the defect is the absence of a check against total_count, which lives in the response shape and not in the changed lines. The sibling readers (listIssueCommentRows, listOpenIssues) carry explicit paging and truncation handling, which a diff of this function alone does not show is missing here."
+    },
+    {
+      "severity": "medium",
+      "file": "lib/github.ts",
+      "line": 1298,
+      "summary": "readCi's PASS branch is reached by any completed check whose conclusion is not in the failure or inconclusive sets, although the documented contract says PASS requires every conclusion to be 'success'; an unrecognised conclusion therefore passes.",
+      "failure_scenario": "readCi('a1b2c3d', [{name:'build', status:'completed', conclusion:'error', headSha:'a1b2c3d'}]) computes failed=[], pending=[], inconclusive=[] and returns verdict PASS with reason 'all 1 check passed on a1b2c3d'. Any conclusion value GitHub adds, or a malformed one, is certified as a pass.",
+      "why_diff_missed": "Each classification set is correct on its own terms (failure, pending, inconclusive are each tested for their listed values), and the PASS line is the fall-through that a reviewer checking the listed cases would not inspect. The gap is in the relation between the three sets and the default, which only shows when read against the 'every conclusion success' sentence in the docblock."
+    },
+    {
+      "severity": "medium",
+      "file": "lib/hand-edits.ts",
+      "line": 117,
+      "summary": "handEditVerdict compares GitHub's UTC 'Z' timestamps with the configured pipelineSince as strings (w.at >= since), but validates pipelineSince only with Date.parse; an offset-form since sorts wrongly against Z-form times and drops in-window person writes from the edit list.",
+      "failure_scenario": "board.pipelineSince = '2026-11-22T19:27:32+02:00' (the instant 17:27:32Z). A person's body edit at '2026-11-22T18:30:00Z' is after the window opens, but '18:30:00Z' >= '19:27:32+02:00' is false as strings, so the edit is filtered out, the verdict is 'met' with zero edits, and SC-2625 certifies a run that contained a hand edit.",
+      "why_diff_missed": "The comparison is correct for the Z-form that the shipped config uses (.claude/rungate/config.json), and the tests pass Z-form instants throughout, so the string ordering looks like a fact about ISO time. Only the validation at line 99, which accepts any Date.parse-able string, shows that other forms reach the comparison."
+    },
+    {
+      "severity": "medium",
+      "file": "lib/github.ts",
+      "line": 635,
+      "summary": "listOpenIssues turns a non-array listForRepo payload into an empty page (considered 0, truncated false), which corpusReading reports as a MEASURED clean tracker, although the sibling listIssueCommentRows was changed to throw on exactly this shape.",
+      "failure_scenario": "listForRepo resolves with data undefined (or a non-array body on a 200). rows = [], considered = 0, truncated = false, issues = []. trustedCorpus passes considered 0 to corpusReading, which returns measuredCorpus with no findings, so issue-filing-gate reports 'no duplicate' and allows a filing that was never compared against the tracker.",
+      "why_diff_missed": "The line is the Array.isArray guard written as a default, which reads as defensive in isolation; the defect only appears when it is set beside listIssueCommentRows, which the same file treats as a failure for the same input, and beside the considered === 0 branch in issue-filing-gate.ts that turns this empty page into a clean reading."
+    },
+    {
+      "severity": "low",
+      "file": "lib/git-ref-normalizer.ts",
+      "line": 92,
+      "summary": "The lookbehind (?<![\\w/.-]) excludes a default branch that is the right-hand operand of a range (HEAD..main, HEAD...main), so those forms are never qualified to origin/ even though a drifted local main is exactly what the module exists to stop.",
+      "failure_scenario": "normalizeGitRefs('git log HEAD..main --oneline') returns the command unchanged with changed false, so the evidence command runs against the stale local main and reports a different commit set from origin/main; hasBareDefaultBranchRef also returns false for it.",
+      "why_diff_missed": "The range case that was tested and fixed is main as the head of a range (main..HEAD), and the lookbehind rationale is written for that case. The tail-operand form is outside the cases the docblock lists, so a diff that adds the lookbehind is internally consistent and no test in test/unit/git-ref-normalizer.test.ts exercises it."
+    }
+  ]
+}
