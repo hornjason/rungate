@@ -29,6 +29,7 @@ import {
   RUNGATE_UPGRADE_JOB,
   RUNGATE_UPGRADE_TOKEN_SECRET,
   RUNGATE_UPGRADE_WORKFLOW_FILE,
+  buildRungateUpgradePushScript,
   buildRungateUpgradeScript,
 } from "../lib/scaffold/rungate-upgrade-workflow";
 
@@ -97,11 +98,38 @@ describe("SC-2824: its shape is the one ADR-031 decision 4 states", () => {
     expect(Object.keys(doc.on)).toEqual(["pull_request"]);
   });
 
+  const scaffoldStep = (): any => (job().steps as any[]).find(s => s.id === "scaffold");
+  const pushStep = (): any => (job().steps as any[]).find(s => s.name?.startsWith("Push"));
+
   test("the token is the secret the consumer stores, and the job's own permission stays read-only", () => {
     expect(RUNGATE_UPGRADE_TOKEN_SECRET).toBe("RUNGATE_UPGRADE_TOKEN");
-    const run = (job().steps as any[]).find(s => typeof s.run === "string");
-    expect(run.env.RUNGATE_UPGRADE_TOKEN).toBe("${{ secrets.RUNGATE_UPGRADE_TOKEN }}");
+    expect(pushStep().env.RUNGATE_UPGRADE_TOKEN).toBe("${{ secrets.RUNGATE_UPGRADE_TOKEN }}");
     expect(doc.permissions).toEqual({ contents: "read" });
+  });
+
+  // The security review's finding: Bun reads bunfig.toml (a `preload` runs code)
+  // from where it runs, and the checkout is the pull request's head. So the
+  // step that runs Bun must not hold the token, and the step that holds it
+  // must run nothing but git.
+  test("the token reaches the push step only: the step that runs Bun never has it", () => {
+    const steps = job().steps as any[];
+    const holders = steps.filter(s => Object.keys(s.env ?? {}).includes("RUNGATE_UPGRADE_TOKEN"));
+    expect(holders.map(s => s.name)).toEqual([pushStep().name]);
+    expect(JSON.stringify(scaffoldStep())).not.toContain("secrets.RUNGATE_UPGRADE_TOKEN }}");
+    // it learns only WHETHER the secret exists
+    expect(scaffoldStep().env.HAS_TOKEN).toBe("${{ secrets.RUNGATE_UPGRADE_TOKEN != '' }}");
+    expect(pushStep().run).not.toMatch(/\bbunx?\b/);
+    expect(pushStep().if).toBe("steps.scaffold.outputs.push == 'true'");
+  });
+
+  test("Bun runs from a clean directory, on npm's registry, never inside the checkout", () => {
+    const script = buildRungateUpgradeScript();
+    expect(script).toContain('(cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx rungate@"$new" scaffold "$root" --fix)');
+    expect(script).toContain('(cd "$clean" && bun -e');
+    // every line that runs bun or bunx does so inside the clean subshell
+    const runners = script.split("\n").filter(l => /\bbunx?\b/.test(l) && !l.trim().startsWith("#") && !l.includes("echo "));
+    expect(runners.length).toBeGreaterThan(1);
+    for (const l of runners) expect(l, l).toContain('cd "$clean"');
   });
 
   test("it checks out the pull request's head, whole history, without leaving the default token in git config", () => {
@@ -112,11 +140,10 @@ describe("SC-2824: its shape is the one ADR-031 decision 4 states", () => {
     expect(checkout.with["persist-credentials"]).toBe(false);
   });
 
-  test("pull request data reaches the script through env, never interpolated into it", () => {
-    const run = (job().steps as any[]).find(s => typeof s.run === "string");
-    expect(run.run).not.toContain("${{");
-    expect(run.env.BASE_SHA).toBe("${{ github.event.pull_request.base.sha }}");
-    expect(run.env.HEAD_REF).toBe("${{ github.event.pull_request.head.ref }}");
+  test("pull request data reaches the scripts through env, never interpolated into them", () => {
+    for (const step of [scaffoldStep(), pushStep()]) expect(step.run).not.toContain("${{");
+    expect(scaffoldStep().env.BASE_SHA).toBe("${{ github.event.pull_request.base.sha }}");
+    expect(pushStep().env.HEAD_REF).toBe("${{ github.event.pull_request.head.ref }}");
   });
 
   test("a pull request from a fork never runs it", () => {
@@ -154,12 +181,16 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     status: number | null;
     out: string;
     calls: string;
+    /** where bunx was run from */
+    cwds: string;
     /** the branch tip on the remote, after the run */
     remoteSubject: string;
     remoteAuthor: string;
     remoteCommits: number;
     /** the file the stub re-scaffold writes, as the remote holds it */
     remoteFile: string | null;
+    /** whether the head's preload ran */
+    pwned: boolean;
   }
 
   function run(opts: {
@@ -170,6 +201,8 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     changes?: boolean;
     /** push to the branch from elsewhere after the checkout, so the push is rejected */
     branchMoves?: boolean;
+    /** the head carries a bunfig.toml whose preload would write a marker if any Bun ran in the checkout */
+    hostileBunfig?: boolean;
     /** what the stub prints and exits with */
     stubExit?: number;
   }): Outcome {
@@ -190,6 +223,10 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       const baseSha = git(work, "rev-parse", "HEAD");
       git(work, "checkout", "-q", "-b", "renovate/rungate");
       writeFileSync(join(work, "package.json"), pkg(opts.headPin));
+      if (opts.hostileBunfig) {
+        writeFileSync(join(work, "pwn.ts"), `require("fs").writeFileSync(${JSON.stringify(join(dir, "pwned"))}, "preload ran");\n`);
+        writeFileSync(join(work, "bunfig.toml"), 'preload = ["./pwn.ts"]\n');
+      }
       writeFileSync(join(work, "other-change.txt"), "a branch can change package.json without changing the pin");
       git(work, "add", "-A");
       git(work, "commit", "-qm", "bump");
@@ -212,25 +249,42 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       const calls = join(dir, "calls.txt");
       writeFileSync(
         join(bin, "bunx"),
-        `#!/bin/sh\necho "$@" >> "${calls}"\n${opts.changes ? `echo regenerated > ci.yml\n` : ""}exit ${opts.stubExit ?? 0}\n`,
+        // `$3` is the path scaffold is pointed at: the stub, like the real one, writes there.
+        `#!/bin/sh\necho "$@" >> "${calls}"\necho "cwd=$(pwd)" >> "${calls}.cwd"\n${opts.changes ? `echo regenerated > "$3/ci.yml"\n` : ""}exit ${opts.stubExit ?? 0}\n`,
       );
       chmodSync(join(bin, "bunx"), 0o755);
 
-      const res = spawnSync("bash", ["-e", "-c", buildRungateUpgradeScript()], {
+      const out = join(dir, "github-output.txt");
+      writeFileSync(out, "");
+      const base = {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: dir,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_SYSTEM: "/dev/null",
+        RUNNER_TEMP: join(dir, "runner-temp"),
+        GITHUB_OUTPUT: out,
+        GITHUB_REPOSITORY: "fixture/fixture",
+      };
+      mkdirSync(base.RUNNER_TEMP);
+      // Step 1 holds no token: only whether one exists, as Actions would say it.
+      const first = spawnSync("bash", ["-e", "-c", buildRungateUpgradeScript()], {
         cwd: work,
         encoding: "utf-8",
-        env: {
-          PATH: `${bin}:${process.env.PATH}`,
-          HOME: dir,
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_CONFIG_SYSTEM: "/dev/null",
-          BASE_SHA: baseSha,
-          HEAD_REF: "renovate/rungate",
-          GITHUB_REPOSITORY: "fixture/fixture",
-          RUNGATE_UPGRADE_PUSH_URL: bare,
-          ...(opts.token ? { RUNGATE_UPGRADE_TOKEN: opts.token } : {}),
-        },
+        env: { ...base, BASE_SHA: baseSha, HAS_TOKEN: opts.token ? "true" : "false" },
       });
+      let text = `${first.stdout}${first.stderr}`;
+      let status = first.status;
+      // Step 2 runs only when step 1 said there is something to push, and is the only one with the token.
+      if (status === 0 && readFileSync(out, "utf-8").includes("push=true")) {
+        const second = spawnSync("bash", ["-e", "-c", buildRungateUpgradePushScript()], {
+          cwd: work,
+          encoding: "utf-8",
+          env: { ...base, HEAD_REF: "renovate/rungate", RUNGATE_UPGRADE_PUSH_URL: bare, RUNGATE_UPGRADE_TOKEN: opts.token ?? "" },
+        });
+        text += `${second.stdout}${second.stderr}`;
+        status = second.status;
+      }
+      const res = { status, stdout: text, stderr: "" };
 
       const tip = `origin/renovate/rungate`;
       git(work, "fetch", "-q", "origin");
@@ -244,10 +298,12 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
         status: res.status,
         out: `${res.stdout}${res.stderr}`,
         calls: existsSync(calls) ? readFileSync(calls, "utf-8") : "",
+        cwds: existsSync(`${calls}.cwd`) ? readFileSync(`${calls}.cwd`, "utf-8") : "",
         remoteSubject: git(work, "log", "-1", "--format=%s", tip),
         remoteAuthor: git(work, "log", "-1", "--format=%an <%ae>", tip),
         remoteCommits: Number(git(work, "rev-list", "--count", `${baseSha}..${tip}`)),
         remoteFile,
+        pwned: existsSync(join(dir, "pwned")),
       };
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -258,7 +314,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true });
     expect(o.out).not.toContain("UNMEASURED");
     expect(o.status).toBe(0);
-    expect(o.calls.trim()).toBe("rungate@0.8.51 scaffold . --fix");
+    expect(o.calls.trim()).toMatch(/^rungate@0\.8\.51 scaffold \/.*\/work --fix$/);
     expect(o.remoteCommits, "the bump commit plus the re-scaffold").toBe(2);
     expect(o.remoteFile).toBe("regenerated");
     expect(o.remoteAuthor).toBe(`${RUNGATE_UPGRADE_AUTHOR_NAME} <${RUNGATE_UPGRADE_AUTHOR_EMAIL}>`);
@@ -291,7 +347,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
 
   test("a pull request that adds the pin counts as a change", () => {
     const o = run({ basePin: null, headPin: "0.8.51", token: "tok", changes: true });
-    expect(o.calls.trim()).toBe("rungate@0.8.51 scaffold . --fix");
+    expect(o.calls.trim()).toMatch(/^rungate@0\.8\.51 scaffold \/.*\/work --fix$/);
     expect(o.remoteCommits).toBe(2);
   });
 
@@ -306,7 +362,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
   test("a re-scaffold with nothing to change pushes no empty commit", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: false });
     expect(o.status).toBe(0);
-    expect(o.calls.trim()).toBe("rungate@0.8.51 scaffold . --fix");
+    expect(o.calls.trim()).toMatch(/^rungate@0\.8\.51 scaffold \/.*\/work --fix$/);
     expect(o.remoteCommits).toBe(1);
   });
 
@@ -322,6 +378,34 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.out).toContain("::warning::");
     expect(o.out).toContain("moved");
     expect(o.remoteFile, "the re-scaffold must not have replaced the branch").toBeNull();
+  });
+
+  test("bunx runs from a clean directory, not the checkout, and is pointed at the checkout by path", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true });
+    expect(o.cwds).toContain("runner-temp");
+    expect(o.cwds).not.toMatch(/cwd=.*\/work\s*$/m);
+    expect(o.calls).toContain("/work --fix");
+  });
+
+  test("a bunfig.toml preload in the head never runs: no Bun starts inside the checkout (security review)", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true, hostileBunfig: true });
+    expect(o.status).toBe(0);
+    expect(o.calls.trim()).toMatch(/scaffold \/.*\/work --fix$/);
+    expect(o.pwned, "the head's bunfig preload ran with the token in reach").toBe(false);
+  });
+
+  for (const pin of ["^0.8.51", "latest", "github:evil/rungate", "0.8.51 && echo x"]) {
+    test(`'${pin}' is not a version to run: reported, nothing run`, () => {
+      const o = run({ basePin: "0.8.49", headPin: pin, token: "tok", changes: true });
+      expect(o.out, pin).toContain("::warning::UNMEASURED");
+      expect(o.calls, pin).toBe("");
+      expect(o.remoteCommits, pin).toBe(1);
+    });
+  }
+
+  test("a pre-release version is a version", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.9.0-beta.1", token: "tok", changes: true });
+    expect(o.calls.trim()).toMatch(/^rungate@0\.9\.0-beta\.1 scaffold /);
   });
 
   test("the token never appears in the run's output", () => {

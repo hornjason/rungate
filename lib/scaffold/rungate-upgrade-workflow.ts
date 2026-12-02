@@ -74,40 +74,53 @@ export function pinsRungate(root: string): boolean {
 }
 
 /**
- * The step's `run:` body. Exported so `test/rungate-upgrade-workflow.test.ts`
- * executes THIS text, not a paraphrase.
+ * The first step's `run:` body: decide, re-scaffold, commit locally. It holds
+ * NO token. Exported so `test/rungate-upgrade-workflow.test.ts` executes THIS
+ * text, not a paraphrase.
  *
- * Inputs, all by `env`: `BASE_SHA`, `HEAD_REF`, `GITHUB_REPOSITORY`, and
- * `RUNGATE_UPGRADE_TOKEN`. `RUNGATE_UPGRADE_PUSH_URL` replaces the push target
- * and exists for the test, like `CI_READING_TRIES` beside it. The working
- * tree is the pull request's head.
+ * Why the token is not here: this step runs `bunx`, and Bun reads
+ * `bunfig.toml` (a `preload` runs code) and `.npmrc` from where it runs. The
+ * checkout is the pull request's head, so anyone who can push a branch controls
+ * both. So Bun never runs inside the checkout: `bunx` runs from a clean
+ * directory, on npm's registry, pointed at the checkout by path, and the
+ * secret exists only in the second step, which runs `git push` and nothing
+ * else. The scaffold itself may still read the head's files; that is what CI
+ * does with them on every pull request, and CI holds no such token.
+ *
+ * Inputs, all by `env`: `BASE_SHA`, `HAS_TOKEN` (the string `true` when the
+ * repository stores the secret; the value is never here), `GITHUB_OUTPUT`.
+ * The working tree is the pull request's head. It writes `push=true` to
+ * `GITHUB_OUTPUT` only when there is a commit to push.
  *
  * Every outcome but a broken tool exits 0: an unchanged pin is a notice, a
- * missing token is UNMEASURED, a branch that moved under the run is a warning
- * (a newer run follows that push). A failing `scaffold` fails the step, which
- * is the red a broken tool should produce.
+ * missing token is UNMEASURED. A failing `scaffold` fails the step, which is
+ * the red a broken tool should produce.
  */
 export function buildRungateUpgradeScript(): string {
-  return `# The pin, read from package.json on stdin: the first dependency section that names rungate.
+  return `root="$PWD"
+clean="\${RUNNER_TEMP:-$(mktemp -d)}/rungate-upgrade-clean"
+mkdir -p "$clean"
+# The pin, read from package.json on stdin by a Bun that is not in the checkout, so no bunfig.toml of the head's is read.
 pin() {
-  bun -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));for(const s of ${JSON.stringify(DEP_SECTIONS)}){const v=p[s]&&p[s].${PINNED_PACKAGE};if(typeof v==="string"){console.log(v);break}}'
+  (cd "$clean" && bun -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));for(const s of ${JSON.stringify(DEP_SECTIONS)}){const v=p[s]&&p[s].${PINNED_PACKAGE};if(typeof v==="string"){console.log(v);break}}')
 }
 old=$(git show "$BASE_SHA:package.json" 2>/dev/null | pin || true)
-new=$(pin < package.json)
+new=$(pin < "$root/package.json")
 if [ "$old" = "$new" ]; then
   echo "The ${PINNED_PACKAGE} pin did not change in this pull request ($new); nothing to complete."
   exit 0
 fi
-if [ -z "\${${RUNGATE_UPGRADE_TOKEN_SECRET}:-}" ]; then
-  echo "::warning::UNMEASURED — this pull request changes the ${PINNED_PACKAGE} pin ($old -> $new) but the repository stores no ${RUNGATE_UPGRADE_TOKEN_SECRET}, so its generated files were not refreshed and nothing was pushed. The bump is pin-only: run \\\`bunx rungate scaffold . --fix\\\` on this branch, or store the token (Contents and Workflows write)."
+if [ "\${HAS_TOKEN:-}" != "true" ]; then
+  echo "::warning::UNMEASURED — this pull request changes the ${PINNED_PACKAGE} pin but the repository stores no ${RUNGATE_UPGRADE_TOKEN_SECRET}, so its generated files were not refreshed and nothing was pushed. The bump is pin-only: run \\\`bunx rungate scaffold . --fix\\\` on this branch, or store the token (Contents and Workflows write)."
   exit 0
 fi
-if ! printf '%s' "$new" | grep -Eq '^[~^]?[0-9]'; then
-  echo "::warning::UNMEASURED — the ${PINNED_PACKAGE} pin '$new' is not a published version, so there is no version to re-scaffold at and nothing was pushed."
+# An exact version only: it is what gets run, so it is never a range, a tag or a path.
+if ! printf '%s' "$new" | grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+  echo "::warning::UNMEASURED — the ${PINNED_PACKAGE} pin is not an exact published version, so there is no version to re-scaffold at and nothing was pushed."
   exit 0
 fi
-echo "Re-scaffolding at ${PINNED_PACKAGE}@$new (was $old)."
-bunx ${PINNED_PACKAGE}@"$new" scaffold . --fix
+echo "Re-scaffolding at ${PINNED_PACKAGE}@$new (was \${old:-unpinned})."
+(cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" scaffold "$root" --fix)
 if [ -z "$(git status --porcelain)" ]; then
   echo "The re-scaffold at $new changed nothing; the bump is already complete."
   exit 0
@@ -116,8 +129,21 @@ git add -A
 git -c user.name="${RUNGATE_UPGRADE_AUTHOR_NAME}" -c user.email="${RUNGATE_UPGRADE_AUTHOR_EMAIL}" commit -q \\
   -m "Re-scaffold at ${PINNED_PACKAGE} $new" \\
   -m "Generated by ${PINNED_PACKAGE} scaffold --fix (${RUNGATE_UPGRADE_WORKFLOW_FILE})."
-url="\${RUNGATE_UPGRADE_PUSH_URL:-https://x-access-token:\${${RUNGATE_UPGRADE_TOKEN_SECRET}}@github.com/\${GITHUB_REPOSITORY}.git}"
-# Never forced: a branch Renovate rebased under this run is theirs, and that push starts a newer run.
+echo "push=true" >> "$GITHUB_OUTPUT"
+`;
+}
+
+/**
+ * The second step's `run:` body: push the commit the first step made. The only
+ * step that holds the token, and it runs no Bun and no script from the head.
+ *
+ * Inputs by `env`: `RUNGATE_UPGRADE_TOKEN`, `HEAD_REF`, `GITHUB_REPOSITORY`;
+ * `RUNGATE_UPGRADE_PUSH_URL` replaces the target and exists for the test.
+ * Never forced: a branch Renovate rebased under this run is theirs, and that
+ * push starts a newer run. A rejected push is a warning, not a red.
+ */
+export function buildRungateUpgradePushScript(): string {
+  return `url="\${RUNGATE_UPGRADE_PUSH_URL:-https://x-access-token:\${${RUNGATE_UPGRADE_TOKEN_SECRET}}@github.com/\${GITHUB_REPOSITORY}.git}"
 if ! git push -q "$url" HEAD:"refs/heads/$HEAD_REF" 2>push.err; then
   sed "s#\${${RUNGATE_UPGRADE_TOKEN_SECRET}}#***#g" push.err >&2 || true
   rm -f push.err
@@ -125,7 +151,7 @@ if ! git push -q "$url" HEAD:"refs/heads/$HEAD_REF" 2>push.err; then
   exit 0
 fi
 rm -f push.err
-echo "Pushed the re-scaffold at $new to $HEAD_REF."
+echo "Pushed the re-scaffold to $HEAD_REF."
 `;
 }
 
@@ -191,12 +217,21 @@ jobs:
         with:
 ${opts.setupBunWith}
 ${opts.setupBunEnv}
-      - name: Re-scaffold at the new version and push it to the branch
+      # No token in this step: it runs Bun, and the head's bunfig.toml could run code.
+      - name: Re-scaffold at the new version
+        id: scaffold
         env:
-          ${RUNGATE_UPGRADE_TOKEN_SECRET}: \${{ secrets.${RUNGATE_UPGRADE_TOKEN_SECRET} }}
+          HAS_TOKEN: \${{ secrets.${RUNGATE_UPGRADE_TOKEN_SECRET} != '' }}
           BASE_SHA: \${{ github.event.pull_request.base.sha }}
-          HEAD_REF: \${{ github.event.pull_request.head.ref }}
         run: |
 ${indent(buildRungateUpgradeScript(), "          ")}
+      # The only step that holds the token, and it runs git and nothing else.
+      - name: Push the re-scaffold to the branch
+        if: steps.scaffold.outputs.push == 'true'
+        env:
+          ${RUNGATE_UPGRADE_TOKEN_SECRET}: \${{ secrets.${RUNGATE_UPGRADE_TOKEN_SECRET} }}
+          HEAD_REF: \${{ github.event.pull_request.head.ref }}
+        run: |
+${indent(buildRungateUpgradePushScript(), "          ")}
 `;
 }
