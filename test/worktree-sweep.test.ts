@@ -168,6 +168,29 @@ describe("#2022: removal leaves git's own refusal in place", () => {
     expect(existsSync(join(done, "later.ts"))).toBe(true);
   });
 
+  test("#3420: an ignored file that appeared after the census is refused at removal, and survives", () => {
+    const { repo, done, head } = repoWithSiblings("ignoredlate");
+    appendFileSync(join(repo, ".git", "info", "exclude"), ".env.local\n");
+    writeFileSync(join(done, ".env.local"), "SECRET=1\n");
+    const out = removeWorktrees(repo, [{ path: done, head }]);
+    expect(out.removed).toEqual([]);
+    expect(out.refused[0].why).toContain("no longer clean");
+    expect(existsSync(join(done, ".env.local"))).toBe(true);
+  });
+
+  test("#3420: status.showUntrackedFiles=no in the repo config does not hide untracked work", () => {
+    const w = repoWithLandedWorktrees("showuntracked");
+    git(w.repo, "config", "status.showUntrackedFiles", "no");
+    writeFileSync(join(w.done, "notes.md"), "unsaved\n");
+    age(w.done, 3 * HOUR);
+    const { census: c, outcome } = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS, grace: { ms: 2 * HOUR, liveDirs: [w.live] },
+    });
+    expect(c.rows.find(r => r.path === w.done)?.verdict).toBe("IN_USE");
+    expect(outcome.removed).not.toContain(w.done);
+    expect(existsSync(join(w.done, "notes.md"))).toBe(true);
+  });
+
   test("#2022: a target with no recorded head is refused, never removed", () => {
     const { repo, done } = repoWithSiblings("nohead");
     const out = removeWorktrees(repo, [{ path: done, head: null }]);

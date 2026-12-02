@@ -344,11 +344,15 @@ export function mergeReading(
  * write into somebody else's run from a tool whose whole claim is that it
  * only reads. It buys nothing against `core.fsmonitor`, which `status` runs
  * either way — that is `censusGit`'s job, and the measurement is there.
+ *
+ * `--untracked-files=all` is pinned on the command line because a repository
+ * config of `status.showUntrackedFiles=no` would otherwise hide untracked work
+ * from this reading (and from `git worktree remove`'s own refusal).
  */
 export function cleanReading(dir: string): Measured<{ clean: boolean; entries: number }> {
   let out: string;
   try {
-    out = censusGit(["--no-optional-locks", "-C", dir, "status", "--porcelain"]);
+    out = censusGit(["--no-optional-locks", "-C", dir, "status", "--porcelain", "--untracked-files=all"]);
   } catch (e) {
     const msg = String((e as Error).message || "").split("\n").slice(0, 2).join(" ").trim();
     return couldNotRead(`git status failed: ${msg}`);

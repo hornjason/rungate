@@ -68,6 +68,7 @@ import {
   parseDuration,
   parseWorktreeList,
   readLsof,
+  cleanReading,
   readPullRequests,
   readWorktreeList,
   took,
@@ -125,6 +126,13 @@ export function removeWorktrees(repo: string, targets: readonly Target[]): Remov
     }
     if (!head || now !== head) {
       out.refused.push({ path, why: `HEAD moved since the census (${head ?? "none"} -> ${now})` });
+      continue;
+    }
+    // Not a second verdict either: the tree may have gained files since the
+    // census, and git's own refusal does not see ignored or config-hidden ones.
+    const clean = cleanReading(path);
+    if (!clean.measured || !clean.value.clean) {
+      out.refused.push({ path, why: clean.measured ? "no longer clean since the census" : `clean reading failed again: ${clean.why}` });
       continue;
     }
     try {
