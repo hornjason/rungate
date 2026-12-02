@@ -147,8 +147,9 @@ export interface BoardSnapshot {
   closedBlockers?: number[];
   /**
    * The OPEN issues that at least one engine issue names as a blocker and
-   * that are NOT on the board (#3415): they exist and are open, but carry no
-   * milestone or queue label — a release, say, that serves no criterion.
+   * that are NOT on the board (#3415): they exist and are open, but are not
+   * engine issues — a release, say, that serves no criterion, or one labelled
+   * without a milestone.
    *
    * Same convention as {@link closedBlockers}: **absent means the producer
    * never read them, `[]` means it read them and there are none**, and
