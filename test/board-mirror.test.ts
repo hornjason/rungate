@@ -1541,7 +1541,7 @@ describe("SC-2777: the queue label reaches every opted-in family's phase issues"
 
 
 describe("SC-2831 (#3409): board-mirror --ready names an unplaced card already in Ready", () => {
-  const item = (number: number, status: string, over: Partial<{ state: string; blockedByOpen: number; assignees: number; milestone: string | null; labels: string[] }> = {}) => ({
+  const item = (number: number, status: string, over: Partial<{ state: string; blockedByOpen: number; blockersRead: boolean; assignees: number; milestone: string | null; labels: string[] }> = {}) => ({
     number,
     status,
     state: "OPEN",
@@ -1574,7 +1574,7 @@ describe("SC-2831 (#3409): board-mirror --ready names an unplaced card already i
   });
 
   test("a card whose blocker count was not read is not named as pickable", () => {
-    expect(lines([{ ...item(5, "Backlog"), blockersRead: false }])).toBe("");
+    expect(lines([item(5, "Backlog", { blockersRead: false })])).toBe("");
   });
 
   test("a held-out card is named with its label", () => {
