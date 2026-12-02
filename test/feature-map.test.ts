@@ -174,6 +174,11 @@ describe("SC-2815: one self-contained page, an overview and a card per node, and
     const html = renderFeatureMap(buildModel(m, unread, []), "{{GENERATED_BY}}{{OVERVIEW}}{{NOT_MEASURED}}{{CARDS}}");
     expect(cardOf(html, "f-alpha")).toContain('<h3 data-count="not read">Tests <span class="n">not read</span>');
     expect(html).toContain("not read tests");
+    // the same rule for every section whose reading was not taken, not only the one a review named
+    const none = { measured: false, why: "x" };
+    const dark = { ...reading, readings: { ...reading.readings, claims: none, mutations: none, adrs: none } };
+    const card = cardOf(renderFeatureMap(buildModel(m, dark, []), "{{CARDS}}"), "f-alpha");
+    for (const label of ["SUCCESS.md claims", "Mutation records", "ADR rows", "Criteria"]) expect(card).toContain(`<h3 data-count="not read">${label}`);
   });
 
   test("--manifest takes an absolute path", () => {

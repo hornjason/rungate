@@ -73,7 +73,11 @@ const cardId = (kind: Card["kind"], name: string) => `${kind[0]}-${name}`;
 const rowOf = (link: Link, text: string, note?: string): Row => ({ text, note, source: link.source, class: link.class });
 
 /** The sections of a feature's card. Each `count` is read from the proof's own arrays. */
-function featureSections(proof: FeatureProof, f: FeatureManifest["features"][number], measuredAdrs: boolean, measuredTests: boolean): Section[] {
+function featureSections(proof: FeatureProof, f: FeatureManifest["features"][number], readings: FeatureProofReading["readings"]): Section[] {
+  const measuredAdrs = readings.adrs.measured;
+  const measuredTests = readings.tests.measured;
+  // One rule for every section: a list counted from a reading that was not taken says "not read", never 0.
+  const unreadIf = (...from: (keyof typeof readings)[]) => from.some(k => !readings[k].measured);
   const adrRows = proof.adrs.flatMap(a => a.rows.map(r => rowOf(r, `${a.adr}: ${r.criterion}`)));
   const criteria = proof.criteria.map(c => {
     const first = c.adrRows[0] ?? c.testClaims[0];
@@ -94,21 +98,19 @@ function featureSections(proof: FeatureProof, f: FeatureManifest["features"][num
       key: "tests",
       label: "Tests",
       count: proof.tests.length,
-      unread: !measuredTests,
+      unread: unreadIf("tests"),
       rows: proof.tests.map(t => ({ text: t.path, class: t.class, note: `loads ${t.via.file}${t.claims.length ? `; claims ${t.claims.join(", ")}` : ""}` })),
     },
-    { key: "adrs", label: "ADR rows", count: proof.criteria.reduce((n, c) => n + c.adrRows.length, 0), unread: !measuredAdrs, rows: adrRows },
-    { key: "criteria", label: "Criteria", count: proof.criteria.length, unread: !measuredAdrs, rows: criteria },
-    { key: "claims", label: "SUCCESS.md claims", count: proof.claims.length, rows: proof.claims.map(c => rowOf(c, `claim ${c.claim} via ${c.spec}`, c.criteria.join(", "))) },
-    { key: "mutations", label: "Mutation records", count: proof.mutations.length, rows: proof.mutations.map(m => rowOf(m, m.record, `guards ${m.test}`)) },
+    { key: "adrs", label: "ADR rows", count: proof.criteria.reduce((n, c) => n + c.adrRows.length, 0), unread: unreadIf("adrs"), rows: adrRows },
+    { key: "criteria", label: "Criteria", count: proof.criteria.length, unread: unreadIf("adrs"), rows: criteria },
+    { key: "claims", label: "SUCCESS.md claims", count: proof.claims.length, unread: unreadIf("claims"), rows: proof.claims.map(c => rowOf(c, `claim ${c.claim} via ${c.spec}`, c.criteria.join(", "))) },
+    { key: "mutations", label: "Mutation records", count: proof.mutations.length, unread: unreadIf("mutations"), rows: proof.mutations.map(m => rowOf(m, m.record, `guards ${m.test}`)) },
     { key: "gaps", label: "Gaps", count: gaps.length, rows: gaps.map(text => ({ text })) },
   ];
 }
 
 export function buildModel(manifest: FeatureManifest, reading: FeatureProofReading, unmeasured: string[]): Model {
   const proofOf = new Map(reading.features.map(p => [p.feature, p]));
-  const measuredAdrs = reading.readings.adrs.measured;
-  const measuredTests = reading.readings.tests.measured;
   const cards: Card[] = [];
   for (const f of manifest.features) {
     const proof = proofOf.get(f.name);
@@ -121,7 +123,7 @@ export function buildModel(manifest: FeatureManifest, reading: FeatureProofReadi
     };
     const users = manifest.consumers.filter(c => c.uses.includes(f.name));
     const consumers: Section = { key: "consumers", label: "Consumers", count: users.length, rows: users.map(c => ({ text: c.name, to: cardId("consumer", c.name) })) };
-    cards.push({ id: cardId("feature", f.name), kind: "feature", name: f.name, summary: f.summary, sections: [sources, consumers, ...featureSections(proof, f, measuredAdrs, measuredTests)] });
+    cards.push({ id: cardId("feature", f.name), kind: "feature", name: f.name, summary: f.summary, sections: [sources, consumers, ...featureSections(proof, f, reading.readings)] });
   }
   // A source's or consumer's count is read from the FEATURE cards just built, and its rows from the manifest's own
   // lists, so the two come from different places and a feature card that drops a link is caught here.
