@@ -97,7 +97,16 @@ export function landedOnMain(dir: string, head: string): LandedReading {
     return { ok: false, why: `git diff against main failed: ${diff.err || "no output"}` };
   }
   const paths = diff.out.split("\0").filter(Boolean);
-  if (paths.length === 0) return { ok: true, landed: true, base, paths: 0, differing: [] };
+  if (paths.length === 0) {
+    // Nothing changed against the merge base: landed only if HEAD IS on main.
+    // An empty (or add-then-delete) commit off main is on no ref after its
+    // worktree goes, and "no paths differ" would otherwise call it landed.
+    const onMain = git(["-C", dir, "merge-base", "--is-ancestor", head, base]);
+    if (onMain.status !== 0 && onMain.status !== 1) {
+      return { ok: false, why: `ancestry of HEAD against main could not be read: ${onMain.err || "no output"}` };
+    }
+    return { ok: true, landed: onMain.status === 0, base, paths: 0, differing: [] };
+  }
   let mine: Map<string, string>;
   let theirs: Map<string, string>;
   try {

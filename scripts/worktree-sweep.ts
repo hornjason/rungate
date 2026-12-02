@@ -114,6 +114,28 @@ export interface RemoveOutcome {
  * merged pull request. This is not a second verdict: it asks only whether the
  * reading still describes the tree, and an unreadable head is a refusal.
  */
+/**
+ * Does any process hold a file under `path` right now? Asked of this one
+ * directory with `lsof +D`, because the census-wide listing is accepted when
+ * lsof exits non-zero with output, and a process lsof could not read (another
+ * user's, say) is missing from it. lsof exits 1 with no output when nothing is
+ * open; anything else that is not a clean listing is a refusal.
+ */
+export function heldNow(path: string): { held: boolean; why?: string } {
+  try {
+    const out = execFileSync("lsof", ["-w", "-n", "-P", "-F", "pcn", "+D", path], {
+      encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
+    });
+    return out.trim() === "" ? { held: false } : { held: true, why: "a process holds a file under it" };
+  } catch (e) {
+    const err = e as { status?: number | null; stdout?: string | Buffer; signal?: string | null; message?: string };
+    if (err.signal) return { held: true, why: `lsof was killed by ${err.signal}` };
+    if (String(err.stdout ?? "").trim() !== "") return { held: true, why: "a process holds a file under it" };
+    if (err.status === 1) return { held: false };
+    return { held: true, why: `lsof could not be run: ${String(err.message || "").split("\n")[0]}` };
+  }
+}
+
 export function removeWorktrees(repo: string, targets: readonly Target[]): RemoveOutcome {
   const out: RemoveOutcome = { removed: [], refused: [] };
   for (const { path, head } of targets) {
@@ -126,6 +148,11 @@ export function removeWorktrees(repo: string, targets: readonly Target[]): Remov
     }
     if (!head || now !== head) {
       out.refused.push({ path, why: `HEAD moved since the census (${head ?? "none"} -> ${now})` });
+      continue;
+    }
+    const holding = heldNow(path);
+    if (holding.held) {
+      out.refused.push({ path, why: `held at removal: ${holding.why}` });
       continue;
     }
     // Not a second verdict either: the tree may have gained files since the

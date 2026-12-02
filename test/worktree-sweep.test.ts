@@ -191,6 +191,26 @@ describe("#2022: removal leaves git's own refusal in place", () => {
     expect(existsSync(join(w.done, "notes.md"))).toBe(true);
   });
 
+  test("#3420: a process holding a file under the worktree at removal time refuses it, and it survives", async () => {
+    const { repo, done, head } = repoWithSiblings("heldnow");
+    const file = join(done, "held.txt");
+    writeFileSync(file, "x\n");
+    git(done, "add", "-A");
+    commit(done, "tracked file held open");
+    const held = git(done, "rev-parse", "HEAD");
+    const child = Bun.spawn(["/bin/sh", "-c", `exec 9<"${file}"; sleep 30`], { stdout: "ignore", stderr: "ignore" });
+    try {
+      execFileSync("/bin/sleep", ["1"]);
+      const out = removeWorktrees(repo, [{ path: done, head: held }]);
+      expect(out.removed).toEqual([]);
+      expect(out.refused[0].why).toContain("held at removal");
+      expect(existsSync(file)).toBe(true);
+    } finally {
+      child.kill();
+    }
+    void head;
+  });
+
   test("#2022: a target with no recorded head is refused, never removed", () => {
     const { repo, done } = repoWithSiblings("nohead");
     const out = removeWorktrees(repo, [{ path: done, head: null }]);

@@ -153,6 +153,14 @@ describe("#3407: landedOnMain reads content, not ancestry", () => {
     expect(landedOnMain(dir, git(dir, "rev-parse", "HEAD"))).toMatchObject({ ok: true, landed: true, paths: 0 });
   });
 
+  test("a detached head on an empty commit that is NOT on main is not landed: its commit would be lost", () => {
+    const { repo, box } = originAndClone();
+    const dir = join(box, "wt-empty-detached");
+    git(repo, "worktree", "add", "-q", "--detach", dir, "main");
+    git(dir, "commit", "-q", "--allow-empty", "-m", "off main");
+    expect(landedOnMain(dir, git(dir, "rev-parse", "HEAD"))).toMatchObject({ ok: true, landed: false, paths: 0 });
+  });
+
   test("no origin to compare against is a refusal, never landed", () => {
     const box = realpathSync(mkdtempSync(join(tmpdir(), "rg-3407-noorigin-")));
     scratch.push(box);
