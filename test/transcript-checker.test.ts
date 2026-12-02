@@ -319,6 +319,7 @@ describe("#3044: a NEVER directive matches at command-word boundaries", () => {
     const MK = "Never run `make rebuild`";
     expect(statusOf(RM, "find . -exec ls {} \\; -exec rm {} \\;")).toBe("VIOLATED");
     expect(statusOf(RM, "(rm) > x")).toBe("VIOLATED");
+    expect(statusOf(RM, "(echo $(date); rm z) > x")).toBe("VIOLATED");
     expect(statusOf(RM, `echo "don't $(rm z) it's"`)).toBe("VIOLATED");
     expect(statusOf(MK, 'make "rebuild"')).toBe("VIOLATED");
     expect(statusOf(MK, "bash <<'EOF'\nmake rebuild\nEOF")).toBe("VIOLATED");

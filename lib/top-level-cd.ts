@@ -329,6 +329,22 @@ function substitutionsIn(text: string): string[] {
   ];
 }
 
+/** The body of a leading `( … )` group, found by depth and quote tracking; a redirection after it is dropped. */
+function parenGroupBody(text: string): string {
+  const open = /^\(+/.exec(text)![0].length;
+  let depth = open;
+  let quote: string | null = null;
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) { if (ch === '\\' && quote === '"') i++; else if (ch === quote) quote = null; continue; }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '\\') i++;
+    else if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) return text.slice(open, i);
+  }
+  return text.slice(open).replace(/\)+$/, '');
+}
+
 /**
  * The command words of every top-level segment of a command, for a caller that
  * asks "was command X run?" (#3044). Each entry is one segment's words with
@@ -348,8 +364,7 @@ export function commandWordSegments(command: string): string[][] {
     const text = segment.trim();
     for (const inner of substitutionsIn(text)) out.push(...commandWordSegments(inner));
     if (text.startsWith('(')) {
-      const group = /^\(+([^)]*)\)/.exec(text);
-      out.push(...commandWordSegments(group ? group[1] : text.replace(/^\(+/, '').replace(/\)+$/, '')));
+      out.push(...commandWordSegments(parenGroupBody(text)));
       continue;
     }
     const tokens = shellWords(text);
