@@ -145,6 +145,19 @@ export interface BoardSnapshot {
    * RESOLVE to. See {@link resolvableBlocker}.
    */
   closedBlockers?: number[];
+  /**
+   * The OPEN issues that at least one engine issue names as a blocker and
+   * that are NOT on the board (#3415): they exist and are open, but are not
+   * engine issues — a release, say, that serves no criterion, or one labelled
+   * without a milestone.
+   *
+   * Same convention as {@link closedBlockers}: **absent means the producer
+   * never read them, `[]` means it read them and there are none**, and
+   * `blocked-by-edges` goes UNMEASURED on an absent key. Not part of any
+   * denominator; it widens only what an edge may RESOLVE to. A number that
+   * is no issue at all is on neither list and still reads SHORT.
+   */
+  openBlockers?: number[];
 
   /**
    * EVERY spec in the tree and whether its criteria are placed — SC-2615.
@@ -659,8 +672,8 @@ const heldBack = (b: BoardSnapshot) => {
 /**
  * What a `blockedBy` edge is allowed to point at — #1704.
  *
- * Open engine issues, PLUS the closed issues a producer recorded as named
- * by one. Deliberately not {@link onBoard} widened: that set answers "is
+ * Open engine issues, PLUS the closed issues and the open off-board issues
+ * (#3415, `openBlockers`) a producer recorded as named by one. Deliberately not {@link onBoard} widened: that set answers "is
  * this an engine issue", and `criterion-coverage` asks it about a
  * criterion's `satisfiedByIssue`. A criterion pointed at a finished issue
  * is NOT covered — the work is done and the criterion still is not true —
@@ -675,7 +688,7 @@ const heldBack = (b: BoardSnapshot) => {
  * produce, with no change to the board that caused it.
  */
 const resolvableBlocker = (b: BoardSnapshot): Set<number> =>
-  new Set([...b.issues.map(i => i.number), ...(b.closedBlockers ?? [])]);
+  new Set([...b.issues.map(i => i.number), ...(b.closedBlockers ?? []), ...(b.openBlockers ?? [])]);
 
 /**
  * The five readings, and the ladder item that owns each one's source.
@@ -779,11 +792,18 @@ export const READINGS: readonly ReadingSpec[] = [
       if (unread.length > 0) {
         return `the blocked-by links were not read for ${unread.length} issue(s) (${unread.slice(0, 5).join(", ")}) — that is not an issue with no links`;
       }
-      return b.closedBlockers !== undefined || b.issues.length === 0
-        ? null
-        : `closed issues were never read, so an edge to a FINISHED blocker is indistinguishable ` +
+      if (b.issues.length === 0) return null;
+      if (b.closedBlockers === undefined) {
+        return (
+          `closed issues were never read, so an edge to a FINISHED blocker is indistinguishable ` +
           `from an edge to one that never existed — both absent from the ${b.issues.length} open ` +
-          `issue(s) on this board`;
+          `issue(s) on this board`
+        );
+      }
+      return b.openBlockers !== undefined
+        ? null
+        : `open issues off the board were never read, so an edge to one (a release, say) is ` +
+          `indistinguishable from an edge to one that never existed (#3415)`;
     },
     measure: b => {
       const present = resolvableBlocker(b);
@@ -1467,6 +1487,11 @@ export function readSnapshotText(text: string): SnapshotRead {
     ? { closedBlockers: raw.closedBlockers.filter((n): n is number => typeof n === "number") }
     : {};
 
+  // Present-only, exactly like `closedBlockers` and for the same reason (#3415).
+  const open = Array.isArray(raw.openBlockers)
+    ? { openBlockers: raw.openBlockers.filter((n): n is number => typeof n === "number") }
+    : {};
+
   // TRIMMED here, which is the only place it can be. `readQueueLabel`
   // trims at the config read, but that is the PRODUCER path — this function
   // also accepts a hand-written or externally produced `--snapshot`, and
@@ -1558,6 +1583,7 @@ export function readSnapshotText(text: string): SnapshotRead {
       criteria: criteria as BoardCriterion[],
       phases: phases as BoardPhase[],
       ...closed,
+      ...open,
       ...queue,
       ...placements,
       ...deferrals,

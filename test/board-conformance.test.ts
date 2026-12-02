@@ -152,6 +152,10 @@ const completeBoard = (): BoardSnapshot => ({
   // UNMEASURED; a fixture that omitted it would turn every case in this
   // file into a refusal about the fixture rather than about its subject.
   closedBlockers: [],
+  // PRESENT and empty for the same reason — #3415 added the open off-board
+  // list, and an absent one is UNMEASURED, so a fixture omitting it would
+  // refuse in every case here about the fixture, not its subject.
+  openBlockers: [],
   // PRESENT for the same reason as `closedBlockers` above — #1727 moved the
   // queue label out of this file and onto the snapshot, so a fixture that
   // omitted it would make `queue-label` UNMEASURED in every case here and
@@ -591,6 +595,62 @@ describe("a finished blocker is not a missing one", () => {
     const at = plant("closed-not-coverage", board);
     const r = run(SCRIPT, ["--snapshot", at, "--reading", "criterion-coverage"]);
     expect(r.out, "a criterion was counted as covered by a CLOSED issue").toContain("SHORT");
+  });
+});
+
+/**
+ * #3415 — a blocked-by edge to a real, OPEN issue that is not on the board.
+ *
+ * #3311 <- #3368 (a release: no milestone, no `engine` label, off the board)
+ * read 25 of 26 and reddened `main`. An open off-board issue EXISTS, so the
+ * edge is true; the producer names those in `openBlockers`, beside
+ * `closedBlockers`, and an edge to one resolves. A number that is no issue at
+ * all is on neither list and still reads SHORT.
+ */
+describe("an open blocker off the board is not a missing one", () => {
+  /** Issue 2 blocked by 7, open, unplaced, and not an engine issue. */
+  const withOpenBlocker = (): BoardSnapshot => ({
+    ...completeBoard(),
+    issues: [
+      { number: 1, blockedBy: [], criteriaField: "SC-2618", labels: ["engine"] },
+      { number: 2, blockedBy: [7], criteriaField: "SC-2619", labels: ["engine"] },
+    ],
+    openBlockers: [7],
+  });
+
+  test("an edge to an OPEN off-board issue resolves — MET, and it is not in the denominator", () => {
+    const at = plant("open-blocker-met", withOpenBlocker());
+    const r = run(SCRIPT, ["--snapshot", at, "--reading", "blocked-by-edges"]);
+    expect(r.out, `${r.out}${r.err}`).toContain("MET");
+    expect(r.out, "the off-board issue was counted as an engine issue").toContain("2 of 2");
+    expect(r.code).toBe(0);
+  });
+
+  test("an edge to a number that is no issue at all is still SHORT", () => {
+    const board = withOpenBlocker();
+    board.issues[1]!.blockedBy = [404];
+    const at = plant("open-blocker-typo", board);
+    const r = run(SCRIPT, ["--snapshot", at, "--reading", "blocked-by-edges"]);
+    expect(r.out, "an edge to a number on no list resolved").toContain("SHORT");
+    refuses(["--snapshot", at, "--reading", "blocked-by-edges"], "an edge naming nothing at all");
+  });
+
+  test("`openBlockers` ABSENT is UNMEASURED, never an empty list", () => {
+    const board = withOpenBlocker() as unknown as Record<string, unknown>;
+    delete board.openBlockers;
+    const at = plant("open-blockers-unread", board as unknown as BoardSnapshot);
+    const r = run(SCRIPT, ["--snapshot", at, "--reading", "blocked-by-edges"]);
+    expect(r.out, `${r.out}${r.err}`).toContain("UNMEASURED");
+    refuses(["--snapshot", at, "--reading", "blocked-by-edges"], "a board that never read open blockers");
+  });
+
+  test("the widening touches blocked-by-edges ONLY — criterion-coverage is unmoved", () => {
+    const board = completeBoard();
+    board.openBlockers = [9];
+    board.criteria = [{ id: "SC-2618", satisfiedByIssue: 9 }];
+    const at = plant("open-not-coverage", board);
+    const r = run(SCRIPT, ["--snapshot", at, "--reading", "criterion-coverage"]);
+    expect(r.out, "a criterion was counted as covered by an off-board issue").toContain("SHORT");
   });
 });
 

@@ -739,6 +739,15 @@
       "issue": 3354
     },
     {
+      "owner": "w/3385-rg-w83",
+      "paths": [
+        ".github/workflows/status-issue.yml",
+        "test/status-issue-workflow.test.ts",
+        "scripts/status-view.ts"
+      ],
+      "issue": 3385
+    },
+    {
       "owner": "w/3367-rg-w82",
       "paths": [
         "lib/board-ready-fanout.ts",
@@ -746,6 +755,15 @@
         "scripts/board-ready.ts"
       ],
       "issue": 3367
+    },
+    {
+      "owner": "w/3351-rg-w86",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 3351
     },
     {
       "owner": "w/3393-rg-w90",
@@ -833,6 +851,14 @@
         "test/scratch-cleanup.test.ts"
       ],
       "issue": 3407
+    },
+    {
+      "owner": "w/3142-rg-w107",
+      "paths": [
+        "lib/review-circuit-breaker.ts",
+        "test/review-circuit-breaker.test.ts"
+      ],
+      "issue": 3142
     },
     {
       "owner": "w/3252-rg-w101",
