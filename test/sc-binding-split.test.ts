@@ -679,8 +679,11 @@ const UNCLAIMED_RATCHET = 150;
 // scheduled nightly-review run, whose artifact is kept in evals/nightly-review/
 // and read by test/nightly-review-first-run.test.ts; a run is a reading of
 // GitHub's record, which no registered pattern expresses (2026-12-02).
+// 243: SC-2815 (#2892) — the feature-map page's own test claims it; what it
+// proves is a rendered page and a refusal, which no registered pattern
+// expresses (2026-12-02).
 
-const CLAIMED_UNBINDABLE = 242;
+const CLAIMED_UNBINDABLE = 243;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
