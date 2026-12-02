@@ -471,8 +471,11 @@ describe("JURY-7: a demotion needs the floor and the whole group", () => {
     const r = demotionReading([no("v1"), yes("v2")], { groupSize: 2 });
     expect(r.demote).toBe(false);
     expect(r.reading).toBe("MEASURED");
-    // The deployed constant, read as the demotion rule, would drop it.
-    expect(VERIFIER_QUORUM).toBe(2);
+    // The deployed rule on the same ballot does not pass it (1 of 2 real is
+    // below VERIFIER_QUORUM), so read as the demotion rule it would drop it.
+    const deployed = juryReading([no("v1"), yes("v2")], { groupSize: 2 });
+    expect(deployed.passed).toBe(false);
+    expect(deployed.quorum).toBe(VERIFIER_QUORUM);
   });
 
   test("the floor: a group of one can never demote, however unanimous", () => {
@@ -483,9 +486,11 @@ describe("JURY-7: a demotion needs the floor and the whole group", () => {
   });
 
   test("a floor configured below the constant is refused, not honoured", () => {
-    const r = demotionReading([no("v1")], { groupSize: 1, demoteQuorum: 1 });
+    // groupSize 2 keeps the group-size check quiet, so only the floor can refuse.
+    const r = demotionReading([no("v1"), no("v2")], { groupSize: 2, demoteQuorum: 1 });
     expect(r.demote).toBe(false);
     expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain(BELOW_DEMOTE_FLOOR);
   });
 
   test("the constant is at least two", () => {
