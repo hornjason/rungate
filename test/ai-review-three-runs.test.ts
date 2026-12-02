@@ -129,15 +129,19 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
   test("the round is three runs, each followed by keeping its execution file, then the merge, then the drift check", () => {
     expect(AI_REVIEW_RUNS).toBe(3);
     const ids = STEPS.map(s => String(s?.id ?? ""));
-    // #2674 round 1: a drift check after every run but the last, which the
-    // drift step after the merge already covers. Checked only before run 1
+    // #2674 round 1: a drift check after every run, and the drift step after
+    // the merge covers the spare (CRC-B14). Checked only before run 1
     // and after run 3, an edit one run made and a later run reverted passed.
     const want = [
       ...AI_REVIEW_ACTION_STEP_IDS.flatMap((a, i) => [
         a,
         AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i],
-        ...(i + 1 < AI_REVIEW_RUNS ? [aiReviewRunDriftStepId(i + 1)] : []),
+        aiReviewRunDriftStepId(i + 1),
       ]),
+      // CRC-B14: the spare, after run 3's own checks and before the merge.
+      AI_REVIEW_RETRY_DECIDE_STEP_ID,
+      AI_REVIEW_RETRY_STEP_ID,
+      AI_REVIEW_RETRY_KEEP_STEP_ID,
       AI_REVIEW_MERGE_STEP_ID,
       AI_REVIEW_DRIFT_STEP_ID,
     ];
@@ -182,15 +186,17 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
 
   test("after the merge, nothing reads a run's outcome or execution file — only the merge's", () => {
     const merge = `steps.${AI_REVIEW_MERGE_STEP_ID}.outputs`;
-    const owners = new Set([AI_REVIEW_MERGE_STEP_ID, ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS]);
+    // CRC-B14: the decide step reads every run's outcome and execution file,
+    // because deciding on them is its whole job; it describes no round.
+    const owners = new Set([AI_REVIEW_MERGE_STEP_ID, AI_REVIEW_RETRY_DECIDE_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID, ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS]);
     // #2950: a drift step reads the outcome and execution file of the ONE run
     // it checks, through its two named variables, to tell an action that
     // failed before writing its record from a reviewer write. It describes
     // no round, so it is not the failure above. Each must name exactly its own
     // run, and nothing else in its env may read any run.
     const checks = new Map<string, string>([
-      ...Array.from({ length: AI_REVIEW_RUNS - 1 }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as [string, string]),
-      [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_ACTION_STEP_IDS[AI_REVIEW_RUNS - 1]!],
+      ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as [string, string]),
+      [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_RETRY_STEP_ID],
     ]);
     const readers = STEPS.filter(s => !owners.has(String(s?.id)));
     for (const s of readers) {
@@ -220,7 +226,7 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     const shape = (st: Record<string, any>) =>
       JSON.stringify({ ...st, id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: undefined, [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: undefined } });
     const last = step(AI_REVIEW_DRIFT_STEP_ID);
-    for (let k = 1; k < AI_REVIEW_RUNS; k++) {
+    for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
       expect(shape(step(aiReviewRunDriftStepId(k))), `the drift check after run ${k} is not the drift step`).toBe(shape(last));
     }
     expect(last.env?.AI_REVIEW_TREE_BEFORE, "the drift step lost its baseline").toBeDefined();
@@ -231,7 +237,7 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
       AI_REVIEW_SEAL_INPUTS_STEP_ID,
       ...AI_REVIEW_ACTION_STEP_IDS,
       ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS,
-      ...Array.from({ length: AI_REVIEW_RUNS - 1 }, (_, i) => aiReviewRunDriftStepId(i + 1)),
+      ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => aiReviewRunDriftStepId(i + 1)),
       AI_REVIEW_MERGE_STEP_ID,
     ]) {
       expect(step(id).if, id).toBeUndefined();
@@ -652,7 +658,7 @@ describe("CRC-B14: a reviewer run that failed before its first model call is run
     const body = d.text.slice(d.text.indexOf("prompt<<"));
     const delim = /^prompt<<(\S+)$/m.exec(body)![1];
     const prompt = body.split("\n").slice(1, body.split("\n").lastIndexOf(delim)).join("\n");
-    expect(prompt).toBe(buildReviewPrompt(d.paths));
+    expect(prompt).toBe(buildReviewPrompt(d.paths).trimEnd());
   });
 
   test("the generated job re-runs after run 3's own checks and before the merge, with no if:", () => {

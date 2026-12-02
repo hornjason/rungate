@@ -679,8 +679,12 @@ const UNCLAIMED_RATCHET = 150;
 // scheduled nightly-review run, whose artifact is kept in evals/nightly-review/
 // and read by test/nightly-review-first-run.test.ts; a run is a reading of
 // GitHub's record, which no registered pattern expresses (2026-12-02).
+// 243: CRC-B14 (#2923) ticked by `sync-sc-status --only CRC-B14` — a spare
+// reviewer run after one that failed before its first model call, proved by
+// running the generated decide and merge steps; a retry is a behaviour of the
+// generated job that no registered pattern expresses (2026-12-02).
 
-const CLAIMED_UNBINDABLE = 242;
+const CLAIMED_UNBINDABLE = 243;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

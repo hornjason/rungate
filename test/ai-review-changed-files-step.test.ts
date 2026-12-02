@@ -31,6 +31,7 @@ import {
   buildReviewRunStep,
   type VertexCiDecision,
   AI_REVIEW_RUNS,
+  AI_REVIEW_RETRY_SLOT,
 } from "../lib/scaffold/ai-review-step";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -391,7 +392,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     const bindings = JOB.split(`${AI_REVIEW_CHANGED_FILES_PATH_VAR}: `).length - 1;
     expect(
       bindings,
-      "the env bindings for the list no longer number six plus one per run. " +
+      "the env bindings for the list no longer number six plus one per run, one for the spare (CRC-B14) and one for its decide step. " +
         "The consumers are `ai-review-changed-files` (writes it), " +
         "`ai-review-carry` (decides `review_scope` from it, #1600), each " +
         "run of `ai-review-action` (the reviewer is handed the path in its " +
@@ -402,7 +403,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
         "#3253). If you added or removed a consumer, update this number and " +
         "name it in the comment above; if you did not, a binding has gone " +
         "missing and a step is about to read a path nothing set.",
-    ).toBe(6 + AI_REVIEW_RUNS);
+    ).toBe(6 + AI_REVIEW_RETRY_SLOT + 1);
     // And the prompt's own mention, asserted separately rather than folded
     // into the count above: the reviewer cannot read an environment variable
     // (`--allowedTools Read,Grep,Glob,Write`), so the path has to be in the

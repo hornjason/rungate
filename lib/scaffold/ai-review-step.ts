@@ -1335,6 +1335,39 @@ export function aiReviewRunDigestVar(k: number, what: "DRAFT" | "EXECUTION"): st
   return `AI_REVIEW_RUN_${k}_${what}_SHA`;
 }
 
+/**
+ * CRC-B14 (#2923, ADR-030 decision 4): one spare run per round, for a run that
+ * failed before its first model call (a connection that was refused, as on the
+ * DailyBriefDashboard consumer's run 45858831620). The spare is a fourth slot
+ * beside the three runs, so everything that counts a round's runs by
+ * `AI_REVIEW_RUNS` still counts three: the spare takes the place of the run it
+ * repeats in the merge and is never a fourth vote.
+ *
+ * Jason's reading of "failed before its first model call", 2026-11-29: the
+ * run's step outcome is `failure`, it set no `execution_file`, it wrote no
+ * draft, and the mode is not `none`. The pinned action writes its execution
+ * file on every way out once its CLI phase has started, and the job has no
+ * `timeout-minutes`, so a run killed by a timeout leaves no later step to see
+ * it. One residual misread: a failed file write after the model was reached.
+ *
+ * Nothing here may carry an `if:` (a skipped step reads as satisfied), so the
+ * spare is always present and decides by its prompt: the decide step outputs
+ * the reviewer's prompt when a run failed early and nothing when none did, and
+ * the action skips itself on an empty prompt, with no model call.
+ */
+export const AI_REVIEW_RETRY_SLOT = AI_REVIEW_RUNS + 1;
+export const AI_REVIEW_RETRY_DECIDE_STEP_ID = "ai-review-retry-decide";
+export const AI_REVIEW_RETRY_DECIDE_STEP_NAME = "Decide whether a run that failed before the reviewer started is run once more";
+export const AI_REVIEW_RETRY_STEP_ID = `${AI_REVIEW_ACTION_STEP_ID}-retry`;
+export const AI_REVIEW_RETRY_KEEP_STEP_ID = `ai-review-keep-execution-${AI_REVIEW_RETRY_SLOT}`;
+/** The merge step's env name for the position of the run the spare repeats, or empty. */
+export const AI_REVIEW_RETRY_FOR_VAR = "AI_REVIEW_RETRY_FOR";
+
+/** The decide step's env name for run `k`'s `execution_file` output. */
+export function aiReviewRunExecutionFileVar(k: number): string {
+  return `AI_REVIEW_RUN_${k}_EXECUTION_FILE`;
+}
+
 export const AI_REVIEW_MERGE_STEP_ID = "ai-review-merge";
 
 export const AI_REVIEW_MERGE_STEP_NAME = "Merge the review runs' drafts into this round's payload";
@@ -4133,6 +4166,62 @@ export function buildKeepExecutionScript(k: number): string {
 }
 
 /**
+ * The spare run's decision, and its prompt (CRC-B14, #2923).
+ *
+ * Reads the three runs and names the FIRST whose step outcome is `failure`,
+ * with no `execution_file` output and no kept draft, in a round whose mode is
+ * not `none` (an empty mode is not known to be anything, so it is not retried
+ * either). Only one spare exists, so a second early failure is reported as it
+ * is today. A run that reached the model and failed, or was cancelled, never
+ * qualifies.
+ *
+ * Outputs `retry_for` (the position, or empty) and `prompt`: the reviewer's
+ * own prompt when there is a run to repeat, and empty when there is not, which
+ * is what makes the action skip the step with no model call. The prompt is
+ * `buildReviewPrompt` with each path spelled as a placeholder here and
+ * replaced by the path the step is handed, so there is one prompt and the
+ * runs' text and this one cannot drift apart.
+ */
+export const AI_REVIEW_RETRY_PROMPT_DELIMITER = "AI_REVIEW_RETRY_PROMPT_BODY";
+export function buildRetryDecideScript(): string {
+  const names = Object.keys(AI_REVIEW_PROMPT_PATH_EXPRESSIONS);
+  const placeholders = Object.fromEntries(names.map(n => [n, `@@${n}@@`]));
+  const text = buildReviewPrompt(placeholders).trimEnd();
+  if (text.split("\n").includes(AI_REVIEW_RETRY_PROMPT_DELIMITER)) {
+    throw new Error(`the reviewer's prompt has a line that ends the spare's heredoc: ${AI_REVIEW_RETRY_PROMPT_DELIMITER}`);
+  }
+  const runs = Array.from({ length: AI_REVIEW_RUNS }, (_, i) => i + 1);
+  return [
+    `set -uo pipefail`,
+    `retry=""`,
+    `mode="\${AI_REVIEW_MODE:-}"`,
+    `if [ -n "$mode" ] && [ "$mode" != "${AI_REVIEW_MODE_NONE}" ]; then`,
+    `  for k in ${runs.join(" ")}; do`,
+    `    outcome_var="AI_REVIEW_RUN_\${k}_OUTCOME"; exec_var="AI_REVIEW_RUN_\${k}_EXECUTION_FILE"; draft_var="AI_REVIEW_RUN_\${k}_DRAFT_SHA"`,
+    `    if [ "\${!outcome_var:-}" = failure ] && [ -z "\${!exec_var:-}" ] && [ -z "\${!draft_var:-}" ]; then retry="$k"; break; fi`,
+    `  done`,
+    `fi`,
+    `if [ -n "$retry" ]; then`,
+    ...names.map(n => `  if [ -z "\${${n}:-}" ]; then echo "::warning title=AI review re-run::no path for ${n}, so run $retry is not run again and is reported as it failed"; retry=""; fi`),
+    `fi`,
+    `printf 'retry_for=%s\\n' "$retry" >> "\${GITHUB_OUTPUT}"`,
+    `if [ -z "$retry" ]; then`,
+    `  printf 'prompt=\\n' >> "\${GITHUB_OUTPUT}"`,
+    `  exit 0`,
+    `fi`,
+    `echo "::notice title=AI review re-run::run $retry failed before the reviewer started, so it is run once more"`,
+    `shopt -u patsub_replacement 2>/dev/null || true`,
+    `IFS= read -r -d '' prompt <<'${AI_REVIEW_RETRY_PROMPT_DELIMITER}' || true`,
+    text,
+    AI_REVIEW_RETRY_PROMPT_DELIMITER,
+    ...names.map(n => `prompt="\${prompt//@@${n}@@/\${${n}}}"`),
+    `prompt="\${prompt%$'\\n'}"`,
+    `{ printf 'prompt<<AI_REVIEW_RETRY_PROMPT_OUTPUT\\n'; printf '%s\\n' "$prompt"; printf 'AI_REVIEW_RETRY_PROMPT_OUTPUT\\n'; } >> "\${GITHUB_OUTPUT}"`,
+    `exit 0`,
+  ].join("\n");
+}
+
+/**
  * Merge the round's drafts into its one payload, and say which run the round
  * reports (#2648, #2661). Every decision is `ai-review-merge-drafts`'s: the
  * union, whether a partial round may write a payload at all, and which run's
@@ -4188,17 +4277,21 @@ export function buildMergeDraftsScript(version: string): string {
     `args=(--out "$payload" --github-output "\${GITHUB_OUTPUT}")`,
     `drafts=()`,
     ...runs.flatMap(k => [
-      `check "$kept/${aiReviewExecutionCopyBasename(k)}" "\${${aiReviewRunDigestVar(k, "EXECUTION")}:-}" "run ${k}'s execution file"`,
+      // CRC-B14: when the spare repeated this run, its outcome and kept files
+      // are read in this run's place. The count of runs stays what was planned.
+      `x_exec="$kept/${aiReviewExecutionCopyBasename(k)}"; x_esha="\${${aiReviewRunDigestVar(k, "EXECUTION")}:-}"; x_draft="$kept/${aiReviewDraftBasename(k)}"; x_dsha="\${${aiReviewRunDigestVar(k, "DRAFT")}:-}"; x_out="\${${aiReviewRunOutcomeVar(k)}:-failure}"; x_label="run ${k}'s"`,
+      `if [ "\${${AI_REVIEW_RETRY_FOR_VAR}:-}" = "${k}" ]; then x_exec="$kept/${aiReviewExecutionCopyBasename(AI_REVIEW_RETRY_SLOT)}"; x_esha="\${${aiReviewRunDigestVar(AI_REVIEW_RETRY_SLOT, "EXECUTION")}:-}"; x_draft="$kept/${aiReviewDraftBasename(AI_REVIEW_RETRY_SLOT)}"; x_dsha="\${${aiReviewRunDigestVar(AI_REVIEW_RETRY_SLOT, "DRAFT")}:-}"; x_out="\${${aiReviewRunOutcomeVar(AI_REVIEW_RETRY_SLOT)}:-failure}"; x_label="run ${k}'s re-run"; fi`,
+      `check "$x_exec" "$x_esha" "$x_label execution file"`,
       `e="$REPLY"`,
       `printf '%s\\n' "$e" >> "$every" 2>/dev/null || every_ok=0`,
-      `args+=(--outcome "\${${aiReviewRunOutcomeVar(k)}:-failure}" --execution "$e")`,
-      `check "$kept/${aiReviewDraftBasename(k)}" "\${${aiReviewRunDigestVar(k, "DRAFT")}:-}" "run ${k}'s draft"`,
+      `args+=(--outcome "$x_out" --execution "$e")`,
+      `check "$x_draft" "$x_dsha" "$x_label draft"`,
       // An absent draft is passed by its own name, which the merge reports as
       // not written. A draft that changed after its run is passed under a name
       // that does not exist and says why, so the merge cannot read it and its
       // line about that path points at the cause; check() has already named it
       // in an annotation. Nothing is renamed on disk (#2674).
-      `d="$kept/${aiReviewDraftBasename(k)}"; if [ -z "$REPLY" ] && [ -f "$d" ]; then d="$d.changed-after-its-run"; fi`,
+      `d="$x_draft"; if [ -z "$REPLY" ] && [ -f "$d" ]; then d="$d.changed-after-its-run"; fi`,
       `drafts+=("$d")`,
       // #2674: a run whose draft is read is in the round, so the report must
       // see how that draft was produced: its transcript, or an empty line when
@@ -13424,9 +13517,9 @@ export function buildReviewRunStep(
 
   const keepExecution = (k: number) => [
     `- name: Keep run ${k}'s draft and execution file out of the next run's reach`,
-    `  id: ${AI_REVIEW_KEEP_EXECUTION_STEP_IDS[k - 1]}`,
+    `  id: ${k > AI_REVIEW_RUNS ? AI_REVIEW_RETRY_KEEP_STEP_ID : AI_REVIEW_KEEP_EXECUTION_STEP_IDS[k - 1]}`,
     `  env:`,
-    `    ${AI_REVIEW_EXECUTION_FILE_VAR}: \${{ steps.${AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outputs.execution_file }}`,
+    `    ${AI_REVIEW_EXECUTION_FILE_VAR}: \${{ steps.${k > AI_REVIEW_RUNS ? AI_REVIEW_RETRY_STEP_ID : AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outputs.execution_file }}`,
     `    ${AI_REVIEW_FINDINGS_PATH_VAR}: ${AI_REVIEW_PROMPT_PATH_EXPRESSIONS[AI_REVIEW_FINDINGS_PATH_VAR]}`,
     `    ${AI_REVIEW_INPUTS_SHA_VAR}: \${{ steps.${AI_REVIEW_SEAL_INPUTS_STEP_ID}.outputs.inputs_sha }}`,
     `  run: |`,
@@ -13449,11 +13542,16 @@ export function buildReviewRunStep(
     `  id: ${AI_REVIEW_MERGE_STEP_ID}`,
     `  env:`,
     `    ${AI_REVIEW_FINDINGS_PATH_VAR}: ${AI_REVIEW_PROMPT_PATH_EXPRESSIONS[AI_REVIEW_FINDINGS_PATH_VAR]}`,
-    ...AI_REVIEW_ACTION_STEP_IDS.flatMap((id, i) => [
-      `    ${aiReviewRunOutcomeVar(i + 1)}: \${{ steps.${id}.outcome }}`,
-      `    ${aiReviewRunDigestVar(i + 1, "DRAFT")}: \${{ steps.${AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i]}.outputs.draft_sha }}`,
-      `    ${aiReviewRunDigestVar(i + 1, "EXECUTION")}: \${{ steps.${AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i]}.outputs.execution_sha }}`,
-    ]),
+    ...[...AI_REVIEW_ACTION_STEP_IDS, AI_REVIEW_RETRY_STEP_ID].flatMap((id, i) => {
+      const keep = i < AI_REVIEW_RUNS ? AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i] : AI_REVIEW_RETRY_KEEP_STEP_ID;
+      return [
+        `    ${aiReviewRunOutcomeVar(i + 1)}: \${{ steps.${id}.outcome }}`,
+        `    ${aiReviewRunDigestVar(i + 1, "DRAFT")}: \${{ steps.${keep}.outputs.draft_sha }}`,
+        `    ${aiReviewRunDigestVar(i + 1, "EXECUTION")}: \${{ steps.${keep}.outputs.execution_sha }}`,
+      ];
+    }),
+    // CRC-B14: which run the spare repeated, from the decide step.
+    `    ${AI_REVIEW_RETRY_FOR_VAR}: \${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.retry_for }}`,
     `  run: |`,
     ...runBody(buildMergeDraftsScript(version)),
   ];
@@ -13608,16 +13706,16 @@ export function buildReviewRunStep(
 
   // #2950: the run each drift step checks, for its outcome and execution
   // file. The step after the merge checks the last run.
-  const driftChecks = (k: number) => [
-    `    ${AI_REVIEW_DRIFT_RUN_OUTCOME_VAR}: \${{ steps.${AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outcome }}`,
-    `    ${AI_REVIEW_DRIFT_RUN_EXECUTION_VAR}: \${{ steps.${AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outputs.execution_file }}`,
+  const driftChecks = (id: string) => [
+    `    ${AI_REVIEW_DRIFT_RUN_OUTCOME_VAR}: \${{ steps.${id}.outcome }}`,
+    `    ${AI_REVIEW_DRIFT_RUN_EXECUTION_VAR}: \${{ steps.${id}.outputs.execution_file }}`,
   ];
   const drift = [
     `- name: ${AI_REVIEW_DRIFT_STEP_NAME}`,
     `  id: ${AI_REVIEW_DRIFT_STEP_ID}`,
     `  env:`,
     `    AI_REVIEW_MODE: \${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode }}`,
-    ...driftChecks(AI_REVIEW_RUNS),
+    ...driftChecks(AI_REVIEW_RETRY_STEP_ID),
     `    ${AI_REVIEW_TREE_BEFORE_VAR}: \${{ steps.${AI_REVIEW_BASELINE_STEP_ID}.outputs.path }}`,
     // The seal (#843 finding 2). A step OUTPUT, so it is fixed when the
     // baseline step ends — unlike the file it is about, which stays writable
@@ -13635,12 +13733,38 @@ export function buildReviewRunStep(
   // #2674: the same step after each run but the last, so an edit one run made
   // is refused before a later run can revert it. The step above, after the
   // merge, checks the last run and keeps the id every reader knows.
-  const lastChecks = driftChecks(AI_REVIEW_RUNS);
+  const lastChecks = driftChecks(AI_REVIEW_RETRY_STEP_ID);
   const driftAfterRun = (k: number) =>
     drift
       .map(l => (l === `- name: ${AI_REVIEW_DRIFT_STEP_NAME}` ? `- name: ${AI_REVIEW_DRIFT_STEP_NAME} (after run ${k} of ${AI_REVIEW_RUNS})` : l))
       .map(l => (l === `  id: ${AI_REVIEW_DRIFT_STEP_ID}` ? `  id: ${aiReviewRunDriftStepId(k)}` : l))
-      .map(l => (l === lastChecks[0] ? driftChecks(k)[0]! : l === lastChecks[1] ? driftChecks(k)[1]! : l));
+      .map(l => (l === lastChecks[0] ? driftChecks(AI_REVIEW_ACTION_STEP_IDS[k - 1]!)[0]! : l === lastChecks[1] ? driftChecks(AI_REVIEW_ACTION_STEP_IDS[k - 1]!)[1]! : l));
+
+  // CRC-B14 (#2923): the decide step, the spare run and its keep step. The
+  // spare is the reviewer step with its prompt read from the decide step's
+  // output, so it is the same action, model, credential and paths as every
+  // run, and an empty prompt makes the action skip it with no model call.
+  const retryDecide = [
+    `- name: ${AI_REVIEW_RETRY_DECIDE_STEP_NAME}`,
+    `  id: ${AI_REVIEW_RETRY_DECIDE_STEP_ID}`,
+    `  env:`,
+    `    AI_REVIEW_MODE: \${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode }}`,
+    ...AI_REVIEW_ACTION_STEP_IDS.flatMap((id, i) => [
+      `    ${aiReviewRunOutcomeVar(i + 1)}: \${{ steps.${id}.outcome }}`,
+      `    ${aiReviewRunExecutionFileVar(i + 1)}: \${{ steps.${id}.outputs.execution_file }}`,
+      `    ${aiReviewRunDigestVar(i + 1, "DRAFT")}: \${{ steps.${AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i]}.outputs.draft_sha }}`,
+    ]),
+    ...Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(([name, expression]) => `    ${name}: ${expression}`),
+    `  run: |`,
+    ...runBody(buildRetryDecideScript()),
+  ];
+  const promptAt = review.indexOf("    prompt: |");
+  if (promptAt < 0) throw new Error("the reviewer step has no prompt block for the spare run to replace");
+  const retryRun = review
+    .slice(0, promptAt)
+    .map(l => (l === `- name: ${AI_REVIEW_ACTION_STEP_NAME}` ? `- name: ${AI_REVIEW_ACTION_STEP_NAME} (re-run of a run that failed before the reviewer started)` : l))
+    .map(l => (l === `  id: ${AI_REVIEW_ACTION_STEP_ID}` ? `  id: ${AI_REVIEW_RETRY_STEP_ID}` : l))
+    .concat([`    prompt: \${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.prompt }}`]);
 
   const report = [
     `- name: ${AI_REVIEW_RUN_STEP_NAME}`,
@@ -13956,8 +14080,11 @@ export function buildReviewRunStep(
       (_, i) =>
         indented(reviewRun(i + 1), indent) +
         indented(keepExecution(i + 1), indent) +
-        (i + 1 < AI_REVIEW_RUNS ? indented(driftAfterRun(i + 1), indent) : ""),
+        indented(driftAfterRun(i + 1), indent),
     ).join("") +
+    indented(retryDecide, indent) +
+    indented(retryRun, indent) +
+    indented(keepExecution(AI_REVIEW_RETRY_SLOT), indent) +
     indented(merge, indent) +
     // #1395. BEFORE the ledger, and that is the whole of this ordering. The
     // ledger quotes a line out of a reviewer-cited file, and #1383 made that

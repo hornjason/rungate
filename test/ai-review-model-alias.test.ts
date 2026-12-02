@@ -58,6 +58,7 @@ import {
   modelAliasViolations,
   vertexCiConfig,
   AI_REVIEW_RUNS,
+  AI_REVIEW_RETRY_SLOT,
   reviewModelPinNote,
 } from "../lib/scaffold/ai-review-step";
 import { createCiWorkflows } from "../lib/scaffold/steps";
@@ -267,7 +268,7 @@ describe("#685 AC-5: the model a CONFIGURED project hands the review action", ()
       // Once per run, not merely present: a second position is a second
       // thing to forget, and no behavioural case could say which one the job
       // used. Each run is handed the model (#2667), and nothing else is.
-      expect(text.split(AI_REVIEW_MODEL).length - 1, "the pin has a position other than one per run").toBe(AI_REVIEW_RUNS);
+      expect(text.split(AI_REVIEW_MODEL).length - 1, "the pin has a position other than one per run, and one for the spare (CRC-B14)").toBe(AI_REVIEW_RETRY_SLOT);
     } finally { cleanup(); bare.cleanup(); }
   });
 
@@ -495,7 +496,7 @@ describe("CRC-B16: a review model pin that differs from the default is named, an
       try {
         // One `--model` per review run (AI_REVIEW_RUNS), all naming one model.
         const models = [...new Set(modelIn(text))];
-        expect(modelIn(text), `${label}: one --model per review run`).toHaveLength(AI_REVIEW_RUNS);
+        expect(modelIn(text), `${label}: one --model per review run`).toHaveLength(AI_REVIEW_RETRY_SLOT);
         expect(models, `${label}: every run reviews on the same model`).toHaveLength(1);
         const note = reviewModelPinNote(ci);
         if (models[0] === AI_REVIEW_MODEL) expect(note, `${label}: no pin is in effect`).toBeNull();

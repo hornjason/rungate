@@ -65,6 +65,7 @@ import {
   vertexCiConfig,
   type VertexCiDecision,
   AI_REVIEW_RUNS,
+  AI_REVIEW_RETRY_SLOT,
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_MERGE_STEP_ID,
 } from "../lib/scaffold/ai-review-step";
@@ -259,8 +260,8 @@ describe("AC-1: the job authenticates vertex and runs the review, both SHA-pinne
     expect(
       hits.length,
       `expected one pinned auth line, and one pinned action line and one use_vertex ` +
-        `input for each of ${AI_REVIEW_RUNS} run(s):\n${hits.join("\n")}`,
-    ).toBe(1 + 2 * AI_REVIEW_RUNS);
+        `input for each of ${AI_REVIEW_RETRY_SLOT} run(s):\n${hits.join("\n")}`,
+    ).toBe(1 + 2 * AI_REVIEW_RETRY_SLOT);
   });
 });
 
@@ -315,7 +316,7 @@ describe("AC-2/AC-3: each resolved mode supplies its own repository secret", () 
       // Vertex is not in this list any more — it resolves from ci.vertex, not
       // from a secret, and the job holds no key at all (#677 AC-15).
       expect(lines.length, `${secret} is read on ${lines.length} lines:\n${lines.join("\n")}`).toBe(
-        1 + AI_REVIEW_RUNS,
+        1 + AI_REVIEW_RETRY_SLOT,
       );
     }
   });
@@ -375,7 +376,7 @@ describe("AC-6: exactly one pinned model identifier, declared once in the module
     );
     // Once per run (#2667): each run is handed the model, and nothing else is.
     const hits = generated().split(AI_REVIEW_MODEL).length - 1;
-    expect(hits, `${AI_REVIEW_MODEL} appears ${hits} times in the generated workflow`).toBe(AI_REVIEW_RUNS);
+    expect(hits, `${AI_REVIEW_MODEL} appears ${hits} times in the generated workflow`).toBe(AI_REVIEW_RETRY_SLOT);
   });
 
   test("AC-6: the identifier is assigned exactly once in this module", () => {
