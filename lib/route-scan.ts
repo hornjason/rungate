@@ -77,6 +77,7 @@ export function sourceFiles(root: string, dir = root, out: string[] = [], opts: 
     try {
       st = lstatSync(full);
     } catch {
+      opts.unreadable?.push(relative(root, full).split("\\").join("/"));
       continue;
     }
     if (st.isSymbolicLink()) continue;
@@ -468,7 +469,11 @@ const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
  */
 export function scanRoutesAndPages(root: string): RouteScan {
   const scan: RouteScan = { routes: [], pages: [], unattributed: 0, computed: 0, files: 0, unparsed: [], pageRoutersUnread: [], pageTreesSelfContaining: [] };
-  for (const file of sourceFiles(root)) {
+  const unreadable: string[] = [];
+  const files = sourceFiles(root, root, [], { unreadable });
+  // A directory the walk could not read is a gap in the scan, so it is named like a file that did not parse.
+  scan.unparsed.push(...unreadable.map(d => `${d} (unreadable)`));
+  for (const file of files) {
     let text: string;
     let js: string;
     let ast: Node;

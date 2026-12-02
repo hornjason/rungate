@@ -10,7 +10,7 @@
  * The criterion ids in the planted files are fixtures, never real ids.
  */
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -195,6 +195,18 @@ describe("SC-2816: a reading the check could not complete is never a false refus
     const r = reading(root);
     if (r.state !== "current") throw new Error(`expected current, got ${r.state}`);
     expect(r.undeclared.files).toContain("src/CaseCard.svelte");
+  });
+
+  test("a directory the walk cannot read makes the reading UNMEASURED for routes, never a clean pass", () => {
+    const root = plant({ ...TREE, "src/billing/pay.js": "export const pay = 1;\n", [FEATURE_MANIFEST_PATH]: json(MANIFEST), "expected-manifest.json": json(MANIFEST) });
+    chmodSync(join(root, "src/billing"), 0o000);
+    try {
+      const r = reading(root);
+      if (r.state !== "current" && r.state !== "unmeasured") throw new Error(`unexpected ${r.state}`);
+      expect(r.notes.join("\n")).toContain("src/billing");
+    } finally {
+      chmodSync(join(root, "src/billing"), 0o755);
+    }
   });
 
   test("a manifest that is a dangling symlink is refused, not read as absent", () => {

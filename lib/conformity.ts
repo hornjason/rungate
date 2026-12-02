@@ -5436,7 +5436,6 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
   // cannot be put back the verdict says so, and is never left to read current.
   const putBack = (): string => {
     try {
-      rmSync(target, { force: true });
       writeFileSync(target, onDisk);
       return "";
     } catch (e) {
