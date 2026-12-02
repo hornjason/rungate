@@ -1444,6 +1444,15 @@ export interface AiReviewActionRefs {
   /** `actionRef("anthropics/claude-code-action")`, declared by `lib/claude-code-action.ts`. */
   review: string;
   /**
+   * `UPDATE_BOT_LOGIN` from `lib/github.ts`: the one bot the review action is
+   * told to accept (CRC-B17, ADR-031 decision 3). A string, for the
+   * no-relative-imports property above. Left out, the step passes no
+   * `allowed_bots` and the action refuses every bot's pull request, which is
+   * how it behaved before #3111; the caller in `lib/scaffold/steps.ts` always
+   * passes it, and `test/ai-review-update-bot.test.ts` reads the result.
+   */
+  updateBot?: string;
+  /**
    * `actionRef("actions/upload-artifact")` from `lib/workflow-actions.ts`.
    *
    * Carries the reviewer's execution file off the runner on the UNMEASURED
@@ -13487,6 +13496,14 @@ export function buildReviewRunStep(
     // job's `permissions:`. The reviewer posts nothing itself; the threads
     // step already posts with GITHUB_TOKEN.
     `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
+    // CRC-B17 (#3111, ADR-031 decision 3). At the pinned commit the action's
+    // `checkHumanActor` refuses an actor whose account type is not `User`
+    // unless this input names it, and the input defaults to empty, so every
+    // run on a pull request the update bot opened failed before the review
+    // started. One login, quoted because it carries brackets. Never `*`: the
+    // repository is public, and the action's own description of the input
+    // warns that with `*` external Apps may invoke it with prompts they control.
+    ...(refs.updateBot ? [`    allowed_bots: ${JSON.stringify(refs.updateBot)}`] : []),
     // #1655: the configured depth's turn budget, and why when no depth is set.
     ...(depth.declared ? [] : [`    # ${depth.reason}`]),
     `    claude_args: ${aiReviewClaudeArgs(vertex, depth)}`,
