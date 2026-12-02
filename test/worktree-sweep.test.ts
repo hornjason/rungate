@@ -50,10 +50,10 @@ afterAll(() => {
 });
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-C", cwd, ...args], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).trim();
 
 const commit = (cwd: string, msg: string) =>
-  git(cwd, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", msg);
+  git(cwd, "commit", "-q", "-m", msg);
 
 /** Comments stripped, so the bans below read what the code does, not what it explains. */
 const codeOnly = (src: string) =>
