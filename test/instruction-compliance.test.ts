@@ -286,7 +286,7 @@ describe("#2983: the summary names the files RepoRails did not read", () => {
   });
 
   // Review round 2 of #2986 made a null-quality cache entry a miss, because a
-  // fresh check could not produce one. #2990: under reporails 0.6.9 a fresh
+  // fresh check could not produce one. #2990: under the pinned reporails a fresh
   // check does (a prompts file is read with its findings and no score), so
   // the entry is a reading and a hit: the file is not asked again.
   test("#2990: a cached entry with no quality is a reading without a score, so the file is not asked again", async () => {
@@ -666,7 +666,7 @@ describe("#2996: the overall score says what it covers, and Layer 2 compares lik
 });
 
 /**
- * #2990: under reporails 0.6.9 a markdown file no agent loads is checked "as a
+ * #2990: under the pinned reporails a markdown file no agent loads is checked "as a
  * referenced file ... with the same findings, the Referenced panel and no
  * score", so the reply carries `"quality": null` and may carry findings.
  * rungate's `prompts/*.md` are such files. The reading needed a finite

@@ -168,14 +168,14 @@ export interface RepoRailsOutput {
  * `leverage` are read nowhere, so they decide nothing. Anything else gives the
  * file no RepoRails reading, which `scoredBy` reports as not read.
  *
- * `quality: null`, written out, is a reading (#2990): reporails 0.6.9 checks a
+ * `quality: null`, written out, is a reading (#2990): the pinned reporails checks a
  * file no agent loads "as a referenced file ... with the same findings ... and
  * no score". Its findings are the reading and it has no score. A MISSING
  * `quality` is not that: a refusal or an error has none either, and only the
  * explicit null says the tool looked.
  *
  * An empty `files` map is a reading with no findings, with or without a score.
- * Measured offline on 0.6.9 (#2988): a clean file replies `"files": {}`
+ * Measured offline on the pinned reporails (#2988): a clean file replies `"files": {}`
  * (`prompts/marcus.md`) and one with a finding names it (`prompts/testing-strategy.md`).
  * Requiring an entry would make every clean file unread, the wrong direction
  * #755 was built against. Online is unmeasured (the 2026-11-28 attempt hit the
@@ -638,7 +638,7 @@ export function complianceSummaryLines(report: ComplianceReport): string[] {
   if (report.toolsAvailable.reporails) {
     const unread = all.filter(f => !f.scoredBy.includes("reporails")).map(f => f.file);
     // #2990: read for findings only (a file no agent loads, under reporails
-    // 0.6.9). Its findings are in the report; it has no score, so it is not in
+    // the pinned version). Its findings are in the report; it has no score, so it is not in
     // the overall quality. That is not "not read", and not "scored".
     const unscored = all.filter(f => f.scoredBy.includes("reporails") && !hasRepoRailsScore(f)).map(f => f.file);
     lines.push(
@@ -694,7 +694,7 @@ export async function runTemplateCompliance(
   // agnix: batch mode works fine for file attribution
   const agnixByFile = new Map<string, AgnixDiagnostic[]>();
   // RepoRails: per-file mode — batch drops findings for small files
-  const rrByFile = new Map<string, { quality: number; findings: RepoRailsFinding[] }>();
+  const rrByFile = new Map<string, { quality: number | null; findings: RepoRailsFinding[] }>();
 
   // Whether the batch answered at all. `agnixAvailable` says the probe found
   // the binary; this says the run over this surface produced a reading.
@@ -745,7 +745,7 @@ export async function runTemplateCompliance(
       const hit = cache && key ? freshReading(cache, key, now) : null;
       // A cached entry that is not a reading is a miss. One with a null
       // quality is a reading of findings with no score (#2990, which reverses
-      // review of #2986: reporails 0.6.9 yields such a reading fresh).
+      // review of #2986: the pinned reporails yields such a reading fresh).
       const cached = hit ? repoRailsFileReading(hit) : null;
       if (cached) {
         hits++;
