@@ -835,6 +835,19 @@
       "issue": 3407
     },
     {
+      "owner": "w/3252-rg-w101",
+      "paths": [
+        "evals/nightly-review/first-scheduled-run.json",
+        "evals/nightly-review/first-scheduled-run-findings.json",
+        "evals/nightly-review/first-scheduled-run-files.txt",
+        "test/nightly-review-first-run.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3252
+    },
+    {
       "owner": "w/3228-rg-w102",
       "paths": [
         "lib/scaffold/steps.ts",
