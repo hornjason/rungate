@@ -344,6 +344,7 @@ export function mirrorNamingLines(
     status: string;
     state: string;
     blockedByOpen: number;
+    blockersRead?: boolean;
     assignees: number;
     milestone: string | null;
     labels: readonly string[];
@@ -354,7 +355,9 @@ export function mirrorNamingLines(
 ): string[] {
   // Only a card this command may move: one in In progress / In review is not
   // eligible for Ready, and the writer would leave it where it is.
-  const pickable = writable.filter(i => isReady(i) && MAY_OVERWRITE.includes(i.status));
+  const pickable = writable.filter(
+    i => i.blockersRead !== false && isReady(i) && MAY_OVERWRITE.includes(i.status),
+  );
   return scopeNamingLines(scopedCandidates(pickable, active, honoured), enginePrefix, honoured);
 }
 
@@ -809,6 +812,9 @@ export async function main(argv: string[]): Promise<number> {
 
   const { writable, occupied } = readyPopulation(items);
   const readyChanges = writable
+    // A card whose blocker count was not read is UNMEASURED, not unblocked:
+    // its 0 is a default, so it is neither promoted nor demoted here.
+    .filter(i => i.blockersRead !== false)
     .map(i => ({ item: i, to: isReady(i) ? READY : BACKLOG }))
     .filter(c => c.to !== c.item.status);
   // #2007: an incumbent outside the focus, which `isReady` alone keeps. A card

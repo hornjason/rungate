@@ -1573,6 +1573,10 @@ describe("SC-2831 (#3409): board-mirror --ready names an unplaced card already i
     expect(lines([item(5, "In review"), item(6, "In progress")])).toBe("");
   });
 
+  test("a card whose blocker count was not read is not named as pickable", () => {
+    expect(lines([{ ...item(5, "Backlog"), blockersRead: false }])).toBe("");
+  });
+
   test("a held-out card is named with its label", () => {
     expect(lines([item(9, "Ready", { labels: [NEEDS_CRITERION_LABEL] })])).toContain(`#9 (${NEEDS_CRITERION_LABEL})`);
   });
