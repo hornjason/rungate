@@ -441,6 +441,16 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate intake [--project-root <dir>] [--source <id>] [--json]   " +
       "(advisory: an unreadable source prints UNMEASURED and exits 0; exit 2 on a bad argument)",
   },
+  // #2892, SC-2815: reads the manifest at `--manifest` (default
+  // `feature-manifest.json`) in `--project-root`, which defaults to
+  // `process.cwd()`, so no `projectRootFlag`. The page is on stdout: no write.
+  "feature-map": {
+    script: "scripts/feature-map.ts",
+    summary: "Render a feature manifest as one self-contained page of overview and drill-down cards",
+    usage:
+      "rungate feature-map [--manifest <path>] [--project-root <dir>] > feature-map.html   " +
+      "(a refused manifest, or a card whose count disagrees with its rows, exits 1 and prints no page; a bad argument exits 2)",
+  },
   // #1660: the revert half of CRC-M10's guardrail. Reads `git log`, so no
   // `projectRootFlag`: it reads `process.cwd()`, which the child inherits.
   "revert-rate": {

@@ -866,6 +866,17 @@
         "test/ai-review-plan-evidence.test.ts"
       ],
       "issue": 3228
+    },
+    {
+      "owner": "w/2892-rg-w115",
+      "paths": [
+        "scripts/feature-map.ts",
+        "templates/feature-map.html",
+        "lib/cli-commands.ts",
+        "package.json",
+        "test/feature-map.test.ts"
+      ],
+      "issue": 2892
     }
   ]
 }

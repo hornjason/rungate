@@ -1421,8 +1421,9 @@ moves both numbers together, which is the same argument that produced
 - [x] SC-2814: Rungate derives each feature's proof chain (claims, criteria, tests, mutation records) and its ADRs from ADR criteria tables, keeping the source row and the provenance class of every link
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/feature-proof.test.ts "SC-2814: each feature's proof chain and ADR links are derived"
-- [ ] SC-2815: rungate feature-map renders one self-contained page, an overview of sources, features and consumers where each node opens a drill-down card, and refuses to render a card whose derived count disagrees with the rows it lists
+- [x] SC-2815: rungate feature-map renders one self-contained page, an overview of sources, features and consumers where each node opens a drill-down card, and refuses to render a card whose derived count disagrees with the rows it lists
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/feature-map.test.ts "SC-2815: one self-contained page, an overview and a card per node, and no card whose count disagrees with its rows"
 - [ ] SC-2816: The generated conformity test refuses a stale feature manifest, and reports every page, route and source file that no feature declares or marks shared
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-2817: The scaffold ships the feature-map command and a rule that states the adapter contract
