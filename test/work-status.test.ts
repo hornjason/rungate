@@ -757,7 +757,7 @@ describe("the script asks the dependencies endpoint, not a search qualifier", ()
         "silently returns a smaller answer that looks like a correct one",
     ).toEqual([]);
     // the per-issue dependency read, interpolated number and all
-    expect(src).toMatch(/restAll\(`repos\/\$\{REPO\}\/issues\/\$\{[^}]+\}\/dependencies\/blocked_by`\)/);
+    expect(src).toMatch(/conditionalList\(\s*`https:\/\/api\.github\.com\/repos\/\$\{REPO\}\/issues\/\$\{[^}]+\}\/dependencies\/blocked_by/);
     // and nothing is left taking a single page. The two single-object reads
     // that used to sit here served the hand-typed agreed order, deleted by
     // #1984; `rest()` stays as the guarded single-object reader.

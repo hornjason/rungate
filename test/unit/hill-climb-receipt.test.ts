@@ -351,7 +351,7 @@ describe("#646 AC-9: the state is read off the decision, not matched out of the 
     kind: "TIER_PROMOTION",
     compId: COMP,
     tier: 3,
-    promotion: "Deploy BashToolGuard hook",
+    promotion: "Deploy ExampleGuard hook",
   };
 
   test("the decision classifies; the sentence it renders to does not", () => {
@@ -360,7 +360,7 @@ describe("#646 AC-9: the state is read off the decision, not matched out of the 
     // Derived, not typed: this is the real line the run prints, so the case
     // cannot drift into asserting a sentence the code stopped producing.
     const sentence = hillClimbSkipSentence(OUTCOME);
-    expect(sentence).toBe("COMP-13: TIER 3 PROMOTION needed — Deploy BashToolGuard hook");
+    expect(sentence).toBe("COMP-13: TIER 3 PROMOTION needed — Deploy ExampleGuard hook");
     expect(classifySkip(sentence)).toBeNull();
   });
 
