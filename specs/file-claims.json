@@ -805,6 +805,21 @@
         "specs/file-claims.json"
       ],
       "issue": 3386
+    },
+    {
+      "owner": "w/3407-rg-w103",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "scripts/worktree-sweep.ts",
+        "lib/worktree-cleanup.ts",
+        "hooks/StaleTTLCleanup.hook.ts",
+        "evals/ai-review-control/README.md",
+        "test/worktree-census.test.ts",
+        "test/worktree-sweep.test.ts",
+        "lib/worktree-landed.ts",
+        "test/worktree-landed.test.ts"
+      ],
+      "issue": 3407
     }
   ]
 }
