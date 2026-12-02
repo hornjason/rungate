@@ -821,6 +821,16 @@
         "test/review-ledger-collect.test.ts"
       ],
       "issue": 3400
+    },
+    {
+      "owner": "w/3228-rg-w102",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-plan-evidence.test.ts"
+      ],
+      "issue": 3228
     }
   ]
 }

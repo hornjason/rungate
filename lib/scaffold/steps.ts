@@ -4555,10 +4555,18 @@ ${setupBunEnv("        ")}
   // it. For a same-repo branch the author could already push to the
   // repository, so the grant adds no reach an attacker did not have.
   const ledgerPermission = `  # Upsert the findings ledger comment — the round history (#1168).\n  pull-requests: write`;
+  // `issues: read` is #3228: the plan-evidence step runs
+  // `plan-issues --decompose`, which lists the tracker's issues, and
+  // GET /repos/{owner}/{repo}/issues sits under "Issues" in GitHub's permission
+  // table. On a public repository the read does not fail without the grant: it
+  // comes back without the issues, so the evidence read MEASURED with every
+  // row a wouldCreate and the reviewer raised a false duplicate. Read-only. It
+  // is LAST for the same merge-appends reason as the ledger permission above.
+  const trackerReadPermission = `  # Read the tracker plan-issues reads, so the plan evidence counts what the filer counts (#3228).\n  issues: read`;
   const aiReviewPermissions =
     vertex.config === null
-      ? `permissions:\n  contents: read\n  # Count this pull request's previous AI Review runs — the round budget (#1168).\n  actions: read\n${ledgerPermission}`
-      : `permissions:\n  contents: read\n  # Mint the OIDC token Workload Identity Federation exchanges (#631).\n  id-token: write\n  # Count this pull request's previous AI Review runs — the round budget (#1168).\n  actions: read\n${ledgerPermission}`;
+      ? `permissions:\n  contents: read\n  # Count this pull request's previous AI Review runs — the round budget (#1168).\n  actions: read\n${ledgerPermission}\n${trackerReadPermission}`
+      : `permissions:\n  contents: read\n  # Mint the OIDC token Workload Identity Federation exchanges (#631).\n  id-token: write\n  # Count this pull request's previous AI Review runs — the round budget (#1168).\n  actions: read\n${ledgerPermission}\n${trackerReadPermission}`;
 
   const aiReviewYml = `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten

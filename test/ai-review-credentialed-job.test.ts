@@ -597,6 +597,7 @@ describe("CRC-B12: the review action is handed the job's own token, so no Claude
     const doc = Bun.YAML.parse(generated()) as any;
     const perms = doc.jobs?.[AI_REVIEW_JOB]?.permissions ?? doc.permissions;
     expect(perms, "the workflow declares no permissions, so the token would get the repository default").toBeDefined();
-    expect(perms).toEqual({ contents: "read", "id-token": "write", actions: "read", "pull-requests": "write" });
+    // `issues: read` is #3228: the plan-evidence dry run lists the tracker, read-only.
+    expect(perms).toEqual({ contents: "read", "id-token": "write", actions: "read", "pull-requests": "write", issues: "read" });
   });
 });
