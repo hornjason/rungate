@@ -93,7 +93,8 @@ const READY_COLUMN = "Ready";
 // `number` is selected so the occupancy pass can recognise the ONE card the
 // current event is moving out of Ready (#1905). A scalar, so it costs no
 // page and nothing for BR-19 or BR-46 to weigh.
-// `id` and `issueDependenciesSummary{blockedBy}` are both SCALAR selections —
+// `id`, `assignees{totalCount}` (SC-2831: a claimed card is not named as
+// unplaced) and `issueDependenciesSummary{blockedBy}` are all SCALAR selections —
 // neither takes a `first:`, so BR-46's product is unchanged at 100 × 50 =
 // 5,000, which is **a hundred times** under GitHub's 500,000 ceiling (#1929).
 //
@@ -113,7 +114,7 @@ const BOARD_PAGE_QUERY = `query($p:ID!,$c:String){node(id:$p){... on ProjectV2{i
          id
          fieldValues(first:50){pageInfo{hasNextPage} nodes{
            ... on ProjectV2ItemFieldSingleSelectValue{name field{... on ProjectV2FieldCommon{name}}}}}
-         content{__typename ... on Issue{number state milestone{title} issueDependenciesSummary{blockedBy}}}}}}}}`;
+         content{__typename ... on Issue{number state milestone{title} assignees{totalCount} issueDependenciesSummary{blockedBy}}}}}}}}`;
 
 function arg(name: string): string | null {
   const i = process.argv.indexOf(`--${name}`);
@@ -561,7 +562,7 @@ async function main(): Promise<number> {
   // nothing able to say which was current. `blockedByOpen` is `?? null`,
   // never `?? 0` — a token that cannot see `issueDependenciesSummary` has
   // not read zero blockers, it has not read.
-  const readyIncumbents: (Incumbent & { readonly itemId: string | null })[] = [];
+  const readyIncumbents: (Incumbent & { readonly itemId: string | null; readonly assignees: number | null })[] = [];
   for (;;) {
     for (const n of page.nodes) {
       // **Occupancy counts every card in Ready, issue or not.** The lane's
@@ -618,6 +619,7 @@ async function main(): Promise<number> {
           state: n.content.state ?? null,
           boardStatus: status,
           blockedByOpen: n.content.issueDependenciesSummary?.blockedBy ?? null,
+          assignees: typeof n.content.assignees?.totalCount === "number" ? (n.content.assignees.totalCount as number) : null,
           milestone: n.content.milestone?.title ?? null,
           // Filled from the label pass below, which runs after this walk.
           labels: [],
@@ -1043,9 +1045,10 @@ async function main(): Promise<number> {
   // Selection below still runs over `scoped` — this widens the report only.
   const namedPool = [
     ...eligible,
-    // `holds` already left out a claimed card; open, issue and unblocked is the rest of "pickable".
+    // Pickable, as `work-status` reads it: an open issue, unblocked and unclaimed. An
+    // unreadable count (`null`) is not zero, so it is left out rather than named.
     ...readyIncumbents
-      .filter(c => c.typename === "Issue" && c.state === "OPEN" && c.blockedByOpen === 0)
+      .filter(c => c.typename === "Issue" && c.state === "OPEN" && c.blockedByOpen === 0 && c.assignees === 0)
       .map(c => ({
         number: c.number,
         milestone: c.milestone,

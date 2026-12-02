@@ -671,9 +671,10 @@ function heldOutBy(labels: readonly string[]): string[] {
  * unplaced cards the scope lets in, in the order Ready would pull them, and the
  * cards held out with their label. `work-status`, `board-ready`
  * and `board-mirror` all print through this, so none can say a count where
- * another names the cards. Each feeds it the same population — every open,
- * unclaimed, unblocked card, the movers and the cards already in Ready
- * (#3409) — so they name the same set.
+ * another names the cards. Each feeds it the pickable cards (open, unclaimed,
+ * unblocked) it can see — the movers and the cards already in Ready (#3409).
+ * `work-status` sees every open issue; the two writers see the board's cards,
+ * and `board-ready` on a fan-out run only the freed dependents and Ready.
  * Either list empty prints nothing for it.
  */
 export function namedScopeLines(

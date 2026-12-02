@@ -834,12 +834,12 @@
         "scripts/board-mirror.ts",
         "scripts/board-ready.ts",
         "lib/work-status.ts",
-        "lib/board-ready-fanout.ts",
         "test/work-status.test.ts",
         "test/board-ready-fanout.test.ts",
         "test/board-mirror.test.ts",
         "test/sc-binding-split.test.ts",
-        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/helpers/fake-github.ts"
       ],
       "issue": 3409
     }

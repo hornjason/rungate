@@ -926,7 +926,7 @@ export async function main(argv: string[]): Promise<number> {
         `\n  Ready lane — unblocked and unclaimed; placed phases first, then unplaced work (SC-2741, ADR-035)`,
       );
       console.log(`    Focus: ${active.why}`);
-      for (const line of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured)) console.log(line);
+      for (const line of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured)) console.log(`  ${line}`);
       console.log(`    depth: ${cap ?? "UNMEASURED"}. ${selection.why}`);
       // Under `--ready` only (#1962, round 2): this run did attempt a Ready
       // promotion, so a refusal here is a true statement about it.

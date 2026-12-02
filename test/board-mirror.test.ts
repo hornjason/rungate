@@ -1555,7 +1555,7 @@ describe("SC-2831 (#3409): board-mirror --ready names an unplaced card already i
   const lines = (writable: ReturnType<typeof item>[]) =>
     mirrorNamingLines(writable, active, "Zqengine", NO_WORK_NEXT).join("\n");
 
-  test("an unplaced Ready incumbent, which no change touches, is named beside the unplaced mover", () => {
+  test("an unplaced card is named whether it is in Ready or moves there: the population is pickable cards, not changes", () => {
     expect(lines([item(7, "Ready"), item(8, "Backlog")])).toMatch(/Unplaced issues eligible for Ready[^]*\n {4}#7 #8$/);
   });
 
