@@ -665,13 +665,14 @@ describe("CRC-B14: a reviewer run that failed before its first model call is run
     const ids = STEPS.map(s => String(s?.id ?? ""));
     const from = ids.indexOf(aiReviewRunDriftStepId(AI_REVIEW_RUNS));
     expect(from, "no drift check after run 3 before the spare").toBeGreaterThan(-1);
-    expect(ids.slice(from, from + 5)).toEqual([
+    const spareOrder = [
       aiReviewRunDriftStepId(AI_REVIEW_RUNS),
       AI_REVIEW_RETRY_DECIDE_STEP_ID,
       AI_REVIEW_RETRY_STEP_ID,
       AI_REVIEW_RETRY_KEEP_STEP_ID,
       AI_REVIEW_MERGE_STEP_ID,
-    ]);
+    ];
+    expect(spareOrder.map(id => ids.indexOf(id) - from)).toEqual([0, 1, 2, 3, 4]);
     for (const id of [AI_REVIEW_RETRY_DECIDE_STEP_ID, AI_REVIEW_RETRY_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID]) {
       expect(step(id).if, id).toBeUndefined();
     }

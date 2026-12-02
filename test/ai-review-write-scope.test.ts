@@ -65,7 +65,7 @@ import {
   buildReviewPrompt,
   vertexCiConfig,
   type VertexCiDecision,
-  AI_REVIEW_RUNS,
+  AI_REVIEW_RETRY_SLOT,
 } from "../lib/scaffold/ai-review-step";
 
 /**
@@ -233,7 +233,7 @@ describe("AC-2: the rule survives generation", () => {
       .map(s => String(s?.with?.claude_args ?? ""))
       .filter(a => a.includes("--disallowedTools"));
     // One per run (#2667), and every one carries the rule.
-    expect(args.length, "the steps handing the action a denial list are not one per run").toBe(AI_REVIEW_RUNS);
+    expect(args.length, "the steps handing the action a denial list are not one per run, and one for the spare (CRC-B14)").toBe(AI_REVIEW_RETRY_SLOT);
     for (const a of args) expect(a).toContain(AI_REVIEW_WORKSPACE_WRITE_DENY);
   });
 
@@ -807,7 +807,7 @@ describe("#824 AC-2: the reviewer's settings come from the runner, not from the 
     // Per run in the file (#2667); the args above are one run's, so once.
     expect(
       [...generated().matchAll(/--setting-sources/g)].length,
-      "the generated workflow carries a setting-source declaration other than one per run",
-    ).toBe(AI_REVIEW_RUNS);
+      "the generated workflow carries a setting-source declaration other than one per run and one for the spare (CRC-B14)",
+    ).toBe(AI_REVIEW_RETRY_SLOT);
   });
 });
