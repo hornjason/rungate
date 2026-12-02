@@ -20,6 +20,11 @@
  * variable, comments ignored), and the three places the spec states it must
  * say what that reading says. Setting the variable without editing the spec
  * reds the live case; so does putting "deployed" back.
+ *
+ * #1481 landed the prerequisite and wires the variable: the adjudicator step is
+ * handed the parent of one ballot directory per verifier invocation. The spec's
+ * three places now say wired, and the rows as they read before #1481 are kept
+ * below verbatim so the refusal of the old wording stays an executed case.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
@@ -74,6 +79,17 @@ const B4_ROW_BEFORE =
 const B6_ROW_BEFORE =
   "| **CRC-B6** — A/B the filters | CRC-B4's recorded votes — which now accumulate — and a variance control that does not read zero by construction |";
 
+/** The two Phase 2 rows as they read on main before #1481 wired the variable, verbatim. */
+const B4_ROW_UNWIRED =
+  "| **CRC-B4** — verifier quorum | the *recording* half is **built, not wired** (#1476, #1591): `lib/ai-review-jury.ts` writes per-verifier votes and the disagreement flag to the ledger when `AI_REVIEW_BALLOT_DIR` names a ballot directory, and the generated workflow sets it in no step, so in CI the jury is `null` and no vote is recorded. Unwired on purpose: a ballot one review invocation writes is a quorum of one under several names, so wiring it before the first prerequisite below would record refusals or counterfeit votes. The *deciding* half depends on `VERIFIER_GROUP_SIZE` separate review-action invocations with per-verifier writable directories, and on reading the base ref rather than the head checkout |";
+const B6_ROW_UNWIRED =
+  "| **CRC-B6** — A/B the filters | CRC-B4's recorded votes — none yet: the recording half is not wired (#1591), so the store is empty, and an empty store is UNMEASURED rather than a jury in agreement — and a variance control that does not read zero by construction |";
+
+/** The workflow with every line that SETS `name` removed; comments that mention it stay. */
+function unwired(workflow: string, name: string): string {
+  return workflow.split("\n").filter(line => !ballotWired(line, name)).join("\n");
+}
+
 function withRows(spec: string, b4: string, b6: string): string {
   return spec
     .split("\n")
@@ -93,13 +109,18 @@ describe("#1591: reading whether the workflow sets the ballot directory", () => 
     expect(ballotWired('          echo "AI_REVIEW_BALLOT_DIR=$RUNNER_TEMP/ballot" >> "$GITHUB_ENV"', AI_REVIEW_BALLOT_DIR_ENV)).toBe(true);
   });
 
-  test("the committed workflow sets it nowhere today, which is the reading the spec must state", () => {
-    // #3036: the one line naming the variable was a comment inside a generated
-    // script, and the workflow no longer carries those. So the control that
-    // the reading below is a reading is the same reader, over the same file,
-    // finding a variable the workflow does set.
+  test("the committed workflow sets it (#1481), which is the reading the spec must state", () => {
+    // #3036: generated scripts carry no comments, so a mention is not the only
+    // thing the reader can be fooled by. Control: the same reader, over the
+    // same file, finds a variable the workflow does set.
     expect(ballotWired(WORKFLOW, "AI_REVIEW_MODE")).toBe(true);
-    expect(ballotWired(WORKFLOW, AI_REVIEW_BALLOT_DIR_ENV)).toBe(false);
+    expect(ballotWired(WORKFLOW, AI_REVIEW_BALLOT_DIR_ENV)).toBe(true);
+    // Control: with the setting lines removed the reader reads unwired. The
+    // generated workflow carries no comments (#3036), so nothing is left to
+    // name the variable; that lines WERE removed is what the length shows.
+    const without = unwired(WORKFLOW, AI_REVIEW_BALLOT_DIR_ENV);
+    expect(without.length).toBeLessThan(WORKFLOW.length);
+    expect(ballotWired(without, AI_REVIEW_BALLOT_DIR_ENV)).toBe(false);
   });
 });
 
@@ -114,8 +135,14 @@ describe("#1591: the spec says what the workflow does", () => {
     expect(found).toContain("CRC-B6's Phase 2 row says CRC-B4's votes now accumulate");
   });
 
-  test("wiring the variable without editing the spec is refused", () => {
-    const wired = `${WORKFLOW}\n        env:\n          ${AI_REVIEW_BALLOT_DIR_ENV}: \${{ runner.temp }}/ballot\n`;
-    expect(wiringDisagreements(SPEC, ballotWired(wired, AI_REVIEW_BALLOT_DIR_ENV)).length).toBeGreaterThan(0);
+  test("wiring the variable without editing the spec is refused: the rows as they read before #1481, each by name", () => {
+    const found = wiringDisagreements(withRows(SPEC, B4_ROW_UNWIRED, B6_ROW_UNWIRED), ballotWired(WORKFLOW, AI_REVIEW_BALLOT_DIR_ENV));
+    expect(found).toContain("CRC-B4's Phase 2 row says not wired, and the workflow sets the ballot directory");
+    expect(found).toContain("CRC-B6's Phase 2 row says the votes are not wired, and the workflow sets the ballot directory");
+  });
+
+  test("unwiring the workflow without editing the spec is refused", () => {
+    const without = unwired(WORKFLOW, AI_REVIEW_BALLOT_DIR_ENV);
+    expect(wiringDisagreements(SPEC, ballotWired(without, AI_REVIEW_BALLOT_DIR_ENV)).length).toBeGreaterThan(0);
   });
 });

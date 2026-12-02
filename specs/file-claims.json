@@ -490,6 +490,15 @@
       "issue": 3257
     },
     {
+      "owner": "w/3334-rg-w59",
+      "paths": [
+        "docs/adr/ADR-032-codeql-is-the-separate-security-pass.md",
+        "lib/scaffold/security-review-workflow.ts",
+        "test/security-review-workflow.test.ts"
+      ],
+      "issue": 3334
+    },
+    {
       "owner": "w/3244-rg-w58",
       "paths": [
         "test/distribution-contents-refusal.test.ts",
@@ -876,6 +885,24 @@
       "issue": 3423
     },
     {
+      "owner": "w/1481-rg-w111",
+      "paths": [
+        ".github/workflows/ai-review.yml",
+        "lib/scaffold/ai-review-step.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/action-pin-parity.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-model-alias.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/ai-review-verifier-group.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/crc-b4-ballot-wiring.test.ts",
+        "test/ai-review-workflow-size.test.ts"
+      ],
+      "issue": 1481
+    },
+    {
       "owner": "w/3409-rg-w109",
       "paths": [
         "scripts/board-mirror.ts",
@@ -889,6 +916,18 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/2895-rg-w116",
+      "paths": [
+        "lib/scaffold/adr-accepted-workflow.ts",
+        "lib/scaffold/specs-placed-workflow.ts",
+        "test/adr-accepted-workflow.test.ts",
+        ".github/workflows/adr-accepted.yml",
+        "templates/process/adr-template.md",
+        "docs/adr/TEMPLATE.md"
+      ],
+      "issue": 2895
     }
   ]
 }
