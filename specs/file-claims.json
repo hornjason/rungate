@@ -984,6 +984,15 @@
       "issue": 2895
     },
     {
+      "owner": "w/3447-rg-w132",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3447
+    },
+    {
       "owner": "w/3441-rg-w128",
       "paths": [
         "lib/finding-jury.ts",
