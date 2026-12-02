@@ -347,7 +347,8 @@ const unquote = (w: string): string => w.replace(/^(["'])(.*)\1$/, '$2');
 
 function runsCommand(bash: string, commands: string[]): boolean {
   const segments = commandWordSegments(bash);
-  const shell = segments.some((seg) => SHELL_HEADS.has(seg[0]));
+  // A heredoc body is stripped from the segments; any head that may read it as commands (a shell, ssh, docker exec -i …) sees it whole.
+  const shell = segments.some((seg) => SHELL_HEADS.has(seg[0]) || (/<<-?\s*['"]?\w/.test(bash) && !TEXT_ONLY_HEADS.has(seg[0])));
   const flat = bash.replace(/["']/g, ' ');
   const bounded = (words: string[], text: string): boolean => {
     const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
