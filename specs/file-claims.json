@@ -899,6 +899,16 @@
       "issue": 2892
     },
     {
+      "owner": "w/3423-rg-w114",
+      "paths": [
+        "scripts/hand-edits.ts",
+        "test/hand-edits-script.test.ts",
+        "lib/hand-edits.ts",
+        "test/hand-edits.test.ts"
+      ],
+      "issue": 3423
+    },
+    {
       "owner": "w/2923-rg-w110",
       "paths": [
         "lib/scaffold/ai-review-step.ts",
@@ -943,6 +953,21 @@
       "issue": 3409
     },
     {
+      "owner": "w/2942-rg-w117",
+      "paths": [
+        "workflows/ship.js",
+        "workflows/ship.run.js",
+        "lib/interpreters.ts",
+        "lib/bash-write-guard.ts",
+        "lib/test-case-bodies.ts",
+        "hooks/TopLevelCdGuard.hook.ts",
+        "test/retired-names.test.ts",
+        "test/compliance-report.test.ts",
+        "test/unit/hill-climb-receipt.test.ts"
+      ],
+      "issue": 2942
+    },
+    {
       "owner": "w/3224-rg-w113",
       "paths": [
         "lib/scaffold/criterion-label-workflow.ts",
@@ -978,6 +1003,15 @@
         "docs/adr/TEMPLATE.md"
       ],
       "issue": 2895
+    },
+    {
+      "owner": "w/3447-rg-w132",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3447
     },
     {
       "owner": "w/3441-rg-w128",

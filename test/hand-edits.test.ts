@@ -61,6 +61,19 @@ describe("#1722: the verdict", () => {
   const SINCE = "2026-11-18T10:00:00Z";
   const ID = { account: BOT, since: SINCE };
 
+  test("#3423: a since written with an offset compares as an instant, not as a string", () => {
+    const id = { account: BOT, since: "2026-11-22T19:27:32+02:00" };
+    const v = handEditVerdict(
+      [
+        write({ at: "2026-11-22T20:00:00Z" }),
+        write({ kind: "body edited", detail: "", actor: "someone", at: "2026-11-22T18:30:00Z" }),
+      ],
+      id,
+      null,
+    );
+    expect(v.status).toBe("short");
+  });
+
   test("no pipeline account is UNMEASURED, and says which key to set", () => {
     const v = handEditVerdict([write()], { account: null, since: SINCE }, null);
     expect(v.status).toBe("unmeasured");
