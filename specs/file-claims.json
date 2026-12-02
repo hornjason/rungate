@@ -966,6 +966,17 @@
         "test/finding-jury.test.ts"
       ],
       "issue": 3441
+    },
+    {
+      "owner": "w/3116-rg-w138",
+      "paths": [
+        "lib/model-pins.ts",
+        "lib/intake-sources.ts",
+        "test/model-pins.test.ts",
+        "scripts/intake.ts",
+        "test/intake-sources.test.ts"
+      ],
+      "issue": 3116
     }
   ]
 }
