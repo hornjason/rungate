@@ -41,7 +41,7 @@
  * Every input is passed in or served from 127.0.0.1, so the file is offline.
  * The live reading is `test/published-artifact.test.ts`'s.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -170,7 +170,16 @@ async function runScript(treeBody: string, served: Buffer | null) {
 }
 
 describe("CRC-M15: the refusal is run by the release, and refuses by name", () => {
-  const published = tarball(fixture("pub", "export const a = 1;\n"));
+  let published: Buffer;
+  const made: string[] = [];
+  beforeAll(() => {
+    const pub = fixture("pub", "export const a = 1;\n");
+    made.push(pub);
+    published = tarball(pub);
+  });
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
 
   test("a tarball at the same version with different bytes exits non-zero, naming rungate@1.2.3", async () => {
     const r = await runScript("export const a = 2;\n", published);
@@ -196,10 +205,20 @@ describe("CRC-M15: the refusal is run by the release, and refuses by name", () =
     const stepAt = yml.indexOf("- name: Contents");
     expect(publishAt, "the Publish step moved or was renamed").toBeGreaterThan(-1);
     expect(stepAt, "no release step runs the content refusal").toBeGreaterThan(publishAt);
-    const step = yml.slice(stepAt);
+    // The step is the text from its name to the next step (or the file's end).
+    const rest = yml.slice(stepAt + 1);
+    const next = rest.search(/\n {6}- /);
+    const step = next === -1 ? rest : rest.slice(0, next);
     expect(step).toContain('bun scripts/check-distribution-currency.ts --version "$VERSION"');
+    expect(step).toContain("set -euo pipefail");
+    // Each of these would let a refusal through while the command string stays present.
     expect(step).not.toContain("continue-on-error");
-    // Every refusal inside the step must end the job: the loop falls through to exit 1.
+    expect(step).not.toContain("|| true");
+    expect(step).not.toMatch(/^\s*if:/m);
+    // The only success exit is inside the `if` that ran the script; the loop falls through to exit 1.
+    const exits = [...step.matchAll(/\bexit (\d+)/g)].map(m => m[1]);
+    expect(exits).toEqual(["0", "1"]);
+    expect(step).toMatch(/if bun scripts\/check-distribution-currency\.ts --version "\$VERSION"; then exit 0; fi/);
     expect(step.trimEnd().endsWith("exit 1")).toBe(true);
   });
 });
