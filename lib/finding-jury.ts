@@ -562,7 +562,8 @@ export interface DemotionReading {
  * Should the group's votes demote the finding?
  *
  * Demote only when the ballot is complete, its verifiers are distinct, the
- * group is at least `VERIFIER_DEMOTE_QUORUM` large, and **every** verifier said
+ * group is at least the configured `demoteQuorum` large (itself refused below
+ * `VERIFIER_DEMOTE_QUORUM`), and **every** verifier said
  * the finding is not real. Anything the rule cannot count is UNMEASURED and
  * does not demote, so a short or counterfeit ballot keeps the finding. Pure:
  * nothing calls it yet, so a voted-down finding still blocks.
@@ -570,7 +571,7 @@ export interface DemotionReading {
 export function demotionReading(votes: readonly VerifierVote[], config: DemotionConfig = {}): DemotionReading {
   const groupSize = config.groupSize ?? VERIFIER_GROUP_SIZE;
   const demoteQuorum = config.demoteQuorum ?? VERIFIER_DEMOTE_QUORUM;
-  const falseVotes = votes.filter(v => !v.real).length;
+  const falseVotes = votes.filter(v => v.real !== true).length;
   const base = { votes: votes.length, falseVotes, demoteQuorum, groupSize, ballot: [...votes] };
   const unmeasuredReasons: string[] = [];
 
