@@ -276,6 +276,47 @@ function firstCommandName(segment: string): string | null {
   return null;
 }
 
+/** Wrappers whose next word is the command they run (#3044). */
+const COMMAND_WRAPPERS = new Set([...PREFIXES, 'sudo', 'env']);
+
+/**
+ * The command words of every top-level segment of a command, for a caller that
+ * asks "was command X run?" (#3044). Each entry is one segment's words with
+ * wrappers (`sudo`, `command`, `env`), inline assignments and shell keywords
+ * dropped, and the first word reduced to its name (`/bin/rm` is `rm`).
+ *
+ * Uses the splitter above, so a quoted argument is never a command word:
+ * `grep "rm" lib/` yields `[['grep', '"rm"', 'lib/']]`. A parenthesised group
+ * is read through, because for this question `(cd x && rm y)` runs `rm`.
+ */
+export function commandWordSegments(command: string): string[][] {
+  const out: string[][] = [];
+  const body = stripHeredocBodies(command);
+  for (const segment of topLevelSegments(body)) {
+    const text = segment.trim();
+    if (text.startsWith('(')) {
+      const inner = text.replace(/^\(+/, '').replace(/\)+$/, '');
+      out.push(...commandWordSegments(inner));
+      continue;
+    }
+    const tokens = text.split(/\s+/).filter(Boolean);
+    let i = 0;
+    let afterWrapper = false;
+    for (; i < tokens.length; i++) {
+      const raw = tokens[i];
+      if (ASSIGNMENT.test(raw)) continue;
+      const name = commandName(raw);
+      if (LEADING_KEYWORDS.has(name)) continue;
+      if (COMMAND_WRAPPERS.has(name)) { afterWrapper = true; continue; }
+      if (afterWrapper && raw.startsWith('-')) continue;
+      break;
+    }
+    if (i >= tokens.length) continue;
+    out.push([commandName(tokens[i]), ...tokens.slice(i + 1)]);
+  }
+  return out;
+}
+
 /**
  * The refusal text. It names `git -C <path>` and the subshell form, because a
  * refusal that does not say what to do instead gets worked around rather than

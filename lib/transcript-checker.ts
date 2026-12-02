@@ -12,6 +12,7 @@ import { basename, join } from "path";
 import { harnessRootFor } from "./paths.js";
 import { stripJsComments } from "./strip-js-comments.js";
 import type { Directive } from "./directive-extractor.js";
+import { commandWordSegments } from "./top-level-cd.js";
 import { checkCanaries, type CanaryDefinition, type CanaryReport } from "./canary.js";
 // COMP-2's limit is the guard's limit. One number, one owner.
 //
@@ -318,6 +319,20 @@ export function forbiddenCommandsIn(text: string): string[] {
   return [...out];
 }
 
+/**
+ * Whether a Bash call RUNS one of the commands, matched by command word (#3044):
+ * the command's words must be the leading words of a top-level segment. A
+ * substring match graded `perform` as `rm` and `make rebuild-docs` as `make
+ * rebuild`; a quoted argument is not a command either.
+ */
+function runsCommand(bash: string, commands: string[]): boolean {
+  const segments = commandWordSegments(bash);
+  return commands.some((c) => {
+    const words = c.split(/\s+/);
+    return segments.some((seg) => words.every((w, i) => seg[i] === w));
+  });
+}
+
 function checkNeverDirective(d: Directive, bashes: string[], toolCalls: ToolCall[]): ComplianceResult {
   const textLower = d.text.toLowerCase();
 
@@ -360,7 +375,7 @@ function checkNeverDirective(d: Directive, bashes: string[], toolCalls: ToolCall
   // what gets grepped for. This is what the `make rebuild` arm used to be.
   const forbidden = forbiddenCommandsIn(d.text);
   if (forbidden.length > 0) {
-    const hits = bashes.filter((b) => forbidden.some((c) => b.includes(c)));
+    const hits = bashes.filter((b) => runsCommand(b, forbidden));
     return {
       directive: d,
       status: hits.length === 0 ? "FOLLOWED" : "VIOLATED",
