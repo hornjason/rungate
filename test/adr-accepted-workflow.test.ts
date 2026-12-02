@@ -443,9 +443,20 @@ describe("#2239: the board steps run whether or not an earlier step refused", ()
     // `!cancelled()` on every step, where a refused plan-spec would hand
     // plan-issues milestones that do not exist.
     const plan = steps.filter(s => /plan-spec |plan-issues --decompose|plan-issues --place|plan-deps /.test(runOf(s)));
-    // plan-spec twice (engine spec, then each family, #2895), decompose, place, plan-deps.
-    expect(plan).toHaveLength(5);
+    // plan-spec twice (engine spec, then each family, #2895), decompose, place, plan-deps twice (engine prefix, then each family).
+    expect(plan).toHaveLength(6);
     for (const s of plan) expect(s.if).toBe("steps.accepted.outputs.any == 'true'");
+  });
+});
+
+describe("#2895 review: links follow --place into every opted-in family", () => {
+  test("a plan-deps loop over families.tsv runs after --place, not only the engine prefix", () => {
+    const steps: any[] = (Bun.YAML.parse(generated()) as any).jobs[ADR_ACCEPTED_JOB].steps;
+    const at = (re: RegExp) => steps.findIndex(s => re.test(String(s.run ?? "")));
+    const place = at(/plan-issues --place/);
+    const loop = steps.findIndex(s => /families\.tsv/.test(String(s.run ?? "")) && /plan-deps /.test(String(s.run ?? "")));
+    expect(place).toBeGreaterThan(-1);
+    expect(loop).toBeGreaterThan(place);
   });
 });
 

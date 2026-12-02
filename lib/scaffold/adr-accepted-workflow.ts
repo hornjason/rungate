@@ -468,6 +468,11 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
     c => `${c} plan-spec "$spec" --repo "$GITHUB_REPOSITORY" --prefix "$prefix" --write`,
     "plan-spec",
   );
+  const familyLinks = buildFamilyLoop(
+    opts.version,
+    c => `${c} plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$prefix" --write`,
+    "plan-deps",
+  );
   const envValue = (i: BoardInput) => JSON.stringify(i.value ?? "");
   const refusal =
     missing.length === 0
@@ -602,6 +607,15 @@ ${indent(familyMilestones)}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: ${cli} plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$PREFIX" --write
+
+      # --place can move an issue into any opted-in family's phase, so each
+      # family's links are written after it, as specs-placed.yml does.
+      - name: Phase-order links for each opted-in family
+        if: steps.accepted.outputs.any == 'true'
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+${indent(familyLinks)}
 
       # The board steps. THE SECRET IS \`RUNGATE_PROJECT_TOKEN\`: board-init and
       # board-mirror read it as GITHUB_TOKEN, board-ready as BOARD_PROJECT_TOKEN.
