@@ -694,13 +694,13 @@ describe("a reading, not a reaper", () => {
   test("git is only ever asked read-only questions", () => {
     const src = codeOnly(readFileSync(SCRIPT, "utf-8"));
     const calls = [...src.matchAll(/censusGit\(\s*\[([^\]]*)\]/g)];
-    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(2);
+    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(3);
     const verbs = calls.map(m =>
       [...m[1].matchAll(/"([^"]+)"/g)]
         .map(x => x[1])
         .filter(x => !x.startsWith("-"))[0],
     );
-    expect(verbs.sort()).toEqual(["status", "worktree"]);
+    expect(verbs.sort()).toEqual(["ls-files", "status", "worktree"]);
     // `worktree` has destructive verbs; this one only ever lists.
     expect(src).toContain('"worktree", "list", "--porcelain"');
   });
@@ -1051,17 +1051,17 @@ describe("#3407: readPullRequests uses `gh api --paginate`, not a limited GraphQ
    * resolves `gh` from the PATH it started with, not from later edits to
    * `process.env`).
    */
-  function withGh(body: string, run: (argvFile: string, read: (repo: string | null) => ReturnType<typeof readPullRequests>) => void) {
+  function withGh(body: string, run: (argvFile: string, read: (repo: string | null, cwd?: string) => ReturnType<typeof readPullRequests>) => void) {
     const bin = scratchDir("gh");
     const argvFile = join(bin, "argv.txt");
-    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" > "${argvFile}"\n${body}\n`);
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" > "${argvFile}"\npwd >> "${argvFile}"\n${body}\n`);
     chmodSync(join(bin, "gh"), 0o755);
-    const read = (repo: string | null) =>
+    const read = (repo: string | null, cwd?: string) =>
       JSON.parse(
         execFileSync(
           "bun",
           ["-e", `import { readPullRequests } from ${JSON.stringify(SCRIPT)};` +
-            `console.log(JSON.stringify(readPullRequests(${JSON.stringify(repo)})))`],
+            `console.log(JSON.stringify(readPullRequests(${JSON.stringify(repo)}, ${JSON.stringify(cwd)})))`],
           { encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
         ),
       );
@@ -1084,6 +1084,14 @@ describe("#3407: readPullRequests uses `gh api --paginate`, not a limited GraphQ
     withGh("exit 0", (argvFile, read) => {
       read(null);
       expect(readFileSync(argvFile, "utf-8")).toContain("repos/{owner}/{repo}/pulls?state=all");
+    });
+  });
+
+  test("the placeholder is resolved from the census's own checkout, not the caller's directory", () => {
+    withGh("exit 0", (argvFile, read) => {
+      const other = realpathSync(scratchDir("other-checkout"));
+      read(null, other);
+      expect(readFileSync(argvFile, "utf-8").split("\n")[1]).toBe(other);
     });
   });
 

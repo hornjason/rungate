@@ -24,7 +24,7 @@
 import { describe, test, expect, afterAll, setDefaultTimeout } from "bun:test";
 import { execFileSync, spawnSync } from "child_process";
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
+  appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -387,6 +387,19 @@ describe("#3407: a merged or on-main worktree that is clean, unheld and 2h old i
       ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS, grace: { ms: 2 * HOUR, liveDirs: [] },
     });
     expect(again.census.rows.find(r => r.path === bare)?.verdict).toBe("ABANDONED");
+  });
+
+  test("a worktree holding an ignored file (a .env.local) keeps the 7d age: git worktree remove would delete it", () => {
+    const w = repoWithLandedWorktrees("ignored");
+    appendFileSync(join(w.repo, ".git", "info", "exclude"), ".env.local\n");
+    writeFileSync(join(w.done, ".env.local"), "SECRET=1\n");
+    age(w.done, 3 * HOUR);
+    const { census: c, outcome } = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS, grace: { ms: 2 * HOUR, liveDirs: [w.live] },
+    });
+    expect(c.rows.find(r => r.path === w.done)?.verdict).toBe("IN_USE");
+    expect(outcome.removed).not.toContain(w.done);
+    expect(existsSync(join(w.done, ".env.local"))).toBe(true);
   });
 
   test("a live session is found by its working directory, or by a name matching the worktree", () => {

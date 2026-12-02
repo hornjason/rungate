@@ -354,6 +354,23 @@ export function cleanReading(dir: string): Measured<{ clean: boolean; entries: n
   return took({ clean: lines.length === 0, entries: lines.length });
 }
 
+/**
+ * Ignored files that `git status --porcelain` never lists and `git worktree
+ * remove` deletes without a word (a `.env.local`, local notes). The short
+ * grace refuses a worktree holding any, apart from `node_modules/`, which an
+ * install rebuilds. A listing that fails reads as "holds some": the grace is
+ * for rows we are sure about. (#3420 round 2)
+ */
+export function holdsIgnoredWork(dir: string): boolean {
+  let out: string;
+  try {
+    out = censusGit(["--no-optional-locks", "-C", dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]);
+  } catch {
+    return true;
+  }
+  return out.split("\n").some(l => l.trim() !== "" && !l.startsWith("node_modules/"));
+}
+
 /* ------------------------------------------------------------------ *
  * Reading 3 — does any process hold a file under it?
  * ------------------------------------------------------------------ */
@@ -767,7 +784,7 @@ export function census(records: WorktreeRecord[], opts: CensusOptions): CensusRe
       ? took(held.get(dir) ?? [])
       : couldNotRead(opts.lsof.why);
     let ageMs = opts.olderThanMs;
-    if (opts.grace && merge.measured && MERGED_CLASS.has(merge.value.state) && !liveIn(dir, opts.grace.liveDirs, opts.grace.liveNames)) {
+    if (opts.grace && merge.measured && MERGED_CLASS.has(merge.value.state) && !liveIn(dir, opts.grace.liveDirs, opts.grace.liveNames) && !holdsIgnoredWork(record.path)) {
       const graceMs = Math.min(opts.grace.ms, opts.olderThanMs);
       const mergedAt = index?.get(record.branch ?? "")?.merged?.mergedAt;
       const mergedAtMs = mergedAt ? Date.parse(mergedAt) : NaN;
@@ -958,7 +975,7 @@ export function readWorktreeList(repo: string): string {
  * Still one logical read and not one per worktree. The failure reason is the
  * first line of `gh`'s own stderr, so a log says why the read failed.
  */
-export function readPullRequests(repoFlag: string | null): Measured<PullRequest[]> {
+export function readPullRequests(repoFlag: string | null, cwd?: string): Measured<PullRequest[]> {
   const endpoint = `repos/${repoFlag ?? "{owner}/{repo}"}/pulls?state=all&per_page=100`;
   // Same-repository branches only: a fork's `head.ref` can collide with a local
   // branch name. REST lists newest first and `indexPullRequests` keeps the last
@@ -972,6 +989,9 @@ export function readPullRequests(repoFlag: string | null): Measured<PullRequest[
       encoding: "utf-8",
       stdio: ["pipe", "pipe", "pipe"],
       maxBuffer: 256 * 1024 * 1024,
+      // The `{owner}/{repo}` placeholder resolves from gh's directory, so a
+      // census of another checkout must read that checkout's repository.
+      cwd,
     });
   } catch (e) {
     const err = e as { stderr?: string; message?: string };
@@ -1011,7 +1031,7 @@ export function main(argv: string[]): number {
     maxEntries: args.maxEntries,
     nowMs: Date.now(),
     pulls: args.gh
-      ? readPullRequests(args.ghRepo)
+      ? readPullRequests(args.ghRepo, args.repo)
       : couldNotRead<PullRequest[]>("--no-gh was passed, so no pull request was consulted"),
     lsof: readLsof(),
   });
