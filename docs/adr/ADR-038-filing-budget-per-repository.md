@@ -35,6 +35,7 @@ On top of the per-run cap, the gate refuses (`OVER_CAP`) a filing once `REPO_FIL
 ## Not decided here
 
 - **Whether `criterion-successor` filings count.** They do not go through this gate's hook path today (#3350), so this budget does not bound them. #3350 decides that.
+- **Unkeyed sessions.** A filing with no `CLAUDE_CODE_SESSION_ID` has a null key, which `releaseAllowance` cannot give back. Counting it would let a refused or failed filing hold the budget for 24h with nothing filed, so the repository budget does not count it; the per-run cap still does. The cost is that a manual shell with the variable unset is not bounded by the repository budget. Every Claude session sets the variable. The alternatives are refusing unkeyed filings when an origin is present, or minting a releasable identity (pid plus nonce) for them; either is Jason's call.
 - **The number.** 24 is a first reading. If the `drain-direction` row in agent-workbench's readout does not fall under 1 within a week, lower it by editing the constant and this line.
 
 ## Criteria

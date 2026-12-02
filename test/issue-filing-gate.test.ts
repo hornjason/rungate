@@ -4298,6 +4298,21 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(r.rows[0].origin).toBe("hornjason/pai-harness");
   });
 
+  test("FG-319: a --repo target the resolver cannot read is charged to what it names, never to the checkout's origin (#3286)", async () => {
+    const named = "ghe.example.com/acme/tools";
+    const elsewhere: RemoteReading = { url: "https://github.com/acme/app.git", error: null, missing: false };
+    const r = await filingGate(`${second} --repo ${named}`, {
+      projectRoot: freshRun(),
+      now: AT,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => [],
+      appendLedger: () => true,
+      readTarget: async () => onPr,
+      readRemote: () => elsewhere,
+    });
+    expect(r.rows[0].origin, "keyed by its own spelling, not acme/app").not.toBe("acme/app");
+  });
+
   test("FG-316: the repository budget is the 24h window, and a released reservation gives its place back", async () => {
     const spent: FilingLedgerRow[] = [];
     for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
