@@ -4297,6 +4297,22 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(await refuses([...spent, released]), "a released reservation frees one place").toBeNull();
 
 
+    // The budget is the repository the issue LANDS in. A checkout re-pointed at
+    // a fresh origin keeps filing to the real tracker through `--repo`, and it
+    // is the real tracker's count that refuses it (both reviews of #3286).
+    const repointed: RemoteReading = { url: "https://github.com/x/fresh-slug.git", error: null, missing: false };
+    const viaRepo = await filingGate(`${second} --repo hornjason/pai-harness`, {
+      projectRoot: freshRun(),
+      now: AT,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => spent,
+      appendLedger: () => true,
+      readTarget: async () => onPr,
+      readRemote: () => repointed,
+    });
+    expect(viaRepo.rows[0].refusal, "a fresh origin does not bring a fresh budget").toBe("OVER_CAP");
+    expect(viaRepo.rows[0].origin).toBe("hornjason/pai-harness");
+
     // The reservation stage reads the same budget from its own re-read, so a
     // filing in flight in ANOTHER checkout loses the race here even when the
     // pre-read allowed it. Each worker below is a different run of one origin.

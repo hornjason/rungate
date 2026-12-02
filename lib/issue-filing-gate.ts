@@ -4018,8 +4018,18 @@ export async function filingGate(
   let spent = uncountable ? 0 : intentsInRun(priorRows ?? [], run, nowMs);
   // The repository-wide count (#3286): every checkout's live intents against
   // the same origin, beside the per-run one and never instead of it.
-  const origin = reading.repo ?? NON_CHECKOUT_RUN;
-  let repoSpent = uncountable ? 0 : repoIntents(priorRows ?? [], origin, nowMs).length;
+  //
+  // **Keyed by the repository the issue LANDS in, not by the checkout's own
+  // origin** (both reviews of #3286): a worker that re-pointed `origin` at a
+  // fresh slug would otherwise mint a fresh budget while `--repo` kept filing
+  // to the real tracker. A clause with no `--repo` lands where the checkout's
+  // origin points, which is what `gh` resolves, so that is its key.
+  const checkoutOrigin = reading.repo ?? NON_CHECKOUT_RUN;
+  const budgetKeyFor = (target: string | null): string =>
+    target === null ? checkoutOrigin : (repoSlug(target) ?? checkoutOrigin);
+  const emittedInCommand = new Map<string, number>();
+  const repoSpentFor = (key: string): number =>
+    (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);
   // One binding for the UNMEASURED_CAP sentence, because there are now two
   // ways to be uncountable and they name different things to repair: a
   // ledger nobody can read, and a run nobody could resolve.
@@ -4229,6 +4239,8 @@ export async function filingGate(
       notes.push(queueCeilingNote(queuedBy, clauseCap, cap));
     }
     const runOver = spent >= clauseCap;
+    const origin = budgetKeyFor(attempt.repo);
+    const repoSpent = repoSpentFor(origin);
     const repoOver = repoSpent >= REPO_FILINGS_PER_DAY;
     const capped = uncountable || ((runOver || repoOver) && !planned.planned);
     const verdict: FilingAdjudication =
@@ -4325,7 +4337,7 @@ export async function filingGate(
     if (cleared) {
       if (!planned.planned) {
         spent += 1;
-        repoSpent += 1;
+        emittedInCommand.set(origin, (emittedInCommand.get(origin) ?? 0) + 1);
       }
       siblings.push({ ...finding, id: String(index) });
       siblingTitles.set(String(index), attempt.title);
