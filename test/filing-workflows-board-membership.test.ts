@@ -29,9 +29,11 @@ function isFilingStep(step: Step): boolean {
 
 /** A step that puts issues on the board under the board's token: board-init --write, or the add mutation. */
 function isMembershipStep(step: Step): boolean {
-  const run = String(step.run ?? "");
-  const holdsBoardToken = String(step.env?.GITHUB_TOKEN ?? "").includes("RUNGATE_PROJECT_TOKEN");
-  return holdsBoardToken && (/\bboard-init\b[^\n]*--write\b/.test(run) || run.includes("addProjectV2ItemById"));
+  const run = String(step.run ?? "").replace(/\\\n/g, " ");
+  // Exactly the board secret: a `|| secrets.GITHUB_TOKEN` fallback cannot write a project.
+  const holdsBoardToken = /^\$\{\{\s*secrets\.RUNGATE_PROJECT_TOKEN\s*\}\}$/.test(String(step.env?.GITHUB_TOKEN ?? "").trim());
+  // The mutation call itself, not a name that survives in an error message.
+  return holdsBoardToken && (/\bboard-init\b[^\n]*--write\b/.test(run) || /\baddProjectV2ItemById\(input:/.test(run));
 }
 
 /** Every filing step with no membership step after it, as "<file>: <step name>". */
@@ -46,7 +48,7 @@ function unmemberedFilings(jobs: Record<string, { steps?: Step[] }>, file: strin
   return out;
 }
 
-const files = readdirSync(WORKFLOWS).filter(f => f.endsWith(".yml")).sort();
+const files = readdirSync(WORKFLOWS).filter(f => /\.ya?ml$/.test(f)).sort();
 const parsed = files.map(f => ({ file: f, doc: Bun.YAML.parse(readFileSync(join(WORKFLOWS, f), "utf-8")) as any }));
 
 describe("#3453: every workflow that files issues puts them on the board afterwards", () => {
@@ -70,6 +72,13 @@ describe("#3453: every workflow that files issues puts them on the board afterwa
     expect(unmemberedFilings({ j: { steps: [continued] } }, "w.yml")).toEqual(["w.yml: cont"]);
     expect(unmemberedFilings({ j: { steps: [member, filing] } }, "w.yml")).toEqual(["w.yml: file"]);
     expect(unmemberedFilings({ j: { steps: [filing, member] } }, "w.yml")).toEqual([]);
+    // a continued board-init, a stubbed add whose error text keeps the name, and a fallback token
+    const contMember: Step = { ...member, run: "bunx rungate@1 board-init --repo r \\\n  --write" };
+    expect(unmemberedFilings({ j: { steps: [filing, contMember] } }, "w.yml")).toEqual([]);
+    const stub: Step = { ...member, run: 'item="stub"; echo "addProjectV2ItemById gave no item"' };
+    expect(unmemberedFilings({ j: { steps: [filing, stub] } }, "w.yml")).toEqual(["w.yml: file"]);
+    const fallback: Step = { ...member, env: { GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN || secrets.GITHUB_TOKEN }}" } };
+    expect(unmemberedFilings({ j: { steps: [filing, fallback] } }, "w.yml")).toEqual(["w.yml: file"]);
     // the job's own token cannot write a project
     expect(unmemberedFilings({ j: { steps: [filing, { ...member, env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" } }] } }, "w.yml")).toEqual(["w.yml: file"]);
   });
