@@ -151,8 +151,9 @@ At 45 finished CI runs a day that is 144 × 45 ≈ 6,480 calls.
 
 ### 3. The pinned status issue — 145 runs a day
 
-One issue event fans out: `status-issue.yml` runs on the event itself and again
-when each of the three board workflows that the same event started completes.
+One issue event fanned out (as measured; #3385 removed the `workflow_run`
+trigger afterwards): `status-issue.yml` ran on the event itself and again
+when each of the three board workflows that the same event started completed.
 `cancel-in-progress` then cancels most of them — 106 of 145 — after each has
 done a full-history checkout (`fetch-depth: 0`) and a `bun install`. The run
 that survives makes 21 GitHub calls to render: 17 GraphQL requests through

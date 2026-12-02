@@ -9,9 +9,10 @@
  *   bun scripts/status-view.ts --publish <f> --repo owner/name
  *                                                     write <f> into the pinned issue
  *
- * `.github/workflows/status-issue.yml` runs the second and third on every
- * change. Reading and writing are separate invocations so the board token,
- * which the read needs, is never held by the step that writes (ADR-013).
+ * `.github/workflows/status-issue.yml` runs the second and third on a push to
+ * main, an issue event that changes progress, or a dispatch. Reading and
+ * writing are separate invocations so the board token, which the read needs,
+ * is never held by the step that writes (ADR-013).
  *
  * ## It follows the plan, not a name
  *
@@ -450,7 +451,7 @@ function render(v: StatusView, f: Fmt, markdown: boolean): string {
   if (markdown) {
     out.push(STATUS_MARKER);
     out.push(
-      `> Rewritten from live readings by \`scripts/status-view.ts\` on every change. Do not edit by hand; ` +
+      `> Rewritten from live readings by \`scripts/status-view.ts\` on each push to main and progress-changing issue event; a Ready-lane move shows at the next one. Do not edit by hand; ` +
         `edits are overwritten. Read at ${v.generatedAt}${v.commit ? ` from \`${v.commit.slice(0, 8)}\`` : ""}.`,
     );
   } else {
@@ -739,7 +740,7 @@ export function gather(
 /**
  * Every open issue in a milestone, with its open blockers and assignees
  * (#2330). One paged GraphQL read rather than a blocked-by call per issue:
- * the workflow runs this on every issue event.
+ * the workflow runs this on each progress-changing issue event.
  */
 const PHASE_ISSUES_QUERY =
   "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){" +
