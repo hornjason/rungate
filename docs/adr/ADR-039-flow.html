@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-039 — Rungate is split into packages along its import closures (dry run)</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ee; --dim:#8b93a7;
+          --hand:#f0b429; --auto:#3ecf8e; --judge:#7aa2f7; --warn:#f7768e; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:32px 0 12px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; }
+  .sub { color:var(--dim); margin:0 0 18px; }
+  .legend { display:flex; gap:18px; flex-wrap:wrap; font-size:13px; color:var(--dim); }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+  .hand{background:var(--hand)} .auto{background:var(--auto)} .judge{background:var(--judge)}
+  ol.timeline { list-style:none; padding:0; margin:0; border-left:2px solid var(--line); }
+  ol.timeline li { position:relative; padding:8px 0 14px 22px; }
+  ol.timeline li::before { content:""; position:absolute; left:-7px; top:14px; width:12px; height:12px; border-radius:50%; background:var(--c); }
+  .tag { font-size:11px; font-weight:700; padding:1px 7px; border-radius:9px; margin-right:8px; color:#0f1115; background:var(--c); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card .sc { font-size:12px; color:var(--judge); font-weight:700; }
+  .card .t { font-weight:600; margin:4px 0 8px; }
+  .card .f { font-size:12px; color:var(--dim); font-family:ui-monospace, Menlo, monospace; word-break:break-all; }
+  .card .b { font-size:12px; color:var(--hand); margin-top:8px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:720px) { .cols { grid-template-columns:1fr; } }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .box h3 { margin:0 0 8px; font-size:14px; }
+  .big { font-size:30px; font-weight:700; } .warn { color:var(--warn); } .ok { color:var(--auto); }
+  ul { margin:6px 0 0; padding-left:18px; } li { margin:3px 0; }
+  .sim { font-size:11px; color:var(--hand); border:1px solid var(--hand); border-radius:6px; padding:0 6px; margin-left:6px; }
+  code { font-family:ui-monospace, Menlo, monospace; font-size:12.5px; color:#c0caf5; }
+</style>
+  table { border-collapse:collapse; font-size:13px; } td { padding:2px 14px 2px 0; border-bottom:1px solid var(--line); } .n { text-align:right; font-family:ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body><main>
+<h1>ADR-039 — Rungate is split into packages along its import closures</h1>
+<p class="sub">Issue #3071. Nothing is split until Jason merges this ADR; the npm scope is his to name before the first publish.</p>
+<div class="legend"><span><i class="dot hand"></i>Jason</span><span><i class="dot auto"></i>automatic (adr-accepted.yml, issue worker)</span><span><i class="dot judge"></i>drafter's recommendation</span></div>
+
+<h2>Order of work</h2>
+<ol class="timeline">
+<li style="--c:var(--hand)"><span class="tag">Jason</span>Merges this ADR (accepts decisions 1-5, may change them).</li>
+<li style="--c:var(--auto)"><span class="tag">auto</span><code>adr-accepted.yml</code> files six issues, one per row, ordered by <code>blocked by</code>.</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2833</span>Boundary table + test: every script in exactly one package.</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2834</span><code>rungate &lt;cmd&gt;</code> forwards to the owning package, or names the one to install.</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2835</span>Build step + <b>worktrees</b> package (7 files, no third-party dependency).</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2836 / 2837</span><b>review</b> (agentgrit's need) and <b>instruction-surface</b>, either order.</li>
+<li style="--c:var(--hand)"><span class="tag">Jason</span>Names the npm scope on #3071 before any package is published.</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2838</span><b>board</b> last: generated workflows name each command's package first.</li>
+</ol>
+
+<h2>Where the closures overlap</h2>
+<div class="cols">
+<div class="box"><h3>Files a group's scripts reach</h3>
+<table>
+<tr><td>worktrees &amp; claims</td><td class="n">7</td></tr>
+<tr><td>review</td><td class="n">50</td></tr>
+<tr><td>instruction surface</td><td class="n">72</td></tr>
+<tr><td>spec tools (stay in rungate)</td><td class="n">66</td></tr>
+<tr><td>board &amp; planning</td><td class="n">119</td></tr>
+</table></div>
+<div class="box"><h3>What the numbers say</h3><ul>
+<li>27 files are reached by 25%+ of the 55 scripts: mostly the <b>spec model</b>, so spec tools stay in <code>rungate</code>.</li>
+<li><span class="warn">32 of review's 50 files are also board files</span>, so packages <b>vendor their closure</b> rather than depend on core.</li>
+<li>Consumers' workflows call 21 distinct commands; agentgrit calls one (<code>ai-review-findings</code>).</li>
+<li>Counts follow static imports only: a floor, not a ceiling.</li>
+</ul></div></div>
+
+<h2>Evidence — static import closure per published script (files reached, itself included)</h2>
+<div class="box"><table>
+<tr><td>check-instruction-surface</td><td class="n">1</td></tr>
+<tr><td>board-conformance</td><td class="n">1</td></tr>
+<tr><td>verify-merge-ref</td><td class="n">1</td></tr>
+<tr><td>check-installed-hook-currency</td><td class="n">1</td></tr>
+<tr><td>specs-changed</td><td class="n">2</td></tr>
+<tr><td>read-review-execution</td><td class="n">2</td></tr>
+<tr><td>worktree-census</td><td class="n">2</td></tr>
+<tr><td>ci-reading</td><td class="n">3</td></tr>
+<tr><td>board-intake-move</td><td class="n">3</td></tr>
+<tr><td>claim-files</td><td class="n">3</td></tr>
+<tr><td>worktree-sweep</td><td class="n">3</td></tr>
+<tr><td>sync-spec-tests</td><td class="n">4</td></tr>
+<tr><td>revert-rate</td><td class="n">4</td></tr>
+<tr><td>create-success</td><td class="n">4</td></tr>
+<tr><td>ai-review-merge-drafts</td><td class="n">4</td></tr>
+<tr><td>detect-sc-drift</td><td class="n">4</td></tr>
+<tr><td>board-id</td><td class="n">5</td></tr>
+<tr><td>intake</td><td class="n">5</td></tr>
+<tr><td>record-ai-review-unmeasured</td><td class="n">5</td></tr>
+<tr><td>split-spec</td><td class="n">5</td></tr>
+<tr><td>convert-spec</td><td class="n">6</td></tr>
+<tr><td>audit-spec-evidence</td><td class="n">6</td></tr>
+<tr><td>unaccounted-work</td><td class="n">6</td></tr>
+<tr><td>guardrail-rates</td><td class="n">6</td></tr>
+<tr><td>generate-code-map</td><td class="n">7</td></tr>
+<tr><td>extract-constraints</td><td class="n">10</td></tr>
+<tr><td>audit-transcript</td><td class="n">10</td></tr>
+<tr><td>criterion-label</td><td class="n">13</td></tr>
+<tr><td>criterion-inventory</td><td class="n">14</td></tr>
+<tr><td>plan-spec</td><td class="n">15</td></tr>
+<tr><td>plan-deps</td><td class="n">15</td></tr>
+<tr><td>ai-review-threads</td><td class="n">16</td></tr>
+<tr><td>plan-issues</td><td class="n">21</td></tr>
+<tr><td>board-flow</td><td class="n">21</td></tr>
+<tr><td>audit-closing-references</td><td class="n">21</td></tr>
+<tr><td>consumer-triage</td><td class="n">32</td></tr>
+<tr><td>board-snapshot</td><td class="n">33</td></tr>
+<tr><td>arbitrate-finding</td><td class="n">33</td></tr>
+<tr><td>ai-review-findings</td><td class="n">41</td></tr>
+<tr><td>status-view</td><td class="n">42</td></tr>
+<tr><td>audit-specs</td><td class="n">45</td></tr>
+<tr><td>work-status</td><td class="n">45</td></tr>
+<tr><td>board-mirror</td><td class="n">46</td></tr>
+<tr><td>board-ready</td><td class="n">46</td></tr>
+<tr><td>sync-sc-status</td><td class="n">48</td></tr>
+<tr><td>board-init</td><td class="n">49</td></tr>
+<tr><td>close-merged-references</td><td class="n">49</td></tr>
+<tr><td>create-spec</td><td class="n">49</td></tr>
+<tr><td>criterion-successor</td><td class="n">50</td></tr>
+<tr><td>board-scope</td><td class="n">53</td></tr>
+<tr><td>prompt-audit</td><td class="n">53</td></tr>
+<tr><td>create-sc</td><td class="n">58</td></tr>
+<tr><td>finding-promotion</td><td class="n">61</td></tr>
+<tr><td>owned-jobs</td><td class="n">111</td></tr>
+<tr><td>scaffold-project</td><td class="n">122</td></tr>
+</table></div>
+</main></body></html>

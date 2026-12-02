@@ -100,6 +100,12 @@
       "from": 2831,
       "to": 2832,
       "note": "ADR-035 criteria (#3050); above SC-2830, the highest id on main 2026-11-30"
+    },
+    {
+      "owner": "w/3071-rg-w126",
+      "from": 2833,
+      "to": 2839,
+      "note": "ADR-039 criteria (#3071), SC-2833..2838 used; 2839 is headroom a deferral-bank test needs; above SC-2832, the highest id on main 2026-12-02"
     }
   ]
 }

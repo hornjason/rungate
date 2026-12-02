@@ -1442,3 +1442,9 @@ moves both numbers together, which is the same argument that produced
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-2830: `rungate intake --source bun-audit` reads `bun audit --json` against `bun.lock` and lists each advisory at `high` or above with its package, severity and the lowest version that fixes it; an advisory below `high` is counted, not listed, and a registry response it cannot read is UNMEASURED, never clean (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+- [ ] SC-2833: A boundary table assigns every script a package's `files` publishes to exactly one package, and a test refuses a script in none or in two, and a package whose import closure reaches a file the table gives to a different package that it does not vendor (behavioral)
+- [ ] SC-2834: Running a command whose script belongs to a split-out package on a machine where only core is installed exits non-zero and prints the one package to install, and the same command runs when the package is present (behavioral)
+- [ ] SC-2835: The worktrees package builds from the boundary table and runs worktree-census, worktree-sweep, claim-files and verify-merge-ref in a directory where no other rungate package is installed (behavioral)
+- [ ] SC-2836: The review package builds from the boundary table and runs ai-review-findings, ai-review-threads and ai-review-merge-drafts in a repository that has no other rungate package installed (behavioral)
+- [ ] SC-2837: The instruction-surface package builds from the boundary table and runs generate-code-map and check-instruction-surface in a directory where no other rungate package is installed (behavioral)
+- [ ] SC-2838: The board package builds from the boundary table and runs the board and planning commands a consumer workflow calls in a repository that has no other rungate package installed, and the generated workflows name the package each command comes from (behavioral)
