@@ -881,6 +881,15 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/3224-rg-w113",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        "test/criterion-label-workflow.test.ts",
+        ".github/workflows/criterion-label.yml"
+      ],
+      "issue": 3224
     }
   ]
 }

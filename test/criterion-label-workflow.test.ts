@@ -7,7 +7,7 @@
  * (#2470).
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
@@ -182,6 +182,77 @@ describe("#2542: the sweep runs daily, and a filed successor reaches the board",
       expect(run('echo "criterion-successor: UNMEASURED — no spec" >&2; exit 2')).toEqual({ code: 2, output: "" });
     });
   }
+});
+
+/**
+ * #3224: a successor the job's own token filed starts no workflow, so
+ * `board-intake.yml` never put it on the board. The Criteria-column step
+ * mirrors only cards already there, wrote 0 cells for #3426, and E4
+ * (`criteria-field-all`) read it 1 short, with no cell ever coming. The job
+ * adds each filed successor to the board before the mirror steps run.
+ */
+describe("#3224: a filed successor is put on the board before its Criteria cell is written", () => {
+  const steps = () => doc().jobs[CRITERION_LABEL_JOB]!.steps;
+  const adder = () => steps().find(s => (s.run ?? "").includes("addProjectV2ItemById"));
+  const criteria = () => steps().find(s => (s.run ?? "").includes('board-mirror --project "$project" --write'));
+
+  test("the step exists, runs before the Criteria column, on the same condition, with the board's token", () => {
+    const a = adder();
+    expect(a, "no step adds a filed successor to the board").toBeDefined();
+    expect(steps().indexOf(a!)).toBeLessThan(steps().indexOf(criteria()!));
+    expect(a!.if).toBe(criteria()!.if);
+    expect(a!.env).toEqual({ GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN }}", PROJECT_ID: "${{ vars.RUNGATE_PROJECT_ID }}" });
+    expect(a!.run).toContain("UNMEASURED — no board is configured");
+  });
+
+  // The step's script, run for real with `gh` and `sleep` stubbed. `gh` logs
+  // each call; `$GH_FAIL` makes the add mutation print nothing and exit 1.
+  const run = (filedOut: string, opts: { fail?: boolean } = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-3224-"));
+    const bin = join(dir, "bin");
+    Bun.spawnSync(["mkdir", bin]);
+    const log = join(dir, "calls.log");
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *addProjectV2ItemById*) [ -n "$GH_FAIL" ] && exit 1; echo PVTI_x ;;\n  *) echo "NODE_$(echo "$*" | sed 's/.*issues\\/\\([0-9]*\\).*/\\1/')" ;;\nesac\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(dir, "criterion-successor.out"), filedOut);
+    const proc = Bun.spawnSync(["bash", "-c", adder()!.run!], {
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        RUNNER_TEMP: dir,
+        GITHUB_REPOSITORY: "o/n",
+        PROJECT_ID: "PVT_board",
+        ...(opts.fail ? { GH_FAIL: "1" } : {}),
+      },
+    });
+    const calls = existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean) : [];
+    return { code: proc.exitCode, calls, stderr: proc.stderr.toString() };
+  };
+  const adds = (calls: string[]) => calls.filter(c => c.includes("addProjectV2ItemById"));
+
+  test("every `filed #N` line is added to the board, by its node id", () => {
+    const r = run("filed #3426: CRC-F5: a (in P6)\nleave CRC-X: named\nfiled #3500: CRC-F6: b (in P6)\n");
+    expect(r.code).toBe(0);
+    expect(adds(r.calls)).toHaveLength(2);
+    expect(r.calls.join("\n")).toContain("content=NODE_3426");
+    expect(r.calls.join("\n")).toContain("content=NODE_3500");
+  });
+
+  test("a run that filed nothing adds nothing", () => {
+    const r = run("leave CRC-X: named by another open issue\n");
+    expect(r.code).toBe(0);
+    expect(adds(r.calls)).toHaveLength(0);
+  });
+
+  test("an add that never answers is red, and says the item is not on the board", () => {
+    const r = run("filed #3426: CRC-F5: a (in P6)\n", { fail: true });
+    expect(r.code).not.toBe(0);
+    expect(adds(r.calls)).toHaveLength(3);
+    expect(r.stderr).toContain("NOT on the board");
+  });
 });
 
 /**
