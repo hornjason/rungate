@@ -1009,6 +1009,14 @@
         "test/finding-jury.test.ts"
       ],
       "issue": 3441
+    },
+    {
+      "owner": "w/3188-rg-w143",
+      "paths": [
+        "scripts/work-status.ts",
+        "test/work-status*.test.ts"
+      ],
+      "issue": 3188
     }
   ]
 }
