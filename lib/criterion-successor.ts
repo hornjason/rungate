@@ -61,7 +61,7 @@ export interface TrustedClose {
 export function decideCloses(closes: readonly TrustedClose[], wanted: readonly string[]): { lastNamer: Map<string, number>; deferred: Map<string, number> } {
   const lastNamer = new Map<string, number>();
   const deferred = new Map<string, number>();
-  const newestFirst = [...closes].sort((a, b) => b.closedAt.localeCompare(a.closedAt));
+  const newestFirst = [...closes].sort((a, b) => b.closedAt.localeCompare(a.closedAt) || b.number - a.number);
   for (const id of new Set(wanted)) {
     const newest = newestFirst.find(i => i.names.includes(id) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"));
     if (newest === undefined) continue;

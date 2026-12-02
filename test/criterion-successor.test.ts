@@ -20,7 +20,7 @@ import { join } from "path";
 
 import { criterionAnswer } from "../lib/board-mirror";
 import { CLI_COMMANDS } from "../lib/cli-commands";
-import { planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
+import { decideCloses, planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
 import { REFUSAL_EXIT, main, type SuccessorGitHub } from "../scripts/criterion-successor";
 import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
 
@@ -621,6 +621,15 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     expect(created.length, r.out).toBe(1);
     expect(created[0]!.body).toContain("#7");
     expect(r.out).not.toMatch(/leave TST-1/);
+  });
+
+  test("#3351: two closes in the same second decide by issue number, not listing order", () => {
+    const mk = (number: number, stateReason: string) => ({ number, closedAt: "2026-11-20T00:00:00Z", stateReason, names: ["TST-1"] }) as never;
+    const a = decideCloses([mk(12, "not_planned"), mk(13, "completed")], ["TST-1"]);
+    const b = decideCloses([mk(13, "completed"), mk(12, "not_planned")], ["TST-1"]);
+    expect([...a.lastNamer], "higher number wins").toEqual([["TST-1", 13]]);
+    expect([...b.lastNamer]).toEqual([...a.lastNamer]);
+    expect([...a.deferred]).toEqual([]);
   });
 
   test("#3351: the close event of an issue closed as not planned files no successor", async () => {
