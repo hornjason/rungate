@@ -75,6 +75,7 @@
 import { execFileSync } from "child_process";
 import { lstatSync, readdirSync, realpathSync, writeFileSync } from "fs";
 import { join } from "path";
+import { landedOnMain } from "../lib/worktree-landed";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
 
 /**
@@ -239,6 +240,12 @@ export type MergeState =
   | "MERGED"
   /** A merged PR, but the branch has moved since: those commits are on no other ref. */
   | "MERGED_BUT_MOVED"
+  /**
+   * No merged PR at this commit, but every path the worktree changed holds the
+   * same blob on origin/main (`lib/worktree-landed.ts`). Read for the rows the
+   * PR lookup cannot: DETACHED, NO_PR, MERGED_BUT_MOVED and CLOSED (#3407).
+   */
+  | "ON_MAIN"
   | "OPEN"
   | "CLOSED"
   | "NO_PR"
@@ -250,6 +257,8 @@ export interface PullRequest {
   headRefName: string;
   headRefOid: string;
   state: string;
+  /** ISO time GitHub merged it; absent when unknown or not merged. */
+  mergedAt?: string | null;
 }
 
 export interface BranchPulls {
@@ -584,7 +593,7 @@ export function verdictFor(record: WorktreeRecord, r: Readings): Verdict {
     age: { value: AgeValue };
   };
   const abandonedWard =
-    t.merge.value.state === "MERGED" &&
+    (t.merge.value.state === "MERGED" || t.merge.value.state === "ON_MAIN") &&
     t.clean.value.clean === true &&
     t.holders.value.length === 0 &&
     t.age.value.stale === true;
@@ -604,7 +613,9 @@ export function evidenceFor(record: WorktreeRecord, r: Readings): string[] {
   if (settled !== null) why.push(settled);
   if (record.prunable) why.push(`git calls it prunable: ${record.prunableReason || "no reason given"}`);
   if (!r.merge.measured) why.push(`merge UNMEASURED (${r.merge.why})`);
-  else if (r.merge.value.state !== "MERGED") why.push(`merge: ${r.merge.value.state}`);
+  else if (r.merge.value.state !== "MERGED" && r.merge.value.state !== "ON_MAIN") {
+    why.push(`merge: ${r.merge.value.state}`);
+  }
   if (!r.clean.measured) why.push(`clean UNMEASURED (${r.clean.why})`);
   else if (!r.clean.value.clean) why.push(`${r.clean.value.entries} uncommitted change(s)`);
   if (!r.holders.measured) why.push(`holders UNMEASURED (${r.holders.why})`);
@@ -686,6 +697,23 @@ export interface CensusOptions {
   nowMs: number;
   pulls: Measured<PullRequest[]>;
   lsof: Measured<string>;
+  /**
+   * A shorter age for rows that are merged or on main (#3407, amends #2022 with
+   * Jason's yes of 2026-12-02): such a row is ABANDONED once it is clean,
+   * unheld and `ms` old, instead of `olderThanMs`, and, for a merged PR, `ms`
+   * after `merged_at`. `liveDirs` are the working directories of live
+   * `claude agents`; a worktree one of them is in, or above, keeps the long age.
+   * Absent: no row gets the short age.
+   */
+  grace?: { ms: number; liveDirs: string[] };
+}
+
+const MERGED_CLASS = new Set<string>(["MERGED", "ON_MAIN"]);
+const LANDING_CANDIDATES = new Set<string>(["DETACHED", "NO_PR", "MERGED_BUT_MOVED", "CLOSED"]);
+
+/** True when a live agent's directory is this worktree or inside it. */
+export function liveIn(dir: string, liveDirs: readonly string[]): boolean {
+  return liveDirs.some(d => d === dir || d.startsWith(dir.endsWith("/") ? dir : `${dir}/`));
 }
 
 /** Resolve a path through symlinks, or keep it: /tmp is /private/tmp here. */
@@ -719,12 +747,26 @@ export function census(records: WorktreeRecord[], opts: CensusOptions): CensusRe
 
   for (const record of records) {
     const dir = canonicalOf.get(record.path) as string;
-    const merge = mergeReading(record, index, indexWhy);
+    let merge = mergeReading(record, index, indexWhy);
+    if (merge.measured && LANDING_CANDIDATES.has(merge.value.state) && record.head) {
+      const landed = landedOnMain(record.path, record.head);
+      if (landed.ok && landed.landed) merge = took({ state: "ON_MAIN" as MergeState, pr: merge.value.pr });
+    }
     const clean = cleanReading(record.path);
     const holders: Measured<Holder[]> = opts.lsof.measured
       ? took(held.get(dir) ?? [])
       : couldNotRead(opts.lsof.why);
-    const age = ageReading(record.path, opts.nowMs, opts.olderThanMs, opts.maxEntries);
+    let ageMs = opts.olderThanMs;
+    if (opts.grace && merge.measured && MERGED_CLASS.has(merge.value.state) && !liveIn(dir, opts.grace.liveDirs)) {
+      const graceMs = Math.min(opts.grace.ms, opts.olderThanMs);
+      const mergedAt = index?.get(record.branch ?? "")?.merged?.mergedAt;
+      const mergedAtMs = mergedAt ? Date.parse(mergedAt) : NaN;
+      const sinceMerge = merge.value.state === "MERGED" && !Number.isNaN(mergedAtMs)
+        ? opts.nowMs - mergedAtMs
+        : Infinity;
+      if (sinceMerge >= graceMs) ageMs = graceMs;
+    }
+    const age = ageReading(record.path, opts.nowMs, ageMs, opts.maxEntries);
     const readings: Readings = { merge, clean, holders, age };
 
     const verdict = verdictFor(record, readings);
@@ -895,29 +937,55 @@ export function readWorktreeList(repo: string): string {
 }
 
 /**
- * Every pull request, in one call.
+ * Every pull request, through the REST API, paginated.
  *
- * One call and not 170: `gh pr list --head <branch>` per worktree is 170
- * round trips against a rate limit, and a tool that gets throttled half way
- * reports the second half as unmeasured for a reason that is about itself.
+ * Not `gh pr list --limit 2000` (#3407): that is one GraphQL query, so it is
+ * rate-limited, and it silently stops at its limit while the repository passes
+ * 1,800 pull requests. On 2026-12-01 the sweep logged "61 UNMEASURED of 63"
+ * and "78 of 80" because that read failed. `gh api --paginate` follows the
+ * `Link` header to the end and counts against the REST limit.
+ *
+ * Still one logical read and not one per worktree. The failure reason is the
+ * first line of `gh`'s own stderr, so a log says why the read failed.
  */
 export function readPullRequests(repoFlag: string | null): Measured<PullRequest[]> {
-  const argv = ["pr", "list", "--state", "all", "--limit", "2000", "--json",
-    "number,headRefName,headRefOid,state"];
-  if (repoFlag) argv.push("--repo", repoFlag);
+  const endpoint = `repos/${repoFlag ?? "{owner}/{repo}"}/pulls?state=all&per_page=100`;
+  const argv = ["api", "--paginate", endpoint, "--jq",
+    ".[] | [.number, .head.ref, .head.sha, .state, .merged_at] | @json"];
+  let out: string;
   try {
-    const out = execFileSync("gh", argv, {
+    out = execFileSync("gh", argv, {
       encoding: "utf-8",
       stdio: ["pipe", "pipe", "pipe"],
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: 256 * 1024 * 1024,
     });
-    const parsed = JSON.parse(out);
-    if (!Array.isArray(parsed)) return couldNotRead("gh did not return a list of pull requests");
-    return took(parsed as PullRequest[]);
   } catch (e) {
-    const msg = String((e as Error).message || "").split("\n")[0];
-    return couldNotRead(`gh pr list failed: ${msg}`);
+    const err = e as { stderr?: string; message?: string };
+    const msg = String(err.stderr || err.message || "").split("\n").find(l => l.trim() !== "") ?? "no output";
+    return couldNotRead(`gh api ${endpoint} failed: ${msg.trim()}`);
   }
+  const pulls: PullRequest[] = [];
+  for (const line of out.split("\n")) {
+    if (line.trim() === "") continue;
+    let row: unknown;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return couldNotRead(`gh api returned a line that is not JSON: ${line.slice(0, 60)}`);
+    }
+    if (!Array.isArray(row) || typeof row[0] !== "number" || typeof row[1] !== "string") {
+      return couldNotRead(`gh api returned a pull request row of an unexpected shape: ${line.slice(0, 60)}`);
+    }
+    const [number, headRefName, headRefOid, state, mergedAt] = row as [number, string, string, string, string | null];
+    pulls.push({
+      number,
+      headRefName,
+      headRefOid,
+      state: mergedAt ? "MERGED" : state === "open" ? "OPEN" : "CLOSED",
+      mergedAt: mergedAt ?? null,
+    });
+  }
+  return took(pulls);
 }
 
 export function main(argv: string[]): number {

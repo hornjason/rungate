@@ -29,8 +29,24 @@
  *   directory is gone, not only ours (`.claude/rules/parallel-sessions.md`).
  * - **No recursive delete.** git removes the directory or nothing does.
  *
+ * ## The short grace for finished work (#3407, amends #2022)
+ *
+ * A worktree whose PR merged, or whose every changed path is already on
+ * main, is clean, unheld and not the working directory of a live
+ * `claude agents` session is removed once it is `MERGED_GRACE` old (and that
+ * long after `merged_at`), not after 7d. Jason, 2026-12-02: "2 .. yes". Every
+ * other row keeps the 7d default. When `claude agents` cannot be read the
+ * short grace is off and the sweep says so.
+ *
  * Usage:
  *   bun scripts/worktree-sweep.ts [--under <dir>] [--older-than 7d]
+ *   bun scripts/worktree-sweep.ts --path <absolute worktree> --older-than 0m
+ *
+ * `--path` is the contract `dispatch.ts clean` calls from the repo's primary
+ * checkout: the census is scoped to exactly that worktree (any repository),
+ * a kept worktree prints `kept: <reason>` as the first stderr line, a removed
+ * one prints `removed <path>`. The caller decides only by whether the
+ * directory still exists, then runs `git branch -d` itself.
  *
  * `--under` is the launch directory: the repository it is inside, or, when it
  * is inside none, each primary checkout directly under it that has a linked
@@ -39,9 +55,10 @@
  */
 
 import { execFileSync, spawn } from "child_process";
-import { closeSync, existsSync, lstatSync, openSync, readdirSync } from "fs";
-import { dirname, join } from "path";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, realpathSync } from "fs";
+import { dirname, isAbsolute, join } from "path";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
+import { parseAgents } from "../lib/fleet-view";
 import {
   census,
   couldNotRead,
@@ -50,6 +67,7 @@ import {
   readLsof,
   readPullRequests,
   readWorktreeList,
+  took,
   type CensusResult,
   type Measured,
   type PullRequest,
@@ -120,16 +138,57 @@ export function removeWorktrees(repo: string, targets: readonly Target[]): Remov
 
 export interface SweepOptions {
   olderThanMs: number;
+  grace?: { ms: number; liveDirs: string[] };
   nowMs: number;
   maxEntries: number;
   pulls: Measured<PullRequest[]>;
   lsof: Measured<string>;
 }
 
-export function sweepRepo(repo: string, opts: SweepOptions): { census: CensusResult; outcome: RemoveOutcome } {
-  const records = parseWorktreeList(readWorktreeList(repo));
+/** How long after a merge (or after landing on main) a finished, unheld worktree stays. */
+export const MERGED_GRACE = "2h";
+
+export function sweepRepo(
+  repo: string,
+  opts: SweepOptions,
+  only?: string,
+): { census: CensusResult; outcome: RemoveOutcome } {
+  let records = parseWorktreeList(readWorktreeList(repo));
+  if (only !== undefined) {
+    const want = canonicalPath(only);
+    records = records.filter(r => canonicalPath(r.path) === want);
+  }
   const result = census(records, { repo, ...opts });
   return { census: result, outcome: removeWorktrees(repo, sweepTargets(result)) };
+}
+
+function canonicalPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+/** The working directories of live `claude agents`, or why they could not be read. */
+export function readLiveDirs(): Measured<string[]> {
+  try {
+    const out = execFileSync("claude", ["agents", "--json"], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    const dirs = parseAgents(out)
+      .map(a => a.cwd)
+      .filter((d): d is string => typeof d === "string" && d !== "")
+      .map(canonicalPath);
+    return took(dirs);
+  } catch (e) {
+    return couldNotRead<string[]>(
+      `claude agents --json: ${String((e as Error).message).split("\n")[0]}`,
+    );
+  }
 }
 
 /** The main checkout of the repository `dir` is inside, or null when it is inside none. */
@@ -162,6 +221,9 @@ function hasLinkedWorktree(repo: string): boolean {
 export function reposToSweep(launchDir: string): string[] {
   const inside = mainCheckoutOf(launchDir);
   if (inside) return hasLinkedWorktree(inside) ? [inside] : [];
+  // One entry per real directory: `pai-harness` is a symlink to `rungate`, and
+  // reading both censused the same worktrees twice (#3407).
+  const seen = new Set<string>();
   let children: string[];
   try {
     children = readdirSync(launchDir);
@@ -177,7 +239,12 @@ export function reposToSweep(launchDir: string): string[] {
     } catch {
       continue;
     }
-    if (hasLinkedWorktree(dir)) repos.push(dir);
+    const real = canonicalPath(dir);
+    if (seen.has(real)) continue;
+    if (hasLinkedWorktree(dir)) {
+      seen.add(real);
+      repos.push(dir);
+    }
   }
   return repos;
 }
@@ -223,33 +290,80 @@ export function spawnSweep(logPath: string, launchDir: string = process.cwd()): 
   }
 }
 
+/** Why a row survived, in the census's own words, for `--path`'s `kept:` line. */
+function keptReason(c: CensusResult, outcome: RemoveOutcome, path: string): string {
+  const refused = outcome.refused.find(r => r.path === path);
+  if (refused) return refused.why;
+  const row = c.rows[0];
+  if (!row) return "not a registered worktree of its repository";
+  return row.evidence.length ? row.evidence.join("; ") : `census read ${row.verdict}`;
+}
+
 export function main(argv: string[]): number {
   let under = process.cwd();
-  // The census's own default. An unattended delete is no place for a tighter
-  // threshold than the report a human reads (review round 1 of #2023).
+  let path: string | null = null;
+  // The census's own default for everything that is not finished work. An
+  // unattended delete is no place for a tighter threshold than the report a
+  // human reads (review round 1 of #2023); the short grace below is for rows
+  // that are merged or on main, and Jason approved it (#3407).
   let olderThanMs = parseDuration("7d");
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--under" && argv[i + 1]) under = argv[++i];
+    else if (argv[i] === "--path" && argv[i + 1]) path = argv[++i];
     else if (argv[i] === "--older-than" && argv[i + 1]) olderThanMs = parseDuration(argv[++i]);
     else throw new Error(`unknown argument: ${argv[i]}`);
   }
+  if (path !== null && !isAbsolute(path)) throw new Error(`--path needs an absolute path, got ${path}`);
   const lsof = readLsof();
+  const live = readLiveDirs();
+  const grace = live.measured ? { ms: parseDuration(MERGED_GRACE), liveDirs: live.value } : undefined;
   const stamp = new Date().toISOString();
+
+  if (path !== null) {
+    const target = canonicalPath(path);
+    const repo = existsSync(target) ? mainCheckoutOf(target) : null;
+    if (!repo) {
+      if (existsSync(target)) process.stderr.write(`kept: ${target} is not inside a git repository\n`);
+      else process.stdout.write(`${stamp} WORKTREE sweep: ${target} is already gone\n`);
+      return 0;
+    }
+    const { census: c, outcome } = sweepRepo(
+      repo,
+      { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo), lsof, grace },
+      target,
+    );
+    if (outcome.removed.length) {
+      process.stdout.write(`${stamp} WORKTREE sweep [${repo}]: removed ${outcome.removed.join(", ")}\n`);
+      return 1;
+    }
+    process.stderr.write(`kept: ${keptReason(c, outcome, c.rows[0]?.path ?? target)}\n`);
+    return 0;
+  }
+
   let removed = 0;
   for (const repo of reposToSweep(under)) {
     try {
+      const pulls = pullsFor(repo);
       const { census: c, outcome } = sweepRepo(repo, {
-        olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo), lsof,
+        olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls, lsof, grace,
       });
       removed += outcome.removed.length;
       const unmeasured = c.counts.unmeasured;
-      if (outcome.removed.length || outcome.refused.length || unmeasured) {
+      if (outcome.removed.length || outcome.refused.length || unmeasured || !live.measured) {
+        const byReading = Object.entries(c.unmeasuredByReading)
+          .filter(([, n]) => n > 0)
+          .map(([k, n]) => `${k}=${n}`)
+          .join(" ");
         process.stdout.write(
           `${stamp} WORKTREE sweep [${repo}]: removed ${outcome.removed.length}` +
             (outcome.removed.length ? ` (${outcome.removed.join(", ")})` : "") +
             `, refused ${outcome.refused.length}` +
             outcome.refused.map(r => ` [${r.path}: ${r.why}]`).join("") +
-            `, ${unmeasured} UNMEASURED of ${c.counts.total}\n`,
+            `, ${unmeasured} UNMEASURED of ${c.counts.total}` +
+            (byReading ? ` (by reading: ${byReading})` : "") +
+            (pulls.measured ? "" : ` [pull requests not read: ${pulls.why}]`) +
+            (live.measured ? "" : ` [short grace off, ${live.why}]`) +
+            "\n",
         );
       }
     } catch (e) {
