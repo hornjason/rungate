@@ -890,6 +890,18 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/2895-rg-w116",
+      "paths": [
+        "lib/scaffold/adr-accepted-workflow.ts",
+        "lib/scaffold/specs-placed-workflow.ts",
+        "test/adr-accepted-workflow.test.ts",
+        ".github/workflows/adr-accepted.yml",
+        "templates/process/adr-template.md",
+        "docs/adr/TEMPLATE.md"
+      ],
+      "issue": 2895
     }
   ]
 }
