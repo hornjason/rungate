@@ -16,11 +16,10 @@
  * token-bearing client somewhere harmless.
  */
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { parseFlags } from "../scripts/github-op";
-import { REPO_FILINGS_PER_DAY } from "../lib/issue-filing-gate";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "github-op.ts");
 
@@ -377,59 +376,6 @@ describe("#137: scripts/github-op.ts performs the GitHub write the prompt used t
     expect(exitCode).toBe(0);
     expect(JSON.parse(stdout)).toEqual({ number: 99, html_url: "https://x/99" });
     expect(captured[0].body).toEqual({ title: "Phase 2", body: "split out", labels: ["p2-this-week"] });
-  });
-
-  test("issue-create writes its ledger row with the repository it files into, so the repository budget counts it (#3286)", async () => {
-    reset();
-    stub("POST", "/repos/owner/name/issues", { number: 99, html_url: "https://x/99" });
-    const scratch = filingScratch();
-    const { exitCode } = await runOp([
-      "issue-create", "--repo", "owner/name", "--title", "T", "--body", "b",
-      "--project-root", scratch.root,
-    ], scratch.env);
-    expect(exitCode).toBe(0);
-    const rows = readFileSync(scratch.env.RUNGATE_FINDING_LEDGER, "utf8")
-      .split("\n").filter(Boolean).map(l => JSON.parse(l));
-    expect(rows.length, "the reservation was written").toBeGreaterThan(0);
-    // The slug is the one the CLI door keys by.
-    expect(rows.every(r => r.origin === "owner/name"), "every row names the target repository").toBe(true);
-  });
-
-  test("issue-create refused by the repository budget says so, not 'this run has filed N' (#3286)", async () => {
-    reset();
-    stub("POST", "/repos/owner/name/issues", { number: 99, html_url: "https://x/99" });
-    const scratch = filingScratch();
-    const now = new Date().toISOString();
-    const row = (i: number) => JSON.stringify({
-      at: now, key: `other${i}.1/${now}/0#intent`, id: "new", title: "t", symptomHash: "h",
-      category: "correctness", severity: null, disposition: "ISSUE", refusal: null, emitted: false,
-      withheldBy: "INTENT_PENDING", jury: null, duplicateOf: [], overridden: false, refiledAfter: null,
-      exemption: "out-of-pr-diff", intent: true, run: `other-checkout-${i}`, origin: "owner/name",
-    });
-    writeFileSync(scratch.env.RUNGATE_FINDING_LEDGER, Array.from({ length: REPO_FILINGS_PER_DAY }, (_, i) => row(i)).join("\n") + "\n");
-    const { stderr, exitCode } = await runOp([
-      "issue-create", "--repo", "owner/name", "--title", "T", "--body", "b", "--project-root", scratch.root,
-    ], scratch.env);
-    expect(exitCode).not.toBe(0);
-    expect(stderr).toContain("repository budget");
-    expect(stderr).not.toContain("this run has already filed");
-    expect(captured.length, "nothing reached the tracker").toBe(0);
-  });
-
-  test("issue-create with a --repo that names no repository reserves nothing (#3286)", async () => {
-    // Both: one the gate's normaliser rejects, and one it accepts (a URL) that createIssue's parser does not.
-    for (const bad of ["owner/repo/extra", "https://github.com/o/n"]) {
-    reset();
-    const scratch = filingScratch();
-    const { stderr, exitCode } = await runOp([
-      "issue-create", "--repo", bad, "--title", "T", "--body", "b", "--project-root", scratch.root,
-    ], scratch.env);
-    expect(exitCode).not.toBe(0);
-    expect(stderr).toMatch(/Invalid repo format|does not name a GitHub repository/);
-    let ledger = "";
-    try { ledger = readFileSync(scratch.env.RUNGATE_FINDING_LEDGER, "utf8"); } catch { /* no file: nothing was appended */ }
-    expect(ledger.trim(), `no intent was left on the ledger for ${bad}`).toBe("");
-    }
   });
 
   test("issue-get reports labels as plain names", async () => {

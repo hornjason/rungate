@@ -877,21 +877,6 @@
       "issue": 3228
     },
     {
-      "owner": "w/3286-rg-w100",
-      "paths": [
-        "lib/issue-filing-gate.ts",
-        "test/issue-filing-gate.test.ts",
-        "docs/adr/ADR-038-filing-budget-per-repository.md",
-        "lib/github.ts",
-        "test/github-create-gated.test.ts",
-        "scripts/github-op.ts",
-        "test/github-op.test.ts",
-        "specs/sc-reservations.json",
-        "specs/file-claims.json"
-      ],
-      "issue": 3286
-    },
-    {
       "owner": "w/1481-rg-w111",
       "paths": [
         ".github/workflows/ai-review.yml",

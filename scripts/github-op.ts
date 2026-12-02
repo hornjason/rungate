@@ -58,7 +58,6 @@ import {
   createIssue,
   getIssue,
   markPRReady,
-  parseOwnerRepo,
   updateIssue,
   upsertPR,
   waitForCi,
@@ -68,7 +67,6 @@ import { commitSubject } from "../lib/commit-subject";
 import {
   committedConfigUnmeasuredNote,
   filingBatch,
-  REPO_FILINGS_PER_DAY,
   committedFilingCap,
   ledgerPath,
   readLedgerRows,
@@ -80,7 +78,6 @@ import {
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
 import { UNFILED_ID } from "../lib/finding-arbiter";
-import { repoSlug } from "../lib/worktree-repo";
 import { gitCommittedFiles, readCommittedConfig } from "../lib/config-loader";
 
 /**
@@ -118,7 +115,7 @@ import { gitCommittedFiles, readCommittedConfig } from "../lib/config-loader";
  * the cap acquires a third door. A planned filing goes through the CLI
  * path, where `plannedFiling` reads `origin/main`.
  */
-function reserveFiling(title: string, projectRoot: string, repo: string): FilingDecision {
+function reserveFiling(title: string, projectRoot: string): FilingDecision {
   const reading = runIdFor(projectRoot);
   if (reading.run === null) {
     throw new Error(
@@ -126,15 +123,6 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
     );
   }
   const run = reading.run;
-  // The target is validated by the parser `createIssue` calls on this same raw
-  // string, so the reservation cannot be taken for a filing that parser will
-  // then refuse (round 4 of #3286: a second, looser parser here let a URL form
-  // reserve, fail in `createIssue` outside its try, and strand the intent).
-  const parsed = parseOwnerRepo(repo);
-  const origin = repoSlug(`${parsed.owner}/${parsed.repo}`);
-  if (origin === null) {
-    throw new Error(`--repo "${repo}" does not name a GitHub repository (owner/name), so nothing was reserved.`);
-  }
   // **The COMMITTED config, never the working tree** (#1964, SC-2753) — the
   // same read the `gh issue create` gate makes. This door used to read the
   // working tree, so an agent refused by the gate could edit its own
@@ -183,9 +171,6 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
     // the ledger that nothing adjudicated.
     exemption: null,
     run,
-    // The repository the issue lands in, so the repository-wide budget counts
-    // this filing (#3286). `--repo` is the target, as for the CLI door.
-    origin,
   };
 
   const outcome = reserveAllowance(row, run, {
@@ -209,14 +194,10 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
       // it as `${RUN_WINDOW_MS / 3_600_000}h`, and a second literal spelling
       // of a value with one authoritative source goes stale silently the day
       // that source moves.
-      (outcome.scope === "repository"
-        ? `${origin} has already had ${outcome.already} issue(s) reserved by every checkout in the last ` +
-          `${RUN_WINDOW_MS / 3_600_000}h, and the repository budget is ${REPO_FILINGS_PER_DAY}, shared across checkouts. ` +
-          `A fresh worktree is no reason to retry. Tool-path filings are metered too as of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and the overflow is a comment.`
-        : `this run has already filed ${outcome.already} issue(s) in the last ` +
-          `${RUN_WINDOW_MS / 3_600_000}h, and the cap is ${cap}. Tool-path filings are metered too as ` +
-          `of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and ` +
-          `the overflow is a comment.`),
+      `this run has already filed ${outcome.already} issue(s) in the last ` +
+        `${RUN_WINDOW_MS / 3_600_000}h, and the cap is ${cap}. Tool-path filings are metered too as ` +
+        `of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and ` +
+        `the overflow is a comment.`,
     );
   }
   if (outcome.outcome === "UNCOUNTABLE") {
@@ -520,7 +501,7 @@ export async function run(command: string, flags: Flags): Promise<unknown> {
         // Required, with no fallback to cwd, for the reason `gate` has no
         // default: a silent wrong answer here is a cap measured against the
         // wrong denominator, and nothing downstream could tell.
-        () => reserveFiling(title, required(flags, "project-root"), repo),
+        () => reserveFiling(title, required(flags, "project-root")),
       );
       return { number: data.number, html_url: data.html_url };
     }

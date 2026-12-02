@@ -903,10 +903,8 @@ export async function createIssue(
     throw new Error(`${REFUSED_UNGATED}: ${decision.reason}`);
   }
 
+  const { owner, repo } = parseOwnerRepo(repoSlug);
   try {
-    // Inside the try: a slug parseOwnerRepo rejects has taken a reservation
-    // already, and it must be given back like any other failure (#3286).
-    const { owner, repo } = parseOwnerRepo(repoSlug);
     const response = await client.rest.issues.create({
       owner,
       repo,

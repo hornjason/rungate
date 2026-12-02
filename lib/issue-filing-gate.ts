@@ -1048,24 +1048,6 @@ export function netGrowthSentence(basis: NetGrowthBasis | null | undefined): str
 export const RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
- * How many issues the gate lets reach the tracker per repository per
- * `RUN_WINDOW_MS`, counted across EVERY checkout (#3286, ADR-038).
- *
- * `runIdFor` makes the per-run cap's unit one checkout, and a swarm gives each
- * worker a fresh worktree, so N workers carried N allowances and the fleet as a
- * whole carried none. Measured 2026-12-01: 45 rungate issues opened against 31
- * closed, 94 ISSUE verdicts across 54 sessions and 2 `OVER_CAP` refusals. This
- * is the ceiling on the fleet's inflow whatever its width.
- *
- * 24 is `QUEUE_FILINGS_PER_RUN`: the existing ceiling for the one population
- * the project itself declares, so no new calibration is claimed. It sits below
- * the day's 45 opened and above the 14 the repository closed from machine
- * filings alone, and ADR-038 is where Jason edits it. **In code, never config**,
- * for #1595's reason: a number an agent can raise is not a cap.
- */
-export const REPO_FILINGS_PER_DAY = 24;
-
-/**
  * The one run every non-checkout directory shares.
  *
  * A sentinel rather than a path, so it cannot collide with a real toplevel
@@ -1089,12 +1071,6 @@ export interface RunReading {
   run: string | null;
   /** Why it failed. Present only when `run` is null. */
   why?: string;
-  /**
-   * The repository the checkout's origin names (`owner/name`), which the
-   * repository-wide budget counts against (#3286). `NON_CHECKOUT_RUN` for the
-   * shared bucket, and absent where `run` is null.
-   */
-  repo?: string;
 }
 
 /**
@@ -1204,7 +1180,7 @@ export function runIdFor(
   read: (worktreePath: string) => RemoteReading = readWorktreeRemote,
 ): RunReading {
   const top = toplevel(projectRoot);
-  if (top === null) return { run: NON_CHECKOUT_RUN, repo: NON_CHECKOUT_RUN };
+  if (top === null) return { run: NON_CHECKOUT_RUN };
   const remote = read(top);
   // **The read failing is not the same fact as there being no origin.**
   // `readWorktreeRemote` sets `error` for a timeout, a missing git and a
@@ -1218,8 +1194,7 @@ export function runIdFor(
   }
   // A checkout nobody can name is not a run. `git init` makes a toplevel in
   // one command; it does not make an origin.
-  if (!namesARepository(remote.url)) return { run: NON_CHECKOUT_RUN, repo: NON_CHECKOUT_RUN };
-  return { run: top, repo: repoSlug(remote.url) ?? NON_CHECKOUT_RUN };
+  return { run: namesARepository(remote.url) ? top : NON_CHECKOUT_RUN };
 }
 
 /**
@@ -1288,33 +1263,6 @@ export function runIntents(
   now: number,
   window: number = RUN_WINDOW_MS,
 ): (string | null)[] {
-  return liveIntents(rows, row => (row.run ?? null) === run, now, window);
-}
-
-/**
- * Every live intent a whole repository has registered inside the window, in
- * ledger order, across every checkout (#3286).
- *
- * The same walk as `runIntents` with a different membership test, so a release,
- * the window and an unparseable `at` mean the same thing in both. A row written
- * before `origin` existed names no repository and is not counted: it ages out
- * of the window within a day.
- */
-export function repoIntents(
-  rows: readonly FilingLedgerRow[],
-  origin: string,
-  now: number,
-  window: number = RUN_WINDOW_MS,
-): (string | null)[] {
-  return liveIntents(rows, row => (row.origin ?? null) === origin, now, window);
-}
-
-function liveIntents(
-  rows: readonly FilingLedgerRow[],
-  inScope: (row: FilingLedgerRow) => boolean,
-  now: number,
-  window: number,
-): (string | null)[] {
   // **One pass, in file order, and a release only cancels an intent that
   // PRECEDES it.** Collecting released keys up front and filtering on the
   // set is the shorter spelling and it is wrong: `filingBatch` mints the
@@ -1334,7 +1282,7 @@ function liveIntents(
       continue;
     }
     if (row.intent !== true) continue;
-    if (!inScope(row)) continue;
+    if ((row.run ?? null) !== run) continue;
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at > window) continue;
     live.push(row.key);
@@ -1419,13 +1367,10 @@ export const INTENT_PENDING = "INTENT_PENDING" satisfies WithheldBy;
  * Every outcome that APPENDED carries the row it appended, because the caller
  * has to be able to release it. `UNRESERVED` is the one that did not.
  */
-/** Which count a refusal came from: this checkout's, or the repository's (#3286). */
-export type CapScope = "run" | "repository";
-
 export type AllowanceReading =
   | { outcome: "WON"; intent: FilingLedgerRow }
   /** `already` is how many intents preceded this one. */
-  | { outcome: "LOST"; already: number; intent: FilingLedgerRow; scope: CapScope }
+  | { outcome: "LOST"; already: number; intent: FilingLedgerRow }
   /** The intent could not be appended, so no position was taken. */
   | { outcome: "UNRESERVED" }
   /** The intent was appended and the queue could not be read back. */
@@ -1504,14 +1449,7 @@ export function reserveAllowance(
 ): AllowanceReading {
   const intent: FilingLedgerRow = {
     ...row,
-    // An unkeyed session (no CLAUDE_CODE_SESSION_ID) still gets a key of its
-    // own on the INTENT row, so the repository budget counts it and
-    // `releaseAllowance` can give it back: a null key can be neither named nor
-    // released (#3286). The pid plus a nonce keeps it unique across writers.
-    key:
-      row.key === null
-        ? `unkeyed.${process.pid}.${Math.random().toString(36).slice(2, 10)}${INTENT_KEY_SUFFIX}`
-        : `${row.key}${INTENT_KEY_SUFFIX}`,
+    key: row.key === null ? null : `${row.key}${INTENT_KEY_SUFFIX}`,
     intent: true,
     // A reservation is not a receipt and makes no judgement: the outcome row
     // carries both. See `FilingLedgerRow.intent` for why `emitted` here would
@@ -1525,19 +1463,9 @@ export function reserveAllowance(
   const after = io.readLedger();
   if (after === null) return { outcome: "UNCOUNTABLE", intent };
   const ordinal = intentOrdinal(after, intent.key, run, io.now, io.window);
-  if (ordinal > io.cap) return { outcome: "LOST", already: ordinal - 1, intent, scope: "run" };
-  // The repository's budget, from the SAME re-read, so a filing in flight in
-  // another checkout is as visible here as one in this one (#3286). A row with
-  // no `origin` predates the budget and takes no place in it.
-  if (typeof intent.origin === "string") {
-    const queue = repoIntents(after, intent.origin, io.now, io.window);
-    const at = intent.key === null ? queue.length : queue.lastIndexOf(intent.key);
-    const repoOrdinal = intent.key === null ? queue.length : at === -1 ? queue.length + 1 : at + 1;
-    if (repoOrdinal > REPO_FILINGS_PER_DAY) {
-      return { outcome: "LOST", already: repoOrdinal - 1, intent, scope: "repository" };
-    }
-  }
-  return { outcome: "WON", intent };
+  return ordinal > io.cap
+    ? { outcome: "LOST", already: ordinal - 1, intent }
+    : { outcome: "WON", intent };
 }
 
 /**
@@ -1589,8 +1517,6 @@ export function overCapReason(
    * the real cap, and the agent stops when a fetch was the whole repair.
    */
   unreadConfig?: string,
-  /** Which count refused (#3286). The repository's says so, and says it is shared. */
-  scope: CapScope = "run",
 ): string {
   const basis = netGrowthSentence(growth);
   return [
@@ -1601,12 +1527,8 @@ export function overCapReason(
             `The cap below is the strict fallback, not this project's own.`,
           "",
         ]),
-    scope === "repository"
-      ? `this repository has already had ${already} issue(s) filed in the last ${RUN_WINDOW_MS / 3_600_000}h ` +
-        `across every checkout, and the budget is ${cap}. The overflow is a comment. It is ONE budget ` +
-        `for the whole fleet, so a fresh worktree does not bring a fresh allowance.`
-      : `this run has already filed ${already} issue(s) in the last ${RUN_WINDOW_MS / 3_600_000}h, and the cap is ` +
-        `${cap}. The overflow is a comment.`,
+    `this run has already filed ${already} issue(s) in the last ${RUN_WINDOW_MS / 3_600_000}h, and the cap is ` +
+      `${cap}. The overflow is a comment.`,
     ...(basis === null ? [] : ["", `  ${basis}`]),
     "",
     `  ${commentTargetSentence(target)}`,
@@ -2390,13 +2312,6 @@ export interface FilingLedgerRow {
    * rather than added as a fifth patch to `runIdFor` (#1595, PR #1603).
    */
   run: string | null;
-  /**
-   * The repository the checkout's origin names, which the repository-wide
-   * budget counts rows by (#3286). `NON_CHECKOUT_RUN` for the shared bucket.
-   * Absent on rows written before the budget existed, which count towards
-   * nothing.
-   */
-  origin?: string | null;
 }
 
 /**
@@ -4023,24 +3938,6 @@ export async function filingGate(
   const nowMs = Date.parse(at);
   const uncountable = priorRows === null || reading.run === null;
   let spent = uncountable ? 0 : intentsInRun(priorRows ?? [], run, nowMs);
-  // The repository-wide count (#3286): every checkout's live intents against
-  // the same origin, beside the per-run one and never instead of it.
-  //
-  // **Keyed by the repository the issue LANDS in, not by the checkout's own
-  // origin** (both reviews of #3286): a worker that re-pointed `origin` at a
-  // fresh slug would otherwise mint a fresh budget while `--repo` kept filing
-  // to the real tracker. A clause with no `--repo` lands where the checkout's
-  // origin points, which is what `gh` resolves, so that is its key. A target
-  // `ghRepoTarget` cannot resolve (a host-qualified form) has NO key, and the
-  // clause is refused UNMEASURED_CAP below: keying it by the checkout's origin
-  // charges a repository it never filed to, and keying it by its raw spelling
-  // lets a caller mint a fresh budget by varying the spelling.
-  const checkoutOrigin = reading.repo ?? NON_CHECKOUT_RUN;
-  const budgetKeyFor = (target: string | null): string | null =>
-    target === null ? checkoutOrigin : repoSlug(ghRepoTarget(target));
-  const emittedInCommand = new Map<string, number>();
-  const repoSpentFor = (key: string): number =>
-    (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);
   // One binding for the UNMEASURED_CAP sentence, because there are now two
   // ways to be uncountable and they name different things to repair: a
   // ledger nobody can read, and a run nobody could resolve.
@@ -4249,26 +4146,16 @@ export async function filingGate(
       notedQueueCeiling = true;
       notes.push(queueCeilingNote(queuedBy, clauseCap, cap));
     }
-    const runOver = spent >= clauseCap;
-    const budgetKey = budgetKeyFor(attempt.repo);
-    const unresolvedTarget = budgetKey === null;
-    const origin = budgetKey ?? checkoutOrigin;
-    const repoSpent = repoSpentFor(origin);
-    const repoOver = repoSpent >= REPO_FILINGS_PER_DAY;
-    const capped = uncountable || unresolvedTarget || ((runOver || repoOver) && !planned.planned);
+    const capped = uncountable || (spent >= clauseCap && !planned.planned);
     const verdict: FilingAdjudication =
       wouldEmit && capped
         ? {
             ...read2,
             outcome: "REFUSE",
-            refusal: uncountable || unresolvedTarget ? "UNMEASURED_CAP" : "OVER_CAP",
+            refusal: uncountable ? "UNMEASURED_CAP" : "OVER_CAP",
             reason: uncountable
               ? uncountableReason(await targetFor(attempt.repo))
-              : unresolvedTarget
-                ? `The repository this filing lands in could not be resolved from \`--repo ${attempt.repo}\`, so the repository's daily budget cannot be counted. Name it as OWNER/REPO.`
-                : runOver
-                ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
-                : overCapReason(run, repoSpent, await targetFor(attempt.repo), REPO_FILINGS_PER_DAY, growth.basis, allowance.committedUnmeasured, "repository"),
+              : overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured),
           }
         : read2;
     const overridden = overrideOf(verdict);
@@ -4310,7 +4197,6 @@ export async function filingGate(
       queuedBy,
       netGrowth: growth.basis,
       run,
-      origin,
     });
 
     // A cleared clause is what a later clause of this command is compared
@@ -4350,10 +4236,7 @@ export async function filingGate(
     // allowance: two planned clauses filing the same finding twice is still a
     // duplicate, and the plan route exempts the cap alone.
     if (cleared) {
-      if (!planned.planned) {
-        spent += 1;
-        emittedInCommand.set(origin, (emittedInCommand.get(origin) ?? 0) + 1);
-      }
+      if (!planned.planned) spent += 1;
       siblings.push({ ...finding, id: String(index) });
       siblingTitles.set(String(index), attempt.title);
     }
@@ -4579,9 +4462,7 @@ export async function filingGate(
       // to the wrong fact.
       const reason =
         reading.outcome === "LOST"
-          ? reading.scope === "repository"
-            ? overCapReason(run, reading.already, target, REPO_FILINGS_PER_DAY, growth.basis, allowance.committedUnmeasured, "repository")
-            : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
+          ? overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
           : reading.outcome === "UNRESERVED"
             ? unreservedCapReason(run, target, rowCap)
             : uncountableReason(target);

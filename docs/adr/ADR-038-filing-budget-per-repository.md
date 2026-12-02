@@ -44,4 +44,4 @@ This ADR adds no criterion: it serves no criterion. #3286 says so, and the budge
 
 ## Decomposition
 
-One issue, #3286, already filed and the one this ADR's pull request closes, so no row is needed. The files it changes: `lib/issue-filing-gate.ts`, `test/issue-filing-gate.test.ts`, `docs/adr/ADR-038-filing-budget-per-repository.md`, `specs/sc-reservations.json` (the `FG-314..316` block the tests use) and `specs/file-claims.json` (the claim).
+This pull request carries the ADR alone and closes #3286, the issue it was filed under. The code is not in it: it is preserved on the branch `w/3286-code-preserved` (ten review rounds, FG-314..319 tests) and lands through #3449, which replaces the door-by-door key derivation with one wrapper that derives the budget key and releases on every non-WON path. The SC block FG-314..319 and the file claim are made by that issue's pull request, not this one.

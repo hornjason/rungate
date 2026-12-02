@@ -105,18 +105,6 @@ describe("SC-2613 / AC-1 (#1677): an allowed filing still files", () => {
   });
 });
 
-describe("#3286: a slug the parser rejects gives its reservation back", () => {
-  test("parseOwnerRepo throwing releases, and nothing is filed", async () => {
-    let released = 0;
-    const { client, created } = fakeClient();
-    await expect(
-      createIssue(client, "owner/repo/extra", OPTS, allow(() => { released += 1; })),
-    ).rejects.toThrow();
-    expect(created.length).toBe(0);
-    expect(released, "the reservation taken by the gate is returned").toBe(1);
-  });
-});
-
 describe("SC-2613 / AC-2 (#1677): a refused filing never reaches the client", () => {
   test("OVER_CAP-shaped refusal files nothing and says why", async () => {
     const { created, error } = await attempt(refuse("this run has already filed 3 issue(s)"));
