@@ -404,9 +404,13 @@ export function commandWordSegments(command: string): string[][] {
     if (lookupOnly) continue;
     if (i >= tokens.length) {
       // The wrapper's last option swallowed the rest: \`env -S 'make rebuild'\` runs that string.
-      if (wrapperName === 'env' && tokens.length > 1) {
-        const last = tokens[tokens.length - 1].replace(/^(["'])(.*)\1$/, '$2');
-        if (/^-/.test(tokens[tokens.length - 2]) || /^--split-string/.test(tokens[tokens.length - 2])) out.push(...commandWordSegments(last));
+      if (wrapperName === 'env') {
+        for (let k = 0; k < tokens.length; k++) {
+          const t = tokens[k];
+          const attached = /^(?:-S|--split-string=)(.+)$/.exec(t);
+          const str = attached ? attached[1] : t === '-S' || t === '--split-string' ? tokens[k + 1] : undefined;
+          if (str !== undefined) out.push(...commandWordSegments(str.replace(/^(["'])(.*)\1$/, '$2')));
+        }
       }
       continue;
     }
