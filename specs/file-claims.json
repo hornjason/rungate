@@ -939,6 +939,14 @@
         "docs/adr/TEMPLATE.md"
       ],
       "issue": 2895
+    },
+    {
+      "owner": "w/3441-rg-w128",
+      "paths": [
+        "lib/finding-jury.ts",
+        "test/finding-jury.test.ts"
+      ],
+      "issue": 3441
     }
   ]
 }
