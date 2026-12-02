@@ -18,7 +18,12 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  BELOW_DEMOTE_FLOOR,
   classifyCategory,
+  demotionReading,
+  INCOMPLETE_GROUP,
+  REPEATED_VERIFIER,
+  VERIFIER_DEMOTE_QUORUM,
   DROPPED_CATEGORIES,
   juryCategory,
   juryReading,
@@ -425,5 +430,104 @@ describe("JURY-6: the ballot is read, not cast", () => {
     const coerced = raw.map(v => vote(v.verifier, v.real !== "false" && Boolean(v.real)));
     expect(juryReading(coerced).passed).toBe(true);
     expect(() => parseVotes(raw)).toThrow(UNREADABLE_VOTE);
+  });
+});
+
+/**
+ * JURY-7 — the demotion rule, the deciding half of the verifier quorum, as a pure reading.
+ *
+ * `demotionReading` answers the opposite question from `juryReading`: not "do
+ * enough verifiers say it is REAL" but "do enough say it is FALSE". It decides
+ * nothing yet — no caller wires it, so a voted-down finding still blocks
+ * (`JG-6b`). What each case below would catch if the rule were broken:
+ *
+ * - unanimity dropped (2 of 3 false demotes): the wrongly demoted true
+ *   finding the spec names as the costly direction;
+ * - the floor dropped (a group of one demotes): the counterfeit the spec names,
+ *   one voice under a group's name;
+ * - the constant re-used (`VERIFIER_QUORUM` read as the demotion rule): at
+ *   size 2 a 1-1 split would DROP the finding instead of keeping it.
+ */
+describe("JURY-7: a demotion needs the floor and the whole group", () => {
+  const no = (id: string) => vote(id, false, { reason: "symbol absent at base" });
+  const yes = (id: string) => vote(id, true);
+
+  test("the control — a complete, unanimous group of two demotes", () => {
+    const r = demotionReading([no("v1"), no("v2")], { groupSize: 2 });
+    expect(r.reading).toBe("MEASURED");
+    expect(r.demote).toBe(true);
+    expect(r.falseVotes).toBe(2);
+    expect(r.ballot).toEqual([no("v1"), no("v2")]);
+  });
+
+  test("unanimity: two of three saying FALSE does not demote", () => {
+    const r = demotionReading([no("v1"), no("v2"), yes("v3")]);
+    expect(r.reading).toBe("MEASURED");
+    expect(r.demote).toBe(false);
+    expect(r.falseVotes).toBe(2);
+  });
+
+  test("the polarity: a 1-1 split at size 2 KEEPS the finding", () => {
+    const r = demotionReading([no("v1"), yes("v2")], { groupSize: 2 });
+    expect(r.demote).toBe(false);
+    expect(r.reading).toBe("MEASURED");
+    // The deployed rule on the same ballot does not pass it (1 of 2 real is
+    // below VERIFIER_QUORUM), so read as the demotion rule it would drop it.
+    const deployed = juryReading([no("v1"), yes("v2")], { groupSize: 2 });
+    expect(deployed.passed).toBe(false);
+    expect(deployed.quorum).toBe(VERIFIER_QUORUM);
+  });
+
+  test("the floor: a group of one can never demote, however unanimous", () => {
+    const r = demotionReading([no("v1")], { groupSize: 1 });
+    expect(r.demote).toBe(false);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain(BELOW_DEMOTE_FLOOR);
+  });
+
+  test("a floor configured below the constant is refused, not honoured", () => {
+    // groupSize 2 keeps the group-size check quiet, so only the floor can refuse.
+    const r = demotionReading([no("v1"), no("v2")], { groupSize: 2, demoteQuorum: 1 });
+    expect(r.demote).toBe(false);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain(BELOW_DEMOTE_FLOOR);
+  });
+
+  test("a NaN floor is refused, not read as passing", () => {
+    const r = demotionReading([no("v1"), no("v2")], { groupSize: 2, demoteQuorum: NaN });
+    expect(r.demote).toBe(false);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain(BELOW_DEMOTE_FLOOR);
+  });
+
+  test("a group of one with a NaN floor does not demote", () => {
+    const r = demotionReading([no("v1")], { groupSize: 1, demoteQuorum: NaN });
+    expect(r.demote).toBe(false);
+    expect(r.reading).toBe("UNMEASURED");
+  });
+
+  test("the constant is at least two", () => {
+    expect(VERIFIER_DEMOTE_QUORUM).toBeGreaterThanOrEqual(2);
+  });
+
+  test("a short ballot, an over-size ballot and a repeated verifier refuse", () => {
+    const short = demotionReading([no("v1"), no("v2")]); // default size 3
+    expect(short.reading).toBe("UNMEASURED");
+    expect(short.demote).toBe(false);
+    expect(short.unmeasuredReasons.join(" ")).toContain(INCOMPLETE_GROUP);
+
+    const over = demotionReading([no("v1"), no("v2"), no("v3"), no("v4")]);
+    expect(over.demote).toBe(false);
+    expect(over.unmeasuredReasons.join(" ")).toContain(INCOMPLETE_GROUP);
+
+    const repeated = demotionReading([no("v1"), no("v1")], { groupSize: 2 });
+    expect(repeated.demote).toBe(false);
+    expect(repeated.unmeasuredReasons.join(" ")).toContain(REPEATED_VERIFIER);
+  });
+
+  test("the ballot is carried on a refusal, so the record shows a group met", () => {
+    const r = demotionReading([no("v1")]);
+    expect(r.ballot).toEqual([no("v1")]);
+    expect(r.votes).toBe(1);
   });
 });
