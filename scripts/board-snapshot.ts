@@ -906,8 +906,18 @@ export async function main(
     return REFUSAL_EXIT;
   }
   const named = unresolved.filter(n => (states.get(n) ?? "OPEN") !== "OPEN");
-  // #3415: answered OPEN, which is not the same as unanswered (a typo).
-  const openOffBoard = unresolved.filter(n => states.get(n) === "OPEN");
+  // #3415: an engine issue's blocker that is a real OPEN issue and not itself
+  // an engine issue — a release with no milestone, say. Two sources, neither a
+  // typo: a number already in `known` (the open read returned it, and the
+  // engine population did not), and one the API ANSWERED open — answered, not
+  // absent, because absent is how a typo comes back.
+  const engineNumbers = new Set(engine.map(i => i.number));
+  const openOffBoard = [
+    ...new Set([
+      ...engine.flatMap(i => i.blockedBy).filter(n => known.has(n) && !engineNumbers.has(n)),
+      ...unresolved.filter(n => states.get(n) === "OPEN"),
+    ]),
+  ];
 
   // The board's Criteria column — item B4.
   //

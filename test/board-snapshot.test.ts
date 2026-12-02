@@ -814,8 +814,9 @@ describe("the refusals, and whether the API was reached", () => {
         issues: [
           iss({ number: 10, milestone: IN_PHASE_0 }),
           iss({ number: 11, milestone: IN_PHASE_1, blockedBy: [10, 6] }),
+          // #3415: the #3368 shape — open, no milestone, no engine label.
+          iss({ number: 6, title: "a release" }),
         ],
-        states: { 6: "OPEN" },
       });
       const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n"], gh);
       expect(snap.closedBlockers).toEqual([]);
@@ -830,8 +831,9 @@ describe("the refusals, and whether the API was reached", () => {
         issues: [
           iss({ number: 10, milestone: IN_PHASE_0 }),
           iss({ number: 11, milestone: IN_PHASE_1, blockedBy: [10, 6, 9, 404] }),
+          iss({ number: 6, title: "a release" }),
         ],
-        states: { 6: "OPEN", 9: "CLOSED" },
+        states: { 9: "CLOSED" },
       });
       const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n"], gh);
       expect(snap.openBlockers).toEqual([6]);
