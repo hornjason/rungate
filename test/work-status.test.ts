@@ -28,7 +28,6 @@ import {
   readyScopeLines,
   resolveFocus,
   scopeNamingLines,
-  waitingLines,
 } from "../lib/work-status";
 import {
   NO_WORK_NEXT,
@@ -2057,11 +2056,7 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
     expect(r.drawn.map(x => x.number)).toEqual([1, 2]);
   });
 
-  test("board-mirror says why a card waits, and names an unplaced one it moves", () => {
-    expect(waitingLines([{ number: 12, labels: ["needs-criterion"] }, { number: 13, labels: [STATUS_VIEW_LABEL] }]).join("\n")).toMatch(
-      /#12 .*needs-criterion[\s\S]*#13 .*status-view/,
-    );
-    expect(waitingLines([])).toEqual([]);
+  test("placementCell says why a Ready card is unplaced", () => {
     expect(placementCell("Pipeline Phase 7 — x")).toBe("Pipeline Phase 7 — x");
     expect(placementCell(null)).toBe("unplaced, no milestone");
     expect(placementCell("Focus: hooks")).toBe('unplaced, milestone "Focus: hooks" has no phase');
@@ -2071,7 +2066,10 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
     const status = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
     const mirror = readFileSync(join(ROOT, "scripts", "board-mirror.ts"), "utf-8");
     expect(status).toContain("readyScopeLines(");
-    expect(mirror).toContain("waitingLines(");
+    expect(mirror).toContain("scopeNamingLines(");
+    expect(mirror, "main prints the naming, not only the helper that builds it (#3409)").toContain(
+      "of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(",
+    );
     // Both print sites, each by its full template: a mutant that prints the raw
     // milestone at either site no longer contains its own placementCell call.
     expect(mirror).toContain("(${placementCell(c.item.milestone)}) eligible but held:");
@@ -2121,14 +2119,15 @@ describe("ADR-035 row 1c: board-ready names each unplaced card Ready would pull,
     expect(scopeNamingLines(scopedCandidates(placed, activeMilestone(placed, PREFIX), NONE), PREFIX, NONE)).toEqual([]);
   });
 
-  test("work-status prints the two naming lines in the shared format (formatting only; membership is #3409)", () => {
+  test("work-status prints the two naming lines in the shared format (one builder, one population)", () => {
     const viaStatus = readyScopeLines(FIXTURE, activeMilestone(FIXTURE, PREFIX), PREFIX, NONE, FIXTURE.length).lines;
     expect(viaStatus.join("\n")).toContain(text);
   });
 
   test("scripts/board-ready.ts prints through scopeNamingLines, and no longer only a count", () => {
     const code = readFileSync(join(ROOT, "scripts", "board-ready.ts"), "utf-8");
-    expect(code).toContain("scopeNamingLines(scoped,");
+    expect(code).toContain("scopeNamingLines(scopedCandidates(namedPool,");
+    expect(code, "the movers AND the unplaced cards already in Ready are what it names (#3409)").toContain("...readyIncumbents");
     expect(code).not.toMatch(/eligible issue\(s\) are held out of Ready/);
   });
 });
