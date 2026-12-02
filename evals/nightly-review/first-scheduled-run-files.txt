@@ -1,0 +1,10 @@
+lib/git-ref-normalizer.ts
+lib/github-api-base.ts
+lib/github.ts
+lib/google-auth-action.ts
+lib/graphql-cursor.ts
+lib/guardrail-rates.ts
+lib/hand-edits.ts
+lib/hand-typed-scan.ts
+lib/harness-identity.ts
+lib/harness-project.ts
