@@ -15,7 +15,7 @@ import { join, relative } from "path";
 
 const ROOT = join(import.meta.dir, "..");
 const SCANNED = ["lib", "hooks", "test"];
-const RETIRED = /BashToolGuard|bash-tool-guard|bash-file-read/;
+const RETIRED = /BashToolGuard|bash-tool-guard|bash-file-read/i;
 
 interface Allowed {
   /** Lines in the file that may match. */
@@ -96,10 +96,10 @@ describe("#2942: retired names (COMP-7)", () => {
     expect(stray).toEqual([]);
   });
 
-  test("an allowed file holds no more lines than its entry allows", () => {
+  test("an allowed file holds exactly the lines its entry states", () => {
     const over = Object.entries(ALLOWED)
-      .filter(([f, a]) => (found.get(f)?.length ?? 0) > a.max)
-      .map(([f, a]) => `${f}: ${found.get(f)?.length} > ${a.max}`);
+      .filter(([f, a]) => (found.get(f)?.length ?? 0) !== a.max)
+      .map(([f, a]) => `${f}: ${found.get(f)?.length} !== ${a.max}`);
     expect(over).toEqual([]);
   });
 
