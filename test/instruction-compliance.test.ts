@@ -285,21 +285,22 @@ describe("#2983: the summary names the files RepoRails did not read", () => {
     expect(lines).toContain("   RepoRails did not run (errored: PLANTED-reporails-errored), so none of the 3 files has a RepoRails score");
   });
 
-  // Review round 2 of #2986: the cache accepts an entry with `quality: null`
-  // (lib/reporails-cache.ts), and a hit on one was recorded as a reading. A
-  // fresh check never produces one, because `repoRailsReading` needs a number,
-  // so a null-quality entry is a miss: the file is asked again.
-  test("a cached entry with no quality is a miss, so the file is checked again and not counted as read", async () => {
+  // Review round 2 of #2986 made a null-quality cache entry a miss, because a
+  // fresh check could not produce one. #2990: under the pinned reporails a fresh
+  // check does (a prompts file is read with its findings and no score), so
+  // the entry is a reading and a hit: the file is not asked again.
+  test("#2990: a cached entry with no quality is a reading without a score, so the file is not asked again", async () => {
     const dir = mkdtempSync(join(tmpdir(), "compliance-nullq-"));
     const cachePath = join(dir, "c.json");
     const key = reporailsCacheKey("# Agents\n\nDo the thing.\n", "9.9.1");
     saveReporailsCache(cachePath, { [key]: { quality: null, findings: [], at: new Date().toISOString() } }, Date.now());
     const asked: string[] = [];
     const lines = complianceSummaryLines(await project([], [], { cachePath, asked }));
-    expect(asked.some(p => p.endsWith("AGENTS.md")), "the null-quality entry was taken as a hit").toBe(true);
+    expect(asked.some(p => p.endsWith("AGENTS.md")), "a reading with no score was asked for again").toBe(false);
     const readLine = lines.find(l => l.includes("RepoRails read"))!;
-    expect(readLine).toContain("RepoRails read 0 of 3 files");
-    expect(readLine).toContain("AGENTS.md");
+    expect(readLine).toContain("RepoRails read 1 of 3 files");
+    expect(readLine).toContain("not in the overall quality): AGENTS.md;");
+    expect(readLine).toContain("no reading, so no score and not clean: CLAUDE.md, prompts/marcus.md");
   });
 
   test("a surface that resolves to no files says so, rather than printing nothing", async () => {
@@ -341,6 +342,14 @@ describe("#2401: a RepoRails reply is a reading only when it has the reading's s
     expect(repoRailsReading(JSON.stringify({ quality: "n/a", level: "L1", files }))).toBeNull();
     expect(repoRailsReading(JSON.stringify({ level: "L1", files }))).toBeNull();
     expect(repoRailsReading(JSON.stringify({ quality: 1, files }))).toEqual({ quality: 1, files });
+  });
+
+  test("#2990: only an explicit null quality is a reading without a score; a missing, string or NaN-like one is none", () => {
+    const files = { "a.md": { findings: [] } };
+    expect(repoRailsReading(JSON.stringify({ quality: null, files }))).toEqual({ quality: null, files });
+    expect(repoRailsReading(JSON.stringify({ files }))).toBeNull();
+    expect(repoRailsReading(JSON.stringify({ quality: "null", files }))).toBeNull();
+    expect(repoRailsReading(JSON.stringify({ quality: null, files: {}, error: "server_refused" })), "an error reply with a null quality").toBeNull();
   });
 
   test("empty or unparseable output is no reading", () => {
@@ -654,4 +663,110 @@ describe("#2996: the overall score says what it covers, and Layer 2 compares lik
     expect(persisted.overallQuality, "a bare number reads as the surface's score").toEqual({ mean: 7, read: 1, of: 3 });
     rmSync(root, { recursive: true, force: true });
   }, 30_000);
+});
+
+/**
+ * #2990: under the pinned reporails a markdown file no agent loads is checked "as a
+ * referenced file ... with the same findings, the Referenced panel and no
+ * score", so the reply carries `"quality": null` and may carry findings.
+ * rungate's `prompts/*.md` are such files. The reading needed a finite
+ * quality, so it threw the reply away: the findings were lost and the file
+ * read as not read. A null quality is a reading with findings and no score;
+ * a reply that is no reading at all is still none (#2401).
+ */
+describe("#2990: a reply with quality null is a reading of findings with no score", () => {
+  const finding = { line: 22, severity: "warning", rule: "CORE:C:0030", message: "m" };
+  // Both tools answer, so the overall score is MEASURED and its coverage is the thing under test.
+  const probes = {
+    agnix: toolProbe({ outcome: "available", tool: "agnix", exitCode: 0, reason: "PLANTED-agnix-present" }),
+    reporails: toolProbe({ outcome: "available", tool: "reporails", exitCode: 0, reason: "PLANTED-reporails-present" }),
+  };
+  /** AGENTS.md is scored 7; prompts/a.md has no score and one finding; prompts/b.md has none and is clean; CLAUDE.md is refused. */
+  const run = async () => {
+    const root = mkdtempSync(join(tmpdir(), "compliance-noscore-"));
+    mkdirSync(join(root, "prompts"), { recursive: true });
+    writeFileSync(join(root, "AGENTS.md"), "# Agents\n\nDo the thing.\n");
+    writeFileSync(join(root, "CLAUDE.md"), "# Claude\n\nRead AGENTS.md.\n");
+    writeFileSync(join(root, "prompts", "a.md"), "# A\n");
+    writeFileSync(join(root, "prompts", "b.md"), "# B\n");
+    const reply = (path: string): string | null =>
+      path.endsWith("AGENTS.md")
+        ? JSON.stringify({ quality: 7, files: { [path]: { findings: [] } } })
+        : path.endsWith("a.md")
+          ? JSON.stringify({ quality: null, files: { [path]: { findings: [finding] } } })
+          : path.endsWith("b.md")
+            ? JSON.stringify({ quality: null, files: {} })
+            : null;
+    const report = await runTemplateCompliance(root, {
+      surface: ["AGENTS.md", "CLAUDE.md", "prompts/a.md", "prompts/b.md"],
+      writeReport: false,
+      reporailsCachePath: null,
+      reporailsVersion: "9.9.1",
+      // Through the real parser, as `runRepoRailsOne` does.
+      reporailsRunner: async path => {
+        const r = reply(path);
+        return r === null ? null : repoRailsReading(r);
+      },
+      probes,
+    });
+    rmSync(root, { recursive: true, force: true });
+    return report;
+  };
+
+  test("the finding enters the report, the file has no quality, and it counts as read", async () => {
+    const report = await run();
+    const a = report.files.find(f => f.file === "prompts/a.md")!;
+    expect(a.reporailsFindings).toBe(1);
+    expect(a.findings[0]!.rule).toBe("REPORAILS-CORE:C:0030");
+    expect(a.reporailsQuality).toBeNull();
+    expect(a.scoredBy).toContain("reporails");
+    const b = report.files.find(f => f.file === "prompts/b.md")!;
+    expect({ q: b.reporailsQuality, rr: b.scoredBy.includes("reporails"), n: b.findings.length }).toEqual({ q: null, rr: true, n: 0 });
+  });
+
+  // Review of #2990: the write path. A fresh null-quality reading goes into the
+  // cache, and the next run takes it as a hit without asking again.
+  test("a fresh reading with no score is cached, and the next run does not ask again", async () => {
+    const root = mkdtempSync(join(tmpdir(), "compliance-noscore-cache-"));
+    writeFileSync(join(root, "AGENTS.md"), "# Agents\n\nDo the thing.\n");
+    const asked: string[] = [];
+    const go = () =>
+      runTemplateCompliance(root, {
+        surface: ["AGENTS.md"],
+        writeReport: false,
+        reporailsVersion: "9.9.1",
+        reporailsRunner: async path => (asked.push(path), repoRailsReading(JSON.stringify({ quality: null, files: { [path]: { findings: [finding] } } }))),
+        probes,
+      });
+    const first = await go();
+    const second = await go();
+    expect(asked.length, "the second run asked again").toBe(1);
+    for (const r of [first, second]) {
+      expect(r.files[0]!.reporailsFindings).toBe(1);
+      expect(r.files[0]!.reporailsQuality).toBeNull();
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("a refusal is still no reading, and the overall quality averages only scored files", async () => {
+    const report = await run();
+    const claude = report.files.find(f => f.file === "CLAUDE.md")!;
+    expect(claude.scoredBy).not.toContain("reporails");
+    expect(report.overallQuality).toEqual({ mean: 7, read: 1, of: 4 });
+  });
+
+  test("the summary names files read without a score apart from files not read", async () => {
+    const lines = complianceSummaryLines(await run());
+    const readLine = lines.find(l => l.includes("RepoRails read"))!;
+    expect(readLine).toBe(
+      "   RepoRails read 3 of 4 files; read without a score (findings kept, not in the overall quality): prompts/a.md, prompts/b.md" +
+        "; no reading, so no score and not clean: CLAUDE.md",
+    );
+  });
+
+  test("when every file is scored, the read line names nothing", async () => {
+    const report = await run();
+    const scored = { ...report, files: report.files.filter(f => f.file === "AGENTS.md") };
+    expect(complianceSummaryLines(scored).find(l => l.includes("RepoRails read"))).toBe("   RepoRails read 1 of 1 files");
+  });
 });
