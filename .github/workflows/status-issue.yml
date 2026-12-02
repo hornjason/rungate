@@ -15,7 +15,8 @@
 #
 # NO `workflow_run` (#3385). It once re-ran this when one of the three Board
 # workflows finished, so a Ready-lane write (which fires no event this
-# workflow can hear: GitHub Actions has no ProjectV2 item trigger) reached the
+# workflow can hear: the projects_v2_item trigger exists only for organisation-owned
+# projects, and this board is user-owned) reached the
 # view at once. Measured 2026-12-01: 168 of 230 runs in 2.09h came from it, 206
 # of the 230 were cancelled by the group below, and one read costs about 8
 # GraphQL and 22 REST calls on rungate-bot's token, the pool every v2
