@@ -218,7 +218,7 @@ describe("CRC-M15: the refusal is run by the release, and refuses by name", () =
     // The only success exit is inside the `if` that ran the script; the loop falls through to exit 1.
     // The 20-attempt, 60-second budget: a single attempt with no sleep would fail a good publish.
     expect(step).toContain("for attempt in $(seq 1 20); do");
-    expect(step).toContain("sleep 60");
+    expect(step).toMatch(/\n\s+sleep 60\n\s+done\n/);
     const exits = [...step.matchAll(/\bexit (\d+)/g)].map(m => m[1]);
     expect(exits).toEqual(["0", "1"]);
     expect(step).toMatch(/if bun scripts\/check-distribution-currency\.ts --version "\$VERSION"; then exit 0; fi/);
