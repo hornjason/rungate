@@ -571,7 +571,7 @@ export interface DemotionReading {
 export function demotionReading(votes: readonly VerifierVote[], config: DemotionConfig = {}): DemotionReading {
   const groupSize = config.groupSize ?? VERIFIER_GROUP_SIZE;
   const demoteQuorum = config.demoteQuorum ?? VERIFIER_DEMOTE_QUORUM;
-  const falseVotes = votes.filter(v => v.real !== true).length;
+  const falseVotes = votes.filter(v => !v.real).length;
   const base = { votes: votes.length, falseVotes, demoteQuorum, groupSize, ballot: [...votes] };
   const unmeasuredReasons: string[] = [];
 
