@@ -4,8 +4,14 @@
  * when they do not (#875).
  *
  * ```
- * bun scripts/check-distribution-currency.ts [--project-root <dir>]
+ * bun scripts/check-distribution-currency.ts [--project-root <dir>] [--version <v>] [--registry <url>]
  * ```
+ *
+ * `--version` compares the tree with THAT published version instead of the
+ * registry's `latest`. `release.yml` passes the version it just published
+ * (CRC-M15, #3347): the tarball URL names the version, so the reading does not
+ * wait on the packument, which lags the publish by minutes. `--registry`
+ * points the tarball fetch at another base, so a test can serve one.
  *
  * Reads only: `npm pack --dry-run --json` against the tree, a GET for the
  * registry's `latest`, a GET for that version's tarball, and `git rev-list`.
@@ -37,6 +43,18 @@ const root =
     ? resolve(dirname(fileURLToPath(import.meta.url)), "..")
     : resolve(argv[rootFlag + 1] ?? ".");
 
+const flag = (name: string): string | undefined => {
+  const at = argv.indexOf(name);
+  return at === -1 ? undefined : argv[at + 1];
+};
+const pinned = flag("--version");
+const registryBase = flag("--registry");
+if ((argv.includes("--version") && !pinned) || (argv.includes("--registry") && !registryBase)) {
+  // A throw, not a second exit: the refusal below is the script's only
+  // `process.exit`, which test/distribution-currency.test.ts asserts.
+  throw new Error("--version and --registry each take a value");
+}
+
 const run: RunCommand = (cmd, cwd) => {
   const r = spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8" });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
@@ -46,7 +64,8 @@ const standing = await measureArtifactStanding({
   pkg: "rungate",
   root,
   run,
-  latestVersion: publishedVersion,
+  latestVersion: pinned === undefined ? publishedVersion : async () => pinned,
+  base: registryBase,
 });
 const currency = distributionCurrency(standing);
 

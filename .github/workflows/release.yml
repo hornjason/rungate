@@ -277,3 +277,25 @@ jobs:
       # log body.
       - name: Postflight — what the registry says about this version
         run: bun scripts/release-guard.ts --phase postflight --publish-log "$RUNNER_TEMP/publish.log"
+
+      # CRC-M15 (#3347): the criterion this step meets is that a package whose
+      # version is acceptable and whose CONTENTS differ from the tree is refused,
+      # by a check a release depends on. Here the tree IS the release, so the
+      # tarball npm serves for this version must hold exactly these bytes.
+      #
+      # It cannot run on a merge: the tree is meant to differ from `latest`
+      # between releases (`lib/distribution-currency.ts`), so there it would be
+      # red every day. It reads THIS version's tarball by URL, not the packument,
+      # which lags the publish; a not-yet-served tarball is UNMEASURED and also
+      # refuses, so the loop retries and then fails rather than passing unread.
+      # No `continue-on-error`, as for every step in this file.
+      - name: Contents — the published tarball is this tree
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          for attempt in 1 2 3 4 5 6; do
+            if bun scripts/check-distribution-currency.ts --version "$VERSION"; then exit 0; fi
+            echo "attempt $attempt of 6 refused; waiting for the registry" >&2
+            sleep 30
+          done
+          exit 1

@@ -670,7 +670,12 @@ const UNCLAIMED_RATCHET = 150;
 // it, and the ninth-readings describe in test/review-negative-control.test.ts
 // refuses the tick unless an answer-free reading clears #2586's floor
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 240;
+// 241: CRC-M15 (#3347) ticked by `sync-sc-status --only CRC-M15` — the content
+// refusal is run by the release, a reading of a served tarball against a
+// planted tree and of release.yml's step that no registered pattern expresses;
+// the CRC-M15 describe in test/distribution-contents-refusal.test.ts names it
+// (2026-12-02).
+const CLAIMED_UNBINDABLE = 241;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
