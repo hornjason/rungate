@@ -456,6 +456,7 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
       "cd /a /b && ls", // not one directory
       "cd /tmp && echo 'unclosed", // unbalanced quote
       "cd /tmp && (ls", // unbalanced paren
+      "cd /x && cat <<EOF\nhello", // unterminated heredoc: the closing paren would land in its body (#3051 review)
       "cd /tmp && ls \\", // trailing line continuation would eat the paren
       "cd /tmp # x && ls", // the && is inside a comment
     ]) {

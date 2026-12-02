@@ -122,43 +122,54 @@ const LEADING_KEYWORDS = new Set([
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /**
- * Remove heredoc bodies before scanning. A heredoc body is data, and the hook
- * sees the raw command string, so `cat <<EOF > f … cd /x … EOF` would
- * otherwise read as a top-level `cd` on its own line.
- *
- * Unlike the retired BashToolGuard parse this drops the body even when the
- * feeding command is a shell interpreter, because `bash <<EOF` runs the body in a
- * CHILD and cannot move the session. The one form that can — `source
- * /dev/stdin <<EOF` — is a declared gap above.
+ * A heredoc opener (`<<EOF`, `<<-'EOF'`) starting at `i`, or null. `<<<` is a
+ * HERESTRING and never an opener: read as one it invents a delimiter and drops
+ * every later line, a top-level `cd` included (#3048; the same fix as #1184 in
+ * the sibling guard). The caller decides whether `i` is somewhere an opener can
+ * be — outside quotes and outside `$(( … ))` — because only the scan knows.
+ * The gap after `<<` is spaces and tabs only: `\s` would cross a newline and
+ * take the next line for the delimiter.
  */
-function stripHeredocBodies(command: string): string {
-  if (!command.includes('<<')) return command;
+const HEREDOC_OPENER =
+  /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"`$\\]+))/y;
 
-  const out: string[] = [];
-  let delim: string | null = null;
-  let allowIndent = false;
+interface HeredocOpener {
+  length: number;
+  delim: string;
+  allowIndent: boolean;
+}
 
-  for (const line of command.split('\n')) {
-    if (delim !== null) {
-      if ((allowIndent ? line.trimStart() : line) === delim) delim = null;
-      continue; // drop body and terminator
-    }
+function heredocOpenerAt(command: string, i: number): HeredocOpener | null {
+  if (command[i - 1] === '<' || command[i + 2] === '<') return null;
+  HEREDOC_OPENER.lastIndex = i;
+  const m = HEREDOC_OPENER.exec(command);
+  if (!m) return null;
+  // An unquoted delimiter runs to the next shell metacharacter, so `<<END-1`
+  // is `END-1`, never `END` (#3051 review).
+  return { length: m[0].length, delim: m[2] ?? m[3] ?? m[4], allowIndent: m[1] === '-' };
+}
 
-    // `(?<!<)` and `(?!<)` exclude a `<<<` HERESTRING: read as a heredoc it
-    // invents a delimiter and drops every later line, a top-level `cd`
-    // included (#3048 review; the same fix as #1184 in the sibling guard).
-    const m = line.match(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/);
-    if (m) {
-      allowIndent = m[1] === '-';
-      delim = m[3];
-      out.push(line.slice(0, m.index) + line.slice(m.index! + m[0].length));
-      continue;
-    }
-
-    out.push(line);
+/**
+ * Index just past the body and terminator of a heredoc whose body starts at
+ * `from` (the first character after the opener line's newline). `from` when the
+ * terminator never comes: nothing is skipped.
+ */
+function skipHeredocBody(command: string, from: number, h: HeredocOpener, state: { open: boolean }): number {
+  let pos = from;
+  let ended = false;
+  while (pos < command.length) {
+    let eol = command.indexOf('\n', pos);
+    if (eol === -1) eol = command.length;
+    const line = command.slice(pos, eol);
+    pos = eol + 1;
+    if ((h.allowIndent ? line.replace(/^\t+/, '') : line) === h.delim) { ended = true; break; }
   }
-
-  return out.join('\n');
+  // No terminator: either bash fails on this command, or the `<<` was a shift
+  // (`$[ ]`, `declare -i`, `1<<3`) and the "body" is code. Either way the lines
+  // are READ, not dropped, so the worst case is a refusal, never a hidden `cd`
+  // (#3051 review: one rule instead of a special case per arithmetic context).
+  if (!ended) { state.open = true; return from; }
+  return Math.min(pos, command.length);
 }
 
 /**
@@ -172,6 +183,17 @@ function stripHeredocBodies(command: string): string {
  * Text inside `(` … `)`, `$(` … `)` and backticks is a child process, so no
  * split happens there and the enclosing segment keeps its own first token:
  * `(cd /x && make)` is one segment beginning `(cd`, which is not `cd`.
+ *
+ * Heredoc bodies are dropped here too, on the same scan (#3051). A heredoc
+ * body is data, and the hook sees the raw command string, so `cat <<EOF > f …
+ * cd /x … EOF` would otherwise read as a top-level `cd` on its own line. An
+ * opener counts only outside quotes and outside `$(( … ))` / `(( … ))`, where
+ * `<<` is a shift, not a redirection — a second regex over the raw text could
+ * not tell the two apart and dropped every later line, a `cd` included.
+ * Unlike the retired BashToolGuard parse the body goes even when the feeding
+ * command is a shell interpreter, because `bash <<EOF` runs it in a CHILD. The
+ * one form that can move the session — `source /dev/stdin <<EOF` — is a
+ * declared gap.
  *
  * This was deliberately NOT `splitSegments` from the retired BashToolGuard
  * parse (#2939). That one answered a question where depth is irrelevant — a
@@ -191,6 +213,26 @@ interface TopLevelSplit {
   segments: string[];
   separators: string[];
   balanced: boolean;
+  /** The text swallowed by a quote or backtick that never closed, else ''. */
+  openTail: string;
+}
+
+/**
+ * Whether the command so far is one whose arguments are ARITHMETIC, where `<<`
+ * is a shift: `let`, or `declare`/`typeset`/`local` with `-i`, after any
+ * leading keyword (`do let x=1<<3`).
+ */
+function arithmeticBuiltin(current: string): boolean {
+  // Inside `$( … )`, `( … )` or backticks nothing splits `current`, so the
+  // command that owns this `<<` starts after the last opener or separator.
+  const cut = Math.max(...['(', '`', ';', '|', '&', '\n'].map((c) => current.lastIndexOf(c)));
+  let t = current.slice(cut + 1).trimStart();
+  for (;;) {
+    const m = /^(\S+)\s+/.exec(t);
+    if (!m || !LEADING_KEYWORDS.has(m[1])) break;
+    t = t.slice(m[0].length);
+  }
+  return /^let\s/.test(t) || /^(declare|typeset|local)\s+(-\S*\s+)*-\S*i/.test(t);
 }
 
 function splitTopLevel(command: string): TopLevelSplit {
@@ -201,9 +243,76 @@ function splitTopLevel(command: string): TopLevelSplit {
   let depth = 0;
   let underflow = false;
   let backtick = false;
+  // One entry per open `(`: whether it belongs to an arithmetic `((`, and the
+  // double quote a `$(` inside one suspended (restored by its `)`).
+  const parens: Array<{ arith: boolean; outerQuote: '"' | null; bare?: boolean }> = [];
+  let arithmetic = 0;
+  let inner = 0; // plain `[` opened inside a `$[`
+  let brackets = 0; // open `$[`, each also counted in `arithmetic`
+  // Openers seen on this line; their bodies start after the next newline.
+  let pending: HeredocOpener[] = [];
+  // Set when a body never met its terminator, or an opener's line never ended.
+  const heredoc = { open: false };
 
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
+
+    if (ch === '$' && command[i + 1] === '$' && !quote) {
+      current += '$$'; // the PID: the second `$` never opens `$'...'`
+      i++;
+      continue;
+    }
+
+    if (ch === '$' && command[i + 1] === "'" && !quote) {
+      // ANSI-C quoting: a backslash escapes the next character, `\'` included.
+      let j = i + 2;
+      while (j < command.length && command[j] !== "'") j += command[j] === '\\' ? 2 : 1;
+      if (j >= command.length) { quote = "'"; current += command.slice(i); break; }
+      current += command.slice(i, j + 1);
+      i = j;
+      continue;
+    }
+
+    if (ch === '$' && command[i + 1] === '[' && !quote) {
+      // Legacy `$[ … ]` arithmetic: a `<<` inside is a shift.
+      arithmetic++;
+      brackets++;
+      current += '$[';
+      i++;
+      continue;
+    }
+
+    if (brackets > 0 && !quote && ch === '[') inner++;
+    if (ch === ']' && brackets > 0 && !quote) {
+      if (inner > 0) inner--; // a subscript's own `]`, not the one closing `$[`
+      else {
+        arithmetic--;
+        brackets--;
+      }
+    }
+
+    if (ch === '<' && !quote && arithmetic === 0 && !arithmeticBuiltin(current)) {
+      const opener = heredocOpenerAt(command, i);
+      if (opener) {
+        pending.push(opener);
+        i += opener.length - 1; // the opener itself is not part of any segment
+        continue;
+      }
+    }
+
+    if (quote === '"' && ch === '$' && command[i + 1] === '(') {
+      // `"$(cat <<EOF … EOF)"`: a command substitution is a fresh context, so
+      // quotes inside it do not pair with the outer one and a heredoc opener in
+      // it counts. Without this the body's stray `"` flips the quote state and
+      // hides a later `cd` (#3051 review).
+      parens.push({ arith: command[i + 2] === '(', outerQuote: '"' });
+      if (command[i + 2] === '(') arithmetic++;
+      depth++;
+      quote = null;
+      current += '$(';
+      i++;
+      continue;
+    }
 
     if (quote) {
       current += ch;
@@ -229,10 +338,57 @@ function splitTopLevel(command: string): TopLevelSplit {
       continue;
     }
 
-    if (ch === '(') depth++;
-    else if (ch === ')') {
-      if (depth === 0) underflow = true;
+    if (ch === '(') {
+      // `$((` and an adjacent `((` open arithmetic; so does the paren inside one.
+      const arith =
+        (command[i + 1] === '(' && command[i - 1] !== '(') ||
+        (command[i - 1] === '(' && parens[parens.length - 1]?.arith === true);
+      parens.push({ arith, outerQuote: null, bare: !arith && depth === 0 && !backtick && (current.trim() === '' || /(^|\s)in$/.test(current.trimEnd())) });
+      if (arith) arithmetic++;
+      depth++;
+    } else if (ch === ')') {
+      if (depth === 0) {
+        // A `)` with nothing open closes a `case` arm: what follows it is a
+        // fresh command, so it is a split point (`a) cd /x` must see `cd`).
+        underflow = true;
+        segments.push(current);
+        separators.push(')');
+        current = '';
+        continue;
+      }
+      const closed = parens.pop();
+      if (closed?.arith) arithmetic--;
+      if (closed?.outerQuote) quote = closed.outerQuote;
       depth = Math.max(0, depth - 1);
+      if (closed?.bare && depth === 0 && !backtick) {
+        // `(a) cd /x`: a bare group at a command start that a word follows is a
+        // `case` pattern, not a subshell (that would be a syntax error), so what
+        // follows is a fresh command.
+        const next = command.slice(i + 1).match(/^[ \t]*([^\s|&;<>)#])/);
+        if (next) {
+          underflow = true;
+          current += ch;
+          segments.push(current);
+          separators.push(')');
+          current = '';
+          continue;
+        }
+      }
+    }
+
+    if (ch === '\n' && pending.length > 0) {
+      // The body is data: keep the newline that ends the opener line (as the
+      // separator it is), then jump past the body and each terminator.
+      let next = i + 1;
+      for (const h of pending) next = skipHeredocBody(command, next, h, heredoc);
+      pending = [];
+      if (depth === 0 && !backtick) {
+        segments.push(current);
+        separators.push('\n');
+        current = '';
+      } else current += ch;
+      i = next - 1;
+      continue;
     }
 
     if (depth === 0 && !backtick && (ch === '|' || ch === '&' || ch === ';' || ch === '\n')) {
@@ -248,7 +404,7 @@ function splitTopLevel(command: string): TopLevelSplit {
   }
 
   segments.push(current);
-  return { segments, separators, balanced: quote === null && !backtick && depth === 0 && !underflow };
+  return { segments, separators, openTail: quote !== null || backtick ? current : '', balanced: quote === null && !backtick && depth === 0 && !underflow && !heredoc.open && pending.length === 0 };
 }
 
 /**
@@ -496,7 +652,14 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
     return { segment: '<unreadable>', message: unreadableMessage(command) };
   }
 
-  for (const segment of topLevelSegments(stripHeredocBodies(command))) {
+  // A quote that never closes swallows everything after it, a `cd` included —
+  // so either bash fails on this command or the scanner misread a quote. The
+  // swallowed text is checked as one more segment instead of being hidden
+  // (#3051 review): the decider reads the scan's own "I lost track" signal.
+  const { segments, openTail } = splitTopLevel(command);
+  if (openTail !== '') segments.push(...openTail.split(/[\n;&|(]+/));
+
+  for (const segment of segments) {
     const name = firstCommandName(segment);
     if (name === null) continue;
     if (!SHELL_MOVERS.has(name)) continue;
@@ -524,7 +687,7 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
  */
 export function topLevelCdRewrite(command: unknown): string | null {
   if (typeof command !== 'string' || /\\\s*$/.test(command)) return null;
-  const { segments, separators, balanced } = splitTopLevel(stripHeredocBodies(command));
+  const { segments, separators, balanced } = splitTopLevel(command);
   if (!balanced || separators[0] !== '&&' || !REWRITABLE_HEAD.test(segments[0])) return null;
   if (segments.slice(1).join('').trim() === '') return null;
   return `(${command}\n)`;

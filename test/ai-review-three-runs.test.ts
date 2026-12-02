@@ -58,6 +58,15 @@ import {
   AI_REVIEW_INPUTS_MANIFEST_BASENAME,
   buildSealInputsScript,
   AI_REVIEW_RUNS,
+  AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
+  AI_REVIEW_RETRY_DECIDE_STEP_ID,
+  AI_REVIEW_RETRY_KEEP_STEP_ID,
+  AI_REVIEW_RETRY_SLOT,
+  AI_REVIEW_RETRY_STEP_ID,
+  aiReviewRunDigestVar,
+  aiReviewRunOutcomeVar,
+  buildRetryDecideScript,
+  buildReviewPrompt,
   aiReviewDraftBasename,
   aiReviewExecutionCopyBasename,
   buildKeepExecutionScript,
@@ -122,15 +131,19 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
   test("the round is three runs, each followed by keeping its execution file, then the merge, then the drift check", () => {
     expect(AI_REVIEW_RUNS).toBe(3);
     const ids = STEPS.map(s => String(s?.id ?? ""));
-    // #2674 round 1: a drift check after every run but the last, which the
-    // drift step after the merge already covers. Checked only before run 1
+    // #2674 round 1: a drift check after every run, and the drift step after
+    // the merge covers the spare (CRC-B14). Checked only before run 1
     // and after run 3, an edit one run made and a later run reverted passed.
     const want = [
       ...AI_REVIEW_ACTION_STEP_IDS.flatMap((a, i) => [
         a,
         AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i],
-        ...(i + 1 < AI_REVIEW_RUNS ? [aiReviewRunDriftStepId(i + 1)] : []),
+        aiReviewRunDriftStepId(i + 1),
       ]),
+      // CRC-B14: the spare, after run 3's own checks and before the merge.
+      AI_REVIEW_RETRY_DECIDE_STEP_ID,
+      AI_REVIEW_RETRY_STEP_ID,
+      AI_REVIEW_RETRY_KEEP_STEP_ID,
       AI_REVIEW_MERGE_STEP_ID,
       // #1481: the verifiers' evidence, then the verifiers, then the drift
       // check after the merge, which covers what their invocations did too.
@@ -179,15 +192,17 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
 
   test("after the merge, nothing reads a run's outcome or execution file — only the merge's", () => {
     const merge = `steps.${AI_REVIEW_MERGE_STEP_ID}.outputs`;
-    const owners = new Set([AI_REVIEW_MERGE_STEP_ID, ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS]);
+    // CRC-B14: the decide step reads every run's outcome and execution file,
+    // because deciding on them is its whole job; it describes no round.
+    const owners = new Set([AI_REVIEW_MERGE_STEP_ID, AI_REVIEW_RETRY_DECIDE_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID, ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS]);
     // #2950: a drift step reads the outcome and execution file of the ONE run
     // it checks, through its two named variables, to tell an action that
     // failed before writing its record from a reviewer write. It describes
     // no round, so it is not the failure above. Each must name exactly its own
     // run, and nothing else in its env may read any run.
     const checks = new Map<string, string>([
-      ...Array.from({ length: AI_REVIEW_RUNS - 1 }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as [string, string]),
-      [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_ACTION_STEP_IDS[AI_REVIEW_RUNS - 1]!],
+      ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as [string, string]),
+      [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_RETRY_STEP_ID],
     ]);
     const readers = STEPS.filter(s => !owners.has(String(s?.id)));
     for (const s of readers) {
@@ -217,7 +232,7 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     const shape = (st: Record<string, any>) =>
       JSON.stringify({ ...st, id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: undefined, [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: undefined } });
     const last = step(AI_REVIEW_DRIFT_STEP_ID);
-    for (let k = 1; k < AI_REVIEW_RUNS; k++) {
+    for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
       expect(shape(step(aiReviewRunDriftStepId(k))), `the drift check after run ${k} is not the drift step`).toBe(shape(last));
     }
     expect(last.env?.AI_REVIEW_TREE_BEFORE, "the drift step lost its baseline").toBeDefined();
@@ -228,7 +243,7 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
       AI_REVIEW_SEAL_INPUTS_STEP_ID,
       ...AI_REVIEW_ACTION_STEP_IDS,
       ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS,
-      ...Array.from({ length: AI_REVIEW_RUNS - 1 }, (_, i) => aiReviewRunDriftStepId(i + 1)),
+      ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => aiReviewRunDriftStepId(i + 1)),
       AI_REVIEW_MERGE_STEP_ID,
     ]) {
       expect(step(id).if, id).toBeUndefined();
@@ -586,4 +601,181 @@ describe("#2648: the merge step", () => {
       expect(r.stdout).toMatch(/::error title=AI review drafts::UNMEASURED/);
     });
   }
+});
+
+// CRC-B14 (#2923, ADR-030 decision 4): one spare run per round, for a run that
+// failed before its first model call. Jason's reading, 2026-11-29: a run
+// failed before the reviewer started when its step outcome is `failure`, it
+// set no `execution_file`, it wrote no draft, and the mode is not `none`.
+describe("CRC-B14: a reviewer run that failed before its first model call is run once more", () => {
+  const decide = (env: Record<string, string>) => {
+    const root = scratch("rg-retry-decide-");
+    const out = join(root, "github-output");
+    writeFileSync(out, "");
+    const paths = Object.fromEntries(
+      Object.keys(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(name => [name, `/runner/${name.toLowerCase()}`]),
+    );
+    const r = spawnSync("bash", ["-e", "-c", buildRetryDecideScript()], {
+      env: { PATH: process.env.PATH ?? "", GITHUB_OUTPUT: out, AI_REVIEW_MODE: "vertex", ...paths, ...env },
+      encoding: "utf-8",
+    });
+    const text = readFileSync(out, "utf-8");
+    return { r, text, paths, retryFor: /^retry_for=(.*)$/m.exec(text)?.[1] ?? null };
+  };
+  const failedEarly = (k: number) => ({ [aiReviewRunOutcomeVar(k)]: "failure" });
+  const OK = { 1: "success", 2: "success", 3: "success" } as Record<number, string>;
+  const outcomes = (o: Record<number, string>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [aiReviewRunOutcomeVar(Number(k)), v]));
+
+  test("each run that failed before the reviewer started is the one re-run, by position", () => {
+    for (const k of [1, 2, 3]) {
+      const d = decide({ ...outcomes({ ...OK, [k]: "failure" }) });
+      expect(d.r.status, d.r.stderr).toBe(0);
+      expect(d.retryFor, `run ${k} failed early and was not re-run`).toBe(String(k));
+      expect(d.text, "a re-run with no prompt would be skipped by the action").toContain("prompt<<");
+    }
+  });
+
+  test("a round where nothing failed early has no re-run, and its prompt is empty so the action skips itself", () => {
+    const d = decide(outcomes(OK));
+    expect(d.retryFor).toBe("");
+    expect(d.text).not.toContain("prompt<<");
+    expect(d.text).toMatch(/^prompt=$/m);
+  });
+
+  test.each([
+    ["a run that reached the model and wrote an execution file", { AI_REVIEW_RUN_2_EXECUTION_FILE: "/tmp/exec.json" }],
+    ["a run that wrote a draft before it failed", { [aiReviewRunDigestVar(2, "DRAFT")]: "abc" }],
+    ["a run that was cut short or cancelled, not failed", { AI_REVIEW_RUN_2_OUTCOME: "cancelled" }],
+    ["a round with no credential (mode none)", { AI_REVIEW_MODE: "none" }],
+    ["a run that succeeded", { AI_REVIEW_RUN_2_OUTCOME: "success" }],
+  ])("%s is reported as it is today: not re-run", (_name, extra) => {
+    const d = decide({ ...outcomes({ ...OK, 2: "failure" }), ...extra });
+    expect(d.r.status, d.r.stderr).toBe(0);
+    expect(d.retryFor).toBe("");
+  });
+
+  test("when two runs failed early only the first is re-run, since one spare is the budget", () => {
+    const d = decide({ ...outcomes({ 1: "success", 2: "failure", 3: "failure" }) });
+    expect(d.retryFor).toBe("2");
+  });
+
+  test("the re-run is handed the reviewer's own prompt, with the round's paths in place of its expressions", () => {
+    const d = decide(outcomes({ ...OK, 1: "failure" }));
+    const body = d.text.slice(d.text.indexOf("prompt<<"));
+    const delim = /^prompt<<(\S+)$/m.exec(body)![1];
+    const prompt = body.split("\n").slice(1, body.split("\n").lastIndexOf(delim)).join("\n");
+    expect(prompt).toBe(buildReviewPrompt(d.paths).trimEnd());
+  });
+
+  test("the generated job re-runs after run 3's own checks and before the merge, with no if:", () => {
+    const ids = STEPS.map(s => String(s?.id ?? ""));
+    const from = ids.indexOf(aiReviewRunDriftStepId(AI_REVIEW_RUNS));
+    expect(from, "no drift check after run 3 before the spare").toBeGreaterThan(-1);
+    const spareOrder = [
+      aiReviewRunDriftStepId(AI_REVIEW_RUNS),
+      AI_REVIEW_RETRY_DECIDE_STEP_ID,
+      AI_REVIEW_RETRY_STEP_ID,
+      AI_REVIEW_RETRY_KEEP_STEP_ID,
+      AI_REVIEW_MERGE_STEP_ID,
+    ];
+    expect(spareOrder.map(id => ids.indexOf(id) - from)).toEqual([0, 1, 2, 3, 4]);
+    for (const id of [AI_REVIEW_RETRY_DECIDE_STEP_ID, AI_REVIEW_RETRY_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID]) {
+      expect(step(id).if, id).toBeUndefined();
+    }
+  });
+
+  test("the spare is a run like the others: same action, model, credential and paths, and only its prompt differs", () => {
+    const shape = (st: Record<string, any>) =>
+      JSON.stringify({ ...st, id: undefined, name: undefined, with: { ...st.with, prompt: undefined } });
+    expect(shape(step(AI_REVIEW_RETRY_STEP_ID))).toBe(shape(step(AI_REVIEW_ACTION_STEP_IDS[0]!)));
+    expect(step(AI_REVIEW_RETRY_STEP_ID).with?.prompt).toBe(`\${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.prompt }}`);
+  });
+
+  test("an empty prompt can only be skipped, never read as a tag-mode invocation: no comment or issue trigger, no track_progress", () => {
+    // At the pinned action an empty prompt on a pull_request or merge_group
+    // event is agent mode with no trigger, so no model call. Tag mode is chosen
+    // only for comment, review and issue events, or when `track_progress` is
+    // set, so the spare's skip depends on this job having neither.
+    const doc = Bun.YAML.parse(readFileSync(join(REPO_ROOT, ".github/workflows/ai-review.yml"), "utf-8")) as Record<string, any>;
+    const triggers = Object.keys(doc.on ?? doc[true as unknown as string] ?? {});
+    expect(triggers.length, "the committed workflow's triggers were not read").toBeGreaterThan(0);
+    for (const t of ["issue_comment", "issues", "pull_request_review", "pull_request_review_comment"]) {
+      expect(triggers, `a ${t} trigger would let an empty prompt run in tag mode`).not.toContain(t);
+    }
+    expect(Object.keys(step(AI_REVIEW_RETRY_STEP_ID).with ?? {})).not.toContain("track_progress");
+    expect(Object.keys(step(AI_REVIEW_RETRY_STEP_ID).with ?? {})).not.toContain("trigger_phrase");
+  });
+
+  test("the merge reads the spare in place of the run it replaces, and the round is still planned runs long", () => {
+    const m = step(AI_REVIEW_MERGE_STEP_ID);
+    expect(m.env?.AI_REVIEW_RETRY_FOR).toBe(`\${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.retry_for }}`);
+    expect(m.env?.[aiReviewRunOutcomeVar(AI_REVIEW_RETRY_SLOT)]).toBe(`\${{ steps.${AI_REVIEW_RETRY_STEP_ID}.outcome }}`);
+    expect(m.env?.[aiReviewRunDigestVar(AI_REVIEW_RETRY_SLOT, "DRAFT")]).toBe(`\${{ steps.${AI_REVIEW_RETRY_KEEP_STEP_ID}.outputs.draft_sha }}`);
+    expect(m.env?.[aiReviewRunDigestVar(AI_REVIEW_RETRY_SLOT, "EXECUTION")]).toBe(`\${{ steps.${AI_REVIEW_RETRY_KEEP_STEP_ID}.outputs.execution_sha }}`);
+  });
+
+  describe("the merge, with a spare", () => {
+    const SLOT = AI_REVIEW_RETRY_SLOT;
+    const setup = (runs: Record<number, { draft?: string; execution?: string }>) => {
+      const f = findingsDir();
+      mkdirSync(f.kept);
+      const env: Record<string, string> = {};
+      for (const [k, r] of Object.entries(runs)) {
+        if (r.draft !== undefined) {
+          writeFileSync(join(f.kept, aiReviewDraftBasename(Number(k))), r.draft);
+          env[aiReviewRunDigestVar(Number(k), "DRAFT")] = sha(r.draft);
+        }
+        if (r.execution !== undefined) {
+          writeFileSync(join(f.kept, aiReviewExecutionCopyBasename(Number(k))), r.execution);
+          env[aiReviewRunDigestVar(Number(k), "EXECUTION")] = sha(r.execution);
+        }
+      }
+      return { ...f, env };
+    };
+    const merge = (f: ReturnType<typeof setup>, extra: Record<string, string>) => {
+      const log = join(f.root, "argv");
+      const r = spawnSync("bash", ["-e", "-c", buildMergeDraftsScript(VERSION)], {
+        env: { PATH: stubBunx(`printf '%s\\n' "$@" > "${log}"; exit 0`), AI_REVIEW_FINDINGS_PATH: f.payload, GITHUB_OUTPUT: f.out, ...f.env, ...extra },
+        encoding: "utf-8",
+        cwd: REPO_ROOT,
+      });
+      const argv = readFileSync(log, "utf-8").trimEnd().split("\n");
+      const flag = (name: string) => argv.flatMap((a, i) => (a === name ? [argv[i + 1]] : []));
+      return { r, argv, flag };
+    };
+    const base = { [aiReviewRunOutcomeVar(1)]: "success", [aiReviewRunOutcomeVar(2)]: "failure", [aiReviewRunOutcomeVar(3)]: "success" };
+
+    test("a spare that succeeded stands in run 2's place: its outcome, transcript and draft, still three runs", () => {
+      const f = setup({ 1: { draft: "d1", execution: "e1" }, 3: { draft: "d3", execution: "e3" }, [SLOT]: { draft: "dr", execution: "er" } });
+      const m = merge(f, { ...base, AI_REVIEW_RETRY_FOR: "2", [aiReviewRunOutcomeVar(SLOT)]: "success" });
+      expect(m.r.status, m.r.stderr).toBe(0);
+      expect(m.flag("--outcome")).toEqual(["success", "success", "success"]);
+      expect(m.flag("--execution")).toEqual([1, SLOT, 3].map(k => join(f.kept, aiReviewExecutionCopyBasename(k))));
+      expect(m.argv.slice(-3)).toEqual([1, SLOT, 3].map(k => join(f.kept, aiReviewDraftBasename(k))));
+    });
+
+    test("a spare that failed too leaves run 2 failed, so the round is not measured from fewer runs than planned", () => {
+      const f = setup({ 1: { draft: "d1", execution: "e1" }, 3: { draft: "d3", execution: "e3" } });
+      const m = merge(f, { ...base, AI_REVIEW_RETRY_FOR: "2", [aiReviewRunOutcomeVar(SLOT)]: "failure" });
+      expect(m.flag("--outcome")).toEqual(["success", "failure", "success"]);
+      expect(m.argv.length - m.argv.indexOf(join(f.kept, aiReviewDraftBasename(1)))).toBe(3);
+      expect(m.argv.slice(-3)[1]).toBe(join(f.kept, aiReviewDraftBasename(SLOT)));
+    });
+
+    test("with no spare asked for, the spare's files are never read, even where they exist", () => {
+      const f = setup({ 1: { draft: "d1", execution: "e1" }, 3: { draft: "d3", execution: "e3" }, [SLOT]: { draft: "dr", execution: "er" } });
+      const m = merge(f, { ...base, AI_REVIEW_RETRY_FOR: "", [aiReviewRunOutcomeVar(SLOT)]: "success" });
+      expect(m.flag("--outcome")).toEqual(["success", "failure", "success"]);
+      expect(m.flag("--execution")[1]).toBe("");
+      expect(m.argv.slice(-3)).toEqual([1, 2, 3].map(k => join(f.kept, aiReviewDraftBasename(k))));
+    });
+
+    test("a spare's draft that changed after its run is read as not written", () => {
+      const f = setup({ 1: { draft: "d1" }, 3: { draft: "d3" }, [SLOT]: { draft: "dr" } });
+      f.env[aiReviewRunDigestVar(SLOT, "DRAFT")] = sha("something else");
+      const m = merge(f, { ...base, AI_REVIEW_RETRY_FOR: "2", [aiReviewRunOutcomeVar(SLOT)]: "success" });
+      expect(m.r.stdout + m.r.stderr).toContain("run 2's re-run draft changed after its run finished");
+      expect(m.argv.slice(-3)[1]).toBe(`${join(f.kept, aiReviewDraftBasename(SLOT))}.changed-after-its-run`);
+    });
+  });
 });

@@ -91,6 +91,24 @@ export const VERIFIER_GROUP_SIZE = 3;
  */
 export const VERIFIER_QUORUM = 2;
 
+/**
+ * How many verifiers must agree a finding is **FALSE** before it is demoted.
+ *
+ * Not a count of agreement that it is real; that is `VERIFIER_QUORUM`, which
+ * gates a different decision in the opposite direction and must keep its
+ * meaning. A demotion requires at least two concurring verifiers **and**
+ * unanimity of the group, so the two constraints move together and a group of
+ * one can never demote.
+ *
+ * The polarity is inverted on purpose: at group size 2 a 1-1 split drops the
+ * finding under `VERIFIER_QUORUM` and keeps it under this one. A wrongly kept
+ * finding costs a remedy commit; a wrongly demoted true finding costs a defect
+ * reaching `main` with no thread to catch it.
+ */
+export const VERIFIER_DEMOTE_QUORUM = 2;
+
+export const BELOW_DEMOTE_FLOOR = "the group is smaller than the demotion floor, so unanimity of it is vacuous: a group of one can never demote";
+
 export const INCOMPLETE_GROUP = "the ballot's size does not match the declared group size: an absent vote is neither agreement nor dissent, and an extra one is not a larger group";
 export const REPEATED_VERIFIER = "one verifier voted more than once, so the votes are not independent";
 export const NON_MAJORITY_QUORUM = "the configured quorum is not a strict majority of the group";
@@ -519,6 +537,58 @@ export function juryReading(votes: readonly VerifierVote[], config: JuryConfig =
     return { ...base, reading: "UNMEASURED", passed: false, unmeasuredReasons };
   }
   return { ...base, reading: "MEASURED", passed: agree >= quorum, unmeasuredReasons };
+}
+
+export interface DemotionConfig {
+  groupSize?: number;
+  demoteQuorum?: number;
+}
+
+export interface DemotionReading {
+  reading: "MEASURED" | "UNMEASURED";
+  /** `true` only under a MEASURED reading where every verifier said FALSE and the floor was met. */
+  demote: boolean;
+  votes: number;
+  /** How many verifiers said the finding is NOT real. */
+  falseVotes: number;
+  demoteQuorum: number;
+  groupSize: number;
+  /** Every verifier's vote as cast, carried on a refusal too. */
+  ballot: readonly VerifierVote[];
+  unmeasuredReasons: string[];
+}
+
+/**
+ * Should the group's votes demote the finding?
+ *
+ * Demote only when the ballot is complete, its verifiers are distinct, the
+ * group is at least the configured `demoteQuorum` large (itself refused below
+ * `VERIFIER_DEMOTE_QUORUM`), and **every** verifier said
+ * the finding is not real. Anything the rule cannot count is UNMEASURED and
+ * does not demote, so a short or counterfeit ballot keeps the finding. Pure:
+ * nothing calls it yet, so a voted-down finding still blocks.
+ */
+export function demotionReading(votes: readonly VerifierVote[], config: DemotionConfig = {}): DemotionReading {
+  const groupSize = config.groupSize ?? VERIFIER_GROUP_SIZE;
+  const demoteQuorum = config.demoteQuorum ?? VERIFIER_DEMOTE_QUORUM;
+  const falseVotes = votes.filter(v => !v.real).length;
+  const base = { votes: votes.length, falseVotes, demoteQuorum, groupSize, ballot: [...votes] };
+  const unmeasuredReasons: string[] = [];
+
+  if (!(demoteQuorum >= VERIFIER_DEMOTE_QUORUM) || !(groupSize >= demoteQuorum)) {
+    unmeasuredReasons.push(`${BELOW_DEMOTE_FLOOR}: group of ${groupSize}, floor ${demoteQuorum} (minimum ${VERIFIER_DEMOTE_QUORUM})`);
+  }
+  if (votes.length !== groupSize) {
+    unmeasuredReasons.push(`${INCOMPLETE_GROUP}: ${votes.length} of ${groupSize}`);
+  }
+  if (new Set(votes.map(v => v.verifier)).size !== votes.length) {
+    unmeasuredReasons.push(REPEATED_VERIFIER);
+  }
+
+  if (unmeasuredReasons.length > 0) {
+    return { ...base, reading: "UNMEASURED", demote: false, unmeasuredReasons };
+  }
+  return { ...base, reading: "MEASURED", demote: falseVotes === votes.length, unmeasuredReasons };
 }
 
 /**
