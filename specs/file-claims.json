@@ -794,6 +794,13 @@
         "specs/file-claims.json"
       ],
       "issue": 3386
+    },
+    {
+      "owner": "w/3252-rg-w101",
+      "paths": [
+        "evals/nightly-review/first-scheduled-run.json evals/nightly-review/first-scheduled-run-findings.json test/nightly-review-first-run.test.ts specs/CODE-REVIEW-CONVERGENCE-SPEC.md specs/file-claims.json"
+      ],
+      "issue": 3252
     }
   ]
 }
