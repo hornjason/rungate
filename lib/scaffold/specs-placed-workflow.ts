@@ -66,7 +66,11 @@
  */
 
 import { SPECS_PATH_FILTER } from "../../scripts/specs-changed";
-import { ADR_ACCEPTED_WORKFLOW_FILE, buildMergeTriggerBlock } from "./adr-accepted-workflow";
+import { ADR_ACCEPTED_WORKFLOW_FILE, buildFamilyLoop, buildMergeTriggerBlock } from "./adr-accepted-workflow";
+
+// The loop moved to adr-accepted-workflow.ts (#2895): both generators write it, and
+// this module already imports that one, so the shared code lives there.
+export { buildFamilyLoop };
 import { boardProjectRun } from "./board-project-step";
 
 /** The file this module generates, under `.github/workflows/`. */
@@ -153,29 +157,6 @@ for poll in $(seq 1 ${WAIT_POLLS}); do
 done
 echo "::error::${ADR_ACCEPTED_WORKFLOW_FILE} run(s) $earlier are still unfinished after $((${WAIT_POLLS} * 20 / 60)) minutes, so this run wrote nothing rather than write the board beside them. Re-run it once they finish."
 exit 1`;
-}
-
-/**
- * A loop over the families file, one command per family. It reads the file on
- * descriptor 3, so a command inside the loop that reads standard input cannot
- * swallow the families after it. One family's refusal does not stop the next;
- * the step exits red at the end, naming every family that refused.
- */
-export function buildFamilyLoop(version: string, command: (cli: string) => string, what: string): string {
-  const cli = `bunx rungate@${version}`;
-  return `set -uo pipefail
-refused=""
-while IFS=$'\\t' read -r prefix spec <&3; do
-  [ -n "$prefix" ] || continue
-  echo "== $prefix ($spec)"
-  if ! ${command(cli)}; then
-    refused="$refused [$prefix]"
-  fi
-done 3< families.tsv
-if [ -n "$refused" ]; then
-  echo "::error::${what} refused for$refused. Every other family was still run."
-  exit 1
-fi`;
 }
 
 /** The whole `specs-placed.yml` body. */
