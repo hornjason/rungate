@@ -841,6 +841,20 @@ describe("the refusals, and whether the API was reached", () => {
     });
   });
 
+  test("#3415: a blocker the API ANSWERED open, absent from the open read, is in openBlockers", async () => {
+    await withSpec(SPEC, async (_dir, at) => {
+      const { gh } = spy(CONFORMANT_LIVE, {
+        issues: [
+          iss({ number: 10, milestone: IN_PHASE_0 }),
+          iss({ number: 11, milestone: IN_PHASE_1, blockedBy: [10, 6] }),
+        ],
+        states: { 6: "OPEN" },
+      });
+      const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n"], gh);
+      expect(snap.openBlockers, "the states-answered-open source was dropped").toEqual([6]);
+    });
+  });
+
   test("#3415: openBlockers is ALWAYS present, empty when none", async () => {
     await withSpec(SPEC, async (_dir, at) => {
       const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n"], spy(CONFORMANT_LIVE).gh);
