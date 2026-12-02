@@ -846,6 +846,17 @@
       "issue": 3386
     },
     {
+      "owner": "w/3347-rg-w96",
+      "paths": [
+        "scripts/check-distribution-currency.ts",
+        ".github/workflows/release.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3347
+    },
+    {
       "owner": "w/3142-rg-w107",
       "paths": [
         "lib/review-circuit-breaker.ts",
