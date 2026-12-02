@@ -167,10 +167,11 @@ async function movedSince(
     for (const e of events as Node[]) {
       const at = typeof e.created_at === "string" ? e.created_at : null;
       if (at === null) return { why: "a repository issue event carried no time" };
-      // The early stop below is only sound newest-first. MEASURED on
-      // 2026-11-18: GET /repos/{owner}/{repo}/issues/events returns newest
-      // first. Checked on every event rather than trusted, so a feed in any
-      // other order refuses instead of ending the read on page 1.
+      // The window start is found by skipping events before `since`, which is
+      // only sound newest-first. MEASURED on 2026-11-18:
+      // GET /repos/{owner}/{repo}/issues/events returns newest first. Checked
+      // on every event rather than trusted, so a feed in any other order
+      // refuses. The read runs to a short page; it does not end on age.
       // #3423: the feed is ordered by event id, and created_at can invert by
       // a second between neighbours (2026-11-29T14:10:11Z follows
       // 2026-11-29T14:10:10Z), so only a jump past the tolerance refuses.
