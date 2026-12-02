@@ -6,7 +6,7 @@
  *   runScaffoldConformity(import.meta.dir + "/..");
  */
 import { beforeAll, describe, test, expect } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import type { Dirent } from "fs";
 import { collectSpecFiles } from "./spec-files";
@@ -5427,14 +5427,18 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
   const run = spawnSync("sh", ["-c", manifest.generatedBy], { cwd: root, encoding: "utf-8", timeout: FEATURE_ADAPTER_TIMEOUT_MS });
   const command = `'${manifest.generatedBy}'`;
   // An adapter that also writes the file has changed it: it was stale, and the
-  // next run must not read its own output as current. Reported as stale, not undone.
+  // next run must not read its own output as current, so the write is undone.
   let after: string;
   try {
     after = readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8");
   } catch {
     return { kind: "unmeasured", why: `${FEATURE_MANIFEST_PATH} could not be read back after the adapter ${command} ran, so the manifest was not shown to be current` };
   }
-  if (after !== onDisk) return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it. Commit what it wrote` };
+  if (after !== onDisk) {
+    // Put the file back, so the next run sees the same manifest and reads it stale again.
+    try { writeFileSync(join(root, FEATURE_MANIFEST_PATH), onDisk); } catch { /* the verdict is still stale */ }
+    return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it. Run it and commit its output` };
+  }
   if (run.error) return { kind: "unmeasured", why: `the adapter ${command} could not run (${run.error.message}), so the manifest was not shown to be current` };
   if (run.status !== 0) {
     const tail = (run.stderr ?? "").trim().split("\n").slice(-1)[0] ?? "";
@@ -5458,7 +5462,13 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
  */
 export function featureManifestReading(root: string): FeatureManifestReading {
   const path = join(root, FEATURE_MANIFEST_PATH);
-  if (!existsSync(path)) return { state: "none" };
+  // lstat, not exists: a dangling symlink is a manifest that cannot be read, not an absent one.
+  try {
+    lstatSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "none" };
+    return { state: "refused", refusals: [`${FEATURE_MANIFEST_PATH} could not be examined: ${(e as Error).message}`], unmeasured: [] };
+  }
   let text: string;
   try {
     text = readFileSync(path, "utf-8");
@@ -5472,8 +5482,10 @@ export function featureManifestReading(root: string): FeatureManifestReading {
   if (scan.pageRoutersUnread.length) notes.push(`${scan.pageRoutersUnread.length} page router(s) could not be read, so their pages are not listed`);
   // `app.all(...)` reads as `ALL /x`, a method the manifest schema has no spelling for, so it could never be declared.
   const isComputed = (p: string) => p === COMPUTED || p.includes(COMPUTED_SEGMENT);
-  const declarable = (r: { method: string; path: string }) => r.method !== "ALL" && !isComputed(r.path);
+  const declarable = (r: { method: string; path: string }) => r.method !== "ALL" && r.path.startsWith("/") && !isComputed(r.path);
   const routeName = (r: { method: string; path: string }) => `${r.method} ${r.path}`;
+  // An all-methods route holds every method the manifest can name.
+  const heldRoutes = scan.routes.flatMap(r => (r.method === "ALL" ? ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(m => `${m} ${r.path}`) : [routeName(r)]));
   // A reading with gaps cannot show a name absent: a page its unread router
   // holds would be refused for a reason that is the scan's, so no reading of
   // that kind is supplied and the validator reports it UNMEASURED instead.
@@ -5481,7 +5493,7 @@ export function featureManifestReading(root: string): FeatureManifestReading {
   const routesComplete = scan.unparsed.length === 0;
   const tree = treeReading(root, {
     pages: pagesComplete ? scan.pages.map(p => p.path) : undefined,
-    routes: routesComplete ? scan.routes.map(routeName) : undefined,
+    routes: routesComplete ? heldRoutes : undefined,
   });
 
   const verdict = validateManifestText(text, tree);

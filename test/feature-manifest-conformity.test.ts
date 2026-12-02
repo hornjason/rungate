@@ -10,7 +10,7 @@
  * The criterion ids in the planted files are fixtures, never real ids.
  */
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -163,6 +163,30 @@ describe("SC-2816: a reading the check could not complete is never a false refus
     const fresh = { ...old, features: [{ ...old.features[0], summary: "New" }] };
     const root = repo(old, fresh);
     expect(reading(root).state).toBe("stale");
+    // the adapter's write is undone, so the next run reads the same manifest stale again
+    expect(readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8")).toBe(json(old));
+    expect(reading(root).state).toBe("stale");
+  });
+
+  test("a manifest that is a dangling symlink is refused, not read as absent", () => {
+    const root = plant({ ...TREE });
+    symlinkSync(join(root, "no-such-target.json"), join(root, FEATURE_MANIFEST_PATH));
+    expect(reading(root).state).toBe("refused");
+  });
+
+  test("a route whose path is not written from '/' is not listed as undeclared", () => {
+    const withStar = { ...TREE, "server/app.js": TREE["server/app.js"] + 'app.get("*", (q, r) => r.send("ok"));\n' };
+    const root = plant({ ...withStar, [FEATURE_MANIFEST_PATH]: json(MANIFEST), "expected-manifest.json": json(MANIFEST) });
+    const r = reading(root);
+    if (r.state !== "current") throw new Error(`expected current, got ${r.state}`);
+    expect(r.undeclared.routes).toEqual(["GET /orphan-route"]);
+  });
+
+  test("an all-methods route holds every method, so a manifest naming one of them is not refused", () => {
+    const withAll = { ...TREE, "server/app.js": TREE["server/app.js"] + 'app.all("/any", (q, r) => r.send("ok"));\n' };
+    const named = { ...MANIFEST, shared: { ...MANIFEST.shared, routes: [...MANIFEST.shared.routes, "GET /any"] } };
+    const root = plant({ ...withAll, [FEATURE_MANIFEST_PATH]: json(named), "expected-manifest.json": json(named) });
+    expect(reading(root).state).toBe("current");
   });
 });
 
