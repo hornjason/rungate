@@ -30,8 +30,9 @@ function guardrail(revert: RateTrend, incident: RateTrend): GuardrailReading {
     commands: [],
     ref: "origin/main",
     sha: "fa997275b",
-    previous: { since: "2026-10-31T00:00:00Z", until: "2026-11-29T23:59:59Z" },
-    current: { since: "2026-11-30T00:00:00Z", until: "2026-12-29T23:59:59Z" },
+    previous: { since: "2026-10-01T00:00:00Z", until: "2026-10-31T23:59:58Z" },
+    current: { since: "2026-11-01T00:00:00Z", until: "2026-11-30T23:59:59Z" },
+
     revert: { trend: revert } as GuardrailReading["revert"],
     incident: { trend: incident } as GuardrailReading["incident"],
   };
@@ -103,10 +104,17 @@ describe("CRC-F5: circuit breakers tighten approval when revert/incident rates m
     expect(r.tier).toBe("low");
   });
 
+  test("F5-11 a verdict that is not HELD, beside trends that read HELD, is UNMEASURED and does not read CLOSED", () => {
+    const g = { ...guardrail("HELD", "HELD"), verdict: "UNMEASURED" as const, unmeasuredReasons: ["ref did not resolve"] };
+    const b = readBreaker(g);
+    expect(b.state).toBe("UNMEASURED");
+    expect(b.reasons.join(" ")).toContain("ref did not resolve");
+  });
+
   test("F5-10 the basis names the commit and both windows the trip was read from", () => {
     const b = readBreaker(guardrail("ROSE", "HELD"));
     expect(b.basis.sha).toBe("fa997275b");
-    expect(b.basis.current.since).toBe("2026-11-30T00:00:00Z");
-    expect(b.basis.previous.until).toBe("2026-11-29T23:59:59Z");
+    expect(b.basis.current.since).toBe("2026-11-01T00:00:00Z");
+    expect(b.basis.previous.until).toBe("2026-10-31T23:59:58Z");
   });
 });
