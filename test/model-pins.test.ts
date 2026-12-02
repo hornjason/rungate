@@ -52,12 +52,13 @@ describe("SC-2825: model ids are found in the tree, each with its sites", () => 
     const text = [
       'const a = "gemini-2.5-pro";',
       "model: claude-sonnet-5-5@20251001, then `claude-haiku-5-5`.",
-      "run claude-code and gemini-cli and claude-agent-sdk",
+      "run claude-code and gemini-cli and claude-agent-sdk and claude-2.1.306-linux-arm64.zst and claude-3-5-sonnet-20241022",
     ].join("\n");
     expect(extractModelIds(text).map((m) => m.id)).toEqual([
       "gemini-2.5-pro",
       "claude-sonnet-5-5",
       "claude-haiku-5-5",
+      "claude-3-5-sonnet-20241022",
     ]);
   });
 
@@ -132,8 +133,8 @@ describe("SC-2825: each id is read against its provider's own list", () => {
     expect(by["gemini-2.5-pro"], "the provider that WAS readable must still be read").toBe("LISTED");
     expect(by["claude-sonnet-5-5"]).toBe("UNMEASURED");
     expect(r.reading, "one provider unread must not leave a MEASURED whole").toBe("UNMEASURED");
-    expect(r.providers.claude.reading).toBe("UNMEASURED");
-    expect(r.providers.gemini.reading).toBe("MEASURED");
+    expect(r.providers.claude?.reading).toBe("UNMEASURED");
+    expect(r.providers.gemini?.reading).toBe("MEASURED");
     // The reason names what is missing, so a reader can act on it.
     expect(r.unmeasuredReasons.join(" ")).toContain("ANTHROPIC_API_KEY");
   });
@@ -141,7 +142,7 @@ describe("SC-2825: each id is read against its provider's own list", () => {
   test("SC-2825: with no credential at all, the default readers refuse by name and call nothing", () => {
     const r = readModelPins({ projectRoot: root(), env: {} });
     expect(r.reading).toBe("UNMEASURED");
-    expect(r.providers.gemini.reading).toBe("UNMEASURED");
+    expect(r.providers.gemini?.reading).toBe("UNMEASURED");
     expect(r.unmeasuredReasons.join(" ")).toMatch(/GOOGLE_OAUTH_ACCESS_TOKEN|GOOGLE_APPLICATION_CREDENTIALS/);
     expect(r.pins.every((p) => p.status === "UNMEASURED")).toBe(true);
   });
