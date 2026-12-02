@@ -69,6 +69,7 @@ import {
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
 import { declaredDependencies, dependencyPlan, readDeclaredPlans, unreadPlansThatMatter, type DeclaredPlan } from "../lib/spec-deps";
 import { declaredFiles } from "../lib/issue-file-overlap";
+import { ISSUE_SECTIONS, headingFor, headingOccurrencesOf } from "../lib/issue-shape";
 import type { ConsumerIntake, DeclaredWork, FamilyIssue, PlacedFiles, PlannedEdge, RepoIssueCriteria, SpecDeferral, SpecPlacementRow } from "./board-conformance";
 import { CONSUMER_LABEL, trustedBodies, verdictIn, type IssueComment } from "../lib/consumer-triage";
 import { parseCriteria } from "../lib/spec-evidence";
@@ -471,13 +472,32 @@ export function readPlacedFiles(
   const open = issues.filter(i => i.state === "OPEN");
   const byTitle = new Map<string, (typeof open)[number] | null>();
   for (const i of open) byTitle.set(i.title, byTitle.has(i.title) ? null : i);
+  const filesHeading = headingFor(ISSUE_SECTIONS.find(s => s.id === "files")!);
   const out: PlacedFiles[] = [];
   for (const p of plans) {
     for (const r of p.rows) {
       const issue = byTitle.get(r.outcome);
       if (issue === undefined || issue === null) continue;
-      const listed = declaredFiles(issue.body ?? "");
-      out.push({ issue: issue.number, outcome: r.outcome, adr: p.path, rowFiles: [...r.files], issueFiles: listed.length === 0 ? null : listed });
+      // BOTH sides go through `declaredFiles`, the decider that reads an
+      // issue's list. It keeps only a path-shaped word (a `/` and an
+      // extension), so a row's `AGENTS.md` would otherwise differ from an
+      // issue that was filed with it and lost it in the read. A row with
+      // nothing path-shaped has nothing to compare and is left out.
+      const rowFiles = declaredFiles(`${filesHeading}\n\n${r.files.map(f => `- \`${f}\``).join("\n")}\n`);
+      if (rowFiles.length === 0) continue;
+      const body = issue.body ?? "";
+      const listed = declaredFiles(body);
+      // A body with the heading and no path (a successor's "Not named yet") has
+      // an EMPTY list, which differs from its row. A body with no heading has no
+      // list to read at all, which is null: UNMEASURED, never a match.
+      const hasSection = headingOccurrencesOf(body, filesHeading).length > 0;
+      out.push({
+        issue: issue.number,
+        outcome: r.outcome,
+        adr: p.path,
+        rowFiles,
+        issueFiles: listed.length > 0 ? listed : hasSection ? [] : null,
+      });
     }
   }
   return out;

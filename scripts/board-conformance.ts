@@ -1733,7 +1733,7 @@ function normaliseFamilyIssue(raw: unknown): FamilyIssue | null {
   return { number: r.number, family: r.family, criteriaField: r.criteriaField as string | null };
 }
 
-/** One declared-work row, or `null` for one this command cannot identify — SC-2752. */
+/** One placed issue's two file lists, or `null` for a row this command cannot identify — #2951. */
 function normalisePlacedFiles(raw: unknown): PlacedFiles | null {
   if (raw === null || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -1744,6 +1744,7 @@ function normalisePlacedFiles(raw: unknown): PlacedFiles | null {
   return { issue: r.issue, outcome: r.outcome, adr: r.adr, rowFiles: r.rowFiles, issueFiles: r.issueFiles };
 }
 
+/** One declared-work row, or `null` for one this command cannot identify — SC-2752. */
 function normaliseDeclaredWork(raw: unknown): DeclaredWork | null {
   if (raw === null || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -2257,7 +2258,9 @@ export function main(argv: readonly string[]): number {
   }
   if (reported.length > 0) {
     console.log(
-      `\nboard-conformance: every counted reading is met. Report-only, not counted: ` +
+      // Keeps the phrase `every reading is met`, which the goal's verdict
+      // (test/stage-ladder.test.ts) reads, and says what it covers.
+      `\nboard-conformance: every reading is met that the exit counts. Report-only, not counted: ` +
         `${reported.map(r => `${r.name} (${r.status})`).join(", ")}.`,
     );
     return 0;

@@ -2296,6 +2296,34 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       });
     });
 
+    test("a row's slash-less file is compared the way the issue's list is read, so it is no false drift", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        declareFirstBeforeSecond(dir);
+        const adr = join(dir, "docs", "adr", "ADR-001-fixture.md");
+        writeFileSync(adr, readFileSync(adr, "utf-8").replace("| lib/a.ts |", "| lib/a.ts, AGENTS.md |"));
+        const issues = [iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "serves SC-9001\n\n" + filesBody("lib/a.ts", "AGENTS.md") })];
+        const { gh } = spy(CONFORMANT_LIVE, { issues });
+        const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
+        expect(snap.placedFiles?.[0]?.rowFiles).toEqual(snap.placedFiles?.[0]?.issueFiles!);
+        expect(takeReading(READINGS.find(r => r.name === "files-drift")!, snap as unknown as BoardSnapshot).status).toBe("met");
+      });
+    });
+
+    test("a successor's 'Not named yet' list is empty and differs from its row; a body with no section at all is null", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        declareFirstBeforeSecond(dir);
+        const issues = [
+          iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "serves SC-9001\n\n## Files this will change\n\nNot named yet.\n\n## How we will know\n\nx\n" }),
+          iss({ number: 11, title: SECOND, milestone: "Fix Phase 1 — the second one", body: "serves SC-9003" }),
+        ];
+        const { gh } = spy(CONFORMANT_LIVE, { issues });
+        const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
+        expect(snap.placedFiles?.map(p => [p.issue, p.issueFiles])).toEqual([[10, []], [11, null]]);
+      });
+    });
+
     test("an issue with no readable Files section has issueFiles null, never an empty match", async () => {
       await withSpecsDir(async (dir, at) => {
         writeBoardConfig(dir, BOARD);

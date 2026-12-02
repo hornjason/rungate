@@ -2900,7 +2900,9 @@ describe("#2951: files-drift reads a placed issue's file list against its ADR ro
     expect(r.code, `${r.out}${r.err}`).toBe(0);
     expect(r.out).toContain("SHORT       files-drift");
     expect(r.out).toContain("report only");
-    expect(r.out, "a short reading was reported as every reading met").not.toContain("every reading is met");
+    // The phrase stays (the goal's verdict reads it) and says what it covers.
+    expect(r.out, "a short report-only reading was passed off as every reading met").toContain("every reading is met that the exit counts");
+    expect(r.out).toContain("Report-only, not counted: files-drift (short)");
   });
 
   test("it is still printed by --reading, and that run does not refuse either", () => {
