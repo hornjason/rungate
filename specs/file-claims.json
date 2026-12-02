@@ -792,7 +792,14 @@
       "paths": [
         ".claude/rules/review-repeats.md",
         "test/review-repeats-landed.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "lib/finding-recurrence.ts",
+        "lib/review-ledger-collect.ts",
+        "lib/review-repeat-sink.ts",
+        "test/review-repeat-sink.test.ts",
+        "test/finding-recurrence.test.ts",
+        "test/review-ledger-collect.test.ts"
       ],
       "issue": 3400
     }
