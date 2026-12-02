@@ -269,6 +269,21 @@ describe("#1722: the hand-edit reader", () => {
     expect(b.asked).toEqual([9001, 9050]);
   });
 
+  test("#3423: an event older than the window does not end the read, so an out-of-order event on the next page still refuses", async () => {
+    const filler = Array.from({ length: 99 }, (_, k) => ({ event: "labeled", created_at: "2026-11-18T10:00:00Z", issue: { number: 8000 + k } }));
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+      pages: [
+        [...filler, { event: "labeled", created_at: "2026-11-18T09:59:00Z", issue: { number: 1 } }],
+        [{ event: "demilestoned", created_at: "2026-11-18T10:30:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } }],
+      ],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(out.lines[0]).toContain("not newest-first");
+  });
+
   test("#3423: times that creep upward by a few seconds an event still refuse, and the edge is 5s accepted, 6s refused", async () => {
     const run = async (times: string[]) => {
       const b = board({

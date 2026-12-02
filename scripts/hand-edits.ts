@@ -164,7 +164,6 @@ async function movedSince(
   for (let page = 1; ; page++) {
     const events = await src.repoEvents(page);
     if (!Array.isArray(events)) return { why: "the repository's issue events could not be read" };
-    let older = false;
     for (const e of events as Node[]) {
       const at = typeof e.created_at === "string" ? e.created_at : null;
       if (at === null) return { why: "a repository issue event carried no time" };
@@ -181,20 +180,17 @@ async function movedSince(
         return { why: `the repository's issue events are not newest-first (${at} follows ${new Date(floor).toISOString().replace(".000Z", "Z")}), so where the window starts cannot be found` };
       }
       floor = floor === null ? atMs : Math.min(floor, atMs);
-      // Skipped when before the window, but the read ends only once an event
-      // is older by more than the tolerance: a later neighbour may be inverted.
-      if (atMs < sinceMs) {
-        if (atMs < sinceMs - ORDER_TOLERANCE_MS) older = true;
-        continue;
-      }
+      // Skipped when before the window. The read does NOT end here: an event
+      // on a later page may still be out of order, and only reading it can
+      // refuse (#3423 round 2). It ends on a short page.
+      if (atMs < sinceMs) continue;
       if (e.event !== "milestoned" && e.event !== "demilestoned") continue;
       const title = (e.milestone as Node | null | undefined)?.title;
       const n = (e.issue as Node | null | undefined)?.number;
       if (typeof title === "string" && titles.has(title) && typeof n === "number" && !current.has(n)) moved.add(n);
     }
-    // Newest first, so an event older than the window by more than the
-    // tolerance ends the read; a short page is the end of the history.
-    if (older || events.length < 100) break;
+    // A short page is the end of the history.
+    if (events.length < 100) break;
   }
   return { issues: moved };
 }
