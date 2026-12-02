@@ -1652,8 +1652,8 @@ const IN_PLACE = [
   /\bxattr\b[^\n]*\s-[A-Za-z]*[cdw][A-Za-z]*\b/,
 ];
 
-// #1240: the list moved to `lib/interpreters.ts`, which `lib/bash-file-read.ts`
-// now reads too. Two modules were answering "is this an interpreter" with two
+// #1240: the list moved to `lib/interpreters.ts`, which the file-read guard
+// (since deleted) read too. Two modules were answering "is this an interpreter" with two
 // different lists, and the narrower one was why a `python3` heredoc read as a
 // document.
 

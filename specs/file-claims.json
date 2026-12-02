@@ -881,6 +881,21 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/2942-rg-w117",
+      "paths": [
+        "workflows/ship.js",
+        "workflows/ship.run.js",
+        "lib/interpreters.ts",
+        "lib/bash-write-guard.ts",
+        "lib/test-case-bodies.ts",
+        "hooks/TopLevelCdGuard.hook.ts",
+        "test/retired-names.test.ts",
+        "test/compliance-report.test.ts",
+        "test/unit/hill-climb-receipt.test.ts"
+      ],
+      "issue": 2942
     }
   ]
 }

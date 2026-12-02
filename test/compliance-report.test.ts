@@ -395,7 +395,7 @@ name: marcus
         reinforcement: COMP7_REINFORCEMENT,
         consecutiveFails: 5,
         tier: 3,
-        promotion: "Deploy BashToolGuard hook",
+        promotion: "Deploy ExampleGuard hook",
       }];
 
       const result = applyHillClimb(briefPath, actions, { destination: "COMMIT" });
@@ -408,7 +408,7 @@ name: marcus
       if (outcome.kind !== "TIER_PROMOTION") throw new Error("narrowing");
       expect(outcome.compId).toBe("COMP-7");
       expect(outcome.tier).toBe(3);
-      expect(outcome.promotion).toBe("Deploy BashToolGuard hook");
+      expect(outcome.promotion).toBe("Deploy ExampleGuard hook");
       expect(result.applied.length).toBe(0);
     });
 
@@ -491,7 +491,7 @@ name: marcus
       // prints as `HILL-CLIMB skipped: …`, so a reader of that stderr sees
       // exactly the same bytes after this change as before it.
       const RECOVERED = {
-        promotion: "COMP-7: TIER 3 PROMOTION needed — Deploy BashToolGuard hook",
+        promotion: "COMP-7: TIER 3 PROMOTION needed — Deploy ExampleGuard hook",
         present: "COMP-7: reinforcement already present in brief",
         noSection: "COMP-9: no suitable section found in brief",
       };
@@ -500,7 +500,7 @@ name: marcus
         kind: "TIER_PROMOTION",
         compId: "COMP-7",
         tier: 3,
-        promotion: "Deploy BashToolGuard hook",
+        promotion: "Deploy ExampleGuard hook",
       };
       const present: HillClimbSkipOutcome = { kind: "REINFORCEMENT_PRESENT", compId: "COMP-7" };
       const noSection: HillClimbSkipOutcome = { kind: "NO_SECTION", compId: "COMP-9" };
@@ -526,7 +526,7 @@ name: marcus
         reinforcement: COMP7_REINFORCEMENT,
         consecutiveFails: 5,
         tier: 3,
-        promotion: "Deploy BashToolGuard hook",
+        promotion: "Deploy ExampleGuard hook",
       }], { destination: "DISCARD" });
       expect(promoted.skipped).toEqual([RECOVERED.promotion]);
       expect(promoted.write).toEqual({ destination: "DISCARD", path: null });
