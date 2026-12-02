@@ -100,8 +100,13 @@ const CHECKED_SC_BASELINE = 261;
  * and `test/ai-review-changed-files-step.test.ts`, took it to 381. The split's
  * halves sum to 374 (150 + 224). 400 is 19 above the live 381 and 26 above
  * that sum, the margin #1718, #2045 and #2495 chose.
+ *
+ * 400 -> 420 on 2026-12-02 (#3114). Honest ticks since brought the live count
+ * to 400, and ticking SC-2824, proved by `test/rungate-upgrade-workflow.test.ts`,
+ * took it to 401. 420 is 19 above the live 401, the margin #1718, #2045,
+ * #2495 and #2924 chose.
  */
-const UNMATCHED_BACKSTOP = 400;
+const UNMATCHED_BACKSTOP = 420;
 function specFiles(): string[] {
   return readdirSync(SPECS_DIR).filter(f => f.endsWith(".md"));
 }

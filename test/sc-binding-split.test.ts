@@ -683,7 +683,11 @@ const UNCLAIMED_RATCHET = 150;
 // three readers name each unplaced card the same way, a reading of what three
 // printed outputs name that no registered pattern expresses; the SC-2831
 // describe in test/board-mirror.test.ts names it (2026-12-02).
-const CLAIMED_UNBINDABLE = 243;
+// 244: SC-2824 (#3114) ticked by `sync-sc-status --only SC-2824` — a pull
+// request that changes the rungate pin is completed with its re-scaffold, a
+// behaviour of a generated workflow's shell steps that no registered pattern
+// expresses; test/rungate-upgrade-workflow.test.ts executes them (2026-12-02).
+const CLAIMED_UNBINDABLE = 244;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
