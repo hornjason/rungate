@@ -351,19 +351,13 @@ const SHELL_HEADS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'eval',
 
 const unquote = (w: string): string => w.replace(/^(["'])(.*)\1$/, '$2');
 
-/** The head, then each later word in order; options (and their value) may sit between them: `make -C dir rebuild`. */
+/** The head, then each later word in order as a subsequence: `make -C dir rebuild`, `git push origin --force`. */
 function inOrder(words: string[], seg: string[]): boolean {
   if (seg[0] !== words[0]) return false;
   let at = 1;
   for (let k = 1; k < words.length; k++) {
-    for (;;) {
-      if (at >= seg.length) return false;
-      if (unquote(seg[at]) === words[k]) break;
-      if (!seg[at].startsWith('-')) return false;
-      at++; // the option itself
-      // its value, when the next word is not the one we want
-      if (at < seg.length && !seg[at].startsWith('-') && unquote(seg[at]) !== words[k]) at++;
-    }
+    while (at < seg.length && unquote(seg[at]) !== words[k]) at++;
+    if (at >= seg.length) return false;
     at++;
   }
   return true;

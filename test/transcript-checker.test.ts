@@ -338,6 +338,8 @@ describe("#3044: a NEVER directive matches at command-word boundaries", () => {
     expect(statusOf(MK, "sed -e 's/x/make rebuild/e' f")).toBe("VIOLATED");
     expect(statusOf(RM, "git rm z")).toBe("FOLLOWED");
     expect(statusOf(MK, "env -S 'make rebuild'")).toBe("VIOLATED");
+    expect(statusOf("Never run `git push --force`", "git push origin --force")).toBe("VIOLATED");
+    expect(statusOf(MK, "make \\\nrebuild")).toBe("VIOLATED");
     expect(statusOf(MK, "make -s rebuild")).toBe("VIOLATED");
     expect(statusOf(MK, "make -C dir rebuild")).toBe("VIOLATED");
     expect(statusOf(MK, "make rebuild-docs")).toBe("FOLLOWED");

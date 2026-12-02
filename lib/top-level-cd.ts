@@ -443,6 +443,7 @@ const COMMAND_WRAPPERS = new Map<string, Set<string>>([
 
 /** Split on whitespace outside quotes, keeping each token's quotes. */
 function shellWords(text: string): string[] {
+  text = text.replace(/\\\n/g, ' '); // a backslash-newline continuation is a space
   const words: string[] = [];
   let cur = '';
   let quote: string | null = null;
