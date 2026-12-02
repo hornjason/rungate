@@ -67,8 +67,10 @@ the whole plan if any row breaks a rule, so check each one:
   and no comma, because a Blocked by cell is a comma-separated list.
 - **Files**: the paths the issue will change, comma-separated. At least one,
   and at most 9 files: an issue that names more is two issues.
-- **Milestone**: the exact title of a milestone that exists, or `—` for
-  none.
+- **Milestone**: `—`, and the merge places the issue in the phase its
+  criterion holds (`adr-accepted.yml` runs `plan-issues --place`, #2895).
+  Write a title only when that milestone exists before the merge and the
+  issue must sit somewhere else.
 - **Blocked by**: another row's criterion id (`SC-<N>`, which means every
   row serving it, that row included, so a row cannot name its own
   criterion), `#<issue>`, or `—`. Another row's Outcome word for word is

@@ -442,8 +442,9 @@ describe("#2239: the board steps run whether or not an earlier step refused", ()
     // The pair: without it the case above passes against a workflow that put
     // `!cancelled()` on every step, where a refused plan-spec would hand
     // plan-issues milestones that do not exist.
-    const plan = steps.filter(s => /plan-spec |plan-issues --decompose|plan-deps /.test(runOf(s)));
-    expect(plan).toHaveLength(3);
+    const plan = steps.filter(s => /plan-spec |plan-issues --decompose|plan-issues --place|plan-deps /.test(runOf(s)));
+    // plan-spec twice (engine spec, then each family, #2895), decompose, place, plan-deps.
+    expect(plan).toHaveLength(5);
     for (const s of plan) expect(s.if).toBe("steps.accepted.outputs.any == 'true'");
   });
 });
