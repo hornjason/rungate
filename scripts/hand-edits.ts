@@ -192,8 +192,8 @@ async function movedSince(
       const n = (e.issue as Node | null | undefined)?.number;
       if (typeof title === "string" && titles.has(title) && typeof n === "number" && !current.has(n)) moved.add(n);
     }
-    // Newest first, so the first event older than the window ends the read;
-    // a short page is the end of the history.
+    // Newest first, so an event older than the window by more than the
+    // tolerance ends the read; a short page is the end of the history.
     if (older || events.length < 100) break;
   }
   return { issues: moved };

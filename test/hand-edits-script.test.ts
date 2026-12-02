@@ -238,7 +238,7 @@ describe("#1722: the hand-edit reader", () => {
   });
 
   test("#3423: an inverted pair straddling the window start does not end the read before an in-window move on the next page", async () => {
-    // Page 1 is full and ends 09:59:59Z, one second before `since`; page 2 opens
+    // Page 1 is full and ends 09:59:56Z, four seconds before `since`; page 2 opens
     // with 10:00:00Z, the inverted neighbour. A stop with no tolerance never reads page 2.
     const filler = Array.from({ length: 99 }, (_, k) => ({
       event: "labeled",
@@ -257,7 +257,7 @@ describe("#1722: the hand-edit reader", () => {
         },
       ],
       pages: [
-        [...filler, { event: "labeled", created_at: "2026-11-18T09:59:59Z", issue: { number: 1 } }],
+        [...filler, { event: "labeled", created_at: "2026-11-18T09:59:56Z", issue: { number: 1 } }],
         [
           { event: "demilestoned", created_at: "2026-11-18T10:00:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
           { event: "labeled", created_at: "2026-11-17T00:00:00Z", issue: { number: 9051 } },
