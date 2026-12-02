@@ -317,6 +317,7 @@ describe("#3044: a NEVER directive matches at command-word boundaries", () => {
 
   test("FOLLOWED when a wrapper only looks the command up", () => {
     expect(statusOf(RM, "command -v rm")).toBe("FOLLOWED");
+    expect(statusOf(RM, "xargs -v rm")).toBe("VIOLATED"); // -v is a lookup only for `command`
     expect(statusOf(RM, "echo '$(rm z)'")).toBe("FOLLOWED");
   });
 

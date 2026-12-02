@@ -341,6 +341,7 @@ export function commandWordSegments(command: string): string[][] {
     const tokens = shellWords(text);
     let i = 0;
     let wrapperArgFlags: Set<string> | null = null;
+    let wrapperName = '';
     let lookupOnly = false;
     for (; i < tokens.length; i++) {
       const raw = tokens[i];
@@ -348,9 +349,9 @@ export function commandWordSegments(command: string): string[][] {
       const name = commandName(raw);
       if (LEADING_KEYWORDS.has(name)) continue;
       const wrapper = COMMAND_WRAPPERS.get(name);
-      if (wrapper) { wrapperArgFlags = wrapper; continue; }
+      if (wrapper) { wrapperArgFlags = wrapper; wrapperName = name; continue; }
       if (wrapperArgFlags && raw.startsWith('-')) {
-        if (raw === '-v' || raw === '-V') lookupOnly = true;
+        if (wrapperName === 'command' && (raw === '-v' || raw === '-V')) lookupOnly = true;
         if (wrapperArgFlags.has(raw)) i++;
         continue;
       }
