@@ -61,6 +61,7 @@ import { buildBoardReadyWorkflow } from "./board-ready-workflow";
 import { buildBoardFlowWorkflow } from "./board-flow-workflow";
 import { buildBoardIntakeWorkflow } from "./board-intake-workflow";
 import { buildSecurityReviewWorkflow, codeqlEnabled } from "./security-review-workflow";
+import { buildRungateUpgradeWorkflow, pinsRungate } from "./rungate-upgrade-workflow";
 import { CI_SUITE_FETCH_DEPTH, baseRefFetchDepth } from "../ci-history-depth";
 import { CLAUDE_CODE_ACTION } from "../claude-code-action";
 import { UPDATE_BOT_LOGIN } from "../github";
@@ -4903,6 +4904,33 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
       "SKIP: .github/workflows/security-review.yml (ci.codeql is not true — set it to run CodeQL on every pull request; " +
         "a private repository needs a GitHub Code Security licence for it, ADR-032)",
     );
+  }
+
+  // #3114, SC-2824, ADR-031 decision 4: a rungate bump carries its
+  // re-scaffold. Written only where package.json pins rungate — rungate does
+  // not pin itself, and a project that never installed it has no bump to
+  // complete. Outside the tuple above for the same reason security-review is:
+  // that set is unconditional and test/release-guard.test.ts pins it as a
+  // literal. A tree without the pin is told so, since an absent file and no
+  // line about it read as a scaffold that never considered it.
+  if (pinsRungate(root)) {
+    const rungateUpgradeYml = buildRungateUpgradeWorkflow({
+      runsOn,
+      checkout: actionRef("actions/checkout"),
+      setupBun: actionRef("oven-sh/setup-bun"),
+      setupBunWith: bunStep,
+      setupBunEnv: setupBunEnv("        "),
+    });
+    try {
+      writeManagedFile(join(workflowsDir, "rungate-upgrade.yml"), rungateUpgradeYml, ".github/workflows/rungate-upgrade.yml", actions, { ...opts, workflowOverrides: declined, computedSubKeys: HARNESS_COMPUTED_SUBKEYS.get("rungate-upgrade.yml") ?? new Map() }, {
+        body: workflowBody,
+        stamp: stampWorkflow,
+      });
+    } catch (e) {
+      actions.push(`REFUSED: ${(e as Error).message}`);
+    }
+  } else {
+    actions.push("SKIP: .github/workflows/rungate-upgrade.yml (package.json does not pin rungate, so there is no bump to complete)");
   }
 
   // #632 AC-14. One line, every scaffold, unconditional. `writeManagedFile`

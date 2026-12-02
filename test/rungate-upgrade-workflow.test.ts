@@ -1,0 +1,331 @@
+/**
+ * `.github/workflows/rungate-upgrade.yml`, generated — #3114, SC-2824, ADR-031
+ * decision 4.
+ *
+ * A pull request that changes the rungate pin in a consumer's `package.json`
+ * runs `rungate scaffold --fix` at the new version and pushes the result to
+ * its branch, with the token the consumer stores, so the bump and the files it
+ * generates merge together. With no token the run warns UNMEASURED and pushes
+ * nothing.
+ *
+ * Three claims, three kinds of test: the scaffold writes the file only where
+ * `package.json` pins rungate (so rungate itself and an unpinned consumer get
+ * nothing); the file is shaped the way the decision says (trigger, token,
+ * author); and the step's `run:` body is EXECUTED, as Actions does (`bash -e`),
+ * against a real git history and a stub `bunx`, so each outcome is observed
+ * rather than read off the text.
+ */
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createCiWorkflows } from "../lib/scaffold/steps";
+import { actionRef } from "../lib/workflow-actions";
+import { workflowCensus } from "../lib/scaffold/workflow-census";
+import {
+  RUNGATE_UPGRADE_AUTHOR_EMAIL,
+  RUNGATE_UPGRADE_AUTHOR_NAME,
+  RUNGATE_UPGRADE_JOB,
+  RUNGATE_UPGRADE_TOKEN_SECRET,
+  RUNGATE_UPGRADE_WORKFLOW_FILE,
+  buildRungateUpgradeScript,
+} from "../lib/scaffold/rungate-upgrade-workflow";
+
+const ROOT = join(import.meta.dir, "..");
+
+// Each case builds a repository and spawns git a dozen times; a loaded machine needs more than 5 s.
+setDefaultTimeout(60_000);
+
+/** Scaffold a throwaway consumer and hand back the generated rungate-upgrade.yml, or "". */
+function generated(pkg: Record<string, unknown> | null): string {
+  const root = mkdtempSync(join(tmpdir(), "rg-upgrade-wf-"));
+  try {
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(
+      join(root, ".claude", "rungate", "config.json"),
+      JSON.stringify({ project: "fixture", repo: "fixture/fixture", ci: { bunVersion: "1.3.14" }, test: { command: "bun test" } }),
+    );
+    if (pkg) writeFileSync(join(root, "package.json"), JSON.stringify(pkg));
+    createCiWorkflows(root, [], { force: true });
+    const path = join(root, ".github", "workflows", RUNGATE_UPGRADE_WORKFLOW_FILE);
+    return existsSync(path) ? readFileSync(path, "utf-8") : "";
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe("SC-2824: the scaffold writes rungate-upgrade.yml only where package.json pins rungate", () => {
+  test("a consumer that pins rungate in devDependencies gets it, stamped as the harness's, with one job", () => {
+    const yml = generated({ name: "fixture", devDependencies: { rungate: "0.8.49" } });
+    expect(yml, `scaffold wrote no ${RUNGATE_UPGRADE_WORKFLOW_FILE}`).not.toBe("");
+    expect(yml).toContain("generated-sha:");
+    const doc = Bun.YAML.parse(yml) as any;
+    expect(Object.keys(doc.jobs)).toEqual([RUNGATE_UPGRADE_JOB]);
+  });
+
+  test("every section a dependency can sit in counts", () => {
+    for (const section of ["dependencies", "devDependencies", "optionalDependencies"]) {
+      expect(generated({ name: "fixture", [section]: { rungate: "0.8.49" } }), section).not.toBe("");
+    }
+  });
+
+  test("a project that does not pin rungate gets nothing: no package.json, none, or another package", () => {
+    expect(generated(null), "no package.json").toBe("");
+    expect(generated({ name: "fixture" }), "no dependency").toBe("");
+    expect(generated({ name: "fixture", devDependencies: { zod: "3.0.0" } }), "another dependency").toBe("");
+  });
+
+  test("rungate's own checkout has none: it does not pin itself", () => {
+    expect(existsSync(join(ROOT, ".github", "workflows", RUNGATE_UPGRADE_WORKFLOW_FILE))).toBe(false);
+  });
+
+  test("this repository's census does not list it as a generated file here", () => {
+    const row = workflowCensus(ROOT).files.find(f => f.name === RUNGATE_UPGRADE_WORKFLOW_FILE);
+    expect(row).toBeUndefined();
+  });
+});
+
+describe("SC-2824: its shape is the one ADR-031 decision 4 states", () => {
+  const yml = generated({ name: "fixture", devDependencies: { rungate: "0.8.49" } });
+  const doc = Bun.YAML.parse(yml) as any;
+  const job = (): any => doc.jobs?.[RUNGATE_UPGRADE_JOB] ?? {};
+
+  test("it runs on a pull request that changes package.json, and nothing wider", () => {
+    expect(doc.on.pull_request.paths).toEqual(["package.json"]);
+    expect(doc.on.pull_request.types).toEqual(["opened", "synchronize", "reopened"]);
+    expect(Object.keys(doc.on)).toEqual(["pull_request"]);
+  });
+
+  test("the token is the secret the consumer stores, and the job's own permission stays read-only", () => {
+    expect(RUNGATE_UPGRADE_TOKEN_SECRET).toBe("RUNGATE_UPGRADE_TOKEN");
+    const run = (job().steps as any[]).find(s => typeof s.run === "string");
+    expect(run.env.RUNGATE_UPGRADE_TOKEN).toBe("${{ secrets.RUNGATE_UPGRADE_TOKEN }}");
+    expect(doc.permissions).toEqual({ contents: "read" });
+  });
+
+  test("it checks out the pull request's head, whole history, without leaving the default token in git config", () => {
+    const checkout = (job().steps as any[])[0];
+    expect(checkout.uses.split("@")[0]).toBe("actions/checkout");
+    expect(checkout.with["fetch-depth"]).toBe(0);
+    expect(checkout.with.ref).toBe("${{ github.event.pull_request.head.sha }}");
+    expect(checkout.with["persist-credentials"]).toBe(false);
+  });
+
+  test("pull request data reaches the script through env, never interpolated into it", () => {
+    const run = (job().steps as any[]).find(s => typeof s.run === "string");
+    expect(run.run).not.toContain("${{");
+    expect(run.env.BASE_SHA).toBe("${{ github.event.pull_request.base.sha }}");
+    expect(run.env.HEAD_REF).toBe("${{ github.event.pull_request.head.ref }}");
+  });
+
+  test("a pull request from a fork never runs it", () => {
+    expect(job().if).toBe("github.event.pull_request.head.repo.full_name == github.repository");
+  });
+
+  test("a newer push to the branch replaces a run still going", () => {
+    expect(doc.concurrency["cancel-in-progress"]).toBe(true);
+    expect(doc.concurrency.group).toContain("github.event.pull_request.number");
+  });
+
+  test("every action is the reference lib/workflow-actions.ts declares for it", () => {
+    const uses = (job().steps as any[]).map(s => s.uses).filter(Boolean) as string[];
+    expect(uses.map(u => u.split("@")[0])).toEqual(["actions/checkout", "oven-sh/setup-bun"]);
+    expect(uses.filter(u => u !== actionRef(u.split("@")[0]!).split(" #")[0])).toEqual([]);
+  });
+
+  test("it commits as one author Renovate can be told to ignore", () => {
+    expect(RUNGATE_UPGRADE_AUTHOR_NAME).toBe("rungate-upgrade");
+    expect(RUNGATE_UPGRADE_AUTHOR_EMAIL).toContain("@");
+  });
+});
+
+/**
+ * The step's `run:` body, executed as Actions runs it (`bash -e`), in a real
+ * clone whose `origin` is a bare repository, with a stub `bunx`. The stub
+ * stands in for `bunx rungate@<new> scaffold . --fix`: it records its
+ * arguments and writes the file a re-scaffold would change.
+ */
+describe("SC-2824: the step completes the bump, or says it could not", () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf-8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } }).trim();
+
+  interface Outcome {
+    status: number | null;
+    out: string;
+    calls: string;
+    /** the branch tip on the remote, after the run */
+    remoteSubject: string;
+    remoteAuthor: string;
+    remoteCommits: number;
+    /** the file the stub re-scaffold writes, as the remote holds it */
+    remoteFile: string | null;
+  }
+
+  function run(opts: {
+    basePin: string | null;
+    headPin: string | null;
+    token?: string;
+    /** the stub changes a file (a re-scaffold with something to say) */
+    changes?: boolean;
+    /** push to the branch from elsewhere after the checkout, so the push is rejected */
+    branchMoves?: boolean;
+    /** what the stub prints and exits with */
+    stubExit?: number;
+  }): Outcome {
+    const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-step-"));
+    try {
+      const bare = join(dir, "remote.git");
+      const work = join(dir, "work");
+      const other = join(dir, "other");
+      git(dir, "init", "-q", "--bare", "-b", "main", bare);
+      git(dir, "clone", "-q", bare, work);
+      git(work, "config", "user.email", "t@example.com");
+      git(work, "config", "user.name", "t");
+      const pkg = (pin: string | null) => JSON.stringify({ name: "c", devDependencies: pin ? { rungate: pin } : {} });
+      writeFileSync(join(work, "package.json"), pkg(opts.basePin));
+      git(work, "add", "-A");
+      git(work, "commit", "-qm", "base");
+      git(work, "push", "-q", "origin", "HEAD:main");
+      const baseSha = git(work, "rev-parse", "HEAD");
+      git(work, "checkout", "-q", "-b", "renovate/rungate");
+      writeFileSync(join(work, "package.json"), pkg(opts.headPin));
+      writeFileSync(join(work, "other-change.txt"), "a branch can change package.json without changing the pin");
+      git(work, "add", "-A");
+      git(work, "commit", "-qm", "bump");
+      git(work, "push", "-q", "origin", "renovate/rungate");
+      const headSha = git(work, "rev-parse", "HEAD");
+      git(work, "checkout", "-q", "--detach", headSha);
+
+      if (opts.branchMoves) {
+        git(dir, "clone", "-q", "-b", "renovate/rungate", bare, other);
+        git(other, "config", "user.email", "t@example.com");
+        git(other, "config", "user.name", "t");
+        writeFileSync(join(other, "moved.txt"), "x");
+        git(other, "add", "-A");
+        git(other, "commit", "-qm", "renovate rebased");
+        git(other, "push", "-q", "origin", "renovate/rungate");
+      }
+
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const calls = join(dir, "calls.txt");
+      writeFileSync(
+        join(bin, "bunx"),
+        `#!/bin/sh\necho "$@" >> "${calls}"\n${opts.changes ? `echo regenerated > ci.yml\n` : ""}exit ${opts.stubExit ?? 0}\n`,
+      );
+      chmodSync(join(bin, "bunx"), 0o755);
+
+      const res = spawnSync("bash", ["-e", "-c", buildRungateUpgradeScript()], {
+        cwd: work,
+        encoding: "utf-8",
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          HOME: dir,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+          BASE_SHA: baseSha,
+          HEAD_REF: "renovate/rungate",
+          GITHUB_REPOSITORY: "fixture/fixture",
+          RUNGATE_UPGRADE_PUSH_URL: bare,
+          ...(opts.token ? { RUNGATE_UPGRADE_TOKEN: opts.token } : {}),
+        },
+      });
+
+      const tip = `origin/renovate/rungate`;
+      git(work, "fetch", "-q", "origin");
+      let remoteFile: string | null = null;
+      try {
+        remoteFile = git(work, "show", `${tip}:ci.yml`);
+      } catch {
+        remoteFile = null;
+      }
+      return {
+        status: res.status,
+        out: `${res.stdout}${res.stderr}`,
+        calls: existsSync(calls) ? readFileSync(calls, "utf-8") : "",
+        remoteSubject: git(work, "log", "-1", "--format=%s", tip),
+        remoteAuthor: git(work, "log", "-1", "--format=%an <%ae>", tip),
+        remoteCommits: Number(git(work, "rev-list", "--count", `${baseSha}..${tip}`)),
+        remoteFile,
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("with the token and a changed pin, it runs scaffold --fix at the NEW version and pushes the result to the branch", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true });
+    expect(o.out).not.toContain("UNMEASURED");
+    expect(o.status).toBe(0);
+    expect(o.calls.trim()).toBe("rungate@0.8.51 scaffold . --fix");
+    expect(o.remoteCommits, "the bump commit plus the re-scaffold").toBe(2);
+    expect(o.remoteFile).toBe("regenerated");
+    expect(o.remoteAuthor).toBe(`${RUNGATE_UPGRADE_AUTHOR_NAME} <${RUNGATE_UPGRADE_AUTHOR_EMAIL}>`);
+    expect(o.remoteSubject).toContain("0.8.51");
+  });
+
+  test("with no token it warns UNMEASURED, runs nothing and pushes nothing", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", changes: true });
+    expect(o.status).toBe(0);
+    expect(o.out).toContain("::warning::UNMEASURED");
+    expect(o.out).toContain(RUNGATE_UPGRADE_TOKEN_SECRET);
+    expect(o.calls).toBe("");
+    expect(o.remoteCommits).toBe(1);
+    expect(o.remoteFile).toBeNull();
+  });
+
+  test("an empty token is no token", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "", changes: true });
+    expect(o.out).toContain("::warning::UNMEASURED");
+    expect(o.remoteCommits).toBe(1);
+  });
+
+  test("a pull request whose pin did not change does nothing, token or not", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.49", token: "tok", changes: true });
+    expect(o.status).toBe(0);
+    expect(o.calls).toBe("");
+    expect(o.remoteCommits).toBe(1);
+    expect(o.out).not.toContain("UNMEASURED");
+  });
+
+  test("a pull request that adds the pin counts as a change", () => {
+    const o = run({ basePin: null, headPin: "0.8.51", token: "tok", changes: true });
+    expect(o.calls.trim()).toBe("rungate@0.8.51 scaffold . --fix");
+    expect(o.remoteCommits).toBe(2);
+  });
+
+  test("a pin that is not a version (a file: path) is reported, and nothing is run", () => {
+    const o = run({ basePin: "0.8.49", headPin: "file:../rungate", token: "tok", changes: true });
+    expect(o.status).toBe(0);
+    expect(o.out).toContain("::warning::UNMEASURED");
+    expect(o.calls).toBe("");
+    expect(o.remoteCommits).toBe(1);
+  });
+
+  test("a re-scaffold with nothing to change pushes no empty commit", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: false });
+    expect(o.status).toBe(0);
+    expect(o.calls.trim()).toBe("rungate@0.8.51 scaffold . --fix");
+    expect(o.remoteCommits).toBe(1);
+  });
+
+  test("a scaffold that fails fails the step: the tool is broken, and that is not hidden", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true, stubExit: 1 });
+    expect(o.status).not.toBe(0);
+    expect(o.remoteCommits).toBe(1);
+  });
+
+  test("a branch that moved under the run is a warning, not a force-push: a newer run follows it", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true, branchMoves: true });
+    expect(o.status).toBe(0);
+    expect(o.out).toContain("::warning::");
+    expect(o.out).toContain("moved");
+    expect(o.remoteFile, "the re-scaffold must not have replaced the branch").toBeNull();
+  });
+
+  test("the token never appears in the run's output", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "s3cr3t-tok-value", changes: true });
+    expect(o.out).not.toContain("s3cr3t-tok-value");
+  });
+});
