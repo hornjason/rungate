@@ -5211,7 +5211,7 @@ export function siblingBallotDenials(verifier: number): string {
   for (let other = 1; other <= AI_REVIEW_VERIFIER_GROUP_SIZE; other++) {
     if (other === verifier) continue;
     const dir = verifierBallotDir(other);
-    out += `,Read(${dir}/**),Edit(${dir}/**)`;
+    out += `,Read(/${dir}/**),Edit(/${dir}/**)`;
   }
   return out;
 }
@@ -5237,7 +5237,7 @@ export function verifierClaudeArgs(
     `--add-dir ${AI_REVIEW_EVIDENCE_DIR_EXPRESSION} ` +
     `--add-dir ${verifierBallotDir(verifier)} ` +
     `--disallowedTools ${AI_REVIEW_DISALLOWED_TOOLS},Grep,Glob,${AI_REVIEW_WORKSPACE_WRITE_DENY},` +
-    `${AI_REVIEW_VERIFIER_WORKSPACE_READ_DENY},Edit(${AI_REVIEW_EVIDENCE_DIR_EXPRESSION}/**)` +
+    `${AI_REVIEW_VERIFIER_WORKSPACE_READ_DENY},Edit(/${AI_REVIEW_EVIDENCE_DIR_EXPRESSION}/**)` +
     siblingBallotDenials(verifier) +
     (vertex.config === null
       ? ""

@@ -156,7 +156,7 @@ describe("#1481: independence is a property of the workflow", () => {
         // The credential step's deny output is appended with its own leading
         // comma (#893), so a split here leaves it glued to the last rule.
         const denied = flagValue(args, "--disallowedTools").replace(/\$\{\{[^}]*\}\}$/, "").split(",");
-        for (const rule of [AI_REVIEW_VERIFIER_WORKSPACE_READ_DENY, AI_REVIEW_WORKSPACE_WRITE_DENY, "Grep", "Glob", `Edit(${evidenceDir}/**)`]) {
+        for (const rule of [AI_REVIEW_VERIFIER_WORKSPACE_READ_DENY, AI_REVIEW_WORKSPACE_WRITE_DENY, "Grep", "Glob", `Edit(/${evidenceDir}/**)`]) {
           expect(denied, `${label}: ${id} does not deny ${rule}`).toContain(rule);
         }
       }
@@ -301,12 +301,12 @@ describe("#1481: the verifier's evidence is the base copy, never the head checko
       for (let j = 1; j <= AI_REVIEW_VERIFIER_GROUP_SIZE; j++) {
         const dir = verifierBallotDir(j);
         for (const verb of ["Read", "Edit"]) {
-          expect(args.includes(`${verb}(${dir}/**)`), `verifier ${k}, ${verb} on verifier ${j}'s directory`).toBe(j !== k);
+          expect(args.includes(`${verb}(/${dir}/**)`), `verifier ${k}, ${verb} on verifier ${j}'s directory`).toBe(j !== k);
         }
       }
     }
     // A group of one has no sibling, so a constant of 1 would pass the loop above vacuously.
     expect(AI_REVIEW_VERIFIER_GROUP_SIZE).toBeGreaterThanOrEqual(2);
-    expect(siblingBallotDenials(1)).toContain(verifierBallotDir(2));
+    expect(siblingBallotDenials(1)).toContain(`Read(/${verifierBallotDir(2)}/**)`);
   });
 });
