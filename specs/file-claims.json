@@ -1045,6 +1045,21 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3191-rg-w144",
+      "paths": [
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/ai-review-untrusted-restore.test.ts",
+        "test/ai-review-rounds-step.test.ts",
+        "test/ai-review-changed-files-step.test.ts",
+        "test/ai-review-carry-forward.test.ts",
+        "test/ai-review-scaffold.test.ts",
+        "test/ai-review-findings.test.ts"
+      ],
+      "issue": 3191
     }
   ]
 }
