@@ -27,10 +27,13 @@
  * REGISTERED, as a hard refusal, by #992. Jason's decision, taken against the
  * measurement on that issue — 32.7% of 31,577 recorded commands carry a
  * top-level `cd`, so this fires often, and that is the point rather than an
- * argument against it. The registration is four positions and they must agree
+ * argument against it. The registration is three positions and they must agree
  * (`.claude/rules/self-referential-tests.md`): this comment's `SC-` ids,
- * `.claude/rungate/hooks.json`, the current-state table in
- * `specs/HOOK-ARCHITECTURE-SPEC.md`, and `.claude/settings.json`.
+ * `.claude/rungate/hooks.json`, and the current-state table in
+ * `specs/HOOK-ARCHITECTURE-SPEC.md`. `.claude/settings.json` is not one of
+ * them: since #1578 the hook is user-scoped, so this repository's own
+ * project settings do not register it (SC-518). What `deployHooksToConsumers`
+ * writes into a consumer is a separate question, tracked as a follow-up.
  *
  * ## NOT LIVE. User scope since #1578, and why the first classification was wrong
  *

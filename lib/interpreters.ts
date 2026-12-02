@@ -3,9 +3,9 @@
  *
  * Two modules were asking the same question with two different answers.
  * `lib/bash-write-guard.ts` asked it of a command word, to decide whether a
- * `-c`/`-e` argument is a program; `lib/bash-file-read.ts` asked it of the
- * text before a `<<`, to decide whether a heredoc body is a program or a
- * document. The second list was shells only, so a `python3` heredoc read as
+ * `-c`/`-e` argument is a program; the file-read guard (since deleted) asked
+ * it of the text before a `<<`, to decide whether a heredoc body is a program
+ * or a document. The second list was shells only, so a `python3` heredoc read as
  * a document there — and the write guard, which never asked the heredoc
  * question at all, could not see a `python3 <<'PY'` program either.
  *
