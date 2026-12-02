@@ -757,6 +757,15 @@
       "issue": 3367
     },
     {
+      "owner": "w/3351-rg-w86",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 3351
+    },
+    {
       "owner": "w/3393-rg-w90",
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
