@@ -563,6 +563,8 @@ const CORPUS: Row[] = [
   { id: "R45", why: "#3051 review: a case arm's cd is a top-level cd", cmd: "case $x in a) cd /x;; esac", expect: "refuse" },
   { id: "R46", why: "#3051 review: declare -i is arithmetic", cmd: "declare -i n=1<<3\ncd /x\n3", expect: "refuse" },
 
+  { id: "R47", why: "#3051 review: a subscript's ] does not close $[", cmd: "x=$[a[1]<<b]\ncd /x\nb", expect: "refuse" },
+
   { id: "A1", why: "a subshell", cmd: "(cd /x && make)", expect: "allow" },
   { id: "A2", why: "a child interpreter", cmd: "bash -c 'cd /x'", expect: "allow" },
   { id: "A3", why: "a double-quoted string", cmd: 'echo "cd /x"', expect: "allow" },
@@ -766,8 +768,8 @@ const MUTATIONS: Mutation[] = [
     replace: "    return null;",
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
-    // assuming "a constant decider reddens everything". Plus R26..R46 (#3051).
-    predicted: 41,
+    // assuming "a constant decider reddens everything". Plus R26..R47 (#3051).
+    predicted: 42,
     witness: "R1",
   },
   {

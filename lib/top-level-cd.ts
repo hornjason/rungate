@@ -242,6 +242,7 @@ function splitTopLevel(command: string): TopLevelSplit {
   // double quote a `$(` inside one suspended (restored by its `)`).
   const parens: Array<{ arith: boolean; outerQuote: '"' | null }> = [];
   let arithmetic = 0;
+  let inner = 0; // plain `[` opened inside a `$[`
   let brackets = 0; // open `$[`, each also counted in `arithmetic`
   // Openers seen on this line; their bodies start after the next newline.
   let pending: HeredocOpener[] = [];
@@ -276,9 +277,13 @@ function splitTopLevel(command: string): TopLevelSplit {
       continue;
     }
 
+    if (brackets > 0 && !quote && ch === '[') inner++;
     if (ch === ']' && brackets > 0 && !quote) {
-      arithmetic--;
-      brackets--;
+      if (inner > 0) inner--; // a subscript's own `]`, not the one closing `$[`
+      else {
+        arithmetic--;
+        brackets--;
+      }
     }
 
     if (ch === '<' && !quote && arithmetic === 0 && !arithmeticBuiltin(current)) {
