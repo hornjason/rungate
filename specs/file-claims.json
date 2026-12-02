@@ -890,6 +890,14 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/2893-rg-w124",
+      "paths": [
+        "lib/conformity.ts",
+        "test/feature-manifest-conformity.test.ts"
+      ],
+      "issue": 2893
     }
   ]
 }
