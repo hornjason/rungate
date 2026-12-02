@@ -840,6 +840,23 @@
         "test/ai-review-plan-evidence.test.ts"
       ],
       "issue": 3228
+    },
+    {
+      "owner": "w/1481-rg-w111",
+      "paths": [
+        ".github/workflows/ai-review.yml",
+        "lib/scaffold/ai-review-step.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/action-pin-parity.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-model-alias.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/ai-review-verifier-group.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/crc-b4-ballot-wiring.test.ts"
+      ],
+      "issue": 1481
     }
   ]
 }
