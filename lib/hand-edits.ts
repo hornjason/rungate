@@ -104,8 +104,9 @@ export function handEditVerdict(
         `so when ${account} started signing the pipeline's writes is unknown`,
     };
   }
+  const sinceMs = Date.parse(since);
   if (writes === null) return { status: "unmeasured", why: unreadable ?? "the board writes were not read" };
-  if (!writes.some(w => w.actor !== null && sameLogin(w.actor, account) && w.at >= since)) {
+  if (!writes.some(w => w.actor !== null && sameLogin(w.actor, account) && Date.parse(w.at) >= sinceMs)) {
     return {
       status: "unmeasured",
       why:
@@ -114,7 +115,7 @@ export function handEditVerdict(
     };
   }
   const edits = writes
-    .filter(w => w.at >= since && isPersonWrite(w, account))
+    .filter(w => Date.parse(w.at) >= sinceMs && isPersonWrite(w, account))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.issue - b.issue))
     .map(w => {
       const what = w.detail === "" ? w.kind : `${w.kind} ${w.detail}`;

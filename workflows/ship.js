@@ -1361,9 +1361,9 @@ async function briefedAgent(prompt, opts = {}) {
     }
 
     const reinforcement = await loadReinforcementRules(role, briefPath)
-    // COMP-7 cat/head/tail rules removed (#45): BashToolGuard hook now blocks
-    // piped patterns mechanically in both user-level and project-level settings.
-    // No need for prompt-injection workaround.
+    // COMP-7 cat/head/tail rules removed (#45), and COMP-7 itself retired by
+    // #2939: no hook blocks those patterns now, so no prompt-injection
+    // workaround is added here either.
     const allRules = [...reinforcement]
     if (allRules.length) {
       fullPrompt += `CRITICAL PROCESS RULES (follow in every task):\n${allRules.map((r, i) => `${i + 1}. ${r}`).join('\n')}\n\n`
