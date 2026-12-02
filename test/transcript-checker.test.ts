@@ -275,3 +275,51 @@ describe("#343: a NEVER directive names its own forbidden command", () => {
   });
 });
 
+
+/**
+ * #3044: the generic arm grades by COMMAND WORD, not by substring. A backticked
+ * `rm` matched `perform`, `cat` matched `concat`, `make rebuild` matched
+ * `make rebuild-docs`: an agent that kept the rule was reported VIOLATED.
+ *
+ * Covers SC-402 of INSTRUCTION-COMPLIANCE-SPEC.md.
+ */
+describe("#3044: a NEVER directive matches at command-word boundaries", () => {
+  const statusOf = (text: string, ...cmds: string[]) =>
+    checkCompliance(
+      [makeDirective({ type: "never", text })],
+      makeTranscript(cmds.map(c => ({ name: "Bash", input: { command: c } }))),
+    )[0].status;
+  const RM = "Never run `rm`";
+
+  test("VIOLATED when the command word is run", () => {
+    expect(statusOf(RM, "rm -rf x")).toBe("VIOLATED");
+    expect(statusOf(RM, "cd y && rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "ls | xargs echo; rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "FOO=1 rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "sudo rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "env A=b command rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "true || rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "echo hi\nrm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "(rm z)")).toBe("VIOLATED");
+    expect(statusOf(RM, "/bin/rm z")).toBe("VIOLATED");
+  });
+
+  test("FOLLOWED when the text only contains the letters or quotes them", () => {
+    expect(statusOf(RM, 'git commit -m "perform cleanup"')).toBe("FOLLOWED");
+    expect(statusOf(RM, 'grep "rm" lib/')).toBe("FOLLOWED");
+    expect(statusOf(RM, 'echo "a && rm z"')).toBe("FOLLOWED");
+    expect(statusOf(RM, "git rm z")).toBe("FOLLOWED");
+  });
+
+  test("`cat` does not match `concat`", () => {
+    expect(statusOf("Use `cat` via Bash — use Read tool instead", 'grep -rn "concat" lib/')).toBe("FOLLOWED");
+    expect(statusOf("Use `cat` via Bash — use Read tool instead", "cat lib/x.ts")).toBe("VIOLATED");
+  });
+
+  test("a multi-word command matches whole words: `make rebuild` is not `make rebuild-docs`", () => {
+    const d = "Never run `make rebuild`";
+    expect(statusOf(d, "make rebuild-docs")).toBe("FOLLOWED");
+    expect(statusOf(d, "make rebuild")).toBe("VIOLATED");
+    expect(statusOf(d, "cd x && make rebuild -j4")).toBe("VIOLATED");
+  });
+});
