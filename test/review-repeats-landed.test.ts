@@ -66,6 +66,9 @@ describe("#3400 / CRC-A8: a repair a real run wrote sits in a file the launch lo
 
   test("RL-5: the sink can re-write the block in place, so a later window replaces it", () => {
     expect(end).toBeGreaterThan(start);
-    expect(() => applyReviewRepeatBlock(content, `${REVIEW_REPEAT_BEGIN}\n${REVIEW_REPEAT_END}\n`)).not.toThrow();
+    const rewritten = applyReviewRepeatBlock(content, `${REVIEW_REPEAT_BEGIN}\n- probe\n${REVIEW_REPEAT_END}\n`);
+    expect(rewritten).toContain("- probe");
+    expect(rewritten).not.toContain("- Fix at the source:");
+    expect(rewritten.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
   });
 });
