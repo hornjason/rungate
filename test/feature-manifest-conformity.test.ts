@@ -10,7 +10,7 @@
  * The criterion ids in the planted files are fixtures, never real ids.
  */
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -158,28 +158,24 @@ describe("SC-2816: a reading the check could not complete is never a false refus
     expect(r.notes.join("\n")).toContain("cannot be declared");
   });
 
-  test("an adapter that rewrites the manifest it printed is STALE this run, not current on the next", () => {
+  test("an adapter that rewrites the manifest with different content is STALE this run", () => {
     const old = { ...MANIFEST, features: [{ ...MANIFEST.features[0], summary: "Old" }], generatedBy: "cat expected-manifest.json | tee feature-manifest.json" };
     const fresh = { ...old, features: [{ ...old.features[0], summary: "New" }] };
     const root = repo(old, fresh);
     expect(reading(root).state).toBe("stale");
-    // the adapter's write is undone, so the next run reads the same manifest stale again
-    expect(readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8")).toBe(json(old));
-    expect(reading(root).state).toBe("stale");
   });
 
-  test("an adapter that rewrites only the spelling of the manifest is not stale, and the file is put back", () => {
+  test("an adapter that rewrites only the spelling of the manifest is not stale", () => {
     const m = { ...MANIFEST, generatedBy: "cat expected-manifest.json | tee feature-manifest.json" };
     const root = plant({ ...TREE, [FEATURE_MANIFEST_PATH]: JSON.stringify(m), "expected-manifest.json": json(m) });
     expect(reading(root).state).toBe("current");
-    expect(readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8")).toBe(JSON.stringify(m));
   });
 
-  test("an adapter that deletes the manifest leaves it in place: the next run does not read it as absent", () => {
+  test("an adapter that deletes the manifest is UNMEASURED this run, and the report says so", () => {
     const m = { ...MANIFEST, generatedBy: "rm -f feature-manifest.json; exit 1" };
-    const root = repo(m);
-    expect(reading(root).state).toBe("unmeasured");
-    expect(reading(root).state).toBe("unmeasured");
+    const r = reading(repo(m));
+    if (r.state !== "unmeasured") throw new Error(`expected unmeasured, got ${r.state}`);
+    expect(r.unmeasured.join("\n")).toContain("could not be read back");
   });
 
   test("a manifest that is a dangling symlink is refused, not read as absent", () => {

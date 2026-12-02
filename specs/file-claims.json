@@ -888,6 +888,17 @@
       "issue": 3228
     },
     {
+      "owner": "w/2923-rg-w110",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/ai-review-drafts.ts",
+        "test/ai-review-drafts-merge.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2923
+    },
+    {
       "owner": "w/1481-rg-w111",
       "paths": [
         ".github/workflows/ai-review.yml",
@@ -930,6 +941,14 @@
         "test/scaffold-conformity.test.ts"
       ],
       "issue": 2893
+    },
+    {
+      "owner": "w/3051-rg-w120",
+      "paths": [
+        "lib/top-level-cd.ts",
+        "test/top-level-cd.test.ts"
+      ],
+      "issue": 3051
     },
     {
       "owner": "w/2990-rg-w118",

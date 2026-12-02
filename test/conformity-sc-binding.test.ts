@@ -101,9 +101,9 @@ const CHECKED_SC_BASELINE = 261;
  * halves sum to 374 (150 + 224). 400 is 19 above the live 381 and 26 above
  * that sum, the margin #1718, #2045 and #2495 chose.
  *
- * 400 -> 420 on 2026-12-02 (#2893). Ticking SC-2816, proved by
- * `test/feature-manifest-conformity.test.ts`, took the live count to 401; 420
- * keeps the same ~19 margin above it.
+ * 400 -> 420 on 2026-12-02 (#2923). Ticking CRC-B14 and SC-2831 took the live
+ * count to 401; the halves now sum to 394 (150 + 244). 420 is 19 above 401.
+ * Ticking SC-2816 (#2893) took it to 402, 18 below 420.
  */
 const UNMATCHED_BACKSTOP = 420;
 function specFiles(): string[] {
