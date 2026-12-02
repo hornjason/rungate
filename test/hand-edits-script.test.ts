@@ -213,6 +213,72 @@ describe("#1722: the hand-edit reader", () => {
     expect(out.lines[0]).toContain("not newest-first");
   });
 
+  // #3423: GET /issues/events is newest-first by id, not strictly by created_at.
+  test("#3423: a one-second inversion between neighbours is MEASURED, and a move after it is still found", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [
+        { number: 9001, events: [botMove("2026-11-18T10:00:00Z")] },
+        {
+          number: 9050,
+          events: [
+            { __typename: "DemilestonedEvent", createdAt: "2026-11-18T13:00:00Z", actor: actor("hornjason"), milestoneTitle: "Convergence Phase 1" },
+          ],
+        },
+      ],
+      repoEvents: [
+        { event: "labeled", created_at: "2026-11-18T13:00:10Z", issue: { number: 1 } },
+        { event: "labeled", created_at: "2026-11-18T13:00:11Z", issue: { number: 2 } },
+        { event: "demilestoned", created_at: "2026-11-18T13:00:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
+      ],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.lines[0]).not.toContain("not newest-first");
+    expect(out.lines.join("\n")).toContain("#9050 demilestoned Convergence Phase 1");
+  });
+
+  test("#3423: an inverted pair straddling the window start does not end the read before an in-window move", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [
+        { number: 9001, events: [botMove("2026-11-18T10:00:00Z")] },
+        {
+          number: 9050,
+          events: [
+            { __typename: "DemilestonedEvent", createdAt: "2026-11-18T10:00:00Z", actor: actor("hornjason"), milestoneTitle: "Convergence Phase 1" },
+          ],
+        },
+      ],
+      repoEvents: [
+        // 09:59:59 arrives before 10:00:00: the first is older than `since`, the second is in the window.
+        { event: "labeled", created_at: "2026-11-18T09:59:59Z", issue: { number: 1 } },
+        { event: "demilestoned", created_at: "2026-11-18T10:00:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
+      ],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.lines.join("\n")).toContain("#9050 demilestoned Convergence Phase 1");
+    expect(b.asked).toEqual([9001, 9050]);
+  });
+
+  test("#3423: an inversion of minutes, or an ascending page, still refuses", async () => {
+    for (const [a, c] of [
+      ["2026-11-18T13:00:00Z", "2026-11-18T13:05:00Z"],
+      ["2026-11-18T13:00:00Z", "2026-11-18T14:00:00Z"],
+    ]) {
+      const b = board({
+        milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+        issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+        repoEvents: [
+          { event: "labeled", created_at: a, issue: { number: 1 } },
+          { event: "labeled", created_at: c, issue: { number: 2 } },
+        ],
+      });
+      const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+      expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+      expect(out.lines[0]).toContain("not newest-first");
+    }
+  });
+
   test("UNMEASURED, by name, for each read that did not happen", async () => {
     const run = (argv: string[], b: ReturnType<typeof board>, account: string | null = BOT, since: string | null = ID.since) =>
       main(argv, { source: b.source, identity: { account, since } });
