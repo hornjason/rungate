@@ -223,7 +223,10 @@ interface TopLevelSplit {
  * leading keyword (`do let x=1<<3`).
  */
 function arithmeticBuiltin(current: string): boolean {
-  let t = current.trimStart();
+  // Inside `$( … )`, `( … )` or backticks nothing splits `current`, so the
+  // command that owns this `<<` starts after the last opener or separator.
+  const cut = Math.max(...['(', '`', ';', '|', '&', '\n'].map((c) => current.lastIndexOf(c)));
+  let t = current.slice(cut + 1).trimStart();
   for (;;) {
     const m = /^(\S+)\s+/.exec(t);
     if (!m || !LEADING_KEYWORDS.has(m[1])) break;

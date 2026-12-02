@@ -562,6 +562,7 @@ const CORPUS: Row[] = [
   { id: "R44", why: "#3051 review: a let after a keyword is arithmetic", cmd: "if true; then let x=1<<3\ncd /x\n3\nfi", expect: "refuse" },
   { id: "R45", why: "#3051 review: a case arm's cd is a top-level cd", cmd: "case $x in a) cd /x;; esac", expect: "refuse" },
   { id: "RPAT", why: "#3051 review round 6: a parenthesised case pattern is a split point", cmd: "case $x in (a) cd /x;; esac", expect: "refuse" },
+  { id: "RSUB", why: "#3051 review round 7: let inside $( ) is arithmetic", cmd: "x=$(let a=1<<3)\ncd /x\n3", expect: "refuse" },
   { id: "R46", why: "#3051 review: declare -i is arithmetic", cmd: "declare -i n=1<<3\ncd /x\n3", expect: "refuse" },
 
   { id: "R47", why: "#3051 review: a subscript's ] does not close $[", cmd: "x=$[a[1]<<b]\ncd /x\nb", expect: "refuse" },
@@ -774,7 +775,7 @@ const MUTATIONS: Mutation[] = [
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
     // assuming "a constant decider reddens everything". Plus R26..R48 (#3051).
-    predicted: 44,
+    predicted: 45,
     witness: "R1",
   },
   {
@@ -784,6 +785,14 @@ const MUTATIONS: Mutation[] = [
     replace: "bare: false && depth === 0",
     predicted: 1,
     witness: "RPAT",
+  },
+  {
+    id: "M17",
+    what: "let inside $( ) is not arithmetic: the owner of << is read from the segment start (#3051 round 7)",
+    find: "current.slice(cut + 1)",
+    replace: "current.slice(0)",
+    predicted: 1,
+    witness: "RSUB",
   },
   {
     id: "M11",
