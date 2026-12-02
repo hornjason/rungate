@@ -10,11 +10,14 @@
  * a test can read every card as text. The template is
  * `templates/feature-map.html`; this file fills its four placeholders.
  *
- * Every derived number on a card is stated twice and compared: `count` is
- * taken from the reading's own arrays, `rows` is what the card lists. A card
- * where the two differ is not rendered, and neither is the page around it,
- * because a page with one card missing reads as a project with no such
- * feature. The refusal is `cardCountViolations`, in one place.
+ * Where a card's count and its rows come from two places, they are compared:
+ * ADR rows (the criteria view against the ADR view), and a source's or
+ * consumer's links (read off the feature cards against the manifest's own
+ * lists). The other sections take count and rows from one array, so they agree
+ * by construction and this check does not guard them. A card where the two
+ * differ is not rendered, and neither is the page around it, because a page
+ * with one card missing reads as a project with no such feature. The refusal
+ * is `cardCountViolations`, in one place.
  *
  * Exit 0: a page on stdout. Exit 1: a refusal, naming why, and nothing on
  * stdout. Exit 2: a bad argument. Pages and routes are not read from a code
