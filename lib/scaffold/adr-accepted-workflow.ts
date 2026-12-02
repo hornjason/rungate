@@ -225,6 +225,29 @@ export function mergeWorkflowIgnoredWarning(written: string): string {
   );
 }
 
+/**
+ * A loop over the families file, one command per family. It reads the file on
+ * descriptor 3, so a command inside the loop that reads standard input cannot
+ * swallow the families after it. One family's refusal does not stop the next;
+ * the step exits red at the end, naming every family that refused.
+ */
+export function buildFamilyLoop(version: string, command: (cli: string) => string, what: string): string {
+  const cli = `bunx rungate@${version}`;
+  return `set -uo pipefail
+refused=""
+while IFS=$'\\t' read -r prefix spec <&3; do
+  [ -n "$prefix" ] || continue
+  echo "== $prefix ($spec)"
+  if ! ${command(cli)}; then
+    refused="$refused [$prefix]"
+  fi
+done 3< families.tsv
+if [ -n "$refused" ]; then
+  echo "::error::${what} refused for$refused. Every other family was still run."
+  exit 1
+fi`;
+}
+
 export interface MergeTriggerInput {
   /** `board.mergeWorkflow`, read through `readBoardInputs`; null builds the push-only file's empty block. */
   mergeWorkflow: string | null;
@@ -440,6 +463,16 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
   const indent = (script: string) => script.split("\n").map(l => (l === "" ? "" : `          ${l}`)).join("\n");
   // JSON is a YAML double-quoted scalar, so a quote or backslash in a value
   // stays inside it.
+  const familyMilestones = buildFamilyLoop(
+    opts.version,
+    c => `${c} plan-spec "$spec" --repo "$GITHUB_REPOSITORY" --prefix "$prefix" --write`,
+    "plan-spec",
+  );
+  const familyLinks = buildFamilyLoop(
+    opts.version,
+    c => `${c} plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$prefix" --write`,
+    "plan-deps",
+  );
   const envValue = (i: BoardInput) => JSON.stringify(i.value ?? "");
   const refusal =
     missing.length === 0
@@ -459,7 +492,9 @@ export function buildAdrAcceptedWorkflow(opts: AdrAcceptedWorkflowOptions): stri
 # The six commands, in the order each needs the one before it:
 #
 #   plan-spec      the engine spec's milestones, so every row's milestone exists
-#   plan-issues    the ADR's Decomposition rows become issues, with blocked-by
+#   plan-issues    the ADR's Decomposition rows become issues, with blocked-by,
+#                  then --place puts each in the phase its criteria hold, with
+#                  every spec family's milestones made first (#2895)
 #   plan-deps      any declared link plan-issues did not write; never phase order
 #   board-init     every open issue the board lacks goes on it, because issues
 #                  created with GITHUB_TOKEN fire no board-intake.yml run (#3202)
@@ -539,11 +574,48 @@ ${opts.setupBunEnv}${fetchStep}
             ${cli} plan-issues --decompose "$adr" --repo "$GITHUB_REPOSITORY" --write
           done < accepted.txt
 
+      # #2895: \`plan-issues --decompose\` files a row with milestone \`—\` when its
+      # phase does not exist before the merge, and specs-placed.yml runs only on
+      # a push that touches specs/, so an ADR accepted by a docs/adr-only PR
+      # would stay unphased. --place puts each issue in the phase its criteria
+      # hold. It refuses the whole run when a phase has no milestone, so every
+      # opted-in family's milestones are made first, the loop specs-placed.yml
+      # uses. No token: the families are read from the checkout.
+      - id: families
+        name: Which specs are on the board?
+        if: steps.accepted.outputs.any == 'true'
+        run: |
+          ${cli} plan-issues --families > families.tsv
+          echo "Opted-in families:"
+          cat families.tsv
+
+      - name: Milestones from each family's placements
+        if: steps.accepted.outputs.any == 'true'
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+${indent(familyMilestones)}
+
+      - name: Each filed issue into the phase its criteria hold
+        if: steps.accepted.outputs.any == 'true'
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: ${cli} plan-issues --place --repo "$GITHUB_REPOSITORY" --write
+
       - name: Phase-order links between milestones
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: ${cli} plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$PREFIX" --write
+
+      # --place can move an issue into any opted-in family's phase, so each
+      # family's links are written after it, as specs-placed.yml does.
+      - name: Phase-order links for each opted-in family
+        if: steps.accepted.outputs.any == 'true'
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+${indent(familyLinks)}
 
       # The board steps. THE SECRET IS \`RUNGATE_PROJECT_TOKEN\`: board-init and
       # board-mirror read it as GITHUB_TOKEN, board-ready as BOARD_PROJECT_TOKEN.
