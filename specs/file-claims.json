@@ -778,6 +778,14 @@
       "issue": 3365
     },
     {
+      "owner": "w/3369-rg-w93",
+      "paths": [
+        ".github/CODEOWNERS",
+        "test/codeowners-adr.test.ts"
+      ],
+      "issue": 3369
+    },
+    {
       "owner": "w/3386-rg-w92",
       "paths": [
         "test/incident-review.test.ts",
