@@ -13757,7 +13757,7 @@ export function buildReviewRunStep(
     // #2970's built-on commit, the one decider for which commit the base is.
     `    ${AI_REVIEW_BUILT_ON_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BUILT_ON_OUTPUT} }}`,
     `  run: |`,
-    ...buildVerifierEvidenceScript().trimEnd().split("\n").map(l => (l ? `    ${l}` : "")),
+    ...runBody(buildVerifierEvidenceScript()),
   ];
 
   // #1481. One review-action invocation per verifier: independence is a

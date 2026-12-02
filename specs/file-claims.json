@@ -854,7 +854,8 @@
         "test/ai-review-turn-budget.test.ts",
         "test/ai-review-verifier-group.test.ts",
         "test/ai-review-write-scope.test.ts",
-        "test/crc-b4-ballot-wiring.test.ts"
+        "test/crc-b4-ballot-wiring.test.ts",
+        "test/ai-review-workflow-size.test.ts"
       ],
       "issue": 1481
     }
