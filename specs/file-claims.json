@@ -966,6 +966,16 @@
         "test/finding-jury.test.ts"
       ],
       "issue": 3441
+    },
+    {
+      "owner": "w/3446-rg-w136",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-identifier-precheck.test.ts"
+      ],
+      "issue": 3446
     }
   ]
 }
