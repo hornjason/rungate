@@ -1444,9 +1444,9 @@ export const AI_REVIEW_INPUTS_MANIFEST_BASENAME = "ai-review-inputs.sha256";
 export const AI_REVIEW_INPUTS_SHA_VAR = "AI_REVIEW_INPUTS_SHA";
 
 /**
- * The drift check after run `k`, for every run but the last (#2674). It is the
+ * The drift check after run `k`, for each of the runs (#2674). It is the
  * drift step with another id and name. The step after the merge, which keeps
- * `AI_REVIEW_DRIFT_STEP_ID`, checks the last run. Checked only before run 1
+ * `AI_REVIEW_DRIFT_STEP_ID`, checks the spare. Checked only before run 1
  * and after the last run, an edit one run made and a later run reverted was
  * never seen, and the first run's draft described a tree nobody reviewed.
  *
@@ -14010,9 +14010,9 @@ export function buildReviewRunStep(
   const driftAfterRunBody = [...drift, ...runBody(buildDriftScript())];
   const driftFinal = [...drift, ...runBody(buildDriftScript({ spareDecided: true }))];
 
-  // #2674: the same step after each run but the last, so an edit one run made
-  // is refused before a later run can revert it. The step above, after the
-  // merge, checks the last run and keeps the id every reader knows.
+  // #2674: the same step after each run, so an edit one run made is refused
+  // before a later run can revert it. The step above, after the merge, checks
+  // the spare and keeps the id every reader knows.
   const lastChecks = driftChecks(AI_REVIEW_RETRY_STEP_ID);
   const driftAfterRun = (k: number) =>
     driftAfterRunBody
