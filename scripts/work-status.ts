@@ -17,6 +17,9 @@
 import { assertTokenMayReach, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import {
   NO_MILESTONE,
+  conditionalList,
+  loadEtagCache,
+  saveEtagCache,
   isPickable,
   milestoneOf,
   milestoneRollup,
@@ -74,6 +77,7 @@ import { nextCursor } from "../lib/graphql-cursor";
 import { attachFileComments, fileOverlapGroups, markerLines, overlapLines } from "../lib/issue-file-overlap";
 import { resolveRepo } from "./status-view";
 import { readFileSync } from "fs";
+import { homedir } from "os";
 import { join, resolve } from "path";
 
 // **The tree every read below names** (#1968, Claim 2), read once:
@@ -242,7 +246,8 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
   // legible enough to be wrong about, which is this comment's reason to exist.
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const r = await fetch(target, { ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" });
-    if (r.status < 300 || r.status > 399) return r;
+    // A 304 answers a conditional request and is not a redirect (#3447).
+    if (r.status === 304 || r.status < 300 || r.status > 399) return r;
     // **Release the connection before taking the next hop.** An unconsumed
     // body holds its socket out of the pool, and this script is nothing but
     // sequential requests — a per-issue dependency call and a timeline page
@@ -452,12 +457,40 @@ const allIssues = (await restAll(`repos/${REPO}/issues?state=all`)).filter(
   (i: any) => !i.pull_request,
 );
 const blockersByIssue = new Map<number, { state: string; number: number }[]>();
-for (const i of allIssues) {
-  blockersByIssue.set(
-    i.number,
-    await restAll(`repos/${REPO}/issues/${i.number}/dependencies/blocked_by`),
-  );
+// #3447: the per-issue blocker read has its own hourly bucket, and one
+// unconditional read per issue per run from two lanes spent it. Each page is
+// read with If-None-Match and its ETag kept on disk: an unchanged issue is a
+// 304, which counts against no limit.
+const etagFile = join(
+  process.env.RUNGATE_ETAG_CACHE_DIR ?? join(homedir(), ".rungate", "etag-cache"),
+  `work-status-blocked-by-${REPO.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
+);
+const etagCache = loadEtagCache(etagFile);
+const blockerReads = { fetched: 0, notModified: 0 };
+try {
+  for (const i of allIssues) {
+    blockersByIssue.set(
+      i.number,
+      await conditionalList(
+        `https://api.github.com/repos/${REPO}/issues/${i.number}/dependencies/blocked_by?per_page=100`,
+        (url, headers) => send(url, { headers }),
+        etagCache,
+        blockerReads,
+        (next, from) => assertTokenMayReach(next, 'Link rel="next"', from).toString(),
+      ),
+    );
+  }
+} finally {
+  // What was read before a failure is kept, so the next run starts further on.
+  // No `catch` and no exit here: a spent bucket throws `RateLimitSpent`, whose
+  // message names the bucket, the endpoint and the reset time and starts with
+  // UNMEASURED. An exit written here would be a new guard before the section
+  // (#1983) for no gain.
+  saveEtagCache(etagFile, etagCache);
 }
+console.log(
+  `Blocker reads: ${blockerReads.notModified} unchanged (304, uncounted), ${blockerReads.fetched} fetched`,
+);
 const rollupInput = allIssues.map((i: any) => ({
   ...i,
   blockers: blockersByIssue.get(i.number) ?? [],

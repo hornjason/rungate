@@ -8,6 +8,8 @@
  * being wrong about 44 issues.
  */
 
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { dirname } from "path";
 import type { LaneReading } from "./board-lane-health";
 import type { NetGrowthBasis } from "./issue-filing-gate";
 import { NEEDS_CRITERION_LABEL, phaseOf } from "./board-mirror";
@@ -773,4 +775,138 @@ export function readyScopeLines(
 export function placementCell(milestone: string | null): string {
   if (milestone === null || milestone === "") return "unplaced, no milestone";
   return phaseOf(milestone) !== null ? milestone : `unplaced, milestone "${milestone}" has no phase`;
+}
+
+// ── conditional reads of the per-issue blocker list (#3447) ─────────────────
+//
+// `GET /issues/{n}/dependencies/blocked_by` has its own hourly bucket,
+// reported as `core`, and `work-status` read it once per issue per run from
+// two lanes: on 2026-12-02 the bucket hit 0 and neither lane could read
+// Ready for 20 minutes. A conditional request (`If-None-Match`) that comes
+// back 304 counts against no limit, so each page's ETag and body are kept on
+// disk and an unchanged issue costs nothing.
+
+/** One cached page of a list read: its validator and the body it validated. */
+export interface EtagEntry {
+  etag: string;
+  body: unknown[];
+  /** The `rel="next"` URL the 200 carried: a 304 need not repeat the Link header. */
+  next?: string | null;
+}
+export type EtagCache = Map<string, EtagEntry>;
+/** What a run spent: pages fetched in full, and pages a 304 confirmed. */
+export interface ConditionalStats {
+  fetched: number;
+  notModified: number;
+}
+
+/** A bucket the tracker says is spent: which one, where, and when it refills. */
+export class RateLimitSpent extends Error {
+  constructor(
+    readonly resource: string,
+    readonly url: string,
+    readonly resetAt: string | null,
+  ) {
+    super(
+      `UNMEASURED: rate limit spent: bucket "${resource}" is at 0 on ${url.replace(/^https:\/\/api\.github\.com/, "")}` +
+        (resetAt === null ? " (no reset time in the headers)" : `; resets ${resetAt}. Blockers were not read, so nothing after this is a reading of Ready`),
+    );
+    this.name = "RateLimitSpent";
+  }
+}
+
+/**
+ * Whether a response says a bucket is spent: a 403 or 429 whose
+ * `X-RateLimit-Remaining` is `0`. A 403 without that header (permissions,
+ * abuse detection) is not named a quota — null, so the caller reports it as
+ * the status it was.
+ */
+export function rateLimitReading(
+  status: number,
+  headers: Headers,
+): { resource: string; resetAt: string | null } | null {
+  if (status !== 403 && status !== 429) return null;
+  if (headers.get("x-ratelimit-remaining")?.trim() !== "0") return null;
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  return {
+    resource: headers.get("x-ratelimit-resource") ?? "unknown",
+    resetAt: Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : null,
+  };
+}
+
+/**
+ * The cache on disk. Absent, unparseable or the wrong shape is an EMPTY
+ * cache: every read is then unconditional, which is slower and never wrong.
+ * `null` is an in-memory cache.
+ */
+export function loadEtagCache(file: string | null): EtagCache {
+  const cache: EtagCache = new Map();
+  if (file === null) return cache;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf-8"));
+    for (const [k, v] of Object.entries(raw ?? {})) {
+      const e = v as EtagEntry;
+      if (typeof e?.etag === "string" && Array.isArray(e.body)) cache.set(k, e);
+    }
+  } catch {
+    cache.clear();
+  }
+  return cache;
+}
+
+/** Write the cache beside its final name and rename, so a reader never sees half a file. Best effort: a failed write costs the next run its 304s, nothing else. */
+export function saveEtagCache(file: string, cache: EtagCache): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(cache)));
+    renameSync(tmp, file);
+  } catch {
+    /* see above */
+  }
+}
+
+/**
+ * A paginated list read where every page is conditional. `send` is the
+ * caller's credentialed request (it owns redirect and host checks) and
+ * `checkNext` validates a `Link: rel="next"` URL before it is followed.
+ * A 304 returns the cached body; a 200 replaces it; a spent bucket throws
+ * `RateLimitSpent`; any other non-2xx throws with its status and URL.
+ */
+export async function conditionalList(
+  firstUrl: string,
+  send: (url: string, headers: Record<string, string>) => Promise<Response>,
+  cache: EtagCache,
+  stats: ConditionalStats,
+  checkNext: (next: string, from: string) => string = n => n,
+): Promise<any[]> {
+  const out: any[] = [];
+  let url: string | null = firstUrl;
+  while (url) {
+    const cached: EtagEntry | undefined = cache.get(url);
+    const r: Response = await send(url, cached ? { "if-none-match": cached.etag } : {});
+    let body: unknown[];
+    let nextRaw: string | null;
+    if (r.status === 304 && cached) {
+      stats.notModified++;
+      await r.body?.cancel().catch(() => {});
+      body = cached.body;
+      nextRaw = cached.next ?? null;
+    } else if (r.ok) {
+      body = (await r.json()) as unknown[];
+      stats.fetched++;
+      nextRaw = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? null;
+      const etag = r.headers.get("etag");
+      if (etag) cache.set(url, { etag, body, next: nextRaw });
+      else cache.delete(url);
+    } else {
+      const spent = rateLimitReading(r.status, r.headers);
+      await r.body?.cancel().catch(() => {});
+      if (spent) throw new RateLimitSpent(spent.resource, url, spent.resetAt);
+      throw new Error(`${r.status} on ${url}`);
+    }
+    out.push(...body);
+    url = nextRaw ? checkNext(nextRaw, url) : null;
+  }
+  return out;
 }
