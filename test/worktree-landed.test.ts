@@ -97,6 +97,25 @@ describe("#3407: landedOnMain reads content, not ancestry", () => {
     expect(landedOnMain(w.dir, w.head)).toMatchObject({ ok: true, landed: false, differing: ["a.ts"] });
   });
 
+  test("a squash-landed change that main has since edited again is still landed", () => {
+    const { repo, box } = originAndClone();
+    const w = branchWithChange(repo, box, "edited-later", d => writeFileSync(join(d, "a.ts"), "export const a = 2;\n"));
+    squashOnto(repo, "feature/edited-later");
+    writeFileSync(join(repo, "a.ts"), "export const a = 3;\n");
+    git(repo, "commit", "-q", "-am", "a later edit on top");
+    git(repo, "push", "-q", "origin", "main");
+    expect(landedOnMain(w.dir, w.head)).toMatchObject({ ok: true, landed: true, differing: [] });
+  });
+
+  test("a squash-landed change that main then REVERTED is not landed: the work is gone from main", () => {
+    const { repo, box } = originAndClone();
+    const w = branchWithChange(repo, box, "reverted", d => writeFileSync(join(d, "a.ts"), "export const a = 2;\n"));
+    squashOnto(repo, "feature/reverted");
+    git(repo, "revert", "--no-edit", "HEAD");
+    git(repo, "push", "-q", "origin", "main");
+    expect(landedOnMain(w.dir, w.head)).toMatchObject({ ok: true, landed: false, differing: ["a.ts"] });
+  });
+
   test("a path the branch deleted must be absent on main too", () => {
     const { repo, box } = originAndClone();
     const w = branchWithChange(repo, box, "deleter", d => unlinkSync(join(d, "b.ts")));

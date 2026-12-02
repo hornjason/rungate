@@ -12,7 +12,8 @@
  * changed since it left main holds, on `origin/main`, exactly the
  * `<mode> <type> <oid>` triple HEAD holds (`lib/tree-entries.ts`). Content
  * identity, so it is true after a squash merge, where ancestry is not. A path
- * HEAD deleted must be absent on main too. Anything unreadable is a refusal
+ * HEAD deleted must be absent on main too. A path main has edited since is
+ * matched against the commits that touched it, not only the tip. Anything unreadable is a refusal
  * (`ok: false`), never `landed: true`.
  *
  * It lives in `lib/` because `scripts/worktree-census.ts` may not ask an
@@ -49,6 +50,39 @@ export function mainRef(dir: string): string | null {
 /** How many differing paths a reading names, so a report stays short. */
 const NAMED = 5;
 
+/** How many commits on main that touched one path are searched for HEAD's content. */
+const HISTORY_DEPTH = 50;
+
+/** `<mode> <type> <oid>` at one path of one commit, "ABSENT" if it holds none, null if unreadable. */
+function entryAt(dir: string, commit: string, path: string): string | null {
+  const r = git(["-C", dir, "ls-tree", "-z", commit, "--", path]);
+  if (r.status !== 0) return null;
+  const record = r.out.split("\0").find(Boolean);
+  const tab = record ? record.indexOf("\t") : -1;
+  return record && tab !== -1 ? record.slice(0, tab) : "ABSENT";
+}
+
+/**
+ * Did main ever hold, at `path`, exactly the entry HEAD holds?
+ *
+ * A squash merge lands HEAD's content at one commit, and a later commit may
+ * edit the same path; comparing against the tip alone then reads the row as
+ * not landed for good (review rounds 2-6 of #3420). So the commits on main
+ * since the fork that touched the path are searched, newest first, for one
+ * whose entry matches. An absent path matches an absent entry, as at the tip.
+ */
+function heldOnMainSince(dir: string, fork: string, base: string, path: string, wanted: string, tip: string): boolean {
+  // Main back at the content the fork point held is a REVERT of the change, not
+  // a later edit on top of it: the work is not on main, so it is not landed.
+  if (entryAt(dir, fork, path) === tip) return false;
+  const log = git(["-C", dir, "log", "--format=%H", "--no-renames", `-n${HISTORY_DEPTH}`, `${fork}..${base}`, "--", path]);
+  if (log.status !== 0) return false;
+  for (const commit of log.out.split("\n").filter(Boolean)) {
+    if (entryAt(dir, commit, path) === wanted) return true;
+  }
+  return false;
+}
+
 export function landedOnMain(dir: string, head: string): LandedReading {
   const base = mainRef(dir);
   if (!base) return { ok: false, why: "no origin/HEAD or origin/main to compare against" };
@@ -66,6 +100,11 @@ export function landedOnMain(dir: string, head: string): LandedReading {
   } catch (e) {
     return { ok: false, why: `tree read failed: ${String((e as Error).message).split("\n")[0]}` };
   }
-  const differing = paths.filter(p => entryOf(mine, p) !== entryOf(theirs, p));
+  const forkPoint = git(["-C", dir, "merge-base", base, head]);
+  const fork = forkPoint.status === 0 ? forkPoint.out.trim() : "";
+  const differing = paths.filter(p => {
+    if (entryOf(mine, p) === entryOf(theirs, p)) return false;
+    return !(fork && heldOnMainSince(dir, fork, base, p, entryOf(mine, p), entryOf(theirs, p)));
+  });
   return { ok: true, landed: differing.length === 0, base, paths: paths.length, differing: differing.slice(0, NAMED) };
 }

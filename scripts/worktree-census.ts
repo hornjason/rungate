@@ -730,7 +730,8 @@ export interface CensusOptions {
    * Jason's yes of 2026-12-02): such a row is ABANDONED once it is clean,
    * unheld and `ms` old, instead of `olderThanMs`, and, for a merged PR, `ms`
    * after `merged_at`. `liveDirs` are the working directories of live
-   * `claude agents`; a worktree one of them is in, or above, keeps the long age.
+   * `claude agents`; a worktree that one of them is, or is inside, keeps the long age
+   * (`liveIn`: the session's directory is the worktree or below it).
    * Absent: no row gets the short age.
    */
   grace?: { ms: number; liveDirs: string[]; liveNames?: string[] };
