@@ -1,4 +1,6 @@
 /**
+ * Covers CRC-M3 (CODE-REVIEW-CONVERGENCE-SPEC.md), #3354.
+ *
  * #3127: a branch that reverts a merged pull request adds that incident's row
  * to `evals/incident-cases/cases.json`.
  *
@@ -407,7 +409,7 @@ describe("#3127 a branch that reverts a merged pull request adds its row", () =>
 
 // ── The check, over this branch ──────────────────────────────────
 
-describe("#3127 this branch: every merged pull request it reverts has its incident row", () => {
+describe("CRC-M3: every new revert adds a case — this branch: every merged pull request it reverts has its incident row", () => {
   test("IO-16: the commits on this branch that revert a merged pull request each have a revert row in the case set", () => {
     const r = readIncidentCaseObligation(ROOT);
     // In this repository an unreadable base is a fault, not a setup: CI
@@ -416,5 +418,23 @@ describe("#3127 this branch: every merged pull request it reverts has its incide
     if (r.reading !== "READ") throw new Error(`the obligation was not read: ${JSON.stringify(r)}`);
     expect(r.base).toBe("origin/main");
     expect(r.missing, r.missing.join("\n")).toEqual([]);
+  }, CASE_TIMEOUT);
+
+  test("IO-23: the control — the same check goes red on a branch that reverts a merged pull request and adds no row, and green once the row is added", () => {
+    const { dir, merged } = repoWithMergedPr("crc-m3-control");
+    revert(dir, merged);
+    const red = read(dir);
+    expect(red.reading).toBe("READ");
+    if (red.reading !== "READ") return;
+    expect(red.missing).toHaveLength(1);
+    expect(red.missing[0]).toContain("#12");
+
+    writeSet(dir, [revertRow(12)]);
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "Add the incident row for #12"]);
+    const green = read(dir);
+    expect(green.reading).toBe("READ");
+    if (green.reading !== "READ") return;
+    expect(green.missing).toEqual([]);
   }, CASE_TIMEOUT);
 });

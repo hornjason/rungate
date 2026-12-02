@@ -35,81 +35,197 @@ const LAYER_QUESTION = "Which layer should have caught it";
 
 /** `### Layer 1 — before the PR` → `Layer 1 — before the PR`, in spec order. */
 function specLayers(spec: string): string[] {
-  return [...spec.matchAll(/^### (Layer [0-9/]+ — .+?)\s*$/gm)].map((m) => m[1]);
+  return [...readReview(spec).prose.matchAll(/^### (Layer [0-9/]+ — .+?)\s*$/gm)].map((m) => m[1]);
 }
 
 /** The `- **Layer … — …**` entries of the guide's layer list, in order. */
 function guideLayers(guide: string): string[] {
-  return [...guide.matchAll(/^- \*\*(Layer [0-9/]+ — .+?)\*\*/gm)].map((m) => m[1]);
+  return [...readReview(guide).prose.matchAll(/^- \*\*(Layer [0-9/]+ — .+?)\*\*/gm)].map((m) => m[1]);
 }
 
 /** The body of the guide's first ```markdown fence: the skeleton a review copies. */
 function templateSkeleton(guide: string): string | null {
-  const m = guide.match(/^```markdown\n([\s\S]*?)^```$/m);
-  return m ? m[1] : null;
+  const fence = readReview(guide).fences.find((f) => f.info === "markdown");
+  return fence ? fence.body + "\n" : null;
+}
+
+/** `s` without its closed `<!-- … -->` comments, found one at a time so a join across a removal is seen again. */
+function withoutClosedComments(s: string): string {
+  let out = s;
+  for (;;) {
+    const a = out.indexOf("<!--");
+    const b = a < 0 ? -1 : out.indexOf("-->", a + 4);
+    if (b < 0) return out;
+    out = out.slice(0, a) + out.slice(b + 3);
+  }
+}
+
+/** What the one reader makes of a review: its title, header-table rows and `## ` sections. */
+interface Reading {
+  /** The first `# ` line outside a fence and before the first `## ` heading, trimmed; null when there is none. */
+  title: string | null;
+  /** `## ` headings outside fences, in order. */
+  headings: string[];
+  /** Heading → what is under it, up to the next `## ` heading outside a fence (first of a heading wins). */
+  sections: Map<string, { body: string; text: string; prose: string }>;
+  /** `| label | value |` rows before the first `## ` heading and outside fences: the header table, not a section body. */
+  rows: Map<string, string>;
+  /** Every line outside a fence, joined, except the title and `## ` heading lines: what a line-pattern read of the body should see. */
+  prose: string;
+  /** Labels that head more than one header-table row. */
+  dupRows: string[];
+  /** Each fence's info string and body (its lines, without the fence lines). */
+  fences: { info: string; body: string }[];
+}
+
+/**
+ * The one reader of fence lines in this file. A fence opens on a
+ * line of three or more backticks and closes on a line of only backticks, at
+ * least as many, with trailing whitespace allowed (CommonMark); an unclosed
+ * fence runs to the end. Backtick and tilde fences are both read; a heading may be indented up to three spaces. A `# `, `## ` or table line inside one is not read.
+ * A leading `---` front-matter block is skipped, so a `#` comment in it is not the title.
+ * `specLayers`, `guideLayers` and `templateSkeleton` read the spec and the guide
+ * through it too, so a layer-looking line inside a fence is not a layer.
+ *
+ * `body` keeps a section's fence lines and text, so a section holding only a
+ * log excerpt is answered; `text` drops the fence lines, so an empty fence is
+ * not. `prose` is only what lies outside fences, for a reader that wants no
+ * fenced example.
+ */
+function readReview(doc: string): Reading {
+  const reading: Reading = { title: null, headings: [], sections: new Map(), rows: new Map(), prose: "", fences: [], dupRows: [] };
+  const prose: string[] = [];
+  let cur: { info: string; body: string[] } | null = null;
+  let fence = 0; // length of the open fence's markers; 0 when none is open
+  let mark = ""; // the open fence's marker character, a backtick or a tilde
+  let open: { heading: string; body: string[]; text: string[]; prose: string[] } | null = null;
+  const close = () => {
+    if (open && open.heading && !reading.sections.has(open.heading)) {
+      reading.sections.set(open.heading, { body: open.body.join("\n").trim(), text: open.text.join("\n").trim(), prose: open.prose.join("\n").trim() });
+    }
+    open = null;
+  };
+  let comment = false; // inside an HTML comment that spans lines
+  let front = false; // inside a leading `---` front-matter block
+  let first = true;
+  for (const raw of doc.split("\n")) {
+    let line = raw.replace(/\r$/, "").replace(/^\uFEFF/, "");
+    if (first && line.trim() === "") continue; // blank lines (and a BOM) may precede the front matter
+    if (first && line === "---") {
+      front = true;
+      first = false;
+      continue;
+    }
+    first = false;
+    if (front) {
+      if (line === "---") front = false;
+      continue;
+    }
+    const ticks = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const closes = ticks !== null && fence > 0 && ticks[1][0] === mark && ticks[1].length >= fence && ticks[2].trim() === "";
+    const opens = ticks !== null && fence === 0 && !(ticks[1][0] === "`" && ticks[2].includes("`"));
+    if (opens || closes) {
+      fence = opens ? ticks![1].length : 0;
+      mark = opens ? ticks![1][0] : "";
+      if (opens) cur = { info: ticks![2].trim(), body: [] };
+      else if (cur) {
+        reading.fences.push({ info: cur.info, body: cur.body.join("\n") });
+        cur = null;
+      }
+      open?.body.push(line);
+      continue;
+    }
+    if (fence > 0) {
+      cur?.body.push(line);
+      open?.body.push(line);
+      open?.text.push(line);
+      continue;
+    }
+    // An HTML comment renders as nothing: what is inside one is not a heading, a title or a row.
+    let visible = line;
+    if (comment) {
+      const end = visible.indexOf("-->");
+      if (end < 0) continue;
+      comment = false;
+      visible = visible.slice(end + 3);
+    }
+    visible = withoutClosedComments(visible);
+    const startOpen = visible.indexOf("<!--");
+    if (startOpen >= 0) {
+      comment = true;
+      visible = visible.slice(0, startOpen);
+    }
+    if (visible !== line && visible.trim() === "") continue;
+    line = visible;
+    const h2 = /^ {0,3}##(?:[ \t]+(.*))?$/.exec(line);
+    if (h2 && !line.trimStart().startsWith("###")) {
+      close();
+      const heading = (h2[1] ?? "").trim();
+      if (heading) reading.headings.push(heading);
+      open = { heading, body: [], text: [], prose: [] };
+      continue;
+    }
+    const title = /^ {0,3}#(?:[ \t]+(.*))?$/.exec(line);
+    if (title && reading.title === null && open === null) {
+      reading.title = (title[1] ?? "").trim();
+      continue;
+    }
+    prose.push(line);
+    open?.body.push(line);
+    open?.text.push(line);
+    open?.prose.push(line);
+    if (open !== null) continue; // header-table rows live before the first `## `
+    const row = /^\|([^|\n]*)\|([^|\n]*)(?:\|.*)?$/.exec(line); // a third cell is allowed; the value is the second
+    if (row) {
+      const label = row[1].trim();
+      if (label && !/^-+$/.test(label)) {
+        if (reading.rows.has(label)) reading.dupRows.push(label);
+        else reading.rows.set(label, row[2].trim());
+      }
+    }
+  }
+  close();
+  if (cur) reading.fences.push({ info: cur.info, body: cur.body.join("\n") }); // unclosed: runs to the end
+  reading.prose = prose.join("\n");
+  return reading;
 }
 
 /** `## ` headings of a markdown document, outside fences. */
-function sectionHeadings(doc: string): string[] {
-  return [...stripFences(doc).matchAll(/^## (.+?)\s*$/gm)].map((m) => m[1]);
-}
+const sectionHeadings = (doc: string): string[] => readReview(doc).headings;
 
-function stripFences(doc: string): string {
-  return doc.replace(/^```[\s\S]*?^```$/gm, "");
-}
+/** The text under a `## ` heading, fences kept, trimmed; null when there is no such heading. */
+const sectionBody = (doc: string, heading: string): string | null => readReview(doc).sections.get(heading)?.body ?? null;
 
-/**
- * The text under a `## ` heading, up to the next `## ` heading, trimmed. A
- * `## ` line inside a fence is neither the heading nor the end, but the
- * fence's text is kept, so a section holding only a log excerpt is answered.
- */
-function sectionBody(doc: string, heading: string): string | null {
-  const lines = doc.split("\n");
-  let fenced = false;
-  let start = -1;
-  let end = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith("```")) fenced = !fenced;
-    else if (fenced || !lines[i].startsWith("## ")) continue;
-    else if (start < 0) {
-      if (lines[i].trim() === `## ${heading}`) start = i + 1;
-    } else {
-      end = i;
-      break;
-    }
-  }
-  return start < 0 ? null : lines.slice(start, end).join("\n").trim();
-}
+/** `| label | value |` rows outside fences, label → value. */
+const tableRows = (doc: string): Map<string, string> => readReview(doc).rows;
+
+/** `<https://…>` or `<a@b.c>`: a link is an answer, not a placeholder. */
+const AUTOLINK = /^<(?:(?:https?|ftp|mailto|file):[^\s<>]+|[^\s<>@]+@[^\s<>]+)>[.:]?$/i;
 
 /**
- * Blank, or only a stub such as `TBD`, `TODO` or `?`: either way it answers
- * nothing. Fence lines are not an answer, so an empty fence, or one holding
- * only a stub, is blank too.
+ * Blank, or only a stub such as `TBD`, `TODO`, `?` or `<TBD>`, however it is
+ * dressed (`**TBD**`, `- TBD`, `> TBD`): either way it answers nothing. Takes
+ * fence-free text, which is what the reader's `text` is.
  */
 function unanswered(text: string): boolean {
-  const prose = text
-    .split("\n")
-    .filter((l) => !l.trimStart().startsWith("```"))
-    .join("\n");
-  return /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(prose.trim());
+  // An HTML comment renders as nothing, however many lines it spans or whether it closes.
+  const withoutClosed = withoutClosedComments(text);
+  const open = withoutClosed.indexOf("<!--");
+  const shown = open < 0 ? withoutClosed : withoutClosed.slice(0, open);
+  return shown.split("\n").every((line) => {
+    const bare = line
+      .trim()
+      .replace(/^(?:(?:[-*+>]|\d+[.)])\s*)+/, "")
+      .replace(/[*_~`]/g, "")
+      .trim()
+      .replace(/^[[(]\s*(.*?)\s*[\])]$/, "$1"); // `[TBD]` and `(TBD)` are stubs as well
+    return (/^<[^<>]*>[.:]?$/.test(bare) && !AUTOLINK.test(bare)) || /^(?:tbd|tba|todo|fixme|\?+|\.{3}|…)?[.:]?$/i.test(bare);
+  });
 }
 
 /** The skeleton's own `<…>` placeholders, so `Array<string>` in a review is not one. */
 function placeholders(skeleton: string): string[] {
   return [...new Set([...skeleton.matchAll(/<[^>\n]+>/g)].map((m) => m[0]))];
-}
-
-/**
- * `| label | value |` rows outside fences, label → value. The first row of a
- * label wins: the header table comes first, so a later table cannot answer it.
- */
-function tableRows(doc: string): Map<string, string> {
-  const rows = new Map<string, string>();
-  for (const m of stripFences(doc).matchAll(/^\|([^|\n]*)\|([^|\n]*)\|\s*$/gm)) {
-    const label = m[1].trim();
-    if (label && !/^-+$/.test(label) && !rows.has(label)) rows.set(label, m[2].trim());
-  }
-  return rows;
 }
 
 /**
@@ -123,21 +239,30 @@ function tableRows(doc: string): Map<string, string> {
  */
 function reviewViolations(review: string, skeleton: string, layers: string[]): string[] {
   const out: string[] = [];
+  const read = readReview(review);
+  const left = placeholders(skeleton);
+  // A skeleton placeholder is reported once, as left in, not again as blank.
+  const blank = (text: string) => unanswered(text) && !left.includes(text.trim());
+  if (read.title === null) out.push("missing title");
+  else if (blank(read.title)) out.push("blank title");
   for (const heading of sectionHeadings(skeleton)) {
-    const body = sectionBody(review, heading);
-    if (body === null) out.push(`missing section: ${heading}`);
-    else if (unanswered(body)) out.push(`blank section: ${heading}`);
+    const section = read.sections.get(heading);
+    if (read.headings.filter((h) => h === heading).length > 1) out.push(`duplicate section: ${heading}`);
+    else if (section === undefined) out.push(`missing section: ${heading}`);
+    else if (blank(section.text)) out.push(`blank section: ${heading}`);
   }
-  const rows = tableRows(review);
   for (const label of tableRows(skeleton).keys()) {
-    if (!rows.has(label)) out.push(`missing table row: ${label}`);
-    else if (unanswered(rows.get(label)!)) out.push(`blank table row: ${label}`);
+    const value = read.rows.get(label);
+    if (read.dupRows.includes(label)) out.push(`duplicate table row: ${label}`);
+    else if (value === undefined) out.push(`missing table row: ${label}`);
+    else if (blank(value)) out.push(`blank table row: ${label}`);
   }
-  for (const p of placeholders(skeleton)) if (review.includes(p)) out.push(`placeholder left in: ${p}`);
-  const answer = sectionBody(review, LAYER_QUESTION);
-  if (answer) {
+  for (const p of left) if (review.includes(p)) out.push(`placeholder left in: ${p}`);
+  const answer = read.sections.get(LAYER_QUESTION);
+  if (answer?.text) {
     // The bold label may end the sentence: `**Layer 2 — AI review on every PR.**`
-    const named = answer.match(/^\*\*(Layer [0-9/]+ — .+?)[.:]?\*\*(.*)/s);
+    // It opens the answer itself, not a fence holding one.
+    const named = answer.body.startsWith("**") ? answer.text.match(/^\*\*(Layer [0-9/]+ — .+?)[.:]?\*\*(.*)/s) : null;
     if (!named) out.push(`the layer answer does not open with a bold layer name`);
     else if (!layers.includes(named[1])) out.push(`the layer answer names no spec layer: ${named[1]}`);
     else if (unanswered(named[2])) out.push(`the layer answer gives no reason`);
@@ -147,13 +272,16 @@ function reviewViolations(review: string, skeleton: string, layers: string[]): s
 
 /** The first backticked path of each list item under `## The risky paths`. */
 function riskyPaths(rule: string): string[] {
-  const body = sectionBody(rule, "The risky paths");
-  if (body === null) return [];
-  return [...body.matchAll(/^- `([^`]+)`/gm)].map((m) => m[1].replace(/\/$/, ""));
+  const body = readReview(rule).sections.get("The risky paths")?.prose;
+  if (body === undefined) return [];
+  return [...body.matchAll(/^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+`([^`]+)`/gm)].map((m) => m[1].replace(/\/$/, ""));
 }
 
+/** Every markdown file under docs/incidents/, in subfolders too, whatever the case of its `.md` or `.markdown` extension. */
 const reviewFiles = (): string[] =>
-  existsSync(REVIEWS) ? readdirSync(REVIEWS).filter((f) => f.endsWith(".md")).sort() : [];
+  existsSync(REVIEWS)
+    ? (readdirSync(REVIEWS, { recursive: true }) as string[]).filter((f) => /\.(?:md|markdown)$/i.test(f)).sort()
+    : [];
 
 describe("IR: the incident review template asks which layer should have caught it (#1666)", () => {
   test("IR-1: the spec's layer headings are readable, so the agreement below is not over an empty list", () => {
@@ -243,7 +371,8 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
         "blank section: What broke",
       ]);
     }
-    // A later table's row of the same label does not answer the header's blank one.
+    // The header's blank row still reads as blank when a later row repeats the label. That later row
+    // is not read at all, which IR-9's tableRows assertion is what guards.
     const later = `${good.replace("| 2026-10-28 |", "|  |")}\n| | |\n|---|---|\n| Found | 2026-10-28 |\n`;
     expect(reviewViolations(later, skeleton, layers)).toEqual(["blank table row: Found"]);
   });
@@ -268,14 +397,155 @@ describe("IR: each checker refuses what it exists to refuse (planted inputs)", (
     ]);
   });
 
+  test("IR-10: a blank or missing title is refused, not only a title left as the skeleton's placeholder", () => {
+    for (const blank of ["#", "# ", "#   "]) {
+      expect(reviewViolations(good.replace("# A thing broke", blank), skeleton, layers)).toEqual(["blank title"]);
+    }
+    expect(reviewViolations(good.replace("# A thing broke\n", ""), skeleton, layers)).toEqual(["missing title"]);
+    // A `# ` line inside a fence is not the title, and `##` is not a title.
+    expect(reviewViolations(good.replace("# A thing broke", "```\n# A thing broke\n```"), skeleton, layers)).toEqual([
+      "missing title",
+    ]);
+    // The header table now sits under a heading, so it is no longer the header table.
+    expect(reviewViolations(good.replace("# A thing broke", "## A thing broke"), skeleton, layers)).toEqual([
+      "missing title",
+      "missing table row: Found",
+    ]);
+  });
+
+  test("IR-11: an angle-bracket or decorated stub answers nothing, in a section, a row, the title or a reason", () => {
+    const body = "A thing, typed Array<string>.";
+    for (const stub of ["<TBD>", "<what happened>", "**TBD**", "- TBD", "* todo", "> TBD", "_TBD_", "`TBD`", "1. TBD", "<TBD>\n- TBD"]) {
+      expect(reviewViolations(good.replace(body, stub), skeleton, layers)).toEqual(["blank section: What broke"]);
+      expect(reviewViolations(good.replace("| 2026-10-28 |", `| ${stub.split("\n")[0]} |`), skeleton, layers)).toEqual([
+        "blank table row: Found",
+      ]);
+      expect(reviewViolations(good.replace("# A thing broke", `# ${stub.split("\n")[0]}`), skeleton, layers)).toEqual([
+        "blank title",
+      ]);
+      expect(reviewViolations(good.replace(" Because.", ` ${stub}`), skeleton, layers)).toEqual([
+        "the layer answer gives no reason",
+      ]);
+    }
+    // An empty list marker or quote answers nothing either; a link, as a whole value, does.
+    for (const empty of ["-", "- ", ">", "> ", "1.", "*"]) {
+      expect(reviewViolations(good.replace(body, empty), skeleton, layers)).toEqual(["blank section: What broke"]);
+    }
+    for (const link of ["<https://github.com/a/b/pull/1>", "<me@example.com>"]) {
+      expect(reviewViolations(good.replace(body, link), skeleton, layers)).toEqual([]);
+      expect(reviewViolations(good.replace("| 2026-10-28 |", `| ${link} |`), skeleton, layers)).toEqual([]);
+    }
+    // A CRLF document reads the same as an LF one.
+    expect(reviewViolations(good.replace(/\n/g, "\r\n"), skeleton, layers)).toEqual([]);
+    // A real answer that merely contains an angle token or a stub word still answers.
+    for (const real of ["Array<string> broke", "the <TBD> field was TBD for a week", "- a list item\n- TBD"]) {
+      expect(reviewViolations(good.replace(body, real), skeleton, layers)).toEqual([]);
+    }
+  });
+
+  test("IR-12: one fence reader serves every checker — length, closer whitespace, and what a fence hides", () => {
+    // A four-backtick fence is closed by four or more backticks, not by a three-backtick line inside it.
+    const four = "````\n```\n## Inside\n| Found | 2026-10-28 |\n````";
+    expect(sectionHeadings(`${four}\n## Outside\n`)).toEqual(["Outside"]);
+    expect(reviewViolations(good.replace("| Found | 2026-10-28 |\n", `${four}\n`), skeleton, layers)).toEqual([
+      "missing table row: Found",
+    ]);
+    expect(reviewViolations(good.replace("\n## What broke\n", `\n${four}\n## What broke\n`), skeleton, layers)).toEqual([]);
+    // A closer may carry trailing whitespace; what follows it is read, not stripped.
+    expect(sectionHeadings("```\n## Inside\n```  \n## Outside\n")).toEqual(["Outside"]);
+    expect(sectionBody("## A\n```\nx\n```\t\nafter\n## B\n", "A")).toBe("```\nx\n```\t\nafter");
+    expect([...tableRows("```\n| a | b |\n```  \n| c | d |\n").entries()]).toEqual([["c", "d"]]);
+    // An unclosed fence runs to the end of the document, as CommonMark reads it.
+    expect(sectionHeadings("## A\n```\n## B\n")).toEqual(["A"]);
+    // A tilde line, or an info string on a closer, does not close a backtick fence.
+    expect(sectionHeadings("```\n~~~\n```js\n## Inside\n```\n## Outside\n")).toEqual(["Outside"]);
+    // A review whose layer answer is only a fence is not a bold layer name.
+    expect(
+      reviewViolations(good.replace("**Layer 2 — AI review on every PR.** Because.", "```\n**Layer 2 — AI review on every PR.** Because.\n```"), skeleton, layers),
+    ).toEqual(["the layer answer does not open with a bold layer name"]);
+  });
+
   test("IR-9: a fenced heading is not a section, and a list with no section reads empty", () => {
     expect(sectionHeadings("```\n## Inside\n```\n## Outside\n")).toEqual(["Outside"]);
     // A fenced `## ` line neither ends a section nor is one; the fence's text belongs to the section.
     expect(sectionBody("## A\n\n```\n## B\n```\nmore\n## C\n", "A")).toBe("```\n## B\n```\nmore");
     expect(sectionBody("```\n## B\n```\n", "B")).toBeNull();
+    // A header row deleted but its label repeated in a body is still missing.
+    expect(tableRows("# T\n\n| Found | x |\n\n## A\n\n| Caused by | PR #1 |\n").has("Caused by")).toBe(false);
+    expect(tableRows("# T\n\n| Found | x |\n\n## A\n").get("Found")).toBe("x");
+    // Trailing punctuation does not turn an angle stub into an answer.
+    expect(unanswered("<TBD>.")).toBe(true);
+    expect(unanswered("<what happened>:")).toBe(true);
+    expect(unanswered("<https://example.com/x>.")).toBe(false);
+    // A `#` comment in front matter is not the title.
+    expect(readReview("---\n# owner note\n---\n#\n## A\n").title).toBe("");
+    expect(readReview("\uFEFF\n\n---\n# owner note\n---\n#\n## A\n").title).toBe("");
+    // The spec, the guide and the skeleton are read through the same fence reader.
+    expect(specLayers("```\n### Layer 9 — fenced\n```\n### Layer 1 — real\n")).toEqual(["Layer 1 — real"]);
+    expect(guideLayers("```\n- **Layer 9 — fenced**\n```\n- **Layer 1 — real**\n")).toEqual(["Layer 1 — real"]);
+    expect(templateSkeleton("````markdown\n## A\n```\ninner\n```\n## B\n````\n")).toBe("## A\n```\ninner\n```\n## B\n");
+    expect(unanswered("<TBD:>")).toBe(true);
+    expect(unanswered("<what:happened>")).toBe(true);
+    expect(unanswered("<https://example.com/x>")).toBe(false);
+    expect(tableRows("# T\n\n| Found | 2026-10-28 | by CI |\n").get("Found")).toBe("2026-10-28");
+    expect(unanswered("<!--\nthe real answer is commented out\n-->")).toBe(true);
+    expect(unanswered("<!-- unclosed\nstill hidden")).toBe(true);
+    expect(unanswered("<!-- note -->\nAn answer.")).toBe(false);
+    // A section twice, the second blank, is refused rather than read as its first.
+    expect(reviewViolations(good.replace("## What broke", "## What broke\n\nx\n\n## What broke\n"), skeleton, layers)).toEqual(["duplicate section: What broke"]);
+    expect(riskyPaths("## The risky paths\n\n* `lib/a.ts` — x\n  + `lib/b.ts` — y\n")).toEqual(["lib/a.ts", "lib/b.ts"]);
+    expect(riskyPaths("## The risky paths\n\n-   `lib/a.ts` — x\n1. `lib/b.ts` — y\n2) `lib/c.ts` — z\n")).toEqual(["lib/a.ts", "lib/b.ts", "lib/c.ts"]);
+    expect(reviewViolations(good.replace("| Found |", "| Found | x |\n| Found |"), skeleton, layers)).toEqual(["duplicate table row: Found"]);
+    // A heading inside a multi-line HTML comment is not a heading.
+    expect(sectionHeadings("<!--\n## Hidden\nx\n-->\n## Shown\n")).toEqual(["Shown"]);
+    expect(sectionHeadings("## A <!-- note\n## B\n--> tail\n## C\n")).toEqual(["A", "C"]);
+    expect(sectionHeadings("<!-- one line -->\n## Shown\n")).toEqual(["Shown"]);
+    expect(unanswered("[TBD]")).toBe(true);
+    expect(unanswered("(TODO)")).toBe(true);
+    expect(unanswered("[a real answer]")).toBe(false);
+    // Tilde fences hide a heading; an indented heading is still a heading.
+    expect(sectionHeadings("~~~\n## Inside\n~~~\n## Outside\n")).toEqual(["Outside"]);
+    expect(sectionHeadings("```\n~~~\n## Inside\n```\n")).toEqual([]);
+    expect(sectionHeadings("  ## Indented\n### Not\n")).toEqual(["Indented"]);
+    expect(readReview("  #   Title\n").title).toBe("Title");
+    // A fenced example in the risky-paths section names no path.
+    expect(riskyPaths("## The risky paths\n\n```\n- `docs/example/` — x\n```\n- `lib/` — y\n")).toEqual(["lib"]);
     expect(riskyPaths("## Elsewhere\n\n- `.github/workflows/` — x\n")).toEqual([]);
     expect(riskyPaths("## The risky paths\n\n- `.github/workflows/` — x\n- not a path\n")).toEqual([
       ".github/workflows",
     ]);
+  });
+});
+
+/**
+ * Covers CRC-F4: incident reviews ask which layer should have caught it (#3386).
+ *
+ * IR-1..IR-5 read the real tree and IR-6..IR-12 plant inputs; this one holds
+ * the two together on one claim. The template asks the question, a review was
+ * run and answers it with a layer the spec has, and the checker that says so
+ * is seen refusing a review whose answer is missing, so a pass over the real
+ * review is not a checker that stopped looking.
+ */
+describe("CRC-F4: incident reviews ask which layer should have caught it", () => {
+  test("CRC-F4: the template asks it, a review answers it with a spec layer, and a review that does not is refused", () => {
+    const layers = specLayers(readFileSync(SPEC, "utf8"));
+    const skeleton = templateSkeleton(readFileSync(GUIDE, "utf8"));
+    expect(skeleton, "the template has no skeleton to ask from").not.toBeNull();
+    expect(sectionHeadings(skeleton!)).toContain(LAYER_QUESTION);
+
+    const reviews = reviewFiles();
+    expect(reviews.length, "no incident review has been run").toBeGreaterThanOrEqual(1);
+    for (const f of reviews) {
+      const text = readFileSync(join(REVIEWS, f), "utf8");
+      expect(reviewViolations(text, skeleton!, layers), f).toEqual([]);
+      // The answer is read from the review itself: the question is a heading in it.
+      expect(sectionHeadings(text), f).toContain(LAYER_QUESTION);
+      expect(layers.some((l) => text.includes(l)), `${f} names no spec layer`).toBe(true);
+
+      // Break it: drop the answer's layer name from this very review, and the checker must refuse.
+      const broken = layers.reduce((t, l) => t.split(l).join("a layer"), text);
+      const refused = reviewViolations(broken, skeleton!, layers);
+      expect(refused.some((v) => v.startsWith("the layer answer")), `${f} with its layer removed: ${refused}`).toBe(true);
+    }
   });
 });

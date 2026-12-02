@@ -47,6 +47,7 @@
     "scripts/owned-jobs.ts",
     "scripts/board-init.ts",
     "scripts/ci-reading.ts",
+    "scripts/specs-changed.ts",
     "scripts/unaccounted-work.ts",
     "scripts/intake.ts",
     "scripts/revert-rate.ts",

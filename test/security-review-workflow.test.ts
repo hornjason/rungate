@@ -288,6 +288,15 @@ describe("#3334 / ADR-032 decision 7: a pull request from a fork — the policy 
     }
   });
 
+  test("#3334: the generator docblock states the fork policy beside the ADR", () => {
+    // Fails if the docblock section is deleted or its three commitments are dropped.
+    const src = readFileSync(join(ROOT, "lib", "scaffold", "security-review-workflow.ts"), "utf-8").replace(/\n \*\s+/g, " ");
+    expect(src.includes("## A pull request from a fork: fail-closed"), "docblock fork heading removed").toBe(true);
+    expect(src.includes("nothing here turns a fork's missing result into a pass"), "docblock policy sentence removed").toBe(true);
+    expect(src.includes("`pull_request`, never `pull_request_target`"), "docblock pull_request_target line removed").toBe(true);
+    expect(src.includes("no `continue-on-error`"), "docblock continue-on-error line removed").toBe(true);
+  });
+
   test("#3334: ADR-032 the ADR-032 decision 7 lines (the ADR only; the docblock is prose)", () => {
     // The behaviour is bound by the workflow assertions above; this binds the
     // decision's text to its exact lines, so a reversal edits a line this test names.

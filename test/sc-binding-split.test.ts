@@ -649,7 +649,28 @@ const UNCLAIMED_RATCHET = 150;
 // issue open/edit is a generated-workflow step plus a CLI flag, which no
 // registered pattern expresses; the SC-2832 describe in
 // test/criterion-label-workflow.test.ts names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 236;
+// 237: CRC-M3 (#3354) ticked by `sync-sc-status --only CRC-M3` — the obligation
+// that an incident case follows a revert is a reading of a case file against
+// the merge history, which no registered pattern expresses;
+// test/incident-case-obligation.test.ts names it (2026-12-01).
+// 238: SC-2814 (#2890) ticked by `sync-sc-status --only SC-2814` — the
+// proof chain and ADR links derived per feature, with each link's source row
+// and class, a reading of a planted repository that no registered pattern
+// expresses; the SC-2814 describe in test/feature-proof.test.ts names it
+// (2026-12-01).
+// 239: CRC-F4 (#3386) ticked by `sync-sc-status --only CRC-F4` — incident
+// reviews ask which layer should have caught it, a reading of the review
+// template and of every review in docs/incidents/ against the spec's layer
+// headings, which no registered pattern expresses; the CRC-F4 describe in
+// test/incident-review.test.ts names it (2026-12-01).
+// 240: CRC-B1 (#3393) ticked by `sync-sc-status --only CRC-B1` — the reviewer
+// reads the diff against the PR's stated intent, a reading of a generated
+// workflow's step and of banked reviewer draws that no registered pattern
+// expresses; the AC-S8 describe in test/ai-review-rounds-step.test.ts names
+// it, and the ninth-readings describe in test/review-negative-control.test.ts
+// refuses the tick unless an answer-free reading clears #2586's floor
+// (2026-12-01).
+const CLAIMED_UNBINDABLE = 240;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
