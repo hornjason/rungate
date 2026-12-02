@@ -323,7 +323,7 @@ describe("#2541: planSuccessors over every owed criterion, citing the issue that
     expect(plan.file[0]!.body).toContain("#7");
     expect(plan.file[1]!.body).toContain("#6");
     // The per-issue body says "when #N closed"; a sweep files later, and says so.
-    expect(plan.file[0]!.body).toContain("--sweep");
+    expect(plan.file[0]!.body).toContain("not answering #7's own close");
     expect(plan.file[0]!.body).not.toContain("when #7 closed");
   });
 

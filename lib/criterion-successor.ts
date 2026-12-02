@@ -127,7 +127,7 @@ export type SuccessorMode = "close" | "sweep";
 export function successorBody(id: string, source: string, text: string, closed: number, mode: SuccessorMode = "close"): string {
   const how =
     mode === "sweep"
-      ? `Filed by \`rungate criterion-successor --sweep\`. #${closed} was the last issue to name ${id}, and it is closed.`
+      ? `Filed by \`rungate criterion-successor\`, on a run that was not answering #${closed}'s own close. #${closed} was the last issue to name ${id}, and it is closed.`
       : `Filed by \`rungate criterion-successor\` when #${closed} closed.`;
   return [
     `${how} ${id} is still unticked in \`${source}\`, and no open issue names it any more, so \`declared-work\` would read it as owed by nobody. This issue succeeds #${closed} as ${id}'s open issue.`,
