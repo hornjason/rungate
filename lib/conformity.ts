@@ -5424,6 +5424,9 @@ function canonicalJson(value: unknown): string {
  * fresh, which is UNMEASURED and never current.
  */
 function adapterReading(root: string, manifest: FeatureManifest, onDisk: string): { kind: "same" } | { kind: "stale"; why: string } | { kind: "unmeasured"; why: string } {
+  const link = join(root, FEATURE_MANIFEST_PATH);
+  // A manifest that is a link is restored where the adapter's write lands: at what it points to.
+  const target = ((): string => { try { return realpathSync(link); } catch { return link; } })();
   const run = spawnSync("sh", ["-c", manifest.generatedBy], { cwd: root, encoding: "utf-8", timeout: FEATURE_ADAPTER_TIMEOUT_MS });
   const command = `'${manifest.generatedBy}'`;
   // The contract is that the adapter prints the manifest and writes nothing
@@ -5431,7 +5434,6 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
   // reported this run and the committed bytes are put back, so the next run
   // reads the same manifest against the same adapter and fails again. If they
   // cannot be put back the verdict says so, and is never left to read current.
-  const target = join(root, FEATURE_MANIFEST_PATH);
   const putBack = (): string => {
     try {
       rmSync(target, { force: true });
@@ -5443,7 +5445,7 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
   };
   let after: string | null;
   try {
-    after = readFileSync(target, "utf-8");
+    after = readFileSync(link, "utf-8");
   } catch {
     after = null;
   }
@@ -5483,6 +5485,9 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
  * stale one, and list every page, route and source file that no feature
  * declares or marks shared. The listing is a report (ADR-028, decision 5).
  */
+/** Components a feature can reach that no route is declared in: listed as undeclared files too. */
+const COMPONENT_EXT: ReadonlySet<string> = new Set([".vue", ".svelte"]);
+
 export function featureManifestReading(root: string): FeatureManifestReading {
   const path = join(root, FEATURE_MANIFEST_PATH);
   // lstat, not exists: a dangling symlink is a manifest that cannot be read, not an absent one.
@@ -5532,12 +5537,14 @@ export function featureManifestReading(root: string): FeatureManifestReading {
   const declaredRoutes = new Set<string>([...manifest.shared.routes, ...manifest.features.flatMap(f => f.routes)]);
   const skipped = scan.pages.filter(p => isComputed(p.path)).length + scan.routes.filter(r => !declarable(r)).length;
   if (skipped) notes.push(`${skipped} page or route(s) cannot be declared (a path not written literally, or an all-methods route), so they are not listed`);
+  const unreadable: string[] = [];
   const undeclared: UndeclaredReading = {
     pages: [...new Set(scan.pages.map(p => p.path))].filter(p => !isComputed(p) && !declaredPages.has(p)).sort(),
     routes: [...new Set(scan.routes.filter(declarable).map(routeName))].filter(r => !declaredRoutes.has(r)).sort(),
-    files: sourceFiles(root).filter(f => !declaredFiles.has(f)).sort(),
+    files: sourceFiles(root, root, [], { extraExt: COMPONENT_EXT, unreadable }).filter(f => !declaredFiles.has(f)).sort(),
   };
 
+  if (unreadable.length) notes.push(`${unreadable.length} director(ies) could not be read, so their source files are not listed: ${unreadable.join(", ")}`);
   const adapter = adapterReading(root, manifest, text);
   if (adapter.kind === "stale") return { state: "stale", why: adapter.why, undeclared, notes };
   const unmeasured = [...(adapter.kind === "unmeasured" ? [adapter.why] : []), ...(verdict.verdict === "unmeasured" ? verdict.unmeasured : [])];

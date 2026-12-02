@@ -180,6 +180,23 @@ describe("SC-2816: a reading the check could not complete is never a false refus
     expect(readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8")).toBe(json(m));
   });
 
+  test("an adapter that rewrites a manifest reached through a link is put back at the link's target", () => {
+    const old = { ...MANIFEST, features: [{ ...MANIFEST.features[0], summary: "Old" }], generatedBy: "cat expected-manifest.json | tee feature-manifest.json" };
+    const fresh = { ...old, features: [{ ...old.features[0], summary: "New" }] };
+    const root = plant({ ...TREE, "real-manifest.json": json(old), "expected-manifest.json": json(fresh) });
+    symlinkSync(join(root, "real-manifest.json"), join(root, FEATURE_MANIFEST_PATH));
+    expect(reading(root).state).toBe("stale");
+    expect(readFileSync(join(root, "real-manifest.json"), "utf-8")).toBe(json(old));
+    expect(reading(root).state).toBe("stale");
+  });
+
+  test("a component no feature reaches (.vue, .svelte) is listed as an undeclared file", () => {
+    const root = plant({ ...TREE, "src/CaseCard.svelte": "<script></script>\n", [FEATURE_MANIFEST_PATH]: json(MANIFEST), "expected-manifest.json": json(MANIFEST) });
+    const r = reading(root);
+    if (r.state !== "current") throw new Error(`expected current, got ${r.state}`);
+    expect(r.undeclared.files).toContain("src/CaseCard.svelte");
+  });
+
   test("a manifest that is a dangling symlink is refused, not read as absent", () => {
     const root = plant({ ...TREE });
     symlinkSync(join(root, "no-such-target.json"), join(root, FEATURE_MANIFEST_PATH));

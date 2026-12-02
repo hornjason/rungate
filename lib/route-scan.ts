@@ -54,11 +54,19 @@ export interface RouteScan {
 }
 
 /** Every source file under `root` a route or page could be declared in: no tests, no build output, no declarations. */
-export function sourceFiles(root: string, dir = root, out: string[] = []): string[] {
+export interface SourceFileOptions {
+  /** Extensions listed in addition to the scripts a route could be declared in (a component a feature can reach). */
+  extraExt?: ReadonlySet<string>;
+  /** Receives each directory that could not be read, so a caller can say the listing is incomplete. */
+  unreadable?: string[];
+}
+
+export function sourceFiles(root: string, dir = root, out: string[] = [], opts: SourceFileOptions = {}): string[] {
   let entries: string[];
   try {
     entries = readdirSync(dir);
   } catch {
+    opts.unreadable?.push(relative(root, dir).split("\\").join("/") || ".");
     return out;
   }
   for (const name of entries.sort()) {
@@ -73,8 +81,8 @@ export function sourceFiles(root: string, dir = root, out: string[] = []): strin
     }
     if (st.isSymbolicLink()) continue;
     if (st.isDirectory()) {
-      if (!SKIP_ANY_DEPTH.has(name) && !(dir === root && SKIP_AT_ROOT.has(name))) sourceFiles(root, full, out);
-    } else if (SOURCE_EXT.has(extname(name)) && !/\.d\.[mc]?ts$|\.(test|spec)\.[^.]+$/.test(name)) {
+      if (!SKIP_ANY_DEPTH.has(name) && !(dir === root && SKIP_AT_ROOT.has(name))) sourceFiles(root, full, out, opts);
+    } else if ((SOURCE_EXT.has(extname(name)) || opts.extraExt?.has(extname(name)))  && !/\.d\.[mc]?ts$|\.(test|spec)\.[^.]+$/.test(name)) {
       out.push(relative(root, full).split("\\").join("/"));
     }
   }
