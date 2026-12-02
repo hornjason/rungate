@@ -966,6 +966,17 @@
         "test/finding-jury.test.ts"
       ],
       "issue": 3441
+    },
+    {
+      "owner": "w/3448-rg-w133",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-untrusted-restore.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3448
     }
   ]
 }

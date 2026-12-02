@@ -789,6 +789,14 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
     expect(drift.stderr, "a reviewer that never ran was blamed").not.toContain("The reviewer modified the tree it was reviewing");
   });
 
+  test("#3448: the refusal says the spare run did not run, and why, so a stop before CRC-B14's spare is not a silent one", () => {
+    const { work, path } = halfRestored();
+    const drift = runDrift(work, path, undefined, FAILED_FIRST);
+    expect(drift.code).not.toBe(0);
+    expect(drift.stderr).toContain("so the spare run (CRC-B14) is not run");
+    expect(drift.stderr).toContain("it would review a tree nobody sealed");
+  });
+
   test("the same absence after a run that reached the reviewer is still the reviewer's write", () => {
     const runs: Record<string, string>[] = [
       { [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: "failure", [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: "/tmp/claude-execution-output.json" },
