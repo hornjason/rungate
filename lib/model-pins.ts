@@ -104,7 +104,7 @@ export function extractModelIds(text: string): Array<{ id: string; line: number 
   for (let i = 0; i < lines.length; i++) {
     for (const m of lines[i].matchAll(ID_RE)) {
       // A Vertex snapshot suffix is dropped before comparing; so is trailing punctuation.
-      const id = m[0].replace(/@.*$/, "").replace(/[-._]+$/, "");
+      const id = m[0].replace(/@.*$/, "").replace(/\.(?:[a-z]{1,5})$/i, "").replace(/[-._]+$/, "");
       out.push({ id, line: i + 1 });
     }
   }
@@ -147,7 +147,7 @@ function normalise(id: string): string {
 }
 
 function parseFamily(id: string): { family: string; version: number[] } | null {
-  const g = /^gemini-(\d+(?:\.\d+)*)-(flash-lite|flash|pro|ultra|nano)(?:-|$)/.exec(id);
+  const g = /^gemini-(\d+(?:\.\d+)*)-(flash-lite|flash|pro|ultra|nano)(?:-(?:\d{3}|preview[\w-]*|exp[\w-]*|latest))?$/.exec(id);
   if (g) return { family: `gemini:${g[2]}`, version: g[1].split(".").map(Number) };
   if (!id.startsWith("claude-")) return null;
   const tokens = id.split("-").slice(1);
@@ -167,15 +167,9 @@ function laterThan(a: number[], b: number[]): boolean {
 
 function classify(pin: ModelPin, list: Extract<ProviderList, { reading: "MEASURED" }>): ReadPin {
   const norm = normalise(pin.id);
-  const found = list.models.find((m) => normalise(m.id) === norm);
+  // A pinned alias matches a listed `-001` style version of itself.
+  const found = list.models.find((m) => normalise(m.id) === norm) ?? list.models.find((m) => new RegExp(`^${norm.replace(/[.]/g, "\\.")}-\\d{3}$`).test(normalise(m.id)));
   if (!found) return { ...pin, status: "NOT_LISTED", detail: `not in ${list.path}`, newer: [] };
-  if (found.lifecycle === "retired") {
-    return { ...pin, status: "RETIRED", detail: `retired${found.retiresAt ? ` ${found.retiresAt}` : ""} (${list.path})`, newer: [] };
-  }
-  if (found.lifecycle === "deprecated" || found.deprecatedAt) {
-    const when = found.retiresAt ? `, retires ${found.retiresAt}` : "";
-    return { ...pin, status: "DEPRECATED", detail: `deprecated${when} (${list.path})`, newer: [] };
-  }
   const mine = parseFamily(norm);
   const newer = mine
     ? [...new Set(list.models.map((m) => normalise(m.id)))].filter((id) => {
@@ -183,6 +177,14 @@ function classify(pin: ModelPin, list: Extract<ProviderList, { reading: "MEASURE
         return f !== null && f.family === mine.family && laterThan(f.version, mine.version);
       })
     : [];
+  const beside = newer.length > 0 ? `; newer in its family: ${newer.join(", ")}` : "";
+  if (found.lifecycle === "retired") {
+    return { ...pin, status: "RETIRED", detail: `retired${found.retiresAt ? ` ${found.retiresAt}` : ""}${beside} (${list.path})`, newer };
+  }
+  if (found.lifecycle === "deprecated" || found.deprecatedAt) {
+    const when = found.retiresAt ? `, retires ${found.retiresAt}` : "";
+    return { ...pin, status: "DEPRECATED", detail: `deprecated${when}${beside} (${list.path})`, newer };
+  }
   return newer.length > 0
     ? { ...pin, status: "NEWER_AVAILABLE", detail: `listed; newer in its family: ${newer.join(", ")} (${list.path})`, newer }
     : { ...pin, status: "LISTED", detail: `listed (${list.path})`, newer: [] };
@@ -233,11 +235,18 @@ function readVertex(publisher: "google" | "anthropic", env: Env): ProviderList {
     const q = `pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
     const r = httpGetJson(`https://aiplatform.googleapis.com/v1beta1/publishers/${publisher}/models?${q}`, headers);
     if (!r.ok) return { reading: "UNMEASURED", reason: r.reason };
+    if (!Array.isArray(r.json.publisherModels) && !(models.length > 0 && r.json.publisherModels === undefined)) {
+      return { reading: "UNMEASURED", reason: `Vertex publishers/${publisher} answered 200 with no publisherModels array` };
+    }
     for (const m of r.json.publisherModels ?? []) {
       models.push({ id: String(m.name ?? "").replace(/^publishers\/[^/]+\/models\//, "") });
     }
     pageToken = r.json.nextPageToken ?? "";
-    if (!pageToken) return { reading: "MEASURED", path: `Vertex publishers/${publisher}`, models };
+    if (!pageToken) {
+      return models.length > 0
+        ? { reading: "MEASURED", path: `Vertex publishers/${publisher}`, models }
+        : { reading: "UNMEASURED", reason: `Vertex publishers/${publisher} listed no models` };
+    }
   }
   return { reading: "UNMEASURED", reason: "Vertex list did not end within 50 pages" };
 }
@@ -250,10 +259,15 @@ function readAnthropic(key: string): ProviderList {
     const q = `limit=1000&lifecycle=active&lifecycle=deprecated&lifecycle=retired${after ? `&after_id=${encodeURIComponent(after)}` : ""}`;
     const r = httpGetJson(`https://api.anthropic.com/v1/models?${q}`, headers);
     if (!r.ok) return { reading: "UNMEASURED", reason: r.reason };
-    for (const m of r.json.data ?? []) {
+    if (!Array.isArray(r.json.data)) return { reading: "UNMEASURED", reason: "Anthropic /v1/models answered 200 with no data array" };
+    for (const m of r.json.data) {
       models.push({ id: String(m.id), lifecycle: m.lifecycle, deprecatedAt: m.deprecated_at ?? undefined, retiresAt: m.retires_at ?? undefined });
     }
-    if (!r.json.has_more) return { reading: "MEASURED", path: "Anthropic API /v1/models", models };
+    if (!r.json.has_more) {
+      return models.length > 0
+        ? { reading: "MEASURED", path: "Anthropic API /v1/models", models }
+        : { reading: "UNMEASURED", reason: "Anthropic /v1/models listed no models" };
+    }
     after = String(r.json.last_id ?? "");
     if (!after) break;
   }
@@ -272,7 +286,13 @@ function defaultList(provider: Provider, env: Env): ProviderList {
 /** Find the pins, read each provider that has one, and classify every pin. */
 export function readModelPins(input: ModelPinsInput): ModelPinsReading {
   const env = input.env ?? process.env;
-  const pins = findModelPins(input.projectRoot);
+  let pins: ModelPin[];
+  try {
+    pins = findModelPins(input.projectRoot);
+  } catch (e) {
+    const reason = `could not list the tree's files: ${(e as Error).message}`;
+    return { reading: "UNMEASURED", unmeasuredReasons: [reason], providers: {}, pins: [] };
+  }
   const providers: ModelPinsReading["providers"] = {};
   const unmeasuredReasons: string[] = [];
   const out: ReadPin[] = [];

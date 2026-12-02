@@ -52,13 +52,14 @@ describe("SC-2825: model ids are found in the tree, each with its sites", () => 
     const text = [
       'const a = "gemini-2.5-pro";',
       "model: claude-sonnet-5-5@20251001, then `claude-haiku-5-5`.",
-      "run claude-code and gemini-cli and claude-agent-sdk and claude-2.1.306-linux-arm64.zst and claude-3-5-sonnet-20241022",
+      "run claude-code and gemini-cli and claude-agent-sdk and claude-2.1.306-linux-arm64.zst and claude-3-5-sonnet-20241022 and src/gemini-2.5-pro.ts",
     ].join("\n");
     expect(extractModelIds(text).map((m) => m.id)).toEqual([
       "gemini-2.5-pro",
       "claude-sonnet-5-5",
       "claude-haiku-5-5",
       "claude-3-5-sonnet-20241022",
+      "gemini-2.5-pro",
     ]);
   });
 
@@ -89,17 +90,35 @@ describe("SC-2825: each id is read against its provider's own list", () => {
     const r = readModelPins({
       projectRoot: root(),
       env: {},
-      lists: { gemini: gemini("gemini-2.5-pro", "gemini-3.5-pro", "gemini-2.5-flash", "gemini-2.0-flash-001") },
+      lists: { gemini: gemini("gemini-2.5-pro", "gemini-3.5-pro", "gemini-3.5-flash-image", "gemini-2.5-flash", "gemini-2.0-flash-001") },
     });
     const status = Object.fromEntries(r.pins.map((p) => [p.id, p.status]));
     expect(status).toEqual({
       "gemini-2.5-pro": "NEWER_AVAILABLE",
       "gemini-2.5-flash": "LISTED",
       "gemini-1.5-pro": "NOT_LISTED",
-      "gemini-2.0-flash": "NOT_LISTED",
+      "gemini-2.0-flash": "NEWER_AVAILABLE",
     });
     expect(r.pins.find((p) => p.id === "gemini-2.5-pro")?.newer).toEqual(["gemini-3.5-pro"]);
     expect(r.reading).toBe("MEASURED");
+  });
+
+  test("SC-2825: a deprecated id still names the newer model of its family", () => {
+    const root = repoWith({ "src/c.ts": '"claude-sonnet-4-5"' });
+    const r = readModelPins({
+      projectRoot: root,
+      env: {},
+      lists: { claude: { reading: "MEASURED", path: "p", models: [
+        { id: "claude-sonnet-4-5-20250929", lifecycle: "deprecated" }, { id: "claude-sonnet-5-5-20251101" } ] } },
+    });
+    expect(r.pins[0].status).toBe("DEPRECATED");
+    expect(r.pins[0].newer).toEqual(["claude-sonnet-5-5"]);
+  });
+
+  test("SC-2825: a tree whose files cannot be listed is UNMEASURED, not a crash", () => {
+    const r = readModelPins({ projectRoot: join(tmpdir(), "rungate-no-such-dir-3116"), env: {} });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain("could not list");
   });
 
   test("SC-2825: the Anthropic list's own lifecycle reads as deprecated or retired, with the retirement date", () => {
