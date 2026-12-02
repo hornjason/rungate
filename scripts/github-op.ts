@@ -58,6 +58,7 @@ import {
   createIssue,
   getIssue,
   markPRReady,
+  parseOwnerRepo,
   updateIssue,
   upsertPR,
   waitForCi,
@@ -67,7 +68,6 @@ import { commitSubject } from "../lib/commit-subject";
 import {
   committedConfigUnmeasuredNote,
   filingBatch,
-  ghRepoTarget,
   REPO_FILINGS_PER_DAY,
   committedFilingCap,
   ledgerPath,
@@ -126,10 +126,12 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
     );
   }
   const run = reading.run;
-  // A `--repo` the gate cannot resolve is refused BEFORE a place is taken: the
-  // Octokit call would reject it afterwards, and a reservation made for a
-  // filing that cannot happen is charged to the repository budget (#3286).
-  const origin = repoSlug(ghRepoTarget(repo));
+  // The target is validated by the parser `createIssue` calls on this same raw
+  // string, so the reservation cannot be taken for a filing that parser will
+  // then refuse (round 4 of #3286: a second, looser parser here let a URL form
+  // reserve, fail in `createIssue` outside its try, and strand the intent).
+  const parsed = parseOwnerRepo(repo);
+  const origin = repoSlug(`${parsed.owner}/${parsed.repo}`);
   if (origin === null) {
     throw new Error(`--repo "${repo}" does not name a GitHub repository (owner/name), so nothing was reserved.`);
   }

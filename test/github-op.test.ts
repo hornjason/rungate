@@ -417,16 +417,19 @@ describe("#137: scripts/github-op.ts performs the GitHub write the prompt used t
   });
 
   test("issue-create with a --repo that names no repository reserves nothing (#3286)", async () => {
+    // Both: one the gate's normaliser rejects, and one it accepts (a URL) that createIssue's parser does not.
+    for (const bad of ["owner/repo/extra", "https://github.com/o/n"]) {
     reset();
     const scratch = filingScratch();
     const { stderr, exitCode } = await runOp([
-      "issue-create", "--repo", "owner/repo/extra", "--title", "T", "--body", "b", "--project-root", scratch.root,
+      "issue-create", "--repo", bad, "--title", "T", "--body", "b", "--project-root", scratch.root,
     ], scratch.env);
     expect(exitCode).not.toBe(0);
-    expect(stderr).toContain("does not name a GitHub repository");
+    expect(stderr).toMatch(/Invalid repo format|does not name a GitHub repository/);
     let ledger = "";
     try { ledger = readFileSync(scratch.env.RUNGATE_FINDING_LEDGER, "utf8"); } catch { /* no file: nothing was appended */ }
-    expect(ledger.trim(), "no intent was left on the ledger").toBe("");
+    expect(ledger.trim(), `no intent was left on the ledger for ${bad}`).toBe("");
+    }
   });
 
   test("issue-get reports labels as plain names", async () => {
