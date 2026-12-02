@@ -178,3 +178,23 @@ describe("#2707: the Rules line follows dev.agentTestCmd, and CI keeps the full 
     }
   });
 });
+
+/**
+ * #3154: rungate's own AGENTS.md told its agents to run the full suite while
+ * `.claude/rules/self-referential-tests.md` forbids a bare full run. The key
+ * #2707 added was never set in rungate's own config, so the generated line
+ * stayed the full-suite one. This reads the repository itself, not a fixture:
+ * the property is about THIS config and THIS generated file.
+ */
+describe("#3154: rungate's own config sets dev.agentTestCmd, and AGENTS.md follows it", () => {
+  const repoRoot = join(import.meta.dir, "..");
+
+  test("the config names a targeted command, and the generated Rules line is the targeted one", () => {
+    const agentCmd = agentTestCommand(repoRoot);
+    expect(agentCmd, "dev.agentTestCmd is unset in .claude/rungate/config.json").not.toBeNull();
+    const agentsMd = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
+    expect(agentsMd).not.toContain("Run full test suite");
+    expect(agentsMd).toContain(`run the tests your change touches (\`${agentCmd}\`)`);
+    expect(agentCmd).toContain("scripts/census-routing.ts");
+  });
+});
