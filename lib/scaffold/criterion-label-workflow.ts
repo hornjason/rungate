@@ -96,6 +96,58 @@ function successorRun(cli: string, args: string): string {
   ].join("\n");
 }
 
+/**
+ * The shell that puts each successor a run filed on the board (#3224).
+ *
+ * The job files with its own GITHUB_TOKEN, which starts no workflow, so
+ * `board-intake.yml` never adds the issue to the board. `board-mirror` writes
+ * cells of cards already there, so #3426 got none, and `criteria-field-all`
+ * read it one short for good. Adding an item that is already on the board
+ * returns the existing item, so a re-run is harmless. The mutation is
+ * retried as `board-intake.yml` retries it (#2185); an item still not on the
+ * board after three tries is red, never a silent success.
+ *
+ * The board is resolved by `boardProjectRun`, the same way the next step
+ * (`board-mirror`) resolves it, on purpose: the item must be added to the
+ * board whose Criteria cell is then written. adr-accepted's `membershipRun`
+ * resolves through board-init and `board.id` for a different job; a consumer
+ * who sets the variable and `board.id` to different boards is already split
+ * between those two jobs, and this step stays with the one it feeds.
+ */
+function addFiledToBoardRun(): string {
+  return [
+    'out="$RUNNER_TEMP/criterion-successor.out"',
+    "failed=0",
+    `for n in $(sed -n 's/^filed #\\([0-9][0-9]*\\).*/\\1/p' "$out"); do`,
+    // The node id is read with the job's own token: the board's token is a
+    // project token and may not read this repository's issues.
+    '  content=$(GH_TOKEN="$READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id) || content=""',
+    '  if [ -z "$content" ]; then',
+    '    echo "::error title=Criteria column::could not read the node id of #$n, so it is NOT on the board." >&2',
+    "    failed=1",
+    "    continue",
+    "  fi",
+    '  item=""',
+    "  for attempt in 1 2 3; do",
+    "    item=$(gh api graphql -f project=\"$project\" -f content=\"$content\" -f query='",
+    "      mutation($project: ID!, $content: ID!) {",
+    "        addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }",
+    "      }' --jq '.data.addProjectV2ItemById.item.id') || item=\"\"",
+    '    if [ -n "$item" ] && [ "$item" != "null" ]; then break; fi',
+    '    item=""',
+    "    sleep $(( attempt * 2 ))",
+    "  done",
+    '  if [ -z "$item" ]; then',
+    '    echo "::error title=Criteria column::addProjectV2ItemById gave no item for #$n after 3 attempts, so it is NOT on the board and its Criteria cell cannot be written." >&2',
+    "    failed=1",
+    "    continue",
+    "  fi",
+    '  echo "added #$n to the board"',
+    "done",
+    '[ "$failed" = 0 ] || exit 1',
+  ].join("\n");
+}
+
 /** Once a day, off the hour so it does not queue behind every other scheduled job. */
 export const CRITERION_LABEL_CRON = "41 6 * * *";
 
@@ -226,6 +278,18 @@ ${indent(successorRun(cli, '--sweep --repo "$GITHUB_REPOSITORY" --write'))}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: ${cli} board-mirror --queue-label --repo "$GITHUB_REPOSITORY" --write
+
+      # #3224: those successors are on no board either, because board-intake.yml
+      # starts on an issue event this token does not make. The mirror below only
+      # writes cards that exist, so each filed one is added first.
+      - name: Put the filed successors on the board
+        if: \${{ !cancelled() && (${filed}) }}
+        env:
+          GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          READ_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
+        run: |
+${indent(boardProjectRun(cli, "Criteria column", addFiledToBoardRun()))}
 
       - name: Criteria column on the board
         if: \${{ !cancelled() && (${filed}) }}

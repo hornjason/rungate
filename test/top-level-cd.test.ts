@@ -534,6 +534,42 @@ const CORPUS: Row[] = [
   { id: "R24", why: "an empty command", cmd: "", expect: "refuse" },
   { id: "R25", why: "a whitespace-only command", cmd: "   ", expect: "refuse" },
 
+  { id: "R26", why: "#3051: an arithmetic << is not a heredoc opener", cmd: "echo $((1 << n))\ncd /tmp\nn", expect: "refuse" },
+  { id: "R27", why: "#3051: a double-quoted << is not a heredoc opener", cmd: 'echo "<<X"\ncd /tmp\nX', expect: "refuse" },
+  { id: "R28", why: "#3051: a quoted <<EOF in a grep pattern is not an opener", cmd: 'grep -n "<<EOF" log.txt\ncd /tmp && make\nEOF', expect: "refuse" },
+  { id: "R29", why: "#3048: a herestring is not an opener", cmd: "cat <<< hello\ncd /tmp", expect: "refuse" },
+  { id: "R30", why: "#3051: a cd AFTER a real heredoc's terminator is still seen", cmd: "cat <<EOF > /tmp/f\nbody\nEOF\ncd /tmp", expect: "refuse" },
+
+  { id: "R31", why: "#3051 review: the gap after << never crosses a newline", cmd: "echo <<\nX\ncd /tmp\nX", expect: "refuse" },
+
+  { id: "R32", why: "#3051 review: a cd after \"$(cat <<EOF\" whose body has a stray quote", cmd: 'git commit -m "$(cat <<\'EOF\'\nsay "hi now\nEOF\n)"\ncd /tmp', expect: "refuse" },
+
+  { id: "R33", why: "#3051 review: an unquoted delimiter with a hyphen is read whole", cmd: "cat <<END-1\nbody\nEND-1\ncd /x", expect: "refuse" },
+  { id: "R34", why: "#3051 review: <<- strips tabs only; a space-indented terminator is body", cmd: "cat <<-EOF\n  EOF\necho it's\nEOF\ncd /tmp/x", expect: "refuse" },
+  { id: "R35", why: "#3051 review: << inside let is a shift, not an opener", cmd: "let x=1<<n\ncd /x", expect: "refuse" },
+  { id: "R36", why: "#3051 review: an escaped quote inside $'...' does not close it", cmd: "echo $'it\\'s'; cd /tmp", expect: "refuse" },
+
+  { id: "R37", why: "#3051 review: $$ is the PID, so $$' never opens ANSI-C quoting", cmd: "echo $$'\\';cd /tmp;echo ''", expect: "refuse" },
+  { id: "R38", why: "#3051 review: a backslash-quoted delimiter <<\\EOF is a heredoc", cmd: "cat <<\\EOF\nit's\nEOF\ncd /x", expect: "refuse" },
+  { id: "R39", why: "#3051 review: a numeric <<3 after declare -i is a shift", cmd: "declare -i n=1<<3\ncd /tmp", expect: "refuse" },
+
+  { id: "R40", why: "#3051 security review: a numeric heredoc delimiter after a space is a heredoc", cmd: "cat <<3\nit's\n3\ncd /x", expect: "refuse" },
+
+  { id: "R41", why: "#3051 review: an unterminated opener (a shift read as one) reads its lines as code", cmd: "x=$[a<<b]\ncd /x", expect: "refuse" },
+  { id: "R42", why: "#3051 review: cat<<3 glued to its command is still a heredoc", cmd: "cat<<3\nit's\n3\ncd /x", expect: "refuse" },
+
+  { id: "R43", why: "#3051 review: a shift in $[ ] is not an opener even when a later line equals its delimiter", cmd: "x=$[a<<b]\ncd /x\nb", expect: "refuse" },
+  { id: "R44", why: "#3051 review: a let after a keyword is arithmetic", cmd: "if true; then let x=1<<3\ncd /x\n3\nfi", expect: "refuse" },
+  { id: "R45", why: "#3051 review: a case arm's cd is a top-level cd", cmd: "case $x in a) cd /x;; esac", expect: "refuse" },
+  { id: "RPAT", why: "#3051 review round 6: a parenthesised case pattern is a split point", cmd: "case $x in (a) cd /x;; esac", expect: "refuse" },
+  { id: "RSUB", why: "#3051 review round 7: let inside $( ) is arithmetic", cmd: "x=$(let a=1<<3)\ncd /x\n3", expect: "refuse" },
+  { id: "R46", why: "#3051 review: declare -i is arithmetic", cmd: "declare -i n=1<<3\ncd /x\n3", expect: "refuse" },
+
+  { id: "R47", why: "#3051 review: a subscript's ] does not close $[", cmd: "x=$[a[1]<<b]\ncd /x\nb", expect: "refuse" },
+
+  { id: "R48", why: "#3051 review: a quote that never closes does not hide the cd after it", cmd: "echo it's\ncd /x", expect: "refuse" },
+
+  { id: "A31", why: "#3051 review: a stray quote in a \"$(cat <<EOF\" body does not unbalance the command, and a cd line in the body is data", cmd: 'git commit -m "$(cat <<\'EOF\'\nsay "hi\ncd /x\nEOF\n)"', expect: "allow" },
   { id: "A1", why: "a subshell", cmd: "(cd /x && make)", expect: "allow" },
   { id: "A2", why: "a child interpreter", cmd: "bash -c 'cd /x'", expect: "allow" },
   { id: "A3", why: "a double-quoted string", cmd: 'echo "cd /x"', expect: "allow" },
@@ -550,6 +586,8 @@ const CORPUS: Row[] = [
   { id: "A14", why: "the word inside a commit message", cmd: 'git commit -m "cd into /x first, then build"', expect: "allow" },
   { id: "A15", why: "the word inside a grep pattern", cmd: "grep -rn 'cd /x' .", expect: "allow" },
   { id: "A16", why: "a heredoc body, which is data", cmd: "cat <<EOF > /tmp/f\ncd /x\nEOF", expect: "allow" },
+  { id: "A29", why: "a heredoc body inside a command substitution, which is data", cmd: "echo $(cat <<EOF\ncd /x\nEOF\n)", expect: "allow" },
+  { id: "A30", why: "a heredoc body with a cd and a stray quote inside \"$( )\", which is data", cmd: 'git commit -m "$(cat <<\'EOF\'\ncd /x\nsay "hi\nEOF\n)"', expect: "allow" },
   { id: "A17", why: "a path merely starting with cd", cmd: "ls /cdrom", expect: "allow" },
   { id: "A18", why: "a command name merely starting with cd", cmd: "cdk deploy", expect: "allow" },
   { id: "A19", why: "the recommended form, chained", cmd: "git -C /x fetch && git -C /x status", expect: "allow" },
@@ -605,11 +643,10 @@ const MUTATIONS: Mutation[] = [
   {
     id: "M1",
     what: "THE CHEAPEST WRONG FIX: match /\\bcd\\s/ anywhere in the command",
-    find: `  if (typeof command !== 'string' || command.trim() === '') {
-    return { segment: '<unreadable>', message: unreadableMessage(command) };
-  }
+    find: `  const { segments, openTail } = splitTopLevel(command);
+  if (openTail !== '') segments.push(...openTail.split(/[\\n;&|(]+/));
 
-  for (const segment of topLevelSegments(stripHeredocBodies(command))) {
+  for (const segment of segments) {
     const name = firstCommandName(segment);
     if (name === null) continue;
     if (!SHELL_MOVERS.has(name)) continue;
@@ -620,17 +657,54 @@ const MUTATIONS: Mutation[] = [
     replace: `  const naive = String(command);
   if (!/\\bcd\\s/.test(naive)) return null;
   return { segment: naive, message: refusalMessage(naive) };`,
-    // 9 refuse-side (R5 R6 R7 R16 R21..R25) + 18 allow-side + 4 gaps.
-    predicted: 31,
+    // 4 refuse-side (R5 R6 R7 R16) + 20 allow-side + 4 gaps. R21..R25 exit through
+    // the unreadable branch, which this mutant no longer replaces.
+    predicted: 29,
     witness: "A1",
   },
   {
     id: "M2",
     what: "stop stripping heredoc bodies",
-    find: "topLevelSegments(stripHeredocBodies(command))",
-    replace: "topLevelSegments(command)",
-    predicted: 2,
+    find: "if (ch === '<' && !quote && arithmetic === 0 &&",
+    replace: "if (false &&",
+    // A16, G3 and R32 (their bodies' stray quotes hide the later cd). R34, R38, R40 and
+    // R42 stay green under this mutant: the unclosed-quote tail is read as segments too. A29 and A30
+    // do not move: their newline sits inside `$( … )`, where nothing splits, so
+    // their `cd` stays hidden in the paren with or without the strip.
+    predicted: 3,
     witness: "A16",
+  },
+  {
+    id: "M12",
+    what: "#3051: a heredoc opener recognised inside quotes — the quote-blind regex back",
+    find: "if (ch === '<' && !quote && arithmetic === 0",
+    replace: "if (ch === '<' && arithmetic === 0",
+    predicted: 2,
+    witness: "R27",
+  },
+  {
+    id: "M13",
+    what: "#3051: a heredoc opener recognised inside arithmetic — the arithmetic-blind regex back",
+    find: "if (ch === '<' && !quote && arithmetic === 0",
+    replace: "if (ch === '<' && !quote",
+    predicted: 1,
+    witness: "R26",
+  },
+  {
+    id: "M14",
+    what: "#3051 review: let the gap after << cross a newline (`\\s*` back)",
+    find: "/<<(-?)[ \\t]*(?:",
+    replace: "/<<(-?)\\s*(?:",
+    predicted: 1,
+    witness: "R31",
+  },
+  {
+    id: "M15",
+    what: "#3051 review: treat \"$( … )\" as plain quoted text again",
+    find: "if (quote === '\"' && ch === '$' && command[i + 1] === '(') {",
+    replace: "if (false) {",
+    predicted: 1,
+    witness: "A31",
   },
   {
     id: "M3",
@@ -646,7 +720,9 @@ const MUTATIONS: Mutation[] = [
     find: `    if (ch === "'" || ch === '"') {
       quote = ch;`,
     replace: `    if (ch === "'" || ch === '"') {`,
-    predicted: 1,
+    // A11, plus R27 and R28 (#3051): with no quote state, `!quote` is always
+    // true there, so their quoted `<<` reads as an opener.
+    predicted: 3,
     witness: "A11",
   },
   {
@@ -698,16 +774,32 @@ const MUTATIONS: Mutation[] = [
     replace: "    return null;",
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
-    // assuming "a constant decider reddens everything".
-    predicted: 20,
+    // assuming "a constant decider reddens everything". Plus R26..R48 (#3051).
+    predicted: 45,
     witness: "R1",
+  },
+  {
+    id: "M16",
+    what: "a parenthesised case pattern is not a split point (#3051 round 6)",
+    find: "bare: !arith && depth === 0",
+    replace: "bare: false && depth === 0",
+    predicted: 1,
+    witness: "RPAT",
+  },
+  {
+    id: "M17",
+    what: "let inside $( ) is not arithmetic: the owner of << is read from the segment start (#3051 round 7)",
+    find: "current.slice(cut + 1)",
+    replace: "current.slice(0)",
+    predicted: 1,
+    witness: "RSUB",
   },
   {
     id: "M11",
     what: "always refuse — the decider goes constant in the refuse direction",
     find: "    if (!SHELL_MOVERS.has(name)) continue;",
     replace: "    if (false) continue;",
-    predicted: 36,
+    predicted: 39,
     witness: "A4",
   },
 ];
@@ -799,7 +891,7 @@ describe("#992 AC-17: the mutation battery — read the baseline row first", () 
       const falseRefusals = CORPUS.filter(
         r => r.expect === "allow" && verdictOf(mutant.topLevelCdRefusal, r.cmd) === "refuse",
       ).map(r => r.id);
-      expect(falseRefusals.length).toBe(22); // 18 allow-side + 4 declared gaps
+      expect(falseRefusals.length).toBe(25); // 21 allow-side + 4 declared gaps
       expect(falseRefusals).toContain("A1"); // a subshell
       expect(falseRefusals).toContain("A16"); // a heredoc body
       expect(falseRefusals).toContain("A3"); // a quoted string
