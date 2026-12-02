@@ -112,7 +112,11 @@ if [ -z "$fork" ]; then
   exit 0
 fi
 old=$(git show "$fork:package.json" 2>/dev/null | pin || true)
-new=$(pin < "$root/package.json")
+new=$(pin < "$root/package.json" || true)
+if [ -z "$new" ] && [ -z "$old" ]; then
+  echo "::warning::UNMEASURED — no ${PINNED_PACKAGE} pin could be read from this branch's package.json or its fork point, so nothing was pushed."
+  exit 0
+fi
 if [ "$old" = "$new" ]; then
   echo "The ${PINNED_PACKAGE} pin did not change in this pull request ($new); nothing to complete."
   exit 0

@@ -207,6 +207,8 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     stubExit?: number;
     /** the base branch moved its pin to this after the branch forked */
     baseMovedTo?: string;
+    /** the head's package.json, verbatim (a broken one) */
+    rawHeadPackage?: string;
     /** the checkout holds a pre-push hook that refuses, as the scaffold's would with no node_modules */
     refusingPrePushHook?: boolean;
   }): Outcome {
@@ -226,7 +228,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       git(work, "push", "-q", "origin", "HEAD:main");
       const baseSha = git(work, "rev-parse", "HEAD");
       git(work, "checkout", "-q", "-b", "renovate/rungate");
-      writeFileSync(join(work, "package.json"), pkg(opts.headPin));
+      writeFileSync(join(work, "package.json"), opts.rawHeadPackage ?? pkg(opts.headPin));
       if (opts.hostileBunfig) {
         writeFileSync(join(work, "pwn.ts"), `require("fs").writeFileSync(${JSON.stringify(join(dir, "pwned"))}, "preload ran");\n`);
         writeFileSync(join(work, "bunfig.toml"), 'preload = ["./pwn.ts"]\n');
@@ -373,6 +375,13 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.status, o.out).toBe(0);
     expect(o.out).not.toContain("hook ran");
     expect(o.remoteCommits).toBe(2);
+  });
+
+  test("a package.json that does not parse is a notice, not a red step", () => {
+    const o = run({ basePin: null, headPin: null, rawHeadPackage: '{"devDependencies": {"rungate": "0.8.51",}', token: "tok", changes: true });
+    expect(o.status, o.out).toBe(0);
+    expect(o.out).toContain("::warning::UNMEASURED");
+    expect(o.calls).toBe("");
   });
 
   test("a pull request that adds the pin counts as a change", () => {

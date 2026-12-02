@@ -4930,7 +4930,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
       actions.push(`REFUSED: ${(e as Error).message}`);
     }
   } else {
-    actions.push("SKIP: .github/workflows/rungate-upgrade.yml (package.json does not pin rungate, so there is no bump to complete)");
+    actions.push("SKIP: .github/workflows/rungate-upgrade.yml (package.json does not pin rungate, or could not be read as JSON, so there is no bump to complete)");
   }
 
   // #632 AC-14. One line, every scaffold, unconditional. `writeManagedFile`
