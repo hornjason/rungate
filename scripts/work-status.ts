@@ -33,6 +33,13 @@ import {
   readyRefusal,
   readyScopeLines,
   resolveFocus,
+  milestoneViewLines,
+  milestoneViewRows,
+  newStatusView,
+  planView,
+  pullRequestViewLines,
+  readyViewLines,
+  statusJson,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -76,11 +83,24 @@ import {
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
-import { attachFileComments, fileOverlapGroups, markerLines, overlapLines } from "../lib/issue-file-overlap";
+import {
+  attachFileComments,
+  fileOverlapGroups,
+  issueFilesReading,
+  markerLines,
+  overlapLines,
+} from "../lib/issue-file-overlap";
 import { resolveRepo } from "./status-view";
 import { readFileSync } from "fs";
 import { homedir } from "os";
 import { join, resolve } from "path";
+
+// **`--json` (#3188)**: stdout is ONE JSON object, rendered from `view`, the
+// same object the text sections below render from. The text is silenced for
+// the run; the refusal messages are written to stderr (see before the gate).
+const JSON_MODE = Bun.argv.includes("--json");
+if (JSON_MODE) console.log = () => {};
+const view = newStatusView();
 
 // **The tree every read below names** (#1968, Claim 2), read once:
 // `--project-root <dir>`, else the directory the run started in — the shape
@@ -441,8 +461,11 @@ try {
 }
 // #2925, SC-2822: the goal, and where it came from. With no goal in the plan
 // it is SUCCESS.md's `## The thing`, read from the same project root.
-for (const line of goalLines(goalReading(planSource, "project-state.json", readSuccessDoc(ROOT)))) console.log(line);
-for (const line of ladderLines(ladderReport(planSource, "project-state.json"))) console.log(line);
+const goalRead = goalReading(planSource, "project-state.json", readSuccessDoc(ROOT));
+const ladderRead = ladderReport(planSource, "project-state.json");
+view.plan = planView(goalRead, ladderRead);
+for (const line of goalLines(goalRead)) console.log(line);
+for (const line of ladderLines(ladderRead)) console.log(line);
 
 // ── every milestone, and the lane that is not one ───────────────────────────
 //
@@ -514,18 +537,8 @@ if (focus.kind === "unknown") {
 }
 
 bar("EVERY MILESTONE — open, and what is actually startable in each");
-console.log(
-  `  ${"milestone".padEnd(52)} ${"open".padStart(5)} ${"claim".padStart(5)} ` +
-    `${"block".padStart(5)} ${"pick".padStart(5)} ${"done".padStart(5)} ${"drop".padStart(5)}`,
-);
-for (const r of rollup) {
-  console.log(
-    `  ${r.milestone.slice(0, 52).padEnd(52)} ${String(r.open).padStart(5)} ` +
-      `${String(r.claimed).padStart(5)} ${String(r.blocked).padStart(5)} ` +
-      `${String(r.pickable).padStart(5)} ${String(r.done).padStart(5)} ` +
-      `${String(r.dropped).padStart(5)}`,
-  );
-}
+view.milestones = milestoneViewRows(rollup);
+for (const line of milestoneViewLines(view)) console.log(line);
 const totals = rollup.reduce(
   (a, r) => ({ open: a.open + r.open, pick: a.pick + r.pickable }),
   { open: 0, pick: 0 },
@@ -632,8 +645,16 @@ for (const p of prs) {
   }
   if (pr.closingIssuesReferences?.pageInfo?.hasNextPage) closingTruncated.push(p.number);
   const roll = pr.commits.nodes[0]?.commit?.statusCheckRollup?.state ?? "NO CHECKS REPORTED";
-  console.log(`  PR #${p.number}  ${pr.mergeStateStatus.padEnd(9)} checks=${roll.padEnd(8)} ${p.title.slice(0, 54)}`);
+  view.pullRequests.push({
+    number: p.number,
+    title: p.title,
+    head: p.head?.ref ?? "",
+    autoMerge: p.auto_merge != null,
+    mergeState: pr.mergeStateStatus,
+    checks: roll,
+  });
 }
+for (const line of pullRequestViewLines(view)) console.log(line);
 
 // ── what is actually being worked ──────────────────────────────────────────
 //
@@ -790,11 +811,12 @@ const readyNow = open.filter((i: any) => status.get(i.number) === "Ready");
 // issue objects, which are this script's own copies, so both readings below
 // see the same comments.
 await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
-if (readyNow.length === 0) {
-  console.log("  NOTHING IS READY. Promote before starting — see the candidates below.");
-} else {
-  for (const i of readyNow) console.log(`    #${i.number} ${i.title.slice(0, 62)}`);
-}
+view.ready = readyNow.map((i: any) => ({
+  number: i.number as number,
+  title: i.title as string,
+  files: [...issueFilesReading(i.body ?? "", i.fileComments).files],
+}));
+for (const line of readyViewLines(view)) console.log(line);
 // #1976, SC-2761: which of these collide on a file, so two sessions do not
 // start two issues that rewrite the same one.
 for (const line of overlapLines(fileOverlapGroups(readyNow), readyNow.length)) console.log(line);
@@ -1099,6 +1121,13 @@ export const EXIT_READY_UNMEASURED = 4;
 // #2940, #2965: a board offering no pickable work while work is off it is
 // decided in the Ready row itself, so this gate and the lane table above read
 // one reading (review round 1 of #3013).
+// `--json` (#3188): the object goes to stdout before the gate can exit, so a
+// refused or UNMEASURED lane still hands a coordinator its data; the gate's
+// own message goes to stderr, and the exit code is unchanged.
+if (JSON_MODE) {
+  process.stdout.write(statusJson(view) + "\n");
+  console.log = console.error;
+}
 const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 if (refusal?.verdict === "REFUSE") {
   console.log(
