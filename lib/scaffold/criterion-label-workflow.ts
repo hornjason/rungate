@@ -111,7 +111,9 @@ function addFiledToBoardRun(): string {
   return [
     'out="$RUNNER_TEMP/criterion-successor.out"',
     `for n in $(sed -n 's/^filed #\\([0-9][0-9]*\\).*/\\1/p' "$out"); do`,
-    '  content=$(gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id)',
+    // The node id is read with the job's own token: the board's token is a
+    // project token and may not read this repository's issues.
+    '  content=$(GH_TOKEN="$READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id)',
     '  item=""',
     "  for attempt in 1 2 3; do",
     "    item=$(gh api graphql -f project=\"$project\" -f content=\"$content\" -f query='",
@@ -269,6 +271,7 @@ ${indent(successorRun(cli, '--sweep --repo "$GITHUB_REPOSITORY" --write'))}
         if: \${{ !cancelled() && (${filed}) }}
         env:
           GITHUB_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          READ_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           PROJECT_ID: \${{ vars.RUNGATE_PROJECT_ID }}
         run: |
 ${indent(boardProjectRun(cli, "Criteria column", addFiledToBoardRun()))}

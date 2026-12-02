@@ -204,31 +204,37 @@ describe("#3224: a filed successor is put on the board before its Criteria cell 
     expect(at("addProjectV2ItemById")).toBeGreaterThan(-1);
     expect(at("addProjectV2ItemById")).toBeLessThan(at('board-mirror --project "$project" --write'));
     expect(a!.if).toBe(criteria()!.if);
-    expect(a!.env).toEqual({ GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN }}", PROJECT_ID: "${{ vars.RUNGATE_PROJECT_ID }}" });
+    expect(a!.env).toEqual({
+      GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN }}",
+      READ_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
+      PROJECT_ID: "${{ vars.RUNGATE_PROJECT_ID }}",
+    });
     expect(a!.run).toContain("UNMEASURED — no board is configured");
   });
 
   // The step's script, run for real with `gh` and `sleep` stubbed. `gh` logs
   // each call; `$GH_FAIL` makes the add mutation print nothing and exit 1.
-  const run = (filedOut: string, opts: { fail?: boolean } = {}) => {
+  const run = (filedOut: string, opts: { fail?: boolean; nullItem?: boolean } = {}) => {
     const dir = mkdtempSync(join(tmpdir(), "rg-3224-"));
     const bin = join(dir, "bin");
     Bun.spawnSync(["mkdir", bin]);
     const log = join(dir, "calls.log");
     writeFileSync(
       join(bin, "gh"),
-      `#!/bin/sh\necho "$*" | tr '\\n' ' ' >> "${log}"; echo >> "${log}"\ncase "$*" in\n  *addProjectV2ItemById*) [ -n "$GH_FAIL" ] && exit 1; echo PVTI_x ;;\n  *) echo "NODE_$(echo "$*" | sed 's/.*issues\\/\\([0-9]*\\).*/\\1/')" ;;\nesac\n`,
+      `#!/bin/sh\necho "$*" | tr '\\n' ' ' >> "${log}"; echo >> "${log}"\ncase "$*" in\n  *addProjectV2ItemById*) [ -n "$GH_FAIL" ] && exit 1; [ -n "$GH_NULL" ] && { echo null; exit 0; }; echo PVTI_x ;;\n  *) echo "NODE_$(echo "$*" | sed 's/.*issues\\/\\([0-9]*\\).*/\\1/')" ;;\nesac\n`,
       { mode: 0o755 },
     );
     writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     writeFileSync(join(dir, "criterion-successor.out"), filedOut);
-    const proc = Bun.spawnSync(["bash", "-c", adder()!.run!], {
+    const proc = Bun.spawnSync(["bash", "-e", "-c", adder()!.run!], {
       env: {
         PATH: `${bin}:${process.env.PATH}`,
         RUNNER_TEMP: dir,
         GITHUB_REPOSITORY: "o/n",
         PROJECT_ID: "PVT_board",
+        READ_TOKEN: "job-token",
         ...(opts.fail ? { GH_FAIL: "1" } : {}),
+        ...(opts.nullItem ? { GH_NULL: "1" } : {}),
       },
     });
     const calls = existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean) : [];
@@ -240,6 +246,7 @@ describe("#3224: a filed successor is put on the board before its Criteria cell 
     const r = run("filed #3426: CRC-F5: a (in P6)\nleave CRC-X: named\nfiled #3500: CRC-F6: b (in P6)\n");
     expect(r.code).toBe(0);
     expect(adds(r.calls)).toHaveLength(2);
+    expect(r.calls.join("\n")).toContain("project=PVT_board");
     expect(r.calls.join("\n")).toContain("content=NODE_3426");
     expect(r.calls.join("\n")).toContain("content=NODE_3500");
   });
@@ -248,6 +255,12 @@ describe("#3224: a filed successor is put on the board before its Criteria cell 
     const r = run("leave CRC-X: named by another open issue\n");
     expect(r.code).toBe(0);
     expect(adds(r.calls)).toHaveLength(0);
+  });
+
+  test("an add that answers null is not on the board either, and is red", () => {
+    const r = run("filed #3426: CRC-F5: a (in P6)\n", { nullItem: true });
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain("NOT on the board");
   });
 
   test("an add that never answers is red, and says the item is not on the board", () => {

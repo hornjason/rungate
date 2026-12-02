@@ -1,4 +1,4 @@
-# generated-sha: 51f722bca3529cbc
+# generated-sha: 41d27741f4583d42
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -130,6 +130,7 @@ jobs:
         if: ${{ !cancelled() && (steps.successor.outputs.filed == 'true' || steps.sweep.outputs.filed == 'true') }}
         env:
           GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PROJECT_ID: ${{ vars.RUNGATE_PROJECT_ID }}
         run: |
           project="$PROJECT_ID"
@@ -146,7 +147,7 @@ jobs:
           fi
           out="$RUNNER_TEMP/criterion-successor.out"
           for n in $(sed -n 's/^filed #\([0-9][0-9]*\).*/\1/p' "$out"); do
-            content=$(gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id)
+            content=$(GH_TOKEN="$READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id)
             item=""
             for attempt in 1 2 3; do
               item=$(gh api graphql -f project="$project" -f content="$content" -f query='
