@@ -144,9 +144,9 @@ function heredocOpenerAt(command: string, i: number): HeredocOpener | null {
   HEREDOC_OPENER.lastIndex = i;
   const m = HEREDOC_OPENER.exec(command);
   if (!m) return null;
-  // `1<<3` is a shift: a purely numeric UNQUOTED delimiter is read as one
-  // (`declare -i n=1<<3`), at the cost of a heredoc named `3` (#3051 review).
-  if (m[4] !== undefined && /^[0-9]+$/.test(m[4]) && !m[0].includes('\\')) return null;
+  // `1<<3` is a shift: a numeric UNQUOTED delimiter glued to a word or digit
+  // is read as one (`declare -i n=1<<3`); `cat <<3` stays a heredoc (#3051 review).
+  if (m[4] !== undefined && /^[0-9]+$/.test(m[4]) && /[0-9A-Za-z_]/.test(command[i - 1] ?? '')) return null;
   // An unquoted delimiter runs to the next shell metacharacter, so `<<END-1`
   // is `END-1`, never `END` (#3051 review).
   return { length: m[0].length, delim: m[2] ?? m[3] ?? m[4], allowIndent: m[1] === '-' };
