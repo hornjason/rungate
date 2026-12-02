@@ -1306,6 +1306,18 @@
         ".github/workflows/brief-evals.yml"
       ],
       "issue": 3361
+    },
+    {
+      "owner": "w/2951-rg-w141",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "scripts/board-conformance.ts",
+        "scripts/board-snapshot.ts",
+        "test/issue-decomposition.test.ts",
+        "test/board-conformance.test.ts",
+        "test/board-snapshot.test.ts"
+      ],
+      "issue": 2951
     }
   ]
 }
