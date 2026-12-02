@@ -31,8 +31,9 @@
  * (`.claude/rules/self-referential-tests.md`): this comment's `SC-` ids,
  * `.claude/rungate/hooks.json`, and the current-state table in
  * `specs/HOOK-ARCHITECTURE-SPEC.md`. `.claude/settings.json` is not one of
- * them: since #1578 the hook is user-scoped and must not be in project
- * settings (SC-518).
+ * them: since #1578 the hook is user-scoped, so this repository's own
+ * project settings do not register it (SC-518). What `deployHooksToConsumers`
+ * writes into a consumer is a separate question, tracked as a follow-up.
  *
  * ## NOT LIVE. User scope since #1578, and why the first classification was wrong
  *
