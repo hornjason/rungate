@@ -819,6 +819,31 @@ describe("the refusals, and whether the API was reached", () => {
       });
       const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n"], gh);
       expect(snap.closedBlockers).toEqual([]);
+      // #3415: it IS recorded, in the list that says "exists, open, off the board".
+      expect(snap.openBlockers, "an open off-board blocker was not recorded").toEqual([6]);
+    });
+  });
+
+  test("#3415: openBlockers holds only numbers ANSWERED open — a typo and a finished issue are not in it", async () => {
+    await withSpec(SPEC, async (_dir, at) => {
+      const { gh } = spy(CONFORMANT_LIVE, {
+        issues: [
+          iss({ number: 10, milestone: IN_PHASE_0 }),
+          iss({ number: 11, milestone: IN_PHASE_1, blockedBy: [10, 6, 9, 404] }),
+        ],
+        states: { 6: "OPEN", 9: "CLOSED" },
+      });
+      const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n"], gh);
+      expect(snap.openBlockers).toEqual([6]);
+      expect(snap.closedBlockers).toEqual([9]);
+    });
+  });
+
+  test("#3415: openBlockers is ALWAYS present, empty when none", async () => {
+    await withSpec(SPEC, async (_dir, at) => {
+      const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n"], spy(CONFORMANT_LIVE).gh);
+      expect(Object.keys(snap)).toContain("openBlockers");
+      expect(snap.openBlockers).toEqual([]);
     });
   });
 
