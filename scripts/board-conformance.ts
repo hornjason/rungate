@@ -672,8 +672,8 @@ const heldBack = (b: BoardSnapshot) => {
 /**
  * What a `blockedBy` edge is allowed to point at — #1704.
  *
- * Open engine issues, PLUS the closed issues a producer recorded as named
- * by one. Deliberately not {@link onBoard} widened: that set answers "is
+ * Open engine issues, PLUS the closed issues and the open off-board issues
+ * (#3415, `openBlockers`) a producer recorded as named by one. Deliberately not {@link onBoard} widened: that set answers "is
  * this an engine issue", and `criterion-coverage` asks it about a
  * criterion's `satisfiedByIssue`. A criterion pointed at a finished issue
  * is NOT covered — the work is done and the criterion still is not true —
