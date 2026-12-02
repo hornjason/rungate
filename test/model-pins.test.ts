@@ -48,7 +48,7 @@ const gemini = (...ids: string[]): ProviderList => ({
 });
 
 describe("SC-2825: model ids are found in the tree, each with its sites", () => {
-  test("SC-2825: an id is read by its provider's shape, a Vertex @ snapshot is dropped, lookalikes are not ids", () => {
+  test("SC-2825: an id is read by its provider's shape, a Vertex @date is the dated id, lookalikes are not ids", () => {
     const text = [
       'const a = "gemini-2.5-pro";',
       "model: claude-sonnet-5-5@20251001, then `claude-haiku-5-5`.",
@@ -56,7 +56,7 @@ describe("SC-2825: model ids are found in the tree, each with its sites", () => 
     ].join("\n");
     expect(extractModelIds(text).map((m) => m.id)).toEqual([
       "gemini-2.5-pro",
-      "claude-sonnet-5-5",
+      "claude-sonnet-5-5-20251001",
       "claude-haiku-5-5",
       "claude-3-5-sonnet-20241022",
       "gemini-2.5-pro",
@@ -133,11 +133,32 @@ describe("SC-2825: each id is read against its provider's own list", () => {
     expect(by["claude-3-5-haiku-20241022"].newer).toEqual([]);
   });
 
-  test("SC-2825: a tracked file the scan could not read makes the reading UNMEASURED, and an odd 200 never crashes", () => {
+  test("SC-2825: a tracked file the scan could not read makes the reading UNMEASURED", () => {
     const root = repoWith({ "src/e.ts": '"gemini-2.5-pro"', "data.bin": "a\0b" });
     const r = readModelPins({ projectRoot: root, env: {}, lists: { gemini: gemini("gemini-2.5-pro") } });
     expect(r.reading).toBe("UNMEASURED");
     expect(r.unmeasuredReasons.join(" ")).toContain("data.bin");
+  });
+
+  test("SC-2825: a Vertex @date pin is that snapshot, and a tracked directory (submodule) is an unread file", () => {
+    expect(extractModelIds('"claude-sonnet-4-5@20250929" "claude-haiku-5-5@latest"').map((m) => m.id)).toEqual([
+      "claude-sonnet-4-5-20250929",
+      "claude-haiku-5-5",
+    ]);
+    const root = repoWith({ "src/f.ts": '"claude-sonnet-4-5@20250929"', "vendor/x/keep": "" });
+    execFileSync("git", ["rm", "-q", "--cached", "vendor/x/keep"], { cwd: root });
+    execFileSync("git", ["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},vendor/x`], { cwd: root });
+    const r = readModelPins({
+      projectRoot: root,
+      env: {},
+      lists: { claude: { reading: "MEASURED", path: "p", models: [
+        { id: "claude-sonnet-4-5-20251001", lifecycle: "active" },
+        { id: "claude-sonnet-4-5@20250929", lifecycle: "retired" },
+      ] } },
+    });
+    expect(r.pins.find((p) => p.id === "claude-sonnet-4-5-20250929")?.status).toBe("RETIRED");
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain("vendor/x");
   });
 
   test("SC-2825: a tree whose files cannot be listed is UNMEASURED, not a crash", () => {

@@ -104,7 +104,8 @@ export function extractModelIds(text: string): Array<{ id: string; line: number 
   for (let i = 0; i < lines.length; i++) {
     for (const m of lines[i].matchAll(ID_RE)) {
       // A Vertex snapshot suffix is dropped before comparing; so is trailing punctuation.
-      const id = m[0].replace(/@.*$/, "").replace(/\.(?:[a-z]{1,5})$/i, "").replace(/[-._]+$/, "");
+      // A Vertex `@YYYYMMDD` snapshot is the dated id; any other `@` suffix (`@latest`) is dropped.
+      const id = m[0].replace(/@(\d{8})$/, "-$1").replace(/@.*$/, "").replace(/\.(?:[a-z]{1,5})$/i, "").replace(/[-._]+$/, "");
       out.push({ id, line: i + 1 });
     }
   }
@@ -129,8 +130,10 @@ export function findModelPins(projectRoot: string, skipped: string[] = []): Mode
         continue;
       }
       text = buf.toString("utf-8");
-    } catch {
-      // A tracked path that is not on disk (deleted, not yet committed) pins nothing.
+    } catch (e) {
+      // A tracked path that is not on disk (deleted, not yet committed) pins nothing;
+      // any other failure (a submodule directory, EACCES) is a file we could not read.
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") skipped.push(file);
       continue;
     }
     for (const { id, line } of extractModelIds(text)) {
@@ -173,7 +176,7 @@ function classify(pin: ModelPin, list: Extract<ProviderList, { reading: "MEASURE
   // A pinned alias matches a listed `-001` style version of itself.
   // A dated pin is that snapshot only; an undated one may stand for any snapshot or `-001` version.
   const dated = /-\d{8}$/.test(pin.id);
-  const bare = (id: string) => id.replace(/@.*$/, "");
+  const bare = (id: string) => id.replace(/@(\d{8})$/, "-$1").replace(/@.*$/, "");
   const aliasOf = (id: string) => id.startsWith(`${norm}-`) && /^\d{3}$/.test(id.slice(norm.length + 1));
   const found =
     list.models.find((m) => bare(m.id) === pin.id) ??
