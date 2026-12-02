@@ -142,6 +142,9 @@ async function readIssueWrites(
   return boardWritesOf({ ...first, timelineItems: { pageInfo: { hasNextPage: false }, nodes: items } });
 }
 
+/** How far GitHub's event feed may invert created_at between neighbours (#3423). */
+export const ORDER_TOLERANCE_MS = 5_000;
+
 /**
  * Issues moved into or out of a family milestone since `since` that are not
  * in it now. Without this, an issue taken out of the payload by hand would
@@ -154,7 +157,10 @@ async function movedSince(
   since: string,
 ): Promise<{ issues: Set<number> } | { why: string }> {
   const moved = new Set<number>();
-  let last: string | null = null;
+  // The oldest time seen so far, in ms. Newest-first means no later event is
+  // newer than it by more than ORDER_TOLERANCE_MS.
+  let floor: number | null = null;
+  const sinceMs = Date.parse(since);
   for (let page = 1; ; page++) {
     const events = await src.repoEvents(page);
     if (!Array.isArray(events)) return { why: "the repository's issue events could not be read" };
@@ -166,12 +172,19 @@ async function movedSince(
       // 2026-11-18: GET /repos/{owner}/{repo}/issues/events returns newest
       // first. Checked on every event rather than trusted, so a feed in any
       // other order refuses instead of ending the read on page 1.
-      if (last !== null && at > last) {
-        return { why: `the repository's issue events are not newest-first (${at} follows ${last}), so where the window starts cannot be found` };
+      // #3423: the feed is ordered by event id, and created_at can invert by
+      // a second between neighbours (2026-11-29T14:10:11Z follows
+      // 2026-11-29T14:10:10Z), so only a jump past the tolerance refuses.
+      const atMs = Date.parse(at);
+      if (Number.isNaN(atMs)) return { why: `a repository issue event carried an unreadable time (${at})` };
+      if (floor !== null && atMs > floor + ORDER_TOLERANCE_MS) {
+        return { why: `the repository's issue events are not newest-first (${at} follows ${new Date(floor).toISOString().replace(".000Z", "Z")}), so where the window starts cannot be found` };
       }
-      last = at;
-      if (at < since) {
-        older = true;
+      floor = floor === null ? atMs : Math.min(floor, atMs);
+      // Skipped when before the window, but the read ends only once an event
+      // is older by more than the tolerance: a later neighbour may be inverted.
+      if (atMs < sinceMs) {
+        if (atMs < sinceMs - ORDER_TOLERANCE_MS) older = true;
         continue;
       }
       if (e.event !== "milestoned" && e.event !== "demilestoned") continue;
