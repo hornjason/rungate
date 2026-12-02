@@ -237,7 +237,14 @@ describe("#1722: the hand-edit reader", () => {
     expect(out.lines.join("\n")).toContain("#9050 demilestoned Convergence Phase 1");
   });
 
-  test("#3423: an inverted pair straddling the window start does not end the read before an in-window move", async () => {
+  test("#3423: an inverted pair straddling the window start does not end the read before an in-window move on the next page", async () => {
+    // Page 1 is full and ends 09:59:59Z, one second before `since`; page 2 opens
+    // with 10:00:00Z, the inverted neighbour. A stop with no tolerance never reads page 2.
+    const filler = Array.from({ length: 99 }, (_, k) => ({
+      event: "labeled",
+      created_at: "2026-11-18T10:00:00Z",
+      issue: { number: 8000 + k },
+    }));
     const b = board({
       milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
       issues: [
@@ -249,15 +256,33 @@ describe("#1722: the hand-edit reader", () => {
           ],
         },
       ],
-      repoEvents: [
-        // 09:59:59 arrives before 10:00:00: the first is older than `since`, the second is in the window.
-        { event: "labeled", created_at: "2026-11-18T09:59:59Z", issue: { number: 1 } },
-        { event: "demilestoned", created_at: "2026-11-18T10:00:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
+      pages: [
+        [...filler, { event: "labeled", created_at: "2026-11-18T09:59:59Z", issue: { number: 1 } }],
+        [
+          { event: "demilestoned", created_at: "2026-11-18T10:00:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
+          { event: "labeled", created_at: "2026-11-17T00:00:00Z", issue: { number: 9051 } },
+        ],
       ],
     });
     const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
     expect(out.lines.join("\n")).toContain("#9050 demilestoned Convergence Phase 1");
     expect(b.asked).toEqual([9001, 9050]);
+  });
+
+  test("#3423: times that creep upward by a few seconds an event still refuse, and the edge is 5s accepted, 6s refused", async () => {
+    const run = async (times: string[]) => {
+      const b = board({
+        milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+        issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+        repoEvents: times.map((created_at, k) => ({ event: "labeled", created_at, issue: { number: k + 1 } })),
+      });
+      return main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    };
+    const climbing = await run(["2026-11-18T10:00:00Z", "2026-11-18T10:00:04Z", "2026-11-18T10:00:08Z"]);
+    expect(climbing.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(climbing.lines[0]).toContain("not newest-first");
+    expect((await run(["2026-11-18T13:00:00Z", "2026-11-18T13:00:05Z"])).lines[0]).not.toContain("not newest-first");
+    expect((await run(["2026-11-18T13:00:00Z", "2026-11-18T13:00:06Z"])).lines[0]).toContain("not newest-first");
   });
 
   test("#3423: an inversion of minutes, or an ascending page, still refuses", async () => {
