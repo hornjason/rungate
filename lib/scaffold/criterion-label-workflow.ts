@@ -106,6 +106,13 @@ function successorRun(cli: string, args: string): string {
  * returns the existing item, so a re-run is harmless. The mutation is
  * retried as `board-intake.yml` retries it (#2185); an item still not on the
  * board after three tries is red, never a silent success.
+ *
+ * The board is resolved by `boardProjectRun`, the same way the next step
+ * (`board-mirror`) resolves it, on purpose: the item must be added to the
+ * board whose Criteria cell is then written. adr-accepted's `membershipRun`
+ * resolves through board-init and `board.id` for a different job; a consumer
+ * who sets the variable and `board.id` to different boards is already split
+ * between those two jobs, and this step stays with the one it feeds.
  */
 function addFiledToBoardRun(): string {
   return [
