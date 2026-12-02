@@ -139,6 +139,33 @@ describe("SC-2816: the feature manifest is held to what its adapter writes now, 
   });
 });
 
+describe("SC-2816: a reading the check could not complete is never a false refusal or a false pass", () => {
+  test("a page router whose pages cannot be read does not refuse a declared page: it is UNMEASURED, with the note", () => {
+    const unread = 'import { createBrowserRouter } from "react-router-dom";\nimport { routes } from "./table.js";\nexport const router = createBrowserRouter(routes);\n';
+    const m = { ...MANIFEST, features: [{ ...MANIFEST.features[0], pages: ["/from-the-table"] }], shared: { ...MANIFEST.shared, pages: [] } };
+    const r = reading(repo(m, m, { "src/routes.js": unread, "src/table.js": "export const routes = [{ path: '/from-the-table' }];\n" }));
+    expect(r.state).toBe("unmeasured");
+    if (r.state !== "unmeasured") throw new Error("unreachable");
+    expect(r.unmeasured.join("\n")).toContain("page(s) not checked");
+  });
+
+  test("an all-methods route cannot be declared, so it is not listed as undeclared", () => {
+    const withAll = { ...TREE, "server/app.js": TREE["server/app.js"] + 'app.all("/any", (q, r) => r.send("ok"));\n' };
+    const root = plant({ ...withAll, [FEATURE_MANIFEST_PATH]: json(MANIFEST), "expected-manifest.json": json(MANIFEST) });
+    const r = reading(root);
+    if (r.state !== "current") throw new Error(`expected current, got ${r.state}`);
+    expect(r.undeclared.routes).toEqual(["GET /orphan-route"]);
+    expect(r.notes.join("\n")).toContain("cannot be declared");
+  });
+
+  test("an adapter that rewrites the manifest it printed is STALE this run, not current on the next", () => {
+    const old = { ...MANIFEST, features: [{ ...MANIFEST.features[0], summary: "Old" }], generatedBy: "cat expected-manifest.json | tee feature-manifest.json" };
+    const fresh = { ...old, features: [{ ...old.features[0], summary: "New" }] };
+    const root = repo(old, fresh);
+    expect(reading(root).state).toBe("stale");
+  });
+});
+
 describe("SC-2816: the generated conformity test runs the check, and a stale manifest turns the run red", () => {
   test("the generated conformity test imports and calls runFeatureManifestValidation", () => {
     const text = generateConformityTest("/some/root");
@@ -156,13 +183,32 @@ describe("SC-2816: the generated conformity test runs the check, and a stale man
 
   test("a current manifest passes; the same manifest with a changed adapter output fails and names why", () => {
     const fresh = run(repo(MANIFEST));
-    expect(fresh.out).toMatch(/\b1 pass\b|\b2 pass\b/);
+    expect(fresh.out).toMatch(/\b2 pass\b/);
+    expect(fresh.out).not.toMatch(/\bskip\b/);
     expect(fresh.code).toBe(0);
 
     const changed = { ...MANIFEST, features: [{ ...MANIFEST.features[0], summary: "Changed" }] };
     const stale = run(repo(MANIFEST, changed));
     expect(stale.code).not.toBe(0);
     expect(stale.out).toContain("cat expected-manifest.json");
+  });
+
+  test("a manifest whose adapter cannot run, and one naming a file the tree lacks, each turn the run red", () => {
+    const unmeasured = run(repo({ ...MANIFEST, generatedBy: "exit 3" }));
+    expect(unmeasured.code).not.toBe(0);
+    expect(unmeasured.out).toContain("exit 3");
+    const refused = run(repo({ ...MANIFEST, features: [{ ...MANIFEST.features[0], entryFiles: ["lib/missing.js"] }] }));
+    expect(refused.code).not.toBe(0);
+    expect(refused.out).toContain("lib/missing.js");
+  });
+
+  test("the undeclared report is a warning: it prints what is undeclared and does not fail the run", () => {
+    const r = run(repo(MANIFEST));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("FEATURE-MANIFEST-2: 3 undeclared");
+    expect(r.out).toContain("page /orphan-page");
+    expect(r.out).toContain("route GET /orphan-route");
+    expect(r.out).toContain("file lib/stray.js");
   });
 
   test("a repository with no manifest passes: the check is not asked of one that has not adopted it", () => {

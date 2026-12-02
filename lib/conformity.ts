@@ -5426,6 +5426,15 @@ function canonicalJson(value: unknown): string {
 function adapterReading(root: string, manifest: FeatureManifest, onDisk: string): { kind: "same" } | { kind: "stale"; why: string } | { kind: "unmeasured"; why: string } {
   const run = spawnSync("sh", ["-c", manifest.generatedBy], { cwd: root, encoding: "utf-8", timeout: FEATURE_ADAPTER_TIMEOUT_MS });
   const command = `'${manifest.generatedBy}'`;
+  // An adapter that also writes the file has changed it: it was stale, and the
+  // next run must not read its own output as current. Reported as stale, not undone.
+  let after: string;
+  try {
+    after = readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8");
+  } catch {
+    return { kind: "unmeasured", why: `${FEATURE_MANIFEST_PATH} could not be read back after the adapter ${command} ran, so the manifest was not shown to be current` };
+  }
+  if (after !== onDisk) return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it. Commit what it wrote` };
   if (run.error) return { kind: "unmeasured", why: `the adapter ${command} could not run (${run.error.message}), so the manifest was not shown to be current` };
   if (run.status !== 0) {
     const tail = (run.stderr ?? "").trim().split("\n").slice(-1)[0] ?? "";
@@ -5461,12 +5470,22 @@ export function featureManifestReading(root: string): FeatureManifestReading {
   const notes: string[] = [];
   if (scan.unparsed.length) notes.push(`${scan.unparsed.length} file(s) could not be parsed for routes and pages: ${scan.unparsed.join(", ")}`);
   if (scan.pageRoutersUnread.length) notes.push(`${scan.pageRoutersUnread.length} page router(s) could not be read, so their pages are not listed`);
+  // `app.all(...)` reads as `ALL /x`, a method the manifest schema has no spelling for, so it could never be declared.
   const isComputed = (p: string) => p === COMPUTED || p.includes(COMPUTED_SEGMENT);
+  const declarable = (r: { method: string; path: string }) => r.method !== "ALL" && !isComputed(r.path);
   const routeName = (r: { method: string; path: string }) => `${r.method} ${r.path}`;
-  const tree = treeReading(root, { pages: scan.pages.map(p => p.path), routes: scan.routes.map(routeName) });
+  // A reading with gaps cannot show a name absent: a page its unread router
+  // holds would be refused for a reason that is the scan's, so no reading of
+  // that kind is supplied and the validator reports it UNMEASURED instead.
+  const pagesComplete = scan.unparsed.length === 0 && scan.pageRoutersUnread.length === 0;
+  const routesComplete = scan.unparsed.length === 0;
+  const tree = treeReading(root, {
+    pages: pagesComplete ? scan.pages.map(p => p.path) : undefined,
+    routes: routesComplete ? scan.routes.map(routeName) : undefined,
+  });
 
   const verdict = validateManifestText(text, tree);
-  if (verdict.verdict === "refused") return { state: "refused", refusals: verdict.refusals, unmeasured: verdict.unmeasured };
+  if (verdict.verdict === "refused") return { state: "refused", refusals: [...verdict.refusals], unmeasured: [...verdict.unmeasured, ...notes] };
   const manifest = verdict.manifest;
 
   const declaredFiles = new Set<string>(manifest.shared.files);
@@ -5476,11 +5495,11 @@ export function featureManifestReading(root: string): FeatureManifestReading {
   }
   const declaredPages = new Set<string>([...manifest.shared.pages, ...manifest.features.flatMap(f => f.pages)]);
   const declaredRoutes = new Set<string>([...manifest.shared.routes, ...manifest.features.flatMap(f => f.routes)]);
-  const skipped = scan.pages.filter(p => isComputed(p.path)).length + scan.routes.filter(r => isComputed(r.path)).length;
-  if (skipped) notes.push(`${skipped} page or route path(s) are not written literally in the code, so none can be declared and they are not listed`);
+  const skipped = scan.pages.filter(p => isComputed(p.path)).length + scan.routes.filter(r => !declarable(r)).length;
+  if (skipped) notes.push(`${skipped} page or route(s) cannot be declared (a path not written literally, or an all-methods route), so they are not listed`);
   const undeclared: UndeclaredReading = {
     pages: [...new Set(scan.pages.map(p => p.path))].filter(p => !isComputed(p) && !declaredPages.has(p)).sort(),
-    routes: [...new Set(scan.routes.filter(r => !isComputed(r.path)).map(routeName))].filter(r => !declaredRoutes.has(r)).sort(),
+    routes: [...new Set(scan.routes.filter(declarable).map(routeName))].filter(r => !declaredRoutes.has(r)).sort(),
     files: sourceFiles(root).filter(f => !declaredFiles.has(f)).sort(),
   };
 
