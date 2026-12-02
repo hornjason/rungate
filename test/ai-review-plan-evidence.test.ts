@@ -30,7 +30,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-version";
@@ -62,6 +62,7 @@ import {
   stripScriptComments,
   type VertexCiDecision,
 } from "../lib/scaffold/ai-review-step";
+import { createCiWorkflows } from "../lib/scaffold/steps";
 import { actionRef } from "../lib/workflow-actions";
 import { stubBunx } from "./helpers/stub-bunx";
 
@@ -541,8 +542,20 @@ describe("CRC-B15 (#3228): the job's token can read the tracker the filing tool 
     expect(permissions.issues).toBe("read");
   });
 
-  test("the generator's docblock no longer parks the grant on #2924", () => {
-    const src = readFileSync(join(REPO_ROOT, "lib/scaffold/ai-review-step.ts"), "utf-8");
-    expect(src).not.toContain("Adding it is parked on #2924");
+  test("a fresh regeneration grants issues: read, last in the block, so the grant comes from the generator and not only the committed file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ai-review-issues-read-"));
+    try {
+      mkdirSync(join(dir, ".claude"), { recursive: true });
+      cpSync(join(REPO_ROOT, ".claude", "rungate"), join(dir, ".claude", "rungate"), { recursive: true });
+      cpSync(join(REPO_ROOT, ".bun-version"), join(dir, ".bun-version"));
+      createCiWorkflows(dir, []);
+      const emitted = readFileSync(join(dir, ".github", "workflows", "ai-review.yml"), "utf-8");
+      const perms = (Bun.YAML.parse(emitted) as any).permissions as Record<string, string>;
+      expect(perms.issues).toBe("read");
+      // Last, because a job-preserving merge appends a new key to a consumer's block.
+      expect(Object.keys(perms).at(-1)).toBe("issues");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
