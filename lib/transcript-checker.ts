@@ -340,6 +340,13 @@ const TEXT_ONLY_HEADS = new Set([
   'whereis', 'gh', 'jq', 'tr', 'cut', 'stat', 'file', 'basename',
   'dirname', 'realpath', 'test', '[', 'true', 'false', 'read', 'cd', 'pwd',
 ]);
+/** git subcommands that only read or edit files; the rest (rebase --exec, bisect run, submodule foreach, aliases) can run a command. */
+const SAFE_GIT = new Set([
+  'rm', 'mv', 'add', 'commit', 'log', 'status', 'diff', 'show', 'checkout', 'switch', 'restore',
+  'branch', 'push', 'pull', 'fetch', 'clone', 'init', 'stash', 'reset', 'tag', 'blame', 'grep',
+  'ls-files', 'rev-parse', 'remote', 'config', 'worktree', 'merge', 'cherry-pick', 'apply',
+  'describe', 'shortlog', 'show-ref', 'ls-remote', 'clean', 'revert', 'archive', 'cat-file',
+]);
 /** Shells and eval read a heredoc body or string as commands. */
 const SHELL_HEADS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'source', '.']);
 
@@ -360,7 +367,8 @@ function runsCommand(bash: string, commands: string[]): boolean {
     if (shell && bounded(words, flat)) return true;
     return segments.some((seg) => {
       // git runs its arguments through --exec / -x, an alias or a `!` shell alias.
-      const gitRuns = seg[0] === 'git' && seg.some((w) => /^(--exec(=|$)|-x$|-c$)|alias\.|^['"]?!/.test(w));
+      const gitSub = seg.slice(1).find((w) => !w.startsWith('-'));
+      const gitRuns = seg[0] === 'git' && (!gitSub || !SAFE_GIT.has(gitSub) || seg.some((w) => /^(--exec(=|$)|-x$|-c$)|alias\.|^['"]?!/.test(w)));
       return (!TEXT_ONLY_HEADS.has(seg[0]) || gitRuns) && bounded(words, seg.map(unquote).join(' ').replace(/["']/g, ' '));
     });
   });

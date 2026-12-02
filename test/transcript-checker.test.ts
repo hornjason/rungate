@@ -337,6 +337,8 @@ describe("#3044: a NEVER directive matches at command-word boundaries", () => {
     expect(statusOf(MK, "git -c alias.x='!make rebuild' x")).toBe("VIOLATED");
     expect(statusOf(MK, "sed -e 's/x/make rebuild/e' f")).toBe("VIOLATED");
     expect(statusOf(RM, "git rm z")).toBe("FOLLOWED");
+    expect(statusOf(MK, "env -S 'make rebuild'")).toBe("VIOLATED");
+    expect(statusOf(MK, "git bisect run make rebuild")).toBe("VIOLATED");
     expect(statusOf(MK, "npx make rebuild")).toBe("VIOLATED");
     expect(statusOf(MK, "docker exec app make rebuild")).toBe("VIOLATED");
     expect(statusOf(MK, "uv run make rebuild")).toBe("VIOLATED");

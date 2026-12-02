@@ -401,7 +401,15 @@ export function commandWordSegments(command: string): string[][] {
       }
       break;
     }
-    if (i >= tokens.length || lookupOnly) continue;
+    if (lookupOnly) continue;
+    if (i >= tokens.length) {
+      // The wrapper's last option swallowed the rest: \`env -S 'make rebuild'\` runs that string.
+      if (wrapperName === 'env' && tokens.length > 1) {
+        const last = tokens[tokens.length - 1].replace(/^(["'])(.*)\1$/, '$2');
+        if (/^-/.test(tokens[tokens.length - 2]) || /^--split-string/.test(tokens[tokens.length - 2])) out.push(...commandWordSegments(last));
+      }
+      continue;
+    }
     const words = [commandName(tokens[i]), ...tokens.slice(i + 1)];
     out.push(words);
     if (words[0] === 'find') {
