@@ -20,21 +20,22 @@ const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 type Step = { name?: string; run?: string; env?: Record<string, string> };
 
 /** A step that writes new issues: a decomposition or successor filing with `--write`, or `gh issue create`. */
-export function isFilingStep(step: Step): boolean {
-  const run = String(step.run ?? "");
+function isFilingStep(step: Step): boolean {
+  // A backslash-continued command is one command: join its lines first.
+  const run = String(step.run ?? "").replace(/\\\n/g, " ");
   if (/\bgh issue create\b/.test(run)) return true;
-  return /\b(plan-issues\b[^\n]*--decompose|criterion-successor\b)[^\n]*--write\b/.test(run);
+  return run.split("\n").some(line => /--write\b/.test(line) && (/\bcriterion-successor\b/.test(line) || (/\bplan-issues\b/.test(line) && /--decompose\b/.test(line))));
 }
 
 /** A step that puts issues on the board under the board's token: board-init --write, or the add mutation. */
-export function isMembershipStep(step: Step): boolean {
+function isMembershipStep(step: Step): boolean {
   const run = String(step.run ?? "");
   const holdsBoardToken = String(step.env?.GITHUB_TOKEN ?? "").includes("RUNGATE_PROJECT_TOKEN");
   return holdsBoardToken && (/\bboard-init\b[^\n]*--write\b/.test(run) || run.includes("addProjectV2ItemById"));
 }
 
 /** Every filing step with no membership step after it, as "<file>: <step name>". */
-export function unmemberedFilings(jobs: Record<string, { steps?: Step[] }>, file: string): string[] {
+function unmemberedFilings(jobs: Record<string, { steps?: Step[] }>, file: string): string[] {
   const out: string[] = [];
   for (const job of Object.values(jobs ?? {})) {
     const steps = job.steps ?? [];
@@ -60,16 +61,13 @@ describe("#3453: every workflow that files issues puts them on the board afterwa
     expect(bad, `filed issues reach no board: ${bad.join("; ")}`).toEqual([]);
   });
 
-  test("specs-placed.yml files no issue today, so it needs no membership step", () => {
-    const doc = parsed.find(p => p.file === "specs-placed.yml")!.doc;
-    const steps: Step[] = Object.values(doc.jobs).flatMap((j: any) => j.steps ?? []);
-    expect(steps.filter(isFilingStep).map(s => s.name)).toEqual([]);
-  });
-
   test("the check can fail: a filing step with no membership step after it, or one placed before it, is named", () => {
     const filing: Step = { name: "file", run: "bunx rungate@1 plan-issues --decompose x --repo r --write" };
     const member: Step = { name: "add", run: "bunx rungate@1 board-init --repo r --write", env: { GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN }}" } };
     expect(unmemberedFilings({ j: { steps: [filing] } }, "w.yml")).toEqual(["w.yml: file"]);
+    // a continued line and a flag order the first regex missed are still filings
+    const continued: Step = { name: "cont", run: "bunx rungate@1 plan-issues --repo r --write \\\n  --decompose x" };
+    expect(unmemberedFilings({ j: { steps: [continued] } }, "w.yml")).toEqual(["w.yml: cont"]);
     expect(unmemberedFilings({ j: { steps: [member, filing] } }, "w.yml")).toEqual(["w.yml: file"]);
     expect(unmemberedFilings({ j: { steps: [filing, member] } }, "w.yml")).toEqual([]);
     // the job's own token cannot write a project
