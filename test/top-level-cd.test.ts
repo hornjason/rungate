@@ -558,6 +558,11 @@ const CORPUS: Row[] = [
   { id: "R41", why: "#3051 review: an unterminated opener (a shift read as one) reads its lines as code", cmd: "x=$[a<<b]\ncd /x", expect: "refuse" },
   { id: "R42", why: "#3051 review: cat<<3 glued to its command is still a heredoc", cmd: "cat<<3\nit's\n3\ncd /x", expect: "refuse" },
 
+  { id: "R43", why: "#3051 review: a shift in $[ ] is not an opener even when a later line equals its delimiter", cmd: "x=$[a<<b]\ncd /x\nb", expect: "refuse" },
+  { id: "R44", why: "#3051 review: a let after a keyword is arithmetic", cmd: "if true; then let x=1<<3\ncd /x\n3\nfi", expect: "refuse" },
+  { id: "R45", why: "#3051 review: a case arm's cd is a top-level cd", cmd: "case $x in a) cd /x;; esac", expect: "refuse" },
+  { id: "R46", why: "#3051 review: declare -i is arithmetic", cmd: "declare -i n=1<<3\ncd /x\n3", expect: "refuse" },
+
   { id: "A1", why: "a subshell", cmd: "(cd /x && make)", expect: "allow" },
   { id: "A2", why: "a child interpreter", cmd: "bash -c 'cd /x'", expect: "allow" },
   { id: "A3", why: "a double-quoted string", cmd: 'echo "cd /x"', expect: "allow" },
@@ -761,8 +766,8 @@ const MUTATIONS: Mutation[] = [
     replace: "    return null;",
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
-    // assuming "a constant decider reddens everything". Plus R26..R42 (#3051).
-    predicted: 37,
+    // assuming "a constant decider reddens everything". Plus R26..R46 (#3051).
+    predicted: 41,
     witness: "R1",
   },
   {

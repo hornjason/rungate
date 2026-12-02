@@ -215,6 +215,21 @@ interface TopLevelSplit {
   balanced: boolean;
 }
 
+/**
+ * Whether the command so far is one whose arguments are ARITHMETIC, where `<<`
+ * is a shift: `let`, or `declare`/`typeset`/`local` with `-i`, after any
+ * leading keyword (`do let x=1<<3`).
+ */
+function arithmeticBuiltin(current: string): boolean {
+  let t = current.trimStart();
+  for (;;) {
+    const m = /^(\S+)\s+/.exec(t);
+    if (!m || !LEADING_KEYWORDS.has(m[1])) break;
+    t = t.slice(m[0].length);
+  }
+  return /^let\s/.test(t) || /^(declare|typeset|local)\s+(-\S*\s+)*-\S*i/.test(t);
+}
+
 function splitTopLevel(command: string): TopLevelSplit {
   const segments: string[] = [];
   const separators: string[] = [];
@@ -227,6 +242,7 @@ function splitTopLevel(command: string): TopLevelSplit {
   // double quote a `$(` inside one suspended (restored by its `)`).
   const parens: Array<{ arith: boolean; outerQuote: '"' | null }> = [];
   let arithmetic = 0;
+  let brackets = 0; // open `$[`, each also counted in `arithmetic`
   // Openers seen on this line; their bodies start after the next newline.
   let pending: HeredocOpener[] = [];
   // Set when a body never met its terminator, or an opener's line never ended.
@@ -251,7 +267,21 @@ function splitTopLevel(command: string): TopLevelSplit {
       continue;
     }
 
-    if (ch === '<' && !quote && arithmetic === 0 && !/^\s*let\s/.test(current)) {
+    if (ch === '$' && command[i + 1] === '[' && !quote) {
+      // Legacy `$[ … ]` arithmetic: a `<<` inside is a shift.
+      arithmetic++;
+      brackets++;
+      current += '$[';
+      i++;
+      continue;
+    }
+
+    if (ch === ']' && brackets > 0 && !quote) {
+      arithmetic--;
+      brackets--;
+    }
+
+    if (ch === '<' && !quote && arithmetic === 0 && !arithmeticBuiltin(current)) {
       const opener = heredocOpenerAt(command, i);
       if (opener) {
         pending.push(opener);
@@ -307,7 +337,15 @@ function splitTopLevel(command: string): TopLevelSplit {
       if (arith) arithmetic++;
       depth++;
     } else if (ch === ')') {
-      if (depth === 0) underflow = true;
+      if (depth === 0) {
+        // A `)` with nothing open closes a `case` arm: what follows it is a
+        // fresh command, so it is a split point (`a) cd /x` must see `cd`).
+        underflow = true;
+        segments.push(current);
+        separators.push(')');
+        current = '';
+        continue;
+      }
       const closed = parens.pop();
       if (closed?.arith) arithmetic--;
       if (closed?.outerQuote) quote = closed.outerQuote;
