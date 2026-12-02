@@ -54,7 +54,7 @@ export interface RouteScan {
 }
 
 /** Every source file under `root` a route or page could be declared in: no tests, no build output, no declarations. */
-function sourceFiles(root: string, dir = root, out: string[] = []): string[] {
+export function sourceFiles(root: string, dir = root, out: string[] = []): string[] {
   let entries: string[];
   try {
     entries = readdirSync(dir);

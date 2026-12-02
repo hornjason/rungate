@@ -1,0 +1,171 @@
+/**
+ * Covers SC-2816 (SCAFFOLD-DECOMPOSITION-SPEC.md): the generated conformity
+ * test refuses a stale feature manifest, and reports every page, route and
+ * source file that no feature declares or marks shared (ADR-028, #2893).
+ *
+ * `featureManifestReading` is the decider; `runFeatureManifestValidation` is
+ * the describe the generated conformity test calls. The reading is tested
+ * against planted repositories, and the describe is spawned against one so a
+ * stale manifest is seen to turn a real run red, not only a return value.
+ * The criterion ids in the planted files are fixtures, never real ids.
+ */
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+
+import { FEATURE_MANIFEST_PATH, featureManifestReading, type FeatureManifestReading } from "../lib/conformity";
+import { generateConformityTest } from "../lib/scaffold/steps";
+
+setDefaultTimeout(30_000);
+
+const scratch = mkdtempSync(join(tmpdir(), "rungate-2893-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+function plant(files: Record<string, string>): string {
+  const root = mkdtempSync(join(scratch, "repo-"));
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  }
+  return root;
+}
+
+const MANIFEST = {
+  schema: "rungate.feature-manifest/v1",
+  generatedBy: "cat expected-manifest.json",
+  features: [
+    {
+      name: "cases",
+      summary: "Lists cases",
+      entryFiles: ["lib/cases.js"],
+      pages: ["/a"],
+      routes: ["POST /cases"],
+    },
+  ],
+  shared: { files: ["lib/shared.js", "server/app.js", "src/routes.js"], pages: ["/b"], routes: ["GET /health"] },
+};
+
+const TREE: Record<string, string> = {
+  "server/app.js": 'const express = require("express");\nconst app = express();\napp.get("/health", (q, r) => r.send("ok"));\napp.post("/cases", (q, r) => r.send("ok"));\napp.get("/orphan-route", (q, r) => r.send("ok"));\n',
+  "src/routes.js": 'import { createBrowserRouter } from "react-router-dom";\nexport const router = createBrowserRouter([{ path: "/a" }, { path: "/b" }, { path: "/orphan-page" }]);\n',
+  "lib/cases.js": 'import { helper } from "./helper.js";\nexport const cases = helper();\n',
+  "lib/helper.js": "export const helper = () => 1;\n",
+  "lib/shared.js": "export const shared = 2;\n",
+  "lib/stray.js": "export const stray = 3;\n",
+};
+
+const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n";
+
+/** A repository whose manifest on disk is `onDisk` and whose adapter prints `printed`. */
+function repo(onDisk: unknown, printed: unknown = onDisk, extra: Record<string, string> = {}): string {
+  return plant({ ...TREE, [FEATURE_MANIFEST_PATH]: json(onDisk), "expected-manifest.json": json(printed), ...extra });
+}
+
+function reading(root: string): FeatureManifestReading {
+  return featureManifestReading(root);
+}
+
+describe("SC-2816: the feature manifest is held to what its adapter writes now, and to the tree", () => {
+  test("a repository with no manifest has not adopted the feature map: nothing to refuse", () => {
+    expect(reading(plant(TREE)).state).toBe("none");
+  });
+
+  test("a manifest its adapter reproduces byte for byte, naming what the tree holds, is current", () => {
+    const r = reading(repo(MANIFEST));
+    expect(r.state).toBe("current");
+  });
+
+  test("a manifest its adapter no longer reproduces is STALE, and the reading names the adapter command", () => {
+    const changed = { ...MANIFEST, features: [{ ...MANIFEST.features[0], summary: "Lists and closes cases" }] };
+    const r = reading(repo(MANIFEST, changed));
+    expect(r.state).toBe("stale");
+    if (r.state !== "stale") throw new Error("unreachable");
+    expect(r.why).toContain("cat expected-manifest.json");
+  });
+
+  test("two spellings of one manifest are not stale: key order and whitespace are not content", () => {
+    const reordered = JSON.stringify({ shared: MANIFEST.shared, features: MANIFEST.features, generatedBy: MANIFEST.generatedBy, schema: MANIFEST.schema });
+    const root = repo(MANIFEST, MANIFEST, { "expected-manifest.json": reordered });
+    expect(reading(root).state).toBe("current");
+  });
+
+  test("an adapter that cannot run is UNMEASURED, never current: the manifest was not shown fresh", () => {
+    const r = reading(repo({ ...MANIFEST, generatedBy: "exit 3" }));
+    expect(r.state).toBe("unmeasured");
+    if (r.state !== "unmeasured") throw new Error("unreachable");
+    expect(r.unmeasured.join("\n")).toContain("exit 3");
+  });
+
+  test("an adapter that prints something that is not a manifest is UNMEASURED", () => {
+    const r = reading(repo({ ...MANIFEST, generatedBy: "echo not-json" }));
+    expect(r.state).toBe("unmeasured");
+  });
+
+  test("a manifest naming a file, page or route the tree does not hold is refused, every reason listed", () => {
+    const bad = {
+      ...MANIFEST,
+      features: [{ ...MANIFEST.features[0], entryFiles: ["lib/missing.js"], pages: ["/nowhere"], routes: ["GET /nothing"] }],
+    };
+    const r = reading(repo(bad));
+    expect(r.state).toBe("refused");
+    if (r.state !== "refused") throw new Error("unreachable");
+    const all = r.refusals.join("\n");
+    expect(all).toContain("lib/missing.js");
+    expect(all).toContain("/nowhere");
+    expect(all).toContain("GET /nothing");
+  });
+
+  test("a manifest that is not JSON is refused, not skipped", () => {
+    const root = plant({ ...TREE, [FEATURE_MANIFEST_PATH]: "{ not json" });
+    expect(reading(root).state).toBe("refused");
+  });
+
+  test("every page, route and source file no feature declares and no `shared` block holds is reported", () => {
+    const r = reading(repo(MANIFEST));
+    expect(r.state).toBe("current");
+    if (r.state !== "current") throw new Error("unreachable");
+    expect(r.undeclared.pages).toEqual(["/orphan-page"]);
+    expect(r.undeclared.routes).toEqual(["GET /orphan-route"]);
+    // lib/helper.js is declared too: it is reached from the entry file's import.
+    expect(r.undeclared.files).toEqual(["lib/stray.js"]);
+  });
+
+  test("a file declared only by a feature's imports is declared, and one declared nowhere is not", () => {
+    const noShared = { ...MANIFEST, shared: { files: ["server/app.js", "src/routes.js"], pages: ["/b"], routes: ["GET /health"] } };
+    const r = reading(repo(noShared));
+    if (r.state !== "current") throw new Error(`expected current, got ${r.state}`);
+    expect(r.undeclared.files).toEqual(["lib/shared.js", "lib/stray.js"]);
+  });
+});
+
+describe("SC-2816: the generated conformity test runs the check, and a stale manifest turns the run red", () => {
+  test("the generated conformity test imports and calls runFeatureManifestValidation", () => {
+    const text = generateConformityTest("/some/root");
+    expect(text).toContain("runFeatureManifestValidation");
+    expect(text).toContain("runFeatureManifestValidation(ROOT);");
+  });
+
+  function run(root: string): { code: number; out: string } {
+    const suite = join(root, "probe.test.ts");
+    const conformity = join(import.meta.dir, "..", "lib", "conformity");
+    writeFileSync(suite, `import { runFeatureManifestValidation } from ${JSON.stringify(conformity)};\nrunFeatureManifestValidation(${JSON.stringify(root)});\n`);
+    const p = Bun.spawnSync(["bun", "test", suite], { cwd: root, env: { ...process.env, NO_COLOR: "1" } });
+    return { code: p.exitCode ?? -1, out: p.stdout.toString() + p.stderr.toString() };
+  }
+
+  test("a current manifest passes; the same manifest with a changed adapter output fails and names why", () => {
+    const fresh = run(repo(MANIFEST));
+    expect(fresh.out).toMatch(/\b1 pass\b|\b2 pass\b/);
+    expect(fresh.code).toBe(0);
+
+    const changed = { ...MANIFEST, features: [{ ...MANIFEST.features[0], summary: "Changed" }] };
+    const stale = run(repo(MANIFEST, changed));
+    expect(stale.code).not.toBe(0);
+    expect(stale.out).toContain("cat expected-manifest.json");
+  });
+
+  test("a repository with no manifest passes: the check is not asked of one that has not adopted it", () => {
+    expect(run(plant(TREE)).code).toBe(0);
+  });
+});
