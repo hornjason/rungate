@@ -269,6 +269,14 @@ describe("#3224: a filed successor is put on the board before its Criteria cell 
     expect(adds(r.calls)).toHaveLength(3);
     expect(r.stderr).toContain("NOT on the board");
   });
+
+  test("one successor that cannot be added does not stop the next being tried, and the step is still red", () => {
+    const r = run("filed #3426: CRC-F5: a (in P6)\nfiled #3500: CRC-F6: b (in P6)\n", { fail: true });
+    expect(r.code).not.toBe(0);
+    expect(adds(r.calls)).toHaveLength(6);
+    expect(r.stderr).toContain("#3426");
+    expect(r.stderr).toContain("#3500");
+  });
 });
 
 /**

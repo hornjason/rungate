@@ -110,10 +110,16 @@ function successorRun(cli: string, args: string): string {
 function addFiledToBoardRun(): string {
   return [
     'out="$RUNNER_TEMP/criterion-successor.out"',
+    "failed=0",
     `for n in $(sed -n 's/^filed #\\([0-9][0-9]*\\).*/\\1/p' "$out"); do`,
     // The node id is read with the job's own token: the board's token is a
     // project token and may not read this repository's issues.
-    '  content=$(GH_TOKEN="$READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id)',
+    '  content=$(GH_TOKEN="$READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id) || content=""',
+    '  if [ -z "$content" ]; then',
+    '    echo "::error title=Criteria column::could not read the node id of #$n, so it is NOT on the board." >&2',
+    "    failed=1",
+    "    continue",
+    "  fi",
     '  item=""',
     "  for attempt in 1 2 3; do",
     "    item=$(gh api graphql -f project=\"$project\" -f content=\"$content\" -f query='",
@@ -126,10 +132,12 @@ function addFiledToBoardRun(): string {
     "  done",
     '  if [ -z "$item" ]; then',
     '    echo "::error title=Criteria column::addProjectV2ItemById gave no item for #$n after 3 attempts, so it is NOT on the board and its Criteria cell cannot be written." >&2',
-    "    exit 1",
+    "    failed=1",
+    "    continue",
     "  fi",
     '  echo "added #$n to the board"',
     "done",
+    '[ "$failed" = 0 ] || exit 1',
   ].join("\n");
 }
 

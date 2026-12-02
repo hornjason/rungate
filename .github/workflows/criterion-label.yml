@@ -1,4 +1,4 @@
-# generated-sha: 41d27741f4583d42
+# generated-sha: 9cb84956afa5483d
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -146,8 +146,14 @@ jobs:
             [ "$code" -eq 0 ] || exit "$code"
           fi
           out="$RUNNER_TEMP/criterion-successor.out"
+          failed=0
           for n in $(sed -n 's/^filed #\([0-9][0-9]*\).*/\1/p' "$out"); do
-            content=$(GH_TOKEN="$READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id)
+            content=$(GH_TOKEN="$READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq .node_id) || content=""
+            if [ -z "$content" ]; then
+              echo "::error title=Criteria column::could not read the node id of #$n, so it is NOT on the board." >&2
+              failed=1
+              continue
+            fi
             item=""
             for attempt in 1 2 3; do
               item=$(gh api graphql -f project="$project" -f content="$content" -f query='
@@ -160,10 +166,12 @@ jobs:
             done
             if [ -z "$item" ]; then
               echo "::error title=Criteria column::addProjectV2ItemById gave no item for #$n after 3 attempts, so it is NOT on the board and its Criteria cell cannot be written." >&2
-              exit 1
+              failed=1
+              continue
             fi
             echo "added #$n to the board"
           done
+          [ "$failed" = 0 ] || exit 1
 
       - name: Criteria column on the board
         if: ${{ !cancelled() && (steps.successor.outputs.filed == 'true' || steps.sweep.outputs.filed == 'true') }}
