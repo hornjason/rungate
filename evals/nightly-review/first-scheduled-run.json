@@ -11,5 +11,5 @@
   "findingsFile": "first-scheduled-run-findings.json",
   "filesFile": "first-scheduled-run-files.txt",
   "readBy": "gh run download 46811785709 -R hornjason/rungate (artifact nightly-review-46811785709-1), 2026-12-02, #3252",
-  "checkedByHand": "lib/github.ts listCheckRuns (cited at line 1304 in the high finding) requests per_page: 100 once and never reads total_count; checked on main at 143963702 by reading the function, 2026-12-02."
+  "checkedByHand": "lib/github.ts listCheckRuns (cited at line 1304 in the high finding) requests per_page: 100 once and never reads total_count; checked at the reviewed commit 91c46b340 (git show 91c46b340:lib/github.ts, line 1304 is the per_page: 100 call) and on main at 143963702, 2026-12-02."
 }

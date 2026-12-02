@@ -670,11 +670,17 @@ const UNCLAIMED_RATCHET = 150;
 // it, and the ninth-readings describe in test/review-negative-control.test.ts
 // refuses the tick unless an answer-free reading clears #2586's floor
 // (2026-12-01).
-// 241: CRC-N5 (#3252) ticked by `sync-sc-status --only CRC-N5` — the first
+// 241: CRC-B17 (#3111) ticked by `sync-sc-status --only CRC-B17` — the
+// generated AI review tells the review action that the update bot, and no
+// other bot, is allowed, a reading of the generated workflow's `allowed_bots`
+// input that no registered pattern expresses; the CRC-B17 describe in
+// test/ai-review-update-bot.test.ts names it (2026-12-01).
+// 242: CRC-N5 (#3252) ticked by `sync-sc-status --only CRC-N5` — the first
 // scheduled nightly-review run, whose artifact is kept in evals/nightly-review/
 // and read by test/nightly-review-first-run.test.ts; a run is a reading of
 // GitHub's record, which no registered pattern expresses (2026-12-02).
-const CLAIMED_UNBINDABLE = 241;
+
+const CLAIMED_UNBINDABLE = 242;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
