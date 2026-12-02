@@ -1125,7 +1125,9 @@ export const EXIT_READY_UNMEASURED = 4;
 // refused or UNMEASURED lane still hands a coordinator its data; the gate's
 // own message goes to stderr, and the exit code is unchanged.
 if (JSON_MODE) {
-  process.stdout.write(statusJson(view) + "\n");
+  // Awaited: the gate below may `process.exit`, and Bun truncates piped
+  // stdout at 64 KB when it exits right after an unawaited large write.
+  await Bun.write(Bun.stdout, statusJson(view) + "\n");
   console.log = console.error;
 }
 const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
