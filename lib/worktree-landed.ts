@@ -72,13 +72,17 @@ function entryAt(dir: string, commit: string, path: string): string | null {
  * whose entry matches. An absent path matches an absent entry, as at the tip.
  */
 function heldOnMainSince(dir: string, fork: string, base: string, path: string, wanted: string, tip: string): boolean {
-  // Main back at the content the fork point held is a REVERT of the change, not
-  // a later edit on top of it: the work is not on main, so it is not landed.
-  if (entryAt(dir, fork, path) === tip) return false;
+  // Main back at the content the fork point held, at the tip or at any commit
+  // newer than the match, is a REVERT of the change (possibly edited again
+  // after), not an edit on top of it: the work is not on main, so not landed.
+  const original = entryAt(dir, fork, path);
+  if (original === tip) return false;
   const log = git(["-C", dir, "log", "--format=%H", "--no-renames", `-n${HISTORY_DEPTH}`, `${fork}..${base}`, "--", path]);
   if (log.status !== 0) return false;
   for (const commit of log.out.split("\n").filter(Boolean)) {
-    if (entryAt(dir, commit, path) === wanted) return true;
+    const here = entryAt(dir, commit, path);
+    if (here === wanted) return true;
+    if (here === original || here === null) return false;
   }
   return false;
 }

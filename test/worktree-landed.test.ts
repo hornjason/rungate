@@ -116,6 +116,17 @@ describe("#3407: landedOnMain reads content, not ancestry", () => {
     expect(landedOnMain(w.dir, w.head)).toMatchObject({ ok: true, landed: false, differing: ["a.ts"] });
   });
 
+  test("a change main reverted and then edited again is not landed either", () => {
+    const { repo, box } = originAndClone();
+    const w = branchWithChange(repo, box, "reverted-edited", d => writeFileSync(join(d, "a.ts"), "export const a = 2;\n"));
+    squashOnto(repo, "feature/reverted-edited");
+    git(repo, "revert", "--no-edit", "HEAD");
+    writeFileSync(join(repo, "a.ts"), "export const a = 7;\n");
+    git(repo, "commit", "-q", "-am", "edit after the revert");
+    git(repo, "push", "-q", "origin", "main");
+    expect(landedOnMain(w.dir, w.head)).toMatchObject({ ok: true, landed: false, differing: ["a.ts"] });
+  });
+
   test("a path the branch deleted must be absent on main too", () => {
     const { repo, box } = originAndClone();
     const w = branchWithChange(repo, box, "deleter", d => unlinkSync(join(d, "b.ts")));
