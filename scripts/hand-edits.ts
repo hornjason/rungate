@@ -142,6 +142,9 @@ async function readIssueWrites(
   return boardWritesOf({ ...first, timelineItems: { pageInfo: { hasNextPage: false }, nodes: items } });
 }
 
+/** How far GitHub's event feed may invert created_at between neighbours (#3423). */
+export const ORDER_TOLERANCE_MS = 5_000;
+
 /**
  * Issues moved into or out of a family milestone since `since` that are not
  * in it now. Without this, an issue taken out of the payload by hand would
@@ -154,24 +157,36 @@ async function movedSince(
   since: string,
 ): Promise<{ issues: Set<number> } | { why: string }> {
   const moved = new Set<number>();
-  let last: string | null = null;
+  // The oldest time seen so far, in ms. Newest-first means no later event is
+  // newer than it by more than ORDER_TOLERANCE_MS.
+  let floor: number | null = null;
+  const sinceMs = Date.parse(since);
+  let reachedStart = false;
   for (let page = 1; ; page++) {
     const events = await src.repoEvents(page);
     if (!Array.isArray(events)) return { why: "the repository's issue events could not be read" };
-    let older = false;
     for (const e of events as Node[]) {
       const at = typeof e.created_at === "string" ? e.created_at : null;
       if (at === null) return { why: "a repository issue event carried no time" };
-      // The early stop below is only sound newest-first. MEASURED on
-      // 2026-11-18: GET /repos/{owner}/{repo}/issues/events returns newest
-      // first. Checked on every event rather than trusted, so a feed in any
-      // other order refuses instead of ending the read on page 1.
-      if (last !== null && at > last) {
-        return { why: `the repository's issue events are not newest-first (${at} follows ${last}), so where the window starts cannot be found` };
+      // The window start is found by skipping events before `since`, which is
+      // only sound newest-first. MEASURED on 2026-11-18:
+      // GET /repos/{owner}/{repo}/issues/events returns newest first. Checked
+      // on every event rather than trusted, so a feed in any other order
+      // refuses. The read runs to a short page; it does not end on age.
+      // #3423: the feed is ordered by event id, and created_at can invert by
+      // a second between neighbours (2026-11-29T14:10:11Z follows
+      // 2026-11-29T14:10:10Z), so only a jump past the tolerance refuses.
+      const atMs = Date.parse(at);
+      if (Number.isNaN(atMs)) return { why: `a repository issue event carried an unreadable time (${at})` };
+      if (floor !== null && atMs > floor + ORDER_TOLERANCE_MS) {
+        return { why: `the repository's issue events are not newest-first (${at} follows ${new Date(floor).toISOString().replace(".000Z", "Z")}), so where the window starts cannot be found` };
       }
-      last = at;
-      if (at < since) {
-        older = true;
+      floor = floor === null ? atMs : Math.min(floor, atMs);
+      // Skipped when before the window. The read does NOT end here: an event
+      // on a later page may still be out of order, and only reading it can
+      // refuse (#3423 round 2). It ends on a short page.
+      if (atMs < sinceMs) {
+        reachedStart = true;
         continue;
       }
       if (e.event !== "milestoned" && e.event !== "demilestoned") continue;
@@ -179,10 +194,10 @@ async function movedSince(
       const n = (e.issue as Node | null | undefined)?.number;
       if (typeof title === "string" && titles.has(title) && typeof n === "number" && !current.has(n)) moved.add(n);
     }
-    // Newest first, so the first event older than the window ends the read;
-    // a short page is the end of the history.
-    if (older || events.length < 100) break;
+    // A short page is the end of the history.
+    if (events.length < 100) break;
   }
+  if (!reachedStart) return { why: `the repository's issue events ended before ${since}, so the start of the window was never read` };
   return { issues: moved };
 }
 

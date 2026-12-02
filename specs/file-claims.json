@@ -888,6 +888,16 @@
       "issue": 3228
     },
     {
+      "owner": "w/3423-rg-w114",
+      "paths": [
+        "scripts/hand-edits.ts",
+        "test/hand-edits-script.test.ts",
+        "lib/hand-edits.ts",
+        "test/hand-edits.test.ts"
+      ],
+      "issue": 3423
+    },
+    {
       "owner": "w/2923-rg-w110",
       "paths": [
         "lib/scaffold/ai-review-step.ts",
