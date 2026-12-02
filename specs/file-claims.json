@@ -1009,6 +1009,13 @@
         "test/finding-jury.test.ts"
       ],
       "issue": 3441
+    },
+    {
+      "owner": "w/3453-rg-w140",
+      "paths": [
+        "test/filing-workflows-board-membership.test.ts"
+      ],
+      "issue": 3453
     }
   ]
 }
