@@ -21,9 +21,10 @@
  *
  * ## It commits as one author
  *
- * `RUNGATE_UPGRADE_AUTHOR_NAME` is the name the Renovate config lists in
- * `gitIgnoredAuthors` (SC-2823), so Renovate can still rebase the branch
- * rather than treating the extra commit as a human's edit.
+ * `RUNGATE_UPGRADE_AUTHOR_EMAIL` is the address the Renovate config lists in
+ * `gitIgnoredAuthors` (SC-2823; Renovate matches that setting against a
+ * commit author's e-mail), so Renovate can still rebase the branch rather than
+ * treating the extra commit as a human's edit.
  *
  * ## Emitted only where package.json pins rungate
  *
@@ -50,7 +51,7 @@ export const RUNGATE_UPGRADE_JOB = "complete-the-bump";
 /** The secret the consumer stores (ADR-031, "Steps only Jason can take" 3). */
 export const RUNGATE_UPGRADE_TOKEN_SECRET = "RUNGATE_UPGRADE_TOKEN";
 
-/** The commit author; the Renovate config's `gitIgnoredAuthors` names the same one. */
+/** The commit author; the Renovate config's `gitIgnoredAuthors` lists the e-mail. */
 export const RUNGATE_UPGRADE_AUTHOR_NAME = "rungate-upgrade";
 export const RUNGATE_UPGRADE_AUTHOR_EMAIL = "rungate-upgrade@users.noreply.github.com";
 
@@ -115,7 +116,8 @@ if [ "\${HAS_TOKEN:-}" != "true" ]; then
   exit 0
 fi
 # An exact version only: it is what gets run, so it is never a range, a tag or a path.
-if ! printf '%s' "$new" | grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+exact='^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+if ! [[ "$new" =~ $exact ]]; then
   echo "::warning::UNMEASURED — the ${PINNED_PACKAGE} pin is not an exact published version, so there is no version to re-scaffold at and nothing was pushed."
   exit 0
 fi
@@ -140,15 +142,24 @@ echo "push=true" >> "$GITHUB_OUTPUT"
  * Inputs by `env`: `RUNGATE_UPGRADE_TOKEN`, `HEAD_REF`, `GITHUB_REPOSITORY`;
  * `RUNGATE_UPGRADE_PUSH_URL` replaces the target and exists for the test.
  * Never forced: a branch Renovate rebased under this run is theirs, and that
- * push starts a newer run. A rejected push is a warning, not a red.
+ * push starts a newer run, so a non-fast-forward rejection is a warning. Any
+ * other refusal is red: the token is wrong, and a green run would hide that.
  */
 export function buildRungateUpgradePushScript(): string {
   return `url="\${RUNGATE_UPGRADE_PUSH_URL:-https://x-access-token:\${${RUNGATE_UPGRADE_TOKEN_SECRET}}@github.com/\${GITHUB_REPOSITORY}.git}"
 if ! git push -q "$url" HEAD:"refs/heads/$HEAD_REF" 2>push.err; then
   sed "s#\${${RUNGATE_UPGRADE_TOKEN_SECRET}}#***#g" push.err >&2 || true
+  # A branch that moved under the run is a race, and a newer run follows that push.
+  # Any other refusal (a token without Workflows write, an expired one) is a
+  # misconfiguration the owner has to see, so it is red and says what to check.
+  if grep -Eq 'non-fast-forward|fetch first|\(stale info\)' push.err; then
+    rm -f push.err
+    echo "::warning::The branch $HEAD_REF moved while this run re-scaffolded; nothing was forced. A newer run follows a push to it."
+    exit 0
+  fi
   rm -f push.err
-  echo "::warning::The branch $HEAD_REF moved, or refused the push, while this run re-scaffolded; nothing was forced. A newer run follows a push to it."
-  exit 0
+  echo "::error::GitHub refused the push of the re-scaffold to $HEAD_REF. Check that ${RUNGATE_UPGRADE_TOKEN_SECRET} is current and has Contents and Workflows write on this repository; the re-scaffold changes workflow files."
+  exit 1
 fi
 rm -f push.err
 echo "Pushed the re-scaffold to $HEAD_REF."

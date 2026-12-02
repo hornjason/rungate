@@ -403,6 +403,12 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     });
   }
 
+  test("a pin spread over two lines is not a version either", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51\n::error::injected", token: "tok", changes: true });
+    expect(o.out).toContain("::warning::UNMEASURED");
+    expect(o.calls).toBe("");
+  });
+
   test("a pre-release version is a version", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.9.0-beta.1", token: "tok", changes: true });
     expect(o.calls.trim()).toMatch(/^rungate@0\.9\.0-beta\.1 scaffold /);
@@ -411,5 +417,47 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
   test("the token never appears in the run's output", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "s3cr3t-tok-value", changes: true });
     expect(o.out).not.toContain("s3cr3t-tok-value");
+  });
+});
+
+/**
+ * The push step on its own, against a target git refuses for a reason that is
+ * not a race. The target's path carries the token, so git's own error text
+ * would leak it: the step's redaction is what keeps it out of the log, and a
+ * refusal that is not a moved branch is red, not a warning that blames a race.
+ */
+describe("SC-2824: a refused push is red and keeps the token out of the log", () => {
+  test("a push GitHub refuses (a token without Workflows write) fails the step, redacted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-push-"));
+    try {
+      const env = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+      const g = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf-8", env: { ...process.env, ...env } });
+      g("init", "-q");
+      g("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x");
+      const token = "s3cr3t-tok-value";
+      const res = spawnSync("bash", ["-e", "-c", buildRungateUpgradePushScript()], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: dir,
+          ...env,
+          HEAD_REF: "renovate/rungate",
+          GITHUB_REPOSITORY: "fixture/fixture",
+          // git's complaint about this path repeats it verbatim
+          RUNGATE_UPGRADE_PUSH_URL: `/nonexistent/${token}`,
+          RUNGATE_UPGRADE_TOKEN: token,
+        },
+      });
+      const out = `${res.stdout}${res.stderr}`;
+      expect(res.status, out).toBe(1);
+      expect(out).toContain("::error::");
+      expect(out).toContain(RUNGATE_UPGRADE_TOKEN_SECRET);
+      expect(out, "git printed the token's value").not.toContain(token);
+      expect(out, "the redaction ran").toContain("***");
+      expect(out).not.toContain("moved");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
