@@ -337,7 +337,7 @@ export function forbiddenCommandsIn(text: string): string[] {
 const TEXT_ONLY_HEADS = new Set([
   'echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'git', 'cat', 'head', 'tail',
   'ls', 'wc', 'sort', 'uniq', 'diff', 'less', 'more', 'man', 'which', 'type',
-  'whereis', 'gh', 'jq', 'sed', 'awk', 'tr', 'cut', 'stat', 'file', 'basename',
+  'whereis', 'gh', 'jq', 'tr', 'cut', 'stat', 'file', 'basename',
   'dirname', 'realpath', 'test', '[', 'true', 'false', 'read', 'cd', 'pwd',
 ]);
 /** Shells and eval read a heredoc body or string as commands. */
@@ -352,13 +352,17 @@ function runsCommand(bash: string, commands: string[]): boolean {
   const flat = bash.replace(/["']/g, ' ');
   const bounded = (words: string[], text: string): boolean => {
     const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-    return new RegExp(`(^|[\\s;&|(\`/\\\\])${esc}(?![\\w-])`).test(text);
+    return new RegExp(`(^|[\\s;&|(!\`/\\\\])${esc}(?![\\w-])`).test(text);
   };
   return commands.some((c) => {
     const words = c.split(/\s+/);
     if (segments.some((seg) => words.every((w, i) => (i === 0 ? seg[i] : unquote(seg[i] ?? '')) === w))) return true;
     if (shell && bounded(words, flat)) return true;
-    return segments.some((seg) => !TEXT_ONLY_HEADS.has(seg[0]) && bounded(words, seg.map(unquote).join(' ')));
+    return segments.some((seg) => {
+      // git runs its arguments through --exec / -x, an alias or a `!` shell alias.
+      const gitRuns = seg[0] === 'git' && seg.some((w) => /^(--exec(=|$)|-x$|-c$)|alias\.|^['"]?!/.test(w));
+      return (!TEXT_ONLY_HEADS.has(seg[0]) || gitRuns) && bounded(words, seg.map(unquote).join(' ').replace(/["']/g, ' '));
+    });
   });
 }
 
