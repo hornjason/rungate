@@ -103,8 +103,11 @@ describe("SC-2780: scaffold writes specs-placed.yml, and it runs on a push that 
     // biome-ignore lint: the parsed workflow is untyped YAML.
     const steps: any[] = DOC.jobs[SPECS_PLACED_JOB].steps;
     expect(YML).toContain("workflow_dispatch:");
-    // Push-only file: no step carries an `if:` at all that could skip a dispatch.
-    for (const s of steps.filter(x => x.if !== undefined && !/steps\.families\.outputs\.any/.test(String(x.if)))) {
+    // Push-only file: the only `if:` any step carries is the families check, and none names an event.
+    const conditions = steps.filter(x => x.if !== undefined);
+    expect(conditions.length, "the families-gated steps carry an if: — zero means the reading saw nothing").toBeGreaterThan(0);
+    for (const s of conditions) {
+      expect(String(s.if), String(s.name ?? s.uses)).toMatch(/steps\.families\.outputs\.any == 'true'/);
       expect(String(s.if), String(s.name ?? s.uses)).not.toContain("github.event_name");
     }
     expect(YML).toContain("plan-issues --place");

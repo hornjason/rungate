@@ -225,7 +225,8 @@ ${indent(SPECS_CHANGED_STEP(cli).join("\n"))}
 # placement table; nothing here names a spec.
 #
 # SC-2780 (ADR-018 Decision 1): a push to main that changes specs/ runs every
-# opted-in family through the engine, with no command typed by hand.
+# opted-in family through the engine, with no command typed by hand. A person
+# can also start it (#3211): a dispatched run does everything, skipping no gate.
 #
 #   plan-issues --families   which specs are on the board, read at run time
 #   plan-spec                each family's milestones

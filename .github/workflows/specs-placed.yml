@@ -1,10 +1,11 @@
-# generated-sha: 9db2ff9d4bf5fc95
+# generated-sha: c224c8e8e7b905fa
 # Managed by rungate — do not edit. Opt a spec in with
 # board: { scope: active, prefix: <Name> } in its frontmatter and give it a
 # placement table; nothing here names a spec.
 #
 # SC-2780 (ADR-018 Decision 1): a push to main that changes specs/ runs every
-# opted-in family through the engine, with no command typed by hand.
+# opted-in family through the engine, with no command typed by hand. A person
+# can also start it (#3211): a dispatched run does everything, skipping no gate.
 #
 #   plan-issues --families   which specs are on the board, read at run time
 #   plan-spec                each family's milestones
