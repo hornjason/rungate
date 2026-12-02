@@ -805,6 +805,14 @@
         "specs/file-claims.json"
       ],
       "issue": 3386
+    },
+    {
+      "owner": "w/3142-rg-w107",
+      "paths": [
+        "lib/review-circuit-breaker.ts",
+        "test/review-circuit-breaker.test.ts"
+      ],
+      "issue": 3142
     }
   ]
 }
