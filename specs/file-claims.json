@@ -943,6 +943,15 @@
       "issue": 2893
     },
     {
+      "owner": "w/3224-rg-w113",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        "test/criterion-label-workflow.test.ts",
+        ".github/workflows/criterion-label.yml"
+      ],
+      "issue": 3224
+    },
+    {
       "owner": "w/3051-rg-w120",
       "paths": [
         "lib/top-level-cd.ts",
