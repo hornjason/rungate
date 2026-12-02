@@ -10,11 +10,13 @@
  *
  * This is the positive reading for them: every path the worktree's HEAD
  * changed since it left main holds, on `origin/main`, exactly the
- * `<mode> <type> <oid>` triple HEAD holds (`lib/tree-entries.ts`). Content
- * identity, so it is true after a squash merge, where ancestry is not. A path
- * HEAD deleted must be absent on main too. A path main has edited since is
- * matched against the commits that touched it, not only the tip. Anything unreadable is a refusal
- * (`ok: false`), never `landed: true`.
+ * `<mode> <type> <oid>` triple HEAD holds (`lib/tree-entries.ts`) — at the tip,
+ * or at a commit on main that touched the path since the fork (a squash
+ * landed it there and a later commit edited it again). If main went back to
+ * the fork point's content for that path after the match, that is a revert
+ * and the path is not landed. Content identity, so it is true after a squash
+ * merge, where ancestry is not. A path HEAD deleted must be absent on main
+ * too. Anything unreadable is a refusal (`ok: false`), never `landed: true`.
  *
  * It lives in `lib/` because `scripts/worktree-census.ts` may not ask an
  * ancestry question (`test/worktree-census.test.ts`): the three-dot diff below
