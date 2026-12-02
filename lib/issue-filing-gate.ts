@@ -4026,7 +4026,7 @@ export async function filingGate(
   // origin points, which is what `gh` resolves, so that is its key.
   const checkoutOrigin = reading.repo ?? NON_CHECKOUT_RUN;
   const budgetKeyFor = (target: string | null): string =>
-    target === null ? checkoutOrigin : (repoSlug(target) ?? checkoutOrigin);
+    target === null ? checkoutOrigin : (repoSlug(ghRepoTarget(target)) ?? checkoutOrigin);
   const emittedInCommand = new Map<string, number>();
   const repoSpentFor = (key: string): number =>
     (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);

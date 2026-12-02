@@ -16,7 +16,7 @@
  * token-bearing client somewhere harmless.
  */
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { parseFlags } from "../scripts/github-op";
@@ -376,6 +376,22 @@ describe("#137: scripts/github-op.ts performs the GitHub write the prompt used t
     expect(exitCode).toBe(0);
     expect(JSON.parse(stdout)).toEqual({ number: 99, html_url: "https://x/99" });
     expect(captured[0].body).toEqual({ title: "Phase 2", body: "split out", labels: ["p2-this-week"] });
+  });
+
+  test("issue-create writes its ledger row with the repository it files into, so the repository budget counts it (#3286)", async () => {
+    reset();
+    stub("POST", "/repos/owner/name/issues", { number: 99, html_url: "https://x/99" });
+    const scratch = filingScratch();
+    const { exitCode } = await runOp([
+      "issue-create", "--repo", "owner/name", "--title", "T", "--body", "b",
+      "--project-root", scratch.root,
+    ], scratch.env);
+    expect(exitCode).toBe(0);
+    const rows = readFileSync(scratch.env.RUNGATE_FINDING_LEDGER, "utf8")
+      .split("\n").filter(Boolean).map(l => JSON.parse(l));
+    expect(rows.length, "the reservation was written").toBeGreaterThan(0);
+    // The slug is the one the CLI door keys by.
+    expect(rows.every(r => r.origin === "owner/name"), "every row names the target repository").toBe(true);
   });
 
   test("issue-get reports labels as plain names", async () => {

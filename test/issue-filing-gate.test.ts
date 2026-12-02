@@ -4278,6 +4278,25 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(r.rows[0].origin, "the row names the repository it was counted against").toBe("someone/else");
   });
 
+  test("FG-317: a HOST/OWNER/REPO spelling of --repo is charged to the repository it lands in (#3286)", async () => {
+    const spent: FilingLedgerRow[] = [];
+    for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
+      spent.push({ ...landed(`far-${i}`), key: `b.${i}/${AT}/0${INTENT_KEY_SUFFIX}`, origin: "hornjason/pai-harness" });
+    }
+    const elsewhere: RemoteReading = { url: "https://github.com/owner/a.git", error: null, missing: false };
+    const r = await filingGate(`${second} --repo github.com/hornjason/pai-harness`, {
+      projectRoot: freshRun(),
+      now: AT,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => spent,
+      appendLedger: () => true,
+      readTarget: async () => onPr,
+      readRemote: () => elsewhere,
+    });
+    expect(r.rows[0].refusal, "the target's budget is spent, whatever the checkout's origin").toBe("OVER_CAP");
+    expect(r.rows[0].origin).toBe("hornjason/pai-harness");
+  });
+
   test("FG-316: the repository budget is the 24h window, and a released reservation gives its place back", async () => {
     const spent: FilingLedgerRow[] = [];
     for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {

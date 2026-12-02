@@ -67,6 +67,7 @@ import { commitSubject } from "../lib/commit-subject";
 import {
   committedConfigUnmeasuredNote,
   filingBatch,
+  ghRepoTarget,
   committedFilingCap,
   ledgerPath,
   readLedgerRows,
@@ -74,10 +75,12 @@ import {
   releaseAllowance,
   RUN_WINDOW_MS,
   reserveAllowance,
+  NON_CHECKOUT_RUN,
   runIdFor,
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
 import { UNFILED_ID } from "../lib/finding-arbiter";
+import { repoSlug } from "../lib/worktree-repo";
 import { gitCommittedFiles, readCommittedConfig } from "../lib/config-loader";
 
 /**
@@ -115,7 +118,7 @@ import { gitCommittedFiles, readCommittedConfig } from "../lib/config-loader";
  * the cap acquires a third door. A planned filing goes through the CLI
  * path, where `plannedFiling` reads `origin/main`.
  */
-function reserveFiling(title: string, projectRoot: string): FilingDecision {
+function reserveFiling(title: string, projectRoot: string, repo: string): FilingDecision {
   const reading = runIdFor(projectRoot);
   if (reading.run === null) {
     throw new Error(
@@ -171,6 +174,9 @@ function reserveFiling(title: string, projectRoot: string): FilingDecision {
     // the ledger that nothing adjudicated.
     exemption: null,
     run,
+    // The repository the issue lands in, so the repository-wide budget counts
+    // this filing (#3286). `--repo` is the target, as for the CLI door.
+    origin: repoSlug(ghRepoTarget(repo)) ?? reading.repo ?? NON_CHECKOUT_RUN,
   };
 
   const outcome = reserveAllowance(row, run, {
@@ -501,7 +507,7 @@ export async function run(command: string, flags: Flags): Promise<unknown> {
         // Required, with no fallback to cwd, for the reason `gate` has no
         // default: a silent wrong answer here is a cap measured against the
         // wrong denominator, and nothing downstream could tell.
-        () => reserveFiling(title, required(flags, "project-root")),
+        () => reserveFiling(title, required(flags, "project-root"), repo),
       );
       return { number: data.number, html_url: data.html_url };
     }

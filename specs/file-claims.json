@@ -819,15 +819,6 @@
       "issue": 3386
     },
     {
-      "owner": "w/3286-rg-w100",
-      "paths": [
-        "lib/issue-filing-gate.ts",
-        "test/issue-filing-gate.test.ts",
-        "docs/adr/ADR-038-filing-budget-per-repository.md"
-      ],
-      "issue": 3286
-    },
-    {
       "owner": "w/3252-rg-w101",
       "paths": [
         "evals/nightly-review/first-scheduled-run.json",
@@ -849,6 +840,19 @@
         "test/ai-review-plan-evidence.test.ts"
       ],
       "issue": 3228
+    },
+    {
+      "owner": "w/3286-rg-w100",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "test/issue-filing-gate.test.ts",
+        "docs/adr/ADR-038-filing-budget-per-repository.md",
+        "scripts/github-op.ts",
+        "test/github-op.test.ts",
+        "specs/sc-reservations.json",
+        "specs/file-claims.json"
+      ],
+      "issue": 3286
     }
   ]
 }
