@@ -326,30 +326,38 @@ export function forbiddenCommandsIn(text: string): string[] {
  * rebuild`; a quoted argument is not a command either.
  */
 /**
- * Launchers that run a string or another command this parser does not follow
- * (`bash -c '…'`, `timeout 5 make rebuild`, a heredoc fed to a shell). A
- * segment led by one falls back to the old reading: the forbidden words as a
- * word-bounded run anywhere in the call, quotes ignored. Closing the class
- * this way beats listing launchers one review round at a time (#3044).
+ * Commands whose arguments are text, never a command to run: a forbidden word
+ * after one is quoted or data (`grep rm lib/`, `git rm z`, `echo rm`). Every
+ * OTHER head may launch its arguments (`npx make rebuild`, `docker exec app
+ * make rebuild`, `bash -c '…'`), and this parser cannot list the launchers, so
+ * a segment led by anything outside this set falls back to the old reading:
+ * the forbidden words as a word-bounded run in the segment, quotes ignored.
+ * The default is the safe direction for a never-directive (#3044).
  */
-const OPAQUE_LAUNCHERS = new Set([
-  'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'source', '.', 'exec',
-  'timeout', 'nice', 'ionice', 'stdbuf', 'nohup', 'setsid', 'time', 'watch',
-  'ssh', 'chroot', 'unbuffer', 'script', 'parallel', 'doas', 'su', 'flock',
+const TEXT_ONLY_HEADS = new Set([
+  'echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'git', 'cat', 'head', 'tail',
+  'ls', 'wc', 'sort', 'uniq', 'diff', 'less', 'more', 'man', 'which', 'type',
+  'whereis', 'gh', 'jq', 'sed', 'awk', 'tr', 'cut', 'stat', 'file', 'basename',
+  'dirname', 'realpath', 'test', '[', 'true', 'false', 'read', 'cd', 'pwd',
 ]);
+/** Shells and eval read a heredoc body or string as commands. */
+const SHELL_HEADS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'source', '.']);
 
 const unquote = (w: string): string => w.replace(/^(["'])(.*)\1$/, '$2');
 
 function runsCommand(bash: string, commands: string[]): boolean {
   const segments = commandWordSegments(bash);
-  const opaque = segments.some((seg) => OPAQUE_LAUNCHERS.has(seg[0]));
+  const shell = segments.some((seg) => SHELL_HEADS.has(seg[0]));
   const flat = bash.replace(/["']/g, ' ');
+  const bounded = (words: string[], text: string): boolean => {
+    const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+    return new RegExp(`(^|[\\s;&|(\`/\\\\])${esc}(?![\\w-])`).test(text);
+  };
   return commands.some((c) => {
     const words = c.split(/\s+/);
     if (segments.some((seg) => words.every((w, i) => (i === 0 ? seg[i] : unquote(seg[i] ?? '')) === w))) return true;
-    if (!opaque) return false;
-    const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-    return new RegExp(`(^|[\\s;&|(\`/\\\\])${esc}(?![\\w-])`).test(flat);
+    if (shell && bounded(words, flat)) return true;
+    return segments.some((seg) => !TEXT_ONLY_HEADS.has(seg[0]) && bounded(words, seg.map(unquote).join(' ')));
   });
 }
 

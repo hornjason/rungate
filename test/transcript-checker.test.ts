@@ -331,6 +331,10 @@ describe("#3044: a NEVER directive matches at command-word boundaries", () => {
     expect(statusOf(RM, "bash -c '\\rm -rf x'")).toBe("VIOLATED");
     expect(statusOf(RM, 'sh -c "/bin/rm z"')).toBe("VIOLATED");
     expect(statusOf(RM, "sudo --user root rm z")).toBe("VIOLATED");
+    expect(statusOf(MK, "npx make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "docker exec app make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "uv run make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, 'grep "make rebuild" notes.md')).toBe("FOLLOWED");
     expect(statusOf(MK, 'bash script.sh "make rebuilder"')).toBe("FOLLOWED");
   });
 
