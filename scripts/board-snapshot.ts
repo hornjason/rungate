@@ -260,6 +260,13 @@ export interface ProducedSnapshot {
    */
   closedBlockers: number[];
   /**
+   * The blockers the API ANSWERED as OPEN that are not on the board (#3415):
+   * real, open issues with no milestone or queue label — a release, say. An
+   * edge to one is true, so it resolves. Only numbers the API answered:
+   * a number it said nothing about is a typo and is on neither list.
+   */
+  openBlockers: number[];
+  /**
    * The work-queue label from `board.queueLabel`, or `null` when the
    * project configures none. Resolved HERE because `board-conformance`
    * must stay free of relative imports — its mutation battery copies it
@@ -899,6 +906,18 @@ export async function main(
     return REFUSAL_EXIT;
   }
   const named = unresolved.filter(n => (states.get(n) ?? "OPEN") !== "OPEN");
+  // #3415: an engine issue's blocker that is a real OPEN issue and not itself
+  // an engine issue — a release with no milestone, say. Two sources, neither a
+  // typo: a number already in `known` (the open read returned it, and the
+  // engine population did not), and one the API ANSWERED open — answered, not
+  // absent, because absent is how a typo comes back.
+  const engineNumbers = new Set(engine.map(i => i.number));
+  const openOffBoard = [
+    ...new Set([
+      ...engine.flatMap(i => i.blockedBy).filter(n => known.has(n) && !engineNumbers.has(n)),
+      ...unresolved.filter(n => states.get(n) === "OPEN"),
+    ]),
+  ];
 
   // The board's Criteria column — item B4.
   //
@@ -1143,6 +1162,7 @@ export async function main(
     phases: actions.map(a => ({ phase: a.phase, criteria: a.criteria, milestoneState: a.action })),
     issues: snapshotIssues,
     closedBlockers: [...named].sort((a, b) => a - b),
+    openBlockers: [...openOffBoard].sort((a, b) => a - b),
     queueLabel: readQueueLabel(root),
     criteria: criterionCoverage(content, snapshotIssues, columnRead),
     ...placements,

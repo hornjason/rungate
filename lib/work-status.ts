@@ -669,11 +669,12 @@ function heldOutBy(labels: readonly string[]): string[] {
 /**
  * The two naming lines every reader of the Ready scope prints (SC-2831): the
  * unplaced cards the scope lets in, in the order Ready would pull them, and the
- * cards held out with their label. `work-status` and `board-ready` both print
- * through this, so neither can say a count where the other names the cards.
- * That shares the FORMAT only: which cards each reader names still differs
- * (board-ready names its movers; an unplaced card already in Ready is named by
- * work-status alone), and unifying that is #3409.
+ * cards held out with their label. `work-status`, `board-ready`
+ * and `board-mirror` all print through this, so none can say a count where
+ * another names the cards. Each feeds it the pickable cards (open, unclaimed,
+ * unblocked) it can see — the movers and the cards already in Ready (#3409).
+ * `work-status` sees every open issue; the two writers see the board's cards,
+ * and `board-ready` on a fan-out run only the freed dependents and Ready.
  * Either list empty prints nothing for it.
  */
 export function namedScopeLines(
@@ -695,6 +696,20 @@ export function namedScopeLines(
     );
   }
   return lines;
+}
+
+/**
+ * `honoured` plus the Ready incumbents that carry the expedite label. The
+ * writer keeps such a card in Ready (`incumbentDecisions`), so the naming must
+ * not print it as held out; `honoured` alone is built from movers (#3409).
+ */
+export function honouredWithKeptExpedited(
+  honoured: ReadonlySet<number>,
+  readyIncumbents: readonly { number: number; labels: readonly string[] }[],
+  expediteLabel: string | null,
+): ReadonlySet<number> {
+  if (expediteLabel === null) return honoured;
+  return new Set([...honoured, ...readyIncumbents.filter(c => c.labels.includes(expediteLabel)).map(c => c.number)]);
 }
 
 /**
@@ -749,18 +764,6 @@ export function readyScopeLines(
   ];
   lines.push(...namedScopeLines(unplaced.map(r => r.number), heldOut));
   return { drawn, heldOut, lines };
-}
-
-/**
- * The lines `board-mirror --ready` prints for cards the scope held out of this
- * run's promotions — each with the label that holds it, so the reader never
- * has to guess why an eligible card waits.
- */
-export function waitingLines(waiting: readonly { number: number; labels: readonly string[] }[]): string[] {
-  return waiting.map(
-    w =>
-      `    #${w.number} eligible but held out: it is unplaced and carries ${heldOutBy(w.labels).join(" and ")} (ADR-035)`,
-  );
 }
 
 /**

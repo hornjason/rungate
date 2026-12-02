@@ -13,6 +13,20 @@
 # schedule: a change is what fires it, and a cron is what this repository is
 # removing (board-conformance.yml says why).
 #
+# NO `workflow_run` (#3385). It once re-ran this when one of the three Board
+# workflows finished, so a Ready-lane write (which fires no event this
+# workflow can hear: the projects_v2_item trigger exists only for organisation-owned
+# projects, and this board is user-owned) reached the
+# view at once. Measured 2026-12-01: 168 of 230 runs in 2.09h came from it, 206
+# of the 230 were cancelled by the group below, and one read costs about 8
+# GraphQL and 22 REST calls on rungate-bot's token, the pool every v2
+# coordinator, worker and shepherd shares. It ran out three times, and dispatch
+# was refused while it was out. A Ready-lane change now reaches the view on the
+# next push to main or the next issue event listed below, both frequent here,
+# or on `workflow_dispatch`. The same holds for open pull requests (In progress,
+# Needs a decision): there is no pull_request trigger, so one shows at the next
+# of those. `test/status-issue-workflow.test.ts` pins this.
+#
 # CREDENTIALS, per ADR-013. Reading needs the board token (the Ready lane and
 # board-conformance read a ProjectV2 board, which GITHUB_TOKEN cannot see), so
 # the read step holds RUNGATE_PROJECT_TOKEN and writes nothing; an empty
@@ -37,16 +51,6 @@ on:
     branches: [main]
   issues:
     types: [closed, reopened, milestoned, demilestoned, labeled, unlabeled, assigned, unassigned]
-  # Ready is written by these three, with the board token, and a board write
-  # fires no event this workflow can listen for (GitHub Actions has no
-  # ProjectV2 item trigger). So it re-reads when one of them finishes (AI
-  # review of #2103), instead of waiting for the next unrelated change.
-  workflow_run:
-    workflows:
-      - "Board — keep Ready full from the events the repo already emits"
-      - "Board — one decider writes every lane"
-      - "Board — reconcile every card against GitHub"
-    types: [completed]
   workflow_dispatch:
 
 permissions:

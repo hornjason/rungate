@@ -69,7 +69,7 @@ import {
   specPathSweep,
 } from "../lib/board-mirror";
 import { placementCoverage } from "../lib/spec-placement";
-import { placementCell, waitingLines } from "../lib/work-status";
+import { honouredWithKeptExpedited, placementCell, scopeNamingLines } from "../lib/work-status";
 
 /**
  * THE one non-zero exit, so `test/board-mirror.test.ts` can build a mutant
@@ -327,6 +327,43 @@ export function scopeDemotions<
     if (d.demote) out.push({ item: byNumber.get(d.number)!, to: d.to });
   }
   return out;
+}
+
+/**
+ * The unplaced cards, and the held-out ones, `--ready` names (SC-2831, #3409).
+ *
+ * Every open, unclaimed, unblocked card — the movers AND the cards already in
+ * Ready, which a changes-only reading never named — through the one scope and
+ * the one builder `work-status` and `board-ready` print through. `isReady` is the pickable test, the same one that
+ * decides who may enter.
+ */
+export function mirrorNamingLines(
+  writable: readonly {
+    number: number;
+    status: string;
+    state: string;
+    blockedByOpen: number;
+    blockersRead?: boolean;
+    assignees: number;
+    milestone: string | null;
+    labels: readonly string[];
+  }[],
+  active: ActiveMilestone,
+  enginePrefix: string | null,
+  honoured: ReadonlySet<number>,
+  expediteLabel: string | null = null,
+): string[] {
+  // Only a card this command may move: one in In progress / In review is not
+  // eligible for Ready, and the writer would leave it where it is.
+  const pickable = writable.filter(
+    i => i.blockersRead !== false && isReady(i) && MAY_OVERWRITE.includes(i.status),
+  );
+  const named = honouredWithKeptExpedited(
+    honoured,
+    pickable.filter(i => i.status === READY),
+    expediteLabel,
+  );
+  return scopeNamingLines(scopedCandidates(pickable, active, named), enginePrefix, named);
 }
 
 /**
@@ -780,6 +817,9 @@ export async function main(argv: string[]): Promise<number> {
 
   const { writable, occupied } = readyPopulation(items);
   const readyChanges = writable
+    // A card whose blocker count was not read is UNMEASURED, not unblocked:
+    // its 0 is a default, so it is neither promoted nor demoted here.
+    .filter(i => i.blockersRead !== false)
     .map(i => ({ item: i, to: isReady(i) ? READY : BACKLOG }))
     .filter(c => c.to !== c.item.status);
   // #2007: an incumbent outside the focus, which `isReady` alone keeps. A card
@@ -900,9 +940,7 @@ export async function main(argv: string[]): Promise<number> {
         `\n  Ready lane — unblocked and unclaimed; placed phases first, then unplaced work (SC-2741, ADR-035)`,
       );
       console.log(`    Focus: ${active.why}`);
-      for (const line of waitingLines(outOfScope.map(c => ({ number: c.item.number, labels: c.item.labels })))) {
-        console.log(line);
-      }
+      for (const line of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(`  ${line}`);
       console.log(`    depth: ${cap ?? "UNMEASURED"}. ${selection.why}`);
       // Under `--ready` only (#1962, round 2): this run did attempt a Ready
       // promotion, so a refusal here is a true statement about it.
