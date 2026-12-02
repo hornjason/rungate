@@ -942,6 +942,15 @@
       "issue": 3409
     },
     {
+      "owner": "w/3044-rg-w119",
+      "paths": [
+        "lib/transcript-checker.ts",
+        "lib/top-level-cd.ts",
+        "test/transcript-checker.test.ts"
+      ],
+      "issue": 3044
+    },
+    {
       "owner": "w/2942-rg-w117",
       "paths": [
         "workflows/ship.js",
