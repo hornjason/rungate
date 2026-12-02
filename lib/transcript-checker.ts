@@ -325,11 +325,31 @@ export function forbiddenCommandsIn(text: string): string[] {
  * substring match graded `perform` as `rm` and `make rebuild-docs` as `make
  * rebuild`; a quoted argument is not a command either.
  */
+/**
+ * Launchers that run a string or another command this parser does not follow
+ * (`bash -c '…'`, `timeout 5 make rebuild`, a heredoc fed to a shell). A
+ * segment led by one falls back to the old reading: the forbidden words as a
+ * word-bounded run anywhere in the call, quotes ignored. Closing the class
+ * this way beats listing launchers one review round at a time (#3044).
+ */
+const OPAQUE_LAUNCHERS = new Set([
+  'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'source', '.', 'exec',
+  'timeout', 'nice', 'ionice', 'stdbuf', 'nohup', 'setsid', 'time', 'watch',
+  'ssh', 'chroot', 'unbuffer', 'script', 'parallel', 'doas', 'su', 'flock',
+]);
+
+const unquote = (w: string): string => w.replace(/^(["'])(.*)\1$/, '$2');
+
 function runsCommand(bash: string, commands: string[]): boolean {
   const segments = commandWordSegments(bash);
+  const opaque = segments.some((seg) => OPAQUE_LAUNCHERS.has(seg[0]));
+  const flat = bash.replace(/["']/g, ' ');
   return commands.some((c) => {
     const words = c.split(/\s+/);
-    return segments.some((seg) => words.every((w, i) => seg[i] === w));
+    if (segments.some((seg) => words.every((w, i) => (i === 0 ? seg[i] : unquote(seg[i] ?? '')) === w))) return true;
+    if (!opaque) return false;
+    const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+    return new RegExp(`(^|[\\s;&|(\`])${esc}(?![\\w-])`).test(flat);
   });
 }
 

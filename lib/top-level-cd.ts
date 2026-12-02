@@ -309,7 +309,20 @@ function shellWords(text: string): string[] {
 
 /** The text of every `$(...)` and backtick substitution outside single quotes. */
 function substitutionsIn(text: string): string[] {
-  const bare = text.replace(/'[^']*'/g, "''");
+  // Blank single-quoted text only outside double quotes: the apostrophe in
+  // "don't $(rm z) it's" is not a quote.
+  let bare = '';
+  let dq = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' && i + 1 < text.length) { bare += ch + text[++i]; continue; }
+    if (ch === '"') dq = !dq;
+    if (ch === "'" && !dq) {
+      const end = text.indexOf("'", i + 1);
+      if (end > 0) { bare += "''"; i = end; continue; }
+    }
+    bare += ch;
+  }
   return [
     ...[...bare.matchAll(/\$\(([^()]*)\)/g)].map((m) => m[1]),
     ...[...bare.matchAll(/`([^`]*)`/g)].map((m) => m[1]),
@@ -335,7 +348,8 @@ export function commandWordSegments(command: string): string[][] {
     const text = segment.trim();
     for (const inner of substitutionsIn(text)) out.push(...commandWordSegments(inner));
     if (text.startsWith('(')) {
-      out.push(...commandWordSegments(text.replace(/^\(+/, '').replace(/\)+$/, '')));
+      const group = /^\(+([^)]*)\)/.exec(text);
+      out.push(...commandWordSegments(group ? group[1] : text.replace(/^\(+/, '').replace(/\)+$/, '')));
       continue;
     }
     const tokens = shellWords(text);
@@ -361,8 +375,9 @@ export function commandWordSegments(command: string): string[][] {
     const words = [commandName(tokens[i]), ...tokens.slice(i + 1)];
     out.push(words);
     if (words[0] === 'find') {
-      const at = words.findIndex((w) => /^-(exec|execdir|ok|okdir)$/.test(w));
-      if (at >= 0) {
+      // Every -exec/-ok runs its command, not only the first.
+      for (let at = 0; at < words.length; at++) {
+        if (!/^-(exec|execdir|ok|okdir)$/.test(words[at])) continue;
         const rest = words.slice(at + 1);
         const end = rest.findIndex((w) => w === ';' || w === '\\;' || w === '+');
         out.push(...commandWordSegments((end >= 0 ? rest.slice(0, end) : rest).join(' ')));

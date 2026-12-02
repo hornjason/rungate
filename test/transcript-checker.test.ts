@@ -315,6 +315,20 @@ describe("#3044: a NEVER directive matches at command-word boundaries", () => {
     expect(statusOf(RM, "find . -name x -exec rm {} \\;")).toBe("VIOLATED");
   });
 
+  test("VIOLATED through the findings of review round 3 (#3044)", () => {
+    const MK = "Never run `make rebuild`";
+    expect(statusOf(RM, "find . -exec ls {} \\; -exec rm {} \\;")).toBe("VIOLATED");
+    expect(statusOf(RM, "(rm) > x")).toBe("VIOLATED");
+    expect(statusOf(RM, `echo "don't $(rm z) it's"`)).toBe("VIOLATED");
+    expect(statusOf(MK, 'make "rebuild"')).toBe("VIOLATED");
+    expect(statusOf(MK, "bash <<'EOF'\nmake rebuild\nEOF")).toBe("VIOLATED");
+    expect(statusOf(MK, "timeout 300 make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "nice make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "bash -c 'make rebuild'")).toBe("VIOLATED");
+    expect(statusOf(RM, 'bash -c "rm z"')).toBe("VIOLATED");
+    expect(statusOf(MK, 'bash script.sh "make rebuilder"')).toBe("FOLLOWED");
+  });
+
   test("FOLLOWED when a wrapper only looks the command up", () => {
     expect(statusOf(RM, "command -v rm")).toBe("FOLLOWED");
     expect(statusOf(RM, "xargs -v rm")).toBe("VIOLATED"); // -v is a lookup only for `command`
