@@ -101,10 +101,9 @@ const CHECKED_SC_BASELINE = 261;
  * halves sum to 374 (150 + 224). 400 is 19 above the live 381 and 26 above
  * that sum, the margin #1718, #2045 and #2495 chose.
  *
- * 400 -> 420 on 2026-12-02 (#3114). Honest ticks since brought the live count
- * to 400, and ticking SC-2824, proved by `test/rungate-upgrade-workflow.test.ts`,
- * took it to 401. 420 is 19 above the live 401, the margin #1718, #2045,
- * #2495 and #2924 chose.
+ * 400 -> 420 on 2026-12-02 (#2923). Ticking CRC-B14 and SC-2831 took the live
+ * count to 401; the halves now sum to 394 (150 + 244). 420 is 19 above 401.
+ * Ticking SC-2824 (#3114) took it to 402; 420 is 18 above.
  */
 const UNMATCHED_BACKSTOP = 420;
 function specFiles(): string[] {
