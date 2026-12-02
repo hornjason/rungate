@@ -22,7 +22,9 @@
 # coordinator, worker and shepherd shares. It ran out three times, and dispatch
 # was refused while it was out. A Ready-lane change now reaches the view on the
 # next push to main or the next issue event listed below, both frequent here,
-# or on `workflow_dispatch`. `test/status-issue-workflow.test.ts` pins this.
+# or on `workflow_dispatch`. The same holds for open pull requests (In progress,
+# Needs a decision): there is no pull_request trigger, so one shows at the next
+# of those. `test/status-issue-workflow.test.ts` pins this.
 #
 # CREDENTIALS, per ADR-013. Reading needs the board token (the Ready lane and
 # board-conformance read a ProjectV2 board, which GITHUB_TOKEN cannot see), so
