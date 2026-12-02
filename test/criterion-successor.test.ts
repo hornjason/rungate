@@ -603,6 +603,26 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     expect(r.out).toMatch(/leave TST-1: #12 was closed as not planned/);
   });
 
+  test("#3351: a duplicate close event after a completed one is skipped, so the completed close decides and a successor is filed", async () => {
+    const created: { body: string }[] = [];
+    const api: SuccessorGitHub = {
+      specOnDefaultBranch: async () => SPEC,
+      issue: async () => ({ number: 20, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: "duplicate", closedAt: "2026-11-22T00:00:00Z", authorAssociation: "OWNER", authorIsBot: false }),
+      openIssues: async () => [],
+      milestones: async () => MILESTONES,
+      closedIssues: async () => [{ number: 7, title: "TST-1", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "completed", ...OWNER }],
+      createIssue: async (_r, i) => {
+        created.push(i);
+        return 400;
+      },
+    };
+    const r = await run(["--issue", "20", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.length, r.out).toBe(1);
+    expect(created[0]!.body).toContain("#7");
+    expect(r.out).not.toMatch(/leave TST-1/);
+  });
+
   test("#3351: the close event of an issue closed as not planned files no successor", async () => {
     for (const [reason, filed] of [["not_planned", 0], ["completed", 1], [null, 1], ["duplicate", 0]] as const) {
       const created: { title: string; body: string; milestone: number }[] = [];
