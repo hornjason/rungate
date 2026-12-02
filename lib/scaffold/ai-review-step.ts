@@ -4172,8 +4172,9 @@ export function buildKeepExecutionScript(k: number): string {
  * with no `execution_file` output and no kept draft, in a round whose mode is
  * not `none` (an empty mode is not known to be anything, so it is not retried
  * either). Only one spare exists, so a second early failure is reported as it
- * is today. A run that reached the model and failed, or was cancelled, never
- * qualifies.
+ * is today. A cancelled run never qualifies. A run that failed with no
+ * execution file qualifies even if it reached the model: absence of the file
+ * is the only signal there is (CRC-B14 residual, specs/CODE-REVIEW-CONVERGENCE-SPEC.md).
  *
  * Outputs `retry_for` (the position, or empty) and `prompt`: the reviewer's
  * own prompt when there is a run to repeat, and empty when there is not, which
@@ -14355,10 +14356,10 @@ export function buildReviewRunStep(
     indented(baseline, indent) +
     indented(sealInputs, indent) +
     // CRC-B11 (#2648): run, keep its execution file, three times; then the
-    // merge writes the round's payload. Every run but the last is followed by
-    // a drift check of its own (#2674), and the drift step after the merge
-    // checks the last, so an edit one run made is refused before a later run
-    // can revert it, whichever run made it.
+    // merge writes the round's payload. Every run is followed by a drift check
+    // of its own (#2674), and the drift step after the merge checks the spare,
+    // so an edit one run made is refused before a later run can revert it,
+    // whichever run made it.
     AI_REVIEW_ACTION_STEP_IDS.map(
       (_, i) =>
         indented(reviewRun(i + 1), indent) +
