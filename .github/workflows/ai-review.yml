@@ -1,4 +1,4 @@
-# generated-sha: a3c248e328572559
+# generated-sha: c8699df29cb77723
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -2192,7 +2192,7 @@ jobs:
           fi
 
           if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
-            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. Paths: $(escape_annotation "${added}")" >&2
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
             exit 1
           fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
@@ -2959,7 +2959,7 @@ jobs:
           fi
 
           if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
-            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. Paths: $(escape_annotation "${added}")" >&2
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
             exit 1
           fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
@@ -3726,7 +3726,7 @@ jobs:
           fi
 
           if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
-            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. Paths: $(escape_annotation "${added}")" >&2
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
             exit 1
           fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
@@ -3761,12 +3761,12 @@ jobs:
             done
           fi
           if [ -n "$retry" ]; then
-            if [ -z "${AI_REVIEW_FINDINGS_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_FINDINGS_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
-            if [ -z "${AI_REVIEW_ROUND_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_ROUND_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
-            if [ -z "${AI_REVIEW_INTENT_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_INTENT_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
-            if [ -z "${AI_REVIEW_CARRY_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_CARRY_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
-            if [ -z "${AI_REVIEW_CHANGED_FILES_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_CHANGED_FILES_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
-            if [ -z "${AI_REVIEW_PLAN_EVIDENCE_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_PLAN_EVIDENCE_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
+            if [ -n "$retry" ] && [ -z "${AI_REVIEW_FINDINGS_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_FINDINGS_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
+            if [ -n "$retry" ] && [ -z "${AI_REVIEW_ROUND_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_ROUND_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
+            if [ -n "$retry" ] && [ -z "${AI_REVIEW_INTENT_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_INTENT_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
+            if [ -n "$retry" ] && [ -z "${AI_REVIEW_CARRY_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_CARRY_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
+            if [ -n "$retry" ] && [ -z "${AI_REVIEW_CHANGED_FILES_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_CHANGED_FILES_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
+            if [ -n "$retry" ] && [ -z "${AI_REVIEW_PLAN_EVIDENCE_PATH:-}" ]; then echo "::warning title=AI review re-run::no path for AI_REVIEW_PLAN_EVIDENCE_PATH, so run $retry is not run again and is reported as it failed"; retry=""; fi
           fi
           printf 'retry_for=%s\n' "$retry" >> "${GITHUB_OUTPUT}"
           if [ -z "$retry" ]; then
@@ -4795,7 +4795,7 @@ jobs:
           fi
 
           if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
-            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. Paths: $(escape_annotation "${added}")" >&2
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. This is the check after the spare run (CRC-B14), which failed too: no further run exists. Paths: $(escape_annotation "${added}")" >&2
             exit 1
           fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2

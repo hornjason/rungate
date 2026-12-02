@@ -28,6 +28,9 @@ interface FakeIssue {
 }
 
 /** A board: milestones with their issues, each issue's timeline, and the repo's event feed. */
+/** The oldest event of any feed read to its start: without one the reader refuses (#3423 round 4). */
+const PRE_WINDOW = { event: "labeled", created_at: "2020-01-01T00:00:00Z", issue: { number: 1 } };
+
 function board(opts: {
   milestones: { title: string; issues: number[] }[];
   issues: FakeIssue[];
@@ -68,7 +71,7 @@ function board(opts: {
         },
       };
     },
-    repoEvents: async page => (opts.pages ? opts.pages[page - 1] ?? [] : page === 1 ? opts.repoEvents ?? [] : []),
+    repoEvents: async page => (opts.pages ? opts.pages[page - 1] ?? [] : page === 1 ? [...(opts.repoEvents ?? []), PRE_WINDOW] : []),
   });
   return { source, asked };
 }
@@ -211,6 +214,123 @@ describe("#1722: the hand-edit reader", () => {
     const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
     expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
     expect(out.lines[0]).toContain("not newest-first");
+  });
+
+  // #3423: GET /issues/events is newest-first by id, not strictly by created_at.
+  test("#3423: a one-second inversion between neighbours is MEASURED, and a move after it is still found", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [
+        { number: 9001, events: [botMove("2026-11-18T10:00:00Z")] },
+        {
+          number: 9050,
+          events: [
+            { __typename: "DemilestonedEvent", createdAt: "2026-11-18T13:00:00Z", actor: actor("hornjason"), milestoneTitle: "Convergence Phase 1" },
+          ],
+        },
+      ],
+      repoEvents: [
+        { event: "labeled", created_at: "2026-11-18T13:00:10Z", issue: { number: 1 } },
+        { event: "labeled", created_at: "2026-11-18T13:00:11Z", issue: { number: 2 } },
+        { event: "demilestoned", created_at: "2026-11-18T13:00:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
+      ],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.lines[0]).not.toContain("not newest-first");
+    expect(out.lines.join("\n")).toContain("#9050 demilestoned Convergence Phase 1");
+  });
+
+  test("#3423: an inverted pair straddling the window start does not end the read before an in-window move on the next page", async () => {
+    // Page 1 is full and ends 09:59:56Z, four seconds before `since`; page 2 opens
+    // with 10:00:00Z, the inverted neighbour. A stop with no tolerance never reads page 2.
+    const filler = Array.from({ length: 99 }, (_, k) => ({
+      event: "labeled",
+      created_at: "2026-11-18T10:00:00Z",
+      issue: { number: 8000 + k },
+    }));
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [
+        { number: 9001, events: [botMove("2026-11-18T10:00:00Z")] },
+        {
+          number: 9050,
+          events: [
+            { __typename: "DemilestonedEvent", createdAt: "2026-11-18T10:00:00Z", actor: actor("hornjason"), milestoneTitle: "Convergence Phase 1" },
+          ],
+        },
+      ],
+      pages: [
+        [...filler, { event: "labeled", created_at: "2026-11-18T09:59:56Z", issue: { number: 1 } }],
+        [
+          { event: "demilestoned", created_at: "2026-11-18T10:00:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } },
+          { event: "labeled", created_at: "2026-11-17T00:00:00Z", issue: { number: 9051 } },
+        ],
+      ],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.lines.join("\n")).toContain("#9050 demilestoned Convergence Phase 1");
+    expect(b.asked).toEqual([9001, 9050]);
+  });
+
+  test("#3423: an event older than the window does not end the read, so an out-of-order event on the next page still refuses", async () => {
+    const filler = Array.from({ length: 99 }, (_, k) => ({ event: "labeled", created_at: "2026-11-18T10:00:00Z", issue: { number: 8000 + k } }));
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+      pages: [
+        [...filler, { event: "labeled", created_at: "2026-11-18T09:59:00Z", issue: { number: 1 } }],
+        [{ event: "demilestoned", created_at: "2026-11-18T10:30:00Z", milestone: { title: "Convergence Phase 1" }, issue: { number: 9050 } }],
+      ],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(out.lines[0]).toContain("not newest-first");
+  });
+
+  test("#3423: a feed that ends before the window start is UNMEASURED, not MET", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+      pages: [[{ event: "labeled", created_at: "2026-11-18T13:00:00Z", issue: { number: 5 } }]],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.lines.join("\n")).toContain("start of the window was never read");
+    expect(out.lines.join("\n")).not.toContain("MET");
+  });
+
+  test("#3423: times that creep upward by a few seconds an event still refuse, and the edge is 5s accepted, 6s refused", async () => {
+    const run = async (times: string[]) => {
+      const b = board({
+        milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+        issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+        repoEvents: times.map((created_at, k) => ({ event: "labeled", created_at, issue: { number: k + 1 } })),
+      });
+      return main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    };
+    const climbing = await run(["2026-11-18T10:00:00Z", "2026-11-18T10:00:04Z", "2026-11-18T10:00:08Z"]);
+    expect(climbing.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(climbing.lines[0]).toContain("not newest-first");
+    expect((await run(["2026-11-18T13:00:00Z", "2026-11-18T13:00:05Z"])).lines[0]).not.toContain("not newest-first");
+    expect((await run(["2026-11-18T13:00:00Z", "2026-11-18T13:00:06Z"])).lines[0]).toContain("not newest-first");
+  });
+
+  test("#3423: an inversion of minutes, or an ascending page, still refuses", async () => {
+    for (const [a, c] of [
+      ["2026-11-18T13:00:00Z", "2026-11-18T13:05:00Z"],
+      ["2026-11-18T13:00:00Z", "2026-11-18T14:00:00Z"],
+    ]) {
+      const b = board({
+        milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+        issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+        repoEvents: [
+          { event: "labeled", created_at: a, issue: { number: 1 } },
+          { event: "labeled", created_at: c, issue: { number: 2 } },
+        ],
+      });
+      const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+      expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+      expect(out.lines[0]).toContain("not newest-first");
+    }
   });
 
   test("UNMEASURED, by name, for each read that did not happen", async () => {

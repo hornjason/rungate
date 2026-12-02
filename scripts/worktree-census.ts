@@ -14,8 +14,11 @@
  * prints them with the verdict they imply. Removal stays a human decision
  * made with the evidence in front of it.
  *
- *   1. its branch has a MERGED pull request, at the commit the worktree holds
- *   2. `git status --porcelain` was read and was empty
+ *   1. its branch has a MERGED pull request, at the commit the worktree holds,
+ *      or (#3407) every path the branch changed holds the same content on
+ *      origin/main (ON_MAIN, read in lib/worktree-landed.ts)
+ *   2. `git status --porcelain` was read and was empty, and no ignored file
+ *      other than `node_modules` is there (`git worktree remove` deletes those)
  *   3. no process holds a file under it
  *   4. nothing under it has been modified inside a declared age
  *
@@ -75,6 +78,7 @@
 import { execFileSync } from "child_process";
 import { lstatSync, readdirSync, realpathSync, writeFileSync } from "fs";
 import { join } from "path";
+import { landedOnMain } from "../lib/worktree-landed";
 import { gitIsolatedArgs, gitIsolatedEnv } from "../lib/git-isolation";
 
 /**
@@ -239,6 +243,12 @@ export type MergeState =
   | "MERGED"
   /** A merged PR, but the branch has moved since: those commits are on no other ref. */
   | "MERGED_BUT_MOVED"
+  /**
+   * No merged PR at this commit, but every path the worktree changed holds the
+   * same blob on origin/main (`lib/worktree-landed.ts`). Read for the rows the
+   * PR lookup cannot: DETACHED, NO_PR, MERGED_BUT_MOVED and CLOSED (#3407).
+   */
+  | "ON_MAIN"
   | "OPEN"
   | "CLOSED"
   | "NO_PR"
@@ -250,6 +260,8 @@ export interface PullRequest {
   headRefName: string;
   headRefOid: string;
   state: string;
+  /** ISO time GitHub merged it; absent when unknown or not merged. */
+  mergedAt?: string | null;
 }
 
 export interface BranchPulls {
@@ -332,17 +344,40 @@ export function mergeReading(
  * write into somebody else's run from a tool whose whole claim is that it
  * only reads. It buys nothing against `core.fsmonitor`, which `status` runs
  * either way — that is `censusGit`'s job, and the measurement is there.
+ *
+ * `--untracked-files=all` is pinned on the command line because a repository
+ * config of `status.showUntrackedFiles=no` would otherwise hide untracked work
+ * from this reading (and from `git worktree remove`'s own refusal).
  */
 export function cleanReading(dir: string): Measured<{ clean: boolean; entries: number }> {
   let out: string;
   try {
-    out = censusGit(["--no-optional-locks", "-C", dir, "status", "--porcelain"]);
+    out = censusGit(["--no-optional-locks", "-C", dir, "status", "--porcelain", "--untracked-files=all"]);
   } catch (e) {
     const msg = String((e as Error).message || "").split("\n").slice(0, 2).join(" ").trim();
     return couldNotRead(`git status failed: ${msg}`);
   }
   const lines = out.split("\n").filter(l => l.trim() !== "");
-  return took({ clean: lines.length === 0, entries: lines.length });
+  // An ignored file is invisible to `status` and deleted by `worktree remove`.
+  const ignored = lines.length === 0 && holdsIgnoredWork(dir);
+  return took({ clean: lines.length === 0 && !ignored, entries: lines.length + (ignored ? 1 : 0) });
+}
+
+/**
+ * Ignored files that `git status --porcelain` never lists and `git worktree
+ * remove` deletes without a word (a `.env.local`, local notes). The short
+ * clean reading refuses a worktree holding any, apart from `node_modules`, which an
+ * install rebuilds. A listing that fails reads as "holds some": the grace is
+ * for rows we are sure about. (#3420 round 2)
+ */
+export function holdsIgnoredWork(dir: string): boolean {
+  let out: string;
+  try {
+    out = censusGit(["--no-optional-locks", "-C", dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]);
+  } catch {
+    return true;
+  }
+  return out.split("\n").some(l => l.trim() !== "" && l.replace(/\/$/, "") !== "node_modules");
 }
 
 /* ------------------------------------------------------------------ *
@@ -428,6 +463,8 @@ export function readLsof(): Measured<string> {
     // processes it did see; empty output is not.
     const err = e as { stdout?: string | Buffer; message?: string };
     const partial = err.stdout ? String(err.stdout) : "";
+    // A signal-killed lsof stopped mid-listing: the cut is unknown, so no reading.
+    if ((e as { signal?: string | null }).signal) return couldNotRead(`lsof was killed by ${(e as { signal?: string }).signal}`);
     if (partial.trim() !== "") return took(partial);
     const msg = String(err.message || "").split("\n")[0];
     return couldNotRead(`lsof failed: ${msg}`);
@@ -584,7 +621,7 @@ export function verdictFor(record: WorktreeRecord, r: Readings): Verdict {
     age: { value: AgeValue };
   };
   const abandonedWard =
-    t.merge.value.state === "MERGED" &&
+    (t.merge.value.state === "MERGED" || t.merge.value.state === "ON_MAIN") &&
     t.clean.value.clean === true &&
     t.holders.value.length === 0 &&
     t.age.value.stale === true;
@@ -604,7 +641,9 @@ export function evidenceFor(record: WorktreeRecord, r: Readings): string[] {
   if (settled !== null) why.push(settled);
   if (record.prunable) why.push(`git calls it prunable: ${record.prunableReason || "no reason given"}`);
   if (!r.merge.measured) why.push(`merge UNMEASURED (${r.merge.why})`);
-  else if (r.merge.value.state !== "MERGED") why.push(`merge: ${r.merge.value.state}`);
+  else if (r.merge.value.state !== "MERGED" && r.merge.value.state !== "ON_MAIN") {
+    why.push(`merge: ${r.merge.value.state}`);
+  }
   if (!r.clean.measured) why.push(`clean UNMEASURED (${r.clean.why})`);
   else if (!r.clean.value.clean) why.push(`${r.clean.value.entries} uncommitted change(s)`);
   if (!r.holders.measured) why.push(`holders UNMEASURED (${r.holders.why})`);
@@ -686,6 +725,29 @@ export interface CensusOptions {
   nowMs: number;
   pulls: Measured<PullRequest[]>;
   lsof: Measured<string>;
+  /**
+   * A shorter age for rows that are merged or on main (#3407, amends #2022 with
+   * Jason's yes of 2026-12-02): such a row is ABANDONED once it is clean,
+   * unheld and `ms` old, instead of `olderThanMs`, and, for a merged PR, `ms`
+   * after `merged_at`. `liveDirs` are the working directories of live
+   * `claude agents`; a worktree that one of them is, or is inside, keeps the long age
+   * (`liveIn`: the session's directory is the worktree or below it).
+   * Absent: no row gets the short age.
+   */
+  grace?: { ms: number; liveDirs: string[]; liveNames?: string[] };
+}
+
+const MERGED_CLASS = new Set<string>(["MERGED", "ON_MAIN"]);
+const LANDING_CANDIDATES = new Set<string>(["DETACHED", "NO_PR", "MERGED_BUT_MOVED", "CLOSED"]);
+
+/** True when a live agent's directory is this worktree or inside it. */
+export function liveIn(dir: string, liveDirs: readonly string[], liveNames: readonly string[] = []): boolean {
+  // `cwd` in `claude agents` is the LAUNCH directory, so a session that works in
+  // a worktree through `git -C` or EnterWorktree is only found by its name: a
+  // worker is named for its worktree (`rg-w103`).
+  const base = dir.slice(dir.lastIndexOf("/") + 1);
+  if (liveNames.includes(base)) return true;
+  return liveDirs.some(d => d === dir || d.startsWith(dir.endsWith("/") ? dir : `${dir}/`));
 }
 
 /** Resolve a path through symlinks, or keep it: /tmp is /private/tmp here. */
@@ -719,12 +781,31 @@ export function census(records: WorktreeRecord[], opts: CensusOptions): CensusRe
 
   for (const record of records) {
     const dir = canonicalOf.get(record.path) as string;
-    const merge = mergeReading(record, index, indexWhy);
+    let merge = mergeReading(record, index, indexWhy);
+    if (merge.measured && LANDING_CANDIDATES.has(merge.value.state) && record.head) {
+      const landed = landedOnMain(record.path, record.head);
+      // A branch that changed nothing is a fresh worktree, not a finished one:
+      // its content "landing" is vacuous, and the branch is the only trace of
+      // somebody's plan. Only a branchless (DETACHED) head may land with
+      // zero changed paths.
+      const changed = landed.ok && (landed.paths > 0 || record.branch === null);
+      if (landed.ok && landed.landed && changed) merge = took({ state: "ON_MAIN" as MergeState, pr: merge.value.pr });
+    }
     const clean = cleanReading(record.path);
     const holders: Measured<Holder[]> = opts.lsof.measured
       ? took(held.get(dir) ?? [])
       : couldNotRead(opts.lsof.why);
-    const age = ageReading(record.path, opts.nowMs, opts.olderThanMs, opts.maxEntries);
+    let ageMs = opts.olderThanMs;
+    if (opts.grace && merge.measured && MERGED_CLASS.has(merge.value.state) && !liveIn(dir, opts.grace.liveDirs, opts.grace.liveNames)) {
+      const graceMs = Math.min(opts.grace.ms, opts.olderThanMs);
+      const mergedAt = index?.get(record.branch ?? "")?.merged?.mergedAt;
+      const mergedAtMs = mergedAt ? Date.parse(mergedAt) : NaN;
+      const sinceMerge = merge.value.state === "MERGED" && !Number.isNaN(mergedAtMs)
+        ? opts.nowMs - mergedAtMs
+        : Infinity;
+      if (sinceMerge >= graceMs) ageMs = graceMs;
+    }
+    const age = ageReading(record.path, opts.nowMs, ageMs, opts.maxEntries);
     const readings: Readings = { merge, clean, holders, age };
 
     const verdict = verdictFor(record, readings);
@@ -895,29 +976,62 @@ export function readWorktreeList(repo: string): string {
 }
 
 /**
- * Every pull request, in one call.
+ * Every pull request, through the REST API, paginated.
  *
- * One call and not 170: `gh pr list --head <branch>` per worktree is 170
- * round trips against a rate limit, and a tool that gets throttled half way
- * reports the second half as unmeasured for a reason that is about itself.
+ * Not `gh pr list --limit 2000` (#3407): that is one GraphQL query, so it is
+ * rate-limited, and it silently stops at its limit while the repository passes
+ * 1,800 pull requests. On 2026-12-01 the sweep logged "61 UNMEASURED of 63"
+ * and "78 of 80" because that read failed. `gh api --paginate` follows the
+ * `Link` header to the end and counts against the REST limit.
+ *
+ * Still one logical read and not one per worktree. The failure reason is the
+ * first line of `gh`'s own stderr, so a log says why the read failed.
  */
-export function readPullRequests(repoFlag: string | null): Measured<PullRequest[]> {
-  const argv = ["pr", "list", "--state", "all", "--limit", "2000", "--json",
-    "number,headRefName,headRefOid,state"];
-  if (repoFlag) argv.push("--repo", repoFlag);
+export function readPullRequests(repoFlag: string | null, cwd?: string): Measured<PullRequest[]> {
+  const endpoint = `repos/${repoFlag ?? "{owner}/{repo}"}/pulls?state=all&per_page=100`;
+  // Same-repository branches only: a fork's `head.ref` can collide with a local
+  // branch name. REST lists newest first and `indexPullRequests` keeps the last
+  // row per state, so the list is reversed below to make that the newest.
+  const argv = ["api", "--paginate", endpoint, "--jq",
+    ".[] | select(.head.repo != null and .head.repo.full_name == .base.repo.full_name)" +
+      " | [.number, .head.ref, .head.sha, .state, .merged_at] | @json"];
+  let out: string;
   try {
-    const out = execFileSync("gh", argv, {
+    out = execFileSync("gh", argv, {
       encoding: "utf-8",
       stdio: ["pipe", "pipe", "pipe"],
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: 256 * 1024 * 1024,
+      // The `{owner}/{repo}` placeholder resolves from gh's directory, so a
+      // census of another checkout must read that checkout's repository.
+      cwd,
     });
-    const parsed = JSON.parse(out);
-    if (!Array.isArray(parsed)) return couldNotRead("gh did not return a list of pull requests");
-    return took(parsed as PullRequest[]);
   } catch (e) {
-    const msg = String((e as Error).message || "").split("\n")[0];
-    return couldNotRead(`gh pr list failed: ${msg}`);
+    const err = e as { stderr?: string; message?: string };
+    const msg = String(err.stderr || err.message || "").split("\n").find(l => l.trim() !== "") ?? "no output";
+    return couldNotRead(`gh api ${endpoint} failed: ${msg.trim()}`);
   }
+  const pulls: PullRequest[] = [];
+  for (const line of out.split("\n")) {
+    if (line.trim() === "") continue;
+    let row: unknown;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return couldNotRead(`gh api returned a line that is not JSON: ${line.slice(0, 60)}`);
+    }
+    if (!Array.isArray(row) || typeof row[0] !== "number" || typeof row[1] !== "string") {
+      return couldNotRead(`gh api returned a pull request row of an unexpected shape: ${line.slice(0, 60)}`);
+    }
+    const [number, headRefName, headRefOid, state, mergedAt] = row as [number, string, string, string, string | null];
+    pulls.push({
+      number,
+      headRefName,
+      headRefOid,
+      state: mergedAt ? "MERGED" : state === "open" ? "OPEN" : "CLOSED",
+      mergedAt: mergedAt ?? null,
+    });
+  }
+  return took(pulls.reverse());
 }
 
 export function main(argv: string[]): number {
@@ -929,7 +1043,7 @@ export function main(argv: string[]): number {
     maxEntries: args.maxEntries,
     nowMs: Date.now(),
     pulls: args.gh
-      ? readPullRequests(args.ghRepo)
+      ? readPullRequests(args.ghRepo, args.repo)
       : couldNotRead<PullRequest[]>("--no-gh was passed, so no pull request was consulted"),
     lsof: readLsof(),
   });

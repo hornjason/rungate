@@ -846,6 +846,22 @@
       "issue": 3386
     },
     {
+      "owner": "w/3407-rg-w103",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "scripts/worktree-sweep.ts",
+        "lib/worktree-cleanup.ts",
+        "hooks/StaleTTLCleanup.hook.ts",
+        "evals/ai-review-control/README.md",
+        "test/worktree-census.test.ts",
+        "test/worktree-sweep.test.ts",
+        "lib/worktree-landed.ts",
+        "test/worktree-landed.test.ts",
+        "test/scratch-cleanup.test.ts"
+      ],
+      "issue": 3407
+    },
+    {
       "owner": "w/3347-rg-w96",
       "paths": [
         "scripts/check-distribution-currency.ts",
@@ -886,6 +902,16 @@
         "test/ai-review-plan-evidence.test.ts"
       ],
       "issue": 3228
+    },
+    {
+      "owner": "w/3423-rg-w114",
+      "paths": [
+        "scripts/hand-edits.ts",
+        "test/hand-edits-script.test.ts",
+        "lib/hand-edits.ts",
+        "test/hand-edits.test.ts"
+      ],
+      "issue": 3423
     },
     {
       "owner": "w/2923-rg-w110",
@@ -932,6 +958,39 @@
       "issue": 3409
     },
     {
+      "owner": "w/3044-rg-w119",
+      "paths": [
+        "lib/transcript-checker.ts",
+        "lib/top-level-cd.ts",
+        "test/transcript-checker.test.ts"
+      ],
+      "issue": 3044
+    },
+    {
+      "owner": "w/2942-rg-w117",
+      "paths": [
+        "workflows/ship.js",
+        "workflows/ship.run.js",
+        "lib/interpreters.ts",
+        "lib/bash-write-guard.ts",
+        "lib/test-case-bodies.ts",
+        "hooks/TopLevelCdGuard.hook.ts",
+        "test/retired-names.test.ts",
+        "test/compliance-report.test.ts",
+        "test/unit/hill-climb-receipt.test.ts"
+      ],
+      "issue": 2942
+    },
+    {
+      "owner": "w/3224-rg-w113",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        "test/criterion-label-workflow.test.ts",
+        ".github/workflows/criterion-label.yml"
+      ],
+      "issue": 3224
+    },
+    {
       "owner": "w/3051-rg-w120",
       "paths": [
         "lib/top-level-cd.ts",
@@ -960,6 +1019,15 @@
       "issue": 2895
     },
     {
+      "owner": "w/3447-rg-w132",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3447
+    },
+    {
       "owner": "w/3441-rg-w128",
       "paths": [
         "lib/finding-jury.ts",
@@ -976,6 +1044,17 @@
         "test/ai-review-identifier-precheck.test.ts"
       ],
       "issue": 3446
+    },
+    {
+      "owner": "w/3448-rg-w133",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-untrusted-restore.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3448
     }
   ]
 }
