@@ -866,6 +866,14 @@
         "test/ai-review-plan-evidence.test.ts"
       ],
       "issue": 3228
+    },
+    {
+      "owner": "w/3423-rg-w114",
+      "paths": [
+        "scripts/hand-edits.ts",
+        "test/hand-edits-script.test.ts"
+      ],
+      "issue": 3423
     }
   ]
 }
