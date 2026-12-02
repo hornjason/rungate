@@ -161,6 +161,7 @@ async function movedSince(
   // newer than it by more than ORDER_TOLERANCE_MS.
   let floor: number | null = null;
   const sinceMs = Date.parse(since);
+  let reachedStart = false;
   for (let page = 1; ; page++) {
     const events = await src.repoEvents(page);
     if (!Array.isArray(events)) return { why: "the repository's issue events could not be read" };
@@ -184,7 +185,10 @@ async function movedSince(
       // Skipped when before the window. The read does NOT end here: an event
       // on a later page may still be out of order, and only reading it can
       // refuse (#3423 round 2). It ends on a short page.
-      if (atMs < sinceMs) continue;
+      if (atMs < sinceMs) {
+        reachedStart = true;
+        continue;
+      }
       if (e.event !== "milestoned" && e.event !== "demilestoned") continue;
       const title = (e.milestone as Node | null | undefined)?.title;
       const n = (e.issue as Node | null | undefined)?.number;
@@ -193,6 +197,7 @@ async function movedSince(
     // A short page is the end of the history.
     if (events.length < 100) break;
   }
+  if (!reachedStart) return { why: `the repository's issue events ended before ${since}, so the start of the window was never read` };
   return { issues: moved };
 }
 

@@ -28,6 +28,9 @@ interface FakeIssue {
 }
 
 /** A board: milestones with their issues, each issue's timeline, and the repo's event feed. */
+/** The oldest event of any feed read to its start: without one the reader refuses (#3423 round 4). */
+const PRE_WINDOW = { event: "labeled", created_at: "2020-01-01T00:00:00Z", issue: { number: 1 } };
+
 function board(opts: {
   milestones: { title: string; issues: number[] }[];
   issues: FakeIssue[];
@@ -68,7 +71,7 @@ function board(opts: {
         },
       };
     },
-    repoEvents: async page => (opts.pages ? opts.pages[page - 1] ?? [] : page === 1 ? opts.repoEvents ?? [] : []),
+    repoEvents: async page => (opts.pages ? opts.pages[page - 1] ?? [] : page === 1 ? [...(opts.repoEvents ?? []), PRE_WINDOW] : []),
   });
   return { source, asked };
 }
@@ -282,6 +285,17 @@ describe("#1722: the hand-edit reader", () => {
     const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
     expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
     expect(out.lines[0]).toContain("not newest-first");
+  });
+
+  test("#3423: a feed that ends before the window start is UNMEASURED, not MET", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001] }],
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }],
+      pages: [[{ event: "labeled", created_at: "2026-11-18T13:00:00Z", issue: { number: 5 } }]],
+    });
+    const out = await main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    expect(out.lines.join("\n")).toContain("start of the window was never read");
+    expect(out.lines.join("\n")).not.toContain("MET");
   });
 
   test("#3423: times that creep upward by a few seconds an event still refuse, and the edge is 5s accepted, 6s refused", async () => {
