@@ -4035,12 +4035,13 @@ export async function filingGate(
   // fresh slug would otherwise mint a fresh budget while `--repo` kept filing
   // to the real tracker. A clause with no `--repo` lands where the checkout's
   // origin points, which is what `gh` resolves, so that is its key. A target
-  // `ghRepoTarget` cannot resolve (a host-qualified form) is keyed by its own
-  // spelling, never by the checkout's origin: it is charged to what it names,
-  // not to a repository it never filed to.
+  // `ghRepoTarget` cannot resolve (a host-qualified form) has NO key, and the
+  // clause is refused UNMEASURED_CAP below: keying it by the checkout's origin
+  // charges a repository it never filed to, and keying it by its raw spelling
+  // lets a caller mint a fresh budget by varying the spelling.
   const checkoutOrigin = reading.repo ?? NON_CHECKOUT_RUN;
-  const budgetKeyFor = (target: string | null): string =>
-    target === null ? checkoutOrigin : (repoSlug(ghRepoTarget(target)) ?? target.trim().toLowerCase());
+  const budgetKeyFor = (target: string | null): string | null =>
+    target === null ? checkoutOrigin : repoSlug(ghRepoTarget(target));
   const emittedInCommand = new Map<string, number>();
   const repoSpentFor = (key: string): number =>
     (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);
@@ -4253,19 +4254,23 @@ export async function filingGate(
       notes.push(queueCeilingNote(queuedBy, clauseCap, cap));
     }
     const runOver = spent >= clauseCap;
-    const origin = budgetKeyFor(attempt.repo);
+    const budgetKey = budgetKeyFor(attempt.repo);
+    const unresolvedTarget = budgetKey === null;
+    const origin = budgetKey ?? checkoutOrigin;
     const repoSpent = repoSpentFor(origin);
     const repoOver = repoSpent >= REPO_FILINGS_PER_DAY;
-    const capped = uncountable || ((runOver || repoOver) && !planned.planned);
+    const capped = uncountable || unresolvedTarget || ((runOver || repoOver) && !planned.planned);
     const verdict: FilingAdjudication =
       wouldEmit && capped
         ? {
             ...read2,
             outcome: "REFUSE",
-            refusal: uncountable ? "UNMEASURED_CAP" : "OVER_CAP",
+            refusal: uncountable || unresolvedTarget ? "UNMEASURED_CAP" : "OVER_CAP",
             reason: uncountable
               ? uncountableReason(await targetFor(attempt.repo))
-              : runOver
+              : unresolvedTarget
+                ? `The repository this filing lands in could not be resolved from \`--repo ${attempt.repo}\`, so the repository's daily budget cannot be counted. Name it as OWNER/REPO.`
+                : runOver
                 ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
                 : overCapReason(run, repoSpent, await targetFor(attempt.repo), REPO_FILINGS_PER_DAY, growth.basis, allowance.committedUnmeasured, "repository"),
           }
