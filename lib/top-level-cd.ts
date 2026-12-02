@@ -131,7 +131,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * take the next line for the delimiter.
  */
 const HEREDOC_OPENER =
-  /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;&|<>()'"`$\\]+))/y;
+  /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"`$\\]+))/y;
 
 interface HeredocOpener {
   length: number;
@@ -144,6 +144,9 @@ function heredocOpenerAt(command: string, i: number): HeredocOpener | null {
   HEREDOC_OPENER.lastIndex = i;
   const m = HEREDOC_OPENER.exec(command);
   if (!m) return null;
+  // `1<<3` is a shift: a purely numeric UNQUOTED delimiter is read as one
+  // (`declare -i n=1<<3`), at the cost of a heredoc named `3` (#3051 review).
+  if (m[4] !== undefined && /^[0-9]+$/.test(m[4]) && !m[0].includes('\\')) return null;
   // An unquoted delimiter runs to the next shell metacharacter, so `<<END-1`
   // is `END-1`, never `END` (#3051 review).
   return { length: m[0].length, delim: m[2] ?? m[3] ?? m[4], allowIndent: m[1] === '-' };
@@ -154,15 +157,17 @@ function heredocOpenerAt(command: string, i: number): HeredocOpener | null {
  * `from` (the first character after the opener line's newline). Past the end
  * when the terminator never comes: the body is everything that is left.
  */
-function skipHeredocBody(command: string, from: number, h: HeredocOpener): number {
+function skipHeredocBody(command: string, from: number, h: HeredocOpener, state: { open: boolean }): number {
   let pos = from;
+  let ended = false;
   while (pos < command.length) {
     let eol = command.indexOf('\n', pos);
     if (eol === -1) eol = command.length;
     const line = command.slice(pos, eol);
     pos = eol + 1;
-    if ((h.allowIndent ? line.replace(/^\t+/, '') : line) === h.delim) break;
+    if ((h.allowIndent ? line.replace(/^\t+/, '') : line) === h.delim) { ended = true; break; }
   }
+  if (!ended) state.open = true;
   return Math.min(pos, command.length);
 }
 
@@ -223,9 +228,17 @@ function splitTopLevel(command: string): TopLevelSplit {
   let arithmetic = 0;
   // Openers seen on this line; their bodies start after the next newline.
   let pending: HeredocOpener[] = [];
+  // Set when a body never met its terminator, or an opener's line never ended.
+  const heredoc = { open: false };
 
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
+
+    if (ch === '$' && command[i + 1] === '$' && !quote) {
+      current += '$$'; // the PID: the second `$` never opens `$'...'`
+      i++;
+      continue;
+    }
 
     if (ch === '$' && command[i + 1] === "'" && !quote) {
       // ANSI-C quoting: a backslash escapes the next character, `\'` included.
@@ -304,7 +317,7 @@ function splitTopLevel(command: string): TopLevelSplit {
       // The body is data: keep the newline that ends the opener line (as the
       // separator it is), then jump past the body and each terminator.
       let next = i + 1;
-      for (const h of pending) next = skipHeredocBody(command, next, h);
+      for (const h of pending) next = skipHeredocBody(command, next, h, heredoc);
       pending = [];
       if (depth === 0 && !backtick) {
         segments.push(current);
@@ -328,7 +341,7 @@ function splitTopLevel(command: string): TopLevelSplit {
   }
 
   segments.push(current);
-  return { segments, separators, balanced: quote === null && !backtick && depth === 0 && !underflow };
+  return { segments, separators, balanced: quote === null && !backtick && depth === 0 && !underflow && !heredoc.open && pending.length === 0 };
 }
 
 /**
