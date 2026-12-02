@@ -21,14 +21,17 @@
  *     is not, and the hook used to skip everything in that case.
  */
 
-import { describe, test, expect, afterAll } from "bun:test";
-import { execFileSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { describe, test, expect, afterAll, setDefaultTimeout } from "bun:test";
+import { execFileSync, spawnSync } from "child_process";
+import {
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
 import { couldNotRead, took, type CensusResult, type PullRequest } from "../scripts/worktree-census";
 import {
+  MERGED_GRACE,
   originSlug,
   removeWorktrees,
   reposToSweep,
@@ -36,6 +39,7 @@ import {
   sweepTargets,
 } from "../scripts/worktree-sweep";
 
+setDefaultTimeout(60_000);
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "worktree-sweep.ts");
 const HOOK = join(ROOT, "hooks", "StaleTTLCleanup.hook.ts");
@@ -269,11 +273,188 @@ describe("#2022: the pull requests are read for the repository being swept", () 
   });
 });
 
-describe("#2022: the unattended default is the census's own", () => {
+describe("#2022, amended by #3407: the unattended default is the census's own, and one short grace sits beside it", () => {
   test("#2022: the sweep's default age is 7d, the census's default, not something tighter", () => {
     const code = codeOnly(readFileSync(SCRIPT, "utf-8"));
     expect(code).toContain('parseDuration("7d")');
+    // The only other literal duration is the grace, declared once as a constant.
     expect(code).not.toMatch(/parseDuration\("(?!7d)[0-9]+[mhd]"\)/);
+  });
+
+  test("#3407: the grace for merged work is 2h, Jason's 'yes' of 2026-12-02", () => {
+    expect(MERGED_GRACE).toBe("2h");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * #3407: finished work leaves after the grace, and only finished work
+ * ------------------------------------------------------------------ */
+
+const HOUR = 3600_000;
+
+/** Set every mtime under `dir` (not .git) to `agoMs` ago, so the age reading sees an old tree. */
+function age(dir: string, agoMs: number) {
+  const t = new Date(Date.now() - agoMs);
+  const walk = (d: string) => {
+    for (const name of readdirSync(d)) {
+      if (name === ".git") continue;
+      const p = join(d, name);
+      if (lstatSync(p).isDirectory()) walk(p);
+      utimesSync(p, t, t);
+    }
+    utimesSync(d, t, t);
+  };
+  walk(dir);
+}
+
+/** A repo with a bare origin, `main` pushed, and a squash-merged feature branch checked out in a worktree. */
+function repoWithLandedWorktrees(tag: string) {
+  const box = realpathSync(mkdtempSync(join(tmpdir(), `rg-3407-${tag}-`)));
+  scratch.push(box);
+  const origin = join(box, "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  const repo = join(box, "repo");
+  execFileSync("git", ["clone", "-q", origin, repo], { stdio: "pipe" });
+  writeFileSync(join(repo, "a.ts"), "export const a = 1;\n");
+  git(repo, "add", "-A");
+  commit(repo, "base");
+  git(repo, "push", "-q", "-u", "origin", "main");
+  const landed = (name: string) => {
+    const dir = join(box, `wt-${name}`);
+    git(repo, "worktree", "add", "-q", "-b", `feature/${name}`, dir, "main");
+    writeFileSync(join(dir, `${name}.ts`), `export const ${name} = 1;\n`);
+    git(dir, "add", "-A");
+    commit(dir, name);
+    return dir;
+  };
+  const dirs = { done: landed("done"), fresh: landed("fresh"), dirty: landed("dirty"), live: landed("live") };
+  for (const n of ["done", "fresh", "dirty", "live"]) {
+    git(repo, "merge", "-q", "--squash", `feature/${n}`);
+    commit(repo, `squash ${n}`);
+  }
+  git(repo, "push", "-q", "origin", "main");
+  writeFileSync(join(dirs.dirty, "scratch.ts"), "// uncommitted\n");
+  age(dirs.done, 3 * HOUR);
+  age(dirs.dirty, 3 * HOUR);
+  age(dirs.live, 3 * HOUR);
+  age(dirs.fresh, 1 * HOUR);
+  return { box, repo, ...dirs };
+}
+
+const SWEEP_OPTS = { olderThanMs: 7 * 24 * HOUR, maxEntries: 20000, lsof: took("p1\ncbun\nn/nowhere\n") };
+// The PR read succeeded and found nothing: every branch reads NO_PR, which only the content reading can finish.
+const NO_PRS = took<PullRequest[]>([]);
+
+describe("#3407: a merged or on-main worktree that is clean, unheld and 2h old is swept; nothing else is", () => {
+  test("a branch with no PR whose content is on main, clean, 3h old: ABANDONED, then removed", () => {
+    const w = repoWithLandedWorktrees("grace");
+    const { census: c, outcome } = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS, grace: { ms: 2 * HOUR, liveDirs: [w.live] },
+    });
+    const row = (p: string) => c.rows.find(r => r.path === p) as CensusResult["rows"][number];
+    expect(row(w.done).verdict).toBe("ABANDONED");
+    expect((row(w.done).readings.merge as { value: { state: string } }).value.state).toBe("ON_MAIN");
+    expect(outcome.removed).toEqual([w.done]);
+    expect(existsSync(w.done)).toBe(false);
+  });
+
+  test("a dirty one, a one inside the grace, and one a live agent is in are all kept", () => {
+    const w = repoWithLandedWorktrees("kept");
+    const { census: c } = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS, grace: { ms: 2 * HOUR, liveDirs: [w.live] },
+    });
+    const verdict = (p: string) => c.rows.find(r => r.path === p)?.verdict;
+    expect(verdict(w.dirty)).toBe("IN_USE");
+    expect(verdict(w.fresh)).toBe("IN_USE");
+    expect(verdict(w.live)).toBe("IN_USE");
+    for (const d of [w.dirty, w.fresh, w.live]) expect(existsSync(d)).toBe(true);
+  });
+
+  test("with no grace (claude agents unreadable) the 3h-old row keeps the 7d age and stays", () => {
+    const w = repoWithLandedWorktrees("nograce");
+    const { census: c, outcome } = sweepRepo(w.repo, { ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS });
+    expect(c.rows.find(r => r.path === w.done)?.verdict).toBe("IN_USE");
+    expect(outcome.removed).toEqual([]);
+    expect(existsSync(w.done)).toBe(true);
+  });
+
+  test("a merged PR merged 30 minutes ago is inside the grace, however old its files are", () => {
+    const w = repoWithLandedWorktrees("mergedat");
+    const head = git(w.done, "rev-parse", "HEAD");
+    const pr = (mergedAt: string): Parameters<typeof took<PullRequest[]>>[0] => [
+      { number: 9, headRefName: "feature/done", headRefOid: head, state: "MERGED", mergedAt },
+    ];
+    const now = Date.now();
+    const soon = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: now, pulls: took(pr(new Date(now - 0.5 * HOUR).toISOString())),
+      grace: { ms: 2 * HOUR, liveDirs: [] },
+    });
+    expect(soon.census.rows.find(r => r.path === w.done)?.verdict).toBe("IN_USE");
+    const later = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: now, pulls: took(pr(new Date(now - 3 * HOUR).toISOString())),
+      grace: { ms: 2 * HOUR, liveDirs: [] },
+    });
+    expect(later.census.rows.find(r => r.path === w.done)?.verdict).toBe("ABANDONED");
+  });
+});
+
+describe("#3407: --path scopes the sweep to exactly one worktree, for any repository", () => {
+  /** A PATH whose `claude agents --json` prints no live sessions, so the grace is on and nothing is slow. */
+  function stubbedEnv() {
+    const bin = mkdtempSync(join(tmpdir(), "rg-3407-bin-"));
+    scratch.push(bin);
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\necho '[]'\n");
+    chmodSync(join(bin, "claude"), 0o755);
+    return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  }
+  const detached = (repo: string, box: string, name: string) => {
+    const dir = join(box, `wt-${name}`);
+    git(repo, "worktree", "add", "-q", "--detach", dir, "main");
+    return dir;
+  };
+  const sweepPath = (cwd: string, path: string) =>
+    spawnSync("bun", [SCRIPT, "--path", path, "--older-than", "0m"], { cwd, encoding: "utf-8", env: stubbedEnv() });
+
+  test("a clean landed worktree is removed and a sibling one is left alone", () => {
+    const w = repoWithLandedWorktrees("path-rm");
+    const mine = detached(w.repo, w.box, "mine");
+    const other = detached(w.repo, w.box, "other");
+    const r = sweepPath(w.repo, mine);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("removed");
+    expect(existsSync(mine)).toBe(false);
+    expect(existsSync(other), "the census was not scoped to --path").toBe(true);
+  });
+
+  test("a dirty worktree is kept, and the FIRST stderr line is 'kept: <reason>'", () => {
+    const w = repoWithLandedWorktrees("path-keep");
+    const mine = detached(w.repo, w.box, "mine");
+    writeFileSync(join(mine, "uncommitted.ts"), "x\n");
+    const r = sweepPath(w.repo, mine);
+    expect(existsSync(mine)).toBe(true);
+    expect(r.stderr.split("\n")[0]).toMatch(/^kept: .*uncommitted/);
+  });
+
+  test("a path that is not a registered worktree is kept with a reason", () => {
+    const w = repoWithLandedWorktrees("path-unreg");
+    const r = sweepPath(w.repo, w.box);
+    expect(r.stderr.split("\n")[0]).toMatch(/^kept: /);
+    expect(existsSync(w.box)).toBe(true);
+  });
+
+  test("a relative path is refused", () => {
+    const r = spawnSync("bun", [SCRIPT, "--path", "rel/dir"], { encoding: "utf-8", env: stubbedEnv() });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("absolute");
+  });
+});
+
+describe("#3407: a symlinked checkout is censused once", () => {
+  test("reposToSweep lists one entry when two names reach the same repository", () => {
+    const { box, repo } = repoWithSiblings("dedupe");
+    symlinkSync(repo, join(box, "alias"));
+    const found = reposToSweep(box);
+    expect(found.filter(r => realpathSync(r) === realpathSync(repo))).toHaveLength(1);
   });
 });
 

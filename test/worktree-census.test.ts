@@ -40,7 +40,9 @@
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { execFileSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "fs";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 
@@ -58,6 +60,7 @@ import {
   mergeReading,
   parseArgs,
   parseDuration,
+  readPullRequests,
   parseWorktreeList,
   pruneWarnings,
   readLsof,
@@ -1034,5 +1037,96 @@ describe("end to end", () => {
       .toBe("MERGED");
     expect((row as { verdict: string }).verdict).not.toBe("ABANDONED");
     expect((row as { evidence: string[] }).evidence.join(" ")).toContain("uncommitted change");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * #3407: the pull requests are read through REST, paginated
+ * ------------------------------------------------------------------ */
+
+describe("#3407: readPullRequests uses `gh api --paginate`, not a limited GraphQL list", () => {
+  /**
+   * A `gh` first on PATH that records its argv and runs `body`, then
+   * `readPullRequests` in a child that started with that PATH (a bun process
+   * resolves `gh` from the PATH it started with, not from later edits to
+   * `process.env`).
+   */
+  function withGh(body: string, run: (argvFile: string, read: (repo: string | null) => ReturnType<typeof readPullRequests>) => void) {
+    const bin = scratchDir("gh");
+    const argvFile = join(bin, "argv.txt");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" > "${argvFile}"\n${body}\n`);
+    chmodSync(join(bin, "gh"), 0o755);
+    const read = (repo: string | null) =>
+      JSON.parse(
+        execFileSync(
+          "bun",
+          ["-e", `import { readPullRequests } from ${JSON.stringify(SCRIPT)};` +
+            `console.log(JSON.stringify(readPullRequests(${JSON.stringify(repo)})))`],
+          { encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+        ),
+      );
+    run(argvFile, read);
+  }
+
+  test("it asks the REST pulls endpoint with --paginate and state=all, never `pr list`", () => {
+    withGh("exit 0", (argvFile, read) => {
+      read("hornjason/rungate");
+      const argv = readFileSync(argvFile, "utf-8");
+      expect(argv).toContain("api --paginate repos/hornjason/rungate/pulls?state=all");
+      expect(argv).not.toContain("pr list");
+      expect(argv).not.toContain("--limit");
+    });
+  });
+
+  test("with no repo flag it leaves the {owner}/{repo} placeholder for gh to fill from the checkout", () => {
+    withGh("exit 0", (argvFile, read) => {
+      read(null);
+      expect(readFileSync(argvFile, "utf-8")).toContain("repos/{owner}/{repo}/pulls?state=all");
+    });
+  });
+
+  test("a merged row is MERGED with its time, an open one OPEN, a closed unmerged one CLOSED", () => {
+    const rows = [
+      '[1,"feature/a","aaa","closed","2026-12-01T10:00:00Z"]',
+      '[2,"feature/b","bbb","open",null]',
+      '[3,"feature/c","ccc","closed",null]',
+    ];
+    withGh(`printf '%s\\n' '${rows.join("' '")}'`, (_a, read) => {
+      const r = read("o/r");
+      expect(r.measured).toBe(true);
+      expect((r as { value: unknown }).value).toEqual([
+        { number: 1, headRefName: "feature/a", headRefOid: "aaa", state: "MERGED", mergedAt: "2026-12-01T10:00:00Z" },
+        { number: 2, headRefName: "feature/b", headRefOid: "bbb", state: "OPEN", mergedAt: null },
+        { number: 3, headRefName: "feature/c", headRefOid: "ccc", state: "CLOSED", mergedAt: null },
+      ]);
+    });
+  });
+
+  test("a failing gh is UNMEASURED and the reason is gh's own first stderr line", () => {
+    withGh(`echo 'HTTP 403: API rate limit exceeded' >&2\nexit 1`, (_a, read) => {
+      const r = read("o/r");
+      expect(r.measured).toBe(false);
+      expect((r as { why: string }).why).toContain("HTTP 403: API rate limit exceeded");
+    });
+  });
+
+  test("a row of the wrong shape is UNMEASURED, not skipped", () => {
+    withGh(`echo '{"number":1}'`, (_a, read) => {
+      expect(read("o/r").measured).toBe(false);
+    });
+  });
+});
+
+describe("#3407: ON_MAIN finishes a row exactly as MERGED does, and no other state does", () => {
+  test("a clean, unheld, stale ON_MAIN row is ABANDONED", () => {
+    const r = allAbandonedWard();
+    r.merge = took({ state: "ON_MAIN" as const, pr: null });
+    expect(verdictFor(RECORD, r)).toBe("ABANDONED");
+  });
+
+  test.each(["NO_PR", "DETACHED", "OPEN", "CLOSED", "MERGED_BUT_MOVED"] as const)("%s is never ABANDONED", state => {
+    const r = allAbandonedWard();
+    r.merge = took({ state, pr: null });
+    expect(verdictFor(RECORD, r)).toBe("IN_USE");
   });
 });
