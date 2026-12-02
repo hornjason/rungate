@@ -534,6 +534,12 @@ const CORPUS: Row[] = [
   { id: "R24", why: "an empty command", cmd: "", expect: "refuse" },
   { id: "R25", why: "a whitespace-only command", cmd: "   ", expect: "refuse" },
 
+  { id: "R26", why: "#3051: an arithmetic << is not a heredoc opener", cmd: "echo $((1 << n))\ncd /tmp", expect: "refuse" },
+  { id: "R27", why: "#3051: a double-quoted << is not a heredoc opener", cmd: 'echo "<<X"\ncd /tmp', expect: "refuse" },
+  { id: "R28", why: "#3051: a quoted <<EOF in a grep pattern is not an opener", cmd: 'grep -n "<<EOF" log.txt\ncd /tmp && make', expect: "refuse" },
+  { id: "R29", why: "#3048: a herestring is not an opener", cmd: "cat <<< hello\ncd /tmp", expect: "refuse" },
+  { id: "R30", why: "#3051: a cd AFTER a real heredoc's terminator is still seen", cmd: "cat <<EOF > /tmp/f\nbody\nEOF\ncd /tmp", expect: "refuse" },
+
   { id: "A1", why: "a subshell", cmd: "(cd /x && make)", expect: "allow" },
   { id: "A2", why: "a child interpreter", cmd: "bash -c 'cd /x'", expect: "allow" },
   { id: "A3", why: "a double-quoted string", cmd: 'echo "cd /x"', expect: "allow" },
@@ -550,6 +556,7 @@ const CORPUS: Row[] = [
   { id: "A14", why: "the word inside a commit message", cmd: 'git commit -m "cd into /x first, then build"', expect: "allow" },
   { id: "A15", why: "the word inside a grep pattern", cmd: "grep -rn 'cd /x' .", expect: "allow" },
   { id: "A16", why: "a heredoc body, which is data", cmd: "cat <<EOF > /tmp/f\ncd /x\nEOF", expect: "allow" },
+  { id: "A29", why: "a heredoc body inside a command substitution, which is data", cmd: "echo $(cat <<EOF\ncd /x\nEOF\n)", expect: "allow" },
   { id: "A17", why: "a path merely starting with cd", cmd: "ls /cdrom", expect: "allow" },
   { id: "A18", why: "a command name merely starting with cd", cmd: "cdk deploy", expect: "allow" },
   { id: "A19", why: "the recommended form, chained", cmd: "git -C /x fetch && git -C /x status", expect: "allow" },
@@ -609,7 +616,7 @@ const MUTATIONS: Mutation[] = [
     return { segment: '<unreadable>', message: unreadableMessage(command) };
   }
 
-  for (const segment of topLevelSegments(stripHeredocBodies(command))) {
+  for (const segment of topLevelSegments(command)) {
     const name = firstCommandName(segment);
     if (name === null) continue;
     if (!SHELL_MOVERS.has(name)) continue;
@@ -620,17 +627,35 @@ const MUTATIONS: Mutation[] = [
     replace: `  const naive = String(command);
   if (!/\\bcd\\s/.test(naive)) return null;
   return { segment: naive, message: refusalMessage(naive) };`,
-    // 9 refuse-side (R5 R6 R7 R16 R21..R25) + 18 allow-side + 4 gaps.
-    predicted: 31,
+    // 9 refuse-side (R5 R6 R7 R16 R21..R25) + 19 allow-side + 4 gaps.
+    predicted: 32,
     witness: "A1",
   },
   {
     id: "M2",
     what: "stop stripping heredoc bodies",
-    find: "topLevelSegments(stripHeredocBodies(command))",
-    replace: "topLevelSegments(command)",
+    find: "if (ch === '<' && !quote && arithmetic === 0) {",
+    replace: "if (false) {",
+    // A16 and G3. A29 does not move: its newline sits inside `$( … )`, where
+    // nothing splits, so its `cd` stays hidden in the paren with or without the strip.
     predicted: 2,
     witness: "A16",
+  },
+  {
+    id: "M12",
+    what: "#3051: a heredoc opener recognised inside quotes — the quote-blind regex back",
+    find: "if (ch === '<' && !quote && arithmetic === 0) {",
+    replace: "if (ch === '<' && arithmetic === 0) {",
+    predicted: 2,
+    witness: "R27",
+  },
+  {
+    id: "M13",
+    what: "#3051: a heredoc opener recognised inside arithmetic — the arithmetic-blind regex back",
+    find: "if (ch === '<' && !quote && arithmetic === 0) {",
+    replace: "if (ch === '<' && !quote) {",
+    predicted: 1,
+    witness: "R26",
   },
   {
     id: "M3",
@@ -646,7 +671,9 @@ const MUTATIONS: Mutation[] = [
     find: `    if (ch === "'" || ch === '"') {
       quote = ch;`,
     replace: `    if (ch === "'" || ch === '"') {`,
-    predicted: 1,
+    // A11, plus R27 and R28 (#3051): with no quote state, `!quote` is always
+    // true there, so their quoted `<<` reads as an opener.
+    predicted: 3,
     witness: "A11",
   },
   {
@@ -698,8 +725,8 @@ const MUTATIONS: Mutation[] = [
     replace: "    return null;",
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
-    // assuming "a constant decider reddens everything".
-    predicted: 20,
+    // assuming "a constant decider reddens everything". Plus R26..R30 (#3051).
+    predicted: 25,
     witness: "R1",
   },
   {
@@ -707,7 +734,7 @@ const MUTATIONS: Mutation[] = [
     what: "always refuse — the decider goes constant in the refuse direction",
     find: "    if (!SHELL_MOVERS.has(name)) continue;",
     replace: "    if (false) continue;",
-    predicted: 36,
+    predicted: 37,
     witness: "A4",
   },
 ];
@@ -799,7 +826,7 @@ describe("#992 AC-17: the mutation battery — read the baseline row first", () 
       const falseRefusals = CORPUS.filter(
         r => r.expect === "allow" && verdictOf(mutant.topLevelCdRefusal, r.cmd) === "refuse",
       ).map(r => r.id);
-      expect(falseRefusals.length).toBe(22); // 18 allow-side + 4 declared gaps
+      expect(falseRefusals.length).toBe(23); // 19 allow-side + 4 declared gaps
       expect(falseRefusals).toContain("A1"); // a subshell
       expect(falseRefusals).toContain("A16"); // a heredoc body
       expect(falseRefusals).toContain("A3"); // a quoted string
