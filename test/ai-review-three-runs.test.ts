@@ -46,6 +46,8 @@ import {
   AI_REVIEW_JOB,
   AI_REVIEW_KEEP_EXECUTION_STEP_IDS,
   AI_REVIEW_MERGE_STEP_ID,
+  AI_REVIEW_EVIDENCE_STEP_ID,
+  AI_REVIEW_VERIFIER_STEP_IDS,
   AI_REVIEW_PREPARE_STEP_ID,
   AI_REVIEW_EXECUTION_LIST_BASENAME,
   AI_REVIEW_EVERY_RUN_LIST_BASENAME,
@@ -130,6 +132,10 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
         ...(i + 1 < AI_REVIEW_RUNS ? [aiReviewRunDriftStepId(i + 1)] : []),
       ]),
       AI_REVIEW_MERGE_STEP_ID,
+      // #1481: the verifiers' evidence, then the verifiers, then the drift
+      // check after the merge, which covers what their invocations did too.
+      AI_REVIEW_EVIDENCE_STEP_ID,
+      ...AI_REVIEW_VERIFIER_STEP_IDS,
       AI_REVIEW_DRIFT_STEP_ID,
     ];
     const start = ids.indexOf(AI_REVIEW_ACTION_STEP_IDS[0]);
