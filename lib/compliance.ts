@@ -201,6 +201,9 @@ const isRepoRailsQuality = (q: unknown): q is number | null => q === null || (ty
 /** Every field the consumer reads: `quality` is summed, each finding's fields are copied into the report. */
 function isRepoRailsOutput(x: unknown): x is RepoRailsOutput {
   if (!isObject(x) || !isRepoRailsQuality(x.quality) || !isObject(x.files)) return false;
+  // A null quality and no entries is also what an error reply could look like:
+  // one that names an error says the tool did not look (#2990 review).
+  if (x.error !== undefined) return false;
   return Object.values(x.files).every(
     entry => isObject(entry) && Array.isArray(entry.findings) && entry.findings.every(isRepoRailsFinding),
   );
@@ -649,7 +652,7 @@ export function complianceSummaryLines(report: ComplianceReport): string[] {
     const p = report.toolProbes.reporails;
     lines.push(`   RepoRails did not run (${p.outcome}: ${p.reason}), so none of the ${all.length} files has a RepoRails score`);
   }
-  for (const f of [...withFindings].sort((a, b) => (a.reporailsQuality ?? 0) - (b.reporailsQuality ?? 0))) {
+  for (const f of [...withFindings].sort((a, b) => (a.reporailsQuality ?? Infinity) - (b.reporailsQuality ?? Infinity))) {
     const q = f.reporailsQuality !== null ? `${f.reporailsQuality.toFixed(1)}/10` : "n/a";
     const high = f.findings.filter(fi => fi.severity === "HIGH").length;
     lines.push(`   ${q.padStart(6)} ${f.file} (agnix:${f.agnixFindings} rr:${f.reporailsFindings} high:${high})`);

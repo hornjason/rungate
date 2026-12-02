@@ -349,6 +349,7 @@ describe("#2401: a RepoRails reply is a reading only when it has the reading's s
     expect(repoRailsReading(JSON.stringify({ quality: null, files }))).toEqual({ quality: null, files });
     expect(repoRailsReading(JSON.stringify({ files }))).toBeNull();
     expect(repoRailsReading(JSON.stringify({ quality: "null", files }))).toBeNull();
+    expect(repoRailsReading(JSON.stringify({ quality: null, files: {}, error: "server_refused" })), "an error reply with a null quality").toBeNull();
   });
 
   test("empty or unparseable output is no reading", () => {
@@ -721,6 +722,30 @@ describe("#2990: a reply with quality null is a reading of findings with no scor
     expect(a.scoredBy).toContain("reporails");
     const b = report.files.find(f => f.file === "prompts/b.md")!;
     expect({ q: b.reporailsQuality, rr: b.scoredBy.includes("reporails"), n: b.findings.length }).toEqual({ q: null, rr: true, n: 0 });
+  });
+
+  // Review of #2990: the write path. A fresh null-quality reading goes into the
+  // cache, and the next run takes it as a hit without asking again.
+  test("a fresh reading with no score is cached, and the next run does not ask again", async () => {
+    const root = mkdtempSync(join(tmpdir(), "compliance-noscore-cache-"));
+    writeFileSync(join(root, "AGENTS.md"), "# Agents\n\nDo the thing.\n");
+    const asked: string[] = [];
+    const go = () =>
+      runTemplateCompliance(root, {
+        surface: ["AGENTS.md"],
+        writeReport: false,
+        reporailsVersion: "9.9.1",
+        reporailsRunner: async path => (asked.push(path), repoRailsReading(JSON.stringify({ quality: null, files: { [path]: { findings: [finding] } } }))),
+        probes,
+      });
+    const first = await go();
+    const second = await go();
+    expect(asked.length, "the second run asked again").toBe(1);
+    for (const r of [first, second]) {
+      expect(r.files[0]!.reporailsFindings).toBe(1);
+      expect(r.files[0]!.reporailsQuality).toBeNull();
+    }
+    rmSync(root, { recursive: true, force: true });
   });
 
   test("a refusal is still no reading, and the overall quality averages only scored files", async () => {
