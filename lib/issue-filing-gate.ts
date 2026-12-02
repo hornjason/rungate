@@ -1306,7 +1306,16 @@ export function repoIntents(
   now: number,
   window: number = RUN_WINDOW_MS,
 ): (string | null)[] {
-  return liveIntents(rows, row => (row.origin ?? null) === origin, now, window);
+  // A null-keyed row (no CLAUDE_CODE_SESSION_ID) cannot be named, so
+  // `releaseAllowance` can never give it back: counting it would let a refused
+  // or failed filing hold the budget for 24h with nothing filed. It stays in the
+  // run cap, which is where an unkeyed session was always counted.
+  return liveIntents(
+    rows,
+    row => (row.origin ?? null) === origin && row.key !== null,
+    now,
+    window,
+  );
 }
 
 function liveIntents(
@@ -1524,8 +1533,10 @@ export function reserveAllowance(
   // no `origin` predates the budget and takes no place in it.
   if (typeof intent.origin === "string") {
     const queue = repoIntents(after, intent.origin, io.now, io.window);
-    const at = intent.key === null ? queue.length : queue.lastIndexOf(intent.key);
-    const repoOrdinal = intent.key === null ? queue.length : at === -1 ? queue.length + 1 : at + 1;
+    // An unkeyed intent is not in `queue` (see repoIntents) and cannot be
+    // released, so it takes no place in the repository budget.
+    const at = intent.key === null ? -1 : queue.lastIndexOf(intent.key);
+    const repoOrdinal = intent.key === null ? 0 : at === -1 ? queue.length + 1 : at + 1;
     if (repoOrdinal > REPO_FILINGS_PER_DAY) {
       return { outcome: "LOST", already: repoOrdinal - 1, intent, scope: "repository" };
     }

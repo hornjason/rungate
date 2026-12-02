@@ -81,6 +81,7 @@ import {
   filingsPerRun,
   filingsPerRunFor,
   reserveAllowance,
+  repoIntents,
   releaseAllowance,
   ledgerTitle,
   MAX_LEDGER_TITLE,
@@ -4352,6 +4353,29 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     const last = outcomes[REPO_FILINGS_PER_DAY];
     expect(last.outcome).toBe("LOST");
     expect(last.outcome === "LOST" ? last.scope : null, "and it is the repository's count that refused").toBe("repository");
+  });
+
+  test("FG-318: an unkeyed reservation cannot hold the repository budget, because it cannot be released (#3286)", () => {
+    // releaseAllowance returns false for a null key, so a counted unkeyed row
+    // would sit in the budget for 24h with nothing filed.
+    const unkeyed: FilingLedgerRow[] = Array.from({ length: REPO_FILINGS_PER_DAY + 2 }, (_, n) => ({
+      ...landed(`u-${n}`),
+      key: null,
+      origin: "hornjason/pai-harness",
+      intent: true,
+    }));
+    expect(repoIntents(unkeyed, "hornjason/pai-harness", Date.parse(AT))).toEqual([]);
+    const r = reserveAllowance(
+      { ...landed("u-new"), key: null, origin: "hornjason/pai-harness", intent: false },
+      "u-new",
+      {
+        now: Date.parse(AT),
+        append: row => (unkeyed.push(row), true),
+        readLedger: () => unkeyed,
+        cap: 1000,
+      },
+    );
+    expect(r.outcome, "an unkeyed filing is not refused by a budget it cannot give back").toBe("WON");
   });
 
   test("FG-146: `arbiter-override` does NOT waive the cap", async () => {
