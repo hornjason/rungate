@@ -684,6 +684,21 @@ describe("CRC-B14: a reviewer run that failed before its first model call is run
     expect(step(AI_REVIEW_RETRY_STEP_ID).with?.prompt).toBe(`\${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.prompt }}`);
   });
 
+  test("an empty prompt can only be skipped, never read as a tag-mode invocation: no comment or issue trigger, no track_progress", () => {
+    // At the pinned action an empty prompt on a pull_request or merge_group
+    // event is agent mode with no trigger, so no model call. Tag mode is chosen
+    // only for comment, review and issue events, or when `track_progress` is
+    // set, so the spare's skip depends on this job having neither.
+    const doc = Bun.YAML.parse(readFileSync(join(REPO_ROOT, ".github/workflows/ai-review.yml"), "utf-8")) as Record<string, any>;
+    const triggers = Object.keys(doc.on ?? doc[true as unknown as string] ?? {});
+    expect(triggers.length, "the committed workflow's triggers were not read").toBeGreaterThan(0);
+    for (const t of ["issue_comment", "issues", "pull_request_review", "pull_request_review_comment"]) {
+      expect(triggers, `a ${t} trigger would let an empty prompt run in tag mode`).not.toContain(t);
+    }
+    expect(Object.keys(step(AI_REVIEW_RETRY_STEP_ID).with ?? {})).not.toContain("track_progress");
+    expect(Object.keys(step(AI_REVIEW_RETRY_STEP_ID).with ?? {})).not.toContain("trigger_phrase");
+  });
+
   test("the merge reads the spare in place of the run it replaces, and the round is still planned runs long", () => {
     const m = step(AI_REVIEW_MERGE_STEP_ID);
     expect(m.env?.AI_REVIEW_RETRY_FOR).toBe(`\${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.retry_for }}`);
