@@ -81,15 +81,15 @@ Rungate stays one repository and one version number, and publishes more than one
 
 ## Decomposition
 
-One row per package boundary, plus the table, the forwarder and the check on `rungate` itself. Every Files cell is a floor: the issue that finds it needs more than nine files splits itself (rule 3 of `AGENTS.md`). A row orders behind another by its criterion id.
+One row per package boundary, plus the table, the forwarder and the check on `rungate` itself. Every Files cell is a floor: the issue that finds it needs more than nine files splits itself (rule 3 of `AGENTS.md`). A row orders behind another by that row's Outcome text, which every version of the tool accepts.
 
 | Criterion | Outcome | Files | Milestone | Blocked by |
 |---|---|---|---|---|
 | SC-2833 | Boundary table gives every published command to one package and a test refuses overlap and gaps | config/package-boundaries.json, lib/package-boundaries.ts, test/package-boundaries.test.ts | — | — |
-| SC-2837 | Rungate itself is held to the closure rule the packages are held to | lib/package-boundaries.ts, hooks/StaleTTLCleanup.hook.ts, test/package-core-closure.test.ts | — | SC-2833 |
-| SC-2834 | Rungate runs a split-out package's command at its own version or names the package | bin/rungate.ts, lib/cli-commands.ts, lib/package-dispatch.ts, test/package-dispatch.test.ts, test/cli-contract.test.ts | — | SC-2833 |
-| SC-2835 | Worktrees package is built from the table and runs on its own | scripts/build-packages.ts, lib/package-build.ts, config/package-boundaries.json, package.json, test/package-build.test.ts, test/package-worktrees.test.ts | — | SC-2834, SC-2837 |
-| SC-2836 | Review package is built from the table and runs on its own | config/package-boundaries.json, test/package-review.test.ts | — | SC-2835 |
-| SC-2838 | Board package is built from the table and runs on its own | config/package-boundaries.json, test/package-board.test.ts | — | SC-2836 |
+| SC-2837 | Rungate itself is held to the closure rule the packages are held to | lib/package-boundaries.ts, hooks/StaleTTLCleanup.hook.ts, test/package-core-closure.test.ts | — | Boundary table gives every published command to one package and a test refuses overlap and gaps |
+| SC-2834 | Rungate runs a split-out package's command at its own version or names the package | bin/rungate.ts, lib/cli-commands.ts, lib/package-dispatch.ts, test/package-dispatch.test.ts, test/cli-contract.test.ts | — | Boundary table gives every published command to one package and a test refuses overlap and gaps |
+| SC-2835 | Worktrees package is built from the table and runs on its own | scripts/build-packages.ts, lib/package-build.ts, config/package-boundaries.json, package.json, test/package-build.test.ts, test/package-worktrees.test.ts | — | Rungate runs a split-out package's command at its own version or names the package, Rungate itself is held to the closure rule the packages are held to |
+| SC-2836 | Review package is built from the table and runs on its own | config/package-boundaries.json, test/package-review.test.ts | — | Worktrees package is built from the table and runs on its own |
+| SC-2838 | Board package is built from the table and runs on its own | config/package-boundaries.json, test/package-board.test.ts | — | Review package is built from the table and runs on its own |
 
 Evidence for a reviewer: per-script closure sizes are on `docs/adr/ADR-039-flow.html`; the method is the Context paragraph's. DailyBriefDashboard's counts come from the `grep` in the Context bullet, and agentgrit's from `.github/workflows/ai-review.yml:21` there.
