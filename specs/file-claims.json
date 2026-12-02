@@ -786,6 +786,15 @@
         "specs/file-claims.json"
       ],
       "issue": 3386
+    },
+    {
+      "owner": "w/3400-rg-w97",
+      "paths": [
+        ".claude/rules/review-repeats.md",
+        "test/review-repeats-landed.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3400
     }
   ]
 }
