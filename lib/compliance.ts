@@ -151,7 +151,8 @@ export interface RepoRailsFinding {
 }
 
 export interface RepoRailsOutput {
-  quality: number;
+  /** `null` is a file read for its findings only: no score (#2990). */
+  quality: number | null;
   level?: string;
   files: Record<string, { findings: RepoRailsFinding[] }>;
 }
@@ -166,6 +167,20 @@ export interface RepoRailsOutput {
  * when all of them have their declared type (review of #2402). `level` and
  * `leverage` are read nowhere, so they decide nothing. Anything else gives the
  * file no RepoRails reading, which `scoredBy` reports as not read.
+ *
+ * `quality: null`, written out, is a reading (#2990): the pinned reporails checks a
+ * file no agent loads "as a referenced file ... with the same findings ... and
+ * no score". Its findings are the reading and it has no score. A MISSING
+ * `quality` is not that: a refusal or an error has none either, and only the
+ * explicit null says the tool looked.
+ *
+ * An empty `files` map is a reading with no findings, with or without a score.
+ * Measured offline on the pinned reporails (#2988): a clean file replies `"files": {}`
+ * (`prompts/marcus.md`) and one with a finding names it (`prompts/testing-strategy.md`).
+ * Requiring an entry would make every clean file unread, the wrong direction
+ * #755 was built against. Online is unmeasured (the 2026-11-28 attempt hit the
+ * quota, `server_refused`): recheck it, and if clean files are named there,
+ * decide again whether an unnamed one is a reading.
  */
 export function repoRailsReading(stdout: string): RepoRailsOutput | null {
   let parsed: unknown;
@@ -180,9 +195,15 @@ export function repoRailsReading(stdout: string): RepoRailsOutput | null {
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const optionalString = (x: unknown) => x === undefined || typeof x === "string";
 
+/** A finite score, or the explicit null of a file read without one (#2990). Not `undefined`. */
+const isRepoRailsQuality = (q: unknown): q is number | null => q === null || (typeof q === "number" && Number.isFinite(q));
+
 /** Every field the consumer reads: `quality` is summed, each finding's fields are copied into the report. */
 function isRepoRailsOutput(x: unknown): x is RepoRailsOutput {
-  if (!isObject(x) || typeof x.quality !== "number" || !Number.isFinite(x.quality) || !isObject(x.files)) return false;
+  if (!isObject(x) || !isRepoRailsQuality(x.quality) || !isObject(x.files)) return false;
+  // A null quality and no entries is also what an error reply could look like:
+  // one that names an error says the tool did not look (#2990 review).
+  if (x.error !== undefined) return false;
   return Object.values(x.files).every(
     entry => isObject(entry) && Array.isArray(entry.findings) && entry.findings.every(isRepoRailsFinding),
   );
@@ -231,14 +252,15 @@ function isAgnixDiagnostic(x: unknown): x is AgnixDiagnostic {
 
 /**
  * The one decider for "this is a file's RepoRails reading" (#2996): a finite
- * number quality and well-formed findings, or `null`. The cache hit and the
+ * number quality, or the explicit null of a file read without a score (#2990),
+ * and well-formed findings; or `null`. The cache hit and the
  * fresh reply both pass through it before a reading is recorded, and
  * `scoredBy` reads only what was recorded, so the three sites that each
  * decided this for themselves (a null-quality cache hit was one, review of
  * #2986) now agree by construction.
  */
-function repoRailsFileReading(x: { quality: unknown; findings: unknown }): { quality: number; findings: RepoRailsFinding[] } | null {
-  if (typeof x.quality !== "number" || !Number.isFinite(x.quality)) return null;
+function repoRailsFileReading(x: { quality: unknown; findings: unknown }): { quality: number | null; findings: RepoRailsFinding[] } | null {
+  if (!isRepoRailsQuality(x.quality)) return null;
   if (!Array.isArray(x.findings) || !x.findings.every(isRepoRailsFinding)) return null;
   return { quality: x.quality, findings: x.findings };
 }
@@ -615,8 +637,13 @@ export function complianceSummaryLines(report: ComplianceReport): string[] {
   if (c) lines.push(`   RepoRails cache: ${c.hits} from cache, ${c.checked} checked (${c.path ?? "off"}; ${c.version ?? "no CLI version"})`);
   if (report.toolsAvailable.reporails) {
     const unread = all.filter(f => !f.scoredBy.includes("reporails")).map(f => f.file);
+    // #2990: read for findings only (a file no agent loads, under reporails
+    // the pinned version). Its findings are in the report; it has no score, so it is not in
+    // the overall quality. That is not "not read", and not "scored".
+    const unscored = all.filter(f => f.scoredBy.includes("reporails") && !hasRepoRailsScore(f)).map(f => f.file);
     lines.push(
       `   RepoRails read ${all.length - unread.length} of ${all.length} files` +
+        (unscored.length === 0 ? "" : `; read without a score (findings kept, not in the overall quality): ${unscored.join(", ")}`) +
         (unread.length === 0 ? "" : `; no reading, so no score and not clean: ${unread.join(", ")}`),
     );
   } else {
@@ -625,7 +652,7 @@ export function complianceSummaryLines(report: ComplianceReport): string[] {
     const p = report.toolProbes.reporails;
     lines.push(`   RepoRails did not run (${p.outcome}: ${p.reason}), so none of the ${all.length} files has a RepoRails score`);
   }
-  for (const f of [...withFindings].sort((a, b) => (a.reporailsQuality ?? 0) - (b.reporailsQuality ?? 0))) {
+  for (const f of [...withFindings].sort((a, b) => (a.reporailsQuality ?? Infinity) - (b.reporailsQuality ?? Infinity))) {
     const q = f.reporailsQuality !== null ? `${f.reporailsQuality.toFixed(1)}/10` : "n/a";
     const high = f.findings.filter(fi => fi.severity === "HIGH").length;
     lines.push(`   ${q.padStart(6)} ${f.file} (agnix:${f.agnixFindings} rr:${f.reporailsFindings} high:${high})`);
@@ -667,7 +694,7 @@ export async function runTemplateCompliance(
   // agnix: batch mode works fine for file attribution
   const agnixByFile = new Map<string, AgnixDiagnostic[]>();
   // RepoRails: per-file mode — batch drops findings for small files
-  const rrByFile = new Map<string, { quality: number; findings: RepoRailsFinding[] }>();
+  const rrByFile = new Map<string, { quality: number | null; findings: RepoRailsFinding[] }>();
 
   // Whether the batch answered at all. `agnixAvailable` says the probe found
   // the binary; this says the run over this surface produced a reading.
@@ -716,9 +743,9 @@ export async function runTemplateCompliance(
     files.forEach((filePath, i) => {
       const key = keys[i];
       const hit = cache && key ? freshReading(cache, key, now) : null;
-      // A cached entry that is not a reading is a miss: one with no quality
-      // (review of #2986) is accepted by the cache file, never yielded by a
-      // fresh check, and taken as a hit recorded a reading nothing scored.
+      // A cached entry that is not a reading is a miss. One with a null
+      // quality is a reading of findings with no score (#2990, which reverses
+      // review of #2986: the pinned reporails yields such a reading fresh).
       const cached = hit ? repoRailsFileReading(hit) : null;
       if (cached) {
         hits++;

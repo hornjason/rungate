@@ -918,6 +918,14 @@
       "issue": 3051
     },
     {
+      "owner": "w/2990-rg-w118",
+      "paths": [
+        "lib/compliance.ts",
+        "test/instruction-compliance.test.ts"
+      ],
+      "issue": 2990
+    },
+    {
       "owner": "w/2895-rg-w116",
       "paths": [
         "lib/scaffold/adr-accepted-workflow.ts",
