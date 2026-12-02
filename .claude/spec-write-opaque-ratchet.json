@@ -117,6 +117,8 @@
     "scripts/verify-merge-content.ts::out | args: no-initialiser (nested)",
     "scripts/worktree-census.ts::args.out | argv: parameter (nested)",
     "scripts/nightly-review.ts::join(outDir, NIGHTLY_REVIEW_FILES_BASENAME) | args: parameter (nested)",
-    "scripts/nightly-review.ts::path | args: parameter (nested)"
+    "scripts/nightly-review.ts::path | args: parameter (nested)",
+    "lib/work-status.ts::file | file: parameter",
+    "lib/work-status.ts::tmp | file: parameter (nested)"
   ]
 }

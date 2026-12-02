@@ -757,8 +757,8 @@ export interface RenamePair {
  *     among the disappeared cases AND unique among the appeared ones, so
  *     the uniqueness rule sees a clean one-to-one match. It is a
  *     placeholder shared between two unrelated tests.
- *   - **uniqueness only** — `test/unit/bash-tool-guard.test.ts`, whose two
- *     cases share a 369-character body. Far above the floor and still
+ *   - **uniqueness only** — a retired guard's test file, whose two
+ *     cases shared a 369-character body. Far above the floor and still
  *     evidence of nothing, because it names two cases rather than one.
  *
  * Both costs of the floor, stated rather than implied:
