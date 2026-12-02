@@ -153,6 +153,25 @@ describe("SC-2815: one self-contained page, an overview and a card per node, and
     expect([count("s-feed"), count("c-dashboard")]).toEqual([2, 2]);
   });
 
+  test("a repeated uses entry is one row, a status endpoint is still 'not measured', and an unread test tree is not 'no test'", () => {
+    const m = featureManifestSchema.parse({
+      ...MANIFEST,
+      features: [{ ...MANIFEST.features[0], statusEndpoint: "https://example.com/status" }, MANIFEST.features[1]],
+      consumers: [{ name: "dashboard", uses: ["alpha", "alpha", "beta"] }],
+    });
+    const reading = featureProof(root, m.features);
+    const rows = (model: ReturnType<typeof buildModel>, id: string, key: string) =>
+      model.cards.find(c => c.id === id)!.sections.find(x => x.key === key)!.rows.map(r => r.text);
+    const model = buildModel(m, reading, []);
+    expect(cardCountViolations(model.cards)).toEqual([]);
+    expect(rows(model, "c-dashboard", "features")).toEqual(["alpha", "beta"]);
+    expect(rows(model, "f-alpha", "gaps")).toContain("live status: not measured (the page reads no status endpoint)");
+    const unread = { ...reading, readings: { ...reading.readings, tests: { measured: false, why: "no test/ directory" } } };
+    const gaps = rows(buildModel(m, unread, []), "f-beta", "gaps");
+    expect(gaps).toContain("tests were not read, so no test is shown");
+    expect(gaps).not.toContain("no test loads any of this feature's files");
+  });
+
   test("--manifest takes an absolute path", () => {
     const elsewhere = plant({ "m.json": JSON.stringify(MANIFEST) });
     const r = run(root, "--manifest", join(elsewhere, "m.json"));

@@ -68,17 +68,19 @@ const cardId = (kind: Card["kind"], name: string) => `${kind[0]}-${name}`;
 const rowOf = (link: Link, text: string, note?: string): Row => ({ text, note, source: link.source, class: link.class });
 
 /** The sections of a feature's card. Each `count` is read from the proof's own arrays. */
-function featureSections(proof: FeatureProof, f: FeatureManifest["features"][number], measuredAdrs: boolean): Section[] {
+function featureSections(proof: FeatureProof, f: FeatureManifest["features"][number], measuredAdrs: boolean, measuredTests: boolean): Section[] {
   const adrRows = proof.adrs.flatMap(a => a.rows.map(r => rowOf(r, `${a.adr}: ${r.criterion}`)));
   const criteria = proof.criteria.map(c => {
     const first = c.adrRows[0] ?? c.testClaims[0];
     return { ...(first ? rowOf(first, c.id) : { text: c.id }), note: `${c.adrRows.length} ADR row(s), ${c.testClaims.length} test claim(s)` };
   });
   const gaps: string[] = [];
-  if (proof.tests.length === 0) gaps.push("no test loads any of this feature's files");
+  if (!measuredTests) gaps.push("tests were not read, so no test is shown");
+  else if (proof.tests.length === 0) gaps.push("no test loads any of this feature's files");
   for (const c of proof.criteria) if (c.adrRows.length > 0 && c.testClaims.length === 0) gaps.push(`${c.id} has an ADR row for this feature and no test claims it`);
   if (!measuredAdrs) gaps.push("ADR rows were not read, so no ADR link is shown");
   if (f.statusEndpoint === undefined) gaps.push("live status: not measured (the manifest names no status endpoint)");
+  else gaps.push("live status: not measured (the page reads no status endpoint)");
   return [
     { key: "files", label: "Files", count: proof.files.length, rows: proof.files.map(p => ({ text: p, note: "derived from the entry files' imports" })) },
     { key: "pages", label: "Pages", count: f.pages.length, rows: f.pages.map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
@@ -100,6 +102,7 @@ function featureSections(proof: FeatureProof, f: FeatureManifest["features"][num
 export function buildModel(manifest: FeatureManifest, reading: FeatureProofReading, unmeasured: string[]): Model {
   const proofOf = new Map(reading.features.map(p => [p.feature, p]));
   const measuredAdrs = reading.readings.adrs.measured;
+  const measuredTests = reading.readings.tests.measured;
   const cards: Card[] = [];
   for (const f of manifest.features) {
     const proof = proofOf.get(f.name);
@@ -112,7 +115,7 @@ export function buildModel(manifest: FeatureManifest, reading: FeatureProofReadi
     };
     const users = manifest.consumers.filter(c => c.uses.includes(f.name));
     const consumers: Section = { key: "consumers", label: "Consumers", count: users.length, rows: users.map(c => ({ text: c.name, to: cardId("consumer", c.name) })) };
-    cards.push({ id: cardId("feature", f.name), kind: "feature", name: f.name, summary: f.summary, sections: [sources, consumers, ...featureSections(proof, f, measuredAdrs)] });
+    cards.push({ id: cardId("feature", f.name), kind: "feature", name: f.name, summary: f.summary, sections: [sources, consumers, ...featureSections(proof, f, measuredAdrs, measuredTests)] });
   }
   // A source's or consumer's count is read from the FEATURE cards just built, and its rows from the manifest's own
   // lists, so the two come from different places and a feature card that drops a link is caught here.
@@ -134,7 +137,7 @@ export function buildModel(manifest: FeatureManifest, reading: FeatureProofReadi
       kind: "consumer",
       name: c.name,
       summary: "Reads the output of the features it uses.",
-      sections: [{ key: "features", label: "Features it uses", count: listing("consumers", cardId("consumer", c.name)), rows: c.uses.map(u => ({ text: u, to: cardId("feature", u) })) }],
+      sections: [{ key: "features", label: "Features it uses", count: listing("consumers", cardId("consumer", c.name)), rows: [...new Set(c.uses)].map(u => ({ text: u, to: cardId("feature", u) })) }],
     });
   }
   const notes = [...unmeasured, ...reading.unmeasured];
