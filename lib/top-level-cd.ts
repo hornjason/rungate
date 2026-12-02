@@ -213,6 +213,8 @@ interface TopLevelSplit {
   segments: string[];
   separators: string[];
   balanced: boolean;
+  /** The text swallowed by a quote or backtick that never closed, else ''. */
+  openTail: string;
 }
 
 /**
@@ -385,7 +387,7 @@ function splitTopLevel(command: string): TopLevelSplit {
   }
 
   segments.push(current);
-  return { segments, separators, balanced: quote === null && !backtick && depth === 0 && !underflow && !heredoc.open && pending.length === 0 };
+  return { segments, separators, openTail: quote !== null || backtick ? current : '', balanced: quote === null && !backtick && depth === 0 && !underflow && !heredoc.open && pending.length === 0 };
 }
 
 /**
@@ -480,7 +482,14 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
     return { segment: '<unreadable>', message: unreadableMessage(command) };
   }
 
-  for (const segment of topLevelSegments(command)) {
+  // A quote that never closes swallows everything after it, a `cd` included —
+  // so either bash fails on this command or the scanner misread a quote. The
+  // swallowed text is checked as one more segment instead of being hidden
+  // (#3051 review): the decider reads the scan's own "I lost track" signal.
+  const { segments, openTail } = splitTopLevel(command);
+  if (openTail !== '') segments.push(...openTail.split(/[\n;&|(]+/));
+
+  for (const segment of segments) {
     const name = firstCommandName(segment);
     if (name === null) continue;
     if (!SHELL_MOVERS.has(name)) continue;

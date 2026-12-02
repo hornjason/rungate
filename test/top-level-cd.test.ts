@@ -565,6 +565,9 @@ const CORPUS: Row[] = [
 
   { id: "R47", why: "#3051 review: a subscript's ] does not close $[", cmd: "x=$[a[1]<<b]\ncd /x\nb", expect: "refuse" },
 
+  { id: "R48", why: "#3051 review: a quote that never closes does not hide the cd after it", cmd: "echo it's\ncd /x", expect: "refuse" },
+
+  { id: "A31", why: "#3051 review: a stray quote in a \"$(cat <<EOF\" body does not unbalance the command, and a cd line in the body is data", cmd: 'git commit -m "$(cat <<\'EOF\'\nsay "hi\ncd /x\nEOF\n)"', expect: "allow" },
   { id: "A1", why: "a subshell", cmd: "(cd /x && make)", expect: "allow" },
   { id: "A2", why: "a child interpreter", cmd: "bash -c 'cd /x'", expect: "allow" },
   { id: "A3", why: "a double-quoted string", cmd: 'echo "cd /x"', expect: "allow" },
@@ -638,11 +641,10 @@ const MUTATIONS: Mutation[] = [
   {
     id: "M1",
     what: "THE CHEAPEST WRONG FIX: match /\\bcd\\s/ anywhere in the command",
-    find: `  if (typeof command !== 'string' || command.trim() === '') {
-    return { segment: '<unreadable>', message: unreadableMessage(command) };
-  }
+    find: `  const { segments, openTail } = splitTopLevel(command);
+  if (openTail !== '') segments.push(...openTail.split(/[\\n;&|(]+/));
 
-  for (const segment of topLevelSegments(command)) {
+  for (const segment of segments) {
     const name = firstCommandName(segment);
     if (name === null) continue;
     if (!SHELL_MOVERS.has(name)) continue;
@@ -653,8 +655,9 @@ const MUTATIONS: Mutation[] = [
     replace: `  const naive = String(command);
   if (!/\\bcd\\s/.test(naive)) return null;
   return { segment: naive, message: refusalMessage(naive) };`,
-    // 9 refuse-side (R5 R6 R7 R16 R21..R25) + 20 allow-side + 4 gaps.
-    predicted: 33,
+    // 4 refuse-side (R5 R6 R7 R16) + 20 allow-side + 4 gaps. R21..R25 exit through
+    // the unreadable branch, which this mutant no longer replaces.
+    predicted: 29,
     witness: "A1",
   },
   {
@@ -662,10 +665,11 @@ const MUTATIONS: Mutation[] = [
     what: "stop stripping heredoc bodies",
     find: "if (ch === '<' && !quote && arithmetic === 0 &&",
     replace: "if (false &&",
-    // A16, G3, R32, R34, R38, R40 and R42 (their bodies' stray quotes hide the later cd). A29 and A30
+    // A16, G3 and R32 (their bodies' stray quotes hide the later cd). R34, R38, R40 and
+    // R42 stay green under this mutant: the unclosed-quote tail is read as segments too. A29 and A30
     // do not move: their newline sits inside `$( … )`, where nothing splits, so
     // their `cd` stays hidden in the paren with or without the strip.
-    predicted: 7,
+    predicted: 3,
     witness: "A16",
   },
   {
@@ -698,7 +702,7 @@ const MUTATIONS: Mutation[] = [
     find: "if (quote === '\"' && ch === '$' && command[i + 1] === '(') {",
     replace: "if (false) {",
     predicted: 1,
-    witness: "R32",
+    witness: "A31",
   },
   {
     id: "M3",
@@ -768,8 +772,8 @@ const MUTATIONS: Mutation[] = [
     replace: "    return null;",
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
-    // assuming "a constant decider reddens everything". Plus R26..R47 (#3051).
-    predicted: 42,
+    // assuming "a constant decider reddens everything". Plus R26..R48 (#3051).
+    predicted: 43,
     witness: "R1",
   },
   {
@@ -777,7 +781,7 @@ const MUTATIONS: Mutation[] = [
     what: "always refuse — the decider goes constant in the refuse direction",
     find: "    if (!SHELL_MOVERS.has(name)) continue;",
     replace: "    if (false) continue;",
-    predicted: 38,
+    predicted: 39,
     witness: "A4",
   },
 ];
@@ -869,7 +873,7 @@ describe("#992 AC-17: the mutation battery — read the baseline row first", () 
       const falseRefusals = CORPUS.filter(
         r => r.expect === "allow" && verdictOf(mutant.topLevelCdRefusal, r.cmd) === "refuse",
       ).map(r => r.id);
-      expect(falseRefusals.length).toBe(24); // 20 allow-side + 4 declared gaps
+      expect(falseRefusals.length).toBe(25); // 21 allow-side + 4 declared gaps
       expect(falseRefusals).toContain("A1"); // a subshell
       expect(falseRefusals).toContain("A16"); // a heredoc body
       expect(falseRefusals).toContain("A3"); // a quoted string
