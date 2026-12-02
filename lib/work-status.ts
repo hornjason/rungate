@@ -846,7 +846,11 @@ export function loadEtagCache(file: string | null): EtagCache {
     const raw = JSON.parse(readFileSync(file, "utf-8"));
     for (const [k, v] of Object.entries(raw ?? {})) {
       const e = v as EtagEntry;
-      if (typeof e?.etag === "string" && Array.isArray(e.body)) cache.set(k, e);
+      if (
+        typeof e?.etag === "string" &&
+        Array.isArray(e.body) &&
+        (e.next === null || e.next === undefined || typeof e.next === "string")
+      ) cache.set(k, e);
     }
   } catch {
     cache.clear();
@@ -893,7 +897,10 @@ export async function conditionalList(
       body = cached.body;
       // A 304's own Link header wins: the ETag covers the body, not the link,
       // so a page that grew a successor still validates as unchanged.
-      nextRaw = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? cached.next ?? null;
+      const linked = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1];
+      nextRaw = linked ?? cached.next ?? null;
+      // Write a newly seen successor back, so a later 304 with no Link keeps it.
+      if (linked && linked !== cached.next) cache.set(url, { ...cached, next: linked });
     } else if (r.ok) {
       body = (await r.json()) as unknown[];
       stats.fetched++;

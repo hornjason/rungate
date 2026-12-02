@@ -12,7 +12,9 @@
  * done-condition lives. Its `stages` are read on every run (#1984) and
  * nothing about them is restated here.
  *
- * Read-only. It opens nothing, edits nothing and writes nothing.
+ * Read-only against the repo and GitHub. Its one write is the blocker ETag
+ * cache under ~/.rungate/etag-cache/ (#3447); where that is unwritable every
+ * read is simply unconditional.
  */
 import { assertTokenMayReach, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import {
@@ -462,7 +464,7 @@ const blockersByIssue = new Map<number, { state: string; number: number }[]>();
 // read with If-None-Match and its ETag kept on disk: an unchanged issue is a
 // 304, which counts against no limit.
 const etagFile = join(
-  process.env.RUNGATE_ETAG_CACHE_DIR ?? join(homedir(), ".rungate", "etag-cache"),
+  process.env.RUNGATE_ETAG_CACHE_DIR || join(homedir(), ".rungate", "etag-cache"),
   `work-status-blocked-by-${REPO.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
 );
 const etagCache = loadEtagCache(etagFile);

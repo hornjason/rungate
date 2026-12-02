@@ -8,7 +8,7 @@
  * a network: the same function the script runs, not a copy of its decision.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, readFileSync } from "fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -138,11 +138,46 @@ describe("#3447: blocker reads are conditional", () => {
     expect(seen.map(r => r.inm)).toEqual(['"p1"', '"p2"']);
   });
 
+  test("a successor seen on a 304 is written back, so a later 304 with no Link still reaches it", async () => {
+    const p1 = `${BASE}/6/dependencies/blocked_by?per_page=100`;
+    const p2 = `${p1}&page=2`;
+    let link: string | null = null;
+    const send = async (url: string, headers: Record<string, string>): Promise<Response> => {
+      if (url === p2) return new Response(JSON.stringify([{ number: 2 }]), { status: 200, headers: { etag: '"p2"' } });
+      if (headers["if-none-match"] === '"p1"') {
+        return new Response(null, { status: 304, headers: link ? { link: `<${p2}>; rel="next"` } : {} });
+      }
+      return new Response(JSON.stringify([{ number: 1 }]), { status: 200, headers: { etag: '"p1"' } });
+    };
+    const cache = loadEtagCache(null);
+    const stats = { fetched: 0, notModified: 0 };
+    await conditionalList(p1, send, cache, stats);
+    link = "yes";
+    await conditionalList(p1, send, cache, stats);
+    link = null; // a 304 need not repeat the Link
+    expect((await conditionalList(p1, send, cache, stats)).map((b: any) => b.number)).toEqual([1, 2]);
+  });
+
+  test("a cache entry whose next is not a string or null is dropped, not trusted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ws-etag-"));
+    try {
+      const file = join(dir, "cache.json");
+      writeFileSync(
+        file,
+        JSON.stringify({ a: { etag: '"x"', body: [], next: 0 }, b: { etag: '"y"', body: [], next: null } }),
+      );
+      expect([...loadEtagCache(file).keys()]).toEqual(["b"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("an unreadable cache file is an empty cache, never a crash or a stale answer", () => {
     const dir = mkdtempSync(join(tmpdir(), "ws-etag-"));
     try {
       const file = join(dir, "cache.json");
-      Bun.write(file, "{not json");
+      writeFileSync(file, "{not json");
+      expect(readFileSync(file, "utf-8")).toBe("{not json");
       expect(loadEtagCache(file).size).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
