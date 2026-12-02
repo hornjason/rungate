@@ -341,6 +341,7 @@ export function scopeDemotions<
 export function mirrorNamingLines(
   writable: readonly {
     number: number;
+    status: string;
     state: string;
     blockedByOpen: number;
     assignees: number;
@@ -351,7 +352,9 @@ export function mirrorNamingLines(
   enginePrefix: string | null,
   honoured: ReadonlySet<number>,
 ): string[] {
-  const pickable = writable.filter(isReady);
+  // Only a card this command may move: one in In progress / In review is not
+  // eligible for Ready, and the writer would leave it where it is.
+  const pickable = writable.filter(i => isReady(i) && MAY_OVERWRITE.includes(i.status));
   return scopeNamingLines(scopedCandidates(pickable, active, honoured), enginePrefix, honoured);
 }
 

@@ -1569,6 +1569,10 @@ describe("SC-2831 (#3409): board-mirror --ready names an unplaced card already i
     expect(text).toBe("");
   });
 
+  test("a card in In progress or In review is not named: the writer would leave it where it is", () => {
+    expect(lines([item(5, "In review"), item(6, "In progress")])).toBe("");
+  });
+
   test("a held-out card is named with its label", () => {
     expect(lines([item(9, "Ready", { labels: [NEEDS_CRITERION_LABEL] })])).toContain(`#9 (${NEEDS_CRITERION_LABEL})`);
   });
