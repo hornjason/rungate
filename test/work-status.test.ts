@@ -1995,9 +1995,9 @@ describe("#2965: a board offering no pickable work while open issues are off it 
  * The fixture is row 1a's: every eligible shape of unplaced issue, two held
  * out, one expedited, one placed.
  */
-// Not a claim on the criterion: its text also has board-ready naming each
-// unplaced card, and board-ready prints a count of the held-out ones only
-// (row 1a's choice), so ticking from here would overstate it.
+// Not a claim on the criterion on its own: board-ready's naming is pinned by
+// the SC-2831 describe below and the row-1a case in board-ready-fanout, so
+// ticking from here would overstate it.
 describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards Ready holds", () => {
   const PREFIX = "Pipeline";
   const card = (

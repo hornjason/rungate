@@ -990,10 +990,15 @@ this file's banked readings and the score plan in `clean-pr-score.ts`.
 when the committed file differs by one byte (#3060). Each clean subject in
 the latest entry is compared with the lowest FIRED rate any earlier compared
 entry measured for it, and a rise on any subject is a `REGRESSION`, which
-fails. Only an entry whose readings were taken without the answer key is
+fails. The one exception (ADR-037) is a rise of one draw at the larger of the
+two Ns above a floor that already fired: 1 of 2 to 2 of 2 holds, 0 of 2 to
+1 of 2 does not. It is measured against the lowest floor, never the previous
+entry, so two one-draw steps in a row are two draws. Only an entry whose readings were taken without the answer key is
 compared (below).
-It stays red until the rate comes back down: appending another entry at the
-risen rate does not clear it.
+A rise of more than one draw stays red until the rate comes back down:
+appending another entry at the risen rate does not clear it. A forgiven rise
+of one draw is held, and so is every later entry at that same rate, because
+each is read against the same floor (ADR-037, decision 3).
 
 The first entry is the banked readings: **FIRED 0 of 4 measured clean draws
 on 2026-10-24**, two each on `worktree-state-write/clean` (second readings)
