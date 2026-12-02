@@ -528,3 +528,21 @@ describe("CRC-B15: the generated job and the reviewer's prompt", () => {
     expect(flat).not.toContain("and no parse");
   });
 });
+
+describe("CRC-B15 (#3228): the job's token can read the tracker the filing tool reads", () => {
+  // GET /repos/{owner}/{repo}/issues is listed only under "Issues". Without
+  // the grant the dry run's read does not fail on a public repository: it comes
+  // back without the issues, and the evidence reads `read` with every row a
+  // wouldCreate. Match the key itself, never a substring of a comment.
+  const permissions = (Bun.YAML.parse(readFileSync(join(REPO_ROOT, ".github/workflows/ai-review.yml"), "utf-8")) as any)
+    .permissions as Record<string, string>;
+
+  test("the committed ai-review workflow grants issues: read, and no write on issues", () => {
+    expect(permissions.issues).toBe("read");
+  });
+
+  test("the generator's docblock no longer parks the grant on #2924", () => {
+    const src = readFileSync(join(REPO_ROOT, "lib/scaffold/ai-review-step.ts"), "utf-8");
+    expect(src).not.toContain("Adding it is parked on #2924");
+  });
+});
