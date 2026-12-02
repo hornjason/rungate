@@ -1260,3 +1260,93 @@ describe("#2877: adr-accepted.yml and specs-placed.yml build the merge-trigger b
     }
   });
 });
+
+/**
+ * #2895: the merge places what it files.
+ *
+ * `plan-issues --decompose` files each row with milestone `—` whenever the
+ * phase's milestone does not exist before the merge, and `specs-placed.yml`
+ * only runs `--place` on a push that touches `specs/`. An ADR accepted by a
+ * PR that edits only `docs/adr/` therefore left its issues unphased. So this
+ * workflow runs `--place` itself, after `--decompose` and before `plan-deps`,
+ * and makes every family's milestones first: `--place` refuses the whole run
+ * when an issue's phase has no milestone.
+ */
+describe("#2895: adr-accepted places what it files, in every spec family", () => {
+  const doc = Bun.YAML.parse(generated()) as any;
+  const steps: any[] = doc.jobs[ADR_ACCEPTED_JOB].steps;
+  const runOf = (s: any) => String(s.run ?? "");
+  const at = (needle: string) => steps.findIndex(s => runOf(s).includes(needle));
+
+  test("#2895: --place runs after --decompose and before plan-deps, under the same if:", () => {
+    const decompose = at("plan-issues --decompose");
+    const place = at("plan-issues --place");
+    const deps = at("plan-deps ");
+    expect([decompose, place, deps].every(i => i >= 0), JSON.stringify([decompose, place, deps])).toBe(true);
+    expect(decompose).toBeLessThan(place);
+    expect(place).toBeLessThan(deps);
+    expect(steps[place].if).toBe(steps[decompose].if);
+    expect(runOf(steps[place])).toContain("--write");
+    expect(steps[place].env.GITHUB_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}");
+  });
+
+  test("#2895: every family's milestones are made before --place, from the families the specs declare", () => {
+    const families = at("plan-issues --families");
+    const perFamily = steps.findIndex(s => runOf(s).includes("plan-spec") && runOf(s).includes("families.tsv"));
+    expect(families, "the families are read").toBeGreaterThanOrEqual(0);
+    expect(perFamily, "plan-spec loops over families.tsv").toBeGreaterThan(families);
+    expect(perFamily).toBeLessThan(at("plan-issues --place"));
+    expect(JSON.stringify(steps[families].env ?? {}), "the families read holds no token").not.toContain("secrets.");
+    expect(steps[perFamily].env.GITHUB_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}");
+    expect(steps[perFamily].if).toBe("steps.accepted.outputs.any == 'true'");
+  });
+
+  /**
+   * Run the three steps for real, with a `bunx` that records its arguments and
+   * answers `--families` from the fixture: two families, one of them the phase
+   * only this merge adds. The order the calls arrive in is what is asserted.
+   */
+  function execute(familiesOut: string) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-2895-"));
+    try {
+      const log = join(dir, "calls");
+      writeFileSync(log, "");
+      writeFileSync(
+        join(dir, "bunx"),
+        ["#!/bin/bash", `echo "$*" >> ${JSON.stringify(log)}`, `case "$*" in *--families*) printf %b ${JSON.stringify(familiesOut)} ;; esac`].join("\n"),
+      );
+      chmodSync(join(dir, "bunx"), 0o755);
+      writeFileSync(join(dir, "accepted.txt"), "docs/adr/ADR-099.md\n");
+      for (const needle of ["plan-issues --families", "plan-spec \"$spec\"", "plan-issues --decompose", "plan-issues --place"]) {
+        const step = steps[at(needle)];
+        const r = spawnSync("bash", ["-e", "-c", runOf(step)], {
+          cwd: dir,
+          encoding: "utf-8",
+          env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: "o/r", SPEC: "specs/ENGINE.md", PREFIX: "Engine" },
+        });
+        expect(r.status, `${needle}: ${r.stderr}`).toBe(0);
+        if (needle === "plan-issues --families") writeFileSync(join(dir, "families.tsv"), r.stdout.split("\n").filter(l => /\t/.test(l)).join("\n") + "\n");
+      }
+      return readFileSync(log, "utf-8").trim().split("\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("#2895: a family only the merge adds has its milestones made before --place runs", () => {
+    const calls = execute("Engine\\tspecs/ENGINE.md\\nUpstream\\tspecs/UPSTREAM.md\\n");
+    const place = calls.findIndex(c => c.includes("plan-issues --place"));
+    const made = (prefix: string) => calls.findIndex(c => c.includes("plan-spec") && c.includes(`--prefix ${prefix}`));
+    expect(place, calls.join("\n")).toBeGreaterThan(-1);
+    expect(made("Engine")).toBeGreaterThan(-1);
+    expect(made("Upstream")).toBeGreaterThan(-1);
+    expect(made("Upstream")).toBeLessThan(place);
+    expect(calls.findIndex(c => c.includes("plan-issues --decompose")), "decompose still precedes --place").toBeLessThan(place);
+  });
+
+  test("#2895 CONTROL: no opted-in family still runs --place, and makes no family milestone", () => {
+    const calls = execute("");
+    expect(calls.some(c => c.includes("plan-issues --place"))).toBe(true);
+    expect(calls.filter(c => c.includes("plan-spec"))).toEqual([]);
+  });
+});
