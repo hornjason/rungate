@@ -740,7 +740,7 @@ export function gather(
 /**
  * Every open issue in a milestone, with its open blockers and assignees
  * (#2330). One paged GraphQL read rather than a blocked-by call per issue:
- * the workflow runs this on every issue event.
+ * the workflow runs this on each progress-changing issue event.
  */
 const PHASE_ISSUES_QUERY =
   "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){" +
