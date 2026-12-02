@@ -656,8 +656,11 @@ describe("SC-1611: the sweep runs where worktree cleanup already runs", () => {
     // a cleaner — so the assertion is on the call site, in the one hook that
     // already sweeps the other leak of the same family.
     const hook = readFileSync(join(REAL_ROOT, "hooks", "StaleTTLCleanup.hook.ts"), "utf-8");
+    // #3407: the worktree arm is the census sweep now; `cleanupWorktrees` was
+    // retired from this hook as a second decider.
     expect(hook, "worktree cleanup moved — this test is pointing at the wrong hook")
-      .toContain("cleanupWorktrees(");
+      .toContain("spawnSweep(");
+    expect(hook, "cleanupWorktrees came back as a second decider").not.toContain("cleanupWorktrees(");
     expect(hook, "the scratch sweep is not wired into SessionStart").toContain("cleanupScratchDirs(");
     // Counted into the same total the hook prints, not logged and forgotten.
     expect(/deletedCount \+= sr\.removed\.length/.test(hook)).toBe(true);

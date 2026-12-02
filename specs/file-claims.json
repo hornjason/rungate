@@ -817,7 +817,8 @@
         "test/worktree-census.test.ts",
         "test/worktree-sweep.test.ts",
         "lib/worktree-landed.ts",
-        "test/worktree-landed.test.ts"
+        "test/worktree-landed.test.ts",
+        "test/scratch-cleanup.test.ts"
       ],
       "issue": 3407
     }
