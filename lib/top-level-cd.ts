@@ -242,7 +242,7 @@ function splitTopLevel(command: string): TopLevelSplit {
   let backtick = false;
   // One entry per open `(`: whether it belongs to an arithmetic `((`, and the
   // double quote a `$(` inside one suspended (restored by its `)`).
-  const parens: Array<{ arith: boolean; outerQuote: '"' | null }> = [];
+  const parens: Array<{ arith: boolean; outerQuote: '"' | null; bare?: boolean }> = [];
   let arithmetic = 0;
   let inner = 0; // plain `[` opened inside a `$[`
   let brackets = 0; // open `$[`, each also counted in `arithmetic`
@@ -340,7 +340,7 @@ function splitTopLevel(command: string): TopLevelSplit {
       const arith =
         (command[i + 1] === '(' && command[i - 1] !== '(') ||
         (command[i - 1] === '(' && parens[parens.length - 1]?.arith === true);
-      parens.push({ arith, outerQuote: null });
+      parens.push({ arith, outerQuote: null, bare: !arith && depth === 0 && !backtick && (current.trim() === '' || /(^|\s)in$/.test(current.trimEnd())) });
       if (arith) arithmetic++;
       depth++;
     } else if (ch === ')') {
@@ -357,6 +357,20 @@ function splitTopLevel(command: string): TopLevelSplit {
       if (closed?.arith) arithmetic--;
       if (closed?.outerQuote) quote = closed.outerQuote;
       depth = Math.max(0, depth - 1);
+      if (closed?.bare && depth === 0 && !backtick) {
+        // `(a) cd /x`: a bare group at a command start that a word follows is a
+        // `case` pattern, not a subshell (that would be a syntax error), so what
+        // follows is a fresh command.
+        const next = command.slice(i + 1).match(/^[ \t]*([^\s|&;<>)#])/);
+        if (next) {
+          underflow = true;
+          current += ch;
+          segments.push(current);
+          separators.push(')');
+          current = '';
+          continue;
+        }
+      }
     }
 
     if (ch === '\n' && pending.length > 0) {
