@@ -22,7 +22,7 @@ Measured on 2026-12-02 at `bfdd8874` by following each published script's static
 | `rungate` (core) | the 25 below | 230 | — | `@octokit/rest`, `acorn`, `unbash`, `zod` |
 | worktrees | `claim-files`, `verify-merge-ref` | 4 | 1 | none |
 | review | `ai-review-findings`, `ai-review-threads`, `ai-review-merge-drafts`, `record-ai-review-unmeasured`, `read-review-execution`, `arbitrate-finding` | 50 | 31 | `@octokit/rest`, `unbash`, `zod` |
-| board | the 22 `board-*`, planning, intake and closing commands (listed in decision 4) | 119 | 76 | `@octokit/rest`, `unbash`, `zod` |
+| board | the 22 board, planning, intake and closing commands (nine are `board-*`) (listed in decision 4) | 119 | 76 | `@octokit/rest`, `unbash`, `zod` |
 
 **What stays in `rungate`, and why each one does** (25 of the 55 scripts; every published script is in this table or the one above):
 
