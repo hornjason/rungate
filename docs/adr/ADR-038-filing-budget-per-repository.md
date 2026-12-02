@@ -1,0 +1,46 @@
+---
+doc-type: adr
+status: accepted
+created: 2026-12-02
+updated: 2026-12-02
+---
+
+# ADR-038 — The filing gate counts a daily budget per repository, across every checkout
+
+## Status
+
+**Written 2026-12-02 with `status: accepted` set for Jason's merge, which is the acceptance** (alignment-process.md, step 2). It changes what the filing gate refuses, so he merges it (AGENTS.md rule 9, step 2; #3286). The mechanism is Jason's call of 2026-12-01 ("cap engineer filings, using the mechanism that already exists"). The number is the DA's by default and the one thing to edit: see decision 2.
+
+## Context
+
+| Fact | Reading | How it was read |
+|---|---|---|
+| The per-run cap's unit is one checkout | `runIdFor` returns the checkout's toplevel; `intentsInRun` counts live intents carrying that `run` | `lib/issue-filing-gate.ts`, `runIdFor`, `runIntents` |
+| The v2 coordinator gives every worker a fresh worktree | A swarm of N workers has N runs, so N allowances of `FILINGS_PER_RUN_DIRECT` (12), and the fleet as a whole has none | #3286 body, agent-workbench#606 |
+| What that did on 2026-12-01 | Since 00:00Z rungate opened 45 issues and closed 31 (74 → 84 open). `rungate-bot` filed 34 and 20 are still open. The finding ledger holds 94 ISSUE verdicts across 54 sessions and 2 `OVER_CAP` refusals | #3286 body |
+| Later the same day | 68 opened by 18:30Z, 43 of them by v2 sessions from 38 sessions; the fleet merged 51, so it re-filed 84% of what it closed | #3286, comment of 2026-12-01 |
+| The ledger already spans checkouts | `ledgerPath()` is one file for every agent on the machine, so a repository-wide count needs no new store, only a repository on each row | `lib/issue-filing-gate.ts`, `ledgerPath` |
+
+## Decision
+
+On top of the per-run cap, the gate refuses (`OVER_CAP`) a filing once `REPO_FILINGS_PER_DAY` issues have been reserved against the same repository in the last 24 hours, counting every checkout. It is the same count by the same rule as the per-run cap: live intents in `RUN_WINDOW_MS`, a release gives its place back, and a title a merged plan names is exempt. The refusal says the budget is shared, so a fresh worktree is no reason to retry.
+
+## Decisions
+
+1. **The repository is the origin the checkout names, written on every row — the DA, by default.** Each ledger row carries `origin` (`owner/name` from `repoSlug`, or `NON_CHECKOUT` for the shared bucket), taken from the same remote read `runIdFor` already makes, so one read answers both questions. A row written before this change names no repository and is not counted; it ages out of the window within a day. The alternative, counting by the filing's target repository, was not chosen: the cap exists to bound a checkout's inflow, and `repo: null` already means "this checkout's own".
+2. **The budget is 24 per repository per 24 hours, in code — the DA, by default, reply to change.** 24 is `QUEUE_FILINGS_PER_RUN`, the ceiling the gate already grants the population the project itself declares, so no new calibration is claimed. It halves 2026-12-01's 45 opened and sits near the 31 closed, which is what `opened ÷ closed` under 1 needs. It is a constant and never config, for #1595's reason: a number an agent can raise is not a cap.
+3. **Planned filings stay exempt and queued filings do not — the DA, by default.** A title a merged plan names takes no place in either count, as today. A queued clause keeps its raised per-run ceiling but still counts against the repository budget: skipping it would make the queue label a way past the fleet's cap, which is the bypass the per-run cap's queue route was reviewed against (#1963).
+4. **The two counts are two reasons for one refusal, decided in both places the per-run cap is — the DA, by default.** The pre-read and the reservation stage each read the repository count beside the run count, so a filing in flight in another checkout is as visible as one in this one. Neither stage is a second decider: each asks the same two counts.
+
+## Not decided here
+
+- **Whether `criterion-successor` filings count.** They do not go through this gate's hook path today (#3350), so this budget does not bound them. #3350 decides that.
+- **The number.** 24 is a first reading. If the `drain-direction` row in agent-workbench's readout does not fall under 1 within a week, lower it by editing the constant and this line.
+
+## Criteria
+
+This ADR adds no criterion: it serves no criterion. #3286 says so, and the budget is a defect in the gate's own cap (#1595).
+
+## Decomposition
+
+One issue, #3286, already filed and the one this ADR's pull request closes, so no row is needed. The files it changes: `lib/issue-filing-gate.ts`, `test/issue-filing-gate.test.ts`, `docs/adr/ADR-038-filing-budget-per-repository.md`, `specs/sc-reservations.json` (the `FG-314..316` block the tests use) and `specs/file-claims.json` (the claim).
