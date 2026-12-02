@@ -890,6 +890,21 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/3114-rg-w127",
+      "paths": [
+        "lib/scaffold/rungate-upgrade-workflow.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "lib/scaffold/steps.ts",
+        "test/rungate-upgrade-workflow.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts"
+      ],
+      "issue": 3114
     }
   ]
 }
