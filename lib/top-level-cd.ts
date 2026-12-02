@@ -130,7 +130,8 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * The gap after `<<` is spaces and tabs only: `\s` would cross a newline and
  * take the next line for the delimiter.
  */
-const HEREDOC_OPENER = /<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/y;
+const HEREDOC_OPENER =
+  /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;&|<>()'"`$\\]+))/y;
 
 interface HeredocOpener {
   length: number;
@@ -143,7 +144,9 @@ function heredocOpenerAt(command: string, i: number): HeredocOpener | null {
   HEREDOC_OPENER.lastIndex = i;
   const m = HEREDOC_OPENER.exec(command);
   if (!m) return null;
-  return { length: m[0].length, delim: m[3], allowIndent: m[1] === '-' };
+  // An unquoted delimiter runs to the next shell metacharacter, so `<<END-1`
+  // is `END-1`, never `END` (#3051 review).
+  return { length: m[0].length, delim: m[2] ?? m[3] ?? m[4], allowIndent: m[1] === '-' };
 }
 
 /**
@@ -158,7 +161,7 @@ function skipHeredocBody(command: string, from: number, h: HeredocOpener): numbe
     if (eol === -1) eol = command.length;
     const line = command.slice(pos, eol);
     pos = eol + 1;
-    if ((h.allowIndent ? line.trimStart() : line) === h.delim) break;
+    if ((h.allowIndent ? line.replace(/^\t+/, '') : line) === h.delim) break;
   }
   return Math.min(pos, command.length);
 }
@@ -224,7 +227,17 @@ function splitTopLevel(command: string): TopLevelSplit {
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
 
-    if (ch === '<' && !quote && arithmetic === 0) {
+    if (ch === '$' && command[i + 1] === "'" && !quote) {
+      // ANSI-C quoting: a backslash escapes the next character, `\'` included.
+      let j = i + 2;
+      while (j < command.length && command[j] !== "'") j += command[j] === '\\' ? 2 : 1;
+      if (j >= command.length) { quote = "'"; current += command.slice(i); break; }
+      current += command.slice(i, j + 1);
+      i = j;
+      continue;
+    }
+
+    if (ch === '<' && !quote && arithmetic === 0 && !/^\s*let\s/.test(current)) {
       const opener = heredocOpenerAt(command, i);
       if (opener) {
         pending.push(opener);

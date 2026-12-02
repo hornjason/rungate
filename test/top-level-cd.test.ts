@@ -544,6 +544,11 @@ const CORPUS: Row[] = [
 
   { id: "R32", why: "#3051 review: a cd after \"$(cat <<EOF\" whose body has a stray quote", cmd: 'git commit -m "$(cat <<\'EOF\'\nsay "hi now\nEOF\n)"\ncd /tmp', expect: "refuse" },
 
+  { id: "R33", why: "#3051 review: an unquoted delimiter with a hyphen is read whole", cmd: "cat <<END-1\nbody\nEND-1\ncd /x", expect: "refuse" },
+  { id: "R34", why: "#3051 review: <<- strips tabs only; a space-indented terminator is body", cmd: "cat <<-EOF\n  EOF\necho it's\nEOF\ncd /tmp/x", expect: "refuse" },
+  { id: "R35", why: "#3051 review: << inside let is a shift, not an opener", cmd: "let x=1<<n\ncd /x", expect: "refuse" },
+  { id: "R36", why: "#3051 review: an escaped quote inside $'...' does not close it", cmd: "echo $'it\\'s'; cd /tmp", expect: "refuse" },
+
   { id: "A1", why: "a subshell", cmd: "(cd /x && make)", expect: "allow" },
   { id: "A2", why: "a child interpreter", cmd: "bash -c 'cd /x'", expect: "allow" },
   { id: "A3", why: "a double-quoted string", cmd: 'echo "cd /x"', expect: "allow" },
@@ -639,35 +644,35 @@ const MUTATIONS: Mutation[] = [
   {
     id: "M2",
     what: "stop stripping heredoc bodies",
-    find: "if (ch === '<' && !quote && arithmetic === 0) {",
-    replace: "if (false) {",
-    // A16, G3 and R32 (its body's stray quote hides the later cd). A29 and A30
+    find: "if (ch === '<' && !quote && arithmetic === 0 &&",
+    replace: "if (false &&",
+    // A16, G3, R32 and R34 (their bodies' stray quotes hide the later cd). A29 and A30
     // do not move: their newline sits inside `$( … )`, where nothing splits, so
     // their `cd` stays hidden in the paren with or without the strip.
-    predicted: 3,
+    predicted: 4,
     witness: "A16",
   },
   {
     id: "M12",
     what: "#3051: a heredoc opener recognised inside quotes — the quote-blind regex back",
-    find: "if (ch === '<' && !quote && arithmetic === 0) {",
-    replace: "if (ch === '<' && arithmetic === 0) {",
+    find: "if (ch === '<' && !quote && arithmetic === 0",
+    replace: "if (ch === '<' && arithmetic === 0",
     predicted: 2,
     witness: "R27",
   },
   {
     id: "M13",
     what: "#3051: a heredoc opener recognised inside arithmetic — the arithmetic-blind regex back",
-    find: "if (ch === '<' && !quote && arithmetic === 0) {",
-    replace: "if (ch === '<' && !quote) {",
+    find: "if (ch === '<' && !quote && arithmetic === 0",
+    replace: "if (ch === '<' && !quote",
     predicted: 1,
     witness: "R26",
   },
   {
     id: "M14",
     what: "#3051 review: let the gap after << cross a newline (`\\s*` back)",
-    find: "const HEREDOC_OPENER = /<<(-?)[ \\t]*(",
-    replace: "const HEREDOC_OPENER = /<<(-?)\\s*(",
+    find: "/<<(-?)[ \\t]*(?:",
+    replace: "/<<(-?)\\s*(?:",
     predicted: 1,
     witness: "R31",
   },
@@ -747,8 +752,8 @@ const MUTATIONS: Mutation[] = [
     replace: "    return null;",
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
-    // assuming "a constant decider reddens everything". Plus R26..R32 (#3051).
-    predicted: 27,
+    // assuming "a constant decider reddens everything". Plus R26..R36 (#3051).
+    predicted: 31,
     witness: "R1",
   },
   {
