@@ -33,7 +33,7 @@
   ul { margin:6px 0 0; padding-left:18px; } li { margin:3px 0; }
   .sim { font-size:11px; color:var(--hand); border:1px solid var(--hand); border-radius:6px; padding:0 6px; margin-left:6px; }
   code { font-family:ui-monospace, Menlo, monospace; font-size:12.5px; color:#c0caf5; }
-</style>
+
   table { border-collapse:collapse; font-size:13px; } td { padding:2px 14px 2px 0; border-bottom:1px solid var(--line); } .n { text-align:right; font-family:ui-monospace, Menlo, monospace; }
 </style>
 </head>
@@ -44,30 +44,31 @@
 
 <h2>Order of work</h2>
 <ol class="timeline">
-<li style="--c:var(--hand)"><span class="tag">Jason</span>Merges this ADR (accepts decisions 1-5, may change them).</li>
+<li style="--c:var(--hand)"><span class="tag">Jason</span>Merges this ADR (accepts decisions 1-6, may change them).</li>
 <li style="--c:var(--auto)"><span class="tag">auto</span><code>adr-accepted.yml</code> files six issues, one per row, ordered by <code>blocked by</code>.</li>
-<li style="--c:var(--judge)"><span class="tag">SC-2833</span>Boundary table + test: every script in exactly one package.</li>
-<li style="--c:var(--judge)"><span class="tag">SC-2834</span><code>rungate &lt;cmd&gt;</code> forwards to the owning package, or names the one to install.</li>
-<li style="--c:var(--judge)"><span class="tag">SC-2835</span>Build step + <b>worktrees</b> package (7 files, no third-party dependency).</li>
-<li style="--c:var(--judge)"><span class="tag">SC-2836 / 2837</span><b>review</b> (agentgrit's need) and <b>instruction-surface</b>, either order.</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2833</span>Boundary table + test: every command in exactly one package; a package ships what its scripts reach.</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2837 / 2834</span>Same rule applied to <code>rungate</code> itself; <code>rungate &lt;cmd&gt;</code> runs <code>bunx &lt;package&gt;@same-version</code> for a split-out command.</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2835</span>Build step + <b>worktrees</b> package (<code>claim-files</code>, <code>verify-merge-ref</code>; 4 files, no third-party dependency).</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2836</span><b>review</b> package (50 files, 31 shared with core).</li>
 <li style="--c:var(--hand)"><span class="tag">Jason</span>Names the npm scope on #3071 before any package is published.</li>
-<li style="--c:var(--judge)"><span class="tag">SC-2838</span><b>board</b> last: generated workflows name each command's package first.</li>
+<li style="--c:var(--judge)"><span class="tag">SC-2838</span><b>board</b> package last (119 files; 18 of the 19 commands generated workflows call).</li>
 </ol>
 
-<h2>Where the closures overlap</h2>
+<h2>What stays, what leaves</h2>
 <div class="cols">
-<div class="box"><h3>Files a group's scripts reach</h3>
+<div class="box"><h3>Files each package's scripts reach</h3>
 <table>
-<tr><td>worktrees &amp; claims</td><td class="n">7</td></tr>
-<tr><td>review</td><td class="n">50</td></tr>
-<tr><td>instruction surface</td><td class="n">72</td></tr>
-<tr><td>spec tools (stay in rungate)</td><td class="n">66</td></tr>
-<tr><td>board &amp; planning</td><td class="n">119</td></tr>
+<tr><td>rungate (core), 25 commands</td><td class="n">230</td></tr>
+<tr><td>worktrees, 2 commands</td><td class="n">4</td></tr>
+<tr><td>review, 6 commands</td><td class="n">50</td></tr>
+<tr><td>board, 22 commands</td><td class="n">119</td></tr>
+<tr><td>instruction surface (not split): 57 files, 52 also in core</td><td class="n">57</td></tr>
 </table></div>
 <div class="box"><h3>What the numbers say</h3><ul>
 <li>27 files are reached by 25%+ of the 55 scripts: mostly the <b>spec model</b>, so spec tools stay in <code>rungate</code>.</li>
-<li><span class="warn">32 of review's 50 files are also board files</span>, so packages <b>vendor their closure</b> rather than depend on core.</li>
-<li>Consumers' workflows call 21 distinct commands; agentgrit calls one (<code>ai-review-findings</code>).</li>
+<li><span class="warn">31 of review's 50 files and 76 of board's 119 are also core files</span>, so packages <b>vendor their closure</b> rather than depend on core.</li>
+<li>Core imports <code>check-instruction-surface</code>, <code>extract-constraints</code>; a hook imports <code>worktree-sweep</code>: they stay.</li>
+<li>Consumers' workflows call 19 distinct commands; agentgrit runs none (a comment says no step runs <code>ai-review-findings</code>).</li>
 <li>Counts follow static imports only: a floor, not a ceiling.</li>
 </ul></div></div>
 
