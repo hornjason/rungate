@@ -105,7 +105,13 @@ mkdir -p "$clean"
 pin() {
   (cd "$clean" && bun -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));for(const s of ${JSON.stringify(DEP_SECTIONS)}){const v=p[s]&&p[s].${PINNED_PACKAGE};if(typeof v==="string"){console.log(v);break}}')
 }
-old=$(git show "$BASE_SHA:package.json" 2>/dev/null | pin || true)
+# The pin this branch forked at, not the base tip: a base that moved its pin since is not a change this pull request made.
+fork=$(git merge-base "$BASE_SHA" HEAD 2>/dev/null || true)
+if [ -z "$fork" ]; then
+  echo "::warning::UNMEASURED — no merge-base between the base and this branch could be read, so whether this pull request changes the ${PINNED_PACKAGE} pin is unknown and nothing was pushed."
+  exit 0
+fi
+old=$(git show "$fork:package.json" 2>/dev/null | pin || true)
 new=$(pin < "$root/package.json")
 if [ "$old" = "$new" ]; then
   echo "The ${PINNED_PACKAGE} pin did not change in this pull request ($new); nothing to complete."
@@ -147,7 +153,8 @@ echo "push=true" >> "$GITHUB_OUTPUT"
  */
 export function buildRungateUpgradePushScript(): string {
   return `url="\${RUNGATE_UPGRADE_PUSH_URL:-https://x-access-token:\${${RUNGATE_UPGRADE_TOKEN_SECRET}}@github.com/\${GITHUB_REPOSITORY}.git}"
-if ! git push -q "$url" HEAD:"refs/heads/$HEAD_REF" 2>push.err; then
+# --no-verify: the scaffold wrote rungate's pre-push hook into this checkout, and a hook must not run with the token in its environment.
+if ! git push --no-verify -q "$url" HEAD:"refs/heads/$HEAD_REF" 2>push.err; then
   sed "s#\${${RUNGATE_UPGRADE_TOKEN_SECRET}}#***#g" push.err >&2 || true
   # A branch that moved under the run is a race, and a newer run follows that push.
   # Any other refusal (a token without Workflows write, an expired one) is a

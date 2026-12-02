@@ -205,6 +205,10 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     hostileBunfig?: boolean;
     /** what the stub prints and exits with */
     stubExit?: number;
+    /** the base branch moved its pin to this after the branch forked */
+    baseMovedTo?: string;
+    /** the checkout holds a pre-push hook that refuses, as the scaffold's would with no node_modules */
+    refusingPrePushHook?: boolean;
   }): Outcome {
     const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-step-"));
     try {
@@ -233,6 +237,18 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       git(work, "push", "-q", "origin", "renovate/rungate");
       const headSha = git(work, "rev-parse", "HEAD");
       git(work, "checkout", "-q", "--detach", headSha);
+      let tipSha = baseSha;
+      if (opts.baseMovedTo) {
+        git(work, "checkout", "-q", "-b", "base-moved", baseSha);
+        writeFileSync(join(work, "package.json"), pkg(opts.baseMovedTo));
+        git(work, "commit", "-qam", "base moves its pin");
+        tipSha = git(work, "rev-parse", "HEAD");
+        git(work, "checkout", "-q", "--detach", headSha);
+      }
+      if (opts.refusingPrePushHook) {
+        writeFileSync(join(work, ".git", "hooks", "pre-push"), "#!/bin/sh\necho 'hook ran' >&2\nexit 1\n");
+        chmodSync(join(work, ".git", "hooks", "pre-push"), 0o755);
+      }
 
       if (opts.branchMoves) {
         git(dir, "clone", "-q", "-b", "renovate/rungate", bare, other);
@@ -270,7 +286,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       const first = spawnSync("bash", ["-e", "-c", buildRungateUpgradeScript()], {
         cwd: work,
         encoding: "utf-8",
-        env: { ...base, BASE_SHA: baseSha, HAS_TOKEN: opts.token ? "true" : "false" },
+        env: { ...base, BASE_SHA: tipSha, HAS_TOKEN: opts.token ? "true" : "false" },
       });
       let text = `${first.stdout}${first.stderr}`;
       let status = first.status;
@@ -343,6 +359,20 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.calls).toBe("");
     expect(o.remoteCommits).toBe(1);
     expect(o.out).not.toContain("UNMEASURED");
+  });
+
+  test("a base that moved its pin after the fork is not a change this pull request made", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.49", token: "tok", changes: true, baseMovedTo: "0.8.60" });
+    expect(o.status).toBe(0);
+    expect(o.calls).toBe("");
+    expect(o.remoteCommits).toBe(1);
+  });
+
+  test("the push does not run the checkout's pre-push hook with the token in reach", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true, refusingPrePushHook: true });
+    expect(o.status, o.out).toBe(0);
+    expect(o.out).not.toContain("hook ran");
+    expect(o.remoteCommits).toBe(2);
   });
 
   test("a pull request that adds the pin counts as a change", () => {
