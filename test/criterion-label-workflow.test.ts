@@ -199,7 +199,10 @@ describe("#3224: a filed successor is put on the board before its Criteria cell 
   test("the step exists, runs before the Criteria column, on the same condition, with the board's token", () => {
     const a = adder();
     expect(a, "no step adds a filed successor to the board").toBeDefined();
-    expect(steps().indexOf(a!)).toBeLessThan(steps().indexOf(criteria()!));
+    const all = steps();
+    const at = (re: string) => all.findIndex(x => (x.run ?? "").includes(re));
+    expect(at("addProjectV2ItemById")).toBeGreaterThan(-1);
+    expect(at("addProjectV2ItemById")).toBeLessThan(at('board-mirror --project "$project" --write'));
     expect(a!.if).toBe(criteria()!.if);
     expect(a!.env).toEqual({ GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN }}", PROJECT_ID: "${{ vars.RUNGATE_PROJECT_ID }}" });
     expect(a!.run).toContain("UNMEASURED — no board is configured");
@@ -214,7 +217,7 @@ describe("#3224: a filed successor is put on the board before its Criteria cell 
     const log = join(dir, "calls.log");
     writeFileSync(
       join(bin, "gh"),
-      `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *addProjectV2ItemById*) [ -n "$GH_FAIL" ] && exit 1; echo PVTI_x ;;\n  *) echo "NODE_$(echo "$*" | sed 's/.*issues\\/\\([0-9]*\\).*/\\1/')" ;;\nesac\n`,
+      `#!/bin/sh\necho "$*" | tr '\\n' ' ' >> "${log}"; echo >> "${log}"\ncase "$*" in\n  *addProjectV2ItemById*) [ -n "$GH_FAIL" ] && exit 1; echo PVTI_x ;;\n  *) echo "NODE_$(echo "$*" | sed 's/.*issues\\/\\([0-9]*\\).*/\\1/')" ;;\nesac\n`,
       { mode: 0o755 },
     );
     writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
