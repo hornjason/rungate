@@ -524,6 +524,19 @@ describe("who holds this directory", () => {
     }
   });
 
+  test("an lsof killed by a signal mid-listing is UNMEASURED, not a shorter listing", () => {
+    const bin = scratchDir("lsof");
+    writeFileSync(join(bin, "lsof"), "#!/bin/sh\nprintf 'p1\\ncsh\\nn/x\\n'\nkill -9 $$\n");
+    chmodSync(join(bin, "lsof"), 0o755);
+    const out = JSON.parse(execFileSync(
+      "bun",
+      ["-e", `import { readLsof } from ${JSON.stringify(SCRIPT)}; console.log(JSON.stringify(readLsof()))`],
+      { encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+    ));
+    expect(out.measured).toBe(false);
+    expect(out.why).toContain("killed by SIGKILL");
+  });
+
   test("empty lsof output is UNMEASURED — no running system has no open files", () => {
     const reading = holdersByRoot("", ["/w/one"]);
     expect(reading.size).toBe(0);

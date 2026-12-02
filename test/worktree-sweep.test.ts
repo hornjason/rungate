@@ -402,6 +402,31 @@ describe("#3407: a merged or on-main worktree that is clean, unheld and 2h old i
     expect(existsSync(join(w.done, ".env.local"))).toBe(true);
   });
 
+  test("the 7d path refuses an ignored file too: no grace, 8 days on, still kept", () => {
+    const w = repoWithLandedWorktrees("ignored7d");
+    appendFileSync(join(w.repo, ".git", "info", "exclude"), ".env.local\n");
+    writeFileSync(join(w.done, ".env.local"), "SECRET=1\n");
+    const { census: c, outcome } = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: Date.now() + 8 * 24 * HOUR, pulls: NO_PRS,
+    });
+    expect(c.rows.find(r => r.path === w.done)?.verdict).toBe("IN_USE");
+    expect(outcome.removed).not.toContain(w.done);
+    expect(existsSync(join(w.done, ".env.local"))).toBe(true);
+    // ...and the sibling with nothing ignored goes at the same age.
+    expect(c.rows.find(r => r.path === w.fresh)?.verdict).toBe("ABANDONED");
+  });
+
+  test("a node_modules symlink is regenerable, so it does not hold the grace", () => {
+    const w = repoWithLandedWorktrees("nmlink");
+    appendFileSync(join(w.repo, ".git", "info", "exclude"), "node_modules\n");
+    symlinkSync(w.repo, join(w.done, "node_modules"));
+    age(w.done, 3 * HOUR);
+    const { census: c } = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS, grace: { ms: 2 * HOUR, liveDirs: [w.live] },
+    });
+    expect(c.rows.find(r => r.path === w.done)?.verdict).toBe("ABANDONED");
+  });
+
   test("a live session is found by its working directory, or by a name matching the worktree", () => {
     expect(liveIn("/w/rg-w103", ["/w/rg-w103/sub"])).toBe(true);
     expect(liveIn("/w/rg-w103", ["/w"])).toBe(false);

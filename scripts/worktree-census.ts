@@ -14,8 +14,11 @@
  * prints them with the verdict they imply. Removal stays a human decision
  * made with the evidence in front of it.
  *
- *   1. its branch has a MERGED pull request, at the commit the worktree holds
- *   2. `git status --porcelain` was read and was empty
+ *   1. its branch has a MERGED pull request, at the commit the worktree holds,
+ *      or (#3407) every path the branch changed holds the same content on
+ *      origin/main (ON_MAIN, read in lib/worktree-landed.ts)
+ *   2. `git status --porcelain` was read and was empty, and no ignored file
+ *      other than `node_modules` is there (`git worktree remove` deletes those)
  *   3. no process holds a file under it
  *   4. nothing under it has been modified inside a declared age
  *
@@ -351,13 +354,15 @@ export function cleanReading(dir: string): Measured<{ clean: boolean; entries: n
     return couldNotRead(`git status failed: ${msg}`);
   }
   const lines = out.split("\n").filter(l => l.trim() !== "");
-  return took({ clean: lines.length === 0, entries: lines.length });
+  // An ignored file is invisible to `status` and deleted by `worktree remove`.
+  const ignored = lines.length === 0 && holdsIgnoredWork(dir);
+  return took({ clean: lines.length === 0 && !ignored, entries: lines.length + (ignored ? 1 : 0) });
 }
 
 /**
  * Ignored files that `git status --porcelain` never lists and `git worktree
  * remove` deletes without a word (a `.env.local`, local notes). The short
- * grace refuses a worktree holding any, apart from `node_modules/`, which an
+ * clean reading refuses a worktree holding any, apart from `node_modules`, which an
  * install rebuilds. A listing that fails reads as "holds some": the grace is
  * for rows we are sure about. (#3420 round 2)
  */
@@ -368,7 +373,7 @@ export function holdsIgnoredWork(dir: string): boolean {
   } catch {
     return true;
   }
-  return out.split("\n").some(l => l.trim() !== "" && !l.startsWith("node_modules/"));
+  return out.split("\n").some(l => l.trim() !== "" && l.replace(/\/$/, "") !== "node_modules");
 }
 
 /* ------------------------------------------------------------------ *
@@ -454,6 +459,8 @@ export function readLsof(): Measured<string> {
     // processes it did see; empty output is not.
     const err = e as { stdout?: string | Buffer; message?: string };
     const partial = err.stdout ? String(err.stdout) : "";
+    // A signal-killed lsof stopped mid-listing: the cut is unknown, so no reading.
+    if ((e as { signal?: string | null }).signal) return couldNotRead(`lsof was killed by ${(e as { signal?: string }).signal}`);
     if (partial.trim() !== "") return took(partial);
     const msg = String(err.message || "").split("\n")[0];
     return couldNotRead(`lsof failed: ${msg}`);
@@ -784,7 +791,7 @@ export function census(records: WorktreeRecord[], opts: CensusOptions): CensusRe
       ? took(held.get(dir) ?? [])
       : couldNotRead(opts.lsof.why);
     let ageMs = opts.olderThanMs;
-    if (opts.grace && merge.measured && MERGED_CLASS.has(merge.value.state) && !liveIn(dir, opts.grace.liveDirs, opts.grace.liveNames) && !holdsIgnoredWork(record.path)) {
+    if (opts.grace && merge.measured && MERGED_CLASS.has(merge.value.state) && !liveIn(dir, opts.grace.liveDirs, opts.grace.liveNames)) {
       const graceMs = Math.min(opts.grace.ms, opts.olderThanMs);
       const mergedAt = index?.get(record.branch ?? "")?.merged?.mergedAt;
       const mergedAtMs = mergedAt ? Date.parse(mergedAt) : NaN;
