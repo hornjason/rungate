@@ -6,7 +6,7 @@
 
 Suite: Main went red after #3405 (14396370) on project-state currency, which this entry fixes, and on stage F1's blocked-by-edges (25 of 26: #3311 <- #3368, #3368 unplaced), which is parked for Jason. Release 0.8.51 is published; 0.8.52 and 0.8.53 failed.
 Issues opened (4): #3407, #3408, #3409, #3410
-Issues closed (1): #3369
+Issues closed (2): #3369, #3410
 PRs merged (1): #3405
 
 Read this before anything else. The suite is green under a CLEAN ENVIRONMENT, which is a stronger claim than the one this file made yesterday — run `bun scripts/test-clean-env.ts`, not `bun test`, before believing any gate. Plain `bun test` passes on this machine for reasons that have nothing to do with the code.
@@ -107,7 +107,7 @@ Suite: 25/25 SCs done.
 - OVERNIGHT INCIDENT (agent-workbench#606): the Claude daemon restarted at 22:30:54Z on 2026-12-01 and ended every background session. coord-rungate-17 had started at 22:10Z, so the watchdog's anti-churn rule read the crash as a finished scope and disabled the rungate lane for ~14h. It was re-enabled ~12:25Z; coord-rungate-18 rebuilt the fleet from the tracker (11 claims with no live session, 8 PRs with no shepherd). agent-workbench now reads a watchdog-disabled lane as BROKEN in the readout, and events.ts says `slow` for a claim 90 minutes old with no PR.
 - RELEASE: 0.8.52 and 0.8.53 both failed in release.yml (a shallow checkout, then the live-plan test "every DONE item's verify command exits 0"). Jason re-approved for 0.8.54; rg-w95 holds #3368. npm latest is still 0.8.51.
 - MAIN IS RED ON TWO COUNTS. (1) This file's currency, which this entry fixes. (2) Stage F1's blocked-by-edges reads 25 of 26: rungate-bot added #3311 <- #3368 at 12:52Z (a true order: #3311 needs --scope-json published), and #3368, a release that serves no criterion, has no milestone. `plan-issues --place` will not place it (it names no opted-in criterion) and the board-write hook refuses a hand milestone. A closed blocker resolves (resolvableBlocker in scripts/board-conformance.ts), but the release that would close #3368 runs the same live reading in its own bun test, so the loop is parked for Jason.
-- JASON'S CALLS TODAY: the worktree sweep's 2h grace after merge, amending #2022 (rungate#3407 item 3; "2 .. yes", history.jsonl 1796215892288). Filed today: #3407 (worktree sweep) and #3408 (orientation gaps). The primary checkout had held stray spec ticks since 2026-12-01 16:13Z, which stopped syncFolderToOriginMain (#3067); they were stashed (kept), and the checkout synced to 14396370.
+- JASON'S CALLS TODAY: the worktree sweep's 2h grace after merge, amending #2022 (rungate#3407 item 3; "2 .. yes", history.jsonl 1796215892288). Filed today, all four by rungate-bot: #3407 (worktree sweep) and #3408 (orientation gaps), both jhorn-bc's; #3409 (board-mirror and board-ready name every unplaced card, SC-2831), a worker's follow-up; and #3410 (apply code-owner review on main, step 2 of #3369), filed by a shepherd at 12:58Z and closed because the helm's setting at ~13:35Z had already done it. The primary checkout had held stray spec ticks since 2026-12-01 16:13Z, which stopped syncFolderToOriginMain (#3067); they were stashed (kept), and the checkout synced to 14396370.
 - State-only PR from a fresh clone (Jason's 2026-11-29 ruling), written by the helm.
 
 **Session 2026-12-01 session 114 (coordinator v2 drains the Ready lane overnight):**
