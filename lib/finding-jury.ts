@@ -588,7 +588,7 @@ export function demotionReading(votes: readonly VerifierVote[], config: Demotion
   if (unmeasuredReasons.length > 0) {
     return { ...base, reading: "UNMEASURED", demote: false, unmeasuredReasons };
   }
-  return { ...base, reading: "MEASURED", demote: falseVotes >= demoteQuorum && falseVotes === votes.length, unmeasuredReasons };
+  return { ...base, reading: "MEASURED", demote: falseVotes === votes.length, unmeasuredReasons };
 }
 
 /**
