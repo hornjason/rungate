@@ -5461,6 +5461,8 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
   }
   if (after !== onDisk) {
     const note = putBack();
+    // A spelling-only rewrite is not stale, but one that could not be put back is not shown current either.
+    if (!rewritten && note) return { kind: "unmeasured", why: `the adapter ${command} rewrote ${FEATURE_MANIFEST_PATH}${note}, so the manifest was not shown to be current` };
     if (rewritten) return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it (an adapter prints the manifest and writes nothing). Run it, commit its output, and change it to print${note}` };
   }
   if (run.error) return { kind: "unmeasured", why: `the adapter ${command} could not run (${run.error.message}), so the manifest was not shown to be current` };
