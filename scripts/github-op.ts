@@ -68,6 +68,7 @@ import {
   committedConfigUnmeasuredNote,
   filingBatch,
   ghRepoTarget,
+  REPO_FILINGS_PER_DAY,
   committedFilingCap,
   ledgerPath,
   readLedgerRows,
@@ -75,7 +76,6 @@ import {
   releaseAllowance,
   RUN_WINDOW_MS,
   reserveAllowance,
-  NON_CHECKOUT_RUN,
   runIdFor,
   type FilingLedgerRow,
 } from "../lib/issue-filing-gate";
@@ -126,6 +126,13 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
     );
   }
   const run = reading.run;
+  // A `--repo` the gate cannot resolve is refused BEFORE a place is taken: the
+  // Octokit call would reject it afterwards, and a reservation made for a
+  // filing that cannot happen is charged to the repository budget (#3286).
+  const origin = repoSlug(ghRepoTarget(repo));
+  if (origin === null) {
+    throw new Error(`--repo "${repo}" does not name a GitHub repository (owner/name), so nothing was reserved.`);
+  }
   // **The COMMITTED config, never the working tree** (#1964, SC-2753) — the
   // same read the `gh issue create` gate makes. This door used to read the
   // working tree, so an agent refused by the gate could edit its own
@@ -176,7 +183,7 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
     run,
     // The repository the issue lands in, so the repository-wide budget counts
     // this filing (#3286). `--repo` is the target, as for the CLI door.
-    origin: repoSlug(ghRepoTarget(repo)) ?? reading.repo ?? NON_CHECKOUT_RUN,
+    origin,
   };
 
   const outcome = reserveAllowance(row, run, {
@@ -200,10 +207,14 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
       // it as `${RUN_WINDOW_MS / 3_600_000}h`, and a second literal spelling
       // of a value with one authoritative source goes stale silently the day
       // that source moves.
-      `this run has already filed ${outcome.already} issue(s) in the last ` +
-        `${RUN_WINDOW_MS / 3_600_000}h, and the cap is ${cap}. Tool-path filings are metered too as ` +
-        `of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and ` +
-        `the overflow is a comment.`,
+      (outcome.scope === "repository"
+        ? `${origin} has already had ${outcome.already} issue(s) reserved by every checkout in the last ` +
+          `${RUN_WINDOW_MS / 3_600_000}h, and the repository budget is ${REPO_FILINGS_PER_DAY}, shared across checkouts. ` +
+          `A fresh worktree is no reason to retry. Tool-path filings are metered too as of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and the overflow is a comment.`
+        : `this run has already filed ${outcome.already} issue(s) in the last ` +
+          `${RUN_WINDOW_MS / 3_600_000}h, and the cap is ${cap}. Tool-path filings are metered too as ` +
+          `of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and ` +
+          `the overflow is a comment.`),
     );
   }
   if (outcome.outcome === "UNCOUNTABLE") {
