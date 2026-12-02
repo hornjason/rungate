@@ -675,7 +675,11 @@ const UNCLAIMED_RATCHET = 150;
 // other bot, is allowed, a reading of the generated workflow's `allowed_bots`
 // input that no registered pattern expresses; the CRC-B17 describe in
 // test/ai-review-update-bot.test.ts names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 241;
+// 242: SC-2831 (#3409) ticked by `sync-sc-status --only SC-2831` — Ready's
+// three readers name each unplaced card the same way, a reading of what three
+// printed outputs name that no registered pattern expresses; the SC-2831
+// describe in test/board-mirror.test.ts names it (2026-12-02).
+const CLAIMED_UNBINDABLE = 242;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

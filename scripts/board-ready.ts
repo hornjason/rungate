@@ -1038,7 +1038,25 @@ async function main(): Promise<number> {
   const active = activeMilestone(openMilestones, engine.prefix);
   console.log(`  Focus: ${active.why}`);
   const scoped = scopedCandidates(eligible, active, workNext.honoured);
-  for (const line of scopeNamingLines(scoped, engine.prefix, workNext.honoured)) console.log(line);
+  // Named from the movers AND the unplaced cards already in Ready, which
+  // `work-status` names and a movers-only reading did not (SC-2831, #3409).
+  // Selection below still runs over `scoped` — this widens the report only.
+  const namedPool = [
+    ...eligible,
+    // `holds` already left out a claimed card; open, issue and unblocked is the rest of "pickable".
+    ...readyIncumbents
+      .filter(c => c.typename === "Issue" && c.state === "OPEN" && c.blockedByOpen === 0)
+      .map(c => ({
+        number: c.number,
+        milestone: c.milestone,
+        labels: c.labels,
+        dueOn: dueOfNumber.get(c.number) ?? null,
+        unblocks: unblocksOfNumber.get(c.number) ?? null,
+      })),
+  ];
+  for (const line of scopeNamingLines(scopedCandidates(namedPool, active, workNext.honoured), engine.prefix, workNext.honoured)) {
+    console.log(line);
+  }
   // SC-2786: what each in-scope issue names, read from the same body pass —
   // or, where its body names none, from its marked comment (#3250).
   if (!(await readFilesOf(scoped.inScope.map(dec => dec.number)))) return EXIT_REFUSED;

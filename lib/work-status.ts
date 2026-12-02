@@ -669,11 +669,11 @@ function heldOutBy(labels: readonly string[]): string[] {
 /**
  * The two naming lines every reader of the Ready scope prints (SC-2831): the
  * unplaced cards the scope lets in, in the order Ready would pull them, and the
- * cards held out with their label. `work-status` and `board-ready` both print
- * through this, so neither can say a count where the other names the cards.
- * That shares the FORMAT only: which cards each reader names still differs
- * (board-ready names its movers; an unplaced card already in Ready is named by
- * work-status alone), and unifying that is #3409.
+ * cards held out with their label. `work-status`, `board-ready`
+ * and `board-mirror` all print through this, so none can say a count where
+ * another names the cards. Each feeds it the same population — every open,
+ * unclaimed, unblocked card, the movers and the cards already in Ready
+ * (#3409) — so they name the same set.
  * Either list empty prints nothing for it.
  */
 export function namedScopeLines(
@@ -749,18 +749,6 @@ export function readyScopeLines(
   ];
   lines.push(...namedScopeLines(unplaced.map(r => r.number), heldOut));
   return { drawn, heldOut, lines };
-}
-
-/**
- * The lines `board-mirror --ready` prints for cards the scope held out of this
- * run's promotions — each with the label that holds it, so the reader never
- * has to guess why an eligible card waits.
- */
-export function waitingLines(waiting: readonly { number: number; labels: readonly string[] }[]): string[] {
-  return waiting.map(
-    w =>
-      `    #${w.number} eligible but held out: it is unplaced and carries ${heldOutBy(w.labels).join(" and ")} (ADR-035)`,
-  );
 }
 
 /**
