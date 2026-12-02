@@ -877,6 +877,21 @@
         "test/ai-review-plan-evidence.test.ts"
       ],
       "issue": 3228
+    },
+    {
+      "owner": "w/3409-rg-w109",
+      "paths": [
+        "scripts/board-mirror.ts",
+        "scripts/board-ready.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/board-mirror.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3409
     }
   ]
 }

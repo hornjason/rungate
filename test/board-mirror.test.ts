@@ -69,6 +69,7 @@ import {
   queueFamilies,
   readyPopulation,
   scopeDemotions,
+  mirrorNamingLines,
   splitReadyChanges,
 } from "../scripts/board-mirror";
 import { NEEDS_CRITERION_LABEL } from "../lib/board-mirror";
@@ -1538,3 +1539,52 @@ describe("SC-2777: the queue label reaches every opted-in family's phase issues"
   });
 });
 
+
+describe("SC-2831 (#3409): board-mirror --ready names an unplaced card already in Ready", () => {
+  const item = (number: number, status: string, over: Partial<{ state: string; blockedByOpen: number; blockersRead: boolean; assignees: number; milestone: string | null; labels: string[] }> = {}) => ({
+    number,
+    status,
+    state: "OPEN",
+    blockedByOpen: 0,
+    assignees: 0,
+    milestone: null as string | null,
+    labels: [] as string[],
+    ...over,
+  });
+  const active = activeMilestone([{ milestone: "Zqengine Phase 6" }], "Zqengine");
+  const lines = (writable: ReturnType<typeof item>[]) =>
+    mirrorNamingLines(writable, active, "Zqengine", NO_WORK_NEXT).join("\n");
+
+  test("an unplaced card is named whether it is in Ready or moves there: the population is pickable cards, not changes", () => {
+    expect(lines([item(7, "Ready"), item(8, "Backlog")])).toMatch(/Unplaced issues eligible for Ready[^]*\n {4}#7 #8$/);
+  });
+
+  test("a placed card, a claimed one, a blocked one and a closed one are not named as unplaced", () => {
+    const text = lines([
+      item(1, "Ready", { milestone: "Zqengine Phase 6 — x" }),
+      item(2, "Ready", { assignees: 1 }),
+      item(3, "Ready", { blockedByOpen: 1 }),
+      item(4, "Ready", { state: "CLOSED" }),
+    ]);
+    expect(text).toBe("");
+  });
+
+  test("a card in In progress or In review is not named: the writer would leave it where it is", () => {
+    expect(lines([item(5, "In review"), item(6, "In progress")])).toBe("");
+  });
+
+  test("an expedite-labelled card already in Ready is not printed as held out: the writer keeps it", () => {
+    const it = item(5, "Ready", { labels: ["work-this-next", NEEDS_CRITERION_LABEL] });
+    const text = mirrorNamingLines([it], active, "Zqengine", NO_WORK_NEXT, "work-this-next").join("\n");
+    expect(text).not.toContain("Held out");
+    expect(mirrorNamingLines([it], active, "Zqengine", NO_WORK_NEXT).join("\n")).toContain("Held out");
+  });
+
+  test("a card whose blocker count was not read is not named as pickable", () => {
+    expect(lines([item(5, "Backlog", { blockersRead: false })])).toBe("");
+  });
+
+  test("a held-out card is named with its label", () => {
+    expect(lines([item(9, "Ready", { labels: [NEEDS_CRITERION_LABEL] })])).toContain(`#9 (${NEEDS_CRITERION_LABEL})`);
+  });
+});
