@@ -928,7 +928,9 @@
         "docs/adr/ADR-039-flow.html",
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
         "specs/sc-reservations.json",
-        "test/behavioral-cache.test.ts"
+        "test/behavioral-cache.test.ts",
+        "test/create-sc-deferral-bank.test.ts",
+        ".claude/spec-deferral-ratchet.json"
       ],
       "issue": 3071
     }

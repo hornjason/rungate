@@ -169,7 +169,8 @@ describe("create-sc consults the bank before it writes anything", () => {
   // A deferred fixture outside this repository can never be in its bank, so
   // the CLI must refuse. Asserting the refusal proves the bank was read, and
   // the byte checks prove the refusal came BEFORE either write, without this
-  // case ever moving the real bank.
+  // case ever moving the real bank. The owner holds no block, so the id comes
+  // from above every block and never from a spent one (#3444).
   test(
     "a deferred spec the bank does not hold: refused, spec and bank untouched",
     () => {
@@ -181,7 +182,7 @@ describe("create-sc consults the bank before it writes anything", () => {
       try {
         const out = spawnSync(
           "bun",
-          [join(ROOT, "scripts", "create-sc.ts"), "--pattern", "file-exists", "--params", JSON.stringify({ file: "README.md" }), "--spec", file],
+          [join(ROOT, "scripts", "create-sc.ts"), "--pattern", "file-exists", "--params", JSON.stringify({ file: "README.md" }), "--spec", file, "--owner", "test/no-block-fixture-owner"],
           { cwd: ROOT, encoding: "utf-8", timeout: 25_000 },
         );
         expect(out.status, out.stdout + out.stderr).toBe(1);
