@@ -14,7 +14,7 @@ import { readdirSync, readFileSync, statSync } from "fs";
 import { join, relative } from "path";
 
 const ROOT = join(import.meta.dir, "..");
-const SCANNED = ["lib", "hooks", "test"];
+const SCANNED = ["lib", "hooks", "test", "workflows", "scripts"];
 const RETIRED = /BashToolGuard|bash-tool-guard|bash-file-read/i;
 
 interface Allowed {

@@ -486,8 +486,9 @@ name: marcus
     });
 
     test("SC-2094: the skip sentences are byte-identical to the three recovered from the transcripts", () => {
-      // Recovered verbatim from run transcripts under ~/.claude/projects and
-      // ~/.rungate — these are the lines `scripts/persist-compliance.ts`
+      // Recovered from run transcripts under ~/.claude/projects and
+      // ~/.rungate, with one substitution: the retired hook name in the promotion
+      // sentence is now ExampleGuard (#2942). The sentence's shape is unchanged. These are the lines `scripts/persist-compliance.ts`
       // prints as `HILL-CLIMB skipped: …`, so a reader of that stderr sees
       // exactly the same bytes after this change as before it.
       const RECOVERED = {
