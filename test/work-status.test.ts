@@ -2121,7 +2121,7 @@ describe("ADR-035 row 1c: board-ready names each unplaced card Ready would pull,
     expect(scopeNamingLines(scopedCandidates(placed, activeMilestone(placed, PREFIX), NONE), PREFIX, NONE)).toEqual([]);
   });
 
-  test("work-status and board-ready print the same two naming lines", () => {
+  test("work-status prints the two naming lines in the shared format (formatting only; membership is #3409)", () => {
     const viaStatus = readyScopeLines(FIXTURE, activeMilestone(FIXTURE, PREFIX), PREFIX, NONE, FIXTURE.length).lines;
     expect(viaStatus.join("\n")).toContain(text);
   });

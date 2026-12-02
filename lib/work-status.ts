@@ -671,6 +671,9 @@ function heldOutBy(labels: readonly string[]): string[] {
  * unplaced cards the scope lets in, in the order Ready would pull them, and the
  * cards held out with their label. `work-status` and `board-ready` both print
  * through this, so neither can say a count where the other names the cards.
+ * That shares the FORMAT only: which cards each reader names still differs
+ * (board-ready names its movers; an unplaced card already in Ready is named by
+ * work-status alone), and unifying that is #3409.
  * Either list empty prints nothing for it.
  */
 export function namedScopeLines(
