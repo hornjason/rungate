@@ -1,7 +1,8 @@
 /**
  * #2942: the names COMP-7's retirement (#2939) deleted stay deleted.
  *
- * `BashToolGuard` and `lib/bash-file-read` no longer exist. A comment that
+ * `BashToolGuard` (also spelt `bash-tool-guard`) and `lib/bash-file-read` no
+ * longer exist. A comment that
  * cites either points a reader at nothing, so a scan of `lib/`, `hooks/` and
  * `test/` requires zero hits outside a short allow-list. Every entry says why
  * its file may name the retired thing, and carries the number of lines it may
@@ -14,7 +15,7 @@ import { join, relative } from "path";
 
 const ROOT = join(import.meta.dir, "..");
 const SCANNED = ["lib", "hooks", "test"];
-const RETIRED = /BashToolGuard|bash-file-read/;
+const RETIRED = /BashToolGuard|bash-tool-guard|bash-file-read/;
 
 interface Allowed {
   /** Lines in the file that may match. */
@@ -24,11 +25,11 @@ interface Allowed {
 
 const ALLOWED: Record<string, Allowed> = {
   "test/retired-names.test.ts": {
-    max: 4,
+    max: 2,
     reason: "this file defines the pattern and names it in its own docblock",
   },
   "test/comp-7-retired.test.ts": {
-    max: 6,
+    max: 4,
     reason: "#2939's own proof that COMP-7 is registered, scaffolded and graded nowhere",
   },
   "lib/harness-project.ts": {
@@ -50,6 +51,10 @@ const ALLOWED: Record<string, Allowed> = {
   "test/hook-registration-reconciler.test.ts": {
     max: 2,
     reason: "a dated history record (until #479) and a retirement note (#2939)",
+  },
+  "test/config-single-layout.test.ts": {
+    max: 1,
+    reason: "a dated history record: which test stopped needing a fixture",
   },
   "test/hook-traceability.test.ts": {
     max: 1,
