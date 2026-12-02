@@ -106,6 +106,38 @@ describe("#3447: blocker reads are conditional", () => {
     expect(rateLimitReading(200, new Headers({ "x-ratelimit-remaining": "0" }))).toBeNull();
   });
 
+  test("pages are followed, each page is conditional, and a 304 that carries a new Link is followed", async () => {
+    const p1 = `${BASE}/5/dependencies/blocked_by?per_page=100`;
+    const p2 = `${BASE}/5/dependencies/blocked_by?per_page=100&page=2`;
+    const seen: { url: string; inm: string | null }[] = [];
+    let grown = false;
+    const send = async (url: string, headers: Record<string, string>): Promise<Response> => {
+      const inm = headers["if-none-match"] ?? null;
+      seen.push({ url, inm });
+      if (url === p1) {
+        if (inm === '"p1"') {
+          return new Response(null, { status: 304, headers: grown ? { link: `<${p2}>; rel="next"` } : {} });
+        }
+        return new Response(JSON.stringify([{ number: 1, state: "open" }]), { status: 200, headers: { etag: '"p1"' } });
+      }
+      return new Response(JSON.stringify([{ number: 2, state: "open" }]), { status: 200, headers: { etag: '"p2"' } });
+    };
+    const cache = loadEtagCache(null);
+    const stats = { fetched: 0, notModified: 0 };
+    // Run 1: one page, no successor.
+    expect((await conditionalList(p1, send, cache, stats)).map((b: any) => b.number)).toEqual([1]);
+    // The first page grows a successor but its own body, and so its ETag, is unchanged.
+    grown = true;
+    expect((await conditionalList(p1, send, cache, stats)).map((b: any) => b.number)).toEqual([1, 2]);
+    expect(stats).toEqual({ fetched: 2, notModified: 1 });
+    expect(seen.map(r => r.inm)).toEqual([null, '"p1"', null]);
+    // Run 3: both pages conditional, the cached next link followed.
+    seen.length = 0;
+    const again = await conditionalList(p1, send, cache, stats, (n, from) => (from === p1 ? n : "unreachable"));
+    expect(again.map((b: any) => b.number)).toEqual([1, 2]);
+    expect(seen.map(r => r.inm)).toEqual(['"p1"', '"p2"']);
+  });
+
   test("an unreadable cache file is an empty cache, never a crash or a stale answer", () => {
     const dir = mkdtempSync(join(tmpdir(), "ws-etag-"));
     try {

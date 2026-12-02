@@ -891,7 +891,9 @@ export async function conditionalList(
       stats.notModified++;
       await r.body?.cancel().catch(() => {});
       body = cached.body;
-      nextRaw = cached.next ?? null;
+      // A 304's own Link header wins: the ETag covers the body, not the link,
+      // so a page that grew a successor still validates as unchanged.
+      nextRaw = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? cached.next ?? null;
     } else if (r.ok) {
       body = (await r.json()) as unknown[];
       stats.fetched++;
