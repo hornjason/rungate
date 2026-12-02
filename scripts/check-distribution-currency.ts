@@ -37,11 +37,17 @@ import { measureArtifactStanding, type RunCommand } from "../lib/published-artif
 import { publishedVersion } from "../lib/distribution-standing";
 
 const argv = process.argv.slice(2);
+if (argv.some(a => /^--(version|registry|project-root)=/.test(a))) {
+  throw new Error("--version, --registry and --project-root take a separate value, not --flag=value");
+}
 const rootFlag = argv.indexOf("--project-root");
+if (rootFlag !== -1 && argv[rootFlag + 1] === undefined) {
+  throw new Error("--project-root takes a value");
+}
 const root =
   rootFlag === -1
     ? resolve(dirname(fileURLToPath(import.meta.url)), "..")
-    : resolve(argv[rootFlag + 1] ?? ".");
+    : resolve(argv[rootFlag + 1]);
 
 const flag = (name: string): string | undefined => {
   const at = argv.indexOf(name);
