@@ -20,7 +20,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { DEFAULT_TEST_COMMAND, agentTestCommand, testCommandDecision } from "../lib/test-command";
-import { createCiWorkflows, generateAgentsMdContent } from "../lib/scaffold/steps";
+import { createCiWorkflows, generateAgentsMdContent, injectEnvironmentSection } from "../lib/scaffold/steps";
 import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
 import { readFileSync } from "fs";
 
@@ -196,5 +196,13 @@ describe("#3154: rungate's own config sets dev.agentTestCmd, and AGENTS.md follo
     expect(agentsMd).not.toContain("Run full test suite");
     expect(agentsMd).toContain(`run the tests your change touches (\`${agentCmd}\`)`);
     expect(agentCmd).toContain("scripts/census-routing.ts");
+    expect(agentsMd, "a Dev header with nothing under it").not.toMatch(/\*\*Dev:\*\*\n\n##/);
+  });
+
+  test("a dev block holding only agentTestCmd writes no Environment section", () => {
+    const root = project({ agentTestCmd: "bun test x" });
+    writeFileSync(join(root, "AGENTS.md"), "# t\n\n## Workflow\n- x\n");
+    injectEnvironmentSection(root, []);
+    expect(readFileSync(join(root, "AGENTS.md"), "utf8")).not.toContain("## Environment");
   });
 });

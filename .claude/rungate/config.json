@@ -68,5 +68,8 @@
   "test": {
     "command": "bun test",
     "timeout": 300000
+  },
+  "dev": {
+    "agentTestCmd": "bun test <the test files your change touches> and the bun test line that bun scripts/census-routing.ts prints"
   }
 }
