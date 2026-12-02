@@ -39,6 +39,38 @@ export interface ClosedIssue {
   names: readonly string[];
 }
 
+/** The reason a declined close leaves a criterion, said once for both modes. */
+export function deferredWhy(n: number): string {
+  return `#${n} was closed as not planned, which is the decision to leave what it names as it is for now: no successor is filed, and an unticked criterion it names stays a gap in declared-work`;
+}
+
+/** A trusted author's closed issue, with the criteria it names. */
+export interface TrustedClose {
+  number: number;
+  closedAt: string;
+  stateReason: string | null;
+  names: readonly string[];
+}
+
+/**
+ * The one rule both modes read (#3351): the newest trusted close that names a
+ * criterion is its latest word. "Not planned" leaves it, "completed" (or no
+ * reason yet) is the issue to succeed, and any other reason, "duplicate"
+ * included, is neither and is skipped, whichever path asked.
+ */
+export function decideCloses(closes: readonly TrustedClose[], wanted: readonly string[]): { lastNamer: Map<string, number>; deferred: Map<string, number> } {
+  const lastNamer = new Map<string, number>();
+  const deferred = new Map<string, number>();
+  const newestFirst = [...closes].sort((a, b) => b.closedAt.localeCompare(a.closedAt) || b.number - a.number);
+  for (const id of new Set(wanted)) {
+    const newest = newestFirst.find(i => i.names.includes(id) && (i.stateReason === "completed" || i.stateReason === null || i.stateReason === "not_planned"));
+    if (newest === undefined) continue;
+    if (newest.stateReason === "not_planned") deferred.set(id, newest.number);
+    else lastNamer.set(id, newest.number);
+  }
+  return { lastNamer, deferred };
+}
+
 /** An owed criterion, as `declaredWorkUnaccounted` reports it. */
 export interface OwedCriterion {
   id: string;
@@ -95,7 +127,7 @@ export type SuccessorMode = "close" | "sweep";
 export function successorBody(id: string, source: string, text: string, closed: number, mode: SuccessorMode = "close"): string {
   const how =
     mode === "sweep"
-      ? `Filed by \`rungate criterion-successor --sweep\`. #${closed} was the last issue to name ${id}, and it is closed.`
+      ? `Filed by \`rungate criterion-successor\`, on a run that was not answering #${closed}'s own close. #${closed} was the last issue to name ${id}, and it is closed.`
       : `Filed by \`rungate criterion-successor\` when #${closed} closed.`;
   return [
     `${how} ${id} is still unticked in \`${source}\`, and no open issue names it any more, so \`declared-work\` would read it as owed by nobody. This issue succeeds #${closed} as ${id}'s open issue.`,
@@ -191,20 +223,31 @@ export function planSuccessors(
 /**
  * Every owed criterion's successor, for a run with no single close to ask
  * about (#2541). `lastNamer` maps an owed id to the most recent issue that
- * named it and was closed as completed, read by the caller. An owed id with
+ * named it and was closed as completed (or before GitHub recorded a reason),
+ * read by the caller. An owed id with
  * no entry has nothing to succeed, and declared-work already reports it as a
- * gap, so it is left rather than filed. One refusal refuses
- * the whole sweep, the per-issue path's rule.
+ * gap, so it is left rather than filed. `deferred` maps an owed id to the
+ * issue whose not-planned close is its latest decision (#3351): it is left
+ * before `lastNamer` is asked, so an older completed issue cannot outvote the
+ * decision. One refusal refuses the whole sweep, the per-issue path's rule.
  */
 export function sweepSuccessors(
   owed: readonly OwedCriterion[],
   lastNamer: ReadonlyMap<string, number>,
   specText: (path: string) => string | null,
   milestones: readonly SuccessorMilestone[],
+  deferred: ReadonlyMap<string, number> = new Map(),
+  /** The issue whose close event this run answers, cited as "close"; any other is a "sweep" citation. */
+  eventNumber?: number,
 ): SuccessorPlan {
   const byIssue = new Map<number, string[]>();
   const leave: { id: string; why: string }[] = [];
   for (const id of [...new Set(owed.map(o => o.id))]) {
+    const decided = deferred.get(id);
+    if (decided !== undefined) {
+      leave.push({ id, why: deferredWhy(decided) });
+      continue;
+    }
     const n = lastNamer.get(id);
     if (n === undefined) {
       leave.push({
@@ -218,7 +261,7 @@ export function sweepSuccessors(
   const file: Successor[] = [];
   const refusals: string[] = [];
   for (const [number, names] of byIssue) {
-    const plan = planSuccessors({ number, names }, owed, specText, milestones, "sweep");
+    const plan = planSuccessors({ number, names }, owed, specText, milestones, number === eventNumber ? "close" : "sweep");
     if ("why" in plan) {
       refusals.push(plan.why);
       continue;
