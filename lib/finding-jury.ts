@@ -574,7 +574,7 @@ export function demotionReading(votes: readonly VerifierVote[], config: Demotion
   const base = { votes: votes.length, falseVotes, demoteQuorum, groupSize, ballot: [...votes] };
   const unmeasuredReasons: string[] = [];
 
-  if (demoteQuorum < VERIFIER_DEMOTE_QUORUM || groupSize < demoteQuorum) {
+  if (!(demoteQuorum >= VERIFIER_DEMOTE_QUORUM) || !(groupSize >= demoteQuorum)) {
     unmeasuredReasons.push(`${BELOW_DEMOTE_FLOOR}: group of ${groupSize}, floor ${demoteQuorum} (minimum ${VERIFIER_DEMOTE_QUORUM})`);
   }
   if (votes.length !== groupSize) {
@@ -587,7 +587,7 @@ export function demotionReading(votes: readonly VerifierVote[], config: Demotion
   if (unmeasuredReasons.length > 0) {
     return { ...base, reading: "UNMEASURED", demote: false, unmeasuredReasons };
   }
-  return { ...base, reading: "MEASURED", demote: falseVotes === votes.length, unmeasuredReasons };
+  return { ...base, reading: "MEASURED", demote: falseVotes >= demoteQuorum && falseVotes === votes.length, unmeasuredReasons };
 }
 
 /**

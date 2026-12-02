@@ -493,6 +493,19 @@ describe("JURY-7: a demotion needs the floor and the whole group", () => {
     expect(r.unmeasuredReasons.join(" ")).toContain(BELOW_DEMOTE_FLOOR);
   });
 
+  test("a NaN floor is refused, not read as passing", () => {
+    const r = demotionReading([no("v1"), no("v2")], { groupSize: 2, demoteQuorum: NaN });
+    expect(r.demote).toBe(false);
+    expect(r.reading).toBe("UNMEASURED");
+    expect(r.unmeasuredReasons.join(" ")).toContain(BELOW_DEMOTE_FLOOR);
+  });
+
+  test("a group of one with a NaN floor does not demote", () => {
+    const r = demotionReading([no("v1")], { groupSize: 1, demoteQuorum: NaN });
+    expect(r.demote).toBe(false);
+    expect(r.reading).toBe("UNMEASURED");
+  });
+
   test("the constant is at least two", () => {
     expect(VERIFIER_DEMOTE_QUORUM).toBeGreaterThanOrEqual(2);
   });
