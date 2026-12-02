@@ -45,6 +45,8 @@ export interface Section {
   key: string;
   label: string;
   count: number;
+  /** The reading this list comes from was not taken, so the count is not shown as a number. */
+  unread?: boolean;
   rows: Row[];
 }
 
@@ -75,12 +77,12 @@ function featureSections(proof: FeatureProof, f: FeatureManifest["features"][num
   const adrRows = proof.adrs.flatMap(a => a.rows.map(r => rowOf(r, `${a.adr}: ${r.criterion}`)));
   const criteria = proof.criteria.map(c => {
     const first = c.adrRows[0] ?? c.testClaims[0];
-    return { ...(first ? rowOf(first, c.id) : { text: c.id }), note: `${c.adrRows.length} ADR row(s), ${c.testClaims.length} test claim(s)` };
+    return { ...(first ? rowOf(first, c.id) : { text: c.id }), note: `${c.adrRows.length} ADR row(s)` };
   });
   const gaps: string[] = [];
   if (!measuredTests) gaps.push("tests were not read, so no test is shown");
   else if (proof.tests.length === 0) gaps.push("no test loads any of this feature's files");
-  for (const c of proof.criteria) if (c.adrRows.length > 0 && c.testClaims.length === 0) gaps.push(`${c.id} has an ADR row for this feature and no test claims it`);
+  if (measuredTests) for (const c of proof.criteria) if (c.adrRows.length > 0 && c.testClaims.length === 0) gaps.push(`${c.id} has an ADR row for this feature and no test claims it`);
   if (!measuredAdrs) gaps.push("ADR rows were not read, so no ADR link is shown");
   if (f.statusEndpoint === undefined) gaps.push("live status: not measured (the manifest names no status endpoint)");
   else gaps.push("live status: not measured (the page reads no status endpoint)");
@@ -92,10 +94,11 @@ function featureSections(proof: FeatureProof, f: FeatureManifest["features"][num
       key: "tests",
       label: "Tests",
       count: proof.tests.length,
+      unread: !measuredTests,
       rows: proof.tests.map(t => ({ text: t.path, class: t.class, note: `loads ${t.via.file}${t.claims.length ? `; claims ${t.claims.join(", ")}` : ""}` })),
     },
-    { key: "adrs", label: "ADR rows", count: proof.criteria.reduce((n, c) => n + c.adrRows.length, 0), rows: adrRows },
-    { key: "criteria", label: "Criteria", count: proof.criteria.length, rows: criteria },
+    { key: "adrs", label: "ADR rows", count: proof.criteria.reduce((n, c) => n + c.adrRows.length, 0), unread: !measuredAdrs, rows: adrRows },
+    { key: "criteria", label: "Criteria", count: proof.criteria.length, unread: !measuredAdrs, rows: criteria },
     { key: "claims", label: "SUCCESS.md claims", count: proof.claims.length, rows: proof.claims.map(c => rowOf(c, `claim ${c.claim} via ${c.spec}`, c.criteria.join(", "))) },
     { key: "mutations", label: "Mutation records", count: proof.mutations.length, rows: proof.mutations.map(m => rowOf(m, m.record, `guards ${m.test}`)) },
     { key: "gaps", label: "Gaps", count: gaps.length, rows: gaps.map(text => ({ text })) },
@@ -167,12 +170,15 @@ const rowHtml = (r: Row): string => {
 
 const cardHtml = (c: Card): string =>
   `<section class="card" id="${esc(c.id)}"><h2>${esc(c.name)} <small>${c.kind}</small></h2><p>${esc(c.summary)}</p>` +
-  c.sections.map(s => `<h3 data-count="${s.count}">${esc(s.label)} <span class="n">${s.count}</span></h3>${s.rows.length ? `<ul>${s.rows.map(rowHtml).join("")}</ul>` : ""}`).join("") +
+  c.sections.map(s => `<h3 data-count="${s.unread ? "not read" : s.count}">${esc(s.label)} <span class="n">${s.unread ? "not read" : s.count}</span></h3>${s.rows.length ? `<ul>${s.rows.map(rowHtml).join("")}</ul>` : ""}`).join("") +
   `<p><a href="#overview">Back to the overview</a></p></section>`;
 
 /** The count a node shows is the card's own section count, so the overview cannot differ from the card. */
 const nodeHtml = (c: Card): string => {
-  const n = (key: string) => c.sections.find(s => s.key === key)?.count;
+  const n = (key: string) => {
+    const s = c.sections.find(x => x.key === key);
+    return s?.unread ? "not read" : s?.count;
+  };
   const facts = c.kind === "feature" ? `${n("files")} files, ${n("tests")} tests, ${n("gaps")} gaps` : `${c.sections[0].count} feature(s)`;
   return `<li><a class="node ${c.kind}" href="#${esc(c.id)}">${esc(c.name)}</a> <span class="note">${esc(facts)}</span></li>`;
 };

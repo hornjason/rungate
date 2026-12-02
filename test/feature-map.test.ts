@@ -170,6 +170,10 @@ describe("SC-2815: one self-contained page, an overview and a card per node, and
     const gaps = rows(buildModel(m, unread, []), "f-beta", "gaps");
     expect(gaps).toContain("tests were not read, so no test is shown");
     expect(gaps).not.toContain("no test loads any of this feature's files");
+    expect(gaps.some(g => g.includes("no test claims it"))).toBe(false);
+    const html = renderFeatureMap(buildModel(m, unread, []), "{{GENERATED_BY}}{{OVERVIEW}}{{NOT_MEASURED}}{{CARDS}}");
+    expect(cardOf(html, "f-alpha")).toContain('<h3 data-count="not read">Tests <span class="n">not read</span>');
+    expect(html).toContain("not read tests");
   });
 
   test("--manifest takes an absolute path", () => {
