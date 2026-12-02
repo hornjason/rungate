@@ -222,6 +222,17 @@ export interface BoardSnapshot {
    * that needs none.
    */
   plannedEdges?: PlannedEdge[];
+  /**
+   * Each open issue placed from an accepted ADR row, with that row's Files
+   * cell and the issue's own "Files this will change" — #2951.
+   *
+   * **Absent means the placements were never read** (an ADR that could not be
+   * read, or no repository to read them from), and `files-drift` goes
+   * UNMEASURED. `[]` means they were read and no open issue is placed from a
+   * row. An entry whose `issueFiles` is null is an issue whose Files section
+   * could not be read: UNMEASURED too, named, never counted as a match.
+   */
+  placedFiles?: PlacedFiles[];
 
   /**
    * Work the repository DECLARES, and what each piece points at — SC-2752.
@@ -515,6 +526,19 @@ export interface RepoIssueCriteria {
   servesNone: boolean;
 }
 
+/** One placed issue's file list beside its ADR row's — #2951. */
+export interface PlacedFiles {
+  issue: number;
+  /** The row's outcome, which is the issue's title. */
+  outcome: string;
+  /** The ADR the row is in, as a repository path. */
+  adr: string;
+  /** The row's Files cell. */
+  rowFiles: string[];
+  /** The issue's "Files this will change", or null when that section could not be read. */
+  issueFiles: string[] | null;
+}
+
 /** One edge the dependency plan derives, and whether the tracker has it — SC-2617. */
 export interface PlannedEdge {
   /** The issue that should carry the edge. */
@@ -570,6 +594,12 @@ export interface Reading {
    * so an issue the grace held back is never one nobody can see.
    */
   graced?: string[];
+  /**
+   * Set (to true, never false) on a report-only reading — #2951. It is
+   * printed and emitted like the others and is NOT counted in any exit:
+   * `conformant`, the whole-board verdict and `--reading` all ignore it.
+   */
+  reportOnly?: true;
 }
 
 interface ReadingSpec {
@@ -592,6 +622,12 @@ interface ReadingSpec {
    * same hole found three times, one reading at a time.
    */
   readsIssueRefs: boolean;
+  /**
+   * True for a reading that is reported and not counted — #2951, Jason's call
+   * of 2026-11-29, the way ADR-028 decision 4 starts its checks. Copied onto
+   * the {@link Reading}, where every consumer of the exit reads it.
+   */
+  reportOnly?: boolean;
   /**
    * Why this reading cannot be TAKEN against this board, or null.
    *
@@ -689,6 +725,22 @@ const heldBack = (b: BoardSnapshot) => {
  */
 const resolvableBlocker = (b: BoardSnapshot): Set<number> =>
   new Set([...b.issues.map(i => i.number), ...(b.closedBlockers ?? []), ...(b.openBlockers ?? [])]);
+
+/**
+ * How a placed issue's file list differs from its row's, or null when it is
+ * the same set — #2951. One decider for the measure and the offenders.
+ */
+function filesDiffer(p: PlacedFiles): string | null {
+  const have = new Set(p.issueFiles ?? []);
+  const want = new Set(p.rowFiles);
+  const missing = [...want].filter(f => !have.has(f));
+  const extra = [...have].filter(f => !want.has(f));
+  if (missing.length === 0 && extra.length === 0) return null;
+  const parts: string[] = [];
+  if (missing.length > 0) parts.push(`its row lists ${missing.join(", ")} and the issue does not`);
+  if (extra.length > 0) parts.push(`the issue lists ${extra.join(", ")} and its row does not`);
+  return parts.join("; ");
+}
 
 /**
  * The five readings, and the ladder item that owns each one's source.
@@ -1037,6 +1089,42 @@ export const READINGS: readonly ReadingSpec[] = [
     },
   },
   {
+    name: "files-drift",
+    item: "#2951",
+    what: "each issue placed from an accepted ADR row lists the same files as that row, so an amendment to a row's Files cell reaches the issue or is named",
+    readsIssueRefs: false,
+    // #2951, Jason's call of 2026-11-29: REPORT-ONLY. It is printed and
+    // emitted and is not counted in any exit, the way ADR-028 decision 4
+    // starts its checks. The reason is Stage F's F2, which is done on this
+    // command exiting 0: a counted reading would make that depend on a new
+    // check and turn it red on the first drift on rungate's own board.
+    //
+    // Files are compared as SETS. An order is not a change; a file added or
+    // dropped is, and so is one swapped for another of the same count.
+    reportOnly: true,
+    unreadable: b => {
+      if (b.placedFiles === undefined) {
+        return "the placed issues' file lists were never read against their ADR rows, so a changed Files cell " +
+          "could not be told from none";
+      }
+      const unread = b.placedFiles.filter(p => p.issueFiles === null).map(p => `#${p.issue}`);
+      return unread.length === 0
+        ? null
+        : `${unread.join(", ")} carr${unread.length === 1 ? "ies" : "y"} no readable "Files this will change", ` +
+            "so its list could not be compared with its row";
+    },
+    measure: b => ({
+      measured: b.placedFiles!.filter(p => filesDiffer(p) === null).length,
+      target: b.placedFiles!.length,
+    }),
+    offenders: b =>
+      b.placedFiles!.flatMap(p => {
+        const d = filesDiffer(p);
+        return d === null ? [] : [`#${p.issue} (${p.adr}) ${d}`];
+      }),
+    finished: () => "the placements were read and no open issue is placed from an accepted ADR row",
+  },
+  {
     name: "declared-work",
     item: "SC-2752",
     what: "every unticked criterion in an in-scope spec and every open stage item names an open issue",
@@ -1129,6 +1217,11 @@ export const READING_NAMES: readonly string[] = READINGS.map(r => r.name);
  * `met` and a board with no issues on it would certify the whole plan.
  */
 export function takeReading(spec: ReadingSpec, board: BoardSnapshot | null): Reading {
+  const taken = takeReadingCounted(spec, board);
+  return spec.reportOnly === true ? { ...taken, reportOnly: true } : taken;
+}
+
+function takeReadingCounted(spec: ReadingSpec, board: BoardSnapshot | null): Reading {
   const base = { name: spec.name, item: spec.item, what: spec.what };
   if (board === null) {
     // **THE REASON NAMES THE CALLER, NOT THE READING.** This said
@@ -1173,9 +1266,14 @@ export function takeReadings(board: BoardSnapshot | null): Reading[] {
   return READINGS.map(spec => takeReading(spec, board));
 }
 
-/** True when every reading is `met`. Any other status refuses. */
+/**
+ * True when every COUNTED reading is `met`. Any other status refuses.
+ * A report-only reading (#2951) is left out of both sides: it is named in the
+ * output and never in the verdict.
+ */
 export function conformant(readings: readonly Reading[]): boolean {
-  return readings.length > 0 && readings.every(r => r.status === "met");
+  const counted = readings.filter(r => r.reportOnly !== true);
+  return counted.length > 0 && counted.every(r => r.status === "met");
 }
 
 /**
@@ -1198,7 +1296,8 @@ export function formatReading(r: Reading): string {
   // SC-2795: issues still inside a grace window, not counted short.
   const young = r.graced ?? [];
   const graced = young.length === 0 ? "" : `\n             in their first two days, not yet counted (${young.length}): ${young.join(", ")}`;
-  const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${declared}${planned}${graced}`;
+  const only = r.reportOnly === true ? " — report only, not counted in the exit" : "";
+  const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}`;
   if (r.offenders.length === 0) return head;
   const shown = r.offenders.slice(0, OFFENDERS_SHOWN).map(o => `\n               ${o}`).join("");
   const rest = r.offenders.length > OFFENDERS_SHOWN
@@ -1554,6 +1653,12 @@ export function readSnapshotText(text: string): SnapshotRead {
   const repoIssues = Array.isArray(raw.repoIssues)
     ? { repoIssues: raw.repoIssues.map(normaliseRepoIssue).filter((i): i is RepoIssueCriteria => i !== null) }
     : {};
+  // #2951. The declared-work rule: one row this command cannot identify
+  // unreads the whole population, because a dropped row is a drift the
+  // reading would never name.
+  const placedRows = Array.isArray(raw.placedFiles) ? raw.placedFiles.map(normalisePlacedFiles) : null;
+  const placed =
+    placedRows !== null && placedRows.every(p => p !== null) ? { placedFiles: placedRows as PlacedFiles[] } : {};
   const edges = Array.isArray(raw.plannedEdges)
     ? { plannedEdges: raw.plannedEdges.map(normalisePlannedEdge).filter((e): e is PlannedEdge => e !== null) }
     : {};
@@ -1590,6 +1695,7 @@ export function readSnapshotText(text: string): SnapshotRead {
       ...engine,
       ...repoIssues,
       ...edges,
+      ...placed,
       ...declared,
       ...family,
       ...(intake === null ? {} : { consumerIntake: intake }),
@@ -1628,6 +1734,16 @@ function normaliseFamilyIssue(raw: unknown): FamilyIssue | null {
 }
 
 /** One declared-work row, or `null` for one this command cannot identify — SC-2752. */
+function normalisePlacedFiles(raw: unknown): PlacedFiles | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const paths = (v: unknown): v is string[] => Array.isArray(v) && v.every(f => typeof f === "string" && f !== "");
+  if (typeof r.issue !== "number" || !Number.isInteger(r.issue)) return null;
+  if (typeof r.outcome !== "string" || typeof r.adr !== "string" || r.adr === "") return null;
+  if (!paths(r.rowFiles) || (r.issueFiles !== null && !paths(r.issueFiles))) return null;
+  return { issue: r.issue, outcome: r.outcome, adr: r.adr, rowFiles: r.rowFiles, issueFiles: r.issueFiles };
+}
+
 function normaliseDeclaredWork(raw: unknown): DeclaredWork | null {
   if (raw === null || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -2109,7 +2225,7 @@ export function main(argv: readonly string[]): number {
   if (named !== undefined) {
     const reading = takeReading(named, board);
     console.log(formatReading(reading));
-    return reading.status === "met" ? 0 : REFUSE_EXIT;
+    return reading.status === "met" || reading.reportOnly === true ? 0 : REFUSE_EXIT;
   }
 
   const readings = takeReadings(board);
@@ -2129,13 +2245,22 @@ export function main(argv: readonly string[]): number {
     }
   }
   for (const r of readings) console.log(formatReading(r));
-  const outstanding = readings.filter(r => r.status !== "met");
+  // #2951: a report-only reading is printed above and counted nowhere here.
+  const outstanding = readings.filter(r => r.status !== "met" && r.reportOnly !== true);
+  const reported = readings.filter(r => r.status !== "met" && r.reportOnly === true);
   if (outstanding.length > 0) {
     console.error(
       `\nboard-conformance: ${outstanding.length} of ${readings.length} reading(s) are not met — ` +
         `${outstanding.map(r => `${r.name} (${r.status})`).join(", ")}.`,
     );
     return REFUSE_EXIT;
+  }
+  if (reported.length > 0) {
+    console.log(
+      `\nboard-conformance: every counted reading is met. Report-only, not counted: ` +
+        `${reported.map(r => `${r.name} (${r.status})`).join(", ")}.`,
+    );
+    return 0;
   }
   console.log("\nboard-conformance: every reading is met.");
   return 0;
