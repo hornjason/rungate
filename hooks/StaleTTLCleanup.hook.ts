@@ -39,18 +39,9 @@ for (const msg of result.logs) log(msg);
 const PROJECT_ROOT = repoRootFrom(process.cwd());
 if (!PROJECT_ROOT) log('cleanup skipped: cwd is not inside a git repository');
 
-// Worktree cleanup
-if (PROJECT_ROOT) try {
-  const { cleanupWorktrees } = await import('../lib/worktree-cleanup.ts');
-  const projectRoot = PROJECT_ROOT;
-  if (existsSync(join(projectRoot, '.claude', 'worktrees'))) {
-    const wr = await cleanupWorktrees({ projectRoot, maxAgeMs: 24 * 60 * 60 * 1000 });
-    if (wr.removed.length) {
-      deletedCount += wr.removed.length;
-      log(`WORKTREE cleanup [${projectRoot}]: removed ${wr.removed.length} stale worktrees`);
-    }
-  }
-} catch (e) { log(`WORKTREE cleanup error: ${e}`); }
+// Worktree removal has ONE decider: the census's verdict, acted on by the sweep below (#3407).
+// `cleanupWorktrees` used to run here as a second one: it read only `.claude/worktrees/`, skipped anything modified
+// in the last 24h, and decided by its own rules, so a finished worktree could be kept by one and removed by the other.
 // Sibling worktrees (#2022): the census's ABANDONED rows anywhere; detached, and not gated on PROJECT_ROOT.
 try { (await import('../scripts/worktree-sweep.ts')).spawnSweep(STALE_LOG); } catch (e) { log(`WORKTREE sweep error: ${e}`); }
 
