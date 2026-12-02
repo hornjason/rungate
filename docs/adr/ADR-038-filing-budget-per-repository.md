@@ -23,6 +23,8 @@ updated: 2026-12-02
 
 ## Decision
 
+**This ADR decides the rule; it does not implement it.** Until #3449 merges the gate enforces only the per-run cap, and `REPO_FILINGS_PER_DAY` does not exist in the code. The present tense below states what the gate will do once #3449 lands.
+
 On top of the per-run cap, the gate refuses (`OVER_CAP`) a filing once `REPO_FILINGS_PER_DAY` issues have been reserved against the same repository in the last 24 hours, counting every checkout. It is the same count by the same rule as the per-run cap: live intents in `RUN_WINDOW_MS`, a release gives its place back, and a title a merged plan names is exempt. The refusal says the budget is shared, so a fresh worktree is no reason to retry.
 
 ## Decisions
