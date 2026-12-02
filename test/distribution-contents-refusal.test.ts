@@ -36,7 +36,8 @@
  * after the publish, pinned to the version just published: a merge cannot run
  * it, because the tree is meant to differ from `latest` between releases.
  *
- * Covers CRC-M15 (CODE-REVIEW-CONVERGENCE-SPEC.md).
+ * Exercises, without claiming, the criterion in CODE-REVIEW-CONVERGENCE-SPEC.md
+ * that this partly serves: the step runs after the publish, so "refused" is not met.
  *
  * Every input is passed in or served from 127.0.0.1, so the file is offline.
  * The live reading is `test/published-artifact.test.ts`'s.
@@ -169,7 +170,7 @@ async function runScript(treeBody: string, served: Buffer | null) {
   }
 }
 
-describe("CRC-M15: the refusal is run by the release, and refuses by name", () => {
+describe("the refusal is run by the release, and refuses by name (partial)", () => {
   let published: Buffer;
   const made: string[] = [];
   beforeAll(() => {

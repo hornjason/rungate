@@ -679,12 +679,7 @@ const UNCLAIMED_RATCHET = 150;
 // scheduled nightly-review run, whose artifact is kept in evals/nightly-review/
 // and read by test/nightly-review-first-run.test.ts; a run is a reading of
 // GitHub's record, which no registered pattern expresses (2026-12-02).
-// 243: CRC-M15 (#3347) ticked by `sync-sc-status --only CRC-M15` — the content
-// refusal is run by the release, a reading of a served tarball against a
-// planted tree and of release.yml's step that no registered pattern expresses;
-// the CRC-M15 describe in test/distribution-contents-refusal.test.ts names it
-// (2026-12-02).
-const CLAIMED_UNBINDABLE = 243;
+const CLAIMED_UNBINDABLE = 242;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
