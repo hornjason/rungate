@@ -63,6 +63,7 @@ import { buildBoardIntakeWorkflow } from "./board-intake-workflow";
 import { buildSecurityReviewWorkflow, codeqlEnabled } from "./security-review-workflow";
 import { CI_SUITE_FETCH_DEPTH, baseRefFetchDepth } from "../ci-history-depth";
 import { CLAUDE_CODE_ACTION } from "../claude-code-action";
+import { UPDATE_BOT_LOGIN } from "../github";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
 import { RUNGATE_CONFIG_RELATIVE_PATH, configuredSurfaceBudget, loadComplianceConfig, tryLoadRungateConfig } from "../config-loader";
 import { readBoardInputs } from "../config-readers";
@@ -4621,6 +4622,8 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
       checkout: actionRef("actions/checkout"),
       auth: actionRef(GOOGLE_AUTH_ACTION),
       review: actionRef(CLAUDE_CODE_ACTION),
+      // CRC-B17 (#3111): the one bot the review action accepts.
+      updateBot: UPDATE_BOT_LOGIN,
       setupBun: actionRef("oven-sh/setup-bun"),
       // #1307. The witness on the UNMEASURED route.
       uploadArtifact: actionRef("actions/upload-artifact"),
