@@ -1573,6 +1573,13 @@ describe("SC-2831 (#3409): board-mirror --ready names an unplaced card already i
     expect(lines([item(5, "In review"), item(6, "In progress")])).toBe("");
   });
 
+  test("an expedite-labelled card already in Ready is not printed as held out: the writer keeps it", () => {
+    const it = item(5, "Ready", { labels: ["work-this-next", NEEDS_CRITERION_LABEL] });
+    const text = mirrorNamingLines([it], active, "Zqengine", NO_WORK_NEXT, "work-this-next").join("\n");
+    expect(text).not.toContain("Held out");
+    expect(mirrorNamingLines([it], active, "Zqengine", NO_WORK_NEXT).join("\n")).toContain("Held out");
+  });
+
   test("a card whose blocker count was not read is not named as pickable", () => {
     expect(lines([item(5, "Backlog", { blockersRead: false })])).toBe("");
   });

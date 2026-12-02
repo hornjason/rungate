@@ -699,6 +699,20 @@ export function namedScopeLines(
 }
 
 /**
+ * `honoured` plus the Ready incumbents that carry the expedite label. The
+ * writer keeps such a card in Ready (`incumbentDecisions`), so the naming must
+ * not print it as held out; `honoured` alone is built from movers (#3409).
+ */
+export function honouredWithKeptExpedited(
+  honoured: ReadonlySet<number>,
+  readyIncumbents: readonly { number: number; labels: readonly string[] }[],
+  expediteLabel: string | null,
+): ReadonlySet<number> {
+  if (expediteLabel === null) return honoured;
+  return new Set([...honoured, ...readyIncumbents.filter(c => c.labels.includes(expediteLabel)).map(c => c.number)]);
+}
+
+/**
  * `board-ready`'s reading of the same scope, from its own decisions: the
  * candidates the scope lets in, sorted the way the writer picks them, so the
  * unplaced ones are named in the order a run would pull them.

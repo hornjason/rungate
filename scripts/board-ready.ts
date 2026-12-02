@@ -66,7 +66,7 @@ import {
   markerLines,
   type IssueComment,
 } from "../lib/issue-file-overlap";
-import { scopeNamingLines } from "../lib/work-status";
+import { honouredWithKeptExpedited, scopeNamingLines } from "../lib/work-status";
 import { measureClosedIssues } from "../lib/board-throughput";
 // #1935: the endpoint is resolved, not hard-coded, so this script can be RUN
 // by a test rather than only read. Loopback only — it carries a PAT.
@@ -1057,7 +1057,8 @@ async function main(): Promise<number> {
         unblocks: unblocksOfNumber.get(c.number) ?? null,
       })),
   ];
-  for (const line of scopeNamingLines(scopedCandidates(namedPool, active, workNext.honoured), engine.prefix, workNext.honoured)) {
+  const namingHonoured = honouredWithKeptExpedited(workNext.honoured, readyIncumbents, readExpediteLabel(root));
+  for (const line of scopeNamingLines(scopedCandidates(namedPool, active, namingHonoured), engine.prefix, namingHonoured)) {
     console.log(line);
   }
   // SC-2786: what each in-scope issue names, read from the same body pass —

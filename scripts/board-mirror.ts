@@ -69,7 +69,7 @@ import {
   specPathSweep,
 } from "../lib/board-mirror";
 import { placementCoverage } from "../lib/spec-placement";
-import { placementCell, scopeNamingLines } from "../lib/work-status";
+import { honouredWithKeptExpedited, placementCell, scopeNamingLines } from "../lib/work-status";
 
 /**
  * THE one non-zero exit, so `test/board-mirror.test.ts` can build a mutant
@@ -334,8 +334,7 @@ export function scopeDemotions<
  *
  * Every open, unclaimed, unblocked card — the movers AND the cards already in
  * Ready, which a changes-only reading never named — through the one scope and
- * the one builder `work-status` and `board-ready` print through, so the three
- * readers name the same set. `isReady` is the pickable test, the same one that
+ * the one builder `work-status` and `board-ready` print through. `isReady` is the pickable test, the same one that
  * decides who may enter.
  */
 export function mirrorNamingLines(
@@ -352,13 +351,19 @@ export function mirrorNamingLines(
   active: ActiveMilestone,
   enginePrefix: string | null,
   honoured: ReadonlySet<number>,
+  expediteLabel: string | null = null,
 ): string[] {
   // Only a card this command may move: one in In progress / In review is not
   // eligible for Ready, and the writer would leave it where it is.
   const pickable = writable.filter(
     i => i.blockersRead !== false && isReady(i) && MAY_OVERWRITE.includes(i.status),
   );
-  return scopeNamingLines(scopedCandidates(pickable, active, honoured), enginePrefix, honoured);
+  const named = honouredWithKeptExpedited(
+    honoured,
+    pickable.filter(i => i.status === READY),
+    expediteLabel,
+  );
+  return scopeNamingLines(scopedCandidates(pickable, active, named), enginePrefix, named);
 }
 
 /**
@@ -935,7 +940,7 @@ export async function main(argv: string[]): Promise<number> {
         `\n  Ready lane — unblocked and unclaimed; placed phases first, then unplaced work (SC-2741, ADR-035)`,
       );
       console.log(`    Focus: ${active.why}`);
-      for (const line of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured)) console.log(`  ${line}`);
+      for (const line of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(`  ${line}`);
       console.log(`    depth: ${cap ?? "UNMEASURED"}. ${selection.why}`);
       // Under `--ready` only (#1962, round 2): this run did attempt a Ready
       // promotion, so a refusal here is a true statement about it.

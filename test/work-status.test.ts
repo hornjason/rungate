@@ -2068,7 +2068,7 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
     expect(status).toContain("readyScopeLines(");
     expect(mirror).toContain("scopeNamingLines(");
     expect(mirror, "main prints the naming, not only the helper that builds it (#3409)").toContain(
-      "of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured)) console.log(",
+      "of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(",
     );
     // Both print sites, each by its full template: a mutant that prints the raw
     // milestone at either site no longer contains its own placementCell call.
