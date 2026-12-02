@@ -683,7 +683,11 @@ const UNCLAIMED_RATCHET = 150;
 // three readers name each unplaced card the same way, a reading of what three
 // printed outputs name that no registered pattern expresses; the SC-2831
 // describe in test/board-mirror.test.ts names it (2026-12-02).
-const CLAIMED_UNBINDABLE = 243;
+// 244: SC-2816 (#2893) ticked by `sync-sc-status --only SC-2816` — the
+// generated conformity test refuses a stale feature manifest, a reading of what
+// an external adapter prints against the file, which no registered pattern
+// expresses; test/feature-manifest-conformity.test.ts names it (2026-12-02).
+const CLAIMED_UNBINDABLE = 244;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
