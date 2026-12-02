@@ -840,6 +840,17 @@
         "test/ai-review-plan-evidence.test.ts"
       ],
       "issue": 3228
+    },
+    {
+      "owner": "w/2923-rg-w110",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/ai-review-drafts.ts",
+        "test/ai-review-drafts-merge.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2923
     }
   ]
 }
