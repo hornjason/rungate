@@ -229,8 +229,14 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     // Same script, same seal, same base ref: only the id, the name and the run
     // each checks differ (#2950; the case above asserts that run), so there is
     // one drift rule and no second copy of it to fall behind.
+    // #3448: the one sentence that differs is what the refusal says about the
+    // spare, which depends on whether the check is before or after its decision.
+    const spareSentence = (run: string) =>
+      run
+        .replace(/This is the check after the spare run \(CRC-B14\), which failed too: no further run exists\. /g, "<SPARE>")
+        .replace(/That stop comes before the decision about a spare, so the spare run \(CRC-B14\) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore\. /g, "<SPARE>");
     const shape = (st: Record<string, any>) =>
-      JSON.stringify({ ...st, id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: undefined, [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: undefined } });
+      JSON.stringify({ ...st, run: spareSentence(String(st.run)), id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: undefined, [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: undefined } });
     const last = step(AI_REVIEW_DRIFT_STEP_ID);
     for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
       expect(shape(step(aiReviewRunDriftStepId(k))), `the drift check after run ${k} is not the drift step`).toBe(shape(last));
