@@ -36,6 +36,32 @@
  *   a month of alerts (ADR-032, "Not decided here"). The `actions` language
  *   reads every workflow in the tree, the generated ones included.
  *
+ * ## A pull request from a fork: fail-closed (#3334, ADR-032 decision 7)
+ *
+ * A fork's `pull_request` run gets a read-only `GITHUB_TOKEN` whatever
+ * `permissions:` says, so `security-events: write` is downgraded and the
+ * upload may be refused. The policy is **fail-closed**: nothing here turns a
+ * fork's missing result into a pass. Once `CodeQL` is a required context
+ * (ADR-032 Steps, item 2, still to be done), a fork whose check never reports
+ * is refused the merge; until then main requires test, ai-review and
+ * closing-references only, and nothing refuses it. A maintainer recovers by
+ * pushing the commits to a branch in this repository and opening a new pull
+ * request from it, where the ordinary token applies; the fork's own pull
+ * request keeps its unreported check. So the workflow carries
+ *
+ * - `pull_request`, never `pull_request_target`, which would run a fork's
+ *   change with a write token and secrets;
+ * - no `continue-on-error`, because a neutral result is fail-open;
+ * - no `if:` that skips forks, because a skipped job reports nothing and
+ *   leaves the required check pending with no reason on the page.
+ *
+ * Whether the upload actually succeeds on a fork's token is UNMEASURED:
+ * GitHub's Dependabot guidance says code scanning allows an upload on a
+ * `pull_request` run, and public issues report "Resource not accessible by
+ * integration" on forks (search results, 2026-12-01, not reproduced).
+ * Either answer leaves this policy as it is. The tests assert it across the
+ * configs this generator accepts.
+ *
  * ## Only where `ci.codeql` is `true` (decision 5, option A)
  *
  * Code scanning on a private repository needs GitHub Code Security, which is
