@@ -2650,8 +2650,11 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     try {
       const { code, out } = await run(fake, ["--top-up", "--write"]);
       expect(code, out).toBe(0);
-      expect(out, "the two held-out cards are counted, with the reason").toContain(
-        "2 eligible issue(s) are held out of Ready",
+      expect(out, "each held-out card is named with the label that holds it (SC-2831)").toContain(
+        `#101 (${STATUS_VIEW_LABEL}) #102 (${NEEDS_CRITERION_LABEL})`,
+      );
+      expect(out, "the unplaced card the scope lets in is named as unplaced (SC-2831)").toMatch(
+        /Unplaced issues eligible for Ready[^]*\n {4}#103\n/,
       );
       expect(fake.writes, out).toEqual([{ itemId: "PVTI_103", optionId: READY_OPT, fieldId: FIELD, projectId: PROJECT }]);
     } finally {

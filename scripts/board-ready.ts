@@ -66,6 +66,7 @@ import {
   markerLines,
   type IssueComment,
 } from "../lib/issue-file-overlap";
+import { scopeNamingLines } from "../lib/work-status";
 import { measureClosedIssues } from "../lib/board-throughput";
 // #1935: the endpoint is resolved, not hard-coded, so this script can be RUN
 // by a test rather than only read. Loopback only — it carries a PAT.
@@ -1029,18 +1030,15 @@ async function main(): Promise<number> {
   // Ready refills from every placed phase — any milestone `phaseOf` reads —
   // then from unplaced work, and the expedite lane enters from anywhere; which
   // comes first is `readyOrderFor`'s ranking, not a gate. What `inReadyScope`
-  // holds out is counted rather than listed, because a top-up holds every open
-  // issue and the count is what a reader needs. The focus is still printed, as
-  // the phase being worked.
+  // holds out is named, with the label that holds it, and so is each unplaced
+  // card the scope lets in, in the order a run would pull them (SC-2831): a
+  // bare count is a number nobody can act on. A top-up holds every open
+  // issue, so the list can be long, and that is the reading. The focus is
+  // still printed, as the phase being worked.
   const active = activeMilestone(openMilestones, engine.prefix);
   console.log(`  Focus: ${active.why}`);
   const scoped = scopedCandidates(eligible, active, workNext.honoured);
-  if (scoped.outOfScope.length > 0) {
-    console.log(
-      `  ${scoped.outOfScope.length} eligible issue(s) are held out of Ready: they are unplaced and carry ` +
-        "needs-criterion or the status-view label (ADR-035).",
-    );
-  }
+  for (const line of scopeNamingLines(scoped, engine.prefix, workNext.honoured)) console.log(line);
   // SC-2786: what each in-scope issue names, read from the same body pass —
   // or, where its body names none, from its marked comment (#3250).
   if (!(await readFilesOf(scoped.inScope.map(dec => dec.number)))) return EXIT_REFUSED;

@@ -768,6 +768,18 @@
       "issue": 3392
     },
     {
+      "owner": "w/3366-rg-w88",
+      "paths": [
+        "scripts/board-ready.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+      ],
+      "issue": 3366
+    },
+    {
       "owner": "w/3111-rg-w85",
       "paths": [
         "lib/github.ts",
@@ -821,6 +833,16 @@
         "test/scratch-cleanup.test.ts"
       ],
       "issue": 3407
+    },
+    {
+      "owner": "w/3228-rg-w102",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-plan-evidence.test.ts"
+      ],
+      "issue": 3228
     }
   ]
 }
