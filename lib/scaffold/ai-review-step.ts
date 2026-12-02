@@ -2398,9 +2398,12 @@ export const AI_REVIEW_LINE_COUNTS_TITLE = "AI review line counts";
  *   read the tracker. The next line says which, and each section keeps what
  *   plan-issues printed verbatim, its stderr too when it failed.
  *
- * A failed tracker read is the likely state on a private repository today:
- * this job's token holds no `issues` permission, and the dry run reads every
- * issue before it prints. Adding it is parked on #2924 for the owner.
+ * The job's token holds `issues: read` (#3228), the one scope the dry run's
+ * tracker read needs. Without it a PUBLIC repository's read did not fail: it
+ * came back without the issues, so the evidence read `read` with every row a
+ * wouldCreate, while the filer (which can read issues) counted alreadyOpen and
+ * alreadyClosed. A read that still fails, on a fork pull request's read-only
+ * token for one, reads `unmeasured` as below.
  *
  * The dry run prints counts when the table parses, refusals with each
  * refused line, and UNMEASURED when the tracker cannot be read. A release
