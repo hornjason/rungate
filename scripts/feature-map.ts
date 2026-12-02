@@ -93,8 +93,8 @@ function featureSections(proof: FeatureProof, f: FeatureManifest["features"][num
   else gaps.push("live status: not measured (the page reads no status endpoint)");
   return [
     { key: "files", label: "Files", count: proof.files.length, rows: proof.files.map(p => ({ text: p, note: "derived from the entry files' imports" })) },
-    { key: "pages", label: "Pages", count: new Set(f.pages).size, rows: [...new Set(f.pages)].map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
-    { key: "routes", label: "Routes", count: new Set(f.routes).size, rows: [...new Set(f.routes)].map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
+    { key: "pages", label: "Pages (as the manifest names them, not read from the code)", count: new Set(f.pages).size, rows: [...new Set(f.pages)].map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
+    { key: "routes", label: "Routes (as the manifest names them, not read from the code)", count: new Set(f.routes).size, rows: [...new Set(f.routes)].map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
     {
       key: "tests",
       label: "Tests",
