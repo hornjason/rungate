@@ -10,14 +10,15 @@
  * a test can read every card as text. The template is
  * `templates/feature-map.html`; this file fills its four placeholders.
  *
- * Where a card's count and its rows come from two places, they are compared:
+ * `cardCountViolations` compares every section's count with the rows it lists.
+ * It can only disagree where the count and the rows are read from two places:
  * ADR rows (the criteria view against the ADR view), and a source's or
  * consumer's links (read off the feature cards against the manifest's own
- * lists). The other sections take count and rows from one array, so they agree
- * by construction and this check does not guard them. A card where the two
- * differ is not rendered, and neither is the page around it, because a page
- * with one card missing reads as a project with no such feature. The refusal
- * is `cardCountViolations`, in one place.
+ * lists). The other sections take both from one array, so for them the
+ * comparison holds by construction and a drifting producer would not be seen.
+ * A card where the two differ is not rendered, and neither is the page around
+ * it, because a page with one card missing reads as a project with no such
+ * feature. The refusal is `cardCountViolations`, in one place.
  *
  * Exit 0: a page on stdout. Exit 1: a refusal, naming why, and nothing on
  * stdout. Exit 2: a bad argument. Pages and routes are not read from a code
@@ -92,8 +93,8 @@ function featureSections(proof: FeatureProof, f: FeatureManifest["features"][num
   else gaps.push("live status: not measured (the page reads no status endpoint)");
   return [
     { key: "files", label: "Files", count: proof.files.length, rows: proof.files.map(p => ({ text: p, note: "derived from the entry files' imports" })) },
-    { key: "pages", label: "Pages", count: f.pages.length, rows: f.pages.map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
-    { key: "routes", label: "Routes", count: f.routes.length, rows: f.routes.map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
+    { key: "pages", label: "Pages", count: new Set(f.pages).size, rows: [...new Set(f.pages)].map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
+    { key: "routes", label: "Routes", count: new Set(f.routes).size, rows: [...new Set(f.routes)].map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
     {
       key: "tests",
       label: "Tests",
@@ -102,7 +103,7 @@ function featureSections(proof: FeatureProof, f: FeatureManifest["features"][num
       rows: proof.tests.map(t => ({ text: t.path, class: t.class, note: `loads ${t.via.file}${t.claims.length ? `; claims ${t.claims.join(", ")}` : ""}` })),
     },
     { key: "adrs", label: "ADR rows", count: proof.criteria.reduce((n, c) => n + c.adrRows.length, 0), unread: unreadIf("adrs"), rows: adrRows },
-    { key: "criteria", label: "Criteria", count: proof.criteria.length, unread: unreadIf("adrs"), rows: criteria },
+    { key: "criteria", label: "Criteria", count: proof.criteria.length, unread: unreadIf("adrs", "tests"), rows: criteria },
     { key: "claims", label: "SUCCESS.md claims", count: proof.claims.length, unread: unreadIf("claims"), rows: proof.claims.map(c => rowOf(c, `claim ${c.claim} via ${c.spec}`, c.criteria.join(", "))) },
     { key: "mutations", label: "Mutation records", count: proof.mutations.length, unread: unreadIf("mutations"), rows: proof.mutations.map(m => rowOf(m, m.record, `guards ${m.test}`)) },
     { key: "gaps", label: "Gaps", count: gaps.length, rows: gaps.map(text => ({ text })) },
@@ -118,8 +119,8 @@ export function buildModel(manifest: FeatureManifest, reading: FeatureProofReadi
     const sources: Section = {
       key: "sources",
       label: "Sources",
-      count: f.sources.length,
-      rows: f.sources.map(s => ({ text: s, to: cardId("source", s) })),
+      count: new Set(f.sources).size,
+      rows: [...new Set(f.sources)].map(s => ({ text: s, to: cardId("source", s) })),
     };
     const users = manifest.consumers.filter(c => c.uses.includes(f.name));
     const consumers: Section = { key: "consumers", label: "Consumers", count: users.length, rows: users.map(c => ({ text: c.name, to: cardId("consumer", c.name) })) };

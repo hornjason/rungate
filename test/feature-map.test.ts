@@ -156,7 +156,7 @@ describe("SC-2815: one self-contained page, an overview and a card per node, and
   test("a repeated uses entry is one row, a status endpoint is still 'not measured', and an unread test tree is not 'no test'", () => {
     const m = featureManifestSchema.parse({
       ...MANIFEST,
-      features: [{ ...MANIFEST.features[0], statusEndpoint: "https://example.com/status" }, MANIFEST.features[1]],
+      features: [{ ...MANIFEST.features[0], sources: ["feed", "feed"], statusEndpoint: "https://example.com/status" }, MANIFEST.features[1]],
       consumers: [{ name: "dashboard", uses: ["alpha", "alpha", "beta"] }],
     });
     const reading = featureProof(root, m.features);
@@ -165,6 +165,7 @@ describe("SC-2815: one self-contained page, an overview and a card per node, and
     const model = buildModel(m, reading, []);
     expect(cardCountViolations(model.cards)).toEqual([]);
     expect(rows(model, "c-dashboard", "features")).toEqual(["alpha", "beta"]);
+    expect(rows(model, "f-alpha", "sources")).toEqual(["feed"]);
     expect(rows(model, "f-alpha", "gaps")).toContain("live status: not measured (the page reads no status endpoint)");
     const unread = { ...reading, readings: { ...reading.readings, tests: { measured: false, why: "no test/ directory" } } };
     const gaps = rows(buildModel(m, unread, []), "f-beta", "gaps");
@@ -174,6 +175,7 @@ describe("SC-2815: one self-contained page, an overview and a card per node, and
     const html = renderFeatureMap(buildModel(m, unread, []), "{{GENERATED_BY}}{{OVERVIEW}}{{NOT_MEASURED}}{{CARDS}}");
     expect(cardOf(html, "f-alpha")).toContain('<h3 data-count="not read">Tests <span class="n">not read</span>');
     expect(html).toContain("not read tests");
+    expect(cardOf(html, "f-alpha")).toContain('<h3 data-count="not read">Criteria');
     // the same rule for every section whose reading was not taken, not only the one a review named
     const none = { measured: false, why: "x" };
     const dark = { ...reading, readings: { ...reading.readings, claims: none, mutations: none, adrs: none } };
