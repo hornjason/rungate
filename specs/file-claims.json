@@ -881,6 +881,14 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/2990-rg-w118",
+      "paths": [
+        "lib/compliance.ts",
+        "test/instruction-compliance.test.ts"
+      ],
+      "issue": 2990
     }
   ]
 }
