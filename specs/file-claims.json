@@ -786,6 +786,15 @@
         "specs/file-claims.json"
       ],
       "issue": 3386
+    },
+    {
+      "owner": "w/3286-rg-w100",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "test/issue-filing-gate.test.ts",
+        "docs/adr/ADR-038-filing-budget-per-repository.md"
+      ],
+      "issue": 3286
     }
   ]
 }
