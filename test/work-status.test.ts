@@ -1996,7 +1996,7 @@ describe("#2965: a board offering no pickable work while open issues are off it 
  * out, one expedited, one placed.
  */
 // Not a claim on the criterion on its own: board-ready's naming is pinned by
-// the SC-2831 describe below and the row-1a case in board-ready-fanout, so
+// the row 1c describe below and the row-1a case in board-ready-fanout, so
 // ticking from here would overstate it.
 describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards Ready holds", () => {
   const PREFIX = "Pipeline";
@@ -2085,7 +2085,7 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
   });
 });
 
-describe("SC-2831: board-ready names each unplaced card Ready would pull, through the one builder", () => {
+describe("ADR-035 row 1c: board-ready names each unplaced card Ready would pull, through the one builder", () => {
   const PREFIX = "Pipeline";
   const card = (number: number, milestone: string | null, labels: string[] = [], dueOn: string | null = null): Rankable => ({
     number,
@@ -2106,27 +2106,27 @@ describe("SC-2831: board-ready names each unplaced card Ready would pull, throug
   const scoped = scopedCandidates(FIXTURE, activeMilestone(FIXTURE, PREFIX), NONE);
   const text = scopeNamingLines(scoped, PREFIX, NONE).join("\n");
 
-  test("SC-2831: each unplaced card is named, dated milestone first, and the placed card is not", () => {
+  test("each unplaced card is named, dated milestone first, and the placed card is not", () => {
     expect(text).toMatch(/#14 #11 #15\b/);
     expect(text).not.toMatch(/#10\b/);
   });
 
-  test("SC-2831: each held-out card is named with its label, not counted", () => {
+  test("each held-out card is named with its label, not counted", () => {
     expect(text).toContain("#12 (needs-criterion)");
     expect(text).toContain(`#13 (${STATUS_VIEW_LABEL})`);
   });
 
-  test("SC-2831: a board with nothing unplaced and nothing held out prints nothing", () => {
+  test("a board with nothing unplaced and nothing held out prints nothing", () => {
     const placed = [card(1, "Pipeline Phase 7 — x")];
     expect(scopeNamingLines(scopedCandidates(placed, activeMilestone(placed, PREFIX), NONE), PREFIX, NONE)).toEqual([]);
   });
 
-  test("SC-2831: work-status and board-ready print the same two naming lines", () => {
+  test("work-status and board-ready print the same two naming lines", () => {
     const viaStatus = readyScopeLines(FIXTURE, activeMilestone(FIXTURE, PREFIX), PREFIX, NONE, FIXTURE.length).lines;
     expect(viaStatus.join("\n")).toContain(text);
   });
 
-  test("SC-2831: scripts/board-ready.ts prints through scopeNamingLines, and no longer only a count", () => {
+  test("scripts/board-ready.ts prints through scopeNamingLines, and no longer only a count", () => {
     const code = readFileSync(join(ROOT, "scripts", "board-ready.ts"), "utf-8");
     expect(code).toContain("scopeNamingLines(scoped,");
     expect(code).not.toMatch(/eligible issue\(s\) are held out of Ready/);

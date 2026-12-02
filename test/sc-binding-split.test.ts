@@ -670,11 +670,7 @@ const UNCLAIMED_RATCHET = 150;
 // it, and the ninth-readings describe in test/review-negative-control.test.ts
 // refuses the tick unless an answer-free reading clears #2586's floor
 // (2026-12-01).
-// 241: SC-2831 (#3366) ticked by `sync-sc-status --only SC-2831` — Ready's
-// scope and ranking of unplaced work, named by every reader, a reading of
-// scripts' printed output that no registered pattern expresses; the SC-2831
-// describe in test/work-status.test.ts names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 241;
+const CLAIMED_UNBINDABLE = 240;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
