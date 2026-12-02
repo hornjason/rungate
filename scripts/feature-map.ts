@@ -81,15 +81,15 @@ function featureSections(proof: FeatureProof, f: FeatureManifest["features"][num
   if (f.statusEndpoint === undefined) gaps.push("live status: not measured (the manifest names no status endpoint)");
   return [
     { key: "files", label: "Files", count: proof.files.length, rows: proof.files.map(p => ({ text: p, note: "derived from the entry files' imports" })) },
-    { key: "pages", label: "Pages", count: f.pages.length, rows: f.pages.map(text => ({ text, class: "declared-in-code" as const })) },
-    { key: "routes", label: "Routes", count: f.routes.length, rows: f.routes.map(text => ({ text, class: "declared-in-code" as const })) },
+    { key: "pages", label: "Pages", count: f.pages.length, rows: f.pages.map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
+    { key: "routes", label: "Routes", count: f.routes.length, rows: f.routes.map(text => ({ text, note: "as the manifest names it; not read from the code map" })) },
     {
       key: "tests",
       label: "Tests",
       count: proof.tests.length,
       rows: proof.tests.map(t => ({ text: t.path, class: t.class, note: `loads ${t.via.file}${t.claims.length ? `; claims ${t.claims.join(", ")}` : ""}` })),
     },
-    { key: "adrs", label: "ADR rows", count: proof.adrs.reduce((n, a) => n + a.rows.length, 0), rows: adrRows },
+    { key: "adrs", label: "ADR rows", count: proof.criteria.reduce((n, c) => n + c.adrRows.length, 0), rows: adrRows },
     { key: "criteria", label: "Criteria", count: proof.criteria.length, rows: criteria },
     { key: "claims", label: "SUCCESS.md claims", count: proof.claims.length, rows: proof.claims.map(c => rowOf(c, `claim ${c.claim} via ${c.spec}`, c.criteria.join(", "))) },
     { key: "mutations", label: "Mutation records", count: proof.mutations.length, rows: proof.mutations.map(m => rowOf(m, m.record, `guards ${m.test}`)) },
@@ -114,6 +114,10 @@ export function buildModel(manifest: FeatureManifest, reading: FeatureProofReadi
     const consumers: Section = { key: "consumers", label: "Consumers", count: users.length, rows: users.map(c => ({ text: c.name, to: cardId("consumer", c.name) })) };
     cards.push({ id: cardId("feature", f.name), kind: "feature", name: f.name, summary: f.summary, sections: [sources, consumers, ...featureSections(proof, f, measuredAdrs)] });
   }
+  // A source's or consumer's count is read from the FEATURE cards just built, and its rows from the manifest's own
+  // lists, so the two come from different places and a feature card that drops a link is caught here.
+  const listing = (section: string, id: string) =>
+    cards.filter(c => c.kind === "feature" && c.sections.find(x => x.key === section)!.rows.some(r => r.to === id)).length;
   for (const s of manifest.sources) {
     const using = manifest.features.filter(f => f.sources.includes(s.name));
     cards.push({
@@ -121,7 +125,7 @@ export function buildModel(manifest: FeatureManifest, reading: FeatureProofReadi
       kind: "source",
       name: s.name,
       summary: `A ${s.kind} the features read from.`,
-      sections: [{ key: "features", label: "Features reading it", count: using.length, rows: using.map(f => ({ text: f.name, to: cardId("feature", f.name) })) }],
+      sections: [{ key: "features", label: "Features reading it", count: listing("sources", cardId("source", s.name)), rows: using.map(f => ({ text: f.name, to: cardId("feature", f.name) })) }],
     });
   }
   for (const c of manifest.consumers) {
@@ -130,12 +134,12 @@ export function buildModel(manifest: FeatureManifest, reading: FeatureProofReadi
       kind: "consumer",
       name: c.name,
       summary: "Reads the output of the features it uses.",
-      sections: [{ key: "features", label: "Features it uses", count: c.uses.length, rows: c.uses.map(u => ({ text: u, to: cardId("feature", u) })) }],
+      sections: [{ key: "features", label: "Features it uses", count: listing("consumers", cardId("consumer", c.name)), rows: c.uses.map(u => ({ text: u, to: cardId("feature", u) })) }],
     });
   }
   const notes = [...unmeasured, ...reading.unmeasured];
   for (const [what, r] of Object.entries(reading.readings)) if (!r.measured) notes.push(`${what} not read: ${r.why}`);
-  return { generatedBy: manifest.generatedBy, cards, unmeasured: notes };
+  return { generatedBy: manifest.generatedBy, cards, unmeasured: [...new Set(notes)] };
 }
 
 /** Every card whose derived count disagrees with the rows it lists. The one site that decides a card is not rendered. */
@@ -187,7 +191,7 @@ export function renderFeatureMap(model: Model, template: string): string {
 export function featureMapPage(root: string, manifestPath: string): string {
   let text: string;
   try {
-    text = readFileSync(join(root, manifestPath), "utf8");
+    text = readFileSync(resolve(root, manifestPath), "utf8");
   } catch (e) {
     throw new FeatureMapRefusal(`cannot read the manifest '${manifestPath}': ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`);
   }

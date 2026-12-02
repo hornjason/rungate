@@ -136,6 +136,30 @@ describe("SC-2815: one self-contained page, an overview and a card per node, and
     expect(() => renderFeatureMap(model, template)).toThrow("Tests counts 2 and lists 1");
   });
 
+  test("the ADR count is read from the criteria's rows, so a proof that lists fewer ADR rows than its criteria hold is refused", () => {
+    const parsed = featureManifestSchema.parse(MANIFEST);
+    const reading = featureProof(root, parsed.features);
+    const alpha = reading.features.find(f => f.feature === "alpha")!;
+    expect(alpha.adrs[0].rows.length).toBe(2);
+    alpha.adrs[0].rows.pop(); // the ADR view loses a row the criteria view still holds
+    const model = buildModel(parsed, reading, []);
+    expect(cardCountViolations(model.cards)).toEqual(["feature 'alpha': ADR rows counts 2 and lists 1 row(s)"]);
+  });
+
+  test("a source's and a consumer's count is read from the feature cards that list it", () => {
+    const parsed = featureManifestSchema.parse(MANIFEST);
+    const model = buildModel(parsed, featureProof(root, parsed.features), []);
+    const count = (id: string) => model.cards.find(c => c.id === id)!.sections[0].count;
+    expect([count("s-feed"), count("c-dashboard")]).toEqual([2, 2]);
+  });
+
+  test("--manifest takes an absolute path", () => {
+    const elsewhere = plant({ "m.json": JSON.stringify(MANIFEST) });
+    const r = run(root, "--manifest", join(elsewhere, "m.json"));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("f-alpha");
+  });
+
   test("a refused manifest exits 1 and prints no page; a missing one does too; a bad argument exits 2", () => {
     const gone = plant({ ...FILES, "feature-manifest.json": JSON.stringify({ ...MANIFEST, features: [{ ...MANIFEST.features[0], entryFiles: ["lib/nope.ts"] }, MANIFEST.features[1]] }) });
     const refused = run(gone);
