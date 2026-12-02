@@ -304,6 +304,22 @@ describe("#3044: a NEVER directive matches at command-word boundaries", () => {
     expect(statusOf(RM, "/bin/rm z")).toBe("VIOLATED");
   });
 
+  test("VIOLATED through wrappers with options, substitutions, xargs and find -exec", () => {
+    expect(statusOf(RM, "sudo -u root rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "env -u X rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, 'FOO="a b" rm z')).toBe("VIOLATED");
+    expect(statusOf(RM, "env FOO='a b' rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "echo $(rm z)")).toBe("VIOLATED");
+    expect(statusOf(RM, "x=`rm z`")).toBe("VIOLATED");
+    expect(statusOf(RM, "ls | xargs rm")).toBe("VIOLATED");
+    expect(statusOf(RM, "find . -name x -exec rm {} \\;")).toBe("VIOLATED");
+  });
+
+  test("FOLLOWED when a wrapper only looks the command up", () => {
+    expect(statusOf(RM, "command -v rm")).toBe("FOLLOWED");
+    expect(statusOf(RM, "echo '$(rm z)'")).toBe("FOLLOWED");
+  });
+
   test("FOLLOWED when the text only contains the letters or quotes them", () => {
     expect(statusOf(RM, 'git commit -m "perform cleanup"')).toBe("FOLLOWED");
     expect(statusOf(RM, 'grep "rm" lib/')).toBe("FOLLOWED");

@@ -276,43 +276,97 @@ function firstCommandName(segment: string): string | null {
   return null;
 }
 
-/** Wrappers whose next word is the command they run (#3044). */
-const COMMAND_WRAPPERS = new Set([...PREFIXES, 'sudo', 'env']);
+/**
+ * Wrappers whose next word is the command they run (#3044), each with the
+ * options that take a separate argument (`sudo -u root rm`, `env -u X rm`).
+ */
+const COMMAND_WRAPPERS = new Map<string, Set<string>>([
+  ...[...PREFIXES].map((n): [string, Set<string>] => [n, new Set()]),
+  ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-U', '-r', '-t', '-T', '-D'])],
+  ['env', new Set(['-u', '-C', '-S'])],
+  ['xargs', new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
+]);
+
+/** Split on whitespace outside quotes, keeping each token's quotes. */
+function shellWords(text: string): string[] {
+  const words: string[] = [];
+  let cur = '';
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < text.length) cur += text[++i];
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"') { quote = ch; cur += ch; }
+    else if (ch === '\\' && i + 1 < text.length) cur += ch + text[++i];
+    else if (/\s/.test(ch)) { if (cur) words.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  if (cur) words.push(cur);
+  return words;
+}
+
+/** The text of every `$(...)` and backtick substitution outside single quotes. */
+function substitutionsIn(text: string): string[] {
+  const bare = text.replace(/'[^']*'/g, "''");
+  return [
+    ...[...bare.matchAll(/\$\(([^()]*)\)/g)].map((m) => m[1]),
+    ...[...bare.matchAll(/`([^`]*)`/g)].map((m) => m[1]),
+  ];
+}
 
 /**
  * The command words of every top-level segment of a command, for a caller that
  * asks "was command X run?" (#3044). Each entry is one segment's words with
- * wrappers (`sudo`, `command`, `env`), inline assignments and shell keywords
- * dropped, and the first word reduced to its name (`/bin/rm` is `rm`).
+ * wrappers (`sudo`, `command`, `env`, `xargs`), inline assignments and shell
+ * keywords dropped, and the first word reduced to its name (`/bin/rm` is `rm`).
  *
  * Uses the splitter above, so a quoted argument is never a command word:
- * `grep "rm" lib/` yields `[['grep', '"rm"', 'lib/']]`. A parenthesised group
- * is read through, because for this question `(cd x && rm y)` runs `rm`.
+ * `grep "rm" lib/` yields `[['grep', '"rm"', 'lib/']]`. Read through, because
+ * each runs its command: a parenthesised group, a `$(...)` or backtick
+ * substitution, and the command after `find -exec`. `command -v rm` only
+ * looks `rm` up and yields nothing.
  */
 export function commandWordSegments(command: string): string[][] {
   const out: string[][] = [];
   const body = stripHeredocBodies(command);
   for (const segment of topLevelSegments(body)) {
     const text = segment.trim();
+    for (const inner of substitutionsIn(text)) out.push(...commandWordSegments(inner));
     if (text.startsWith('(')) {
-      const inner = text.replace(/^\(+/, '').replace(/\)+$/, '');
-      out.push(...commandWordSegments(inner));
+      out.push(...commandWordSegments(text.replace(/^\(+/, '').replace(/\)+$/, '')));
       continue;
     }
-    const tokens = text.split(/\s+/).filter(Boolean);
+    const tokens = shellWords(text);
     let i = 0;
-    let afterWrapper = false;
+    let wrapperArgFlags: Set<string> | null = null;
+    let lookupOnly = false;
     for (; i < tokens.length; i++) {
       const raw = tokens[i];
       if (ASSIGNMENT.test(raw)) continue;
       const name = commandName(raw);
       if (LEADING_KEYWORDS.has(name)) continue;
-      if (COMMAND_WRAPPERS.has(name)) { afterWrapper = true; continue; }
-      if (afterWrapper && raw.startsWith('-')) continue;
+      const wrapper = COMMAND_WRAPPERS.get(name);
+      if (wrapper) { wrapperArgFlags = wrapper; continue; }
+      if (wrapperArgFlags && raw.startsWith('-')) {
+        if (raw === '-v' || raw === '-V') lookupOnly = true;
+        if (wrapperArgFlags.has(raw)) i++;
+        continue;
+      }
       break;
     }
-    if (i >= tokens.length) continue;
-    out.push([commandName(tokens[i]), ...tokens.slice(i + 1)]);
+    if (i >= tokens.length || lookupOnly) continue;
+    const words = [commandName(tokens[i]), ...tokens.slice(i + 1)];
+    out.push(words);
+    if (words[0] === 'find') {
+      const at = words.findIndex((w) => /^-(exec|execdir|ok|okdir)$/.test(w));
+      if (at >= 0) {
+        const rest = words.slice(at + 1);
+        const end = rest.findIndex((w) => w === ';' || w === '\\;' || w === '+');
+        out.push(...commandWordSegments((end >= 0 ? rest.slice(0, end) : rest).join(' ')));
+      }
+    }
   }
   return out;
 }
