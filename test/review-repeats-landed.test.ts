@@ -46,11 +46,12 @@ describe("#3400 / CRC-A8: a repair a real run wrote sits in a file the launch lo
 
   // Unscoped it adds its bytes to every file's instruction surface and takes the
   // peak over SURFACE_BUDGET_BYTES (test/instruction-surface-budget.test.ts), so it
-  // loads where the classes are met: tests, specs and docs.
-  test("RL-3: its `paths:` filter reaches test files, so it loads where the classes are met", () => {
+  // loads for tests, specs and docs only. Several classes are mostly raised in lib/
+  // and scripts/, which this filter does not reach (PR #3412 Follow-ups).
+  test("RL-3: its `paths:` filter reaches test, spec and doc files", () => {
     const frontMatter = content.startsWith("---\n") ? content.slice(0, content.indexOf("\n---", 4)) : "";
     expect(frontMatter).not.toBe("");
-    expect(frontMatter).toMatch(/^paths:\n(?:  - .*\n)*  - "test\/\*\*"/m);
+    for (const glob of ["test/**", "specs/**", "docs/**"]) expect(frontMatter).toContain(`  - "${glob}"`);
   });
 
   test("RL-4: every rule is the sink's own line, over at least the threshold of pull requests", () => {
