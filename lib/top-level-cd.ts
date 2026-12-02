@@ -413,10 +413,8 @@ function splitTopLevel(command: string): TopLevelSplit {
  */
 function commandName(token: string): string {
   let t = token;
-  if (t.length > 1 && (t[0] === "'" || t[0] === '"') && t[t.length - 1] === t[0]) {
-    t = t.slice(1, -1);
-  }
-  t = t.replace(/\\/g, '');
+  // The shell drops every quote and backslash in a word: `"c"d`, `r""m` and `\cd` are cd, rm, cd.
+  t = t.replace(/["'\\]/g, '');
   return t.split('/').pop() || t;
 }
 

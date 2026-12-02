@@ -351,6 +351,24 @@ const SHELL_HEADS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'eval',
 
 const unquote = (w: string): string => w.replace(/^(["'])(.*)\1$/, '$2');
 
+/** The head, then each later word in order; options (and their value) may sit between them: `make -C dir rebuild`. */
+function inOrder(words: string[], seg: string[]): boolean {
+  if (seg[0] !== words[0]) return false;
+  let at = 1;
+  for (let k = 1; k < words.length; k++) {
+    for (;;) {
+      if (at >= seg.length) return false;
+      if (unquote(seg[at]) === words[k]) break;
+      if (!seg[at].startsWith('-')) return false;
+      at++; // the option itself
+      // its value, when the next word is not the one we want
+      if (at < seg.length && !seg[at].startsWith('-') && unquote(seg[at]) !== words[k]) at++;
+    }
+    at++;
+  }
+  return true;
+}
+
 function runsCommand(bash: string, commands: string[]): boolean {
   const segments = commandWordSegments(bash);
   // A heredoc body is stripped from the segments; any head that may read it as commands (a shell, ssh, docker exec -i …) sees it whole.
@@ -362,7 +380,7 @@ function runsCommand(bash: string, commands: string[]): boolean {
   };
   return commands.some((c) => {
     const words = c.split(/\s+/);
-    if (segments.some((seg) => words.every((w, i) => (i === 0 ? seg[i] : unquote(seg[i] ?? '')) === w))) return true;
+    if (segments.some((seg) => inOrder(words, seg))) return true;
     if (shell && bounded(words, flat)) return true;
     return segments.some((seg) => {
       // git runs its arguments through --exec / -x, an alias or a `!` shell alias.
