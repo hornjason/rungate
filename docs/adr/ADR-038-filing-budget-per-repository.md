@@ -37,7 +37,8 @@ On top of the per-run cap, the gate refuses (`OVER_CAP`) a filing once `REPO_FIL
 ## Not decided here
 
 - **Whether `criterion-successor` filings count.** They do not go through this gate's hook path today (#3350), so this budget does not bound them. #3350 decides that.
-- **Unkeyed sessions.** A filing with no `CLAUDE_CODE_SESSION_ID` has a null key, which cannot be named or released. Its intent row therefore takes a key of its own (pid plus a nonce), so the repository budget counts it and a refused or failed filing gives it back.
+- **Unkeyed sessions.** A filing with no `CLAUDE_CODE_SESSION_ID` has a null key, which cannot be named or released. The gate today keeps that null key and `releaseAllowance` refuses it, so a refused or failed unkeyed filing is not given back. #3449 decides the repair (the draft on `w/3286-code-preserved` gives the row a pid-plus-nonce key); nothing here claims it is in the tree.
+- **Other hosts.** `ghRepoTarget` returns null for a non-github.com host on purpose, and `repoSlug` drops the host, so `ghe.corp/a/b` and `github.com/a/b` would share one budget. This project files to one host; #3449 decides whether to key by host.
 - **The number.** 24 is a first reading. If the `drain-direction` row in agent-workbench's readout does not fall under 1 within a week, lower it by editing the constant and this line.
 
 ## Criteria
