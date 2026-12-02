@@ -115,10 +115,11 @@ describe("#1591: reading whether the workflow sets the ballot directory", () => 
     // same file, finds a variable the workflow does set.
     expect(ballotWired(WORKFLOW, "AI_REVIEW_MODE")).toBe(true);
     expect(ballotWired(WORKFLOW, AI_REVIEW_BALLOT_DIR_ENV)).toBe(true);
-    // Control: the reader is not satisfied by a mention. With the setting lines
-    // removed the workflow still names the variable and reads unwired.
+    // Control: with the setting lines removed the reader reads unwired. The
+    // generated workflow carries no comments (#3036), so nothing is left to
+    // name the variable; that lines WERE removed is what the length shows.
     const without = unwired(WORKFLOW, AI_REVIEW_BALLOT_DIR_ENV);
-    expect(without).toContain(AI_REVIEW_BALLOT_DIR_ENV);
+    expect(without.length).toBeLessThan(WORKFLOW.length);
     expect(ballotWired(without, AI_REVIEW_BALLOT_DIR_ENV)).toBe(false);
   });
 });

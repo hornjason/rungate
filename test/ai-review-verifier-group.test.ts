@@ -12,7 +12,7 @@
  * directory is not read; a suite green at group size 1 tests nothing; the
  * evidence follows the base where HEAD contradicts it.
  */
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -47,8 +47,14 @@ import {
   buildReviewRunStep,
   buildVerifierEvidenceScript,
   type VertexCiDecision,
+  siblingBallotDenials,
+  verifierBallotDir,
+  verifierClaudeArgs,
 } from "../lib/scaffold/ai-review-step";
 import { actionRef } from "../lib/workflow-actions";
+
+// These cases spawn bash and git (about 6s on a loaded machine); the 5s default flakes.
+setDefaultTimeout(30_000);
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const scratch: string[] = [];
@@ -260,12 +266,12 @@ describe("#1481: the verifier's evidence is the base copy, never the head checko
     ]);
     const r = run(f, f.base);
     expect(r.code, r.stderr).toBe(0);
-    expect(readFileSync(join(r.evidence, "base", "lib/x.ts"), "utf-8"), "the evidence is the head's copy").toBe("export const value = 'BASE';\n");
+    expect(readFileSync(join(r.evidence, "base", "lib/x.ts"), "utf-8"), "the evidence carries the head's copy, not the base's").toBe("export const value = 'BASE';\n");
     const diff = readFileSync(join(r.evidence, "diff", "lib/x.ts.diff"), "utf-8");
     expect(diff).toContain("-export const value = 'BASE';");
     expect(diff).toContain("+export const value = 'HEAD';");
     const voted = JSON.parse(readFileSync(join(r.evidence, AI_REVIEW_EVIDENCE_FINDINGS_BASENAME), "utf-8"));
-    expect(voted.map((x: any) => x.file), "a finding that does not block is put to the vote").toEqual(["lib/x.ts"]);
+    expect(voted.map((x: any) => x.file), "only the finding that blocks is put to the vote").toEqual(["lib/x.ts"]);
     expect(readdirSync(r.ballots).sort()).toEqual(AI_REVIEW_VERIFIER_STEP_IDS.map((_, i) => `verifier-${i + 1}`));
     expect(r.ballots.startsWith(f.temp) && r.evidence.startsWith(f.temp), "the directories are not under RUNNER_TEMP").toBe(true);
   });
@@ -287,5 +293,20 @@ describe("#1481: the verifier's evidence is the base copy, never the head checko
     expect(r.stderr).toContain("UNMEASURED");
     expect(readdirSync(r.ballots).length).toBe(AI_REVIEW_VERIFIER_GROUP_SIZE);
     expect(existsSync(join(r.evidence, AI_REVIEW_EVIDENCE_FINDINGS_BASENAME))).toBe(false);
+  });
+
+  test("each verifier's arguments deny Read and Edit on every OTHER verifier's ballot directory, and not its own", () => {
+    for (let k = 1; k <= AI_REVIEW_VERIFIER_GROUP_SIZE; k++) {
+      const args = verifierClaudeArgs({ config: null } as never, k);
+      for (let j = 1; j <= AI_REVIEW_VERIFIER_GROUP_SIZE; j++) {
+        const dir = verifierBallotDir(j);
+        for (const verb of ["Read", "Edit"]) {
+          expect(args.includes(`${verb}(${dir}/**)`), `verifier ${k}, ${verb} on verifier ${j}'s directory`).toBe(j !== k);
+        }
+      }
+    }
+    // A group of one has no sibling, so a constant of 1 would pass the loop above vacuously.
+    expect(AI_REVIEW_VERIFIER_GROUP_SIZE).toBeGreaterThanOrEqual(2);
+    expect(siblingBallotDenials(1)).toContain(verifierBallotDir(2));
   });
 });

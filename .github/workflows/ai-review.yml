@@ -1,4 +1,4 @@
-# generated-sha: b5e6a48155f1c073
+# generated-sha: 727bd27da81ee4bb
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -3621,7 +3621,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Edit(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Read(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**),Edit(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |
             You are verifier 1 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers' votes.
 
@@ -3650,7 +3650,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Edit(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Read(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**),Edit(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |
             You are verifier 2 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers' votes.
 
@@ -3679,7 +3679,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Edit(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Read(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Edit(${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |
             You are verifier 3 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers' votes.
 

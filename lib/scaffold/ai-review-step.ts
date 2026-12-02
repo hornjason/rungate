@@ -5200,6 +5200,23 @@ echo "ai-review verifier evidence: $(jq length "\${evidence}/${AI_REVIEW_EVIDENC
 }
 
 /**
+ * #1481: the other verifiers' ballot directories, denied to this one for Read
+ * and Edit. `--add-dir` grants only its own, but a rule that names the siblings
+ * is the line a test can hold, and independence is the claim it keeps (a
+ * verifier that read an earlier ballot would be the debate shape, which the
+ * spec measures losing to independent votes).
+ */
+export function siblingBallotDenials(verifier: number): string {
+  let out = "";
+  for (let other = 1; other <= AI_REVIEW_VERIFIER_GROUP_SIZE; other++) {
+    if (other === verifier) continue;
+    const dir = verifierBallotDir(other);
+    out += `,Read(${dir}/**),Edit(${dir}/**)`;
+  }
+  return out;
+}
+
+/**
  * #1481: one verifier's `claude_args`. The reviewer's, with three changes:
  * it may only Read and Write; it may write only its own ballot directory and
  * read only the evidence (`--add-dir` both, `Edit` denied on the evidence);
@@ -5221,6 +5238,7 @@ export function verifierClaudeArgs(
     `--add-dir ${verifierBallotDir(verifier)} ` +
     `--disallowedTools ${AI_REVIEW_DISALLOWED_TOOLS},Grep,Glob,${AI_REVIEW_WORKSPACE_WRITE_DENY},` +
     `${AI_REVIEW_VERIFIER_WORKSPACE_READ_DENY},Edit(${AI_REVIEW_EVIDENCE_DIR_EXPRESSION}/**)` +
+    siblingBallotDenials(verifier) +
     (vertex.config === null
       ? ""
       : `\${{ steps.${AI_REVIEW_CREDS_RELOCATE_STEP_ID}.outputs.${AI_REVIEW_CREDS_DENY_OUTPUT} }}`)
