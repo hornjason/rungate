@@ -3207,6 +3207,8 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
     reading.pastEndReported === null
       ? `not checked (line counts ${reading.lineCounts.status})`
       : String(reading.pastEndReported.length);
+  const identifierAbsent =
+    reading.identifierAbsentReported === undefined ? "not checked" : String(reading.identifierAbsentReported.length);
   const drops = reading.scopeDropped;
   const dropped =
     drops === null
@@ -3218,6 +3220,7 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
   return (
     `${AI_REVIEW_SCOPE_LINE} ${reading.scope.status} — findings reported: ${produced}, ` +
     `allowed to block: ${blocking}, unlocatable: ${unlocatable}, past end of file: ${pastEnd}, ` +
+    `cited identifiers absent at the head: ${identifierAbsent}, ` +
     `changed-file entries dropped: ${dropped}. ${reading.scope.detail}`
   );
 }

@@ -115,3 +115,11 @@ describe("CRC-B4 pre-check: the contract carries the field", () => {
     expect(buildReviewPrompt()).toContain(f.citedIdentifiers);
   });
 });
+
+describe("CRC-B4 pre-check: the scope line counts the demotion", () => {
+  test("the line names how many findings the pre-check demoted", async () => {
+    const { aiReviewScopeLine } = await import("../lib/scaffold/ai-review-findings");
+    const r = readAiReviewFindings(payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]), undefined as never, null, head);
+    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head: 1");
+  });
+});
