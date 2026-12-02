@@ -862,6 +862,17 @@
       "issue": 3407
     },
     {
+      "owner": "w/3347-rg-w96",
+      "paths": [
+        "scripts/check-distribution-currency.ts",
+        ".github/workflows/release.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3347
+    },
+    {
       "owner": "w/3142-rg-w107",
       "paths": [
         "lib/review-circuit-breaker.ts",
@@ -893,6 +904,35 @@
       "issue": 3228
     },
     {
+      "owner": "w/2923-rg-w110",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/ai-review-drafts.ts",
+        "test/ai-review-drafts-merge.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2923
+    },
+    {
+      "owner": "w/1481-rg-w111",
+      "paths": [
+        ".github/workflows/ai-review.yml",
+        "lib/scaffold/ai-review-step.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/action-pin-parity.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-model-alias.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/ai-review-verifier-group.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/crc-b4-ballot-wiring.test.ts",
+        "test/ai-review-workflow-size.test.ts"
+      ],
+      "issue": 1481
+    },
+    {
       "owner": "w/3409-rg-w109",
       "paths": [
         "scripts/board-mirror.ts",
@@ -906,6 +946,42 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/3051-rg-w120",
+      "paths": [
+        "lib/top-level-cd.ts",
+        "test/top-level-cd.test.ts"
+      ],
+      "issue": 3051
+    },
+    {
+      "owner": "w/2990-rg-w118",
+      "paths": [
+        "lib/compliance.ts",
+        "test/instruction-compliance.test.ts"
+      ],
+      "issue": 2990
+    },
+    {
+      "owner": "w/2895-rg-w116",
+      "paths": [
+        "lib/scaffold/adr-accepted-workflow.ts",
+        "lib/scaffold/specs-placed-workflow.ts",
+        "test/adr-accepted-workflow.test.ts",
+        ".github/workflows/adr-accepted.yml",
+        "templates/process/adr-template.md",
+        "docs/adr/TEMPLATE.md"
+      ],
+      "issue": 2895
+    },
+    {
+      "owner": "w/3441-rg-w128",
+      "paths": [
+        "lib/finding-jury.ts",
+        "test/finding-jury.test.ts"
+      ],
+      "issue": 3441
     }
   ]
 }
