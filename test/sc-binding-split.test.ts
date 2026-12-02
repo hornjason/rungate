@@ -670,7 +670,11 @@ const UNCLAIMED_RATCHET = 150;
 // it, and the ninth-readings describe in test/review-negative-control.test.ts
 // refuses the tick unless an answer-free reading clears #2586's floor
 // (2026-12-01).
-const CLAIMED_UNBINDABLE = 240;
+// 241: CRC-A8 (#3400) ticked by `sync-sc-status --only CRC-A8` — the repair
+// lands in an instruction file, a reading of .claude/rules/review-repeats.md's
+// scope and block that no registered pattern expresses; the describe in
+// test/review-repeats-landed.test.ts names it (2026-12-02).
+const CLAIMED_UNBINDABLE = 241;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
