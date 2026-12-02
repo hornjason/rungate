@@ -70,6 +70,7 @@ import {
 } from "../lib/scaffold/ai-review-step";
 import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_SHA } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION, GOOGLE_AUTH_ACTION_SHA } from "../lib/google-auth-action";
+import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { actionRef } from "../lib/workflow-actions";
 import { declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-version";
 
@@ -108,6 +109,7 @@ function REFS(root: string) {
     checkout: actionRef("actions/checkout"),
     auth: actionRef(GOOGLE_AUTH_ACTION),
     review: actionRef(CLAUDE_CODE_ACTION),
+    updateBot: UPDATE_BOT_LOGIN,
     setupBun: actionRef("oven-sh/setup-bun"),
     uploadArtifact: actionRef("actions/upload-artifact"),
     setupBunWith: setupBunWith(declaredBunVersion(root), "    "),
@@ -595,6 +597,7 @@ describe("CRC-B12: the review action is handed the job's own token, so no Claude
     const doc = Bun.YAML.parse(generated()) as any;
     const perms = doc.jobs?.[AI_REVIEW_JOB]?.permissions ?? doc.permissions;
     expect(perms, "the workflow declares no permissions, so the token would get the repository default").toBeDefined();
-    expect(perms).toEqual({ contents: "read", "id-token": "write", actions: "read", "pull-requests": "write" });
+    // `issues: read` is #3228: the plan-evidence dry run lists the tracker, read-only.
+    expect(perms).toEqual({ contents: "read", "id-token": "write", actions: "read", "pull-requests": "write", issues: "read" });
   });
 });

@@ -63,6 +63,7 @@ import { buildBoardIntakeWorkflow } from "./board-intake-workflow";
 import { buildSecurityReviewWorkflow, codeqlEnabled } from "./security-review-workflow";
 import { CI_SUITE_FETCH_DEPTH, baseRefFetchDepth } from "../ci-history-depth";
 import { CLAUDE_CODE_ACTION } from "../claude-code-action";
+import { UPDATE_BOT_LOGIN } from "../github";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
 import { RUNGATE_CONFIG_RELATIVE_PATH, configuredSurfaceBudget, loadComplianceConfig, tryLoadRungateConfig } from "../config-loader";
 import { readBoardInputs } from "../config-readers";
@@ -4554,10 +4555,18 @@ ${setupBunEnv("        ")}
   // it. For a same-repo branch the author could already push to the
   // repository, so the grant adds no reach an attacker did not have.
   const ledgerPermission = `  # Upsert the findings ledger comment — the round history (#1168).\n  pull-requests: write`;
+  // `issues: read` is #3228: the plan-evidence step runs
+  // `plan-issues --decompose`, which lists the tracker's issues, and
+  // GET /repos/{owner}/{repo}/issues sits under "Issues" in GitHub's permission
+  // table. On a public repository the read does not fail without the grant: it
+  // comes back without the issues, so the evidence read MEASURED with every
+  // row a wouldCreate and the reviewer raised a false duplicate. Read-only. It
+  // is LAST for the same merge-appends reason as the ledger permission above.
+  const trackerReadPermission = `  # Read the tracker plan-issues reads, so the plan evidence counts what the filer counts (#3228).\n  issues: read`;
   const aiReviewPermissions =
     vertex.config === null
-      ? `permissions:\n  contents: read\n  # Count this pull request's previous AI Review runs — the round budget (#1168).\n  actions: read\n${ledgerPermission}`
-      : `permissions:\n  contents: read\n  # Mint the OIDC token Workload Identity Federation exchanges (#631).\n  id-token: write\n  # Count this pull request's previous AI Review runs — the round budget (#1168).\n  actions: read\n${ledgerPermission}`;
+      ? `permissions:\n  contents: read\n  # Count this pull request's previous AI Review runs — the round budget (#1168).\n  actions: read\n${ledgerPermission}\n${trackerReadPermission}`
+      : `permissions:\n  contents: read\n  # Mint the OIDC token Workload Identity Federation exchanges (#631).\n  id-token: write\n  # Count this pull request's previous AI Review runs — the round budget (#1168).\n  actions: read\n${ledgerPermission}\n${trackerReadPermission}`;
 
   const aiReviewYml = `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
@@ -4621,6 +4630,8 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
       checkout: actionRef("actions/checkout"),
       auth: actionRef(GOOGLE_AUTH_ACTION),
       review: actionRef(CLAUDE_CODE_ACTION),
+      // CRC-B17 (#3111): the one bot the review action accepts.
+      updateBot: UPDATE_BOT_LOGIN,
       setupBun: actionRef("oven-sh/setup-bun"),
       // #1307. The witness on the UNMEASURED route.
       uploadArtifact: actionRef("actions/upload-artifact"),

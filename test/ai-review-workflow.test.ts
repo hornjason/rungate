@@ -100,6 +100,7 @@ import {
 import { loadRungateConfig } from "../lib/config-loader";
 import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
+import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { actionRef } from "../lib/workflow-actions";
 import { declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-version";
 import { aiReviewAuthScript, aiReviewUnmeasuredViolations } from "../lib/conformity";
@@ -146,6 +147,7 @@ function REFS(root: string) {
     checkout: actionRef("actions/checkout"),
     auth: actionRef(GOOGLE_AUTH_ACTION),
     review: actionRef(CLAUDE_CODE_ACTION),
+    updateBot: UPDATE_BOT_LOGIN,
     setupBun: actionRef("oven-sh/setup-bun"),
     uploadArtifact: actionRef("actions/upload-artifact"),
     setupBunWith: setupBunWith(declaredBunVersion(root), "    "),
