@@ -660,6 +660,16 @@ describe("CRC-B14: a reviewer run that failed before its first model call is run
     expect(d.retryFor).toBe("");
   });
 
+  test("two empty prompt paths warn once, naming the run, not again with an empty run name", () => {
+    const names = Object.keys(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).slice(0, 2);
+    const d = decide({ ...outcomes({ ...OK, 1: "failure" }), ...Object.fromEntries(names.map(n => [n, ""])) });
+    expect(d.r.status, d.r.stderr).toBe(0);
+    expect(d.retryFor).toBe("");
+    const warnings = d.r.stdout.split("\n").filter(l => l.includes("::warning title=AI review re-run"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("run 1 is not run again");
+  });
+
   test("when two runs failed early only the first is re-run, since one spare is the budget", () => {
     const d = decide({ ...outcomes({ 1: "success", 2: "failure", 3: "failure" }) });
     expect(d.retryFor).toBe("2");

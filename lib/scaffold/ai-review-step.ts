@@ -4203,7 +4203,7 @@ export function buildRetryDecideScript(): string {
     `  done`,
     `fi`,
     `if [ -n "$retry" ]; then`,
-    ...names.map(n => `  if [ -z "\${${n}:-}" ]; then echo "::warning title=AI review re-run::no path for ${n}, so run $retry is not run again and is reported as it failed"; retry=""; fi`),
+    ...names.map(n => `  if [ -n "$retry" ] && [ -z "\${${n}:-}" ]; then echo "::warning title=AI review re-run::no path for ${n}, so run $retry is not run again and is reported as it failed"; retry=""; fi`),
     `fi`,
     `printf 'retry_for=%s\\n' "$retry" >> "\${GITHUB_OUTPUT}"`,
     `if [ -z "$retry" ]; then`,
