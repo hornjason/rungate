@@ -755,6 +755,65 @@
         "scripts/board-ready.ts"
       ],
       "issue": 3367
+    },
+    {
+      "owner": "w/3393-rg-w90",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ticked-sc-cover.test.ts",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3393
+    },
+    {
+      "owner": "w/3392-rg-w91",
+      "paths": [
+        "docs/adr/ADR-037-clean-pr-score-n-aware.md",
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "evals/ai-review-control/README.md"
+      ],
+      "issue": 3392
+    },
+    {
+      "owner": "w/3111-rg-w85",
+      "paths": [
+        "lib/github.ts",
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/steps.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-update-bot.test.ts"
+      ],
+      "issue": 3111
+    },
+    {
+      "owner": "w/3365-rg-w87",
+      "paths": [
+        "lib/review-ledger-collect.ts",
+        "scripts/collect-review-ledgers.ts",
+        "test/review-ledger-collect.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3365
+    },
+    {
+      "owner": "w/3369-rg-w93",
+      "paths": [
+        ".github/CODEOWNERS",
+        "test/codeowners-adr.test.ts"
+      ],
+      "issue": 3369
+    },
+    {
+      "owner": "w/3386-rg-w92",
+      "paths": [
+        "test/incident-review.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "specs/file-claims.json"
+      ],
+      "issue": 3386
     }
   ]
 }
