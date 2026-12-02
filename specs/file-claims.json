@@ -880,7 +880,9 @@
       "owner": "w/3423-rg-w114",
       "paths": [
         "scripts/hand-edits.ts",
-        "test/hand-edits-script.test.ts"
+        "test/hand-edits-script.test.ts",
+        "lib/hand-edits.ts",
+        "test/hand-edits.test.ts"
       ],
       "issue": 3423
     },
