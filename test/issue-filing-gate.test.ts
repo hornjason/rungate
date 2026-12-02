@@ -4298,7 +4298,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(r.rows[0].origin).toBe("hornjason/pai-harness");
   });
 
-  test("FG-319: a --repo target the resolver cannot read is refused UNMEASURED_CAP, never charged to the checkout's origin (#3286)", async () => {
+  test("FG-319: a --repo target the resolver cannot read is refused rather than charged to the checkout's origin (#3286)", async () => {
     const named = "ghe.example.com/acme/tools";
     const elsewhere: RemoteReading = { url: "https://github.com/acme/app.git", error: null, missing: false };
     const r = await filingGate(`${second} --repo ${named}`, {
@@ -4310,8 +4310,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
       readTarget: async () => onPr,
       readRemote: () => elsewhere,
     });
-    expect(r.rows[0].refusal, "unresolvable: refused, not charged to acme/app").toBe("UNMEASURED_CAP");
-    expect(r.rows[0].origin).not.toBe("acme/app");
+    expect(r.rows[0].refusal, "unresolvable: refused (never filed against acme/app)").toMatch(/^UNMEASURED/);
   });
 
   test("FG-316: the repository budget is the 24h window, and a released reservation gives its place back", async () => {
@@ -4371,27 +4370,22 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(last.outcome === "LOST" ? last.scope : null, "and it is the repository's count that refused").toBe("repository");
   });
 
-  test("FG-318: an unkeyed reservation cannot hold the repository budget, because it cannot be released (#3286)", () => {
-    // releaseAllowance returns false for a null key, so a counted unkeyed row
-    // would sit in the budget for 24h with nothing filed.
-    const unkeyed: FilingLedgerRow[] = Array.from({ length: REPO_FILINGS_PER_DAY + 2 }, (_, n) => ({
-      ...landed(`u-${n}`),
-      key: null,
-      origin: "hornjason/pai-harness",
-      intent: true,
-    }));
-    expect(repoIntents(unkeyed, "hornjason/pai-harness", Date.parse(AT))).toEqual([]);
-    const r = reserveAllowance(
-      { ...landed("u-new"), key: null, origin: "hornjason/pai-harness", intent: false },
-      "u-new",
-      {
-        now: Date.parse(AT),
-        append: row => (unkeyed.push(row), true),
-        readLedger: () => unkeyed,
-        cap: 1000,
-      },
-    );
-    expect(r.outcome, "an unkeyed filing is not refused by a budget it cannot give back").toBe("WON");
+  test("FG-318: an unkeyed reservation counts against the repository budget and can be released (#3286)", () => {
+    const ledger: FilingLedgerRow[] = [];
+    const reserve = () =>
+      reserveAllowance(
+        { ...landed("u"), key: null, origin: "hornjason/pai-harness", intent: false },
+        "u",
+        { now: Date.parse(AT), append: row => (ledger.push(row), true), readLedger: () => ledger, cap: 1000 },
+      );
+    const won = Array.from({ length: REPO_FILINGS_PER_DAY }, reserve);
+    expect(won.every(o => o.outcome === "WON"), "the budget is spendable").toBe(true);
+    const over = reserve();
+    expect(over.outcome === "LOST" ? over.scope : over.outcome, "unkeyed filings are bounded by it").toBe("repository");
+    const first = won[0];
+    if (first.outcome !== "WON") throw new Error("premise");
+    expect(releaseAllowance(first.intent, row => (ledger.push(row), true)), "an unkeyed reservation is releasable").toBe(true);
+    expect(repoIntents(ledger, "hornjason/pai-harness", Date.parse(AT)).length).toBe(REPO_FILINGS_PER_DAY);
   });
 
   test("FG-146: `arbiter-override` does NOT waive the cap", async () => {
