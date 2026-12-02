@@ -49,7 +49,7 @@ import type { LiveIssue, ProjectFieldReading } from "../lib/live-issues";
 import { CONSUMER_LABEL, verdictMarker, type IssueComment } from "../lib/consumer-triage";
 import { NAMES_NONE } from "../lib/board-mirror";
 import { oneScMentionPattern } from "../lib/sc-ids";
-import { PRODUCE_TIMEOUT_MS, readSnapshotText, takeReadings } from "../scripts/board-conformance";
+import { PRODUCE_TIMEOUT_MS, READINGS, readSnapshotText, takeReading, takeReadings, type BoardSnapshot } from "../scripts/board-conformance";
 
 const ROOT = join(import.meta.dir, "..");
 const SOURCE = readFileSync(join(ROOT, "scripts/board-snapshot.ts"), "utf-8");

@@ -67,8 +67,9 @@ import {
 } from "../lib/spec-placement";
 // SC-2615, SC-2616, SC-2617 — the three repository-wide populations.
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
-import { declaredDependencies, dependencyPlan, readDeclaredPlans, unreadPlansThatMatter } from "../lib/spec-deps";
-import type { ConsumerIntake, DeclaredWork, FamilyIssue, PlannedEdge, RepoIssueCriteria, SpecDeferral, SpecPlacementRow } from "./board-conformance";
+import { declaredDependencies, dependencyPlan, readDeclaredPlans, unreadPlansThatMatter, type DeclaredPlan } from "../lib/spec-deps";
+import { declaredFiles } from "../lib/issue-file-overlap";
+import type { ConsumerIntake, DeclaredWork, FamilyIssue, PlacedFiles, PlannedEdge, RepoIssueCriteria, SpecDeferral, SpecPlacementRow } from "./board-conformance";
 import { CONSUMER_LABEL, trustedBodies, verdictIn, type IssueComment } from "../lib/consumer-triage";
 import { parseCriteria } from "../lib/spec-evidence";
 import { adrPlacement, hasDecompositionTable, parseDecompositionPlan } from "../lib/issue-decomposition";
@@ -304,6 +305,8 @@ export interface ProducedSnapshot {
   engineConfig?: { spec: string | null; prefix: string | null };
   repoIssues?: RepoIssueCriteria[];
   plannedEdges?: PlannedEdge[];
+  /** #2951: each open issue placed from an accepted ADR row, with both file lists. Absent when the ADRs could not be read. */
+  placedFiles?: PlacedFiles[];
   /** SC-2752: unticked criteria in in-scope specs and open stage items. Absent when it could not be read. */
   declaredWork?: DeclaredWork[];
   /** #2223 / E4: every open issue in any phase-milestone family, with the Criteria column. Absent when the column was not read. */
@@ -446,6 +449,38 @@ export function plannedByUnmergedAdr(root: string, git: GitRunner): Map<string, 
     for (const row of adrPlacement(before, text).rows) if (!planned.has(row.criterion)) planned.set(row.criterion, rel);
   }
   return planned;
+}
+
+/**
+ * Each open issue placed from an accepted ADR row, with the row's Files cell
+ * and the issue's own "Files this will change" — #2951.
+ *
+ * A row names its issue by its outcome, which is the title `plan-issues` filed
+ * it under, resolved the way {@link declaredDependencies} resolves it: only an
+ * OPEN issue, and a title two open issues share resolves to neither, because
+ * attributing a list to the wrong one of two is worse than naming none.
+ * `issueFiles` is null when the issue carries no readable list, which the
+ * reading calls UNMEASURED and never a match: an empty list compared with a
+ * row's files would otherwise read as drift for the wrong reason, or as a pass
+ * if the row were empty.
+ */
+export function readPlacedFiles(
+  plans: readonly DeclaredPlan[],
+  issues: readonly { number: number; title: string; state: string; body: string | null }[],
+): PlacedFiles[] {
+  const open = issues.filter(i => i.state === "OPEN");
+  const byTitle = new Map<string, (typeof open)[number] | null>();
+  for (const i of open) byTitle.set(i.title, byTitle.has(i.title) ? null : i);
+  const out: PlacedFiles[] = [];
+  for (const p of plans) {
+    for (const r of p.rows) {
+      const issue = byTitle.get(r.outcome);
+      if (issue === undefined || issue === null) continue;
+      const listed = declaredFiles(issue.body ?? "");
+      out.push({ issue: issue.number, outcome: r.outcome, adr: p.path, rowFiles: [...r.files], issueFiles: listed.length === 0 ? null : listed });
+    }
+  }
+  return out;
 }
 
 /** The path the deferral bank lives at, relative to the project root — SC-2734. */
@@ -1129,6 +1164,15 @@ export async function main(
           ],
         };
 
+  // #2951. The same read of the ADRs as `plannedEdges`, gated the same way: a
+  // failed read, or an accepted plan that does not parse and names an open
+  // issue, omits the key, and `files-drift` reads UNMEASURED. A plan nobody
+  // could read is not a plan with no placements.
+  const placed =
+    adrPlans === null || unreadPlansThatMatter(adrPlans.unreadable, liveIssues).length > 0
+      ? {}
+      : { placedFiles: readPlacedFiles(adrPlans.plans, liveIssues) };
+
   // SC-2752. Built from the SAME sweep rows `spec-placement` reads, so the two
   // readings cannot disagree about which specs are in scope. A sweep that
   // could not enumerate `specs/` emits no rows, and `declared-work` is then
@@ -1170,6 +1214,7 @@ export async function main(
     ...engineConfig,
     ...repoIssues,
     ...edges,
+    ...placed,
     ...declared,
     ...family,
     ...(consumerIntake === null ? {} : { consumerIntake }),
