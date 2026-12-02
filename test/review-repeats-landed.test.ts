@@ -70,5 +70,8 @@ describe("#3400 / CRC-A8: a repair a real run wrote sits in a file the launch lo
     expect(rewritten).toContain("- probe");
     expect(rewritten).not.toContain("- Fix at the source:");
     expect(rewritten.split(REVIEW_REPEAT_BEGIN)).toHaveLength(2);
+    // Text outside the markers survives: a sink that returned only the block fails here.
+    expect(rewritten.slice(0, rewritten.indexOf(REVIEW_REPEAT_BEGIN))).toBe(content.slice(0, start));
+    expect(rewritten.slice(rewritten.indexOf(REVIEW_REPEAT_END))).toContain(content.slice(end + REVIEW_REPEAT_END.length));
   });
 });
