@@ -584,7 +584,7 @@ ${opts.setupBunEnv}${fetchStep}
           echo "Opted-in families:"
           cat families.tsv
 
-      - name: Milestones from each family's placement table
+      - name: Milestones from each family's placements
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}

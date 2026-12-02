@@ -1,4 +1,4 @@
-# generated-sha: 546d062d321ba3cd
+# generated-sha: 7f44a12c42f1452a
 # Managed by rungate — do not edit. Set board.engineSpec and board.milestonePrefix
 # in .claude/rungate/config.json and re-run `rungate scaffold`.
 #
@@ -116,7 +116,7 @@ jobs:
           echo "Opted-in families:"
           cat families.tsv
 
-      - name: Milestones from each family's placement table
+      - name: Milestones from each family's placements
         if: steps.accepted.outputs.any == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
