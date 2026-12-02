@@ -846,6 +846,17 @@
       "issue": 3386
     },
     {
+      "owner": "w/3347-rg-w96",
+      "paths": [
+        "scripts/check-distribution-currency.ts",
+        ".github/workflows/release.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3347
+    },
+    {
       "owner": "w/3142-rg-w107",
       "paths": [
         "lib/review-circuit-breaker.ts",
@@ -887,6 +898,17 @@
       "issue": 3423
     },
     {
+      "owner": "w/2923-rg-w110",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/ai-review-drafts.ts",
+        "test/ai-review-drafts-merge.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2923
+    },
+    {
       "owner": "w/1481-rg-w111",
       "paths": [
         ".github/workflows/ai-review.yml",
@@ -920,6 +942,31 @@
       "issue": 3409
     },
     {
+      "owner": "w/3224-rg-w113",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        "test/criterion-label-workflow.test.ts",
+        ".github/workflows/criterion-label.yml"
+      ],
+      "issue": 3224
+    },
+    {
+      "owner": "w/3051-rg-w120",
+      "paths": [
+        "lib/top-level-cd.ts",
+        "test/top-level-cd.test.ts"
+      ],
+      "issue": 3051
+    },
+    {
+      "owner": "w/2990-rg-w118",
+      "paths": [
+        "lib/compliance.ts",
+        "test/instruction-compliance.test.ts"
+      ],
+      "issue": 2990
+    },
+    {
       "owner": "w/2895-rg-w116",
       "paths": [
         "lib/scaffold/adr-accepted-workflow.ts",
@@ -930,6 +977,14 @@
         "docs/adr/TEMPLATE.md"
       ],
       "issue": 2895
+    },
+    {
+      "owner": "w/3441-rg-w128",
+      "paths": [
+        "lib/finding-jury.ts",
+        "test/finding-jury.test.ts"
+      ],
+      "issue": 3441
     }
   ]
 }
