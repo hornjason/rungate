@@ -881,6 +881,14 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/3051-rg-w120",
+      "paths": [
+        "lib/top-level-cd.ts",
+        "test/top-level-cd.test.ts"
+      ],
+      "issue": 3051
     }
   ]
 }
