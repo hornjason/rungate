@@ -127,8 +127,10 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * every later line, a top-level `cd` included (#3048; the same fix as #1184 in
  * the sibling guard). The caller decides whether `i` is somewhere an opener can
  * be — outside quotes and outside `$(( … ))` — because only the scan knows.
+ * The gap after `<<` is spaces and tabs only: `\s` would cross a newline and
+ * take the next line for the delimiter.
  */
-const HEREDOC_OPENER = /<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/y;
+const HEREDOC_OPENER = /<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/y;
 
 interface HeredocOpener {
   length: number;
@@ -212,8 +214,9 @@ function splitTopLevel(command: string): TopLevelSplit {
   let depth = 0;
   let underflow = false;
   let backtick = false;
-  // One entry per open `(`: true when it belongs to an arithmetic `((`.
-  const parens: boolean[] = [];
+  // One entry per open `(`: whether it belongs to an arithmetic `((`, and the
+  // double quote a `$(` inside one suspended (restored by its `)`).
+  const parens: Array<{ arith: boolean; outerQuote: '"' | null }> = [];
   let arithmetic = 0;
   // Openers seen on this line; their bodies start after the next newline.
   let pending: HeredocOpener[] = [];
@@ -228,6 +231,20 @@ function splitTopLevel(command: string): TopLevelSplit {
         i += opener.length - 1; // the opener itself is not part of any segment
         continue;
       }
+    }
+
+    if (quote === '"' && ch === '$' && command[i + 1] === '(') {
+      // `"$(cat <<EOF … EOF)"`: a command substitution is a fresh context, so
+      // quotes inside it do not pair with the outer one and a heredoc opener in
+      // it counts. Without this the body's stray `"` flips the quote state and
+      // hides a later `cd` (#3051 review).
+      parens.push({ arith: command[i + 2] === '(', outerQuote: '"' });
+      if (command[i + 2] === '(') arithmetic++;
+      depth++;
+      quote = null;
+      current += '$(';
+      i++;
+      continue;
     }
 
     if (quote) {
@@ -258,13 +275,15 @@ function splitTopLevel(command: string): TopLevelSplit {
       // `$((` and an adjacent `((` open arithmetic; so does the paren inside one.
       const arith =
         (command[i + 1] === '(' && command[i - 1] !== '(') ||
-        (command[i - 1] === '(' && parens[parens.length - 1] === true);
-      parens.push(arith);
+        (command[i - 1] === '(' && parens[parens.length - 1]?.arith === true);
+      parens.push({ arith, outerQuote: null });
       if (arith) arithmetic++;
       depth++;
     } else if (ch === ')') {
       if (depth === 0) underflow = true;
-      if (parens.pop() === true) arithmetic--;
+      const closed = parens.pop();
+      if (closed?.arith) arithmetic--;
+      if (closed?.outerQuote) quote = closed.outerQuote;
       depth = Math.max(0, depth - 1);
     }
 
