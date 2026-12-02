@@ -56,7 +56,7 @@ built.
 
 ## Decomposition
 
-One row, already filed as #3142 and closed by PR #3418; its Outcome is that issue's title word for word, so `plan-issues --decompose` reads it as done and files nothing. The pull request that lands this ADR closes #3426, the issue it was filed under (AGENTS.md rule 9, step 1 exemption). Once CRC-F5 is placed outside every phase, `declared-work` stops reading it as owed, so `criterion-successor` files no further successor.
+One row, already filed as #3142 and closed by PR #3418; its Outcome is that issue's title word for word, so `plan-issues --decompose` matches it to an existing issue and files nothing. The pull request that lands this ADR closes #3426, the issue it was filed under (AGENTS.md rule 9, step 1 exemption). Once CRC-F5 is placed outside every phase, `declared-work` stops reading it as owed, so `criterion-successor` files no further successor.
 
 | Criterion | Outcome | Files | Milestone | Blocked by |
 |---|---|---|---|---|
