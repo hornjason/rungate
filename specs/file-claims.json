@@ -873,6 +873,8 @@
         "lib/issue-filing-gate.ts",
         "test/issue-filing-gate.test.ts",
         "docs/adr/ADR-038-filing-budget-per-repository.md",
+        "lib/github.ts",
+        "test/github-create-gated.test.ts",
         "scripts/github-op.ts",
         "test/github-op.test.ts",
         "specs/sc-reservations.json",
