@@ -1,5 +1,5 @@
 /**
- * Covers CRC-F5 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md): circuit breakers
+ * Builds toward the circuit-breaker criterion of specs/CODE-REVIEW-CONVERGENCE-SPEC.md, which stays open: circuit breakers
  * tighten approval when revert/incident rates move (#3142).
  *
  * The breaker is a pure function of the guardrail reading (`lib/guardrail-rates`)
@@ -40,7 +40,7 @@ function guardrail(revert: RateTrend, incident: RateTrend): GuardrailReading {
 
 const lowChange = (): RiskReading => classifyChange({ changedFiles: ["lib/a.ts"], linesChanged: 10 });
 
-describe("CRC-F5: circuit breakers tighten approval when revert/incident rates move", () => {
+describe("the circuit-breaker decision: circuit breakers tighten approval when revert/incident rates move", () => {
   test("F5-1 baseline: both rates held, the breaker is CLOSED and a LOW change still needs nobody", () => {
     const b = readBreaker(guardrail("HELD", "HELD"));
     expect(b.state).toBe("CLOSED");
@@ -116,5 +116,22 @@ describe("CRC-F5: circuit breakers tighten approval when revert/incident rates m
     expect(b.basis.sha).toBe("fa997275b");
     expect(b.basis.current.since).toBe("2026-11-01T00:00:00Z");
     expect(b.basis.previous.until).toBe("2026-10-31T23:59:58Z");
+  });
+});
+
+describe("the tightened detail does not tell a reader to arm auto-merge", () => {
+  test("a LOW change raised to one person drops the LOW sentence", () => {
+    const low = classifyChange({ changedFiles: ["lib/a.ts"], linesChanged: 10 });
+    expect(low.detail.join(" ")).toContain("Arm auto-merge");
+    const rose = {
+      state: "OPEN" as const,
+      humansFloor: 1 as const,
+      tripped: ["revert" as const],
+      reasons: [],
+      basis: { sha: null, previous: { since: "a", until: "b" }, current: { since: "b", until: "c" } },
+    };
+    const out = tightenApproval(low, rose);
+    expect(out.humansRequired).toBe(1);
+    expect(out.detail.join(" ")).not.toContain("Arm auto-merge");
   });
 });

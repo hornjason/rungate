@@ -43,7 +43,7 @@
  * ADR (`lib/guardrail-rates.ts`).
  */
 import type { GuardrailReading } from "./guardrail-rates";
-import type { RiskReading } from "./risk-tier";
+import { RISK_TIERS, type RiskReading } from "./risk-tier";
 
 /** People required while exactly one measured rate has risen. */
 export const BREAKER_FLOOR_ONE_RATE_ROSE = 1;
@@ -112,8 +112,10 @@ export function tightenApproval(reading: RiskReading, breaker: BreakerReading): 
   return {
     ...reading,
     humansRequired: breaker.humansFloor,
+    // The LOW sentence says to arm auto-merge; with a person now required it
+    // would contradict the count (as classifyAt leaves it out for the same case).
     detail: [
-      ...reading.detail,
+      ...reading.detail.map((line) => line.replace(` ${RISK_TIERS.low.meaning}`, "")),
       `The circuit breaker is OPEN (${breaker.tripped.join(" and ")} rate rose): ` +
         `${breaker.humansFloor} person(s) required, up from ${reading.humansRequired}.`,
     ],
