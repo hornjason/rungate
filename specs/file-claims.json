@@ -777,6 +777,17 @@
       "issue": 3392
     },
     {
+      "owner": "w/3111-rg-w85",
+      "paths": [
+        "lib/github.ts",
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/steps.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-update-bot.test.ts"
+      ],
+      "issue": 3111
+    },
+    {
       "owner": "w/3365-rg-w87",
       "paths": [
         "lib/review-ledger-collect.ts",
@@ -785,6 +796,14 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3365
+    },
+    {
+      "owner": "w/3369-rg-w93",
+      "paths": [
+        ".github/CODEOWNERS",
+        "test/codeowners-adr.test.ts"
+      ],
+      "issue": 3369
     },
     {
       "owner": "w/3386-rg-w92",
