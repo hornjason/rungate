@@ -1074,6 +1074,8 @@ describe("#3407: readPullRequests uses `gh api --paginate`, not a limited GraphQ
       const argv = readFileSync(argvFile, "utf-8");
       expect(argv).toContain("api --paginate repos/hornjason/rungate/pulls?state=all");
       expect(argv).not.toContain("pr list");
+      // Same-repository branches only: a fork's head.ref can collide with ours.
+      expect(argv).toContain(".head.repo.full_name == .base.repo.full_name");
       expect(argv).not.toContain("--limit");
     });
   });
@@ -1094,10 +1096,12 @@ describe("#3407: readPullRequests uses `gh api --paginate`, not a limited GraphQ
     withGh(`printf '%s\\n' '${rows.join("' '")}'`, (_a, read) => {
       const r = read("o/r");
       expect(r.measured).toBe(true);
+      // REST lists newest first and the index keeps the last row per state, so
+      // the reader hands them over oldest first.
       expect((r as { value: unknown }).value).toEqual([
-        { number: 1, headRefName: "feature/a", headRefOid: "aaa", state: "MERGED", mergedAt: "2026-12-01T10:00:00Z" },
-        { number: 2, headRefName: "feature/b", headRefOid: "bbb", state: "OPEN", mergedAt: null },
         { number: 3, headRefName: "feature/c", headRefOid: "ccc", state: "CLOSED", mergedAt: null },
+        { number: 2, headRefName: "feature/b", headRefOid: "bbb", state: "OPEN", mergedAt: null },
+        { number: 1, headRefName: "feature/a", headRefOid: "aaa", state: "MERGED", mergedAt: "2026-12-01T10:00:00Z" },
       ]);
     });
   });

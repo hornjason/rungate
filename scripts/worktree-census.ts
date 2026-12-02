@@ -705,14 +705,19 @@ export interface CensusOptions {
    * `claude agents`; a worktree one of them is in, or above, keeps the long age.
    * Absent: no row gets the short age.
    */
-  grace?: { ms: number; liveDirs: string[] };
+  grace?: { ms: number; liveDirs: string[]; liveNames?: string[] };
 }
 
 const MERGED_CLASS = new Set<string>(["MERGED", "ON_MAIN"]);
 const LANDING_CANDIDATES = new Set<string>(["DETACHED", "NO_PR", "MERGED_BUT_MOVED", "CLOSED"]);
 
 /** True when a live agent's directory is this worktree or inside it. */
-export function liveIn(dir: string, liveDirs: readonly string[]): boolean {
+export function liveIn(dir: string, liveDirs: readonly string[], liveNames: readonly string[] = []): boolean {
+  // `cwd` in `claude agents` is the LAUNCH directory, so a session that works in
+  // a worktree through `git -C` or EnterWorktree is only found by its name: a
+  // worker is named for its worktree (`rg-w103`).
+  const base = dir.slice(dir.lastIndexOf("/") + 1);
+  if (liveNames.includes(base)) return true;
   return liveDirs.some(d => d === dir || d.startsWith(dir.endsWith("/") ? dir : `${dir}/`));
 }
 
@@ -750,14 +755,19 @@ export function census(records: WorktreeRecord[], opts: CensusOptions): CensusRe
     let merge = mergeReading(record, index, indexWhy);
     if (merge.measured && LANDING_CANDIDATES.has(merge.value.state) && record.head) {
       const landed = landedOnMain(record.path, record.head);
-      if (landed.ok && landed.landed) merge = took({ state: "ON_MAIN" as MergeState, pr: merge.value.pr });
+      // A branch that changed nothing is a fresh worktree, not a finished one:
+      // its content "landing" is vacuous, and the branch is the only trace of
+      // somebody's plan. Only a branchless (DETACHED) head may land with
+      // zero changed paths.
+      const changed = landed.ok && (landed.paths > 0 || record.branch === null);
+      if (landed.ok && landed.landed && changed) merge = took({ state: "ON_MAIN" as MergeState, pr: merge.value.pr });
     }
     const clean = cleanReading(record.path);
     const holders: Measured<Holder[]> = opts.lsof.measured
       ? took(held.get(dir) ?? [])
       : couldNotRead(opts.lsof.why);
     let ageMs = opts.olderThanMs;
-    if (opts.grace && merge.measured && MERGED_CLASS.has(merge.value.state) && !liveIn(dir, opts.grace.liveDirs)) {
+    if (opts.grace && merge.measured && MERGED_CLASS.has(merge.value.state) && !liveIn(dir, opts.grace.liveDirs, opts.grace.liveNames)) {
       const graceMs = Math.min(opts.grace.ms, opts.olderThanMs);
       const mergedAt = index?.get(record.branch ?? "")?.merged?.mergedAt;
       const mergedAtMs = mergedAt ? Date.parse(mergedAt) : NaN;
@@ -950,8 +960,12 @@ export function readWorktreeList(repo: string): string {
  */
 export function readPullRequests(repoFlag: string | null): Measured<PullRequest[]> {
   const endpoint = `repos/${repoFlag ?? "{owner}/{repo}"}/pulls?state=all&per_page=100`;
+  // Same-repository branches only: a fork's `head.ref` can collide with a local
+  // branch name. REST lists newest first and `indexPullRequests` keeps the last
+  // row per state, so the list is reversed below to make that the newest.
   const argv = ["api", "--paginate", endpoint, "--jq",
-    ".[] | [.number, .head.ref, .head.sha, .state, .merged_at] | @json"];
+    ".[] | select(.head.repo != null and .head.repo.full_name == .base.repo.full_name)" +
+      " | [.number, .head.ref, .head.sha, .state, .merged_at] | @json"];
   let out: string;
   try {
     out = execFileSync("gh", argv, {
@@ -985,7 +999,7 @@ export function readPullRequests(repoFlag: string | null): Measured<PullRequest[
       mergedAt: mergedAt ?? null,
     });
   }
-  return took(pulls);
+  return took(pulls.reverse());
 }
 
 export function main(argv: string[]): number {

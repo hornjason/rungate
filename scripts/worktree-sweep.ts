@@ -33,8 +33,11 @@
  *
  * A worktree whose PR merged, or whose every changed path is already on
  * main, is clean, unheld and not the working directory of a live
- * `claude agents` session is removed once it is `MERGED_GRACE` old (and that
- * long after `merged_at`), not after 7d. Jason, 2026-12-02: "2 .. yes". Every
+ * `claude agents` session (by its working directory, or by a session named for
+ * the worktree) is removed once its files are `MERGED_GRACE` old (and, for a
+ * merged PR, that long after `merged_at`), not after 7d. A worktree whose
+ * content is on main with no merged PR has no landing time to read, so its
+ * files' age stands in; the content is on main, so nothing is lost. Jason, 2026-12-02: "2 .. yes". Every
  * other row keeps the 7d default. When `claude agents` cannot be read the
  * short grace is off and the sweep says so.
  *
@@ -138,7 +141,7 @@ export function removeWorktrees(repo: string, targets: readonly Target[]): Remov
 
 export interface SweepOptions {
   olderThanMs: number;
-  grace?: { ms: number; liveDirs: string[] };
+  grace?: { ms: number; liveDirs: string[]; liveNames?: string[] };
   nowMs: number;
   maxEntries: number;
   pulls: Measured<PullRequest[]>;
@@ -171,7 +174,7 @@ function canonicalPath(p: string): string {
 }
 
 /** The working directories of live `claude agents`, or why they could not be read. */
-export function readLiveDirs(): Measured<string[]> {
+export function readLiveDirs(): Measured<{ dirs: string[]; names: string[] }> {
   try {
     const out = execFileSync("claude", ["agents", "--json"], {
       encoding: "utf-8",
@@ -179,13 +182,15 @@ export function readLiveDirs(): Measured<string[]> {
       timeout: 30_000,
       maxBuffer: 32 * 1024 * 1024,
     });
-    const dirs = parseAgents(out)
+    const agents = parseAgents(out);
+    const dirs = agents
       .map(a => a.cwd)
       .filter((d): d is string => typeof d === "string" && d !== "")
       .map(canonicalPath);
-    return took(dirs);
+    const names = agents.map(a => a.name).filter((n): n is string => typeof n === "string" && n !== "");
+    return took({ dirs, names });
   } catch (e) {
-    return couldNotRead<string[]>(
+    return couldNotRead<{ dirs: string[]; names: string[] }>(
       `claude agents --json: ${String((e as Error).message).split("\n")[0]}`,
     );
   }
@@ -316,7 +321,7 @@ export function main(argv: string[]): number {
   if (path !== null && !isAbsolute(path)) throw new Error(`--path needs an absolute path, got ${path}`);
   const lsof = readLsof();
   const live = readLiveDirs();
-  const grace = live.measured ? { ms: parseDuration(MERGED_GRACE), liveDirs: live.value } : undefined;
+  const grace = live.measured ? { ms: parseDuration(MERGED_GRACE), liveDirs: live.value.dirs, liveNames: live.value.names } : undefined;
   const stamp = new Date().toISOString();
 
   if (path !== null) {
@@ -327,11 +332,19 @@ export function main(argv: string[]): number {
       else process.stdout.write(`${stamp} WORKTREE sweep: ${target} is already gone\n`);
       return 0;
     }
-    const { census: c, outcome } = sweepRepo(
-      repo,
-      { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo), lsof, grace },
-      target,
-    );
+    let swept: ReturnType<typeof sweepRepo>;
+    try {
+      swept = sweepRepo(
+        repo,
+        { olderThanMs, nowMs: Date.now(), maxEntries: 20000, pulls: pullsFor(repo), lsof, grace },
+        target,
+      );
+    } catch (e) {
+      // The contract's first stderr line is always `kept: <reason>`.
+      process.stderr.write(`kept: the sweep could not run: ${String((e as Error).message).split("\n")[0]}\n`);
+      return 0;
+    }
+    const { census: c, outcome } = swept;
     if (outcome.removed.length) {
       process.stdout.write(`${stamp} WORKTREE sweep [${repo}]: removed ${outcome.removed.join(", ")}\n`);
       return 1;

@@ -29,7 +29,7 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { couldNotRead, took, type CensusResult, type PullRequest } from "../scripts/worktree-census";
+import { couldNotRead, liveIn, took, type CensusResult, type PullRequest } from "../scripts/worktree-census";
 import {
   MERGED_GRACE,
   originSlug,
@@ -370,6 +370,32 @@ describe("#3407: a merged or on-main worktree that is clean, unheld and 2h old i
     for (const d of [w.dirty, w.fresh, w.live]) expect(existsSync(d)).toBe(true);
   });
 
+  test("a branch worktree that changed nothing is a fresh plan, not finished work: kept at 3h", () => {
+    const w = repoWithLandedWorktrees("empty");
+    const idle = join(w.box, "wt-idle");
+    git(w.repo, "worktree", "add", "-q", "-b", "feature/idle", idle, "main");
+    age(idle, 3 * HOUR);
+    const { census: c } = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS, grace: { ms: 2 * HOUR, liveDirs: [] },
+    });
+    expect(c.rows.find(r => r.path === idle)?.verdict).toBe("IN_USE");
+    // ...while the same head with no branch has nothing to lose.
+    const bare = join(w.box, "wt-bare");
+    git(w.repo, "worktree", "add", "-q", "--detach", bare, "main");
+    age(bare, 3 * HOUR);
+    const again = sweepRepo(w.repo, {
+      ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS, grace: { ms: 2 * HOUR, liveDirs: [] },
+    });
+    expect(again.census.rows.find(r => r.path === bare)?.verdict).toBe("ABANDONED");
+  });
+
+  test("a live session is found by its working directory, or by a name matching the worktree", () => {
+    expect(liveIn("/w/rg-w103", ["/w/rg-w103/sub"])).toBe(true);
+    expect(liveIn("/w/rg-w103", ["/w"])).toBe(false);
+    expect(liveIn("/w/rg-w103", ["/w"], ["rg-w103"])).toBe(true);
+    expect(liveIn("/w/rg-w103", ["/w"], ["rg-w104"])).toBe(false);
+  });
+
   test("with no grace (claude agents unreadable) the 3h-old row keeps the 7d age and stays", () => {
     const w = repoWithLandedWorktrees("nograce");
     const { census: c, outcome } = sweepRepo(w.repo, { ...SWEEP_OPTS, nowMs: Date.now(), pulls: NO_PRS });
@@ -440,6 +466,15 @@ describe("#3407: --path scopes the sweep to exactly one worktree, for any reposi
     const r = sweepPath(w.repo, w.box);
     expect(r.stderr.split("\n")[0]).toMatch(/^kept: /);
     expect(existsSync(w.box)).toBe(true);
+  });
+
+  test("a repository the sweep cannot read still prints 'kept:' first", () => {
+    const w = repoWithLandedWorktrees("path-broken");
+    const mine = detached(w.repo, w.box, "mine");
+    writeFileSync(join(w.repo, ".git", "worktrees", "wt-mine", "gitdir"), "/nonexistent\n");
+    const r = sweepPath(w.repo, mine);
+    expect(existsSync(mine)).toBe(true);
+    expect(r.stderr.split("\n")[0]).toMatch(/^kept: /);
   });
 
   test("a relative path is refused", () => {

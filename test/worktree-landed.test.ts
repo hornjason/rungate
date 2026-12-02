@@ -105,6 +105,17 @@ describe("#3407: landedOnMain reads content, not ancestry", () => {
     expect(landedOnMain(w.dir, w.head)).toMatchObject({ ok: true, landed: true });
   });
 
+  test("a rename counts its old path: it must be gone on main too", () => {
+    const { repo, box } = originAndClone();
+    const w = branchWithChange(repo, box, "renamer", d => git(d, "mv", "b.ts", "c.ts"));
+    // main gains c.ts identically but keeps b.ts: the rename's deletion has not landed.
+    writeFileSync(join(repo, "c.ts"), "export const b = 1;\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "copy, not move");
+    git(repo, "push", "-q", "origin", "main");
+    expect(landedOnMain(w.dir, w.head)).toMatchObject({ ok: true, landed: false, differing: ["b.ts"] });
+  });
+
   test("a head that is main itself changed nothing: landed with zero paths", () => {
     const { repo, box } = originAndClone();
     const dir = join(box, "wt-detached");

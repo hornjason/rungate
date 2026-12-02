@@ -52,7 +52,7 @@ const NAMED = 5;
 export function landedOnMain(dir: string, head: string): LandedReading {
   const base = mainRef(dir);
   if (!base) return { ok: false, why: "no origin/HEAD or origin/main to compare against" };
-  const diff = git(["-C", dir, "diff", "--name-only", "-z", `${base}...${head}`]);
+  const diff = git(["-C", dir, "diff", "--name-only", "--no-renames", "-z", `${base}...${head}`]);
   if (diff.status !== 0) {
     return { ok: false, why: `git diff against main failed: ${diff.err || "no output"}` };
   }
