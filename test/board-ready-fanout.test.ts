@@ -2662,6 +2662,32 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
+  test("SC-2831 (#3409): a top-up names an unplaced card already in Ready, the way work-status does, though it moves nothing", async () => {
+    const fake = startFakeGitHub(
+      plan({
+        delivered: 0,
+        items: [
+          { itemId: "PVTI_505", number: 505, status: "Ready", blockedBy: 0, assignees: 0, milestone: null },
+          { itemId: "PVTI_606", number: 606, status: "Backlog", blockedBy: 0, assignees: 0, milestone: null },
+          { itemId: "PVTI_707", number: 707, status: "Ready", blockedBy: 0, assignees: 1, milestone: null },
+          { itemId: "PVTI_808", number: 808, status: "Ready", blockedBy: 1, assignees: 0, milestone: null },
+        ],
+        openIssues: [505, 606, 707, 808],
+      }),
+    );
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(out, "the incumbent is named as unplaced beside the card that moves").toMatch(
+        /Unplaced issues eligible for Ready[^]*\n {4}(#505 #606|#606 #505)\n/,
+      );
+      const named = /Unplaced issues eligible for Ready[^]*?\n {4}(#[\d #]+)\n/.exec(out)?.[1]?.split(" ").sort();
+      expect(named, "a claimed Ready card (#707) and a blocked one (#808) are not pickable, so work-status does not name them").toEqual(["#505", "#606"]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
   // ── BR-82..BR-84: the expedite label survives argv → selection (#1973) ──
   //
   // BR-72..BR-81 run the script, and none of them hands it a labelled issue.

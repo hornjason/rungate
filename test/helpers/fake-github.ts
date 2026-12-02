@@ -143,6 +143,7 @@ function boardNode(plan: FakePlan, item: FakeItem): Record<string, unknown> {
       number: item.number,
       state: item.state ?? "OPEN",
       milestone: item.milestone == null ? null : { title: item.milestone },
+      assignees: { totalCount: item.assignees ?? 0 },
       issueDependenciesSummary: { blockedBy: item.blockedBy ?? 0 },
     },
   };

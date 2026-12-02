@@ -837,6 +837,14 @@
       "issue": 3386
     },
     {
+      "owner": "w/3142-rg-w107",
+      "paths": [
+        "lib/review-circuit-breaker.ts",
+        "test/review-circuit-breaker.test.ts"
+      ],
+      "issue": 3142
+    },
+    {
       "owner": "w/3252-rg-w101",
       "paths": [
         "evals/nightly-review/first-scheduled-run.json",
@@ -876,6 +884,21 @@
         "test/ai-review-workflow-size.test.ts"
       ],
       "issue": 1481
+    },
+    {
+      "owner": "w/3409-rg-w109",
+      "paths": [
+        "scripts/board-mirror.ts",
+        "scripts/board-ready.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/board-mirror.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3409
     }
   ]
 }
