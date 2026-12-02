@@ -877,6 +877,24 @@
       "issue": 3228
     },
     {
+      "owner": "w/1481-rg-w111",
+      "paths": [
+        ".github/workflows/ai-review.yml",
+        "lib/scaffold/ai-review-step.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/action-pin-parity.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-model-alias.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/ai-review-verifier-group.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/crc-b4-ballot-wiring.test.ts",
+        "test/ai-review-workflow-size.test.ts"
+      ],
+      "issue": 1481
+    },
+    {
       "owner": "w/3409-rg-w109",
       "paths": [
         "scripts/board-mirror.ts",
@@ -900,6 +918,18 @@
         "specs/sc-reservations.json"
       ],
       "issue": 3071
+    },
+    {
+      "owner": "w/2895-rg-w116",
+      "paths": [
+        "lib/scaffold/adr-accepted-workflow.ts",
+        "lib/scaffold/specs-placed-workflow.ts",
+        "test/adr-accepted-workflow.test.ts",
+        ".github/workflows/adr-accepted.yml",
+        "templates/process/adr-template.md",
+        "docs/adr/TEMPLATE.md"
+      ],
+      "issue": 2895
     }
   ]
 }
