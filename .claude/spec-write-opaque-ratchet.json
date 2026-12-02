@@ -41,7 +41,7 @@
     "lib/config-loader.ts::target | projectRoot: parameter (nested)",
     "lib/config-trackable.ts::gitignorePath | root: parameter (nested)",
     "lib/config-trackable.ts::gitignorePath | root: parameter (nested)",
-    "lib/conformity.ts::join(root, FEATURE_MANIFEST_PATH) | root: parameter",
+    "lib/conformity.ts::target | root: parameter (nested)",
     "lib/conformity.ts::reportPath | root: parameter (nested)",
     "lib/create-brief.ts::filePath | templatesDir: parameter (nested), roleName: parameter (nested)",
     "lib/gate-enforcement.ts::input.pendingFile | input: parameter",

@@ -168,6 +168,20 @@ describe("SC-2816: a reading the check could not complete is never a false refus
     expect(reading(root).state).toBe("stale");
   });
 
+  test("an adapter that rewrites only the spelling of the manifest is not stale, and the file is put back", () => {
+    const m = { ...MANIFEST, generatedBy: "cat expected-manifest.json | tee feature-manifest.json" };
+    const root = plant({ ...TREE, [FEATURE_MANIFEST_PATH]: JSON.stringify(m), "expected-manifest.json": json(m) });
+    expect(reading(root).state).toBe("current");
+    expect(readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8")).toBe(JSON.stringify(m));
+  });
+
+  test("an adapter that deletes the manifest leaves it in place: the next run does not read it as absent", () => {
+    const m = { ...MANIFEST, generatedBy: "rm -f feature-manifest.json; exit 1" };
+    const root = repo(m);
+    expect(reading(root).state).toBe("unmeasured");
+    expect(reading(root).state).toBe("unmeasured");
+  });
+
   test("a manifest that is a dangling symlink is refused, not read as absent", () => {
     const root = plant({ ...TREE });
     symlinkSync(join(root, "no-such-target.json"), join(root, FEATURE_MANIFEST_PATH));

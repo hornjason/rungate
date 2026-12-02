@@ -5428,17 +5428,26 @@ function adapterReading(root: string, manifest: FeatureManifest, onDisk: string)
   const command = `'${manifest.generatedBy}'`;
   // An adapter that also writes the file has changed it: it was stale, and the
   // next run must not read its own output as current, so the write is undone.
+  const target = join(root, FEATURE_MANIFEST_PATH);
+  const restore = () => {
+    try { writeFileSync(target, onDisk); } catch { /* the verdict does not depend on it */ }
+  };
   let after: string;
   try {
-    after = readFileSync(join(root, FEATURE_MANIFEST_PATH), "utf-8");
+    after = readFileSync(target, "utf-8");
   } catch {
+    restore();
     return { kind: "unmeasured", why: `${FEATURE_MANIFEST_PATH} could not be read back after the adapter ${command} ran, so the manifest was not shown to be current` };
   }
-  if (after !== onDisk) {
-    // Put the file back, so the next run sees the same manifest and reads it stale again.
-    try { writeFileSync(join(root, FEATURE_MANIFEST_PATH), onDisk); } catch { /* the verdict is still stale */ }
-    return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it. Run it and commit its output` };
+  // A rewrite that changes only spelling (whitespace, key order) is not a change of content.
+  let rewritten = after !== onDisk;
+  if (rewritten) {
+    try {
+      rewritten = canonicalJson(JSON.parse(after.replace(/^\uFEFF/, ""))) !== canonicalJson(JSON.parse(onDisk.replace(/^\uFEFF/, "")));
+    } catch { /* not JSON: the rewrite is a change */ }
   }
+  if (after !== onDisk) restore();
+  if (rewritten) return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it. Run it and commit its output` };
   if (run.error) return { kind: "unmeasured", why: `the adapter ${command} could not run (${run.error.message}), so the manifest was not shown to be current` };
   if (run.status !== 0) {
     const tail = (run.stderr ?? "").trim().split("\n").slice(-1)[0] ?? "";
