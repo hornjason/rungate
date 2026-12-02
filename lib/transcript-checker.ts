@@ -349,7 +349,7 @@ function runsCommand(bash: string, commands: string[]): boolean {
     if (segments.some((seg) => words.every((w, i) => (i === 0 ? seg[i] : unquote(seg[i] ?? '')) === w))) return true;
     if (!opaque) return false;
     const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-    return new RegExp(`(^|[\\s;&|(\`])${esc}(?![\\w-])`).test(flat);
+    return new RegExp(`(^|[\\s;&|(\`/\\\\])${esc}(?![\\w-])`).test(flat);
   });
 }
 

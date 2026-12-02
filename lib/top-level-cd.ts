@@ -282,8 +282,8 @@ function firstCommandName(segment: string): string | null {
  */
 const COMMAND_WRAPPERS = new Map<string, Set<string>>([
   ...[...PREFIXES].map((n): [string, Set<string>] => [n, new Set()]),
-  ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-U', '-r', '-t', '-T', '-D'])],
-  ['env', new Set(['-u', '-C', '-S'])],
+  ['sudo', new Set(['--user', '--group', '--host', '--prompt', '--chdir', '-u', '-g', '-h', '-p', '-C', '-U', '-r', '-t', '-T', '-D'])],
+  ['env', new Set(['--unset', '--chdir', '--split-string', '-u', '-C', '-S'])],
   ['xargs', new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
 ]);
 
@@ -345,6 +345,21 @@ function parenGroupBody(text: string): string {
   return text.slice(open).replace(/\)+$/, '');
 }
 
+/** Drop `#` comments (at a word start, outside quotes) so an apostrophe in one opens no quote. */
+function stripComments(text: string): string {
+  let out = '';
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) { out += ch; if (ch === '\\' && quote === '"') out += text[++i] ?? ''; else if (ch === quote) quote = null; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; out += ch; continue; }
+    if (ch === '\\') { out += ch + (text[++i] ?? ''); continue; }
+    if (ch === '#' && (out === '' || /\s$/.test(out))) { while (i + 1 < text.length && text[i + 1] !== '\n') i++; continue; }
+    out += ch;
+  }
+  return out;
+}
+
 /**
  * The command words of every top-level segment of a command, for a caller that
  * asks "was command X run?" (#3044). Each entry is one segment's words with
@@ -359,7 +374,7 @@ function parenGroupBody(text: string): string {
  */
 export function commandWordSegments(command: string): string[][] {
   const out: string[][] = [];
-  const body = stripHeredocBodies(command);
+  const body = stripComments(stripHeredocBodies(command));
   for (const segment of topLevelSegments(body)) {
     const text = segment.trim();
     for (const inner of substitutionsIn(text)) out.push(...commandWordSegments(inner));
