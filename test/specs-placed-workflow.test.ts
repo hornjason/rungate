@@ -94,9 +94,20 @@ describe("SC-2780: scaffold writes specs-placed.yml, and it runs on a push that 
     expect(Object.keys(DOC.jobs)).toEqual([SPECS_PLACED_JOB]);
   });
 
-  test("SC-2780: it fires on a push to main that touches specs/, and on nothing else", () => {
+  test("SC-2780: it fires on a push to main that touches specs/, and on a hand start (#3211), and on nothing else", () => {
     // Bun.YAML reads the bare `on:` key as the string "on".
-    expect(DOC.on).toEqual({ push: { branches: ["main"], paths: ["specs/**"] } });
+    expect(DOC.on).toEqual({ push: { branches: ["main"], paths: ["specs/**"] }, workflow_dispatch: null });
+  });
+
+  test("#3211: a dispatched run is not skipped by any gate, so it runs the placement", () => {
+    // biome-ignore lint: the parsed workflow is untyped YAML.
+    const steps: any[] = DOC.jobs[SPECS_PLACED_JOB].steps;
+    expect(YML).toContain("workflow_dispatch:");
+    // Push-only file: no step carries an `if:` at all that could skip a dispatch.
+    for (const s of steps.filter(x => x.if !== undefined && !/steps\.families\.outputs\.any/.test(String(x.if)))) {
+      expect(String(s.if), String(s.name ?? s.uses)).not.toContain("github.event_name");
+    }
+    expect(YML).toContain("plan-issues --place");
   });
 
   test("SC-2780: it calls the published CLI, and every command it calls is registered", () => {
@@ -428,6 +439,18 @@ describe("#2862: a merge made by automation runs specs-placed.yml too", () => {
   test("unset: the file is today's push-only one, byte for byte", () => {
     expect(generated({ mergeWorkflow: null })).toBe(YML);
     expect(YML).not.toContain("workflow_run:");
+  });
+
+  test("#3211: with the merge trigger set, a dispatch skips the merge gate and the specs question, and runs everything", () => {
+    expect(doc.on).toHaveProperty("workflow_dispatch");
+    // Both questions are asked only of a workflow_run, and every later step runs unless one answered `false`,
+    // so on a dispatch neither step runs and neither writes `go=false`.
+    expect(String(steps.find(s => s.id === "merged").if)).toBe("${{ github.event_name == 'workflow_run' }}");
+    expect(String(steps.find(s => s.id === "specs").if)).toContain("github.event_name == 'workflow_run'");
+    for (const s of steps.filter(x => /Wait for an earlier|Which specs are on the board/.test(`${x.name}`))) {
+      expect(String(s.if)).toContain("!= 'false'");
+      expect(String(s.if)).not.toMatch(/event_name == 'workflow_run'\s*(&&|\)|$)/);
+    }
   });
 
   test("set: a workflow_run trigger on that workflow's completion, beside the unchanged push trigger", () => {

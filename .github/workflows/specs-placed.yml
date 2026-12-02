@@ -1,4 +1,4 @@
-# generated-sha: b7a4dbfc35a30ba8
+# generated-sha: 9db2ff9d4bf5fc95
 # Managed by rungate — do not edit. Opt a spec in with
 # board: { scope: active, prefix: <Name> } in its frontmatter and give it a
 # placement table; nothing here names a spec.
@@ -22,6 +22,11 @@ on:
   push:
     branches: [main]
     paths: ["specs/**"]
+  # #3211: a person starts it from the Actions tab, or `gh workflow run specs-placed.yml`.
+  # When the board needs the engine and nothing can merge, no push touches
+  # specs/ and the engine never runs. A dispatch skips the merge gate and the
+  # did-specs-change question (both ask only a workflow_run) and runs everything.
+  workflow_dispatch:
 
 permissions:
   contents: read

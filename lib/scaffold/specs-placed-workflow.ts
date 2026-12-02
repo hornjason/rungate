@@ -242,7 +242,12 @@ name: Specs changed — run every opted-in family through the engine
 on:
   push:
     branches: [main]
-    paths: [${JSON.stringify(SPECS_PATH_FILTER)}]${mergeTrigger}
+    paths: [${JSON.stringify(SPECS_PATH_FILTER)}]
+  # #3211: a person starts it from the Actions tab, or \`gh workflow run ${SPECS_PLACED_WORKFLOW_FILE}\`.
+  # When the board needs the engine and nothing can merge, no push touches
+  # specs/ and the engine never runs. A dispatch skips the merge gate and the
+  # did-specs-change question (both ask only a workflow_run) and runs everything.
+  workflow_dispatch:${mergeTrigger}
 
 permissions:
   contents: read
