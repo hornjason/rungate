@@ -144,9 +144,6 @@ function heredocOpenerAt(command: string, i: number): HeredocOpener | null {
   HEREDOC_OPENER.lastIndex = i;
   const m = HEREDOC_OPENER.exec(command);
   if (!m) return null;
-  // `1<<3` is a shift: a numeric UNQUOTED delimiter glued to a word or digit
-  // is read as one (`declare -i n=1<<3`); `cat <<3` stays a heredoc (#3051 review).
-  if (m[4] !== undefined && /^[0-9]+$/.test(m[4]) && /[0-9A-Za-z_]/.test(command[i - 1] ?? '')) return null;
   // An unquoted delimiter runs to the next shell metacharacter, so `<<END-1`
   // is `END-1`, never `END` (#3051 review).
   return { length: m[0].length, delim: m[2] ?? m[3] ?? m[4], allowIndent: m[1] === '-' };
@@ -154,8 +151,8 @@ function heredocOpenerAt(command: string, i: number): HeredocOpener | null {
 
 /**
  * Index just past the body and terminator of a heredoc whose body starts at
- * `from` (the first character after the opener line's newline). Past the end
- * when the terminator never comes: the body is everything that is left.
+ * `from` (the first character after the opener line's newline). `from` when the
+ * terminator never comes: nothing is skipped.
  */
 function skipHeredocBody(command: string, from: number, h: HeredocOpener, state: { open: boolean }): number {
   let pos = from;
@@ -167,7 +164,11 @@ function skipHeredocBody(command: string, from: number, h: HeredocOpener, state:
     pos = eol + 1;
     if ((h.allowIndent ? line.replace(/^\t+/, '') : line) === h.delim) { ended = true; break; }
   }
-  if (!ended) state.open = true;
+  // No terminator: either bash fails on this command, or the `<<` was a shift
+  // (`$[ ]`, `declare -i`, `1<<3`) and the "body" is code. Either way the lines
+  // are READ, not dropped, so the worst case is a refusal, never a hidden `cd`
+  // (#3051 review: one rule instead of a special case per arithmetic context).
+  if (!ended) { state.open = true; return from; }
   return Math.min(pos, command.length);
 }
 

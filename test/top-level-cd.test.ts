@@ -534,13 +534,13 @@ const CORPUS: Row[] = [
   { id: "R24", why: "an empty command", cmd: "", expect: "refuse" },
   { id: "R25", why: "a whitespace-only command", cmd: "   ", expect: "refuse" },
 
-  { id: "R26", why: "#3051: an arithmetic << is not a heredoc opener", cmd: "echo $((1 << n))\ncd /tmp", expect: "refuse" },
-  { id: "R27", why: "#3051: a double-quoted << is not a heredoc opener", cmd: 'echo "<<X"\ncd /tmp', expect: "refuse" },
-  { id: "R28", why: "#3051: a quoted <<EOF in a grep pattern is not an opener", cmd: 'grep -n "<<EOF" log.txt\ncd /tmp && make', expect: "refuse" },
+  { id: "R26", why: "#3051: an arithmetic << is not a heredoc opener", cmd: "echo $((1 << n))\ncd /tmp\nn", expect: "refuse" },
+  { id: "R27", why: "#3051: a double-quoted << is not a heredoc opener", cmd: 'echo "<<X"\ncd /tmp\nX', expect: "refuse" },
+  { id: "R28", why: "#3051: a quoted <<EOF in a grep pattern is not an opener", cmd: 'grep -n "<<EOF" log.txt\ncd /tmp && make\nEOF', expect: "refuse" },
   { id: "R29", why: "#3048: a herestring is not an opener", cmd: "cat <<< hello\ncd /tmp", expect: "refuse" },
   { id: "R30", why: "#3051: a cd AFTER a real heredoc's terminator is still seen", cmd: "cat <<EOF > /tmp/f\nbody\nEOF\ncd /tmp", expect: "refuse" },
 
-  { id: "R31", why: "#3051 review: the gap after << never crosses a newline", cmd: "echo <<\nX\ncd /tmp", expect: "refuse" },
+  { id: "R31", why: "#3051 review: the gap after << never crosses a newline", cmd: "echo <<\nX\ncd /tmp\nX", expect: "refuse" },
 
   { id: "R32", why: "#3051 review: a cd after \"$(cat <<EOF\" whose body has a stray quote", cmd: 'git commit -m "$(cat <<\'EOF\'\nsay "hi now\nEOF\n)"\ncd /tmp', expect: "refuse" },
 
@@ -554,6 +554,9 @@ const CORPUS: Row[] = [
   { id: "R39", why: "#3051 review: a numeric <<3 after declare -i is a shift", cmd: "declare -i n=1<<3\ncd /tmp", expect: "refuse" },
 
   { id: "R40", why: "#3051 security review: a numeric heredoc delimiter after a space is a heredoc", cmd: "cat <<3\nit's\n3\ncd /x", expect: "refuse" },
+
+  { id: "R41", why: "#3051 review: an unterminated opener (a shift read as one) reads its lines as code", cmd: "x=$[a<<b]\ncd /x", expect: "refuse" },
+  { id: "R42", why: "#3051 review: cat<<3 glued to its command is still a heredoc", cmd: "cat<<3\nit's\n3\ncd /x", expect: "refuse" },
 
   { id: "A1", why: "a subshell", cmd: "(cd /x && make)", expect: "allow" },
   { id: "A2", why: "a child interpreter", cmd: "bash -c 'cd /x'", expect: "allow" },
@@ -652,10 +655,10 @@ const MUTATIONS: Mutation[] = [
     what: "stop stripping heredoc bodies",
     find: "if (ch === '<' && !quote && arithmetic === 0 &&",
     replace: "if (false &&",
-    // A16, G3, R32, R34, R38 and R40 (their bodies' stray quotes hide the later cd). A29 and A30
+    // A16, G3, R32, R34, R38, R40 and R42 (their bodies' stray quotes hide the later cd). A29 and A30
     // do not move: their newline sits inside `$( … )`, where nothing splits, so
     // their `cd` stays hidden in the paren with or without the strip.
-    predicted: 6,
+    predicted: 7,
     witness: "A16",
   },
   {
@@ -758,8 +761,8 @@ const MUTATIONS: Mutation[] = [
     replace: "    return null;",
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
-    // assuming "a constant decider reddens everything". Plus R26..R40 (#3051).
-    predicted: 35,
+    // assuming "a constant decider reddens everything". Plus R26..R42 (#3051).
+    predicted: 37,
     witness: "R1",
   },
   {
