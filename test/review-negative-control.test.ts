@@ -2627,6 +2627,18 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     }
   });
 
+  test("#3472: `run.ts prune-base` refuses with no --repo and refuses the checkout it runs from, and removes nothing", () => {
+    const run = (...args: string[]) => Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "prune-base", SG.id, ...args], { stdout: "pipe", stderr: "pipe" });
+    const before = Bun.spawnSync(["git", "ls-files"], { cwd: REPO_ROOT, stdout: "pipe" }).stdout.toString();
+    const bare = run();
+    expect(bare.exitCode).toBe(1);
+    expect(bare.stderr.toString()).toContain("--repo is required");
+    const own = run("--repo", REPO_ROOT);
+    expect(own.exitCode).toBe(1);
+    expect(own.stderr.toString()).toContain("is the checkout this script runs from");
+    expect(Bun.spawnSync(["git", "ls-files"], { cwd: REPO_ROOT, stdout: "pipe" }).stdout.toString()).toBe(before);
+  });
+
   test("`run.ts check-base` exits non-zero on a base holding the answer key and zero once it is cut", () => {
     const dir = leakRepo({
       [SG.file]: readFileSync(SG.baselinePath, "utf-8"),

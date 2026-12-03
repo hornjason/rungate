@@ -42,7 +42,7 @@
  * cannot say which it watched is a number about nothing.
  */
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 
 import {
@@ -499,17 +499,18 @@ export function main(argv: string[]): number {
 
   if (command === "prune-base") {
     const [id] = rest;
-    if (id === undefined || id.startsWith("--")) {
-      process.stderr.write("usage: run.ts prune-base <subject-id> [--repo <dir>]\n");
+    const repo = flag(rest, "--repo");
+    if (id === undefined || id.startsWith("--") || repo === null) {
+      process.stderr.write("usage: run.ts prune-base <subject-id> --repo <dir>   (--repo is required: this deletes files)\n");
       return REFUSED;
     }
-    return pruneBase(find(subjects, id), flag(rest, "--repo") ?? process.cwd());
+    return pruneBase(find(subjects, id), repo);
   }
 
   process.stderr.write(
     "usage: run.ts list | stage <id> <dir> | score <id> <payload> --reviewer <id>" +
       " | capture <ledger.json> --round <n> [--draw <k>] --out <payload.json>" +
-      " | rounds <pull-requests.json> | clean-pr-scores [--write] | check-base <id> <ref> [--repo <dir>] | prune-base <id> [--repo <dir>]\n",
+      " | rounds <pull-requests.json> | clean-pr-scores [--write] | check-base <id> <ref> [--repo <dir>] | prune-base <id> --repo <dir>\n",
   );
   return REFUSED;
 }
@@ -543,9 +544,12 @@ function cleanPrScores(subjects: ReviewControlSubject[], write: boolean): number
 function pruneBase(subject: ReviewControlSubject, repo: string): number {
   let drop: string[];
   try {
+    // It deletes files: never from the checkout this script lives in (the primary one, with its uncommitted work).
+    const top = (dir: string) => realpathSync(gitOut(dir, ["rev-parse", "--show-toplevel"], [0]).trim());
+    if (top(repo) === top(import.meta.dir)) throw new Error(`${repo} is the checkout this script runs from; point --repo at the measurement worktree`);
     const tracked = gitOut(repo, ["ls-files", "-z"], [0]).split("\0").filter(p => p !== "");
     drop = unlistedPaths(tracked, loadBaseKeeps(BASE_KEEPS_PATH, subject));
-    for (let i = 0; i < drop.length; i += 200) gitOut(repo, ["rm", "-q", "-f", "--", ...drop.slice(i, i + 200)], [0]);
+    for (let i = 0; i < drop.length; i += 200) gitOut(repo, ["rm", "-q", "--", ...drop.slice(i, i + 200)], [0]);
   } catch (e) {
     process.stderr.write(`prune-base: ${(e as Error).message}\n`);
     return REFUSED;
