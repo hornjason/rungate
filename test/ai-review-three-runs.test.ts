@@ -388,6 +388,14 @@ describe("#2648: keeping a run's draft and execution file out of the next run's 
     expect(r.status, `a run with unsealed inputs was kept:\n${r.stdout}`).not.toBe(0);
     expect(r.stdout).toMatch(/::error title=AI review inputs::UNMEASURED/);
   });
+
+  test("#2994: a round the step refuses still reports a failed-first run, so the drift step is not left blaming the reviewer", () => {
+    const f = findingsDir();
+    writeFileSync(join(f.root, "ai-review-1.kept"), "a file where the kept directory should be");
+    const r = runKeep(1, f, "", "failure");
+    expect(r.status).not.toBe(0);
+    expect(outputs(f.out)[AI_REVIEW_KEEP_FAILED_OUTPUT]).toBe("true");
+  });
 });
 
 // #2674, the commit-time security review. Every run holds Write on the

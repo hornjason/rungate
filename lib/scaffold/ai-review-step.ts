@@ -4171,6 +4171,8 @@ export function buildKeepExecutionScript(k: number): string {
     `# #2994: the one read of this run's outcome. A run that failed and left no execution file cannot say whether the reviewer ran, and the drift step after it reads this, not the outcome.`,
     `failed_first=false`,
     `if [ "\${${AI_REVIEW_KEEP_RUN_OUTCOME_VAR}:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi`,
+    `# Written before any refusal below, so a round this step refuses still tells the drift step the run failed first.`,
+    `printf '${AI_REVIEW_KEEP_FAILED_OUTPUT}=%s\\n' "$failed_first" >> "\${GITHUB_OUTPUT}"`,
     `draft_sha=""`,
     `execution_sha=""`,
     `# What the next run and the adjudicator read must be what was sealed before run 1 (#2674).`,
@@ -4234,7 +4236,7 @@ export function buildKeepExecutionScript(k: number): string {
     `fi`,
     `if [ -n "$src" ]; then rm -f "$src"; fi`,
     `rm -f "$payload"`,
-    `printf 'draft_sha=%s\\nexecution_sha=%s\\n${AI_REVIEW_KEEP_FAILED_OUTPUT}=%s\\n' "$draft_sha" "$execution_sha" "$failed_first" >> "\${GITHUB_OUTPUT}"`,
+    `printf 'draft_sha=%s\\nexecution_sha=%s\\n' "$draft_sha" "$execution_sha" >> "\${GITHUB_OUTPUT}"`,
     `exit 0`,
   ].join("\n");
 }

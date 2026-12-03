@@ -1,4 +1,4 @@
-# generated-sha: 7aa3d9ce1e64429c
+# generated-sha: dced18543c5c0dca
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1941,6 +1941,7 @@ jobs:
           src="${AI_REVIEW_EXECUTION_FILE:-}"
           failed_first=false
           if [ "${AI_REVIEW_KEEP_RUN_OUTCOME:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi
+          printf 'failed_first=%s\n' "$failed_first" >> "${GITHUB_OUTPUT}"
           draft_sha=""
           execution_sha=""
           manifest="$kept/ai-review-inputs.sha256"
@@ -2002,7 +2003,7 @@ jobs:
           fi
           if [ -n "$src" ]; then rm -f "$src"; fi
           rm -f "$payload"
-          printf 'draft_sha=%s\nexecution_sha=%s\nfailed_first=%s\n' "$draft_sha" "$execution_sha" "$failed_first" >> "${GITHUB_OUTPUT}"
+          printf 'draft_sha=%s\nexecution_sha=%s\n' "$draft_sha" "$execution_sha" >> "${GITHUB_OUTPUT}"
           exit 0
       - name: Refuse a reviewer that modified the tree (after run 1 of 3)
         id: ai-review-tree-check-after-run-1
@@ -2317,6 +2318,7 @@ jobs:
           src="${AI_REVIEW_EXECUTION_FILE:-}"
           failed_first=false
           if [ "${AI_REVIEW_KEEP_RUN_OUTCOME:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi
+          printf 'failed_first=%s\n' "$failed_first" >> "${GITHUB_OUTPUT}"
           draft_sha=""
           execution_sha=""
           manifest="$kept/ai-review-inputs.sha256"
@@ -2378,7 +2380,7 @@ jobs:
           fi
           if [ -n "$src" ]; then rm -f "$src"; fi
           rm -f "$payload"
-          printf 'draft_sha=%s\nexecution_sha=%s\nfailed_first=%s\n' "$draft_sha" "$execution_sha" "$failed_first" >> "${GITHUB_OUTPUT}"
+          printf 'draft_sha=%s\nexecution_sha=%s\n' "$draft_sha" "$execution_sha" >> "${GITHUB_OUTPUT}"
           exit 0
       - name: Refuse a reviewer that modified the tree (after run 2 of 3)
         id: ai-review-tree-check-after-run-2
@@ -2693,6 +2695,7 @@ jobs:
           src="${AI_REVIEW_EXECUTION_FILE:-}"
           failed_first=false
           if [ "${AI_REVIEW_KEEP_RUN_OUTCOME:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi
+          printf 'failed_first=%s\n' "$failed_first" >> "${GITHUB_OUTPUT}"
           draft_sha=""
           execution_sha=""
           manifest="$kept/ai-review-inputs.sha256"
@@ -2754,7 +2757,7 @@ jobs:
           fi
           if [ -n "$src" ]; then rm -f "$src"; fi
           rm -f "$payload"
-          printf 'draft_sha=%s\nexecution_sha=%s\nfailed_first=%s\n' "$draft_sha" "$execution_sha" "$failed_first" >> "${GITHUB_OUTPUT}"
+          printf 'draft_sha=%s\nexecution_sha=%s\n' "$draft_sha" "$execution_sha" >> "${GITHUB_OUTPUT}"
           exit 0
       - name: Refuse a reviewer that modified the tree (after run 3 of 3)
         id: ai-review-tree-check-after-run-3
@@ -3516,6 +3519,7 @@ jobs:
           src="${AI_REVIEW_EXECUTION_FILE:-}"
           failed_first=false
           if [ "${AI_REVIEW_KEEP_RUN_OUTCOME:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi
+          printf 'failed_first=%s\n' "$failed_first" >> "${GITHUB_OUTPUT}"
           draft_sha=""
           execution_sha=""
           manifest="$kept/ai-review-inputs.sha256"
@@ -3577,7 +3581,7 @@ jobs:
           fi
           if [ -n "$src" ]; then rm -f "$src"; fi
           rm -f "$payload"
-          printf 'draft_sha=%s\nexecution_sha=%s\nfailed_first=%s\n' "$draft_sha" "$execution_sha" "$failed_first" >> "${GITHUB_OUTPUT}"
+          printf 'draft_sha=%s\nexecution_sha=%s\n' "$draft_sha" "$execution_sha" >> "${GITHUB_OUTPUT}"
           exit 0
       - name: Merge the review runs' drafts into this round's payload
         id: ai-review-merge
