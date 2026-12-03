@@ -1,4 +1,4 @@
-import { describe, expect, test, afterAll } from "bun:test";
+import { describe, expect, test, afterAll, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
@@ -34,6 +34,15 @@ import {
   AI_REVIEW_RETRY_SLOT,
 } from "../lib/scaffold/ai-review-step";
 import { closureText } from "./helpers/ai-review-scaffold-modules";
+
+/**
+ * Most cases here build a git repository and run the generated step under bash,
+ * which takes seconds when other suites hold the machine. Under load CF-3,
+ * CF-10 and CF-13 passed their assertions and still failed at bun's 5000ms
+ * default (#3494). A case that does not spawn finishes in milliseconds, so one
+ * ceiling for the file costs nothing there.
+ */
+setDefaultTimeout(60_000);
 import {
   AI_REVIEW_FINDING_FIELDS,
   readAiReviewChangedFiles,
