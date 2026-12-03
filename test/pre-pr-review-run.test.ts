@@ -57,13 +57,23 @@ function readIt(prs: readonly MergedPullRequest[], page: Page) {
 
 const HEADING = /^#{1,6}[ \t]*(?:pre[- ]?pr|fresh[- ]context) review\b.*$/im;
 
-/** The text under a review heading, up to the next heading, or `null` when the body has none. */
+/**
+ * The text under a review heading, up to the next heading outside a fence, or
+ * `null` when the body has none. A second, simpler reader than the one CI judges
+ * a body by: it only sizes what sits under the heading the judge already found.
+ */
 function section(body: string): string | null {
   const m = HEADING.exec(body);
   if (m === null) return null;
   const rest = body.slice(m.index + m[0].length);
-  const next = /^#{1,6}[ \t]+\S/m.exec(rest);
-  return (next === null ? rest : rest.slice(0, next.index)).trim();
+  let fenced = false;
+  let at = 0;
+  for (const line of rest.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    else if (!fenced && /^#{1,6}[ \t]+\S/.test(line)) return rest.slice(0, at).trim();
+    at += line.length + 1;
+  }
+  return rest.trim();
 }
 
 describe("CRC-A2: a fresh-context subagent reviews the diff before the PR opens", () => {
@@ -73,29 +83,36 @@ describe("CRC-A2: a fresh-context subagent reviews the diff before the PR opens"
     expect(page.until).toBe("2026-12-03T10:00:00Z");
     const r = readIt(prs, page);
     expect(r.reading).toBe("MEASURED");
-    expect(r.owed).toBeGreaterThanOrEqual(30);
+    // The spec's gap entry states this count; moving one without the other fails here.
+    expect(r.owed).toBe(32);
     expect(r.missing).toEqual([]);
     expect(r.unmeasured).toEqual([]);
     expect(r.shown).toBe(r.owed);
     expect(r.streak).toBe(r.owed);
   });
 
-  test("the sections attribute the review to a fresh-context reviewer, and enough name a finding and its fix", () => {
+  test("the sections attribute the review to a fresh-context reviewer, and enough name a changed file and a fix", () => {
     const { page, prs } = load();
     const owing = new Set(readIt(prs, page).rows.filter(x => x.read === "shown").map(x => x.number));
-    const sections = prs.filter(p => owing.has(p.number)).map(p => section(p.body) ?? "");
-    expect(sections.length).toBe(owing.size);
-    expect(sections.every(s => s.length > 0)).toBe(true);
+    const reviewed = prs.filter(p => owing.has(p.number)).map(p => ({ p, s: section(p.body) ?? "" }));
+    expect(reviewed.length).toBe(owing.size);
+    expect(reviewed.every(x => x.s.length > 0)).toBe(true);
 
-    const attributed = sections.filter(s => /fresh[- ]context|subagent/i.test(s));
-    expect(attributed.length / sections.length).toBeGreaterThanOrEqual(0.8);
+    // Attribution, and not its negation ("no subagent was run").
+    const attributed = reviewed.filter(
+      ({ s }) => /fresh[- ]context|subagent/i.test(s) && !/\bno (fresh[- ]context )?subagent|\bnot (run|spawned)/i.test(s),
+    );
+    // One section in the window (#3481) describes AI-review rounds and a re-scope, not a pre-PR review.
+    expect(attributed.length).toBe(owing.size - 1);
 
-    // A finding names something in the diff: a backticked file or identifier.
-    const namesCode = sections.filter(s => /`[^`\n]+`/.test(s));
-    expect(namesCode.length).toBeGreaterThanOrEqual(10);
-    // A review the author acted on says it fixed something.
-    const fixed = sections.filter(s => /\bfixed\b/i.test(s));
-    expect(fixed.length).toBeGreaterThanOrEqual(5);
+    // A finding names something in the diff: a file this pull request changed.
+    const namesFile = reviewed.filter(({ p, s }) =>
+      p.changedPaths.some(f => s.includes(f) || s.includes(f.split("/").pop()!)),
+    );
+    expect(namesFile.length).toBeGreaterThanOrEqual(5);
+    // A review the author acted on says it fixed something, and not "not fixed".
+    const fixed = reviewed.filter(({ s }) => /(?<!not )\bfixed\b/i.test(s));
+    expect(fixed.length).toBeGreaterThanOrEqual(10);
   });
 
   test("the reading can fail: the same page with the review sections taken out reads missing", () => {
