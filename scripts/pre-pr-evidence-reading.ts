@@ -56,6 +56,7 @@ import {
   recordRunProof,
   RUN_PROOF_RECORD_CONFIG,
   windowBound,
+  windowBeforeCheckRefusal,
   windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
 import { localCalendarDay } from "../lib/local-calendar-day.ts";
@@ -148,6 +149,11 @@ function parseArgs(argv: readonly string[]): Args {
       );
     }
     out[flag] = bound;
+  }
+  if (out.record) {
+    // Also before any fetch: a window that opens before the check reached CI cannot be recorded, whatever it reads.
+    const early = windowBeforeCheckRefusal(out.since, RUN_PROOF_WINDOW_START);
+    if (early !== null) refuse(`not recorded: ${early}`);
   }
   if (out.from === undefined && out.since === undefined) {
     refuse("pass --since <ISO time> to name the window's start, or --from <file> to read a saved one");

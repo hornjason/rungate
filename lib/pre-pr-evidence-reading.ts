@@ -364,6 +364,19 @@ export function windowStartRefusal(start: string | null): string | null {
 }
 
 /**
+ * Why a window that starts at `since` cannot be recorded, or `null`. The one
+ * decider for it: the script asks it before any fetch, and `runProofRefusal`
+ * asks it again, so the two cannot disagree. `start` is not null here.
+ */
+export function windowBeforeCheckRefusal(since: string | undefined, start: string | null): string | null {
+  if (start === null) return windowStartRefusal(start);
+  if (since === undefined || !(Date.parse(since) >= Date.parse(start))) {
+    return `the window starts ${since ?? "nowhere"}, before the check reached CI at ${start}`;
+  }
+  return null;
+}
+
+/**
  * Why a reading cannot be recorded as a run proof, or `null` when it can.
  * Pure so a test can hand it any window start and N; the script passes the two
  * constants above.
@@ -376,9 +389,8 @@ export function runProofRefusal(
   if (notLive !== null) return notLive;
   if (reading.reading !== "MEASURED") return `the reading is UNMEASURED: ${reading.reason ?? "no reason given"}`;
   if (Number.isNaN(Date.parse(window.start!))) return `RUN_PROOF_WINDOW_START "${window.start}" is not a time`;
-  if (window.since === undefined || !(Date.parse(window.since) >= Date.parse(window.start!))) {
-    return `the window starts ${window.since ?? "nowhere"}, before the check reached CI at ${window.start}`;
-  }
+  const early = windowBeforeCheckRefusal(window.since, window.start);
+  if (early !== null) return early;
   if (reading.streak < window.streak) {
     return `the streak is ${reading.streak}, and a run proof needs ${window.streak} owing pull requests in a row that showed it`;
   }
@@ -435,8 +447,7 @@ export type RunProofRecording = { readonly proof: string } | { readonly refusal:
 
 /**
  * The whole --record step, so the wiring is a function a test can call with a
- * live window start (the script's own constant is null until the check is in
- * CI). Every refusal comes back as `{ refusal }`; nothing is written before
+ * chosen window start (the script passes its own constant). Every refusal comes back as `{ refusal }`; nothing is written before
  * the last one has passed. The two spec writers are sync-sc-status's, passed in
  * so lib/ imports nothing from scripts/.
  */
