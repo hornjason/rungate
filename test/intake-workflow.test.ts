@@ -202,6 +202,11 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
     expect(runs()).toContain(`--candidates "$dir/${DEPENDENCY_READ_CANDIDATES}" --write`);
   });
 
+  test("SC-2826: checkout leaves no token in .git/config for a reader that can Read the workspace", () => {
+    const checkout = steps().find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
+    expect(checkout?.with?.["persist-credentials"]).toBe(false);
+  });
+
   test("SC-2826: the job's grants are the narrow set the work needs", () => {
     expect(job.permissions).toEqual({ contents: "read", issues: "write", "pull-requests": "read", actions: "read" });
   });

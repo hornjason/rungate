@@ -354,7 +354,11 @@ ${indent(buildIntakeScript(opts.version), "          ")}
       pull-requests: read
       actions: read${dr.vertex ? "\n      id-token: write" : ""}
     steps:
+      # persist-credentials: false — the reader below can Read the workspace, and
+      # checkout would otherwise leave the job's token in .git/config for it.
       - uses: ${opts.checkout}
+        with:
+          persist-credentials: false
       - uses: ${opts.setupBun}
         with:
 ${opts.setupBunWith}
