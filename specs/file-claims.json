@@ -1137,6 +1137,13 @@
         "test/work-status-ready-order.test.ts"
       ],
       "issue": 3204
+    },
+    {
+      "owner": "w/3436-rg-w161",
+      "paths": [
+        "docs/adr/ADR-041-fleet-init-and-rule-promotion.md"
+      ],
+      "issue": 3436
     }
   ]
 }
