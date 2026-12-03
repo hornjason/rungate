@@ -1949,6 +1949,14 @@
         "docs/adr/ADR-036-flow.html"
       ],
       "issue": 3290
+    },
+    {
+      "owner": "w/3555-rg-w288",
+      "paths": [
+        "lib/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts"
+      ],
+      "issue": 3555
     }
   ]
 }
