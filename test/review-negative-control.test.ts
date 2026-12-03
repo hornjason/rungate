@@ -2500,7 +2500,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const planted = defectLines(SUBJECTS, SLR);
     // The planted line with its backslashes doubled, as a string literal holds it, and nothing else: no grep reads it.
     const escaped = JSON.stringify(planted[0]);
-    expect(planted[0]).not.toBe(escaped);
+    expect(escaped.slice(1, -1), "escaping must change the line, or the greps read it").not.toBe(planted[0]);
     const dir = leakRepo({
       [SLR.file]: readFileSync(SLR.baselinePath, "utf-8"),
       "lib/other.ts": "export const other = 1;\n",
@@ -2538,7 +2538,10 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       for (const cut of [...ANSWER_KEY_PATHS, ...ROUTE_CUT_PATHS]) {
         expect(unlistedPaths([cut], keeps), `${s.id}: the allowlist admits ${cut}`).toEqual([cut]);
       }
-      expect(unlistedPaths([s.file], keeps), `${s.id}: its reviewPath is on the allowlist`).toEqual([]);
+      // A reviewPath is staged over main's tree, so it is exempt in `measurementBaseViolations`, not listed.
+      // The pass path on the real list: files main carries that stay in a base are named, a file nobody recorded is not.
+      expect(unlistedPaths(["AGENTS.md", "CLAUDE.md", "lib/ai-review-rounds.ts", "scripts/claim-files.ts"], keeps), `${s.id}: a file main carries is not on the allowlist`).toEqual([]);
+      expect(unlistedPaths(["scripts/notes-nobody-recorded.ts"], keeps)).toEqual(["scripts/notes-nobody-recorded.ts"]);
     }
     const dir = mkdtempSync(join(tmpdir(), "rg-3472-keeps-"));
     try {
