@@ -14,7 +14,7 @@ generated-sha: 91aa8c0dd1dff8e2
 | Research — findings, evaluations, competitive analysis | `docs/research/` |
 | Council — synthesis, design debates | `docs/council/` |
 | Guides — setup, onboarding, reference | `docs/guides/` |
-| Reference — historical and inactive docs | `reference/` |
+| Reference — standing reference material (each file's `status:` says if it is current) | `reference/` |
 | incidents | `docs/incidents/` |
 
 ## Where to Create Things
@@ -26,6 +26,6 @@ generated-sha: 91aa8c0dd1dff8e2
 | Research | `docs/research/` | `doc-type: research`, `governs` | Tool evaluations, competitive analysis, findings |
 | Council | `docs/council/` | `doc-type: council` | Council synthesis, design debates |
 | Guides | `docs/guides/` | `doc-type: guide` | Setup, onboarding, reference |
-| Reference | `reference/` | — | Historical reference |
+| Reference | `reference/` | — | Reference material |
 | Source code | `src/` | — | Follow existing module structure |
 | Tests | `test/` | — | Mirror source structure |

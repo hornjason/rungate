@@ -22,6 +22,7 @@ import { join } from "path";
 
 import { generateAgentsMdContent } from "../lib/scaffold/steps";
 import { scanProject } from "../lib/scanner";
+import { DOC_CATEGORIES } from "../lib/doc-routing";
 
 let dir = "";
 beforeEach(() => {
@@ -92,5 +93,31 @@ describe("#2566: the scanner's routing rows", () => {
     expect(rows.filter(r => COUNT.test(r.need))).toEqual([]);
     expect(rows.map(r => r.file)).not.toContain("docs/council/");
     expect(rows.map(r => r.file)).toContain("specs/");
+  });
+});
+
+// #3151: the Reference row called the folder "historical and inactive" over
+// files whose frontmatter says `status: active` (8 of 8 in this repo). A
+// folder's name is not a claim about its contents' status, and the two row
+// lists (scaffold and scanner) were separate copies.
+describe("#3151: the Reference row makes no claim the folder's frontmatter contradicts", () => {
+  const INACTIVE = /\b(historical|inactive|archived|obsolete|deprecated)\b/i;
+
+  test("DR-6: a reference/ folder of `status: active` files is not described as inactive, anywhere in the rule", () => {
+    mkdirSync(join(dir, "reference"), { recursive: true });
+    writeFileSync(join(dir, "reference", "a.md"), "---\nstatus: active\n---\n# A");
+    generateAgentsMdContent(dir, "code", [], "full");
+    const text = readFileSync(join(dir, ".claude", "rules", "docs-routing.md"), "utf-8");
+    const refRows = text.split("\n").filter(l => l.startsWith("| ") && l.includes("`reference/`"));
+    expect(refRows.length, "the Reference rows are missing, so the case reads nothing").toBe(2);
+    expect(refRows.filter(r => INACTIVE.test(r))).toEqual([]);
+  });
+
+  test("DR-7: the scaffold and the scanner build their category rows from one list", () => {
+    mkdirSync(join(dir, "reference"), { recursive: true });
+    const scanned = scanProject(dir).categories;
+    expect(scanned.length).toBeGreaterThan(0);
+    expect(scanned).toEqual(DOC_CATEGORIES);
+    expect(scanned.filter(c => INACTIVE.test(c.label) || INACTIVE.test(c.notes))).toEqual([]);
   });
 });

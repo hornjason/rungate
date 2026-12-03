@@ -59,6 +59,21 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { parseFrontmatter } from "./frontmatter";
+import type { Category } from "./generators/types";
+
+/**
+ * The document categories the routing rule and "Where to Create Things" are
+ * built from. One list for the scaffold (`lib/scaffold/steps.ts`) and the
+ * scanner (`lib/scanner.ts`), which were two copies (#3151).
+ */
+export const DOC_CATEGORIES: readonly Category[] = [
+  { dir: "specs", label: "Specs — success criteria, constraints, requirements", frontmatter: "`doc-type: spec`, `testable`, `governs`", notes: "SCs auto-generate tests" },
+  { dir: "docs/adr", label: "ADRs — architecture decisions", frontmatter: "`doc-type: adr`, `status`, `created`", notes: "Architecture decisions" },
+  { dir: "docs/research", label: "Research — findings, evaluations, competitive analysis", frontmatter: "`doc-type: research`, `governs`", notes: "Tool evaluations, competitive analysis, findings" },
+  { dir: "docs/council", label: "Council — synthesis, design debates", frontmatter: "`doc-type: council`", notes: "Council synthesis, design debates" },
+  { dir: "docs/guides", label: "Guides — setup, onboarding, reference", frontmatter: "`doc-type: guide`", notes: "Setup, onboarding, reference" },
+  { dir: "reference", label: "Reference — standing reference material (each file's `status:` says if it is current)", frontmatter: "—", notes: "Reference material" },
+];
 
 export interface DocRoutingRow {
   need: string;

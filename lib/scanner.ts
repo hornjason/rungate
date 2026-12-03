@@ -19,7 +19,7 @@ import { resolveConfig } from "./config-loader";
 // instead of drifting apart (#380).
 import { isHarnessItself } from "./harness-identity";
 import { isSpecFile } from "./spec-listing";
-import { hasEntry, regularOrSkipped, scanDocsDirectory } from "./doc-routing";
+import { DOC_CATEGORIES, hasEntry, regularOrSkipped, scanDocsDirectory } from "./doc-routing";
 import { agentTestCommand, testCommandDecision } from "./test-command";
 import { projectStateDerivation, projectStateKeyFileRows } from "./project-state-derivation";
 import type {
@@ -673,14 +673,7 @@ function detectTestCmd(root: string): string {
 // ── Categories ─────────────────────────────────────────────────
 
 function buildCategories(): Category[] {
-  return [
-    { dir: "specs", label: "Specs — success criteria, constraints, requirements", frontmatter: "`doc-type: spec`, `testable`, `governs`", notes: "SCs auto-generate tests" },
-    { dir: "docs/adr", label: "ADRs — architecture decisions", frontmatter: "`doc-type: adr`, `status`, `created`", notes: "Architecture decisions" },
-    { dir: "docs/research", label: "Research — findings, evaluations, competitive analysis", frontmatter: "`doc-type: research`, `governs`", notes: "Tool evaluations, competitive analysis, findings" },
-    { dir: "docs/council", label: "Council — synthesis, design debates", frontmatter: "`doc-type: council`", notes: "Council synthesis, design debates" },
-    { dir: "docs/guides", label: "Guides — setup, onboarding, reference", frontmatter: "`doc-type: guide`", notes: "Setup, onboarding, reference" },
-    { dir: "reference", label: "Reference — historical and inactive docs", frontmatter: "—", notes: "Historical reference" },
-  ];
+  return DOC_CATEGORIES.map(c => ({ ...c }));
 }
 
 // ── Prompt prefix detection ────────────────────────────────────
