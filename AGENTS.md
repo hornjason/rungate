@@ -2,7 +2,7 @@
 doc-type: reference
 status: active
 owner: jason
-updated: 2026-11-04
+updated: 2026-12-03
 ---
 
 # rungate
@@ -76,7 +76,7 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
 - Verify before asserting — try it first, report what actually happened
 - Never fake results or hide failures — if it fails, report it honestly
 - Fix all test failures before reporting done — a green suite is the minimum bar
-- Run full test suite (`bun test`) and show real output — no summaries, no skipped files
+- Before you commit, run the tests your change touches (`bun scripts/agent-test.ts`) and show real output — no summaries. CI's `test` job runs the full suite (`bun test`) on every pull request
 - Fix the source, not the output — fix generator, not generated files
 - Commit all changes before reporting done — uncommitted work is lost work
 - Read PROJECT-STATE.md first on session start — it's the session bridge
@@ -92,8 +92,8 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
 | Create spec | `bun bin/rungate.ts create-spec "title"` |
 | Create SC | `bun bin/rungate.ts create-sc --pattern <name> --params '<json>'` |
 | Re-scaffold | `bun bin/rungate.ts scaffold .` |
+| Tick a criterion | `bun bin/rungate.ts sync-sc-status --dry-run`, then `bun bin/rungate.ts sync-sc-status --only SC-<N>` (the proving test carries the id) |
 | Convert spec | `bun scripts/convert-spec.ts <file> [--dry-run] [--title "..."] [--governs "..."]` |
-
 
 ## Workflow
 - **Repo:** https://github.com/hornjason/rungate

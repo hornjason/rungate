@@ -54,6 +54,7 @@ import {
   buildBaselineScript,
   buildCarryScript,
   buildChangedFilesScript,
+  buildRestoredDiffScript,
   buildCredsRelocateScript,
   buildDisarmScript,
   buildDriftScript,
@@ -81,6 +82,7 @@ import {
 } from "../lib/scaffold/ai-review-step";
 import * as AI_REVIEW_STEP from "../lib/scaffold/ai-review-step";
 import { createCiWorkflows, readHarnessVersion } from "../lib/scaffold/steps";
+import { siblingClosure } from "./helpers/ai-review-scaffold-modules";
 
 /** GitHub's limit, for the failure message: 500 KiB. */
 const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
@@ -344,6 +346,7 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildRestoreScript", script: buildRestoreScript() },
     { name: "buildRoundsScript", script: buildRoundsScript() },
     { name: "buildChangedFilesScript", script: buildChangedFilesScript() },
+    { name: "buildRestoredDiffScript", script: buildRestoredDiffScript() },
     { name: "buildPlanEvidenceScript", script: buildPlanEvidenceScript(version) },
     { name: "buildCarryScript", script: buildCarryScript() },
     { name: "buildPromptStepScript", script: buildPromptStepScript() },
@@ -592,12 +595,21 @@ function ciKeysRead(): { readers: string[]; keys: string[] } {
   return { readers, keys: [...keys].sort() };
 }
 
-const AI_REVIEW_STEP_PATH = join("lib", "scaffold", "ai-review-step.ts");
+/**
+ * Every file of the module, as a stack frame names it: the entry and each
+ * sibling it reaches (#3494). A reader that moves into a sibling is still "in
+ * the module"; attributing by the entry's path alone would count its reads as
+ * the scaffold's own.
+ */
+const AI_REVIEW_MODULE_PATHS = siblingClosure().map(name => join("lib", "scaffold", name));
+
+/** Whether a stack has a frame in any of `paths`. */
+const stackIsInModule = (stack: string, paths: readonly string[]): boolean => paths.some(p => stack.includes(p));
 
 /** A cell's generated workflow, and the `ci` keys the scaffold read while writing it. */
 type Scaffolded = {
   workflow: string;
-  /** Read with `lib/scaffold/ai-review-step.ts` on the stack: by a reader in the module. */
+  /** Read with a file of the `ai-review-step.ts` closure on the stack: by a reader in the module. */
   inModule: Set<string>;
   /** Read with no frame of the module on the stack: by the scaffold itself, for its other lines. */
   outsideModule: Set<string>;
@@ -619,7 +631,7 @@ function scaffold(configText: string): Scaffolded {
   const inModule = new Set<string>();
   const outsideModule = new Set<string>();
   const note = (key: string) =>
-    ((new Error().stack ?? "").includes(AI_REVIEW_STEP_PATH) ? inModule : outsideModule).add(key);
+    (stackIsInModule(new Error().stack ?? "", AI_REVIEW_MODULE_PATHS) ? inModule : outsideModule).add(key);
   const parse = JSON.parse;
   JSON.parse = ((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
     const value = parse(text, reviver);
@@ -760,6 +772,16 @@ describe("#3065: bash reads every emitted script the same with or without its co
       buildAuthDetectStep: parameterNames(buildAuthDetectStep),
       buildReviewRunStep: parameterNames(buildReviewRunStep),
     }).toEqual(EMITTER_PARAMETERS);
+  });
+
+  test("a read from a sibling of the entry is attributed to the module, and the entry alone would miss it (#3494)", () => {
+    const frame = (name: string) => `Error\n    at read (${join("/repo", "lib", "scaffold", name)}:10:3)\n    at scaffold (/repo/lib/scaffold/steps.ts:1:1)`;
+    const entry = join("lib", "scaffold", "ai-review-step.ts");
+    const sibling = join("lib", "scaffold", "ai-review-contract.ts");
+    expect(stackIsInModule(frame("ai-review-contract.ts"), [entry, sibling]), "a closure member's frame").toBe(true);
+    expect(stackIsInModule(frame("ai-review-contract.ts"), [entry]), "the entry-only attribution, which is the defect").toBe(false);
+    expect(stackIsInModule(frame("steps.ts"), [entry, sibling]), "the scaffold's own frame").toBe(false);
+    expect(AI_REVIEW_MODULE_PATHS, "the real closure starts at the entry").toContain(entry);
   });
 
   test("the ci keys the scaffold reads outside the module change no run: body", () => {

@@ -37,6 +37,7 @@ import {
   type BoardSnapshotGitHub,
   type GitSpawn,
   type ProducedSnapshot,
+  unreadPlanNamesOpenIssue,
 } from "../scripts/board-snapshot";
 import {
   GIT_AMBIENT_CONFIG_PREFIX,
@@ -49,7 +50,7 @@ import type { LiveIssue, ProjectFieldReading } from "../lib/live-issues";
 import { CONSUMER_LABEL, verdictMarker, type IssueComment } from "../lib/consumer-triage";
 import { NAMES_NONE } from "../lib/board-mirror";
 import { oneScMentionPattern } from "../lib/sc-ids";
-import { PRODUCE_TIMEOUT_MS, readSnapshotText, takeReadings } from "../scripts/board-conformance";
+import { PRODUCE_TIMEOUT_MS, READINGS, readSnapshotText, takeReading, takeReadings, type BoardSnapshot } from "../scripts/board-conformance";
 
 const ROOT = join(import.meta.dir, "..");
 const SOURCE = readFileSync(join(ROOT, "scripts/board-snapshot.ts"), "utf-8");
@@ -2263,6 +2264,109 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
     });
   });
 
+  /**
+   * #2951: each open issue placed from an accepted ADR row carries that row's
+   * Files cell beside its own "Files this will change". Broken to prove it:
+   * reading the row's files off the issue's own body (the drift then vanishes),
+   * or dropping the unreadable-list gate (a plan that did not parse reads as no
+   * placements) turns the cases below green or red against the wrong thing.
+   */
+  describe("#2951: placedFiles", () => {
+    const filesBody = (...files: string[]) => `## Files this will change\n\n${files.map(f => `- \`${f}\``).join("\n")}\n\n## How we will know\n\nx\n`;
+
+    test("an issue that lists its row's files, one that lists another set, and one with no Files section", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        declareFirstBeforeSecond(dir);
+        const issues = [
+          iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "serves SC-9001\n\n" + filesBody("lib/a.ts") }),
+          iss({ number: 11, title: SECOND, milestone: "Fix Phase 1 — the second one", body: "serves SC-9003\n\n" + filesBody("lib/b.ts", "lib/old.ts") }),
+          iss({ number: 12, title: "an issue no row names", body: "serves SC-9003\n\n" + filesBody("lib/z.ts") }),
+        ];
+        const { gh } = spy(CONFORMANT_LIVE, { issues });
+        const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
+        expect(snap.placedFiles).toEqual([
+          { issue: 10, outcome: FIRST, adr: "docs/adr/ADR-001-fixture.md", rowFiles: ["lib/a.ts"], issueFiles: ["lib/a.ts"] },
+          { issue: 11, outcome: SECOND, adr: "docs/adr/ADR-001-fixture.md", rowFiles: ["lib/b.ts"], issueFiles: ["lib/b.ts", "lib/old.ts"] },
+        ]);
+        // The producer's own population feeds the reading, end to end.
+        const drift = takeReading(READINGS.find(r => r.name === "files-drift")!, snap as unknown as BoardSnapshot);
+        expect(drift.status).toBe("short");
+        expect(drift.offenders.join("\n")).toContain("#11");
+        expect(drift.offenders.join("\n")).toContain("lib/old.ts");
+      });
+    });
+
+    test("a row's slash-less file cannot be compared on either side, so its issue is UNREAD and the reading is unmeasured, never met", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        declareFirstBeforeSecond(dir);
+        const adr = join(dir, "docs", "adr", "ADR-001-fixture.md");
+        writeFileSync(adr, readFileSync(adr, "utf-8").replace("| lib/a.ts |", "| lib/a.ts, AGENTS.md |"));
+        const issues = [iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "serves SC-9001\n\n" + filesBody("lib/a.ts", "AGENTS.md") })];
+        const { gh } = spy(CONFORMANT_LIVE, { issues });
+        const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
+        expect(snap.placedFiles?.[0]?.issueFiles).toBeNull();
+        expect(takeReading(READINGS.find(r => r.name === "files-drift")!, snap as unknown as BoardSnapshot).status).toBe("unmeasured");
+      });
+    });
+
+    test("a successor's 'Not named yet' list is empty and differs from its row; a body with no section at all is null", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        declareFirstBeforeSecond(dir);
+        const issues = [
+          iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "serves SC-9001\n\n## Files this will change\n\nNot named yet.\n\n## How we will know\n\nx\n" }),
+          iss({ number: 11, title: SECOND, milestone: "Fix Phase 1 — the second one", body: "serves SC-9003" }),
+        ];
+        const { gh } = spy(CONFORMANT_LIVE, { issues });
+        const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
+        expect(snap.placedFiles?.map(p => [p.issue, p.issueFiles])).toEqual([[10, []], [11, null]]);
+      });
+    });
+
+    test("an issue with no readable Files section has issueFiles null, never an empty match", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        declareFirstBeforeSecond(dir);
+        const { gh } = spy(CONFORMANT_LIVE, { issues: namingIssues });
+        const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
+        expect(snap.placedFiles?.map(p => [p.issue, p.issueFiles])).toEqual([[10, null], [11, null]]);
+      });
+    });
+
+    test("a row whose issue is closed or was never filed is not placed", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        declareFirstBeforeSecond(dir);
+        const issues = [iss({ number: 10, title: FIRST, state: "CLOSED", milestone: "Fix Phase 0 — the first one", body: "serves SC-9001\n\n" + filesBody("lib/a.ts") })];
+        const { gh } = spy(CONFORMANT_LIVE, { issues });
+        const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
+        expect(snap.placedFiles).toEqual([]);
+      });
+    });
+
+    test("ADRs that cannot be read omit the key, and an unparseable plan naming an open issue does too", async () => {
+      await withSpecsDir(async (dir, at) => {
+        writeBoardConfig(dir, BOARD);
+        declareFirstBeforeSecond(dir);
+        const err = console.error;
+        console.error = () => {};
+        try {
+          const { gh } = spy(CONFORMANT_LIVE, { issues: namingIssues });
+          const broken = { ...gh, readPlans: () => { throw new Error("EACCES: docs/adr"); } };
+          const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], broken);
+          expect("placedFiles" in snap, "an unreadable ADR directory read as no placements").toBe(false);
+          const unparsed = { ...gh, readPlans: () => ({ plans: [], unreadable: [{ path: "docs/adr/ADR-2.md", text: `| x | ${SECOND} | y |` }] }) };
+          const snap2 = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], unparsed);
+          expect("placedFiles" in snap2, "a plan that did not parse and names an open issue read as no placements").toBe(false);
+        } finally {
+          console.error = err;
+        }
+      });
+    });
+  });
+
   // SC-2606. #2239 omitted the key for a one-phase tracker, because one
   // phase states no PHASE order. The plan is what planning declared now, so
   // one phase is a measured reading and carries its declared edge.
@@ -2814,5 +2918,15 @@ describe("#2323 / SC-2752: a criterion an ADR this change accepts plans is plann
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#2951: unreadPlanNamesOpenIssue — an unreadable plan row naming an open issue unreads the file lists even when it declares no dependency", () => {
+  const open = [{ title: "Fix the parser", state: "OPEN" }];
+  const plan = (text: string) => [{ path: "docs/adr/ADR-1.md", text, reason: "x" }] as never;
+  test("a row with empty Blocked by and Blocks still counts; an unrelated plan does not", () => {
+    expect(unreadPlanNamesOpenIssue(plan("| CRC-1 | Fix the parser | lib/a.ts | — | — |\n| bad |"), open)).toBe(true);
+    expect(unreadPlanNamesOpenIssue(plan("| CRC-1 | Another title | lib/a.ts | — | — |"), open)).toBe(false);
+    expect(unreadPlanNamesOpenIssue([], open)).toBe(false);
   });
 });

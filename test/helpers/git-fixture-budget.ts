@@ -192,6 +192,7 @@ export const BUDGET_FLOOR_MS = 120_000;
  * run that supplies no reading reports UNMEASURED rather than passing.
  */
 export const GIT_FIXTURE_SUITES = [
+  "ai-review-changed-files-step.test.ts",
   "ai-review-ignored-reading.test.ts",
   "ai-review-moving-base.test.ts",
   "ai-review-restore-index.test.ts",

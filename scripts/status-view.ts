@@ -128,6 +128,13 @@ export interface HealthLine {
   status: string;
   measured: number;
   target: number;
+  /** #2951: set on a report-only reading, which the producer leaves out of the count. */
+  reportOnly?: boolean;
+}
+
+/** The readings the "board checks" line counts: a report-only one (#2951) is shown by board-conformance and not here. */
+export function countedHealth(rows: readonly HealthLine[]): HealthLine[] {
+  return rows.filter(x => x.reportOnly !== true).map(x => ({ name: x.name, status: x.status, measured: x.measured, target: x.target }));
 }
 
 export interface StatusView {
@@ -863,7 +870,8 @@ function readHealth(root: string): Reading<HealthLine[]> {
     }
     const rows = JSON.parse(readFileSync(out, "utf-8")) as HealthLine[];
     if (!Array.isArray(rows) || rows.length === 0) return unmeasured("board-conformance wrote an empty list of readings");
-    return read(rows.map(x => ({ name: x.name, status: x.status, measured: x.measured, target: x.target })));
+    // #2951: a report-only reading is not a board check that counts.
+    return read(countedHealth(rows));
   } catch (e) {
     return unmeasured(`board-conformance's readings could not be parsed (${(e as Error).message})`);
   } finally {

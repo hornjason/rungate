@@ -15,7 +15,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "os";
 import { join, relative } from "path";
 import { importBindings, parseTsModule, type AstNode } from "../lib/ts-ast";
+import type { BoardMembershipApi } from "../lib/board-membership";
 import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
+
+/** A board that takes every card: these suites read the repo's own board.id, and must never reach the live one (#3485). */
+const NO_BOARD: BoardMembershipApi = { nodeId: async () => "node", addItem: async () => "item" };
 import type { DecomposeGitHub } from "../scripts/plan-issues";
 import {
   ADR_STATUSES,
@@ -779,7 +783,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       const code = await planIssuesMain(
         ["--decompose", p, "--repo", "o/r", ...extra],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       );
       return code;
     } finally {
@@ -812,7 +816,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       return await planIssuesMain(
         ["--decompose", p, "--repo", "o/r", "--project-root", dir, ...extra],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -944,7 +948,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       const code = await planIssuesMain(
         ["--decompose", join(dir, rel), "--repo", "o/r", "--project-root", dir, "--write"],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       );
       expect(code).toBe(0);
       expect(bodies, "nothing was created, so the assertion below is vacuous").toHaveLength(1);
@@ -995,7 +999,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
         await planIssuesMain(
           ["--decompose", join(dir, rel), "--repo", "o/r", "--project-root", dir, "--write"],
           undefined as never,
-          api,
+          api, undefined as never, undefined as never, NO_BOARD,
         ),
       ).toBe(0);
       expect(bodies, "nothing was created, so the assertion below is vacuous").toHaveLength(1);
@@ -1037,7 +1041,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       const code = await planIssuesMain(
         ["--decompose", p, "--repo", "o/r", "--json"],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       );
       expect(code).toBe(REFUSAL_EXIT);
       expect(said.length, "nothing reached stdout, so there is nothing to parse").toBeGreaterThan(0);
@@ -1226,7 +1230,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       await planIssuesMain(
         ["--repair", "a.md", "--decompose", "b.md", "--repo", "o/r"],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       ),
     ).toBe(REFUSAL_EXIT);
   });
@@ -1525,7 +1529,7 @@ describe("SC-2738: --decompose files nothing twice and nothing no spec states", 
       const code = await planIssuesMain(
         ["--decompose", "plan.md", "--repo", "o/r", "--project-root", dir, "--write"],
         undefined as never,
-        gh,
+        gh, undefined as never, undefined as never, NO_BOARD,
       );
       return { code, said: said.join("\n") };
     } finally {
@@ -1711,7 +1715,7 @@ describe("#2339: a plan links rows to existing issues, both directions", () => {
     try {
       const p = join(dir, "plan.md");
       writeFileSync(p, text);
-      const code = await planIssuesMain(["--decompose", p, "--repo", "o/r", ...extra], undefined as never, api);
+      const code = await planIssuesMain(["--decompose", p, "--repo", "o/r", ...extra], undefined as never, api, undefined as never, undefined as never, NO_BOARD);
       return { code, said: said.join("\n") };
     } finally {
       console.log = real.log;
@@ -2336,5 +2340,77 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
     expect(read.length, "no source listed, so this case measured nothing").toBeGreaterThan(100);
     expect(read.filter(r => r.calls > 0).map(r => r.f), "the census found no caller, so it measured nothing").toContain("lib/issue-decomposition.ts");
     expect(read.flatMap(r => r.comparisons.map(c => `${r.f}: ${c}`))).toEqual([]);
+  });
+});
+
+/**
+ * #2951: an accepted ADR's amendment that changes the Files cell of a row whose
+ * outcome is unchanged is reported as its own kind, with the files it added and
+ * dropped. It used to read as `grew` with no rows: placed nothing, said nothing.
+ */
+describe("#2951: adrPlacement reports a changed Files cell as its own kind", () => {
+  const row = (files: string, outcome = "Placed work reaches its issue with the right file list") =>
+    `| SC-9951 | ${outcome} | ${files} | — | — |`;
+  const doc = (...rows: string[]) =>
+    `---\nstatus: accepted\n---\n\n# ADR\n\n## Decomposition\n\n${[...HEAD, ...rows].join("\n")}\n`;
+
+  test("a file added to an unchanged row is `amended`, naming the row, the file and the old set", () => {
+    const p = adrPlacement(doc(row("`lib/a.ts`")), doc(row("`lib/a.ts`, `src/consumer-registry.ts`")));
+    expect(p.kind).toBe("amended");
+    expect(p.rows, "a changed Files cell is not a new row to place").toEqual([]);
+    expect(p.amended).toEqual([
+      {
+        criterion: "SC-9951",
+        outcome: "Placed work reaches its issue with the right file list",
+        was: ["lib/a.ts"],
+        now: ["lib/a.ts", "src/consumer-registry.ts"],
+      },
+    ]);
+  });
+
+  test("a dropped file and a reorder: dropped is reported, a reorder alone is nothing", () => {
+    const dropped = adrPlacement(doc(row("`lib/a.ts`, `lib/b.ts`")), doc(row("`lib/a.ts`")));
+    expect(dropped.kind).toBe("amended");
+    expect(dropped.amended?.[0]?.now).toEqual(["lib/a.ts"]);
+    const reordered = adrPlacement(doc(row("`lib/a.ts`, `lib/b.ts`")), doc(row("`lib/b.ts`, `lib/a.ts`")));
+    expect(reordered.amended, "same set in another order is no drift").toBeUndefined();
+  });
+
+  test("a new row beside an amended one stays `grew`, and still reports the amendment", () => {
+    const p = adrPlacement(
+      doc(row("`lib/a.ts`")),
+      doc(row("`lib/a.ts`, `lib/c.ts`"), row("`lib/n.ts`", "A second row nobody has placed yet at all")),
+    );
+    expect(p.kind).toBe("grew");
+    expect(p.rows.map(r => r.outcome)).toEqual(["A second row nobody has placed yet at all"]);
+    expect(p.amended?.map(a => a.criterion)).toEqual(["SC-9951"]);
+  });
+
+  test("a Files edit with a Criterion or Blocks edit on the same line stays `grew`", () => {
+    const before = doc(row("`lib/a.ts`"));
+    const crit = adrPlacement(before, doc(row("`lib/a.ts`, `lib/b.ts`").replace("SC-9951", "SC-9952")));
+    expect(crit.kind).toBe("grew");
+    expect(crit.amended).toBeUndefined();
+    const blocksHead = [HEAD[0]!.replace(/\|\s*$/, "| Blocks |"), HEAD[1]! + "---|", ];
+    const withBlocks = (files: string, blocks: string) =>
+      `---\nstatus: accepted\n---\n\n# ADR\n\n## Decomposition\n\n${[...blocksHead, row(files).replace(/\|\s*$/, `| ${blocks} |`)].join("\n")}\n`;
+    const b = adrPlacement(withBlocks("`lib/a.ts`", "#12"), withBlocks("`lib/a.ts`, `lib/b.ts`", "#13"));
+    expect(b.kind).toBe("grew");
+    expect(b.amended).toBeUndefined();
+  });
+
+  test("an edit to another cell stays `grew` with no rows, as before, and reports no amendment", () => {
+    const before = doc(row("`lib/a.ts`"));
+    const after = before.replace("| — | — |", "| Phase 2 | — |");
+    const p = adrPlacement(before, after);
+    expect(p.kind).toBe("grew");
+    expect(p.rows).toEqual([]);
+    expect(p.amended).toBeUndefined();
+  });
+
+  test("an unchanged table is `none`, and an ADR accepted by this change reports no amendment", () => {
+    expect(adrPlacement(doc(row("`lib/a.ts`")), doc(row("`lib/a.ts`")))).toEqual({ kind: "none", rows: [] });
+    const proposed = doc(row("`lib/a.ts`")).replace("accepted", "proposed");
+    expect(adrPlacement(proposed, doc(row("`lib/z.ts`"))).kind).toBe("accepted");
   });
 });

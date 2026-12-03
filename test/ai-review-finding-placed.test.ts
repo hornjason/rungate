@@ -126,7 +126,7 @@ describe("findings that were never posted are placed on the first changed file (
     const post: AiReviewThreadPoster = async req => (sent.push(req.path), { ok: true });
     const r = await postReviewThreads(reading, post, keyFor);
     expect(sent).toEqual([]);
-    expect(r.outcome).toBe("NOTHING_TO_POST");
+    expect(r.outcome).toBe("FAILED");
     const named = r.detail.filter(l => l.startsWith("not posted:"));
     expect(named).toHaveLength(2);
     expect(named.some(l => l.includes("Every caller repeats the same parse"))).toBe(true);

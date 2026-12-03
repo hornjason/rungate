@@ -12,6 +12,7 @@ import { join } from "path";
 import type { ProjectScan } from "./types";
 import { OWNED_FILES, ownedFilesTable } from "../scaffold/owned-files";
 import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/process-rules";
+import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
 import { commandRoutingTable } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
 import { typecheckDecision } from "../typescript-project";
@@ -163,7 +164,18 @@ export function generateAgentsMd(scan: ProjectScan, today: string = localCalenda
   // #2707. With `dev.agentTestCmd` set, agents run the tests their change
   // touches and CI's `test` job runs the full suite; unset, the line is the
   // one every project has always had.
-  const testRule = agentTestCmd
+  //
+  // #3154: a value starting `prose:` is guidance, not a command, and is
+  // rendered with no code span so an agent is never handed a line to paste
+  // that cannot run as written.
+  // A bare `prose:` names nothing, so it is unset, like a blank value (#2707).
+  const bareProse = agentTestCmd?.startsWith("prose:") && agentTestCmd.slice("prose:".length).trim() === "";
+  const proseGuide = agentTestCmd?.startsWith("prose:") ? agentTestCmd.slice("prose:".length).trim() : null;
+  const testRule = bareProse
+    ? `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`
+    : proseGuide
+    ? `- Before you commit, run the tests your change touches: ${proseGuide}. Show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
+    : agentTestCmd
     ? `- Before you commit, run the tests your change touches (\`${agentTestCmd}\`) and show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
     : `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`;
 
@@ -306,8 +318,8 @@ ${testRule}
 | Conformity | \`bun test test/scaffold-conformity.test.ts\` |
 | Create spec | \`${cli("create-spec", ' "title"')}\` |
 | Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
-| Re-scaffold | \`${cli("scaffold", " .")}\` |${convertSpecRow}${installSection}
-${consumerSection}
+| Re-scaffold | \`${cli("scaffold", " .")}\` |
+| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
 
 ## Workflow
 ${repoLine}${makeTargets}
@@ -493,6 +505,10 @@ ${commandRoutingTable()}
     filename: ALIGNMENT_PROCESS_RULE_FILE,
     content: alignmentProcessRule({ scoped: isHarnessItself(scan.root) }),
   });
+
+  // #2894, ADR-028, SC-2817: what a consumer's adapter owes the feature map.
+  // Scoped to the manifest — `lib/scaffold/feature-map-step.ts`.
+  rules.push({ filename: FEATURE_MAP_RULE_FILE, content: featureMapRule(cliPrefix) });
 
   rules.push({
     filename: "harness-managed.md",
