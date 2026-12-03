@@ -959,15 +959,35 @@ function decompositionTableLines(text: string): string[] {
   return tableBody(lines, start).map(b => b.line.trim());
 }
 
+/** One placed row whose Files cell changed — #2951. */
+export interface AmendedRow {
+  criterion: string;
+  outcome: string;
+  /** The Files cell before the change, in the order it was written. */
+  was: string[];
+  /** The Files cell now. */
+  now: string[];
+}
+
+/** The same set of paths, in any order. */
+export function sameFileSet(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every(f => right.has(f));
+}
+
 /** What a change to one ADR gives its plan to place (#2366). */
 export interface AdrPlacement {
   /**
    * `accepted`: this change accepted it, so every row is placed (SC-2738).
    * `grew`: accepted before and after, and its table gained a line, so the
-   * new rows are placed. `none`: anything else, including an edit to an
+   * new rows are placed. `amended` (#2951): accepted before and after, and
+   * the only change is the Files cell of a row whose outcome is unchanged:
+   * nothing is placed, and {@link AdrPlacement.amended} says what moved.
+   * `none`: anything else, including an edit to an
    * accepted ADR that adds no row, which is SC-2738's case unchanged.
    */
-  kind: "accepted" | "grew" | "none" | "unmeasured";
+  kind: "accepted" | "grew" | "amended" | "none" | "unmeasured";
   /**
    * The parsed rows to place. For `grew`, only rows whose outcome the earlier
    * text did not have: the outcome becomes the issue title, and `decompose`
@@ -976,6 +996,13 @@ export interface AdrPlacement {
    * `grew`, so the plan is run and `decompose` refuses that row out loud.
    */
   rows: DecompositionRow[];
+  /**
+   * #2951: rows accepted before and after whose outcome is unchanged and whose
+   * Files cell is a different SET of paths. Present only when there is one, so
+   * a placement with none is the same bytes it always was. It rides on `grew`
+   * too, when the same change also adds a row.
+   */
+  amended?: AmendedRow[];
   /**
    * `unmeasured` only (#2955): the ADR now declares a status none of the
    * readers knows, so nothing is placed, and this says why, naming the value,
@@ -1018,8 +1045,50 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
     return left === 0;
   });
   if (!added) return { kind: "none", rows: [] };
-  const titled = new Set(parseDecompositionPlan(before).rows.map(r => r.outcome));
-  return { kind: "grew", rows: parseDecompositionPlan(after).rows.filter(r => !titled.has(r.outcome)) };
+  const was = parseDecompositionPlan(before).rows;
+  const titled = new Set(was.map(r => r.outcome));
+  const afterRows = parseDecompositionPlan(after).rows;
+  const rows = afterRows.filter(r => !titled.has(r.outcome));
+  // #2951: a row the earlier text had under the same outcome, with a different
+  // set of files. Its title is filed already, so `decompose` skips it and the
+  // issue keeps the old list: the row-level list is exposed here for a caller to print;
+  // today the report that stops it being silent is `files-drift` in
+  // board-conformance, which reads the issue against the row. Nothing in
+  // plan-issues or decompose prints `amended` yet.
+  const wasByOutcome = new Map(was.map(r => [r.outcome, r]));
+  const amended: AmendedRow[] = [];
+  const amendedLines: string[] = [];
+  const afterLines = after.split("\n");
+  for (const r of afterRows) {
+    const earlier = wasByOutcome.get(r.outcome);
+    if (earlier === undefined || sameFileSet(earlier.files, r.files)) continue;
+    // A row whose Criterion, Milestone, Blocked-by or Blocks changed with its
+    // Files stays `grew`: only a Files-only edit is a pure amendment.
+    const setKey = (a: readonly string[] | undefined) => [...(a ?? [])].sort().join("\n");
+    if (
+      earlier.criterion !== r.criterion ||
+      earlier.milestone !== r.milestone ||
+      setKey(earlier.blockedBy) !== setKey(r.blockedBy) ||
+      setKey(earlier.blocks) !== setKey(r.blocks)
+    ) continue;
+    amended.push({ criterion: r.criterion, outcome: r.outcome, was: [...earlier.files], now: [...r.files] });
+    amendedLines.push((afterLines[r.line - 1] ?? "").trim());
+  }
+  // The kind is `amended` only when the amended rows' own lines are ALL the
+  // table gained: a line they do not explain (a new row the parser rejects, a
+  // milestone edit) keeps the old `grew`, so its plan still runs and says why.
+  const unexplained = [...decompositionTableLines(after)];
+  for (const l of decompositionTableLines(before)) {
+    const at = unexplained.indexOf(l);
+    if (at !== -1) unexplained.splice(at, 1);
+  }
+  for (const l of amendedLines) {
+    const at = unexplained.indexOf(l);
+    if (at !== -1) unexplained.splice(at, 1);
+  }
+  const extra = amended.length > 0 ? { amended } : {};
+  if (rows.length === 0 && unexplained.length === 0 && amended.length > 0) return { kind: "amended", rows: [], ...extra };
+  return { kind: "grew", rows, ...extra };
 }
 
 /** The author associations whose closed issue may stand for a plan's row. */

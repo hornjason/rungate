@@ -93,7 +93,7 @@ import {
 import { ciSetupStep } from "../ci-setup-step";
 import { DEFAULT_PROFILE, isRuleIncluded, type ScaffoldProfile } from "./profiles";
 import { referencedPaths } from "../agents-md-refs";
-import { scanDocsDirectory } from "../doc-routing";
+import { DOC_CATEGORIES, scanDocsDirectory } from "../doc-routing";
 import { agentTestCommand, inferredTestCommand, testCommandDecision } from "../test-command";
 import { declaredBunVersion, setupBunEnv, setupBunWith } from "../bun-version";
 import { NON_SPEC_FILES, codeMapUnreferenced, unlistedSpecs } from "../spec-listing";
@@ -363,11 +363,14 @@ export function injectEnvironmentSection(root: string, actions: string[]): void 
 
   const lines: string[] = [];
   if (harness.dev) {
-    lines.push("**Dev:**");
-    if (harness.dev.start) lines.push(`- Start: \`${harness.dev.start}\``);
-    if (harness.dev.apiBase) lines.push(`- API: ${harness.dev.apiBase}`);
-    if (harness.dev.uiBase) lines.push(`- UI: ${harness.dev.uiBase}`);
-    if (harness.dev.testCmd) lines.push(`- Test: \`${harness.dev.testCmd}\``);
+    // #3154: a `dev` block that only carries `agentTestCmd` (rungate's own)
+    // has no server to describe; a header with nothing under it is noise.
+    const devLines: string[] = [];
+    if (harness.dev.start) devLines.push(`- Start: \`${harness.dev.start}\``);
+    if (harness.dev.apiBase) devLines.push(`- API: ${harness.dev.apiBase}`);
+    if (harness.dev.uiBase) devLines.push(`- UI: ${harness.dev.uiBase}`);
+    if (harness.dev.testCmd) devLines.push(`- Test: \`${harness.dev.testCmd}\``);
+    if (devLines.length > 0) lines.push("**Dev:**", ...devLines);
   }
   if (harness.prod) {
     const prodLines: string[] = [];
@@ -518,7 +521,7 @@ export function generateAgentsMdContent(
   const refEntries: RefFile[] = [];
   if (existsSync(refDir)) {
     for (const f of readdirSorted(refDir)) {
-      refEntries.push({ file: f, what: "Historical reference" });
+      refEntries.push({ file: f, what: "Reference material" });
     }
   }
 
@@ -537,14 +540,7 @@ export function generateAgentsMdContent(
 
   // Scan docs/ for routing
   const docsDir = join(projectPath, "docs");
-  const categories = [
-    { dir: "specs", label: "Specs — success criteria, constraints, requirements", frontmatter: "`doc-type: spec`, `testable`, `governs`", notes: "SCs auto-generate tests" },
-    { dir: "docs/adr", label: "ADRs — architecture decisions", frontmatter: "`doc-type: adr`, `status`, `created`", notes: "Architecture decisions" },
-    { dir: "docs/research", label: "Research — findings, evaluations, competitive analysis", frontmatter: "`doc-type: research`, `governs`", notes: "Tool evaluations, competitive analysis, findings" },
-    { dir: "docs/council", label: "Council — synthesis, design debates", frontmatter: "`doc-type: council`", notes: "Council synthesis, design debates" },
-    { dir: "docs/guides", label: "Guides — setup, onboarding, reference", frontmatter: "`doc-type: guide`", notes: "Setup, onboarding, reference" },
-    { dir: "reference", label: "Reference — historical and inactive docs", frontmatter: "—", notes: "Historical reference" },
-  ];
+  const categories = DOC_CATEGORIES.map(c => ({ ...c }));
 
   const rootDocIntents: Record<string, string> = {
     "ARCHITECTURE.md": "System architecture and design principles",

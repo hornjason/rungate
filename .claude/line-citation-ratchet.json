@@ -75,7 +75,7 @@
       "broken": 19,
       "unmeasured": 2,
       "anchors": 0,
-      "note": "reference/ is historical and inactive by routing. Its citations describe a tree that has moved a long way; qualifying them would make them resolvable without making them true."
+      "note": "This file is an extraction spec written against an older tree. Its citations describe a tree that has moved a long way; qualifying them would make them resolvable without making them true."
     },
     "specs/CONFIG-DIRECTORY-STRUCTURE-SPEC.md": {
       "broken": 0,

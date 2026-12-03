@@ -60,6 +60,7 @@ import {
   AI_REVIEW_RUNS,
   AI_REVIEW_ACTION_INVOCATIONS,
 } from "../lib/scaffold/ai-review-step";
+import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 import { stubBunxAbsent } from "./helpers/stub-bunx";
 
 /**
@@ -71,8 +72,8 @@ import { stubBunxAbsent } from "./helpers/stub-bunx";
 const FIXTURE_VERSION = "0.0.0-fixture";
 
 
-const SOURCE_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
-const source = readFileSync(SOURCE_PATH, "utf-8");
+// The closure, not the one file: code that moves into a sibling stays in view (#3191).
+const source = closureText();
 
 const FIXTURE_CI = {
   runner: "ubuntu-latest",
@@ -143,10 +144,11 @@ describe("AC-2: the turn budget is declared once and interpolated", () => {
           `lib/scaffold/ai-review-step.ts`,
       );
     }
-    const dir = scratchDir("ai-review-turns-mutant-");
-    const path = join(dir, "ai-review-step.ts");
-    writeFileSync(path, source.replace(needle, `export const AI_REVIEW_MAX_TURNS = ${SENTINEL};`));
-    const mutant = (await import(path)) as {
+    const copy = writeMutantClosure({
+      mutate: s => s.replace(needle, `export const AI_REVIEW_MAX_TURNS = ${SENTINEL};`),
+      dir: scratchDir("ai-review-turns-mutant-"),
+    });
+    const mutant = (await import(copy.entry)) as {
       aiReviewClaudeArgs: (v: VertexCiDecision) => string;
     };
 
