@@ -1164,6 +1164,15 @@
       "issue": 3448
     },
     {
+      "owner": "w/3227-rg-w146",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "scripts/audit-closing-references.ts",
+        "test/closing-reference-audit.test.ts"
+      ],
+      "issue": 3227
+    },
+    {
       "owner": "w/3118-rg-w156",
       "paths": [
         "lib/bun-audit.ts",
