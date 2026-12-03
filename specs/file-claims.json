@@ -1710,7 +1710,6 @@
       "issue": 3512
     },
     {
-<<<<<<< HEAD
       "owner": "w/3536-rg-w264",
       "paths": [
         "evals/ai-review-control/clean-pr-score.ts",
@@ -1744,8 +1743,8 @@
       "issue": 3546
     },
     {
-=======
->>>>>>> origin/main
+    },
+    {
       "owner": "w/3542-rg-w265",
       "paths": [
         "scripts/release-rehearsal-read.ts",
