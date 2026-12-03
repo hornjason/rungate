@@ -55,7 +55,8 @@
  * measurement, and for the declared deviation from the spec it rests on.
  */
 import { readFileSync, realpathSync, statSync } from "fs";
-import { isAbsolute, resolve, sep } from "path";
+import { spawnSync } from "child_process";
+import { isAbsolute, normalize, resolve, sep } from "path";
 
 import {
   AI_REVIEW_PRIOR_MEASURED,
@@ -82,7 +83,12 @@ import type {
   PopulationOwedReading,
   PopulationThread,
 } from "./scaffold/ai-review-findings";
-import { findingsUnanswered, populationOwed, type AiReviewRecurrenceGate } from "./scaffold/ai-review-findings";
+import {
+  findingsUnanswered,
+  populationOwed,
+  type AiReviewRecurrenceGate,
+  type CitedLines,
+} from "./scaffold/ai-review-findings";
 import { classInstancesOf, findingRecurrence, recurrenceNotice, threadClassFrom, threadSummary } from "./finding-recurrence";
 
 /** What the gate reads, so a test can drive it without a filesystem. */
@@ -369,11 +375,15 @@ export function suppressionCheckoutRoot(
 export function productionSuppression(
   threadsPath: string | undefined,
   root: string,
+  env: Record<string, string | undefined> = process.env,
 ): {
   gate: AiReviewSuppressionGate | null;
   lineTextFor: (finding: ReviewFinding) => string | undefined;
-  /** #1883: the same bounded reader's lines, for counting a finding's population search. */
-  linesOf: (file: string) => readonly string[] | null;
+  /**
+   * #1883: the same bounded reader's lines, for counting a finding's population search.
+   * CRC-B4 (#3546): carries the base-ref reader as `atBase` and the two commits as `revisions`.
+   */
+  linesOf: CitedLines;
   /** CRC-N7 (#1818): the class threads that still owe a population, from the same list; `null` when none is plumbed. */
   populationOwed: PopulationOwedReading | null;
   /** CRC-B8 (#2832): the finding threads no person answered, from the same list; `null` when none is plumbed. */
@@ -382,6 +392,16 @@ export function productionSuppression(
   recurrence: AiReviewRecurrenceGate | null;
 } {
   const reader = checkoutLineReader(root);
+  // CRC-B4 (#3546): the base read, from the ref the restore step fetched. The
+  // runner names the pull request's base in GITHUB_BASE_REF and no repository
+  // setting can; a merge-group run has none, so it reads no base and nothing
+  // is demoted there.
+  const baseReader = baseRefLineReader(root, env.GITHUB_BASE_REF ?? "");
+  const citedLines: CitedLines = Object.assign((file: string) => reader.linesOf(file), {
+    atBase: baseReader.linesOf,
+    atHead: baseReader.headLinesOf,
+    revisions: baseReader.revisions,
+  });
   const owed = threadsPath === undefined || threadsPath === "" ? null : populationOwedFromThreads(readOrNull(threadsPath));
   const unanswered =
     threadsPath === undefined || threadsPath === "" ? null : findingsUnansweredFromThreads(readOrNull(threadsPath));
@@ -397,7 +417,7 @@ export function productionSuppression(
           lineTextFor: reader.lineTextFor,
           anchorOccurrences: reader.occurrencesOf,
         });
-  return { gate, lineTextFor: reader.lineTextFor, linesOf: reader.linesOf, populationOwed: owed, findingsUnanswered: unanswered, recurrence };
+  return { gate, lineTextFor: reader.lineTextFor, linesOf: citedLines, populationOwed: owed, findingsUnanswered: unanswered, recurrence };
 }
 
 /**
@@ -504,6 +524,76 @@ export function checkoutLineText(root: string): (finding: ReviewFinding) => stri
  */
 /** #1883: a cited file larger than this is not read. Source files are far smaller. */
 export const CITED_FILE_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * CRC-B4 (#3546): a cited file's lines AT THE BASE REF, never from the checkout.
+ *
+ * The review runs on the head checkout, so anything read from the working tree
+ * is text the branch under review wrote. The base is read out of the object
+ * database by commit id: `refs/remotes/origin/<base>` was fetched by the
+ * restore step, and a branch's commits cannot move it. A name that occurs at
+ * the base and not at the head is code this pull request removed, which is a
+ * finding about the diff and must keep blocking.
+ *
+ * `null` for every state that is not "the file was read at the base": no base
+ * named (a merge-group run), a ref that does not resolve, a path that is not
+ * in the base (a file this pull request adds), a path that escapes the tree,
+ * a file over the cap. The caller reads `null` as UNMEASURED, never as absent.
+ * The ref and the path are validated before they reach git, so neither can
+ * spell an option.
+ */
+export function baseRefLineReader(
+  root: string,
+  baseRef: string,
+): {
+  linesOf: (file: string) => readonly string[] | null;
+  /** The same file at the head commit, from the object database. */
+  headLinesOf: (file: string) => readonly string[] | null;
+  revisions: { head: string | null; base: string | null };
+} {
+  const git = (...args: string[]): string | null => {
+    const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", maxBuffer: CITED_FILE_MAX_BYTES + 1024 });
+    return r.status === 0 && typeof r.stdout === "string" ? r.stdout : null;
+  };
+  const name = baseRef.replace(/^refs\/heads\//, "");
+  const nameOk = /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(name) && !name.includes("..");
+  const rev = (spec: string): string | null => {
+    const out = git("rev-parse", "--verify", "--quiet", `${spec}^{commit}`);
+    const sha = out?.trim() ?? "";
+    return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+  };
+  // The base is the first parent of the merge commit under review when the
+  // clone holds it: that is the base the merge was built on, and it cannot move
+  // while the job runs. A shallow checkout has no such parent, and then the
+  // fetched tip is read (it may have moved; an identical removal landing on the
+  // base meanwhile is the residual).
+  const headSha = rev("HEAD");
+  const parents = (git("rev-list", "--parents", "-n", "1", "HEAD") ?? "").trim().split(/\s+/);
+  const builtOn = parents.length === 3 ? rev(`${parents[1]}`) : null;
+  const baseSha = nameOk ? (builtOn ?? rev(`refs/remotes/origin/${name}`)) : null;
+  const readerAt = (sha: string | null) => {
+    const cache = new Map<string, string[] | null>();
+    return (file: string): string[] | null => {
+      if (sha === null || typeof file !== "string" || file === "" || file.includes("\0") || isAbsolute(file)) return null;
+      const path = normalize(file).split(sep).join("/");
+      if (path === ".." || path.startsWith("../") || path.startsWith("-") || path === ".") return null;
+      if (!cache.has(path)) {
+        // A regular file only: a symlink's blob is its target's NAME, and a
+        // gitlink is no file. Either read as text would count the wrong thing.
+        const entry = git("ls-tree", "-z", sha, "--", path) ?? "";
+        const regular = /^100[0-9]{3} blob /.test(entry);
+        const size = regular ? Number((git("cat-file", "-s", `${sha}:${path}`) ?? "").trim()) : NaN;
+        const text = Number.isInteger(size) && size <= CITED_FILE_MAX_BYTES ? git("cat-file", "blob", `${sha}:${path}`) : null;
+        cache.set(path, text === null ? null : text.split("\n"));
+      }
+      return cache.get(path) ?? null;
+    };
+  };
+  const linesOf = readerAt(baseSha);
+  const headLinesOf = readerAt(headSha);
+  return { linesOf, headLinesOf, revisions: { head: headSha, base: baseSha } };
+}
+
 
 export function checkoutLineReader(root: string): {
   lineTextFor: (finding: ReviewFinding) => string | undefined;

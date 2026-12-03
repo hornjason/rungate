@@ -228,6 +228,6 @@ describe("the production path emits the key, not just the library", () => {
     expect(
       src,
       "and anchor it on the SAME line text the suppression gate reads, or the two key in different namespaces",
-    ).toContain("const { gate: suppress, lineTextFor } = productionSuppression(");
+    ).toContain("const { gate: suppress, lineTextFor, linesOf } = productionSuppression(");
   });
 });

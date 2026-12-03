@@ -1438,6 +1438,15 @@
       "issue": 3515
     },
     {
+      "owner": "w/3464-rg-w174",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-json.test.ts"
+      ],
+      "issue": 3464
+    },
+    {
       "owner": "w/3494-rg-w180",
       "paths": [
         "test/ai-review-workflow-size.test.ts",
@@ -1457,6 +1466,19 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 3472
+    },
+    {
+      "owner": "w/2905-rg-w172",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "lib/issue-filing-gate.ts",
+        "lib/criterion-successor.ts",
+        "scripts/plan-issues.ts",
+        "test/adr-accepted-workflow.test.ts",
+        "test/issue-decomposition.test.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 2905
     },
     {
       "owner": "w/3474-rg-w177",
@@ -1570,6 +1592,42 @@
       "issue": 3475
     },
     {
+      "owner": "w/3517-rg-w193",
+      "paths": [
+        "lib/package-closure.ts",
+        "lib/package-boundaries.ts",
+        "lib/text-path-scan.ts",
+        "lib/affected-tests.ts",
+        "lib/text-dependents.ts",
+        "config/package-closure-acknowledged.json",
+        "test/package-closure.test.ts",
+        "test/package-boundaries.test.ts",
+        "test/publish-window.test.ts",
+        "test/behavioral-sc-ratchet.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3517
+    },
+    {
+      "owner": "w/3539-rg-w232",
+      "paths": [
+        "lib/package-closure.ts",
+        "lib/text-path-scan.ts",
+        "lib/text-dependents.ts",
+        "lib/affected-tests.ts",
+        "lib/package-boundaries.ts",
+        "test/package-closure.test.ts",
+        "test/package-boundaries.test.ts",
+        "test/package-dispatch.test.ts",
+        "test/publish-window.test.ts",
+        "config/package-closure-acknowledged.json",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/behavioral-unmeasured-census.test.ts"
+      ],
+      "issue": 3539
+    },
+    {
       "owner": "w/3534-rg-w231",
       "paths": [
         "lib/ai-review-threads.ts",
@@ -1578,28 +1636,6 @@
         "test/ai-review-threads.test.ts"
       ],
       "issue": 3534
-    },
-    {
-      "owner": "w/3464-rg-w174",
-      "paths": [
-        "lib/work-status.ts",
-        "scripts/work-status.ts",
-        "test/work-status-json.test.ts"
-      ],
-      "issue": 3464
-    },
-    {
-      "owner": "w/2905-rg-w172",
-      "paths": [
-        "lib/issue-decomposition.ts",
-        "lib/issue-filing-gate.ts",
-        "lib/criterion-successor.ts",
-        "scripts/plan-issues.ts",
-        "test/adr-accepted-workflow.test.ts",
-        "test/issue-decomposition.test.ts",
-        "test/criterion-successor.test.ts"
-      ],
-      "issue": 2905
     },
     {
       "owner": "w/3517-second-walk",
@@ -1625,16 +1661,6 @@
         "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
       ],
       "issue": 3524
-    },
-    {
-      "owner": "w/3548-rg-w258",
-      "paths": [
-        "hooks/IssueCloseGuard.hook.ts",
-        "hooks/lib/close-account.ts",
-        "test/issue-close-guard-fail-closed.test.ts",
-        "test/issue-close-guard-account.test.ts"
-      ],
-      "issue": 3548
     },
     {
       "owner": "w/3283-rg-w150",
@@ -1684,6 +1710,27 @@
       "issue": 3512
     },
     {
+      "owner": "w/3542-rg-w265",
+      "paths": [
+        "scripts/release-rehearsal-read.ts",
+        "test/release-rehearsal-read.test.ts",
+        "docs/guides/RELEASING.md",
+        ".claude/spec-write-opaque-ratchet.json",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3542
+    },
+    {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
+    },
+    {
       "owner": "w/3119-rg-w224",
       "paths": [
         "lib/scaffold/intake-workflow.ts",
@@ -1719,51 +1766,30 @@
       "issue": 3547
     },
     {
-      "owner": "w/3517-rg-w193",
+      "owner": "w/3157-rg-w230",
       "paths": [
-        "lib/package-closure.ts",
-        "lib/package-boundaries.ts",
-        "lib/text-path-scan.ts",
-        "lib/affected-tests.ts",
-        "lib/text-dependents.ts",
-        "config/package-closure-acknowledged.json",
-        "test/package-closure.test.ts",
-        "test/package-boundaries.test.ts",
-        "test/publish-window.test.ts",
-        "test/behavioral-sc-ratchet.test.ts",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+        "lib/branch-protection.ts",
+        "lib/conformity.ts",
+        "lib/scaffold/human-steps.ts",
+        "test/branch-protection-gate.test.ts",
+        "test/human-steps.test.ts",
+        "test/ai-review-workflow.test.ts"
       ],
-      "issue": 3517
+      "issue": 3157
     },
     {
-      "owner": "w/3539-rg-w232",
+      "owner": "w/3546-rg-w241",
       "paths": [
-        "lib/package-closure.ts",
-        "lib/text-path-scan.ts",
-        "lib/text-dependents.ts",
-        "lib/affected-tests.ts",
-        "lib/package-boundaries.ts",
-        "test/package-closure.test.ts",
-        "test/package-boundaries.test.ts",
-        "test/package-dispatch.test.ts",
-        "test/publish-window.test.ts",
-        "config/package-closure-acknowledged.json",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
-        "test/behavioral-sc-ratchet.test.ts",
-        "test/behavioral-unmeasured-census.test.ts"
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "lib/ai-review-jury.ts",
+        "lib/issue-filing-gate.ts",
+        "scripts/ai-review-findings.ts",
+        "scripts/ai-review-threads.ts",
+        "test/ai-review-identifier-precheck.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
-      "issue": 3539
-    },
-    {
-      "owner": "w/3542-rg-w265",
-      "paths": [
-        "scripts/release-rehearsal-read.ts",
-        "test/release-rehearsal-read.test.ts",
-        "docs/guides/RELEASING.md",
-        ".claude/spec-write-opaque-ratchet.json",
-        "test/release-guard.test.ts"
-      ],
-      "issue": 3542
+      "issue": 3546
     }
   ]
 }
