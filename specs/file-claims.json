@@ -1682,6 +1682,14 @@
         ".claude/commands/work-loop.md"
       ],
       "issue": 3512
+    },
+    {
+      "owner": "w/3536-rg-w264",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3536
     }
   ]
 }
