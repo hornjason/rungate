@@ -1337,6 +1337,9 @@ export function budgetKeyFor(
   // or after a sibling `export GH_REPO=…` the target is unknown, the same
   // reading `criteriaForTarget` makes (#3449).
   if (target === null) return how.directGh === false ? null : checkoutOrigin;
+  // A GitHub API placeholder (`{owner}/{repo}`) is not a repository name: it
+  // would mint a bucket of its own beside the real one (#3449, round 1).
+  if (/[{}]/.test(target)) return null;
   return repoSlug(ghRepoTarget(target));
 }
 
@@ -1451,7 +1454,11 @@ export const INTENT_PENDING = "INTENT_PENDING" satisfies WithheldBy;
 export function unresolvedTargetReason(repo: string | null, opaque: boolean): string {
   return (
     `The repository this filing lands in could not be named (${
-      opaque ? "a GraphQL createIssue names it by an opaque repositoryId" : `\`--repo ${repo}\``
+      opaque
+        ? "a GraphQL createIssue names it by an opaque repositoryId"
+        : repo === null
+          ? "the clause names no `--repo`, and runs behind a wrapper or a sibling `GH_REPO`"
+          : `\`--repo ${repo}\``
     }), so the repository's daily budget cannot be counted. File it with \`gh issue create --repo OWNER/REPO\`.`
   );
 }

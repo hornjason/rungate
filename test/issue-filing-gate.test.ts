@@ -4393,6 +4393,13 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(r.refusal ?? "", "the refusal says why").toContain(unresolvedTargetReason(null, true).slice(0, 60));
   });
 
+  test("FG-324: budgetKeyFor names no repository for an API placeholder or a no-repo clause behind a wrapper (#3449)", () => {
+    expect(budgetKeyFor("{owner}/{repo}", "acme/app")).toBeNull();
+    expect(budgetKeyFor("acme/app", "other/x")).toBe("acme/app");
+    expect(budgetKeyFor(null, "acme/app", { directGh: false })).toBeNull();
+    expect(unresolvedTargetReason(null, false)).not.toContain("null");
+  });
+
   test("FG-316: the repository budget is the 24h window, and a released reservation gives its place back", async () => {
     const spent: FilingLedgerRow[] = [];
     for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
