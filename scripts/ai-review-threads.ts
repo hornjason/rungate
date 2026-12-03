@@ -37,6 +37,7 @@ import {
   AI_REVIEW_PR_IS_FORK_VAR,
   aiReviewThreadsExitCode,
   postReviewThreads,
+  pendingReviewIds,
   prIsForkReading,
   refusalFrom,
   threadsDetailLines,
@@ -44,6 +45,7 @@ import {
   unreasonedReport,
   unreasonedResolutions,
   type AiReviewThreadPoster,
+  type AiReviewPendingClearer,
   type AiReviewPullCommenter,
   type AiReviewThreadResponse,
 } from "../lib/ai-review-threads";
@@ -236,7 +238,34 @@ try {
       `GitHub refuses at the file has no fallback this round`,
   );
 }
-const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment);
+// #3534: a pending review this identity holds blocks every post. Listed to its
+// author only, so what comes back is this job's own; `pendingReviewIds` keeps
+// the PENDING ones and nothing else, so this round's COMMENTED posts are safe.
+const clearPending: AiReviewPendingClearer = async () => {
+  try {
+    const ids: number[] = [];
+    for (let page = 1; ; page++) {
+      const { data } = await client.rest.pulls.listReviews({
+        owner: parsed.owner,
+        repo: parsed.repo,
+        pull_number: parsed.pr,
+        per_page: 100,
+        page,
+      });
+      ids.push(...pendingReviewIds(data));
+      if (data.length < 100) break;
+    }
+    let cleared = 0;
+    for (const id of ids) {
+      await client.rest.pulls.deletePendingReview({ owner: parsed.owner, repo: parsed.repo, pull_number: parsed.pr, review_id: id });
+      cleared += 1;
+    }
+    return { cleared, ...(ids.length === 0 ? { message: "none is listed for this identity" } : {}) };
+  } catch (e) {
+    return { cleared: 0, message: escapeAnnotation((e as Error).message) };
+  }
+};
+const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment, clearPending);
 for (const line of threadsDetailLines(result, COMMAND)) console.log(line);
 // One format, shared with the recorder that reads it back out of the job log
 // (#3131, CRC-M12), so the two cannot drift apart.

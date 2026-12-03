@@ -348,6 +348,35 @@ export interface AiReviewPullCommenter {
   existing: readonly string[];
 }
 
+/**
+ * The review ids a pending-review clear may delete (#3534, CRC-B8).
+ *
+ * MEASURED live on 2026-12-03 (comment on #3534, scratch PR #3545): a round's
+ * `createReviewComment` posts are each their own review in state `COMMENTED`,
+ * never `PENDING`, and `DELETE .../reviews/{id}` on a non-pending review
+ * answers 422. The lock is a review something ELSE opened with no `event`.
+ * So the one thing a clear may delete is a review whose state is exactly
+ * `PENDING`; this is the single place that says so, and anything else —
+ * `COMMENTED` (this round's own posts), a missing state, a malformed row —
+ * is left alone.
+ */
+export function pendingReviewIds(reviews: readonly unknown[]): number[] {
+  const ids: number[] = [];
+  for (const r of reviews) {
+    const row = r as { id?: unknown; state?: unknown } | null;
+    if (row !== null && typeof row === "object" && row.state === "PENDING" && typeof row.id === "number") {
+      ids.push(row.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Deletes this identity's own pending reviews (#3534). `cleared` is how many
+ * it deleted; `message` says why a clear that did not finish stopped.
+ */
+export type AiReviewPendingClearer = () => Promise<{ cleared: number; message?: string }>;
+
 /** How many other changed files a refused finding is tried on before the conversation (#3078). */
 const FILE_LEVEL_RETRY_LIMIT = 3;
 
@@ -474,6 +503,7 @@ export async function postReviewThreads(
   keyFor?: (finding: Record<string, unknown>) => string | null,
   fork?: boolean | null,
   comment?: AiReviewPullCommenter,
+  clearPending?: AiReviewPendingClearer,
 ): Promise<AiReviewThreadsResult> {
   const detail: string[] = [];
 
@@ -521,6 +551,7 @@ export async function postReviewThreads(
   const postedThisRound = new Set<string>();
   let forbidden = 0;
   let pending = 0;
+  let clearTried = false;
   // CRC-B8: a finding left out of every thread is held to no answer, alongside any that posted.
   let failed = unplaced.length;
 
@@ -538,6 +569,26 @@ export async function postReviewThreads(
   for (const { request, sections } of threads) {
     const where = request.line === null ? request.path : `${request.path}:${request.line}`;
     let answer = await post(request);
+
+    // #3534: the lock belongs to this job's own identity, so the job deletes
+    // its pending review(s) — once per round — and retries this one thread.
+    // This round's own posts are COMMENTED, which `pendingReviewIds` never
+    // selects and GitHub refuses to delete (measured on #3534).
+    if (isPendingReviewRefusal(answer) && clearPending !== undefined && !clearTried) {
+      clearTried = true;
+      let cleared: { cleared: number; message?: string };
+      try {
+        cleared = await clearPending();
+      } catch (e) {
+        cleared = { cleared: 0, message: (e as Error).message };
+      }
+      detail.push(
+        cleared.cleared > 0
+          ? `${where}: cleared ${cleared.cleared} pending ${cleared.cleared === 1 ? "review" : "reviews"} this identity held, and retried`
+          : `${where}: no pending review could be cleared${cleared.message === undefined ? "" : ` (${cleared.message})`}`,
+      );
+      if (cleared.cleared > 0) answer = await post(request);
+    }
 
     // Before the demotion, because the demotion cannot clear this one and a
     // second request would buy a second identical 422. The lock is on the

@@ -75,6 +75,10 @@ export interface GitHubClient {
        * `line` as "Required unless using subject_type:file", and answers 422
        * for a line outside a diff hunk.
        */
+      /** One page of a pull request's reviews. A PENDING one is listed only to its author (#3534). */
+      listReviews: (params: { owner: string; repo: string; pull_number: number; per_page?: number; page?: number }) => Promise<{ data: any[] }>;
+      /** Deletes a PENDING review; GitHub answers 422 for any other state (#3534). */
+      deletePendingReview: (params: { owner: string; repo: string; pull_number: number; review_id: number }) => Promise<{ data: any }>;
       createReviewComment: (params: {
         owner: string;
         repo: string;

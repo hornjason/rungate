@@ -18,6 +18,7 @@ import {
   AI_REVIEW_PR_IS_FORK_VAR,
   AI_REVIEW_THREADS_REFUSAL,
   aiReviewThreadsExitCode,
+  pendingReviewIds,
   postReviewThreads,
   refusalFrom,
   THREAD_BODY_BUDGET,
@@ -26,6 +27,7 @@ import {
   threadsDetailLines,
   threadsLandedPhrase,
   type AiReviewThreadPoster,
+  type AiReviewPendingClearer,
   UNREASONED_MARKER,
   unreasonedReport,
   unreasonedResolutions,
@@ -489,6 +491,91 @@ describe("postReviewThreads", () => {
     // shape in `.claude/rules/checks-must-be-able-to-fail.md`. Retrying at
     // file level here cannot work: the lock is on the review, not the anchor.
     expect(sent).toEqual([{ path: "src/a.ts", line: 12 }]);
+  });
+
+  // #3534, CRC-B8: the clear. MEASURED live (issue comment on #3534): a round's
+  // own posts are COMMENTED reviews, GitHub refuses to delete one, and the lock
+  // is a review something else opened with no event.
+  describe("pending-review clear (#3534)", () => {
+    test("pendingReviewIds keeps exactly the PENDING reviews, never this round's COMMENTED posts", () => {
+      const rows = [
+        { id: 1, state: "COMMENTED" },
+        { id: 2, state: "PENDING" },
+        { id: 3, state: "APPROVED" },
+        { id: 4 },
+        null,
+        { id: "5", state: "PENDING" },
+        { id: 6, state: "pending" },
+      ];
+      expect(pendingReviewIds(rows)).toEqual([2]);
+    });
+
+    test("a lock cleared by the job lets the same thread post, once, and says so", async () => {
+      let locked = true;
+      const sent: number[] = [];
+      const post: AiReviewThreadPoster = async () => {
+        sent.push(sent.length + 1);
+        return locked ? { ok: false, status: 422, message: PENDING_422 } : { ok: true };
+      };
+      let clears = 0;
+      const clearPending: AiReviewPendingClearer = async () => {
+        clears += 1;
+        locked = false;
+        return { cleared: 1 };
+      };
+      const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, clearPending);
+      expect(r.outcome).toBe("POSTED");
+      expect(r.posted).toBe(1);
+      expect(clears).toBe(1);
+      expect(sent).toHaveLength(2); // refused, cleared, retried
+      expect(r.detail.join(" ")).toContain("cleared 1 pending review");
+    });
+
+    test("a clear that finds nothing leaves the round BLOCKED, tries once per round, and does not retry", async () => {
+      const { sent, post } = recorder(() => ({ ok: false, status: 422, message: PENDING_422 }));
+      let clears = 0;
+      const clearPending: AiReviewPendingClearer = async () => {
+        clears += 1;
+        return { cleared: 0, message: "none is listed for this identity" };
+      };
+      const two = { ...finding, line: 30 };
+      const r = await postReviewThreads(reading([finding, two]), post, undefined, undefined, undefined, clearPending);
+      expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
+      expect(clears).toBe(1);
+      expect(sent).toHaveLength(2); // one per thread, no retry after an empty clear
+      expect(r.detail.join(" ")).toContain("no pending review could be cleared (none is listed for this identity)");
+    });
+
+    test("a clearer that throws is a blocked round, not a crash", async () => {
+      const { post } = recorder(() => ({ ok: false, status: 422, message: PENDING_422 }));
+      const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, async () => {
+        throw new Error("boom");
+      });
+      expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
+      expect(r.detail.join(" ")).toContain("boom");
+    });
+
+    test("a round with no refusal never calls the clear", async () => {
+      let clears = 0;
+      const r = await postReviewThreads(reading([finding]), async () => ({ ok: true }), undefined, undefined, undefined, async () => {
+        clears += 1;
+        return { cleared: 0 };
+      });
+      expect(r.outcome).toBe("POSTED");
+      expect(clears).toBe(0);
+    });
+
+    test("the script's clear deletes only what pendingReviewIds selects: same-round COMMENTED posts survive", async () => {
+      // The script is wired through this one selector; a clear that deleted
+      // every listed review would delete this round's posts (id 11).
+      const listed = [{ id: 11, state: "COMMENTED" }, { id: 12, state: "PENDING" }];
+      const deleted = pendingReviewIds(listed);
+      expect(deleted).toEqual([12]);
+      expect(deleted).not.toContain(11);
+      const src = readFileSync(join(import.meta.dir, "..", "scripts", "ai-review-threads.ts"), "utf8");
+      expect(src).toContain("ids.push(...pendingReviewIds(data))");
+      expect(src.match(/deletePendingReview\(/g)).toHaveLength(1);
+    });
   });
 
   test("CONTROL: a 422 that is NOT the pending review still demotes, then fails", async () => {
