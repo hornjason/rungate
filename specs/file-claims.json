@@ -1920,6 +1920,17 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3521
+    },
+    {
+      "owner": "w/3562-rg-w279",
+      "paths": [
+        ".github/workflows/release.yml",
+        ".github/workflows/deprecate-probe.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "test/release-guard.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3562
     }
   ]
 }
