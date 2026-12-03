@@ -1344,7 +1344,7 @@ export type CitedIdentifierReading =
  */
 export const IDENTIFIER_DEMOTE_READINGS = 2;
 
-/** A finding demoted because its cited identifiers occur at neither head nor base (CRC-B4, #3546). */
+/** A finding whose cited identifiers occur at neither head nor base (CRC-B4, #3546). It is recorded and still blocks (#3567). */
 export interface IdentifierDemotion {
   /** The finding as read. */
   item: unknown;
@@ -1353,6 +1353,13 @@ export interface IdentifierDemotion {
   base: string | null;
   headCounts: Record<string, number>;
   baseCounts: Record<string, number>;
+  /**
+   * #3567: the reviewer marked the finding a pure existence claim (`existenceClaim`
+   * is exactly `true`). The two mechanical readings alone record a would-be
+   * demotion; this mark is recorded beside them. Nothing is demoted: every
+   * finding still blocks (ledger-only, #3567).
+   */
+  existenceClaim: boolean;
 }
 /** How many times `needle` occurs in `lines`, counted literally and across lines. */
 function occurrences(lines: readonly string[], needle: string): number {
@@ -1481,7 +1488,8 @@ export interface AiReviewFindingsReading {
   pastEndReported: unknown[] | null;
   /**
    * CRC-B4 (#3446): blocking findings none of whose cited identifiers occurs in the
-   * cited file at the head — RECORDED, and still blocking (the head alone
+   * cited file at the head — RECORDED, and still blocking unless the reviewer marked
+   * a pure existence claim and the base agrees (#3567: the head alone
    * cannot tell a removed name from a hallucinated one). Absent on a reading built before the pre-check existed;
    * `[]` is "checked, none".
    */
@@ -1722,8 +1730,9 @@ export function reviewThreadPlan(
   const f = AI_REVIEW_FINDING_FIELDS;
   if (reading.reported === null) return { requests: [], unplaced: [] };
   const unlocatable = new Set(reading.unlocatableReported ?? []);
-  // CRC-B4 (#3546): a finding demoted for an identifier absent at head and base
-  // opens no thread. The poster reads `reported`, so the skip is here.
+  // CRC-B4 (#3546, #3567): nothing is demoted for an identifier absent at head
+  // and base today, so this set is always empty and every such finding opens its
+  // thread. The skip stays for the verifier-ballot successor, which may demote.
   const identifierDemoted = new Set(reading.identifierDemotedReported ?? []);
 
   // Only a scope that was TAKEN can retire anything. `NOT_SUPPLIED` and
@@ -2496,7 +2505,8 @@ export function readAiReviewFindings(
       lineCounts.status === "MEASURED" ? pastEnd : null,
     ),
     identifierAbsentReported: identifierAbsent,
-    // Nothing is demoted: the readings are ledger-only (#3546).
+    // #3567 re-scope: nothing is demoted on an identifier reading; every one is
+    // ledger-only (#3546). The field stays so a reader and the scope line keep working.
     identifierDemotedReported: [],
     identifierDemotions,
     suppressedReported: suppressed,
@@ -2516,7 +2526,7 @@ export function readAiReviewFindings(
  * because the findings it collects belong to the reading its caller composes
  * and every early return here is a state in which none were collected.
  *
- * It holds the findings CRC-B7 demoted. A COUNT would not do: "three were
+ * `preExisting` holds the findings CRC-B7 demoted (never an identifier-absent one, #3567). A COUNT would not do: "three were
  * demoted" and "these three were demoted" differ exactly when somebody wants
  * to know whether the demotion was right, which is the only question anybody
  * asks of a demotion.
@@ -2809,7 +2819,8 @@ function readPayload(
       // CRC-B4's MECHANICAL pre-check (#3446): a finding none of whose cited
       // identifiers occurs in the cited file at the head is about code that is
       // not there (#1614's final round, `TRIGGER_NAME`). It is RECORDED with
-      // the identifier, the file and the count, and it still blocks (see the
+      // the identifier, the file and the count, and it blocks unless the reviewer
+      // marked it an existence claim and the base agrees (#3567; see the
       // branch below for why). An unreadable head says UNMEASURED.
       const identifiers = absentCitedIdentifiers(finding, citedLines);
       if (identifiers.kind === "absent") {
@@ -2821,7 +2832,7 @@ function readPayload(
         // head is this pull request's removal, so the finding keeps blocking.
         // Absent at both, with the file read at both, is two concurring
         // mechanical readings (`IDENTIFIER_DEMOTE_READINGS`): the finding is
-        // about text that exists in neither tree, and it is demoted. An
+        // about text that exists in neither tree, and it is recorded. An
         // unreadable base is not an absent one.
         identifierAbsent.push(item);
         const named = Object.entries(identifiers.counts)
@@ -2831,6 +2842,15 @@ function readPayload(
         // decides. The head reading is "absent" by construction here.
         const baseReading = identifiers.base;
         const agreeing = 1 + (baseReading.kind === "absent" ? 1 : 0);
+        // #3567: ONLY the literal `true` marks an existence claim. A string "true",
+        // a 1 or a missing field is not one, so a malformed marker blocks.
+        const marked = finding[AI_REVIEW_FINDING_FIELDS.existenceClaim] === true;
+        // Re-scope of #3579 (Decisions agent, #3567): demote NOTHING. The mark is
+        // the model's own boolean and head/base text cannot tell an invented name
+        // from a missing check, so every finding still blocks. The ledger records
+        // the mark and both readings; the verifier ballot (CRC-B4's real decider)
+        // is a successor issue.
+        const existenceClaim = marked;
         if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
           identifierDemotions.push({
             item,
@@ -2839,12 +2859,14 @@ function readPayload(
             base: citedLines?.revisions?.base ?? null,
             headCounts: identifiers.counts,
             baseCounts: baseReading.counts,
+            existenceClaim,
           });
           detail.push(
             `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
               `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
-              `readings agree. It WOULD have been demoted; it still blocks, because head and base ` +
-              `text cannot tell an invented name from a missing check (#3546, decided 2026-12-03). ` +
+              `readings agree. It WOULD have been demoted; it still blocks, because ` +
+              `${marked ? "the reviewer's mark is its own boolean and " : ""}head and base text cannot tell an ` +
+              `invented name from a missing check (#3546, #3567). ` +
               `The ledger records the identifier, the head, the base and both counts`,
           );
         } else detail.push(
@@ -3349,7 +3371,7 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
   return (
     `${AI_REVIEW_SCOPE_LINE} ${reading.scope.status} — findings reported: ${produced}, ` +
     `allowed to block: ${blocking}, unlocatable: ${unlocatable}, past end of file: ${pastEnd}, ` +
-    `cited identifiers absent at the head: ${identifierAbsent}, of which absent at the base too and demoted: ${identifierDemoted}, ` +
+    `cited identifiers absent at the head: ${identifierAbsent}, of which marked an existence claim, absent at the base too and demoted: ${identifierDemoted}, ` +
     `changed-file entries dropped: ${dropped}. ${reading.scope.detail}`
   );
 }
@@ -3644,7 +3666,7 @@ export function main(
     } catch (e) {
       demotionNotes = [
         `${demotions.length} identifier demotion(s) could not be written to the finding ledger (${(e as Error).message}); ` +
-          `the verdict is unchanged (nothing is demoted)`,
+          `the verdict is unchanged (the demotion, if any, was decided above and is not undone)`,
       ];
     }
   }
