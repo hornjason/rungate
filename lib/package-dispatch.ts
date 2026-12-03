@@ -94,22 +94,27 @@ export function forwardCommand(name: string, args: string[], opts: ForwardOption
   if (pkg === null) return null;
   const run = opts.run ?? spawnRunner;
   const spec = `${pkg}@${opts.version}`;
-  let scratch = "";
+  // `scratch` is const inside this closure so the write-site sweep can resolve it.
+  const fetchStep = (): number => {
+    const scratch = mkdtempSync(join(tmpdir(), "rungate-fetch-"));
+    try {
+      writeFileSync(join(scratch, "package.json"), "{}\n");
+      // The registry and its credentials come from the consumer's own config; a
+      // scratch directory without it would fail a package `bun x` can fetch.
+      if (existsSync(".npmrc")) copyFileSync(".npmrc", join(scratch, ".npmrc"));
+      if (existsSync("bunfig.toml")) copyFileSync("bunfig.toml", join(scratch, "bunfig.toml"));
+      return run([process.execPath, "info", spec, "version"], scratch, true);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  };
   let fetched: number;
   try {
-    scratch = mkdtempSync(join(tmpdir(), "rungate-fetch-"));
-    writeFileSync(join(scratch, "package.json"), "{}\n");
-    // The registry and its credentials come from the consumer's own config; a
-    // scratch directory without it would fail a package `bun x` can fetch.
-    if (existsSync(".npmrc")) copyFileSync(".npmrc", join(scratch, ".npmrc"));
-    if (existsSync("bunfig.toml")) copyFileSync("bunfig.toml", join(scratch, "bunfig.toml"));
-    fetched = run([process.execPath, "info", spec, "version"], scratch, true);
+    fetched = fetchStep();
   } catch (e) {
-    // An unreadable .npmrc is a fetch that could not be set up: same answer.
+    // A scratch directory or registry config that cannot be set up is a fetch that failed: same answer.
     console.error(`rungate: could not prepare the fetch of ${spec}: ${(e as Error).message}`);
     fetched = 1;
-  } finally {
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
   if (fetched !== 0) {
     console.error(
