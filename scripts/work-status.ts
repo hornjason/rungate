@@ -894,19 +894,6 @@ console.log(
 for (const line of overlapLines(fileOverlapGroups(pickable), pickable.length)) console.log(line);
 for (const line of markerLines(pickable)) console.log(line);
 
-// ## What places each candidate — #1853
-//
-// The list below groups by milestone, and on 2026-11-06 that put 28 of 38
-// candidates in one undifferentiated `(no milestone)` row. Every one of them
-// ranked `POSITIVE_INFINITY` in `readyOrder` and fell through to the issue
-// number, so **the lane was ordered by age** and nothing in this report said
-// so. The census is printed from `placementCensus`, the same module the
-// writer sorts with, so a mutation of the placement rule moves the promotion
-// order AND these three numbers.
-//
-// UNPLACED is its own count rather than part of `(no milestone)`: an issue
-// nothing can rank reads identically to one ranked last, which is the
-// distinction every row in the lane-health report below exists to keep.
 if (workNext.status !== "NONE") console.log(`\n  ${workNext.why}`);
 // SC-2762: open issues that have not answered the criterion question, and the
 // oldest — none of them can be expedited, and the count is printed rather
@@ -934,6 +921,19 @@ const scope = readyScopeLines(candidateRankables, active, enginePrefix, workNext
 console.log(`\n  Focus: ${active.why}`);
 for (const line of scope.lines) console.log(line);
 
+// ## What places each candidate — #1853
+//
+// The list below groups by milestone, and on 2026-11-06 that put 28 of 38
+// candidates in one undifferentiated `(no milestone)` row. Every one of them
+// ranked `POSITIVE_INFINITY` in `readyOrder` and fell through to the issue
+// number, so **the lane was ordered by age** and nothing in this report said
+// so. The census is printed from `placementCensus`, the same module the
+// writer sorts with, so a mutation of the placement rule moves the promotion
+// order AND these three numbers.
+//
+// UNPLACED is its own count rather than part of `(no milestone)`: an issue
+// nothing can rank reads identically to one ranked last, which is the
+// distinction every row in the lane-health report below exists to keep.
 const census = placementCensus(candidateRankables, enginePrefix, workNext.honoured);
 console.log(
   `  work-this-next ${census.next}, placed by milestone ${census.phase}, ` +

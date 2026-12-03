@@ -38,7 +38,7 @@ describe("#3204: the Ready lane prints in readyOrder", () => {
 
   test("an honoured work-this-next card ranks first", () => {
     const ordered = readyLaneOrder(fetched(), "Pipeline", new Set([3146])).map(i => i.number);
-    expect(ordered[0]).toBe(3146);
+    expect(ordered).toEqual([3146, 3129, 1816, 3113, 1167]);
   });
 
   test("an earlier milestone due date outranks phase", () => {
@@ -61,6 +61,8 @@ describe("#3204: the Ready lane prints in readyOrder", () => {
 
   test("scripts/work-status.ts sorts the lane before printing it", () => {
     const src = readFileSync(join(ROOT, "scripts/work-status.ts"), "utf8");
-    expect(src).toMatch(/readyLaneOrder\(\s*open\.filter/);
+    expect(src).toMatch(
+      /readyLaneOrder\(\s*open\.filter\([\s\S]*?"Ready"\),\s*enginePrefix,\s*workNext\.honoured,?\s*\)/,
+    );
   });
 });
