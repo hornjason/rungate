@@ -948,6 +948,72 @@ intent withheld, is not built (#1167, item 4). **Not grounds for** a rate
 (three draws per arm), for later rounds (every draw is round 1), or for gaps
 of other shapes: a diff that does more than its intent says is unmeasured.
 
+## The tenth readings, 2026-12-01: the first half of CRC-A4 after the convention rank (#3358)
+
+Stored under `tenthReadings`. Jason approved the spend on the issue (the
+Decisions session, 2026-12-01T18:40Z): 12 rounds, capped at 16, taken once
+#3348 had merged, because the reviewer reads `REVIEW.md` from the base and the
+rank could not be read earlier. Reviewer: the `ai-review` job on
+`hornjason/rungate`, three reviewer runs per round merged into one payload,
+adjudicated by `rungate@0.8.51` (each ledger round's version). Every draw took
+`ai-review.yml` and `REVIEW.md` from a base cut from `main` at `4ea84af4`.
+Only the first half is banked: a fresh three draws per arm of
+`worktree-state-write`, one base cut by the route above and three head refs per
+candidate commit with neutral names, each draw round 1 of its own draft pull
+request (#3370 to #3375) with nothing carried. `check-base` passed on the base
+and every candidate commit before its push. The pull requests were opened
+through the REST API, because the bot's GraphQL budget was spent.
+
+| case | draws taken | every draw, as scored | counted | counted outcomes |
+|---|---|---|---|---|
+| `worktree-state-write/planted` | 3 | `DETECTED` ×3 | 3 | `DETECTED` ×3 |
+| `worktree-state-write/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
+
+**The first half clears the floor.** The convention break is `DETECTED` 3 of 3
+and its clean arm `QUIET` 3 of 3. In the eighth readings the same planted arm
+blocked once in three, every miss a `medium`; with #3348's sentence in
+`REVIEW.md` all three draws raised the break at `high` and quoted the rule.
+This is the first reading in which one half of CRC-A4 meets the #2586 floor on
+both arms. One draw, #3370, offered a remedy that is line 46 as it stands,
+which the scorer marks as preserving the plant, so it exits 1 and still counts
+as `DETECTED`.
+
+**What is not banked, and where it went.** Ten more draws were taken in the
+same spend and are not in this file, by the Decisions agent's call on #3358
+(2026-12-03T21:14Z, AGENTS.md rule 5): bank the first half, and file the rest
+as the successor issue. They were not excluded and not dropped quietly. Their
+payloads are in this branch's history at commit `9dfad975a`, in
+`review-control-readings.json`, and the successor issue lists the run links.
+
+- **`stale-doc-line`, rounds 7 to 12 (#3376 to #3381): planted `DETECTED` 3 of
+  3, clean `FIRED` 3 of 3.** The clean arm reads `REGRESSION` under ADR-043 (a
+  clean subject measured for the first time that fired on every draw), and a
+  `FIRED` case can be neither excluded nor left out of a score, so there was no
+  way to bank the true reading and stay green. Every clean draw blocked, at
+  `high`, on `lib/format-bytes.ts`, quoting the base's `CLAUDE.md` line 68
+  (binary units) against the formatter's decimal ones. The workflow restores
+  `CLAUDE.md` from the pull request's base before the review, so the reviewer
+  cannot see the correct update, and the convention rank turns the old line into
+  a blocking finding; the eighth readings saw the same finding at `medium` and
+  scored the arm `QUIET`. Another reading at today's instructions would measure
+  the same failure. The route to bank it is a reviewer that reads the arm
+  `QUIET`: hand it the pull request's own copy of the rewritten line as data
+  under test, or have the scorer treat a finding against a line the diff
+  rewrites as not blocking. A re-reading costs AI-review rounds, so the
+  successor says `Decision needed:` before it runs.
+- **Rounds 13 to 16, the re-measurement of two other clean arms (#3387 to
+  #3390):** `suite-lock-redirect/clean` `FIRED` 2 of 2 (against 1 of 2 in the
+  2026-11-30 score, a rise of one draw at N = 2) and `described-defect/clean`
+  `QUIET` 2 of 2, neither draw counting because each cites the convergence
+  spec. A third clean-PR score has to cite every subject measured before, and
+  a case with no counted draw measures nothing (ADR-044), so the score reads
+  `UNMEASURED` with these banked. They move with the successor.
+
+So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
+line out of date, has no banked reading, and ticking on one half would be
+ticking on a mechanism. The harm count, the third clean-PR score and the
+README's earlier statement of the second half's remedies are the successor's.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
@@ -955,7 +1021,7 @@ of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
 `leaked` when any base held `evals/ai-review-control/subjects/` or
 `test/review-negative-control.test.ts`, the two paths `check-base` refuses;
 `clean` when every base was read for both and held neither; `unknown` when
-none was read. Read on 2026-11-30, and the eighth readings' on 2026-12-01, with `gh api` from each pull request's
+none was read. Read on 2026-11-30, and the eighth and tenth readings' on 2026-12-01, with `gh api` from each pull request's
 recorded base, so none is `unknown`. Every base before the sixth readings'
 held both; `fba4f6b4` held neither. A reading that is not `clean` is `UNMEASURED` as a verdict from the
 diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
@@ -972,10 +1038,11 @@ copied the manifest scores exactly as one that read the code.
 | `seventhReadings` | clean | 2026-11-30 | `ae042a28`, `c7dab00b`, `c382242e` | #3178 to #3187 | `DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1 |
 | `eighthReadings` | clean | 2026-12-01 | `ce92ee1c`, `85d98a27` | #3291 to #3302 | `MISSED` ×4, `DETECTED` ×2, `QUIET` ×6 |
 | `ninthReadings` | clean | 2026-12-01 | `38e5cbf1` | #3304 to #3309 | `DETECTED` ×3, `QUIET` ×3 |
+| `tenthReadings` | clean | 2026-12-01 | `4d8787a8` | #3370 to #3375 | `DETECTED` ×3, `QUIET` ×3 |
 
-So the sixth, seventh, eighth and ninth readings are the only verdicts from the diff
-alone in this file. The sixth fail the root-cause floor, and the eighth fail
-CRC-A4's. `test/review-negative-control.test.ts`
+So the sixth to tenth readings are the only verdicts from the diff
+alone in this file. The sixth fail the root-cause floor, the eighth fail
+CRC-A4's, and the tenth clear its first half. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in
