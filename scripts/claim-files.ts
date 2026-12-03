@@ -45,6 +45,7 @@
  * | `refreshRefs` fetch           | `fetched: false`, an input | 2 (critical) |
  * | `rev-parse origin/<owner>`    | UNMEASURED unless fetched | 2 (critical) |
  * | `pullsForBranch` via gh       | null -> UNMEASURED  | —           |
+ * | `headsIn` open/merged listing | null -> nothing dropped | #3596   |
  * | `readFromRemote` ref resolve  | UNMEASURED          | 5 (high)    |
  * | `readFromRemote` path read    | absent only on a resolved ref | 5 (high) |
  * | `readLocal`                   | ENOENT absent, else throws | —    |
