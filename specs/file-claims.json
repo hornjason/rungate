@@ -1045,6 +1045,15 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3247-rg-w147",
+      "paths": [
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "test/work-loop-command.test.ts"
+      ],
+      "issue": 3247
     }
   ]
 }
