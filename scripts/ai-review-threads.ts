@@ -269,9 +269,10 @@ if (result.outcome === "FAILED") {
 } else if (result.outcome === "BLOCKED_BY_PENDING_REVIEW") {
   console.log(
     `::warning title=AI review threads::${threadsLandedPhrase(result)}: this pull request already ` +
-      `holds a pending review by this job's identity, and GitHub allows one per identity per pull ` +
-      `request. Nothing the author can do clears it — the review belongs to the bot, not to a ` +
-      `person, so it does not appear in anyone's "Finish your review" banner. The findings are in ` +
+      `holds a pending review, and GitHub allows one per identity per pull request. If this ` +
+      `job's own identity holds it, the job tried to clear it (see the thread detail above); if a ` +
+      `person or another identity holds it, only they can submit or delete it, from their "Finish ` +
+      `your review" banner. The findings are in ` +
       `this run's annotations.`,
   );
 } else if (result.outcome === "UNMEASURED") {
