@@ -1197,8 +1197,9 @@ export interface SecurityPassReading {
 }
 
 /**
- * Is there a security pass in this tree? `ci.codeql` in the RESOLVED config —
- * the one setting the scaffold reads to write `security-review.yml`, so the
+ * Is there a security pass in this tree? `ci.codeql` in the RESOLVED config OR
+ * a `security-review.yml` that exists (never read: fail closed on a stale file).
+ * Config is the one setting the scaffold reads to write `security-review.yml`, so the
  * gate and the generated file cannot disagree, and no workflow YAML is read
  * here at all (a reader of hand-edited YAML is its own question: a spelling
  * it did not know would read as "owes nothing", which is the fail-open
@@ -1206,11 +1207,24 @@ export interface SecurityPassReading {
  * that cannot be resolved is UNMEASURED, never an absent pass.
  */
 export function readSecurityPass(root: string): SecurityPassReading {
+  // The workflow's EXISTENCE counts, its contents are never read: a file left
+  // behind after ci.codeql was turned off still runs CodeQL, and a gate that
+  // looked only at config would pass it. A stat error that is not ENOENT is
+  // UNMEASURED.
+  const wf = join(root, ".github", "workflows", SECURITY_REVIEW_WORKFLOW_FILE);
+  let fileExists = false;
+  try {
+    statSync(wf);
+    fileExists = true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { present: false, unmeasured: `${wf} could not be examined — ${(e as Error).message}` };
+  }
   try {
     const r = resolveConfig(root);
-    if (r.status === "absent") return { present: false, unmeasured: null };
-    return { present: codeqlEnabled((r.config as { ci?: unknown }).ci), unmeasured: null };
+    const on = r.status !== "absent" && codeqlEnabled((r.config as { ci?: unknown }).ci);
+    return { present: on || fileExists, unmeasured: null };
   } catch (e) {
+    if (fileExists) return { present: true, unmeasured: null };
     return { present: false, unmeasured: `the rungate config of ${root} could not be resolved — ${(e as Error).message}` };
   }
 }
@@ -1237,7 +1251,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
     return {
       verdict: "PASS",
       reason:
-        `this tree's config does not set ci.codeql, so no ${SECURITY_REVIEW_WORKFLOW_FILE} is generated and no ` +
+        `this tree's config does not set ci.codeql and has no ${SECURITY_REVIEW_WORKFLOW_FILE}, so no ` +
         `${CODEQL_RESULT_CHECK} check exists to require and requiring it would block every merge.`,
       remedy: "",
     };
@@ -1278,7 +1292,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
   return {
     verdict: "FAIL",
     reason:
-      `ci.codeql is true, so ${SECURITY_REVIEW_WORKFLOW_FILE} runs CodeQL, and ${CODEQL_RESULT_CHECK} is not a ` +
+      `ci.codeql is set or ${SECURITY_REVIEW_WORKFLOW_FILE} exists, so CodeQL runs, and ${CODEQL_RESULT_CHECK} is not a ` +
       `required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request merges with ` +
       "a critical or high security alert open, or before the analysis has reported.",
     remedy,

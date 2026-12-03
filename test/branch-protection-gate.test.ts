@@ -1365,9 +1365,14 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
       const r = project({ ".claude/rungate/config.json": JSON.stringify({ ci: { codeql } }) });
       expect(readSecurityPass(r), String(codeql)).toEqual({ present: false, unmeasured: null });
     }
-    // A workflow file with no config switch is not a pass: the config is what the generator reads.
+    // A workflow file with the switch off or absent IS a pass: a stale file still runs CodeQL.
     const fileOnly = project({ ".github/workflows/security-review.yml": "jobs:\n  analyze:\n    steps:\n      - uses: github/codeql-action/analyze@abc\n" });
-    expect(readSecurityPass(fileOnly)).toEqual({ present: false, unmeasured: null });
+    expect(readSecurityPass(fileOnly)).toEqual({ present: true, unmeasured: null });
+    const staleOff = project({ ".github/workflows/security-review.yml": "x: 1\n", ".claude/rungate/config.json": JSON.stringify({ ci: { codeql: false } }) });
+    expect(readSecurityPass(staleOff)).toEqual({ present: true, unmeasured: null });
+    // The file's contents are never read: any file by that name counts.
+    const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
+    expect(readSecurityPass(unreadable).present).toBe(true);
     // A config that cannot be parsed is UNMEASURED, never an absent pass.
     const broken = project({ ".claude/rungate/config.json": "{ not json" });
     const r = readSecurityPass(broken);
