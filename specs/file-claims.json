@@ -1045,6 +1045,15 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3227-rg-w146",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "scripts/audit-closing-references.ts",
+        "test/closing-reference-audit.test.ts"
+      ],
+      "issue": 3227
     }
   ]
 }
