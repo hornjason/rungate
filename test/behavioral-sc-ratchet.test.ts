@@ -74,8 +74,14 @@ const SPECS = join(ROOT, "specs");
  * fail; 40 ticks across the tree rested on that and four of them were
  * behavioural. Nothing about those four criteria changed. The measurement
  * did.
+ *
+ * 35 -> 36 on 2026-12-03 (#3517), a tick the criterion's own successor
+ * earned: SC-2833 is (behavioral) and its closure clause was waiting on a
+ * parser reading imports and runtime reads, which `test/package-boundaries.test.ts`
+ * and `test/package-closure.test.ts` now run against trees built to be wrong,
+ * each with its mutant. Bound by tests that execute, not by a comment.
  */
-const BEHAVIORAL_TICKED_RATCHET = 35;
+const BEHAVIORAL_TICKED_RATCHET = 36;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];
