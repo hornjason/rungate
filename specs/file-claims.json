@@ -1558,6 +1558,15 @@
         "lib/package-closure.ts"
       ],
       "issue": 3517
+    },
+    {
+      "owner": "w/3240-rg-w223",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-turn-budget.test.ts"
+      ],
+      "issue": 3240
     }
   ]
 }
