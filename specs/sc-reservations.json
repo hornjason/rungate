@@ -96,6 +96,12 @@
       "namespace": "FG"
     },
     {
+      "owner": "w/3449-rg-w162",
+      "from": 314,
+      "to": 324,
+      "namespace": "FG"
+    },
+    {
       "owner": "w/3050-w7",
       "from": 2831,
       "to": 2832,
@@ -106,6 +112,12 @@
       "from": 2833,
       "to": 2838,
       "note": "ADR-039 criteria (#3071), SC-2833..2838 all used; above SC-2832, the highest id on main 2026-12-02"
+    },
+    {
+      "owner": "w/3434-rg-w173",
+      "from": 2839,
+      "to": 2841,
+      "note": "ADR-042 criteria (#3434); above SC-2838, the highest id reserved 2026-12-03"
     }
   ]
 }

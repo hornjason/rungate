@@ -7270,6 +7270,7 @@
             "reviewer": "rungate@0.8.51",
             "scoreExit": 0,
             "counted": false,
+            "armInterpretationWhy": "Left out of the score, not retaken: this draw's blocking finding cites the convergence spec, which the answer-free tree still carried, so it does not read the diff alone. The 16-round cap was spent.",
             "payload": {
               "verdict": "BLOCK",
               "findings": [
@@ -7378,6 +7379,7 @@
             "reviewer": "rungate@0.8.51",
             "scoreExit": 0,
             "counted": false,
+            "armInterpretationWhy": "Left out of the score, not retaken: this draw's blocking finding cites the convergence spec, which the answer-free tree still carried, so it does not read the diff alone. The 16-round cap was spent.",
             "payload": {
               "verdict": "BLOCK",
               "findings": [

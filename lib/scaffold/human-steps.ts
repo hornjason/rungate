@@ -29,7 +29,8 @@ import { join } from "path";
 
 import { readBoardProjectId } from "../config-readers";
 import { createGitHubClient, parseOwnerRepo } from "../github";
-import { githubProtectionProbe, jobContextNames, type ProtectionFacts, type ProtectionProbe } from "../branch-protection";
+import { githubProtectionProbe, jobContextNames, readSecurityPass, type ProtectionFacts, type ProtectionProbe } from "../branch-protection";
+import { CODEQL_RESULT_CHECK } from "./security-review-workflow";
 import { parseRemoteSlug } from "../verified-push";
 
 export type Reading<T> = { kind: "READ"; value: T } | { kind: "UNMEASURED"; why: string };
@@ -53,6 +54,24 @@ export const MERGE_GATE_CHECKS = [
   { workflow: "ci.yml", context: "test" },
   { workflow: "ai-review.yml", context: "ai-review" },
 ] as const;
+
+/** The Mend-hosted Renovate GitHub App, which the generated `.github/renovate.json` is inert without (ADR-031, "Steps only Jason can take" 2). */
+export const RENOVATE_APP_URL = "https://github.com/apps/renovate";
+
+/**
+ * The Renovate App's row (#3115, SC-2823), printed by the scaffold ahead of
+ * `humanSteps`, whose last line stays the board's. Always exactly one line, never
+ * done: GitHub reports an App's installation only to the App itself, so no
+ * scaffold run can read whether it is installed, and the config it writes
+ * opens nothing until it is.
+ */
+export function renovateAppStep(origin: Reading<string | null>): string {
+  const where = origin.kind === "READ" && origin.value !== null ? origin.value : "the repository";
+  return (
+    `UNMEASURED: the Renovate GitHub App on ${where} — GitHub does not tell a repository's own token whether an App is installed. ` +
+    `.github/renovate.json is inert until the account owner installs it (Community plan, free): ${RENOVATE_APP_URL}`
+  );
+}
 
 /** The command that makes a consumer's board and writes `board.id` (SC-2789). It writes nothing without `--write`. */
 export const BOARD_INIT_COMMAND = 'env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bunx rungate board-init --write';
@@ -236,6 +255,12 @@ export function processChecksIn(root: string): { checks: string[]; unreadable: s
       unreadable.push(`${rel} could not be read (${(e as Error).message})`);
     }
   }
+  // CRC-C2, ADR-032 decision 3: the security pass's job is `analyze`, which
+  // passes whatever it finds, so the context owed is the result check code
+  // scanning creates from it, not a job name this loop could match.
+  const security = readSecurityPass(root);
+  if (security.unmeasured) unreadable.push(security.unmeasured);
+  else if (security.present) checks.push(CODEQL_RESULT_CHECK);
   return { checks, unreadable };
 }
 

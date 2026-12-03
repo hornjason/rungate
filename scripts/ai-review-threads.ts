@@ -37,6 +37,7 @@ import {
   AI_REVIEW_PR_IS_FORK_VAR,
   aiReviewThreadsExitCode,
   postReviewThreads,
+  clearPendingReviews,
   prIsForkReading,
   refusalFrom,
   threadsDetailLines,
@@ -44,6 +45,7 @@ import {
   unreasonedReport,
   unreasonedResolutions,
   type AiReviewThreadPoster,
+  type AiReviewPendingClearer,
   type AiReviewPullCommenter,
   type AiReviewThreadResponse,
 } from "../lib/ai-review-threads";
@@ -155,7 +157,7 @@ if (!parsed.ok) {
 // generated step is moving out of the checkout (#2664), and from any other
 // directory the working directory holds no cited line, so a restated finding
 // would be posted again.
-const { gate: suppress, lineTextFor } = productionSuppression(
+const { gate: suppress, lineTextFor, linesOf } = productionSuppression(
   process.env[AI_REVIEW_THREADS_PATH_VAR],
   suppressionCheckoutRoot(),
 );
@@ -164,6 +166,10 @@ const reading = readAiReviewFindingsFile(
   parsed.findings,
   readAiReviewChangedFiles(parsed.changed),
   suppress,
+  // CRC-B4 (#3546): the same cited lines the adjudicator reads, so a finding it
+  // demotes opens no thread here. This step runs first, so it forms the decision
+  // itself from the same inputs.
+  linesOf,
 );
 
 const client = createGitHubClient();
@@ -236,7 +242,14 @@ try {
       `GitHub refuses at the file has no fallback this round`,
   );
 }
-const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment);
+// #3534: a pending review this identity holds blocks every post. Listed to its
+// author only, so what comes back is this job's own; `pendingReviewIds` keeps
+// the PENDING ones and nothing else, so this round's COMMENTED posts are safe.
+const clearPending: AiReviewPendingClearer = async () => {
+  const r = await clearPendingReviews(client.rest.pulls, { owner: parsed.owner, repo: parsed.repo, pr: parsed.pr });
+  return r.message === undefined ? r : { ...r, message: escapeAnnotation(r.message) };
+};
+const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment, clearPending);
 for (const line of threadsDetailLines(result, COMMAND)) console.log(line);
 // One format, shared with the recorder that reads it back out of the job log
 // (#3131, CRC-M12), so the two cannot drift apart.
@@ -254,14 +267,16 @@ if (result.outcome === "FAILED") {
   console.log(
     `::warning title=AI review threads::${threadsLandedPhrase(result)}: this token cannot write ` +
       `pull-request comments. A pull_request run from a fork is handed a read-only token whatever ` +
-      `the workflow declares. The findings are in this run's annotations.`,
+      `the workflow declares. These findings are not held to an answer (CRC-B8 residual: fork); ` +
+      `they are in this run's annotations.`,
   );
 } else if (result.outcome === "BLOCKED_BY_PENDING_REVIEW") {
   console.log(
     `::warning title=AI review threads::${threadsLandedPhrase(result)}: this pull request already ` +
-      `holds a pending review by this job's identity, and GitHub allows one per identity per pull ` +
-      `request. Nothing the author can do clears it — the review belongs to the bot, not to a ` +
-      `person, so it does not appear in anyone's "Finish your review" banner. The findings are in ` +
+      `holds a pending review, and GitHub allows one per identity per pull request. If this ` +
+      `job's own identity holds it, the job tried to clear it (see the thread detail above); if a ` +
+      `person or another identity holds it, only they can submit or delete it, from their "Finish ` +
+      `your review" banner. The findings are in ` +
       `this run's annotations.`,
   );
 } else if (result.outcome === "UNMEASURED") {

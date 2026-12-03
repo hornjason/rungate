@@ -26,7 +26,7 @@
 import type { ThreadReading } from "./ai-review-rounds";
 import { REPLY_CONVENTION } from "./finding-reply-disposition";
 import { nextCursor } from "./graphql-cursor";
-import { escapeAnnotation, reviewThreadPlan, threadKeyFrom } from "./scaffold/ai-review-findings";
+import { escapeAnnotation, repoPathSpelling, reviewThreadPlan, threadKeyFrom } from "./scaffold/ai-review-findings";
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "./scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "./scaffold/ai-review-step";
 
@@ -279,7 +279,7 @@ export const AI_REVIEW_THREADS_REFUSAL = 1;
  * | `NOTHING_TO_POST` | 0 | no | the review located nothing to anchor |
  * | `UNMEASURED` | 0 | no | there was no reading to post FROM |
  * | `DEGRADED_NO_WRITE` | 0 | no | the token cannot write; see below |
- * | `BLOCKED_BY_PENDING_REVIEW` | 0 | no | the pull request is locked; see below |
+ * | `BLOCKED_BY_PENDING_REVIEW` | 0 | no | locked, and the clear found nothing it could delete; see below |
  * | `FAILED` | any | **yes** | the producer is broken |
  *
  * `UNMEASURED` is not a quieter `NOTHING_TO_POST`. A review that did not run
@@ -348,6 +348,80 @@ export interface AiReviewPullCommenter {
   existing: readonly string[];
 }
 
+/**
+ * The review ids a pending-review clear may delete (#3534, CRC-B8).
+ *
+ * MEASURED live on 2026-12-03 (comment on #3534, scratch PR #3545): a round's
+ * `createReviewComment` posts are each their own review in state `COMMENTED`,
+ * never `PENDING`, and `DELETE .../reviews/{id}` on a non-pending review
+ * answers 422. The lock is a review something ELSE opened with no `event`.
+ * So the one thing a clear may delete is a review whose state is exactly
+ * `PENDING`; this is the single place that says so, and anything else —
+ * `COMMENTED` (this round's own posts), a missing state, a malformed row —
+ * is left alone.
+ */
+export function pendingReviewIds(reviews: readonly unknown[]): number[] {
+  const ids: number[] = [];
+  for (const r of reviews) {
+    const row = r as { id?: unknown; state?: unknown } | null;
+    if (row !== null && typeof row === "object" && row.state === "PENDING" && typeof row.id === "number") {
+      ids.push(row.id);
+    }
+  }
+  return ids;
+}
+
+/** The two calls a clear needs; the production client satisfies it structurally. */
+export interface AiReviewPendingReviewApi {
+  listReviews: (p: { owner: string; repo: string; pull_number: number; per_page: number; page: number }) => Promise<{ data: unknown[] }>;
+  deletePendingReview: (p: { owner: string; repo: string; pull_number: number; review_id: number }) => Promise<unknown>;
+}
+
+/**
+ * The clear itself (#3534): lists every page, deletes only what
+ * `pendingReviewIds` selects, counts each delete that succeeded. A delete that
+ * throws (a review that stopped being pending in a race answers 422) is
+ * skipped, not fatal, so `cleared` stays the true count.
+ */
+export async function clearPendingReviews(
+  api: AiReviewPendingReviewApi,
+  where: { owner: string; repo: string; pr: number },
+): Promise<{ cleared: number; message?: string }> {
+  const ids: number[] = [];
+  try {
+    for (let page = 1; ; page++) {
+      const { data } = await api.listReviews({ owner: where.owner, repo: where.repo, pull_number: where.pr, per_page: 100, page });
+      ids.push(...pendingReviewIds(data));
+      if (data.length < 100) break;
+    }
+  } catch (e) {
+    return { cleared: 0, message: `the reviews could not be listed: ${(e as Error).message}` };
+  }
+  if (ids.length === 0) {
+    return { cleared: 0, message: "no pending review is listed for this identity; if another identity holds the lock it cannot be cleared from here" };
+  }
+  let cleared = 0;
+  const failures: string[] = [];
+  for (const id of ids) {
+    try {
+      await api.deletePendingReview({ owner: where.owner, repo: where.repo, pull_number: where.pr, review_id: id });
+      cleared += 1;
+    } catch (e) {
+      failures.push(`review ${id}: ${(e as Error).message}`);
+    }
+  }
+  return { cleared, ...(failures.length === 0 ? {} : { message: failures.join("; ") }) };
+}
+
+/**
+ * Deletes this identity's own pending reviews (#3534). `cleared` is how many
+ * it deleted; `message` says why a clear that did not finish stopped.
+ */
+export type AiReviewPendingClearer = () => Promise<{ cleared: number; message?: string }>;
+
+/** How many other changed files a refused finding is tried on before the conversation (#3078). */
+const FILE_LEVEL_RETRY_LIMIT = 3;
+
 /** Sends one comment. The only thing in this module that touches a network. */
 export type AiReviewThreadPoster = (
   request: AiReviewThreadRequest,
@@ -380,7 +454,8 @@ const FORBIDDEN = 403;
  * GitHub allows one pending review per identity per pull request. When a
  * previous round left one open, every `createReviewComment` on that pull
  * request answers 422 with this condition — and the identity is the job's own
- * `github-actions[bot]`, so there is no UI anybody can clear it from.
+ * `github-actions[bot]`, so there is no UI anybody can clear it from; the job
+ * itself deletes it (`clearPendingReviews`, #3534) and retries once.
  *
  * Matched on the condition rather than on the serialised body: the message is
  * a JSON document the API is free to reformat, and a detector that a
@@ -471,6 +546,7 @@ export async function postReviewThreads(
   keyFor?: (finding: Record<string, unknown>) => string | null,
   fork?: boolean | null,
   comment?: AiReviewPullCommenter,
+  clearPending?: AiReviewPendingClearer,
 ): Promise<AiReviewThreadsResult> {
   const detail: string[] = [];
 
@@ -486,6 +562,11 @@ export async function postReviewThreads(
   // because a finding that reaches no thread is held to no answer (CRC-B8).
   const { requests, unplaced } = reviewThreadPlan(reading, keyFor);
   for (const line of unplaced) detail.push(`not posted: ${line}`);
+  if (requests.length === 0 && unplaced.length > 0) {
+    // CRC-B8: every finding is left out, so none is held to an answer; that is a refusal, not a clean round.
+    detail.push(`${unplaced.length} ${unplaced.length === 1 ? "finding" : "findings"} could not be placed on any changed file, so no finding is held to an answer — refusing the round (CRC-B8)`);
+    return { outcome: "FAILED", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
+  }
   if (requests.length === 0) {
     detail.push("the reading located no finding that could be anchored to a path in this diff");
     return { outcome: "NOTHING_TO_POST", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
@@ -513,11 +594,53 @@ export async function postReviewThreads(
   const postedThisRound = new Set<string>();
   let forbidden = 0;
   let pending = 0;
-  let failed = 0;
+  let clearTried = false;
+  // CRC-B8: a finding left out of every thread is held to no answer, alongside any that posted.
+  let failed = unplaced.length;
+
+  // #3078: a finding refused at its file is tried on the other changed files.
+  const otherFiles = (path: string): string[] => {
+    const files = reading.scope?.status === "MEASURED" ? reading.scope.files : [];
+    const out: string[] = [];
+    for (const entry of files) {
+      const spelt = repoPathSpelling(entry);
+      if (spelt !== null && spelt !== path && !out.includes(spelt)) out.push(spelt);
+    }
+    return out.slice(0, FILE_LEVEL_RETRY_LIMIT);
+  };
+
+  // #3534: the lock belongs to this job's own identity, so the job deletes
+  // its pending review(s) — once per round — and retries this one thread.
+  // This round's own posts are COMMENTED, which `pendingReviewIds` never
+  // selects and GitHub refuses to delete (measured on #3534). Called after the
+  // first post and again after a demotion, because the lock can answer the
+  // file-level retry first.
+  const clearAndRetry = async (
+    answer: AiReviewThreadResponse,
+    request: AiReviewThreadRequest,
+    where: string,
+  ): Promise<AiReviewThreadResponse> => {
+    if (!(isPendingReviewRefusal(answer) && clearPending !== undefined && !clearTried)) return answer;
+    clearTried = true;
+    let cleared: { cleared: number; message?: string };
+    try {
+      cleared = await clearPending();
+    } catch (e) {
+      cleared = { cleared: 0, message: (e as Error).message };
+    }
+    detail.push(
+      cleared.cleared > 0
+        ? `${where}: cleared ${cleared.cleared} pending ${cleared.cleared === 1 ? "review" : "reviews"} this identity held, and retried`
+        : `${where}: no pending review could be cleared${cleared.message === undefined ? "" : ` (${cleared.message})`}`,
+    );
+    return cleared.cleared > 0 ? await post(request) : answer;
+  };
 
   for (const { request, sections } of threads) {
     const where = request.line === null ? request.path : `${request.path}:${request.line}`;
     let answer = await post(request);
+
+    answer = await clearAndRetry(answer, request, where);
 
     // Before the demotion, because the demotion cannot clear this one and a
     // second request would buy a second identical 422. The lock is on the
@@ -526,7 +649,7 @@ export async function postReviewThreads(
       pending += 1;
       detail.push(
         `${where}: 422 — this pull request already holds a pending review by this identity, so no ` +
-          `comment can be added to it. That is a state of the pull request, not a finding this ` +
+          `comment can be added to it${clearTried ? " (a clear was tried this round and did not free it)" : clearPending === undefined ? " (no clear was offered)" : ""}. That is a state of the pull request, not a finding this ` +
           `producer got wrong; dropping to file level answers the same way.`,
       );
       continue;
@@ -536,8 +659,16 @@ export async function postReviewThreads(
     // refused has nothing left to drop.
     if (!answer.ok && answer.status === UNPROCESSABLE && request.line !== null) {
       detail.push(`${where}: line refused (422), retrying as a file-level comment`);
-      answer = await post({ ...request, line: null });
+      const fileRequest = { ...request, line: null };
+      answer = await clearAndRetry(await post(fileRequest), fileRequest, where);
       if (answer.ok) demoted += 1;
+      if (isPendingReviewRefusal(answer)) {
+        pending += 1;
+        detail.push(
+          `${where}: 422 — the file-level retry found a pending review by this identity${clearTried ? " (a clear was tried this round and did not free it)" : ""}; a state of the pull request, not a finding this producer got wrong.`,
+        );
+        continue;
+      }
     }
 
     // #2338: refused at the file too. The path is not in this pull request's
@@ -546,7 +677,7 @@ export async function postReviewThreads(
     if (
       !answer.ok &&
       answer.status === UNPROCESSABLE &&
-      comment !== undefined &&
+      (comment !== undefined || otherFiles(request.path).length > 0) &&
       !isPendingReviewRefusal(answer) &&
       isOffDiffRefusal(answer)
     ) {
@@ -567,11 +698,43 @@ export async function postReviewThreads(
         detail.push(`${where}: not in this pull request's diff, and already on its conversation ${when}, so not posted again`);
         continue;
       }
+      // #3078: another changed file takes it at file level first, because a
+      // review thread is what the answered reading holds; the conversation is
+      // read by nothing. The thread says whose finding it is and why it is here.
+      const relocatedBody =
+        `**\`${where}\` is not in this pull request's diff, so ${fresh.length === 1 ? "this finding" : `these ${fresh.length} findings`} is placed here instead.**\n\n` +
+        fresh.join(THREAD_SECTION_RULE) +
+        `\n\n${REPLY_CONVENTION}`;
+      let relocatedTo: string | null = null;
+      for (const path of otherFiles(request.path)) {
+        const tried = await post({ path, line: null, body: relocatedBody });
+        if (tried.ok) {
+          relocatedTo = path;
+          break;
+        }
+        if (tried.status === FORBIDDEN || isPendingReviewRefusal(tried)) break;
+      }
+      if (relocatedTo !== null) {
+        for (const key of fresh.flatMap(threadKeysFrom)) {
+          alreadyOnConversation.add(key);
+          postedThisRound.add(key);
+        }
+        posted += 1;
+        detail.push(`${where}: not in this pull request's diff, so it was placed on ${relocatedTo} as a file-level thread`);
+        continue;
+      }
+      if (comment === undefined) {
+        // The conversation could not be read, so it is not offered; no other file took it.
+        failed += 1;
+        detail.push(`${where}: not in this pull request's diff, and no other changed file took it as a file-level thread`);
+        continue;
+      }
       const viaConversation = await comment.post(
         `**\`${where}\` is not in this pull request's diff, so ${fresh.length === 1 ? "this finding" : `these ${fresh.length} findings`} could not go on it.** ` +
           `GitHub refused it ${request.line === null ? "at the file" : "at the line and at the file"}. ` +
           `The branch may be behind its base; rebasing usually puts the file back in the diff.\n\n` +
-          fresh.join(THREAD_SECTION_RULE),
+          fresh.join(THREAD_SECTION_RULE) +
+          `\n\n${REPLY_CONVENTION}`,
       );
       if (viaConversation.ok) {
         // Within the round too: a second finding with this key is the same finding (review of #2358).
@@ -633,9 +796,17 @@ export async function postReviewThreads(
   // -review lock, and all three outrank a partial success — a round that
   // posted three of four comments has lost a finding and must say so.
   if (failed > 0) {
+    if (forbidden > 0) detail.push(`${forbidden} further review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, so not held to an answer (CRC-B8 residual: fork)`);
     return { outcome: "FAILED", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
   if (forbidden > 0) {
+    // #3078, the declared residual: a fork's read-only token cannot post
+    // anywhere, so these findings are held to no answer. Said, not hidden.
+    detail.push(
+      `${forbidden} review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, ` +
+        `so ${forbidden === 1 ? "its finding is" : "their findings are"} not held to an answer (CRC-B8 residual: fork). ` +
+        `The adjudicator's annotation still carries them.`,
+    );
     return { outcome: "DEGRADED_NO_WRITE", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
   if (pending > 0) {

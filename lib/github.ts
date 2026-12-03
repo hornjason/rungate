@@ -60,6 +60,10 @@ export interface GitHubClient {
       get: (params: { owner: string; repo: string; pull_number: number }) => Promise<{ data: any }>;
       update: (params: { owner: string; repo: string; pull_number: number; [key: string]: any }) => Promise<{ data: any }>;
       list: (params: { owner: string; repo: string; [key: string]: any }) => Promise<{ data: any[] }>;
+      /** One page of a pull request's reviews. A PENDING one is listed only to its author (#3534). */
+      listReviews: (params: { owner: string; repo: string; pull_number: number; per_page?: number; page?: number }) => Promise<{ data: any[] }>;
+      /** Deletes a PENDING review; GitHub answers 422 for any other state (#3534). */
+      deletePendingReview: (params: { owner: string; repo: string; pull_number: number; review_id: number }) => Promise<{ data: any }>;
       /**
        * One INLINE review comment, anchored to the diff (#1612).
        *
@@ -903,8 +907,10 @@ export async function createIssue(
     throw new Error(`${REFUSED_UNGATED}: ${decision.reason}`);
   }
 
-  const { owner, repo } = parseOwnerRepo(repoSlug);
   try {
+    // Inside the try: a slug parseOwnerRepo rejects has taken a reservation
+    // already, and it must be given back like any other failure (#3286).
+    const { owner, repo } = parseOwnerRepo(repoSlug);
     const response = await client.rest.issues.create({
       owner,
       repo,

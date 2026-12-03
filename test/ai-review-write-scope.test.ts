@@ -68,6 +68,7 @@ import {
   AI_REVIEW_RUNS,
   AI_REVIEW_ACTION_INVOCATIONS,
 } from "../lib/scaffold/ai-review-step";
+import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 
 /**
  * Run the real prepare script with a chosen `RUNNER_TEMP`, and read back
@@ -137,8 +138,8 @@ function runPrepare(
   };
 }
 
-const SOURCE_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
-const source = readFileSync(SOURCE_PATH, "utf-8");
+// The closure, not the one file: code that moves into a sibling stays in view (#3191).
+const source = closureText();
 
 const FIXTURE_CI = {
   runner: "ubuntu-latest",
@@ -254,15 +255,12 @@ describe("AC-2: the rule survives generation", () => {
     }
     const dir = mkdtempSync(join(tmpdir(), "ai-review-write-mutant-"));
     scratch.push(dir);
-    const path = join(dir, "ai-review-step.ts");
-    writeFileSync(
-      path,
-      source.replace(
-        needle,
-        `export const AI_REVIEW_WORKSPACE_WRITE_DENY = ${JSON.stringify(SENTINEL)};`,
-      ),
-    );
-    const mutant = (await import(path)) as {
+    const copy = writeMutantClosure({
+      mutate: s =>
+        s.replace(needle, `export const AI_REVIEW_WORKSPACE_WRITE_DENY = ${JSON.stringify(SENTINEL)};`),
+      dir,
+    });
+    const mutant = (await import(copy.entry)) as {
       aiReviewClaudeArgs: (v: VertexCiDecision) => string;
     };
     expect(mutant.aiReviewClaudeArgs(VERTEX)).toContain(SENTINEL);

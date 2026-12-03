@@ -109,12 +109,11 @@ import {
   parseOwnerRepo,
   TRUSTED_ASSOCIATIONS,
   WORKFLOW_BOT_LOGIN,
-  workflowBotAuthored,
   type GitHubClient,
   type OpenIssue,
   type OpenIssuePage,
 } from "./github";
-import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue } from "./issue-decomposition";
+import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue, SUCCESSOR_ISSUE_MARKER, trustedAuthored } from "./issue-decomposition";
 import { branchOf, toplevel } from "./launch-base";
 import { readWorktreeRemote, repoSlug, type RemoteReading } from "./worktree-repo";
 import {
@@ -146,7 +145,7 @@ import {
   labelValues,
   unreadableFiling,
 } from "./issue-create-override";
-import { headingFor, missingSections, requiredSections } from "./issue-shape";
+import { headingFor, ISSUE_SECTIONS, missingSections, requiredSections } from "./issue-shape";
 import { readSuccessDoc, successClaimNumbers, UNREADABLE as SUCCESS_UNREADABLE } from "./success-doc";
 import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, needsCommentRead, overlapNote } from "./issue-file-overlap";
 import { gitSource, plannedFiling, type PlanSource } from "./filing-plan";
@@ -162,6 +161,25 @@ import {
   type RemoteMain,
 } from "./config-loader";
 import { queueLabelIn, readFilingOverrideLabel } from "./config-readers";
+
+// The heading that opens the files section: read from issue-shape, the one decider of section names.
+const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
+
+/**
+ * What a criterion successor supplied: its text after the marker paragraph and
+ * before the template sections every successor shares, line endings read as
+ * `readPlannedIssue` reads them. `null` when that text cannot be told from the
+ * template (no blank line after the marker paragraph, or no files heading): as
+ * for a planned row, such a body is reported unread and never compared whole.
+ */
+function successorRow(body: string): string | null {
+  const text = body.replace(/\r\n?/g, "\n");
+  const blank = text.indexOf("\n\n");
+  if (blank < 0) return null;
+  const lines = text.slice(blank + 2).split("\n");
+  const at = lines.findIndex((l) => l.trim() === FILES_HEADING);
+  return at < 0 ? null : lines.slice(0, at).join("\n");
+}
 
 /**
  * The label that waives this gate — `board.filingOverrideLabel`, or `null`.
@@ -915,10 +933,9 @@ function errorText(e: unknown): string {
  * - **Opened** is every issue created in the window, by anyone. Counting a
  *   stranger's issue can only push the cap DOWN.
  * - **Closed** is an issue closed in the window that `closedIssueCounts`
- *   accepts: closed as completed, opened by somebody who can merge or by the
- *   plan as the workflow bot (#2953). On a public repository anyone can open
- *   an issue and close it themselves, and a close that counted would be a
- *   stranger raising our cap.
+ *   accepts: closed as completed, by an author `trustedAuthored` trusts. On a
+ *   public repository anyone can open an issue and close it themselves, and a
+ *   close that counted would be a stranger raising our cap.
  *
  * A page that is not a list, a row without a readable `created_at`, or a walk
  * that has not finished at `maxPages` is UNMEASURED, never a partial count.
@@ -1048,6 +1065,24 @@ export function netGrowthSentence(basis: NetGrowthBasis | null | undefined): str
 export const RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * How many issues the gate lets reach the tracker per repository per
+ * `RUN_WINDOW_MS`, counted across EVERY checkout (#3286, ADR-038).
+ *
+ * `runIdFor` makes the per-run cap's unit one checkout, and a swarm gives each
+ * worker a fresh worktree, so N workers carried N allowances and the fleet as a
+ * whole carried none. Measured 2026-12-01: 45 rungate issues opened against 31
+ * closed, 94 ISSUE verdicts across 54 sessions and 2 `OVER_CAP` refusals. This
+ * is the ceiling on the fleet's inflow whatever its width.
+ *
+ * 24 is `QUEUE_FILINGS_PER_RUN`: the existing ceiling for the one population
+ * the project itself declares, so no new calibration is claimed. It sits below
+ * the day's 45 opened and above the 14 the repository closed from machine
+ * filings alone, and ADR-038 is where Jason edits it. **In code, never config**,
+ * for #1595's reason: a number an agent can raise is not a cap.
+ */
+export const REPO_FILINGS_PER_DAY = 24;
+
+/**
  * The one run every non-checkout directory shares.
  *
  * A sentinel rather than a path, so it cannot collide with a real toplevel
@@ -1071,6 +1106,12 @@ export interface RunReading {
   run: string | null;
   /** Why it failed. Present only when `run` is null. */
   why?: string;
+  /**
+   * The repository the checkout's origin names (`owner/name`), which the
+   * repository-wide budget counts against (#3286). `NON_CHECKOUT_RUN` for the
+   * shared bucket, and absent where `run` is null.
+   */
+  repo?: string;
 }
 
 /**
@@ -1180,7 +1221,7 @@ export function runIdFor(
   read: (worktreePath: string) => RemoteReading = readWorktreeRemote,
 ): RunReading {
   const top = toplevel(projectRoot);
-  if (top === null) return { run: NON_CHECKOUT_RUN };
+  if (top === null) return { run: NON_CHECKOUT_RUN, repo: NON_CHECKOUT_RUN };
   const remote = read(top);
   // **The read failing is not the same fact as there being no origin.**
   // `readWorktreeRemote` sets `error` for a timeout, a missing git and a
@@ -1194,7 +1235,8 @@ export function runIdFor(
   }
   // A checkout nobody can name is not a run. `git init` makes a toplevel in
   // one command; it does not make an origin.
-  return { run: namesARepository(remote.url) ? top : NON_CHECKOUT_RUN };
+  if (!namesARepository(remote.url)) return { run: NON_CHECKOUT_RUN, repo: NON_CHECKOUT_RUN };
+  return { run: top, repo: repoSlug(remote.url) ?? NON_CHECKOUT_RUN };
 }
 
 /**
@@ -1263,6 +1305,67 @@ export function runIntents(
   now: number,
   window: number = RUN_WINDOW_MS,
 ): (string | null)[] {
+  return liveIntents(rows, row => (row.run ?? null) === run, now, window);
+}
+
+/**
+ * Every live intent a whole repository has registered inside the window, in
+ * ledger order, across every checkout (#3286).
+ *
+ * The same walk as `runIntents` with a different membership test, so a release,
+ * the window and an unparseable `at` mean the same thing in both. A row written
+ * before `origin` existed names no repository and is not counted: it ages out
+ * of the window within a day.
+ */
+export function repoIntents(
+  rows: readonly FilingLedgerRow[],
+  origin: string,
+  now: number,
+  window: number = RUN_WINDOW_MS,
+): (string | null)[] {
+  return liveIntents(rows, row => (row.origin ?? null) === origin, now, window);
+}
+
+/**
+ * **The one place a filing's repository-budget key is derived** (#3449).
+ *
+ * Ten review rounds on #3417 each found another door that spelled this
+ * differently. Every door now calls this, and none computes a key itself:
+ *
+ * - `target` is the repository the issue LANDS in, as `--repo` spells it, or
+ *   `null` for a clause that names none, which `gh` resolves to the
+ *   checkout's own origin (`checkoutOrigin`). Never the checkout's origin for
+ *   a clause that names another repository, and never a raw spelling: re-pointing
+ *   `origin` or varying the spelling must not mint a fresh budget.
+ * - `null` back means **the target cannot be named** (a host-qualified form
+ *   `ghRepoTarget` declines, a GraphQL `repositoryId`, which is opaque, or a
+ *   clause with no `--repo` that is not a plain `gh` call), so
+ *   the caller refuses UNMEASURED rather than charging a repository the issue
+ *   never reached.
+ */
+export function budgetKeyFor(
+  target: string | null,
+  checkoutOrigin: string,
+  how: { opaque?: boolean; directGh?: boolean } = {},
+): string | null {
+  if (how.opaque === true) return null;
+  // A clause that names no repository lands where `gh` resolves it, and this
+  // file can vouch for that only for a plain `gh` invocation: behind a wrapper
+  // or after a sibling `export GH_REPO=…` the target is unknown, the same
+  // reading `criteriaForTarget` makes (#3449).
+  if (target === null) return how.directGh === false ? null : checkoutOrigin;
+  // A GitHub API placeholder (`{owner}/{repo}`) is not a repository name: it
+  // would mint a bucket of its own beside the real one (#3449, round 1).
+  if (/[{}]/.test(target)) return null;
+  return repoSlug(ghRepoTarget(target));
+}
+
+function liveIntents(
+  rows: readonly FilingLedgerRow[],
+  inScope: (row: FilingLedgerRow) => boolean,
+  now: number,
+  window: number,
+): (string | null)[] {
   // **One pass, in file order, and a release only cancels an intent that
   // PRECEDES it.** Collecting released keys up front and filtering on the
   // set is the shorter spelling and it is wrong: `filingBatch` mints the
@@ -1282,7 +1385,7 @@ export function runIntents(
       continue;
     }
     if (row.intent !== true) continue;
-    if ((row.run ?? null) !== run) continue;
+    if (!inScope(row)) continue;
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && now - at > window) continue;
     live.push(row.key);
@@ -1362,19 +1465,47 @@ export function intentOrdinal(
 export const INTENT_PENDING = "INTENT_PENDING" satisfies WithheldBy;
 
 /**
+ * The refusal for a filing whose repository `budgetKeyFor` could not name.
+ * One sentence for the pre-read and the reservation stage both (#3449).
+ */
+export function unresolvedTargetReason(repo: string | null, opaque: boolean): string {
+  return (
+    `The repository this filing lands in could not be named (${
+      opaque
+        ? "a GraphQL createIssue names it by an opaque repositoryId"
+        : repo === null
+          ? "the clause names no `--repo`, and runs behind a wrapper or a sibling `GH_REPO`"
+          : `\`--repo ${repo}\``
+    }), so the repository's daily budget cannot be counted. File it with \`gh issue create --repo OWNER/REPO\`.`
+  );
+}
+
+/** Which count a refusal came from: this checkout's, or the repository's (#3286). */
+export type CapScope = "run" | "repository";
+
+/**
+ * An intent `reserveAllowance` appended. Its key is never null: an unkeyed
+ * session gets one of its own, so every intent can be named and released.
+ */
+export type ReservedIntent = FilingLedgerRow & { key: string };
+
+/**
  * What the queue said about one intent.
  *
  * Every outcome that APPENDED carries the row it appended, because the caller
- * has to be able to release it. `UNRESERVED` is the one that did not.
+ * has to be able to release it. `UNRESERVED` and `UNRESOLVED` are the two that
+ * did not.
  */
 export type AllowanceReading =
-  | { outcome: "WON"; intent: FilingLedgerRow }
+  | { outcome: "WON"; intent: ReservedIntent }
   /** `already` is how many intents preceded this one. */
-  | { outcome: "LOST"; already: number; intent: FilingLedgerRow }
+  | { outcome: "LOST"; already: number; intent: ReservedIntent; scope: CapScope }
   /** The intent could not be appended, so no position was taken. */
   | { outcome: "UNRESERVED" }
+  /** `budgetKey` was null: the filing's repository cannot be named, nothing was appended (#3449). */
+  | { outcome: "UNRESOLVED" }
   /** The intent was appended and the queue could not be read back. */
-  | { outcome: "UNCOUNTABLE"; intent: FilingLedgerRow };
+  | { outcome: "UNCOUNTABLE"; intent: ReservedIntent };
 
 /**
  * Take a position in this run's queue, then read it back. **The race fix.**
@@ -1436,6 +1567,14 @@ export function reserveAllowance(
     readLedger: () => FilingLedgerRow[] | null;
     window?: number;
     /**
+     * The repository budget's key, from `budgetKeyFor`. **Required, and `null`
+     * is a refusal rather than a skip** (#3449): `origin` was optional on the
+     * row and a reservation without one silently took no place in the budget,
+     * which is how a door could forget it. The intent is stamped with this key
+     * whatever `row.origin` says, so the count and the row cannot disagree.
+     */
+    budgetKey: string | null;
+    /**
      * The run's allowance. **Required, and the absence of a default is the
      * point.** It was `cap?: number` falling back to `FILINGS_PER_RUN`, which
      * is the shape review found at round 4 of #1725: a defaulted cap makes
@@ -1447,9 +1586,21 @@ export function reserveAllowance(
     cap: number;
   },
 ): AllowanceReading {
-  const intent: FilingLedgerRow = {
+  // Nothing is appended for a filing whose repository cannot be named: there
+  // is no budget to count it against, and a row with no key would count as
+  // nothing (#3449).
+  if (io.budgetKey === null) return { outcome: "UNRESOLVED" };
+  const intent: ReservedIntent = {
     ...row,
-    key: row.key === null ? null : `${row.key}${INTENT_KEY_SUFFIX}`,
+    // An unkeyed session (no CLAUDE_CODE_SESSION_ID) still gets a key of its
+    // own on the INTENT row, so the repository budget counts it and
+    // `releaseAllowance` can give it back: a null key can be neither named nor
+    // released (#3286). The pid plus a nonce keeps it unique across writers.
+    key:
+      row.key === null
+        ? `unkeyed.${process.pid}.${Math.random().toString(36).slice(2, 10)}${INTENT_KEY_SUFFIX}`
+        : `${row.key}${INTENT_KEY_SUFFIX}`,
+    origin: io.budgetKey,
     intent: true,
     // A reservation is not a receipt and makes no judgement: the outcome row
     // carries both. See `FilingLedgerRow.intent` for why `emitted` here would
@@ -1463,9 +1614,34 @@ export function reserveAllowance(
   const after = io.readLedger();
   if (after === null) return { outcome: "UNCOUNTABLE", intent };
   const ordinal = intentOrdinal(after, intent.key, run, io.now, io.window);
-  return ordinal > io.cap
-    ? { outcome: "LOST", already: ordinal - 1, intent }
-    : { outcome: "WON", intent };
+  if (ordinal > io.cap) return { outcome: "LOST", already: ordinal - 1, intent, scope: "run" };
+  // The repository's budget, from the SAME re-read, so a filing in flight in
+  // another checkout is as visible here as one in this one (#3286).
+  const queue = repoIntents(after, io.budgetKey, io.now, io.window);
+  const at = queue.lastIndexOf(intent.key);
+  const repoOrdinal = at === -1 ? queue.length + 1 : at + 1;
+  if (repoOrdinal > REPO_FILINGS_PER_DAY) {
+    return { outcome: "LOST", already: repoOrdinal - 1, intent, scope: "repository" };
+  }
+  return { outcome: "WON", intent };
+}
+
+/**
+ * Give back whatever a reading took, unless it won (#3449).
+ *
+ * **The one release for every non-WON path.** The doors each wrote their own
+ * `if (LOST) release; if (UNCOUNTABLE) release` and a door that forgot one
+ * stranded an allowance, in the repository's budget as well as the run's.
+ * `UNRESERVED` and `UNRESOLVED` appended nothing, so there is nothing to give
+ * back. A WON reading is the caller's to release when its filing fails.
+ */
+export function releaseUnlessWon(
+  reading: AllowanceReading,
+  append: (row: FilingLedgerRow) => boolean,
+): void {
+  if (reading.outcome === "LOST" || reading.outcome === "UNCOUNTABLE") {
+    releaseAllowance(reading.intent, append);
+  }
 }
 
 /**
@@ -1474,19 +1650,17 @@ export function reserveAllowance(
  * Nothing in this file rewrites a row: the total order that appends give is
  * the property the race fix rests on, and a file being rewritten underneath a
  * concurrent reader has no order at all. So a release is a row naming the key
- * it gives back, and `runIntents` subtracts it.
+ * it gives back, and `liveIntents` subtracts it from the run's count and the
+ * repository's alike.
  *
  * Returns whether the release landed. A release that fails leaves the
  * reservation standing, which costs the run an allowance it did not spend —
  * loud, and the same direction as every other failure here.
  */
 export function releaseAllowance(
-  intent: FilingLedgerRow,
+  intent: ReservedIntent,
   append: (row: FilingLedgerRow) => boolean,
 ): boolean {
-  // A null-keyed intent cannot be named, so there is nothing to release and
-  // saying so is cheaper than appending a row that releases nothing.
-  if (intent.key === null) return false;
   return append({
     ...intent,
     key: `${intent.key}${RELEASE_KEY_SUFFIX}`,
@@ -1517,6 +1691,8 @@ export function overCapReason(
    * the real cap, and the agent stops when a fetch was the whole repair.
    */
   unreadConfig?: string,
+  /** Which count refused (#3286). The repository's says so, and says it is shared. */
+  scope: CapScope = "run",
 ): string {
   const basis = netGrowthSentence(growth);
   return [
@@ -1527,8 +1703,12 @@ export function overCapReason(
             `The cap below is the strict fallback, not this project's own.`,
           "",
         ]),
-    `this run has already filed ${already} issue(s) in the last ${RUN_WINDOW_MS / 3_600_000}h, and the cap is ` +
-      `${cap}. The overflow is a comment.`,
+    scope === "repository"
+      ? `this repository has already had ${already} issue(s) filed in the last ${RUN_WINDOW_MS / 3_600_000}h ` +
+        `across every checkout, and the budget is ${cap}. The overflow is a comment. It is ONE budget ` +
+        `for the whole fleet, so a fresh worktree does not bring a fresh allowance.`
+      : `this run has already filed ${already} issue(s) in the last ${RUN_WINDOW_MS / 3_600_000}h, and the cap is ` +
+        `${cap}. The overflow is a comment.`,
     ...(basis === null ? [] : ["", `  ${basis}`]),
     "",
     `  ${commentTargetSentence(target)}`,
@@ -2106,6 +2286,19 @@ export interface FilingLedgerRow {
    * reason `queuedBy` is: *how often does the ceiling apply* is a ratio.
    */
   netGrowth?: NetGrowthBasis | null;
+  /**
+   * CRC-B4's deciding half (#3546): the evidence a finding was demoted on, written
+   * at decision time because a re-run would read a different tree. Present only on
+   * a row `identifierDemotionLedgerRow` writes: the file, the head and base commits,
+   * and each cited identifier's occurrence count at each.
+   */
+  identifierDemotion?: {
+    file: string;
+    head: string | null;
+    base: string | null;
+    headCounts: Record<string, number>;
+    baseCounts: Record<string, number>;
+  };
   at: string;
   /**
    * This row, told apart from every other row on a shared ledger (#1318).
@@ -2312,6 +2505,13 @@ export interface FilingLedgerRow {
    * rather than added as a fifth patch to `runIdFor` (#1595, PR #1603).
    */
   run: string | null;
+  /**
+   * The repository the checkout's origin names, which the repository-wide
+   * budget counts rows by (#3286). `NON_CHECKOUT_RUN` for the shared bucket.
+   * Absent on rows written before the budget existed, which count towards
+   * nothing.
+   */
+  origin?: string | null;
 }
 
 /**
@@ -3303,8 +3503,8 @@ export async function openIssueComments(
  * wrote, and this gate turns it into a refusal.
  *
  * - **Author trust.** `OWNER`/`MEMBER`/`COLLABORATOR`, or an issue an
- *   accepted ADR's plan filed as this repository's workflow bot; see
- *   `trustedAuthor`.
+ *   accepted ADR's plan or `criterion-successor` filed as this repository's
+ *   workflow bot; see `trustedAuthor`.
  * - **A key cap per issue.** One issue stuffed with symptom keys matches
  *   everything, so it is dropped rather than allowed to.
  *
@@ -3368,23 +3568,11 @@ export function describeDrops(dropped: readonly CorpusDrop[]): string {
 }
 
 /**
- * Whether an issue's text may be used to suppress a filing: a trusted
- * association, or an issue an accepted ADR's plan filed (#2901).
- *
- * The plan files as this repository's workflow bot with association `NONE`,
- * so without the second arm a filing was never compared against the plan's
- * own issues. The bot's login is not enough on its own: the pinned status
- * issue (`scripts/status-view.ts`) is opened by the same bot and its text is
- * rebuilt from the tracker, issue titles anybody can write included, so a
- * login-only rule made outside text a suppressor (#2906 review). The plan's
- * text is a merged ADR's, and every issue it files carries
- * `PLANNED_ISSUE_FOOTER` directly after a `---` rule, which a title quoted
- * inside a list item cannot: a GitHub title holds no newline. Whether a body
- * is planned is `readPlannedIssue`'s reading, the one triage reads too (#2927).
+ * Whether an issue's text may be used to suppress a filing. The rule is
+ * `trustedAuthored` in `lib/issue-decomposition.ts`, described there once.
  */
 export function trustedAuthor(issue: Pick<OpenIssue, "authorAssociation" | "authorLogin" | "authorType" | "body">): boolean {
-  if (TRUSTED_ASSOCIATIONS.has(issue.authorAssociation)) return true;
-  return workflowBotAuthored(issue) && readPlannedIssue(issue.body).kind !== "unplanned";
+  return trustedAuthored({ association: issue.authorAssociation, login: issue.authorLogin ?? "", type: issue.authorType ?? "", body: issue.body });
 }
 
 /**
@@ -3432,7 +3620,7 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
         reason: "untrusted-author",
         detail:
           `author association ${issue.authorAssociation === "" ? "(absent)" : issue.authorAssociation}` +
-          ` is not one of ${[...TRUSTED_ASSOCIATIONS].join("/")}, and it is not an issue the plan filed as this repository's workflow bot (${WORKFLOW_BOT_LOGIN}, a ${JSON.stringify(PLANNED_ISSUE_FOOTER.trim())} footer after a --- rule)`,
+          ` is not one of ${[...TRUSTED_ASSOCIATIONS].join("/")}, and it is not an issue the plan or criterion-successor filed as this repository's workflow bot (${WORKFLOW_BOT_LOGIN}, a ${JSON.stringify(PLANNED_ISSUE_FOOTER.trim())} footer after a --- rule, or a ${JSON.stringify(SUCCESSOR_ISSUE_MARKER)} opening)`,
       });
       continue;
     }
@@ -3446,7 +3634,20 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
       dropped.push({ id, reason: "planned-row-unread", detail: `planned from ${planned.plan}, but ${planned.why}` });
       continue;
     }
-    const body = planned.kind === "planned" ? planned.row : issue.body;
+    // A successor opens with the same marker paragraph as every other (#2905),
+    // as a planned issue shares its template: compared on the text after it, so
+    // two successors do not read as duplicates on their boilerplate.
+    const successor = planned.kind === "unplanned" && issue.body.startsWith(SUCCESSOR_ISSUE_MARKER);
+    const row = successor ? successorRow(issue.body) : null;
+    if (successor && row === null) {
+      dropped.push({
+        id,
+        reason: "planned-row-unread",
+        detail: "a criterion successor whose own text cannot be told from the template every successor shares, so it is not compared",
+      });
+      continue;
+    }
+    const body = planned.kind === "planned" ? planned.row : (row ?? issue.body);
     const finding: Finding = { id, title: issue.title, body };
     if (!withinKeyCap(finding)) {
       dropped.push({
@@ -3938,6 +4139,23 @@ export async function filingGate(
   const nowMs = Date.parse(at);
   const uncountable = priorRows === null || reading.run === null;
   let spent = uncountable ? 0 : intentsInRun(priorRows ?? [], run, nowMs);
+  // The repository-wide count (#3286): every checkout's live intents against
+  // the same origin, beside the per-run one and never instead of it.
+  //
+  // **Keyed by the repository the issue LANDS in, not by the checkout's own
+  // origin** (both reviews of #3286): a worker that re-pointed `origin` at a
+  // fresh slug would otherwise mint a fresh budget while `--repo` kept filing
+  // to the real tracker. A clause with no `--repo` lands where the checkout's
+  // origin points, which is what `gh` resolves, so that is its key. A target
+  // `ghRepoTarget` cannot resolve (a host-qualified form) has NO key, and the
+  // clause is refused UNMEASURED_CAP below: keying it by the checkout's origin
+  // charges a repository it never filed to, and keying it by its raw spelling
+  // lets a caller mint a fresh budget by varying the spelling. The derivation
+  // is `budgetKeyFor`, the one every door calls (#3449).
+  const checkoutOrigin = reading.repo ?? NON_CHECKOUT_RUN;
+  const emittedInCommand = new Map<string, number>();
+  const repoSpentFor = (key: string): number =>
+    (uncountable ? 0 : repoIntents(priorRows ?? [], key, nowMs).length) + (emittedInCommand.get(key) ?? 0);
   // One binding for the UNMEASURED_CAP sentence, because there are now two
   // ways to be uncountable and they name different things to repair: a
   // ledger nobody can read, and a run nobody could resolve.
@@ -4146,16 +4364,32 @@ export async function filingGate(
       notedQueueCeiling = true;
       notes.push(queueCeilingNote(queuedBy, clauseCap, cap));
     }
-    const capped = uncountable || (spent >= clauseCap && !planned.planned);
+    const runOver = spent >= clauseCap;
+    const budgetKey = budgetKeyFor(attempt.repo, checkoutOrigin, { opaque: attempt.targetOpaque === true, directGh: attempt.directGh });
+    const unresolvedTarget = budgetKey === null;
+    const origin = budgetKey ?? checkoutOrigin;
+    const repoSpent = repoSpentFor(origin);
+    const repoOver = repoSpent >= REPO_FILINGS_PER_DAY;
+    // An unnamed repository blocks a filing that would reach the tracker and is
+    // not planned: a plan exempts the cap alone and takes no place in the
+    // budget. An `UNMEASURED` reading above does NOT excuse it: that policy lets
+    // the clause through, and a clause that reaches the tracker must be counted
+    // against SOME repository, so the reservation stage refuses it too (#3449).
+    const unresolvedBlocks = unresolvedTarget && !planned.planned;
+    const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned);
     const verdict: FilingAdjudication =
       wouldEmit && capped
         ? {
             ...read2,
             outcome: "REFUSE",
-            refusal: uncountable ? "UNMEASURED_CAP" : "OVER_CAP",
+            refusal: uncountable || unresolvedBlocks ? "UNMEASURED_CAP" : "OVER_CAP",
             reason: uncountable
               ? uncountableReason(await targetFor(attempt.repo))
-              : overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured),
+              : unresolvedBlocks
+                ? unresolvedTargetReason(attempt.repo, attempt.targetOpaque === true)
+                : runOver
+                ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
+                : overCapReason(run, repoSpent, await targetFor(attempt.repo), REPO_FILINGS_PER_DAY, growth.basis, allowance.committedUnmeasured, "repository"),
           }
         : read2;
     const overridden = overrideOf(verdict);
@@ -4197,6 +4431,7 @@ export async function filingGate(
       queuedBy,
       netGrowth: growth.basis,
       run,
+      origin,
     });
 
     // A cleared clause is what a later clause of this command is compared
@@ -4236,7 +4471,10 @@ export async function filingGate(
     // allowance: two planned clauses filing the same finding twice is still a
     // duplicate, and the plan route exempts the cap alone.
     if (cleared) {
-      if (!planned.planned) spent += 1;
+      if (!planned.planned) {
+        spent += 1;
+        emittedInCommand.set(origin, (emittedInCommand.get(origin) ?? 0) + 1);
+      }
       siblings.push({ ...finding, id: String(index) });
       siblingTitles.set(String(index), attempt.title);
     }
@@ -4402,7 +4640,7 @@ export async function filingGate(
   if (refusals.length === 0) {
     const append = options.appendLedger ?? ((r: FilingLedgerRow) => recordAdjudication(r));
     const readAgain = options.readLedger ?? (() => readLedgerRows());
-    const reserved: FilingLedgerRow[] = [];
+    const reserved: ReservedIntent[] = [];
     for (const [index, row] of rows.entries()) {
       if (!row.emitted) continue;
       // **A planned filing takes no position in the queue, because it is not
@@ -4450,11 +4688,19 @@ export async function filingGate(
         append,
         readLedger: readAgain,
         cap: rowCap,
+        budgetKey: budgetKeyFor(attempts[index].repo, checkoutOrigin, {
+          opaque: attempts[index].targetOpaque === true,
+          directGh: attempts[index].directGh,
+        }),
       });
       if (reading.outcome === "WON") {
         reserved.push(reading.intent);
         continue;
       }
+      // Whatever this clause took and did not win is given back now, by the
+      // one function every door uses (#3449). The WON ones above wait for the
+      // end of the stage, because a later clause's refusal releases them.
+      releaseUnlessWon(reading, append);
       const refusal = reading.outcome === "LOST" ? "OVER_CAP" : "UNMEASURED_CAP";
       const target = await targetFor(attempts[index].repo);
       // Every refusal names `rowCap` — the number the stage above actually
@@ -4462,15 +4708,15 @@ export async function filingGate(
       // to the wrong fact.
       const reason =
         reading.outcome === "LOST"
-          ? overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
+          ? reading.scope === "repository"
+            ? overCapReason(run, reading.already, target, REPO_FILINGS_PER_DAY, growth.basis, allowance.committedUnmeasured, "repository")
+            : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
           : reading.outcome === "UNRESERVED"
             ? unreservedCapReason(run, target, rowCap)
-            : uncountableReason(target);
+            : reading.outcome === "UNRESOLVED"
+              ? unresolvedTargetReason(attempts[index].repo, attempts[index].targetOpaque === true)
+              : uncountableReason(target);
       if (reading.outcome === "UNRESERVED") notes.push(unreservedAllowanceNote(rowCap));
-      // The intent this clause took is released with the rest below: it won
-      // no position, and a losing reservation that is never given back is
-      // the same stranded allowance by a rarer route.
-      if (reading.outcome !== "UNRESERVED") reserved.push(reading.intent);
       // **`waivableRefusal` is READ here, not restated.** Writing
       // `overridden: false` with a comment saying the predicate agrees makes
       // this a third place that decides whether a label waives something,

@@ -81,6 +81,10 @@ import {
   filingsPerRun,
   filingsPerRunFor,
   reserveAllowance,
+  budgetKeyFor,
+  releaseUnlessWon,
+  unresolvedTargetReason,
+  repoIntents,
   releaseAllowance,
   ledgerTitle,
   MAX_LEDGER_TITLE,
@@ -113,10 +117,11 @@ import {
   criteriaForTarget,
   criterionReadingOf,
   type FilingLedgerRow,
+  REPO_FILINGS_PER_DAY,
 } from "../lib/issue-filing-gate";
 import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "../lib/board-mirror";
 import { API_BOOLEAN_FLAGS, filingDirectory, UNREADABLE_COMMAND } from "../lib/issue-create-override";
-import { closedIssueCounts, decomposedBody, PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER } from "../lib/issue-decomposition";
+import { closedIssueCounts, decomposedBody, PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, SUCCESSOR_ISSUE_MARKER } from "../lib/issue-decomposition";
 import { plannedFrom } from "../lib/consumer-triage";
 import {
   ISSUE_SECTIONS,
@@ -1137,6 +1142,35 @@ describe("#1261 the four suppression classes", () => {
   test("FG-290: an issue the plan filed as this repository's workflow bot is in the corpus", () => {
     const planIssue = trusted({ ...bot, body: planBody });
     expect(kept(trustedCorpus(page([planIssue]))), "the plan's own issue is compared against").toHaveLength(1);
+  });
+
+  test("#2905: a criterion successor the workflow bot filed is in the corpus, compared without its marker paragraph", () => {
+    const body = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked.\n\n## What must become true\n\n> the staleness check reads contents\n\n## Files this will change\n\nNot named yet.\n`;
+    const [f] = kept(trustedCorpus(page([trusted({ ...bot, body })])));
+    expect(f.body.startsWith("## What must become true")).toBe(true);
+    // Not the bot's: dropped, as any other NONE author is.
+    const r = trustedCorpus(page([trusted({ authorAssociation: "NONE", authorLogin: "someone", authorType: "User", body })]));
+    expect(kept(r)).toHaveLength(0);
+  });
+
+  test("#2905 review: a successor is compared on its own text, CRLF or not, without the shared template", () => {
+    const lf = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked in \`specs/x.md\`.\n\n## What must become true\n\n> the staleness check reads contents\n\n## Files this will change\n\nNot named yet.\n\n## How we will know\n\nA test names CRC-M1; \`sync-sc-status\` ticks it.\n`;
+    for (const body of [lf, lf.replace(/\n/g, "\r\n")]) {
+      const [f] = kept(trustedCorpus(page([trusted({ ...bot, body })])));
+      expect(f.body.startsWith("## What must become true")).toBe(true);
+      expect(f.body).not.toContain("sync-sc-status");
+      expect(f.body).not.toContain("specs/x.md");
+    }
+  });
+
+  test("#2905 review: a successor whose own text cannot be told from the template is dropped unread, never compared whole", () => {
+    const noBlank = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked.\n## What must become true\n> the staleness check reads contents\n`;
+    const noHeading = `${SUCCESSOR_ISSUE_MARKER} when #1 closed.\n\n## What must become true\n\n> x\n\n## How we will know\n\n\`sync-sc-status\`\n`;
+    for (const body of [noBlank, noHeading]) {
+      const r = trustedCorpus(page([trusted({ ...bot, body })]));
+      expect(kept(r), body).toHaveLength(0);
+      expect(r.dropped.map(d => d.reason)).toEqual(["planned-row-unread"]);
+    }
   });
 
   test("FG-291 CONTROL: any other NONE author is still untrusted, and the drop names the bot rule", () => {
@@ -4207,6 +4241,270 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect((await gateIn(second, runB, spent)).rows[0].refusal, "runB has filed nothing").toBeNull();
   });
 
+  /**
+   * A swarm: `workers` fresh checkouts of ONE repository, each filing once, in
+   * sequence, each reading the ledger every earlier one wrote (#3286). Rows are
+   * appended from what the gate itself returned, so the repository identity on
+   * them is the gate's and not the fixture's.
+   */
+  async function swarm(workers: number, remote?: RemoteReading): Promise<{ cleared: number; refused: string[] }> {
+    const ledgerSoFar: FilingLedgerRow[] = [];
+    const refused: string[] = [];
+    let cleared = 0;
+    for (let i = 0; i < workers; i++) {
+      const dir = freshRun();
+      const r = await filingGate(second, {
+        projectRoot: dir,
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => ledgerSoFar,
+        appendLedger: row => {
+          ledgerSoFar.push(row);
+          return true;
+        },
+        readTarget: async () => onPr,
+        ...(remote === undefined ? {} : { readRemote: () => remote }),
+      });
+      if (r.rows[0].emitted) cleared += 1;
+      else refused.push(r.rows[0].refusal ?? "NONE");
+    }
+    return { cleared, refused };
+  }
+
+  test("FG-314: a swarm of fresh checkouts shares ONE daily budget per repository (#3286)", async () => {
+    // Every checkout here has an allowance of its own and has filed nothing,
+    // so the per-run cap admits all of them. Only a count that spans
+    // checkouts refuses the overflow: a gate counting per checkout alone lets
+    // all `workers` through, which is the defect.
+    const workers = REPO_FILINGS_PER_DAY + 3;
+    const { cleared, refused } = await swarm(workers);
+    expect(cleared, "exactly the repository's budget reaches the tracker").toBe(REPO_FILINGS_PER_DAY);
+    expect(refused, "and every filing past it is the cap, not a duplicate or a read failure").toEqual(
+      Array(3).fill("OVER_CAP"),
+    );
+  }, 120_000);
+
+  test("FG-315 CONTROL: a swarm under the repository budget is untouched, and another repository has its own", async () => {
+    // One axis: the same swarm, below the budget. Without this row FG-314 is
+    // satisfied by a gate that refuses everything past the first filing.
+    expect((await swarm(REPO_FILINGS_PER_DAY)).cleared, "the whole budget is spendable").toBe(
+      REPO_FILINGS_PER_DAY,
+    );
+    // And the budget is the REPOSITORY's: the same width against a different
+    // origin is its own count, so a ledger shared by every project on the
+    // machine does not make one project's swarm spend another's.
+    const other: RemoteReading = { url: "https://github.com/someone/else.git", error: null, missing: false };
+    const mixed: FilingLedgerRow[] = [];
+    for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
+      mixed.push({ ...landed(`${runOf(runA)}-fake-${i}`), key: `b.${i}/${AT}/0${INTENT_KEY_SUFFIX}`, origin: "hornjason/pai-harness" });
+    }
+    const r = await filingGate(second, {
+      projectRoot: freshRun(),
+      now: AT,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => mixed,
+      appendLedger: () => true,
+      readTarget: async () => onPr,
+      readRemote: () => other,
+    });
+    expect(r.rows[0].refusal, "a full budget in one repository does not refuse another's filing").toBeNull();
+    expect(r.rows[0].origin, "the row names the repository it was counted against").toBe("someone/else");
+  }, 120_000);
+
+  test("FG-317: a HOST/OWNER/REPO spelling of --repo is charged to the repository it lands in (#3286)", async () => {
+    const spent: FilingLedgerRow[] = [];
+    for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
+      spent.push({ ...landed(`far-${i}`), key: `b.${i}/${AT}/0${INTENT_KEY_SUFFIX}`, origin: "hornjason/pai-harness" });
+    }
+    const elsewhere: RemoteReading = { url: "https://github.com/owner/a.git", error: null, missing: false };
+    const r = await filingGate(`${second} --repo github.com/hornjason/pai-harness`, {
+      projectRoot: freshRun(),
+      now: AT,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => spent,
+      appendLedger: () => true,
+      readTarget: async () => onPr,
+      readRemote: () => elsewhere,
+    });
+    expect(r.rows[0].refusal, "the target's budget is spent, whatever the checkout's origin").toBe("OVER_CAP");
+    expect(r.rows[0].origin).toBe("hornjason/pai-harness");
+  });
+
+  test("FG-319: a --repo target the resolver cannot read is refused rather than charged to the checkout's origin (#3286)", async () => {
+    const named = "ghe.example.com/acme/tools";
+    const elsewhere: RemoteReading = { url: "https://github.com/acme/app.git", error: null, missing: false };
+    const r = await filingGate(`${second} --repo ${named}`, {
+      projectRoot: freshRun(),
+      now: AT,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => [],
+      appendLedger: () => true,
+      readTarget: async () => onPr,
+      readRemote: () => elsewhere,
+    });
+    expect(r.rows[0].refusal, "unresolvable: refused (never filed against acme/app)").toMatch(/^UNMEASURED/);
+  });
+
+  test("FG-320: one function derives the budget key, and a target it cannot name is null (#3449)", () => {
+    const here = "acme/app";
+    expect(budgetKeyFor(null, here), "no --repo lands where the checkout's origin points").toBe(here);
+    expect(budgetKeyFor("acme/tools", here), "--repo is the repository it lands in, not the checkout's").toBe("acme/tools");
+    expect(budgetKeyFor("github.com/acme/tools", here), "the HOST/OWNER/REPO spelling keys the same").toBe(
+      budgetKeyFor("acme/tools", here),
+    );
+    expect(budgetKeyFor("ghe.example.com/acme/tools", here), "a host the resolver declines has no key").toBeNull();
+    expect(budgetKeyFor(null, here, { opaque: true }), "an opaque GraphQL repositoryId has no key, not the checkout's").toBeNull();
+    expect(budgetKeyFor(null, here, { directGh: false }), "a wrapped clause or a sibling GH_REPO has no key").toBeNull();
+    expect(budgetKeyFor("acme/tools", here, { directGh: false }), "but a named --repo needs no direct gh").toBe("acme/tools");
+  });
+
+  test("FG-321: a reservation with no budget key appends nothing and is UNRESOLVED, never a silent skip (#3449)", () => {
+    const sink: FilingLedgerRow[] = [];
+    const reading = reserveAllowance(
+      { ...landed("fg321"), intent: false },
+      "fg321",
+      { now: Date.parse(AT), append: r => (sink.push(r), true), readLedger: () => sink, cap: 1000, budgetKey: null },
+    );
+    expect(reading.outcome).toBe("UNRESOLVED");
+    expect(sink, "nothing took a place in either count").toEqual([]);
+  });
+
+  test("FG-322: releaseUnlessWon gives back every reading that appended, and only those (#3449)", () => {
+    const run = "fg322";
+    const take = (cap: number, key: string | null, ledger: FilingLedgerRow[]) =>
+      reserveAllowance({ ...landed(run), key, intent: false }, run, {
+        now: Date.parse(AT),
+        append: r => (ledger.push(r), true),
+        readLedger: () => ledger,
+        cap,
+        budgetKey: "o/n",
+      });
+    // The repository budget refuses (LOST, scope repository): spend it first.
+    const full: FilingLedgerRow[] = [];
+    for (let n = 0; n < REPO_FILINGS_PER_DAY; n++) take(1000, `w.${n}/${AT}/0`, full);
+    const lost = take(1000, "late/0", full);
+    expect(lost.outcome === "LOST" && lost.scope, "the repository refused it").toBe("repository");
+    const before = repoIntents(full, "o/n", Date.parse(AT)).length;
+    releaseUnlessWon(lost, r => (full.push(r), true));
+    expect(repoIntents(full, "o/n", Date.parse(AT)).length, "its place is given back").toBe(before - 1);
+    // The run cap refuses (LOST, scope run), and an unkeyed row is released too.
+    const solo: FilingLedgerRow[] = [];
+    take(1, "a/0", solo);
+    const unkeyed = take(1, null, solo);
+    expect(unkeyed.outcome === "LOST" && unkeyed.scope).toBe("run");
+    releaseUnlessWon(unkeyed, r => (solo.push(r), true));
+    expect(intentsInRun(solo, run, Date.parse(AT)), "only the winner is still held").toBe(1);
+    // A WON reading and the two that appended nothing are not released.
+    const sink: FilingLedgerRow[] = [];
+    releaseUnlessWon(take(1000, "b/0", []), r => (sink.push(r), true));
+    releaseUnlessWon({ outcome: "UNRESERVED" }, r => (sink.push(r), true));
+    releaseUnlessWon({ outcome: "UNRESOLVED" }, r => (sink.push(r), true));
+    expect(sink, "WON stays held; UNRESERVED and UNRESOLVED have nothing to give back").toEqual([]);
+  });
+
+  test("FG-323: a GraphQL createIssue is refused UNMEASURED_CAP, not charged to the checkout's origin (#3449)", async () => {
+    const reserved: FilingLedgerRow[] = [];
+    const r = await filingGate(
+      "gh api graphql -f query='mutation { createIssue(input: {repositoryId: \"R_1\", " +
+        'title: "zqxj lands nothing", body: "b"}) { issue { number } } }\'',
+      {
+        projectRoot: freshRun(),
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => [],
+        appendLedger: row => (reserved.push(row), true),
+        readTarget: async () => onPr,
+      },
+    );
+    expect(r.rows[0].emitted, "it does not reach the tracker").toBe(false);
+    expect(r.rows[0].refusal).toBe("UNMEASURED_CAP");
+    expect(reserved.filter(x => x.intent === true), "and no intent was reserved for it").toEqual([]);
+    expect(r.refusal ?? "", "the refusal says why").toContain(unresolvedTargetReason(null, true).slice(0, 60));
+  });
+
+  test("FG-324: budgetKeyFor names no repository for an API placeholder or a no-repo clause behind a wrapper (#3449)", () => {
+    expect(budgetKeyFor("{owner}/{repo}", "acme/app")).toBeNull();
+    expect(budgetKeyFor("acme/app", "other/x")).toBe("acme/app");
+    expect(budgetKeyFor(null, "acme/app", { directGh: false })).toBeNull();
+    expect(unresolvedTargetReason(null, false)).not.toContain("null");
+  });
+
+  test("FG-316: the repository budget is the 24h window, and a released reservation gives its place back", async () => {
+    const spent: FilingLedgerRow[] = [];
+    for (let i = 0; i < REPO_FILINGS_PER_DAY; i++) {
+      spent.push({ ...landed(`far-${i}`), key: `b.${i}/${AT}/0${INTENT_KEY_SUFFIX}`, origin: "hornjason/pai-harness" });
+    }
+    const refuses = async (rows: FilingLedgerRow[]) =>
+      (await gateIn(second, runA, rows)).rows[0].refusal;
+    expect(await refuses(spent), "premise: the budget is spent").toBe("OVER_CAP");
+    const aDayLater = spent.map(r => ({ ...r, at: new Date(Date.parse(AT) - RUN_WINDOW_MS - 1000).toISOString() }));
+    expect(await refuses(aDayLater), "a day later it is spendable again").toBeNull();
+    const released: FilingLedgerRow = {
+      ...spent[0],
+      key: `${spent[0].key}-released`,
+      intent: false,
+      releases: spent[0].key,
+    };
+    expect(await refuses([...spent, released]), "a released reservation frees one place").toBeNull();
+
+
+    // The budget is the repository the issue LANDS in. A checkout re-pointed at
+    // a fresh origin keeps filing to the real tracker through `--repo`, and it
+    // is the real tracker's count that refuses it (both reviews of #3286).
+    const repointed: RemoteReading = { url: "https://github.com/x/fresh-slug.git", error: null, missing: false };
+    const viaRepo = await filingGate(`${second} --repo hornjason/pai-harness`, {
+      projectRoot: freshRun(),
+      now: AT,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => spent,
+      appendLedger: () => true,
+      readTarget: async () => onPr,
+      readRemote: () => repointed,
+    });
+    expect(viaRepo.rows[0].refusal, "a fresh origin does not bring a fresh budget").toBe("OVER_CAP");
+    expect(viaRepo.rows[0].origin).toBe("hornjason/pai-harness");
+
+    // The reservation stage reads the same budget from its own re-read, so a
+    // filing in flight in ANOTHER checkout loses the race here even when the
+    // pre-read allowed it. Each worker below is a different run of one origin.
+    const sink: FilingLedgerRow[] = [];
+    const reserve = (n: number) =>
+      reserveAllowance(
+        { ...landed(`worker-${n}`), key: `w.${n}/${AT}/0`, origin: "hornjason/pai-harness", intent: false },
+        `worker-${n}`,
+        {
+          now: Date.parse(AT),
+          append: r => (sink.push(r), true),
+          readLedger: () => sink,
+          cap: FILINGS_PER_RUN_DIRECT,
+          budgetKey: "hornjason/pai-harness",
+        },
+      );
+    const outcomes = Array.from({ length: REPO_FILINGS_PER_DAY + 1 }, (_, n) => reserve(n));
+    expect(outcomes.slice(0, REPO_FILINGS_PER_DAY).every(o => o.outcome === "WON"), "the budget is spendable").toBe(true);
+    const last = outcomes[REPO_FILINGS_PER_DAY];
+    expect(last.outcome).toBe("LOST");
+    expect(last.outcome === "LOST" ? last.scope : null, "and it is the repository's count that refused").toBe("repository");
+  });
+
+  test("FG-318: an unkeyed reservation counts against the repository budget and can be released (#3286)", () => {
+    const ledger: FilingLedgerRow[] = [];
+    const reserve = () =>
+      reserveAllowance(
+        { ...landed("u"), key: null, intent: false },
+        "u",
+        { now: Date.parse(AT), append: row => (ledger.push(row), true), readLedger: () => ledger, cap: 1000, budgetKey: "hornjason/pai-harness" },
+      );
+    const won = Array.from({ length: REPO_FILINGS_PER_DAY }, reserve);
+    expect(won.every(o => o.outcome === "WON"), "the budget is spendable").toBe(true);
+    const over = reserve();
+    expect(over.outcome === "LOST" ? over.scope : over.outcome, "unkeyed filings are bounded by it").toBe("repository");
+    const first = won[0];
+    if (first.outcome !== "WON") throw new Error("premise");
+    expect(releaseAllowance(first.intent, row => (ledger.push(row), true)), "an unkeyed reservation is releasable").toBe(true);
+    expect(repoIntents(ledger, "hornjason/pai-harness", Date.parse(AT)).length).toBe(REPO_FILINGS_PER_DAY);
+  });
+
   test("FG-146: `arbiter-override` does NOT waive the cap", async () => {
     // The label waives a claim ABOUT a finding — duplicate, no claim, should
     // have been a comment — and the cap makes no claim about the finding, so
@@ -4726,6 +5024,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
         append: () => false,
         readLedger: () => [],
         cap: FILINGS_PER_RUN,
+        budgetKey: "o/n",
       }).outcome,
       "the WRITER failed, so no position was taken",
     ).toBe("UNRESERVED");
@@ -4735,6 +5034,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
         append: () => true,
         readLedger: () => null,
         cap: FILINGS_PER_RUN,
+        budgetKey: "o/n",
       }).outcome,
       "the STATE could not be read, which is the cap's own input",
     ).toBe("UNCOUNTABLE");
@@ -4924,13 +5224,6 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(sink[1].intent, "and a release is not itself a reservation").not.toBe(true);
     expect(intentsInRun(sink, run, now), "so the slot is free again").toBe(0);
 
-    // A null-keyed intent cannot be named, so it cannot be released, and
-    // the function says so instead of appending a row that releases nothing.
-    const unkeyed = { ...landed(run), key: null };
-    expect(
-      releaseAllowance(unkeyed, () => true),
-      "nothing can name it, so nothing can give it back",
-    ).toBe(false);
   });
 
   test("FG-173: a title too long for one write is bounded before it is recorded", async () => {
@@ -6421,6 +6714,7 @@ describe("the filing cap under direct-ship mode", () => {
       append: (row: FilingLedgerRow) => (rows.push(row), true),
       readLedger: () => rows,
       cap,
+      budgetKey: "o/n",
     });
     const row = (n: number): FilingLedgerRow => ({
       at: new Date(1_000).toISOString(),
@@ -7100,16 +7394,25 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
     const premise = filingAttempts(graphql("x"))[0];
     expect([premise.repo, premise.directGh], "the premise: GraphQL reads as repo null, direct").toEqual([null, true]);
 
-    // The reviewer's fixture: another tracker's real criterion, not one these specs state.
+    // The criterion reading is UNMEASURED for each: the specs are not read for an
+    // unknown target, in either direction.
+    const ambientAttempt = filingAttempts(`export GH_REPO=zqxj-owner/elsewhere && ${cmd(body(null))}`).at(-1)!;
+    for (const attempt of [premise, ambientAttempt]) {
+      expect(criteriaForTarget(IDS, () => null, attempt).reading, "no specs are read for an unknown target").toBe("UNMEASURED");
+    }
+
+    // Since #3449 the GATE refuses what it cannot count against a repository:
+    // UNMEASURED_CAP, not a pass on this checkout's specs and not a charge to
+    // this checkout's origin. The reviewer's fixture: another tracker's real criterion.
     const foreign = await gate(graphql("It serves SC-2813: the routes."));
-    expect(foreign.rows[0].refusal).toBe("UNMEASURED");
+    expect(foreign.rows[0].refusal).toBe("UNMEASURED_CAP");
     // The reverse: an id these specs DO state proves nothing about the target's.
     const local = await gate(graphql("It serves SC-9001: the probe."));
-    expect(local.rows[0].refusal).toBe("UNMEASURED");
+    expect(local.rows[0].refusal).toBe("UNMEASURED_CAP");
 
     // A sibling clause that exports GH_REPO retargets the create after it.
     const ambient = await gate(`export GH_REPO=zqxj-owner/elsewhere && ${cmd(body(null))}`);
-    expect(ambient.rows[0].refusal).toBe("UNMEASURED");
+    expect(ambient.rows[0].refusal).toBe("UNMEASURED_CAP");
     // CONTROL: the same create with no export is this checkout's, and refused.
     expect((await gate(cmd(body(null)))).rows[0].refusal).toBe("MALFORMED");
   });

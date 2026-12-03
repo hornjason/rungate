@@ -60,6 +60,7 @@ import {
   AI_REVIEW_RUNS,
   AI_REVIEW_ACTION_INVOCATIONS,
 } from "../lib/scaffold/ai-review-step";
+import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 import { stubBunxAbsent } from "./helpers/stub-bunx";
 
 /**
@@ -71,8 +72,8 @@ import { stubBunxAbsent } from "./helpers/stub-bunx";
 const FIXTURE_VERSION = "0.0.0-fixture";
 
 
-const SOURCE_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
-const source = readFileSync(SOURCE_PATH, "utf-8");
+// The closure, not the one file: code that moves into a sibling stays in view (#3191).
+const source = closureText();
 
 const FIXTURE_CI = {
   runner: "ubuntu-latest",
@@ -143,10 +144,11 @@ describe("AC-2: the turn budget is declared once and interpolated", () => {
           `lib/scaffold/ai-review-step.ts`,
       );
     }
-    const dir = scratchDir("ai-review-turns-mutant-");
-    const path = join(dir, "ai-review-step.ts");
-    writeFileSync(path, source.replace(needle, `export const AI_REVIEW_MAX_TURNS = ${SENTINEL};`));
-    const mutant = (await import(path)) as {
+    const copy = writeMutantClosure({
+      mutate: s => s.replace(needle, `export const AI_REVIEW_MAX_TURNS = ${SENTINEL};`),
+      dir: scratchDir("ai-review-turns-mutant-"),
+    });
+    const mutant = (await import(copy.entry)) as {
       aiReviewClaudeArgs: (v: VertexCiDecision) => string;
     };
 
@@ -517,5 +519,87 @@ describe("#2728: the turn-budget messages name ci.reviewDepth, the setting a con
 
   test("the out-of-turns route keeps the guidance against an early payload", () => {
     expect(run("out of turns", "standard")).toContain("making the prompt write a payload early is NOT");
+  });
+});
+
+/**
+ * #3240: a result that says `"subtype": "success"` with `"is_error": true` is
+ * the action reporting the reviewer FAILED (run 40779361533: the Vertex grant
+ * was gone and the run lasted 18 seconds). The turn budget cannot be the cause,
+ * so the route must not blame it or point at `ci.reviewDepth`. The rejected-
+ * over-the-limit route (`is_error: false`) still names it. Each case drives
+ * the generated script with its own execution file, in both spellings of the
+ * JSON, and first checks which route it reached.
+ */
+describe("#3240: a success result with is_error:true does not blame the turn budget", () => {
+  const PRETTY = (result: object) => JSON.stringify([result], null, 2);
+  const COMPACT = (result: object) => JSON.stringify([result]);
+  const REJECTED_MARKER = "reported a SUCCESSFUL result";
+  const run = (execution: string): string => {
+    const dir = scratchDir("ai-review-is-error-");
+    const script = join(dir, "report.sh");
+    writeFileSync(script, buildReviewRunScript(FIXTURE_VERSION, reviewDepthConfig(undefined)));
+    const exec = join(dir, "claude-execution-output.json");
+    writeFileSync(exec, execution);
+    const r = Bun.spawnSync(["bash", "-e", script], {
+      cwd: dir,
+      env: {
+        PATH: stubBunxAbsent(),
+        AI_REVIEW_MODE: "vertex",
+        AI_REVIEW_ACTION_OUTCOME: "failure",
+        AI_REVIEW_FINDINGS_PATH: join(dir, "findings.json"),
+        [AI_REVIEW_EXECUTION_FILE_VAR]: exec,
+        GITHUB_OUTPUT: join(dir, "github_output"),
+      },
+    });
+    return new TextDecoder().decode(r.stdout) + new TextDecoder().decode(r.stderr);
+  };
+
+  test.each([["pretty-printed", PRETTY], ["compact", COMPACT]])(
+    "%s: is_error:true gets a route that names neither the budget nor ci.reviewDepth",
+    (_name, spell) => {
+      const out = run(spell({ type: "result", subtype: "success", is_error: true, num_turns: 3 }));
+      expect(out, "the run did not reach the is_error route").toContain("is_error");
+      expect(out).not.toContain(REJECTED_MARKER);
+      expect(out).not.toContain("max-turns");
+      expect(out).not.toContain("ci.reviewDepth");
+      expect(out).toContain("UNMEASURED");
+    },
+  );
+
+  test.each([["pretty-printed", PRETTY], ["compact", COMPACT]])(
+    "%s: is_error:false still gets the rejected-over-the-limit route",
+    (_name, spell) => {
+      const out = run(spell({ type: "result", subtype: "success", is_error: false, num_turns: 82 }));
+      expect(out).toContain(REJECTED_MARKER);
+      expect(out).toContain("ci.reviewDepth");
+    },
+  );
+
+  test("is_error before subtype, and a nested object between the keys, still reach the is_error route", () => {
+    for (const exec of [
+      JSON.stringify([{ type: "result", is_error: true, subtype: "success", num_turns: 3 }]),
+      JSON.stringify([{ type: "result", subtype: "success", usage: { input_tokens: 1 }, is_error: true, num_turns: 3 }]),
+      JSON.stringify([{ type: "result", is_error: true, usage: { input_tokens: 1 }, subtype: "success" }]),
+    ]) {
+      const out = run(exec);
+      expect(out, exec).not.toContain(REJECTED_MARKER);
+      expect(out, exec).not.toContain("max-turns");
+      expect(out, exec).toContain("is_error");
+    }
+  });
+
+  test("an is_error:true on a tool result elsewhere in the file does not stand for the result's own", () => {
+    const out = run(
+      JSON.stringify(
+        [
+          { type: "user", message: { content: [{ type: "tool_result", is_error: true, content: "no such file" }] } },
+          { type: "result", subtype: "success", is_error: false, num_turns: 82 },
+        ],
+        null,
+        2,
+      ),
+    );
+    expect(out).toContain(REJECTED_MARKER);
   });
 });

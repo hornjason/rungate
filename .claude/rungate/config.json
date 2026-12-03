@@ -68,5 +68,8 @@
   "test": {
     "command": "bun test",
     "timeout": 300000
+  },
+  "dev": {
+    "agentTestCmd": "bun scripts/agent-test.ts"
   }
 }

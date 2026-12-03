@@ -298,6 +298,13 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Label open issues that name no criterion",
     usage: "rungate criterion-label --repo <owner/name> [--issue <n>] [--comment] [--write]",
   },
+  // #3117, ADR-031 decision 7: the filing half of the weekly dependency read.
+  // Reads the tracker and a candidates file; takes no root flag.
+  "adoption-issues": {
+    script: "scripts/adoption-issues.ts",
+    summary: "File at most three issues a run from a dependency reader's candidates",
+    usage: "rungate adoption-issues --repo <owner/name> --candidates <file> [--write]",
+  },
   // #2275, onboarding existing specs. Read-only: what each spec holds, its
   // `board:` setting, and a looks-done hint per unticked criterion. It never
   // ticks. Reads the working directory, so it takes no root flag.
@@ -339,6 +346,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     script: "scripts/verify-merge-ref.ts",
     summary: "Print the head to pin a merge to, or confirm after a merge that the work is on main",
     usage: "rungate verify-merge-ref --pr <N> [--after-merge | --by-hand] [--repo <owner/name>] [--remote <name|path>]",
+  },
+  // Step 8 of the work loop (#3498, Claim 5): one wait over REST that prints
+  // one named terminal state. No projectRootFlag: it reads the working
+  // directory's origin, as verify-merge-ref does.
+  "pr-wait": {
+    script: "scripts/pr-wait.ts",
+    summary: "Wait on a pull request over REST and print one terminal state: merged, red, closed, blocked or held-by-review",
+    usage: "rungate pr-wait --pr <N> [--repo <owner/name>] [--max-min <minutes>]",
   },
   // Step 5 of ADR-003, as ADR-021 reworded it: the `blocked by` links an
   // accepted ADR's Decomposition declares, never the order of the milestones

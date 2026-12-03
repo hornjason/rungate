@@ -12,8 +12,10 @@ import { join } from "path";
 import type { ProjectScan } from "./types";
 import { OWNED_FILES, ownedFilesTable } from "../scaffold/owned-files";
 import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/process-rules";
+import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
 import { commandRoutingTable } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
+import { testRule } from "../test-command";
 import { typecheckDecision } from "../typescript-project";
 import { localCalendarDay } from "../local-calendar-day";
 import { resolveShipPolicy, shipWorkflowRule } from "../ship-mode";
@@ -160,12 +162,9 @@ export function generateAgentsMd(scan: ProjectScan, today: string = localCalenda
 
   const techLine = techStack.length > 0 ? `\n**Tech:** ${techStack.join(", ")}` : "";
 
-  // #2707. With `dev.agentTestCmd` set, agents run the tests their change
-  // touches and CI's `test` job runs the full suite; unset, the line is the
-  // one every project has always had.
-  const testRule = agentTestCmd
-    ? `- Before you commit, run the tests your change touches (\`${agentTestCmd}\`) and show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
-    : `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`;
+  // #2707, #3154, #3512: the rule comes from `testRule`, the same producer
+  // the work loop's step 4 renders from, so the two cannot disagree.
+  const { rulesLine: testRuleLine } = testRule(testCmd, agentTestCmd);
 
   // #552. `scan.repoUrl` is `git remote get-url origin`, and a project with
   // no remote called `origin` gets `""` — which this line turned into
@@ -293,7 +292,7 @@ ${nonGoalsSection}
 - Verify before asserting — try it first, report what actually happened
 - Never fake results or hide failures — if it fails, report it honestly
 - Fix all test failures before reporting done — a green suite is the minimum bar
-${testRule}
+${testRuleLine}
 - Fix the source, not the output — fix generator, not generated files
 - Commit all changes before reporting done — uncommitted work is lost work
 - Read PROJECT-STATE.md first on session start — it's the session bridge
@@ -306,8 +305,8 @@ ${testRule}
 | Conformity | \`bun test test/scaffold-conformity.test.ts\` |
 | Create spec | \`${cli("create-spec", ' "title"')}\` |
 | Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
-| Re-scaffold | \`${cli("scaffold", " .")}\` |${convertSpecRow}${installSection}
-${consumerSection}
+| Re-scaffold | \`${cli("scaffold", " .")}\` |
+| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
 
 ## Workflow
 ${repoLine}${makeTargets}
@@ -493,6 +492,10 @@ ${commandRoutingTable()}
     filename: ALIGNMENT_PROCESS_RULE_FILE,
     content: alignmentProcessRule({ scoped: isHarnessItself(scan.root) }),
   });
+
+  // #2894, ADR-028, SC-2817: what a consumer's adapter owes the feature map.
+  // Scoped to the manifest — `lib/scaffold/feature-map-step.ts`.
+  rules.push({ filename: FEATURE_MAP_RULE_FILE, content: featureMapRule(cliPrefix) });
 
   rules.push({
     filename: "harness-managed.md",
@@ -745,8 +748,9 @@ collided with a branch they could not see.
 When the work is done and CI is green: push, open a PR, merge it. Do not hold a
 finished branch pending approval, and do not ask whether to push.
 
-Wait on checks with \`gh pr checks <N> --watch --fail-fast\`: the first red
-ends the wait, not the whole suite.
+Wait with \`bunx rungate pr-wait --pr <N>\`: it prints one of merged, red,
+closed, blocked or held-by-review, and the first red ends the wait, not the
+whole suite.
 
 **Why:** unpushed finished work is invisible. It makes the tracker lie, it
 makes other sessions duplicate effort, and it is lost entirely if the session

@@ -93,6 +93,8 @@ import { join } from "path";
 
 import { createGitHubClient, parseOwnerRepo, type GitHubClient } from "./github";
 import { AI_REVIEW_THREADS_STEP_ID } from "./scaffold/ai-review-step";
+import { resolveConfig } from "./config-loader";
+import { CODEQL_RESULT_CHECK, SECURITY_REVIEW_WORKFLOW_FILE, codeqlEnabled } from "./scaffold/security-review-workflow";
 import { originSlug } from "./verified-push";
 
 // ── Facts ───────────────────────────────────────────────
@@ -946,7 +948,7 @@ export function jobBlocks(text: string): JobBlock[] {
   const out: JobBlock[] = [];
   for (let i = 0; i < jobs.body.length; i++) {
     if (indentOf(jobs.body[i]) !== base) continue;
-    const key = jobs.body[i].trim().match(/^(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1\s*:\s*$/);
+    const key = jobs.body[i].trim().match(/^(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1\s*:\s*(?:#.*)?$/);
     if (!key) continue;
     const block: string[] = [];
     for (let j = i + 1; j < jobs.body.length; j++) {
@@ -1184,5 +1186,118 @@ export function readFindingDisposition(
       "want to keep. An update that omits a field silently disables it, which is how this regressed " +
       "once already. Clearing a false positive is a documented step, not a judgement call — " +
       "reference/clearing-a-false-positive.md.",
+  };
+}
+
+/** Whether this tree is expected to run the CodeQL pass: ci.codeql set, or a security-review.yml present; its contents are never read (ADR-032 decision 2). */
+export interface SecurityPassReading {
+  present: boolean;
+  /** Why the workflow could not be read, or null. A read failure is not an absent pass. */
+  unmeasured: string | null;
+}
+
+/**
+ * Is there a security pass in this tree? `ci.codeql` in the RESOLVED config OR
+ * a `security-review.yml` that exists (never read: fail closed on a stale file).
+ * Config is the one setting the scaffold reads to write `security-review.yml`, so the
+ * gate and the generated file cannot disagree, and no workflow YAML is read
+ * here at all (a reader of hand-edited YAML is its own question: a spelling
+ * it did not know would read as "owes nothing", which is the fail-open
+ * ADR-002 rules out). Absent config is a tree that has not opted in; a config
+ * that cannot be resolved is UNMEASURED, never an absent pass.
+ */
+export function readSecurityPass(root: string): SecurityPassReading {
+  // The workflow's EXISTENCE counts, its contents are never read: a file left
+  // behind after ci.codeql was turned off still runs CodeQL, and a gate that
+  // looked only at config would pass it. A stat error that is not ENOENT is
+  // UNMEASURED.
+  const wf = join(root, ".github", "workflows", SECURITY_REVIEW_WORKFLOW_FILE);
+  let fileExists = false;
+  try {
+    statSync(wf);
+    fileExists = true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { present: false, unmeasured: `${wf} could not be examined — ${(e as Error).message}` };
+  }
+  try {
+    const r = resolveConfig(root);
+    const on = r.status !== "absent" && codeqlEnabled((r.config as { ci?: unknown }).ci);
+    return { present: on || fileExists, unmeasured: null };
+  } catch (e) {
+    if (fileExists) return { present: true, unmeasured: null };
+    return { present: false, unmeasured: `the rungate config of ${root} could not be resolved — ${(e as Error).message}` };
+  }
+}
+
+/**
+ * CRC-C2, security half — is the CodeQL result check a required context?
+ *
+ * The `analyze` job passes whatever it finds; the check code scanning creates
+ * from the uploaded results (`CodeQL`) is what goes red on a `critical` or
+ * `high` alert and what stays pending until the analysis reports. So a tree
+ * that runs the pass and does not require that check holds no security
+ * finding at all (ADR-032 decision 3). Like PROTECT-2, a tree with no such
+ * pass PASSES and says why, and everything unread is UNMEASURED.
+ */
+export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReading): DispositionReading {
+  if (pass.unmeasured) {
+    return {
+      verdict: "UNMEASURED",
+      reason: `UNMEASURED: ${pass.unmeasured}. Whether this tree owes a ${CODEQL_RESULT_CHECK} check is unestablished.`,
+      remedy: "",
+    };
+  }
+  if (!pass.present) {
+    return {
+      verdict: "PASS",
+      reason:
+        `this tree's config does not set ci.codeql and has no ${SECURITY_REVIEW_WORKFLOW_FILE}, so the gate has no ` +
+        `${CODEQL_RESULT_CHECK} check to require (it does not read other workflows, so a hand-written CodeQL workflow is outside this reading) ` +
+        "and requiring it here could block every merge.",
+      remedy: "",
+    };
+  }
+  if (facts.unreadable) {
+    return {
+      verdict: "UNMEASURED",
+      reason:
+        `UNMEASURED: this repo's protection could not be read — ${facts.unreadable}. Whether ` +
+        `${CODEQL_RESULT_CHECK} is required is unestablished, which is not the same as fine.`,
+      remedy: "",
+    };
+  }
+  if (facts.contexts.includes(CODEQL_RESULT_CHECK)) {
+    return {
+      verdict: "PASS",
+      reason: `${CODEQL_RESULT_CHECK} is a required context, so a critical or high security alert blocks the merge (lower severities are held by nothing, ADR-032 decision 3).`,
+      remedy: "",
+    };
+  }
+  const existsNote = `If ${SECURITY_REVIEW_WORKFLOW_FILE} is not in the tree yet, re-run the rungate scaffold first so the check exists. `;
+  const confirm =
+    (existsNote) +
+    `Require \`${CODEQL_RESULT_CHECK}\` on this branch. Confirm its exact name from the first run's ` +
+    "checks list before requiring it (ADR-032 decision 3): a required context that never reports blocks every merge. ";
+  // The one-context POST 404s unless the branch already requires checks, so the
+  // remedy names the state it works in and the settings route for the others.
+  const state = facts.statusChecks ?? (facts.contexts.length > 0 ? "required-checks" : "no-required-checks");
+  const remedy =
+    state === "required-checks"
+      ? confirm +
+        "Adding one context needs no PUT of the whole rule: `gh api -X POST " +
+        "repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks/contexts -f " +
+        `'contexts[]=${CODEQL_RESULT_CHECK}'` + "` works because this branch already requires checks."
+      : confirm +
+        `This branch ${state === "unprotected" ? "is unprotected" : "has no required checks"}, so the ` +
+        "one-context POST to required_status_checks/contexts returns 404 here and a PUT would replace the rest of " +
+        "the rule: in Settings → Branches, edit (or add) the rule, turn on \"Require status checks to pass\" and " +
+        `add ${CODEQL_RESULT_CHECK}.`;
+  return {
+    verdict: "FAIL",
+    reason:
+      `ci.codeql is set or ${SECURITY_REVIEW_WORKFLOW_FILE} exists, so CodeQL is expected to run (the gate reads that, not the workflow's contents), and ${CODEQL_RESULT_CHECK} is not a ` +
+      `required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request merges with ` +
+      "a critical or high security alert open, or before the analysis has reported.",
+    remedy,
   };
 }

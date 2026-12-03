@@ -33,6 +33,8 @@
 const CRITERION = /\b[A-Z]+(?:-[A-Z]?\d+)+\b/g;
 
 /** AGENTS.md rule 3. Google's distribution: ~90% of changes touch fewer than ten files. */
+import { readFences } from "./markdown-fence";
+
 export const MAX_FILES = 9;
 
 /**
@@ -508,6 +510,8 @@ export interface LiveTracker {
   milestones: Set<string>;
   /** Every criterion id a spec under `specs/` states. A row naming any other is refused (SC-2738). */
   statedCriteria: ReadonlySet<string>;
+  /** Criterion id → its `needs:` kind, so a `needs: run` row asks for a run proof, not a test claim (#3557). Absent reads as no kind. */
+  needs?: ReadonlyMap<string, string | null>;
   /**
    * #2339: the state of each `#<n>` the plan names, as the tracker holds it.
    * A number absent here is not an issue in the repository (or is a pull
@@ -633,7 +637,7 @@ export function planDecomposition(
       kind: "create",
       row: r,
       title: r.outcome,
-      body: decomposedBody(r, criteriaHeading, planPath),
+      body: decomposedBody(r, criteriaHeading, planPath, live.needs?.get(r.criterion) ?? null),
     });
   }
 
@@ -749,6 +753,41 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
 }
 
 /**
+ * How an issue body says the criterion will be known, one sentence for both
+ * writers of it (#3557). A `needs: run` criterion is
+ * known by a dated reading anyone can re-take, written by a tool (ADR-046); a
+ * test claim must not be asked for, because `sync-sc-status` would tick it from
+ * a comment (ADR-033 decision 5). Every other criterion keeps the test claim.
+ */
+const NON_TEST_KINDS: Readonly<Record<string, (id: string) => string>> = {
+  run: id =>
+    [
+      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder (\`bun scripts/pre-pr-evidence-reading.ts --record\`), which records only while its window is open (\`RUN_PROOF_WINDOW_START\`, ADR-046), so never hand-write that line: leave the criterion unticked and say what is left.`,
+      "Name the command that takes the reading, and what it must print for the criterion to be met.",
+    ].join(" "),
+  measurement: id =>
+    `${id} is \`needs: measurement\`, so no test claims it and none should be written for it (ADR-034). It is known by a reading someone takes and records against it: name what is measured, by whom, and what the reading must show for the criterion to be met. Leave the criterion unticked until then.`,
+  review: id =>
+    `${id} is \`needs: review\`, so no test claims it and none should be written for it. It is known by a person's review: name who reviews, what they are shown, and what they must conclude for the criterion to be met. Leave the criterion unticked until then.`,
+};
+
+/** True when the kind is known by a test claim, so the tick line applies to it. */
+export function claimsATest(needs: string | null): boolean {
+  return nonTestSentence(needs) === undefined;
+}
+
+/** Own keys only: `__proto__` and `constructor` are not kinds. */
+function nonTestSentence(needs: string | null): ((id: string) => string) | undefined {
+  const k = needs?.trim() ?? "";
+  return Object.hasOwn(NON_TEST_KINDS, k) ? NON_TEST_KINDS[k] : undefined;
+}
+
+export function howWeWillKnow(id: string, needs: string | null): string {
+  const write = nonTestSentence(needs);
+  return write !== undefined ? write(id) : `A test names ${id} in a declaring position, and \`sync-sc-status\` ticks it from that claim.`;
+}
+
+/**
  * The body a created issue carries.
  *
  * It names the criterion in the section `lib/issue-repair.ts` already owns the
@@ -767,8 +806,10 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
  * generator cannot drift from the form and the form cannot drift from it.
  *
  * **The proof section is derived, not a placeholder.** Every decomposed row
- * has exactly one honest answer to *how we will know* — a test naming the
- * criterion id, which is AGENTS.md rule 6 — and it names `row.criterion`, so
+ * has exactly one honest answer to *how we will know*, chosen by the
+ * criterion's `needs:` kind in {@link howWeWillKnow}: a test naming the
+ * criterion id (AGENTS.md rule 6), or for `needs: run` a run proof (ADR-046).
+ * It names `row.criterion`, so
  * a row that lost its criterion produces a body that says so rather than a
  * body carrying a sentence true of anything.
  */
@@ -776,6 +817,7 @@ export function decomposedBody(
   row: DecompositionRow,
   criteriaHeading: string,
   planPath: string,
+  needs: string | null = null,
 ): string {
   return [
     `## What must become true`,
@@ -798,17 +840,90 @@ export function decomposedBody(
     ``,
     PLANNED_TEMPLATE_HEADING,
     ``,
-    `A test names \`${row.criterion}\` in a declaring position, and`,
-    `\`bun scripts/sync-sc-status.ts\` ticks the criterion from that claim.`,
-    `The tick comes from the test, never from closing this issue — AGENTS.md`,
-    `rule 6, and \`.claude/rules/claiming-sc-coverage.md\` for what counts as`,
-    `a claim rather than a citation.`,
+    howWeWillKnow(row.criterion, needs),
+    ...(!claimsATest(needs)
+      ? []
+      : [
+          `The tick comes from the test, never from closing this issue — AGENTS.md`,
+          `rule 6, and \`.claude/rules/claiming-sc-coverage.md\` for what counts as`,
+          `a claim rather than a citation.`,
+        ]),
     ``,
     `---`,
     ``,
     `${PLANNED_ISSUE_FOOTER}${planPath}\` from a reviewed plan.`,
     `The plan is the record of why this is one issue and not two.`,
   ].join("\n");
+}
+
+/**
+ * #3488: where the "Files this will change" section sits in `body`, outside
+ * any fenced block: its lines (split on LF only, so a CR stays on its line),
+ * the heading's index and the index of the next heading (or the end). `null`
+ * when there is no such section, or a fence opened and never closed, so the
+ * section's extent cannot be told. Import-free like the rest of this module:
+ * the fence reader is the one shared import (`lib/markdown-fence.ts`).
+ */
+function findFilesSection(body: string): { lines: string[]; roles: string[]; start: number; end: number } | null {
+  const lines = body.split("\n");
+  // The shared fence reader (#2130); a CR is stripped for the read only.
+  const { roles, unclosedAt } = readFences(lines.map(l => l.replace(/\r$/, "")));
+  // An unclosed fence leaves the section's extent unknown and would swallow every later section.
+  if (unclosedAt !== null) return null;
+  let start = -1;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    if (roles[i] !== "prose") continue;
+    const line = lines[i]!.replace(/\r$/, "");
+    if (start < 0) {
+      if (/^#{1,6}\s+Files this will change\s*$/.test(line)) start = i;
+    } else if (/^#{1,6}\s+\S/.test(line)) {
+      end = i;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  return { lines, roles: roles.map(String), start, end };
+}
+
+const FILES_ITEM = /^\s*[-*]\s+`([^`]+)`\s*$/;
+
+/**
+ * #3488: the paths listed in a body's "Files this will change" section, root
+ * files included (`declaredFiles` reads only paths with a `/`), or `null` when
+ * there is no such section to read. Only the section is read: a path named in
+ * another section does not count.
+ */
+export function filesSectionItems(body: string): string[] | null {
+  const sec = findFilesSection(body);
+  if (sec === null) return null;
+  const out: string[] = [];
+  for (let i = sec.start + 1; i < sec.end; i++) {
+    // A line inside a fenced block is an example, not a declared file.
+    if (sec.roles[i] !== "prose") continue;
+    const m = FILES_ITEM.exec(sec.lines[i]!.replace(/\r$/, ""));
+    if (m !== null) out.push(m[1]!);
+  }
+  return out;
+}
+
+/**
+ * #3488: `body` with its "Files this will change" list replaced by `files`,
+ * or `null` when {@link findFilesSection} finds no section (the caller names
+ * that, it never writes a guess). Only the list items are replaced: a prose
+ * line a person wrote inside the section stays, after the new list. Every
+ * other section is untouched.
+ */
+export function rewriteFilesSection(body: string, files: readonly string[]): string | null {
+  const sec = findFilesSection(body);
+  if (sec === null) return null;
+  const eol = body.includes("\r\n") ? "\r" : "";
+  // Fenced lines (the fence markers too) are kept verbatim, whatever they look like.
+  const kept = sec.lines.slice(sec.start + 1, sec.end).filter((l, j) =>
+    sec.roles[sec.start + 1 + j] !== "prose" || (l.trim() !== "" && !FILES_ITEM.test(l.replace(/\r$/, ""))));
+  const list = files.map(f => `- \`${f}\`${eol}`);
+  const prose = kept.length === 0 ? [] : [...kept, eol];
+  return [...sec.lines.slice(0, sec.start + 1), eol, ...list, eol, ...prose, ...sec.lines.slice(sec.end)].join("\n");
 }
 
 /** Every status an ADR may declare (#2955). */
@@ -959,15 +1074,35 @@ function decompositionTableLines(text: string): string[] {
   return tableBody(lines, start).map(b => b.line.trim());
 }
 
+/** One placed row whose Files cell changed — #2951. */
+export interface AmendedRow {
+  criterion: string;
+  outcome: string;
+  /** The Files cell before the change, in the order it was written. */
+  was: string[];
+  /** The Files cell now. */
+  now: string[];
+}
+
+/** The same set of paths, in any order. */
+export function sameFileSet(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every(f => right.has(f));
+}
+
 /** What a change to one ADR gives its plan to place (#2366). */
 export interface AdrPlacement {
   /**
    * `accepted`: this change accepted it, so every row is placed (SC-2738).
    * `grew`: accepted before and after, and its table gained a line, so the
-   * new rows are placed. `none`: anything else, including an edit to an
+   * new rows are placed. `amended` (#2951): accepted before and after, and
+   * the only change is the Files cell of a row whose outcome is unchanged:
+   * nothing is placed, and {@link AdrPlacement.amended} says what moved.
+   * `none`: anything else, including an edit to an
    * accepted ADR that adds no row, which is SC-2738's case unchanged.
    */
-  kind: "accepted" | "grew" | "none" | "unmeasured";
+  kind: "accepted" | "grew" | "amended" | "none" | "unmeasured";
   /**
    * The parsed rows to place. For `grew`, only rows whose outcome the earlier
    * text did not have: the outcome becomes the issue title, and `decompose`
@@ -976,6 +1111,13 @@ export interface AdrPlacement {
    * `grew`, so the plan is run and `decompose` refuses that row out loud.
    */
   rows: DecompositionRow[];
+  /**
+   * #2951: rows accepted before and after whose outcome is unchanged and whose
+   * Files cell is a different SET of paths. Present only when there is one, so
+   * a placement with none is the same bytes it always was. It rides on `grew`
+   * too, when the same change also adds a row.
+   */
+  amended?: AmendedRow[];
   /**
    * `unmeasured` only (#2955): the ADR now declares a status none of the
    * readers knows, so nothing is placed, and this says why, naming the value,
@@ -1018,24 +1160,98 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
     return left === 0;
   });
   if (!added) return { kind: "none", rows: [] };
-  const titled = new Set(parseDecompositionPlan(before).rows.map(r => r.outcome));
-  return { kind: "grew", rows: parseDecompositionPlan(after).rows.filter(r => !titled.has(r.outcome)) };
+  const was = parseDecompositionPlan(before).rows;
+  const titled = new Set(was.map(r => r.outcome));
+  const afterRows = parseDecompositionPlan(after).rows;
+  const rows = afterRows.filter(r => !titled.has(r.outcome));
+  // #2951: a row the earlier text had under the same outcome, with a different
+  // set of files. Its title is filed already, so `decompose` skips it and the
+  // issue keeps the old list: the row-level list is exposed here for a caller to print;
+  // `decompose` (alignFiles in scripts/plan-issues.ts, #3488) rewrites a
+  // same-plan issue's list from the row, and `files-drift` in board-conformance
+  // reports the issue against the row for any other issue.
+  const wasByOutcome = new Map(was.map(r => [r.outcome, r]));
+  const amended: AmendedRow[] = [];
+  const amendedLines: string[] = [];
+  const afterLines = after.split("\n");
+  for (const r of afterRows) {
+    const earlier = wasByOutcome.get(r.outcome);
+    if (earlier === undefined || sameFileSet(earlier.files, r.files)) continue;
+    // A row whose Criterion, Milestone, Blocked-by or Blocks changed with its
+    // Files stays `grew`: only a Files-only edit is a pure amendment.
+    const setKey = (a: readonly string[] | undefined) => [...(a ?? [])].sort().join("\n");
+    if (
+      earlier.criterion !== r.criterion ||
+      earlier.milestone !== r.milestone ||
+      setKey(earlier.blockedBy) !== setKey(r.blockedBy) ||
+      setKey(earlier.blocks) !== setKey(r.blocks)
+    ) continue;
+    amended.push({ criterion: r.criterion, outcome: r.outcome, was: [...earlier.files], now: [...r.files] });
+    amendedLines.push((afterLines[r.line - 1] ?? "").trim());
+  }
+  // The kind is `amended` only when the amended rows' own lines are ALL the
+  // table gained: a line they do not explain (a new row the parser rejects, a
+  // milestone edit) keeps the old `grew`, so its plan still runs and says why.
+  const unexplained = [...decompositionTableLines(after)];
+  for (const l of decompositionTableLines(before)) {
+    const at = unexplained.indexOf(l);
+    if (at !== -1) unexplained.splice(at, 1);
+  }
+  for (const l of amendedLines) {
+    const at = unexplained.indexOf(l);
+    if (at !== -1) unexplained.splice(at, 1);
+  }
+  const extra = amended.length > 0 ? { amended } : {};
+  if (rows.length === 0 && unexplained.length === 0 && amended.length > 0) return { kind: "amended", rows: [], ...extra };
+  return { kind: "grew", rows, ...extra };
 }
 
-/** The author associations whose closed issue may stand for a plan's row. */
-export const TRUSTED_AUTHORS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+/**
+ * The first words of an issue `rungate criterion-successor` files
+ * (`successorBody` in `lib/criterion-successor.ts` writes them, #2905). Like
+ * the planned-issue footer it is text, so it says nothing about who wrote it.
+ */
+export const SUCCESSOR_ISSUE_MARKER = "Filed by `rungate criterion-successor`";
 
 /**
- * May this CLOSED issue stand for a plan row with the same title? (SC-2738)
+ * Whose issue's text may suppress a filing, and whose close counts: the decider
+ * of those two only (#2905). Other readers keep their own rules for their own
+ * questions (`scripts/status-view.ts`, `scripts/criterion-successor.ts`,
+ * `lib/consumer-triage.ts`); this is not a claim that they agree. Three readers used to keep three rules; `trustedAuthor` in `lib/issue-filing-gate.ts` (what may suppress
+ * a filing), `closedIssueCounts` below (what a close counts for, in the plan
+ * and in the filing cap) and a bare association list. They all call this.
  *
- * Only finished work, opened by somebody who can merge or by the plan itself.
- * Security review of #2009: on a public repository anyone can open an issue
- * titled with a row's outcome (copied from the open ADR pull request) and
- * close it themselves; read as done, the row is never filed and its
- * dependents point at the stranger's issue. The plan's own issues are the one
- * other author (#2953): opened as this repository's workflow bot, which no
- * stranger can author as, and carrying the planned-issue footer. A close as
- * "not planned" or "duplicate" is not finished work either.
+ * Trusted is an association of OWNER, MEMBER or COLLABORATOR, or an issue the
+ * repository's workflow bot filed AND whose text opens as one of the bot's
+ * own filings does: a plan's issue (the footer after a `---` rule, as
+ * `readPlannedIssue` reads it, #2927) or a criterion successor (its marker as
+ * the body's first words). The login and type alone are not enough, as #2901
+ * found: the same bot writes the pinned status issue, whose text comes from
+ * titles anybody can write, and that body opens with neither. A stranger
+ * cannot author as the bot, and a stranger who types the footer or the marker
+ * into their own issue is still a stranger.
+ */
+export function trustedAuthored(issue: {
+  association: string;
+  login: string;
+  type: string;
+  body: string | null | undefined;
+}): boolean {
+  if (["OWNER", "MEMBER", "COLLABORATOR"].includes(issue.association)) return true;
+  if (issue.type !== "Bot" || issue.login !== PLAN_BOT_LOGIN) return false;
+  return readPlannedIssue(issue.body).kind !== "unplanned" || (issue.body ?? "").startsWith(SUCCESSOR_ISSUE_MARKER);
+}
+
+/**
+ * May this CLOSED issue stand for a plan row with the same title, and count
+ * as a close toward the filing cap? (SC-2738)
+ *
+ * Only finished work, opened by somebody `trustedAuthored` trusts. Security
+ * review of #2009: on a public repository anyone can open an issue titled
+ * with a row's outcome (copied from the open ADR pull request) and close it
+ * themselves; read as done, the row is never filed and its dependents point
+ * at the stranger's issue. A close as "not planned" or "duplicate" is not
+ * finished work either.
  */
 export function closedIssueCounts(issue: {
   state_reason: string | null;
@@ -1045,18 +1261,7 @@ export function closedIssueCounts(issue: {
   body: string | null;
 }): boolean {
   if (issue.state_reason !== "completed") return false;
-  if (TRUSTED_AUTHORS.includes(issue.author_association)) return true;
-  // #2953: an issue the plan itself filed. The plan files as the workflow bot
-  // with association NONE, so without this arm every planned issue it closed
-  // read as unfinished and a re-run of the plan filed it again. The login
-  // and type alone are not enough, as #2901 found for the open-issue check:
-  // the same bot writes the pinned status issue, whose text comes from titles
-  // anybody can write. Anybody can also type the planned-issue footer, so it
-  // is the two together that hold: among the bot's issues only a plan's
-  // carries the footer after a `---` rule, as `readPlannedIssue` reads it
-  // (#2927), because a title quoted in the status issue's list holds no
-  // newline, and a stranger cannot author as the bot.
-  return issue.user_type === "Bot" && issue.user_login === PLAN_BOT_LOGIN && readPlannedIssue(issue.body).kind !== "unplanned";
+  return trustedAuthored({ association: issue.author_association, login: issue.user_login, type: issue.user_type, body: issue.body });
 }
 
 /**

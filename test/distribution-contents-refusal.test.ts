@@ -201,28 +201,268 @@ describe("the refusal is run by the release, and refuses by name (partial)", () 
   }, 60_000);
 
   test("release.yml runs the script after Publish, pinned to the version, with no continue-on-error", () => {
-    const yml = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
-    const publishAt = yml.indexOf("- name: Publish\n");
-    const stepAt = yml.indexOf("- name: Contents");
-    expect(publishAt, "the Publish step moved or was renamed").toBeGreaterThan(-1);
-    expect(stepAt, "no release step runs the content refusal").toBeGreaterThan(publishAt);
-    // The step is the text from its name to the next step (or the file's end).
-    const rest = yml.slice(stepAt + 1);
-    const next = rest.search(/\n {6}- /);
-    const step = next === -1 ? rest : rest.slice(0, next);
-    expect(step).toContain('bun scripts/check-distribution-currency.ts --version "$VERSION"');
+    const step = contentsStep();
+    expect(readYml().indexOf("- name: Publish\n"), "the Publish step moved or was renamed").toBeGreaterThan(-1);
+    expect(readYml().indexOf("- name: Contents"), "no release step runs the content refusal")
+      .toBeGreaterThan(readYml().indexOf("- name: Publish\n"));
+    expect(step).toContain('--version "$VERSION"');
     expect(step).toContain("set -euo pipefail");
     // Each of these would let a refusal through while the command string stays present.
     expect(step).not.toContain("continue-on-error");
     expect(step).not.toContain("|| true");
-    expect(step).not.toMatch(/^\s*if:/m);
-    // The only success exit is inside the `if` that ran the script; the loop falls through to exit 1.
+    // The one condition is that the publish happened: Postflight failing on registry lag
+    // must not skip the comparison. Any other `if:` could skip the refusal.
+    const conditions = [...step.matchAll(/^\s*if:(.*)$/gm)].map(m => m[1].trim());
+    expect(conditions).toEqual(["${{ always() && steps.publish.outcome == 'success' }}"]);
     // The 20-attempt, 60-second budget: a single attempt with no sleep would fail a good publish.
     expect(step).toContain("for attempt in $(seq 1 20); do");
     expect(step).toMatch(/\n\s+sleep 60\n\s+done\n/);
+    // The only success exit is inside the `if` that ran the script; the loop falls through to exit 1.
     const exits = [...step.matchAll(/\bexit (\d+)/g)].map(m => m[1]);
-    expect(exits).toEqual(["0", "1"]);
-    expect(step).toMatch(/if bun scripts\/check-distribution-currency\.ts --version "\$VERSION"; then exit 0; fi/);
+    expect(exits).toEqual(["0", "1", "1"]);
+    expect(step).toMatch(/if bun scripts\/check-distribution-currency\.ts [^\n]*--version "\$VERSION"[^\n]*; then exit 0; fi/);
     expect(step.trimEnd().endsWith("exit 1")).toBe(true);
+  });
+});
+
+function readYml(): string {
+  return readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
+}
+
+/** The text of one step: from its `- name:` to the next step at the same indent (or the job's end). */
+function stepText(yml: string, name: string): string {
+  const at = yml.indexOf(`- name: ${name}`);
+  expect(at, `release.yml has no step named "${name}"`).toBeGreaterThan(-1);
+  const rest = yml.slice(at + 1);
+  const next = rest.search(/\n {6}- |\n {2}\S/);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+function contentsStep(): string {
+  return stepText(readYml(), "Contents");
+}
+
+/** The text of one job: from `  name:` at two-space indent to the next job (or the file's end). */
+function jobText(yml: string, job: string): string {
+  const at = yml.search(new RegExp(`^  ${job}:\\n`, "m"));
+  expect(at, `release.yml has no job named ${job}`).toBeGreaterThan(-1);
+  const rest = yml.slice(at + 1);
+  const next = rest.search(/\n {2}[a-z][\w-]*:\n/);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+describe("a mismatched package is refused: recorded before the publish, deprecated by name after (#3427)", () => {
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+
+  function script(args: string[]) {
+    const r = spawnSync("bun", [SCRIPT, ...args], { encoding: "utf8" });
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  }
+
+  test("--record writes what npm would pack, reading no registry", () => {
+    const tree = fixture("rec", "export const a = 1;\n");
+    made.push(tree);
+    const out = join(tree, "record.json");
+    // A registry that nothing listens on: a record that read it would fail.
+    const r = script(["--project-root", tree, "--record", out, "--registry", "http://127.0.0.1:9"]);
+    expect(r.status, r.out).toBe(0);
+    const rec = JSON.parse(readFileSync(out, "utf8"));
+    expect(rec.version).toBe("1.2.3");
+    expect(rec.files.map((f: { path: string }) => f.path)).toContain("lib/a.ts");
+    expect(rec.files[0].sha256).toMatch(/^[0-9a-f]{64}$/);
+  }, 60_000);
+
+  test("--recorded compares the served tarball with the RECORD, not the tree as it is now", async () => {
+    // Record bytes A. The tree then drifts to B (something rewrote a file between pack and
+    // publish). The registry serves A: what was packed is what was published, so it agrees.
+    const packed = fixture("packed", "export const a = 1;\n");
+    const drifted = fixture("drifted", "export const a = 2;\n");
+    made.push(packed, drifted);
+    const record = join(packed, "record.json");
+    expect(script(["--project-root", packed, "--record", record]).status).toBe(0);
+    const servedA = tarball(packed);
+    const servedB = tarball(drifted);
+    const run = async (served: Buffer) => {
+      const server = Bun.serve({
+        port: 0,
+        fetch: req =>
+          new URL(req.url).pathname === "/rungate/-/rungate-1.2.3.tgz" ? new Response(served) : new Response("no", { status: 404 }),
+      });
+      try {
+        const child = Bun.spawn(
+          ["bun", SCRIPT, "--project-root", drifted, "--version", "1.2.3", "--recorded", record, "--registry", `http://127.0.0.1:${server.port}`],
+          { stdout: "pipe", stderr: "pipe" },
+        );
+        const [o, e, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+        return { status: code, out: o + e };
+      } finally {
+        server.stop(true);
+      }
+    };
+    const agrees = await run(servedA);
+    expect(agrees.out).toContain("distribution currency: CURRENT");
+    expect(agrees.status).toBe(0);
+    // The pair varies only the served bytes: B is what the drifted tree holds, and the record does not.
+    const refused = await run(servedB);
+    expect(refused.out).toContain("distribution currency: STALE");
+    expect(refused.out).toContain("rungate@1.2.3");
+    expect(refused.status).toBe(1);
+  }, 60_000);
+
+  test("--recorded with an unreadable record is refused, not read as no record", () => {
+    const tree = fixture("norec", "export const a = 1;\n");
+    made.push(tree);
+    const r = script(["--project-root", tree, "--version", "1.2.3", "--recorded", join(tree, "absent.json")]);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("absent.json");
+  }, 60_000);
+
+  test("release.yml records the pack BEFORE the publish, and the contents step reads that record", () => {
+    const yml = readYml();
+    const record = yml.indexOf("check-distribution-currency.ts --record");
+    expect(record, "no step records what npm will pack").toBeGreaterThan(-1);
+    expect(record, "the record is taken after the publish, so it records nothing the publish did not").toBeLessThan(yml.indexOf("- name: Publish\n"));
+    expect(contentsStep()).toContain("--recorded");
+  });
+
+  test("a STALE reading raises the mismatch output at once; an UNMEASURED one never does", () => {
+    const step = contentsStep();
+    expect(step).toContain("id: contents");
+    expect(step).toContain("distribution currency: STALE");
+    // Deprecating on UNMEASURED would mark a good package unusable because the registry lagged.
+    expect(step).not.toContain("UNMEASURED");
+    expect(step).toContain('echo "mismatch=true" >> "$GITHUB_OUTPUT"');
+    const release = jobText(readYml(), "release");
+    expect(release).toMatch(/outputs:\s*\n\s+mismatch: \$\{\{ steps\.contents\.outputs\.mismatch \}\}/);
+    expect(release).toMatch(/version: \$\{\{ steps\.contents\.outputs\.version \}\}/);
+  });
+
+  /** Run the Contents step's own `run:` body under bash, with `bun` replaced by a script that prints `reading`. */
+  function runContents(reading: string) {
+    const body = contentsStep().split(/\n {8}run: \|\n/)[1];
+    expect(body, "the Contents step has no run: block").toBeTruthy();
+    const dir = mkdtempSync(join(tmpdir(), "crc-m15-step-"));
+    made.push(dir);
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "rungate", version: "9.9.9" }));
+    writeFileSync(join(dir, "bin", "bun"), `#!/bin/sh\necho "distribution currency: ${reading}"\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "bin", "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const out = join(dir, "github-output");
+    writeFileSync(out, "");
+    const r = spawnSync("bash", ["-c", body], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, GITHUB_OUTPUT: out, RUNNER_TEMP: dir },
+    });
+    return { status: r.status, output: readFileSync(out, "utf8") };
+  }
+
+  test("the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version", () => {
+    const stale = runContents("STALE");
+    expect(stale.status).toBe(1);
+    expect(stale.output).toContain("mismatch=true");
+    expect(stale.output).toContain("version=9.9.9");
+    // The pair varies only the reading: a registry that has not served the tarball yet must never deprecate.
+    const unmeasured = runContents("UNMEASURED");
+    expect(unmeasured.status).toBe(1);
+    expect(unmeasured.output).not.toContain("mismatch");
+    expect(unmeasured.output).toContain("version=9.9.9");
+  }, 60_000);
+
+  test("a record with an entry that has no hash is refused before any comparison", () => {
+    const tree = fixture("badrec", "export const a = 1;\n");
+    made.push(tree);
+    const bad = join(tree, "bad.json");
+    writeFileSync(bad, JSON.stringify({ name: "rungate", version: "1.2.3", files: [{ path: "lib/a.ts" }] }));
+    const r = script(["--project-root", tree, "--version", "1.2.3", "--recorded", bad, "--registry", "http://127.0.0.1:9"]);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("not a pack record");
+    expect(r.out).not.toContain("distribution currency:");
+  }, 60_000);
+
+  test("a record for another version is refused, and --record with --recorded is refused", () => {
+    const tree = fixture("verrec", "export const a = 1;\n");
+    made.push(tree);
+    const rec = join(tree, "rec.json");
+    expect(script(["--project-root", tree, "--record", rec]).status).toBe(0);
+    const wrongVersion = script(["--project-root", tree, "--version", "1.2.4", "--recorded", rec, "--registry", "http://127.0.0.1:9"]);
+    expect(wrongVersion.status).not.toBe(0);
+    expect(wrongVersion.out).toContain("records version 1.2.3");
+    const both = script(["--project-root", tree, "--record", rec, "--recorded", rec]);
+    expect(both.status).not.toBe(0);
+    expect(both.out).toContain("give one of them");
+    // --recorded without --version would compare a record for any version (ai-review round 1).
+    const unpinned = script(["--project-root", tree, "--recorded", rec, "--registry", "http://127.0.0.1:9"]);
+    expect(unpinned.status).not.toBe(0);
+    expect(unpinned.out).toContain("--recorded needs --version");
+  }, 60_000);
+
+  test("the deprecate job: own job, only on a mismatch, holds no publish credential, token named for its one use", () => {
+    const yml = readYml();
+    const job = jobText(yml, "deprecate");
+    expect(job).toContain("needs: release");
+    // The release job FAILS on a mismatch, so a plain `needs` would never run this.
+    expect(job).toMatch(/if: \$\{\{ always\(\) && needs\.release\.outputs\.mismatch == 'true' \}\}/);
+    expect(job, "the deprecating job must not be able to publish by OIDC").not.toContain("id-token");
+    expect(job).toContain("npm deprecate");
+    expect(job).toContain("secrets.NPM_DEPRECATE_TOKEN");
+    expect(job).toContain("needs.release.outputs.version");
+    expect(job, "a failed deprecate must fail the job, not pass").not.toContain("continue-on-error");
+    // The credential lives in the deprecating job and nowhere else in the file.
+    const outside = yml.replace(job, "");
+    expect(outside.replace(/^\s*#.*$/gm, "")).not.toContain("secrets.NPM_DEPRECATE_TOKEN");
+    // The names release-guard.test.ts keeps out of the file stay out of the job too.
+    const code = yml.replace(/^\s*#.*$/gm, "");
+    expect(code).not.toContain("NODE_AUTH_TOKEN");
+    expect(code).not.toContain("secrets.NPM_TOKEN");
+  });
+  // For #3491 (criterion CRC-M15 stays unticked): the deprecate path had never touched the live registry and its token's
+  // auth was never probed. The probe is a button, not a gate, and its write re-sends what is there.
+  test("the deprecate probe: dispatch-only, the same token and call as the deprecate job, re-sending the existing message", () => {
+    const probe = readFileSync(join(ROOT, ".github", "workflows", "deprecate-probe.yml"), "utf8");
+    const code = probe.replace(/^\s*#.*$/gm, "");
+    const triggers = code.slice(code.indexOf("\non:"), code.indexOf("\npermissions:"));
+    expect(triggers.trim().split("\n").map((l) => l.trim())).toEqual(["on:", "workflow_dispatch:"]);
+    expect(code, "a probe that can publish is not a probe").not.toContain("id-token");
+    expect(code, "no repository code runs beside this token").not.toContain("uses:");
+    expect(code).toContain("secrets.NPM_DEPRECATE_TOKEN");
+    expect(code).not.toContain("NODE_AUTH_TOKEN");
+    expect(code).not.toContain("secrets.NPM_TOKEN");
+    // The same authenticated write the release's deprecate job makes (auth lines pinned below); the message differs, so this reads the token's write path, not the release's payload.
+    // It re-sends what the version already carries, so it changes nothing unless a release's deprecate job writes at the same moment (the probe's header says so).
+    expect(code).toMatch(/CURRENT="\$\(npm view "rungate@\$\{VERSION\}" deprecated\)"/);
+    expect(code).toMatch(/^\s*npm deprecate --userconfig "\$RUNNER_TEMP\/npmrc" "rungate@\$\{VERSION\}" "\$\{CURRENT\}"\s*$/m);
+    expect(code, "an empty version is refused, as the release's job refuses it").toMatch(/\[ -z "\$VERSION" \]; then\n(?:.*\n){1,2}\s*exit 1\n/);
+    expect(code, "an empty token is UNMEASURED and fails by name, never skips").toContain("UNMEASURED");
+    expect(code).not.toContain("continue-on-error");
+    expect(code.slice(code.indexOf("\npermissions:"), code.indexOf("\njobs:")).trim().split("\n").map((l) => l.trim())).toEqual(["permissions:", "contents: read"]);
+    // The auth lines are the release deprecate job's, byte for byte: if that job changes how it authenticates, this goes red.
+    const release = jobText(readYml(), "deprecate").replace(/^\s*#.*$/gm, "");
+    for (const line of [
+      "printf '%s\\n' '//registry.npmjs.org/:_authToken=${NPM_DEPRECATE_TOKEN}' > \"$RUNNER_TEMP/npmrc\"",
+      "NPM_DEPRECATE_TOKEN: ${{ secrets.NPM_DEPRECATE_TOKEN }}",
+    ]) {
+      expect(release, `release.yml's deprecate job no longer holds: ${line}`).toContain(line);
+      expect(code, `the probe no longer holds: ${line}`).toContain(line);
+    }
+    // The probe may not be the only reader of the secret: the release's deprecate job still holds it.
+    expect(jobText(readYml(), "deprecate")).toContain("secrets.NPM_DEPRECATE_TOKEN");
+  });
+
+  // For #3506 (criterion CRC-M15 stays unticked): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.
+  test("the spec's audit bullet for the unticked criterion records the probe run that read the token's auth, and no longer says none is recorded", () => {
+    const spec = readFileSync(join(ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
+    const bullet = spec.split("\n").find((l) => l.startsWith("- **CRC-M15** `lib/distribution-standing.ts`"));
+    expect(bullet, "the audit bullet moved: find it again").toBeDefined();
+    expect(bullet).toContain("47112080257");
+    expect(bullet).not.toContain("no run is recorded yet");
+    expect(bullet, "the run is recorded as a success, with the notice it printed").toContain("success: \"NPM_DEPRECATE_TOKEN wrote rungate@0.8.51");
+    expect(bullet, "recording a probe run does not tick the criterion").toContain("The item stays unticked");
+    const box = spec.split("\n").find((l) => /^- \[.\] CRC-M15:/.test(l));
+    expect(box, "the criterion line moved: find it again").toBeDefined();
+    expect(box, "the criterion's own checkbox stays open").toMatch(/^- \[ \] CRC-M15:/);
   });
 });
