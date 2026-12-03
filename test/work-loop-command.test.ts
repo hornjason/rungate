@@ -24,7 +24,7 @@ import { structuralCut } from "../lib/source-slice";
 import { generateAgentsMd } from "../lib/generators/agents-md";
 import type { ProjectScan } from "../lib/generators/types";
 import { scanProject } from "../lib/scanner";
-import { agentTestCommand, NO_COMMAND_RULE, testCommandDecision, testRule } from "../lib/test-command";
+import { agentTestCommand, testCommandDecision, testRule } from "../lib/test-command";
 
 const ROOT = join(import.meta.dir, "..");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")) as { files: string[] };
@@ -133,7 +133,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   // Review of #2518: the work loop's test command comes from the config, and a
   // malformed config made the process-file step throw before dry-run.md, the
   // ADR template and board.md were written. It refuses the work loop by name.
-  test("a config that cannot be read no longer refuses the work loop: it names no command (#3285), and every process file is written", () => {
+  test("a config that cannot be read refuses the work loop by name and still writes every other process file", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-work-loop-bad-config-"));
     try {
       writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", version: "0.0.0" }));
@@ -141,10 +141,11 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
       writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
       const actions: string[] = [];
       expect(() => writeProcessFiles(root, actions)).not.toThrow();
-      for (const path of [DRY_RUN_COMMAND_PATH, ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, WORK_LOOP_COMMAND_PATH]) {
+      for (const path of [DRY_RUN_COMMAND_PATH, ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH]) {
         expect(existsSync(join(root, path)), `${path} was not written`).toBe(true);
       }
-      expect(actions.find(a => a.startsWith(`REFUSED: ${WORK_LOOP_COMMAND_PATH}`))).toBeUndefined();
+      expect(existsSync(join(root, WORK_LOOP_COMMAND_PATH)), "the work loop was written from an unreadable config").toBe(false);
+      expect(actions.find(a => a.startsWith(`REFUSED: ${WORK_LOOP_COMMAND_PATH}`)) ?? "").toContain("could not be read");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -204,9 +205,9 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   const step = (heading: string, next: number) =>
     structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
 
-  test("the test step defers to the Rules line's command and keeps its verbatim output for the pull request", () => {
+  test("the test step names the Rules line's command and keeps its verbatim output for the pull request", () => {
     const testStep = step("4. **Test first:**", 5);
-    expect(testStep).toContain("with the test command in AGENTS.md's Rules section");
+    expect(testStep).toContain("run the full test suite (`bun test`)");
     expect(testStep).not.toContain(declared);
     expect(testStep).toContain("verbatim output");
     expect(testStep).toContain("pull request body");
@@ -264,17 +265,16 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
 describe("#3285: the work loop runs the tests a change touches, never the bare suite", () => {
   const declared = "bun test";
   const render = (harness: boolean) =>
-    processFiles(harness).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    processFiles(harness, undefined, declared, "bun scripts/agent-test.ts").find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
   const stepOf = (command: string, heading: string, next: number) =>
     structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
 
-  test("steps 4 and 5 point the Rules line's command at the touched test files, and say the suite is CI's", () => {
+  test("steps 4 and 5 run the touched-tests command, and say the full suite is CI's", () => {
     for (const harness of [true, false]) {
       const command = render(harness);
       const testStep = stepOf(command, "4. **Test first:**", 5);
-      expect(testStep).toContain("with the test command in AGENTS.md's Rules section, on that test file");
-      expect(testStep).toContain("not the whole suite");
-      expect(testStep).toContain("CI runs");
+      expect(testStep).toContain("run `bun scripts/agent-test.ts`");
+      expect(testStep).toContain("CI's `test` job runs the full suite (`bun test`)");
       expect(stepOf(command, "5. **Fresh-context review:**", 6)).toContain("run the same tests again");
     }
   });
@@ -291,20 +291,6 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
 
   test("a consumer's loop names no census routing, which does not ship (ADR-023)", () => {
     expect(render(false)).not.toContain("census");
-  });
-
-  test("the loop never names the bare suite command: it runs the touched tests with the Rules line's command", () => {
-    for (const harness of [true, false]) {
-      const loop = render(harness);
-      expect(loop).not.toContain("`bun test`");
-      expect(loop).toContain("run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file");
-    }
-  });
-
-  test("with no test command passed, the loop is still written: it names none (#3285)", () => {
-    const file = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH);
-    expect(file?.content, "the loop was refused for a command it never renders").not.toBeNull();
-    expect(file?.content).toContain("with the test command in AGENTS.md's Rules section");
   });
 
 });
@@ -394,9 +380,4 @@ describe("#3512: the producer's scope agrees, and a command with $ renders verba
     expect(content).toContain("5. **Fresh-context review:**");
   });
 
-  test("with no command, step 4 renders the fallback the producer module owns", () => {
-    const content = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-    expect(content.replace(/\s+/g, " ")).toContain(NO_COMMAND_RULE.loopRun);
-    expect(content.replace(/\s+/g, " ")).toContain(NO_COMMAND_RULE.loopNote);
-  });
 });

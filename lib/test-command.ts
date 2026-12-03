@@ -209,13 +209,3 @@ export function testRule(testCmd: string, agentTestCmd?: string | null): TestRul
     loopNote: "CI runs the same command on every pull request.",
   };
 }
-
-/**
- * What step 4 says when no test command was passed (an unreadable config, or a
- * caller with none): it names none and points at the Rules line. Kept beside
- * `testRule` so the loop's test wording has one home (#3512).
- */
-export const NO_COMMAND_RULE = {
-  loopRun: "the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file",
-  loopNote: "Run the tests your change touches, not the whole suite: CI runs the whole suite, and several agents each running it at once overload the machine.",
-};

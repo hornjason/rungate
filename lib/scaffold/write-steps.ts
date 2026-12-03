@@ -305,17 +305,23 @@ What does this workflow produce?
  */
 export function writeProcessFiles(projectPath: string, actions: string[], templatesDir?: string): void {
   // #3512: step 4 names the command AGENTS.md's Rules line names. A config that
-  // cannot be read leaves the loop naming none; the scaffold step that next
-  // reads the config still throws on it.
+  // cannot be read refuses the work loop BY NAME, the reason in its REFUSED line,
+  // and the other process files are written (review of #2518): corruption is
+  // reported, never read as absence.
   let testCmd: string | undefined;
   let agentTestCmd: string | null = null;
+  let unread: string | undefined;
   try {
     testCmd = testCommandDecision(projectPath).command;
     agentTestCmd = agentTestCommand(projectPath);
-  } catch {
-    testCmd = undefined;
+  } catch (e) {
+    unread = `the rungate config could not be read (${(e as Error).message}), so the work loop's test command is unknown`;
   }
   for (const file of processFiles(isHarnessItself(projectPath), templatesDir, testCmd, agentTestCmd)) {
+    if (file.path === WORK_LOOP_COMMAND_PATH && unread !== undefined && file.content !== null) {
+      actions.push(`REFUSED: ${file.path} (${unread}) — nothing was written`);
+      continue;
+    }
     if (file.content === null) {
       actions.push(`REFUSED: ${file.path} (${file.why}) — nothing was written`);
       continue;

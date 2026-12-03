@@ -28,7 +28,7 @@
  */
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { NO_COMMAND_RULE, testRule } from "../test-command";
+import { DEFAULT_TEST_COMMAND, testRule } from "../test-command";
 
 export const DRY_RUN_COMMAND_PATH = ".claude/commands/dry-run.md";
 export const ADR_TEMPLATE_PATH = "docs/adr/TEMPLATE.md";
@@ -66,12 +66,10 @@ function source(name: string, dir: string): string | null {
 }
 
 /** Every process file, rendered for this repository (`harness`) or a consumer. */
-export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR, testCmd?: string, agentTestCmd?: string | null): ProcessFile[] {
+export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR, testCmd: string = DEFAULT_TEST_COMMAND, agentTestCmd?: string | null): ProcessFile[] {
   // #3512: step 4 renders from `testRule`, the producer of AGENTS.md's Rules
-  // line. With no command passed it names none and points at that line.
-  const rule = testCmd === undefined ? null : testRule(testCmd, agentTestCmd);
-  const testRun = rule?.loopRun ?? NO_COMMAND_RULE.loopRun;
-  const testNote = rule?.loopNote ?? NO_COMMAND_RULE.loopNote;
+  // line. A caller with no command gets the default one, as generateAgentsMd does.
+  const { loopRun: testRun, loopNote: testNote } = testRule(testCmd, agentTestCmd);
   const missing = (path: string, name: string): ProcessFile => ({
     path,
     content: null,

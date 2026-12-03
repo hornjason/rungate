@@ -74,7 +74,7 @@ import { isHarnessItself } from "./harness-identity";
 import { decideRuleWrite, declaredSha, generatedVersionSteps, stampCovers } from "./rule-provenance";
 import { scanProject } from "./scanner";
 import { PROJECT_OWNED_SECTION } from "./scaffold/marked-section";
-import { processFiles } from "./scaffold/process-files";
+import { processFiles, WORK_LOOP_COMMAND_PATH } from "./scaffold/process-files";
 import { agentTestCommand, testCommandDecision } from "./test-command";
 import { isRuleIncluded, parseProfileRecord, PROFILE_RECORD_PATH, SCAFFOLD_PROFILES, type ProfileReading } from "./scaffold/profiles";
 import {
@@ -175,13 +175,15 @@ export function projectGeneratedSet(root: string, profile: ProfileReading): Gene
   // Every profile writes the process files (`writeProcessFiles`), so no profile decides these.
   let testCmd: string | undefined;
   let agentTestCmd: string | null = null;
+  let configUnread = false;
   try {
     testCmd = testCommandDecision(root).command;
     agentTestCmd = agentTestCommand(root);
   } catch {
-    testCmd = undefined; // an unreadable config: the loop names no command, as the scaffold writes it
+    configUnread = true; // reported by the profile reading above; the work loop's expected text is unknown, so it is left out, not guessed
   }
   for (const f of processFiles(isHarnessItself(root), undefined, testCmd, agentTestCmd)) {
+    if (f.path === WORK_LOOP_COMMAND_PATH && configUnread) continue;
     if (f.path.startsWith(".claude/commands/") && f.content !== null) files.set(f.path, f.content);
   }
   const cause =
