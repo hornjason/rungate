@@ -30,6 +30,7 @@ import {
 } from "../evals/incident-cases/drive";
 import { scoreIncidentCases } from "../evals/incident-cases/score";
 import { gitFixtureTestTimeout } from "./helpers/git-fixture-budget";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 
 // Each case builds a repository and stages commits in it: dozens of git
 // processes, which a loaded machine stretches past the 5 s default.
@@ -134,7 +135,7 @@ describe("the gate's line count", () => {
   const AWK = '{ l = $0; sub(/\\r$/, "", l); n += 1 + gsub(/\\r/, "", l) } END { print n + 0 }';
 
   test("the copy here is the program the generated step runs", () => {
-    const src = readFileSync(join(REPO, "lib/scaffold/ai-review-step.ts"), "utf-8");
+    const src = closureText();
     expect(src).toContain(`count_lines='${AWK.replaceAll("\\", "\\\\")}'`);
   });
 

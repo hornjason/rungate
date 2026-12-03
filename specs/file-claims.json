@@ -1307,6 +1307,18 @@
       "issue": 3427
     },
     {
+      "owner": "w/2894-rg-w166",
+      "paths": [
+        "lib/scaffold/feature-map-step.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/scaffold-feature-map.test.ts",
+        "lib/generators/agents-md.ts",
+        ".claude/rules/feature-map.md",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 2894
+    },
+    {
       "owner": "w/3361-rg-w153",
       "paths": [
         "evals/scaffold-workspace.sh",
@@ -1343,25 +1355,6 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
-    },
-    {
-      "owner": "w/3434-rg-w173",
-      "paths": [
-        "docs/adr/ADR-042-live-board-readings-off-the-pr-gate.md"
-      ],
-      "issue": 3434
-    },
-    {
-      "owner": "w/2894-rg-w166",
-      "paths": [
-        "lib/scaffold/feature-map-step.ts",
-        "lib/scaffold/owned-files.ts",
-        "test/scaffold-feature-map.test.ts",
-        "lib/generators/agents-md.ts",
-        ".claude/rules/feature-map.md",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
-      ],
-      "issue": 2894
     },
     {
       "owner": "w/3408-rg-w154",
@@ -1406,6 +1399,53 @@
         "test/adoption-issues.test.ts"
       ],
       "issue": 3117
+    },
+    {
+      "owner": "w/3434-rg-w173",
+      "paths": [
+        "docs/adr/ADR-042-live-board-readings-off-the-pr-gate.md"
+      ],
+      "issue": 3434
+    },
+    {
+      "owner": "w/2934-rg-w160",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-restored-diff.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2934
+    },
+    {
+      "owner": "w/3486-rg-w179",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts",
+        ".claude/rungate/config.json",
+        "AGENTS.md"
+      ],
+      "issue": 3486
+    },
+    {
+      "owner": "w/3494-rg-w180",
+      "paths": [
+        "test/ai-review-workflow-size.test.ts",
+        "test/incident-drive.test.ts",
+        "test/ai-review-changed-files-step.test.ts",
+        "test/ai-review-step-reads.test.ts",
+        "test/helpers/git-fixture-budget.ts"
+      ],
+      "issue": 3494
+    },
+    {
+      "owner": "w/3285-rg-w152",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 3285
     }
   ]
 }
