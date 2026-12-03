@@ -639,6 +639,14 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(pinned).toBeDefined();
     const predates = pinned === "0.8.51";
     expect(RUN_PROOF_WINDOW_START === null).toBe(predates);
+    // A released pin is a deliberate pair: the version and the instant that release reached CI, written here by
+    // the release that moves the pin. A pin with no row, or a start that is not that row's, fails.
+    const RELEASE_REACHED_CI: Record<string, string> = {};
+    if (!predates) {
+      expect(RELEASE_REACHED_CI[pinned!], `pin ${pinned} has no row in RELEASE_REACHED_CI`).toBeDefined();
+      expect(RUN_PROOF_WINDOW_START).toBe(RELEASE_REACHED_CI[pinned!]!);
+      expect(windowStartRefusal(RUN_PROOF_WINDOW_START)).toBeNull();
+    }
   });
 
   test("the script refuses --record while the check is not in CI, before it fetches anything", () => {
