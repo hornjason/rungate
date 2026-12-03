@@ -66,12 +66,13 @@ const TRANSPILER = new Bun.Transpiler({ loader: "ts" });
  * declare a dependency for and so refuses.
  */
 export function readImports(source: string): { specifiers: string[]; unread: number } {
-  const reported = TRANSPILER.scanImports(source.replace(/^#!.*/, ""));
-  // Count calls in the type-erased output: `typeof import("x")` in a type position is erased by the transpiler and loads nothing,
-  // while the same text in value position survives it, is reported by `scanImports`, and is counted here.
-  const erased = stripJsComments(TRANSPILER.transformSync(source.replace(/^#!.*/, "")));
-  const calls = (erased.match(/\b(?:import|require)\s*\(/g) ?? []).length;
-  const read = reported.filter(i => i.kind === "dynamic-import" || i.kind === "require-call").length;
+  const stripped = source.replace(/^#!.*/, "");
+  const reported = TRANSPILER.scanImports(stripped);
+  // Both counts are taken on the type-erased output, so a call the transpiler drops (a type query, a dead branch, an unused
+  // import-equals) leaves neither count and cannot cancel a live call; `typeof import("x")` in value position survives it and is counted.
+  const erased = TRANSPILER.transformSync(stripped);
+  const calls = (stripJsComments(erased, { blankLiterals: true }).match(/\b(?:import|require)\s*\(/g) ?? []).length;
+  const read = TRANSPILER.scanImports(erased).filter(i => i.kind === "dynamic-import" || i.kind === "require-call").length;
   return { specifiers: reported.map(i => i.path), unread: Math.max(0, calls - read) };
 }
 

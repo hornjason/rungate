@@ -127,6 +127,13 @@ describe("buildPackage", () => {
     expect(() => buildPackage(value, TABLE, "p", out())).toThrow(/non-literal specifier/);
   });
 
+  test("a string that spells import( is not a call, and a call the transpiler drops cannot cancel a live one", () => {
+    const str = miniRepo({ yBody: 'export const y = "use import(name) to load a plugin";\n' });
+    expect(buildPackage(str, TABLE, "p", out()).files).toContain("lib/y.ts");
+    const dead = miniRepo({ yBody: 'if (false) { require("fs"); }\nconst m = import(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(dead, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
   test("a relative output directory builds, as an absolute one does", () => {
     const root = miniRepo();
     const abs = out();
