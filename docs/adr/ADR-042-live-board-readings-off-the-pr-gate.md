@@ -29,7 +29,7 @@ On 2026-12-03 the second row happened again: #3461 (251a6e6f, about 05:06Z) was 
 
 What already exists: `.github/workflows/board-conformance.yml` runs `scripts/board-conformance.ts` on every push to main and by `workflow_dispatch`, with no `pull_request` trigger. Its header states that it reports and gates nothing, and that this was settled in #1892 because a merge that closes the last issue for a criterion takes the board short for the minutes before the tick. Read on 2026-12-03, its last five runs on main are `failure`, `failure`, `failure`, `cancelled`, `failure` (`gh run list`, 04:38Z to 05:23Z). A red run is its only notification, and it is not read by anything. It also carries no schedule, by a stated choice ("A cron is the thing this repository is removing", #1744).
 
-Measured against `SUCCESS.md`: this moves Claim 4 (a reading that could not be taken never reads as "nothing wrong") and weakens Claim 3 for the release path, because a short board no longer returns SHIP_FAILED from `release.yml`; Decision 1 accepts that loss and "Not decided here" leaves the release question open. It moves Claim 4 because the answer to a blocked gate today is a hand edit of the board or the state file by whoever notices, and because a short reading with no owner is silent. It serves no criterion: no spec criterion says which readings gate a pull request.
+Measured against `SUCCESS.md`: this moves Claim 4 (a reading that could not be taken never reads as "nothing wrong") and weakens Claim 3 for the release path, because a short board no longer returns SHIP_FAILED from `release.yml`; Decision 1 accepts that loss and "Not decided here" leaves the release question open. It moves Claim 4 because the answer to a blocked gate today is a hand edit of the board or the state file by whoever notices, and because a short reading with no owner is silent. Before this ADR no spec criterion said which readings gate a pull request; it writes them (Criteria).
 
 ## Decision
 
@@ -54,15 +54,15 @@ A pull request's `test` holds only readings that depend on the tree the pull req
 
 ## Criteria
 
-This ADR adds no criterion: it serves no criterion. It moves Claim 4 of `SUCCESS.md`; a claim is not a criterion. The criteria that prove the split are written in the spec the first issue after the merge names.
+This ADR writes three criteria in `specs/SPEC-TO-BOARD-PIPELINE-SPEC.md`, which governs the board readings, ids reserved first in `specs/sc-reservations.json` (SC-2839..2841), each placed in Phase 7: SC-2839 (the diff decides, Decision 4), SC-2840 (the reading and its one issue, Decisions 2 and 3) and SC-2841 (the split, Decision 1). They are unticked proposals Jason approves at merge; this ADR ticks none, and the implementation issues each name the ones they prove. It moves Claim 4 of `SUCCESS.md`; a claim is not a criterion.
 
 ## Decomposition
 
-This pull request carries the ADR alone and closes #3434, the issue it was filed under (AGENTS.md rule 9, step 1 exemption). It has no table: every row needs an `SC-<N>` id written in a governing spec first, ids reserved in `specs/sc-reservations.json` first (`.claude/rules/parallel-sessions.md`), and none exists for this. On merge `adr-accepted.yml` therefore places nothing.
+This pull request carries the ADR, its three criteria and their reservation, and closes #3434, the issue it was filed under (AGENTS.md rule 9, step 1 exemption). It has no table, so on merge `adr-accepted.yml` places nothing from the ADR; the three criteria are placed by their own `placement:` lines, and until their issues are filed the board's criterion-coverage reading will name them as uncovered, which is expected and clears when the DA files the implementation issues.
 
 After the merge the work is these issues, each naming its files, none above nine (AGENTS.md rules 2 and 3), filed by the DA in this order:
 
-1. **The split.** `test/stage-ladder.test.ts` and `lib/stage-ladder.ts` skip the 11 board-reading items unless the diff touches the Decision 4 paths; the skip is printed, never silent, and a test proves each side can fail. `.github/workflows/release.yml` stops handing the suite the board token for them. Criteria, with ids reserved first, go in the spec that governs the plan's ladder. Files: `lib/stage-ladder.ts`, `test/stage-ladder.test.ts`, `.github/workflows/release.yml`, `specs/sc-reservations.json`, and the spec.
+1. **The split.** `test/stage-ladder.test.ts` and `lib/stage-ladder.ts` skip the 11 board-reading items unless the diff touches the Decision 4 paths; the skip is printed, never silent, and a test proves each side can fail. `.github/workflows/release.yml` stops handing the suite the board token for them. It proves SC-2841 and SC-2839. Files: `lib/stage-ladder.ts`, `test/stage-ladder.test.ts`, `.github/workflows/release.yml`, `specs/sc-reservations.json`, and the spec.
 2. **The reading.** A workflow runs the 11 items' commands from the plan on push to main, on schedule and by dispatch, red when any reading is short or unmeasured, and updates the one issue of Decision 3. It shows whether `board-conformance.yml` covers them or is extended. Files: `.github/workflows/board-conformance.yml` or a new `board-live-readings.yml`, a script under `scripts/`, its test.
 3. **The currency check.** Per Decision 6, only if Jason moves it: the check runs in the reading and leaves the suite on pull requests. Files: `test/project-state-currency.test.ts` and the reading's script.
 
