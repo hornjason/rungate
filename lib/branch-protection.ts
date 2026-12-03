@@ -1189,7 +1189,7 @@ export function readFindingDisposition(
   };
 }
 
-/** Whether this tree runs the CodeQL pass, read from the workflow it generates (ADR-032 decision 2). */
+/** Whether this tree is expected to run the CodeQL pass: ci.codeql set, or a security-review.yml present; its contents are never read (ADR-032 decision 2). */
 export interface SecurityPassReading {
   present: boolean;
   /** Why the workflow could not be read, or null. A read failure is not an absent pass. */
@@ -1268,11 +1268,13 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
   if (facts.contexts.includes(CODEQL_RESULT_CHECK)) {
     return {
       verdict: "PASS",
-      reason: `${CODEQL_RESULT_CHECK} is a required context and ${SECURITY_REVIEW_WORKFLOW_FILE} runs the analysis, so a critical or high security alert blocks the merge (lower severities are held by nothing, ADR-032 decision 3).`,
+      reason: `${CODEQL_RESULT_CHECK} is a required context, so a critical or high security alert blocks the merge (lower severities are held by nothing, ADR-032 decision 3).`,
       remedy: "",
     };
   }
+  const existsNote = `If ${SECURITY_REVIEW_WORKFLOW_FILE} is not in the tree yet, run \`bun bin/rungate.ts scaffold .\` first so the check exists. `;
   const confirm =
+    (existsNote) +
     `Require \`${CODEQL_RESULT_CHECK}\` on this branch. Confirm its exact name from the first run's ` +
     "checks list before requiring it (ADR-032 decision 3): a required context that never reports blocks every merge. ";
   // The one-context POST 404s unless the branch already requires checks, so the
@@ -1292,7 +1294,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
   return {
     verdict: "FAIL",
     reason:
-      `ci.codeql is set or ${SECURITY_REVIEW_WORKFLOW_FILE} exists, so CodeQL runs, and ${CODEQL_RESULT_CHECK} is not a ` +
+      `ci.codeql is set or ${SECURITY_REVIEW_WORKFLOW_FILE} exists, so CodeQL is expected to run (the gate reads that, not the workflow's contents), and ${CODEQL_RESULT_CHECK} is not a ` +
       `required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request merges with ` +
       "a critical or high security alert open, or before the analysis has reported.",
     remedy,
