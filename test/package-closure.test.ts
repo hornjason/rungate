@@ -1097,3 +1097,106 @@ describe("#3517 round 2: a name that can hold the module directory is the direct
     }
   });
 });
+
+/**
+ * #3539: the reader fails closed by construction.
+ *
+ * The reader before this one listed spellings of "a path is built from the
+ * module directory in a way I do not model", and six review rounds on #3529
+ * each found one more. This one starts from the anchor: a value derived from
+ * `import.meta.dir`, `import.meta.dirname`, `import.meta.url` or `__dirname`
+ * is unproven unless it ends in a form the reader evaluated. The table below
+ * is every spelling the issue names plus the ones the six rounds found; none
+ * is special-cased in the reader, and each runs against a mutant with the
+ * report step disabled, which must read it as clean.
+ */
+describe("#3539: an anchor-derived value is unproven unless it ends in a proven form", () => {
+  const HEAD = 'import { join, resolve, dirname } from "path";\nimport { fileURLToPath } from "url";\n';
+  /** A copy of the reader whose `report` drops every finding whose text matches `muted`. */
+  async function mutantReader(muted: string, tag: string): Promise<(src: string) => string[]> {
+    const src = readFileSync(SOURCE, "utf-8");
+    const binding = "const report = (n: AstNode, why: string) => {";
+    expect(src.split(binding).length - 1, "the report binding appears other than once").toBe(1);
+    const path = join(scratch(), `mutant-${tag}.ts`);
+    writeFileSync(path, buildMutant(src.replace(binding, `${binding}\n    if (${muted}.test(why)) return;`)));
+    const mod = await import(path);
+    return (s: string) => mod.reachOf(s).unproven;
+  }
+
+  /** Reported by the step that evaluates a call's arguments, or by the step that judges where a value ends up. */
+  const BY_CONSUMER = /argument derived|hands a value|path is not a proven/;
+  const BY_CONTEXT = /used in a way/;
+
+  const UNPROVEN: [string, string][] = [
+    ["+", 'readFileSync(import.meta.dir + "/x.json");'],
+    ["a template", "readFileSync(`${import.meta.dir}/x.json`);"],
+    ["+= on a name", 'let p = import.meta.dir; p += "/x"; readFileSync(p);'],
+    ["a string method", 'readFileSync(import.meta.dir.concat("/x"));'],
+    ["a string method on a name", 'const d = import.meta.dir; readFileSync(d.replace("a", "b"));'],
+    ["an array and .join", 'readFileSync([import.meta.dir, "x"].join("/"));'],
+    ["a spread into join", 'readFileSync(join(...[import.meta.dir, "x"]));'],
+    ["a spread after the anchor", "readFileSync(join(import.meta.dir, ...rest));"],
+    ["a non-literal segment", "readFileSync(join(import.meta.dir, name));"],
+    ["an object holding it", 'const o = { dir: import.meta.dir }; readFileSync(join(o.dir, "x"));'],
+    ["a destructured import.meta", 'const { dir } = import.meta; readFileSync(join(dir, "x"));'],
+    ["a parameter default", 'function f(root = import.meta.dir) { return readFileSync(join(root, "x")); }'],
+    ["a reassignment", 'let d = "lib"; if (x) d = import.meta.dir; readFileSync(join(d, "x"));'],
+    ["a name bound twice in one scope", 'var d = import.meta.dir; var d = "lib"; readFileSync(join(d, "x"));'],
+    ["a name bound in an outer scope, used in an inner one", 'const d = import.meta.dir; function f() { return readFileSync(join(d, name)); }'],
+    ["a call this reader does not model", "helper(import.meta.dir);"],
+    ["a return", "export function root() { return import.meta.dir; }"],
+    ["an arrow body", "export const root = () => import.meta.dir;"],
+    ["an exported constant", 'export const ROOT = join(import.meta.dir, "..");'],
+    ["an exported name", 'const ROOT = import.meta.dir; export { ROOT };'],
+    ["the directory of a name holding the file", 'const self = import.meta.path; readFileSync(dirname(self) + "/x");'],
+    ["a one-argument new URL", "readFileSync(new URL(import.meta.url));"],
+    ["a URL built from a computed segment", "readFileSync(new URL(name, import.meta.url));"],
+    ["__dirname, +", 'readFileSync(__dirname + "/x");'],
+    ["a conditional branch", 'readFileSync(ok ? import.meta.dir + "/a" : "b");'],
+  ];
+
+  test.each(UNPROVEN)("%s is unproven", (_label, src) => {
+    expect(reachOf(HEAD + src).unproven.length).toBeGreaterThan(0);
+  });
+
+  test("every spelling above reads as clean once the report step is disabled", async () => {
+    const off = await mutantReader("/./", "all");
+    for (const [label, src] of UNPROVEN) {
+      expect(off(HEAD + src), `${label}: the mutant should read it as clean`).toEqual([]);
+    }
+  });
+
+  test("a value that only ends in a return or an export is caught by the context step alone, a non-literal segment by the consumer step alone", async () => {
+    const noContext = await mutantReader(BY_CONTEXT.toString(), "no-context");
+    const noConsumer = await mutantReader(BY_CONSUMER.toString(), "no-consumer");
+    for (const src of ["export function root() { return import.meta.dir; }", 'export const ROOT = join(import.meta.dir, "..");']) {
+      expect(reachOf(HEAD + src).unproven.length).toBeGreaterThan(0);
+      expect(noContext(HEAD + src)).toEqual([]);
+    }
+    const src = "readFileSync(join(import.meta.dir, name));";
+    expect(reachOf(HEAD + src).unproven.length).toBeGreaterThan(0);
+    expect(noConsumer(HEAD + src)).toEqual([]);
+    expect(noContext(HEAD + src).length, "the consumer step still reports it with the context step off").toBeGreaterThan(0);
+  });
+
+  const PROVEN: [string, string, number][] = [
+    ["join with literal segments", 'readFileSync(join(import.meta.dir, "..", "config", "a.json"));', 1],
+    ["a name holding the directory, joined with literals", 'const here = import.meta.dir; readFileSync(join(here, "x.json"));', 1],
+    ["new URL with a literal path", 'readFileSync(new URL("./x.json", import.meta.url));', 1],
+    ["new URL read through .pathname", 'readFileSync(new URL("./x.json", import.meta.url).pathname);', 1],
+    ["dirname of the file", 'readFileSync(join(dirname(fileURLToPath(import.meta.url)), "x.json"));', 1],
+    ["a comparison", 'if (import.meta.dir === process.cwd()) main();', 0],
+    ["a predicate method", 'if (import.meta.dir.startsWith("/tmp")) main();', 0],
+    ["a throw message", 'throw new Error("bad " + import.meta.dir);', 0],
+    ["a console message", "console.error(`bad ${import.meta.dir}`);", 0],
+    ["the module's own file, bare", "spawn(process.execPath, [import.meta.path, '--x']);", 0],
+    ["a parameter that shadows an anchor constant", 'const ROOT = import.meta.dir; export function f(ROOT: string) { return join(ROOT, "x"); }', 0],
+    ["a same-named parameter beside an unrelated anchor", 'const path = import.meta.dir; export function f(path: string) { return path + "/x"; }', 0],
+  ];
+
+  test.each(PROVEN)("%s is proven", (_label, src, reads) => {
+    const r = reachOf(HEAD + src);
+    expect(r.unproven).toEqual([]);
+    expect(r.reads).toHaveLength(reads);
+  });
+});

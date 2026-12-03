@@ -130,22 +130,22 @@
     {
       "file": "lib/paths.ts",
       "violation": "lib/paths.ts: isDirty(repoRoot) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "HARNESS.md is the marker that says this is a development checkout. It is absent from the tarball on purpose, and the code refuses with a named message when it is absent, so the read is meant to fail there."
+      "reason": "repoRoot is this package's own root, the tree harnessRoot() guesses when no root was given; isDirty runs `git status` there. It reads no file the package must ship."
     },
     {
       "file": "lib/paths.ts",
       "violation": "lib/paths.ts: refuse(`harnessRoot() cannot tell which harness tree ${caller} means: ` + `HARNESS_ROOT is unset and ${repoRoot} carr... hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "HARNESS.md is the marker that says this is a development checkout. It is absent from the tarball on purpose, and the code refuses with a named message when it is absent, so the read is meant to fail there."
+      "reason": "A refusal message that prints the guessed root; the text is shown to the user, and nothing is opened from it."
     },
     {
       "file": "lib/paths.ts",
       "violation": "lib/paths.ts: refuse(`harnessRoot() refuses to serve reads of harness-owned files to ${caller} ` + `from ${repoRoot}: no root was g... hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "HARNESS.md is the marker that says this is a development checkout. It is absent from the tarball on purpose, and the code refuses with a named message when it is absent, so the read is meant to fail there."
+      "reason": "A refusal message that prints the guessed root; the text is shown to the user, and nothing is opened from it."
     },
     {
       "file": "lib/paths.ts",
       "violation": "lib/paths.ts: repoRoot is derived from this module's directory and is used in a way this reader does not prove \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "HARNESS.md is the marker that says this is a development checkout. It is absent from the tarball on purpose, and the code refuses with a named message when it is absent, so the read is meant to fail there.",
+      "reason": "harnessRoot() answers the guessed root to its caller; the files a caller then reads under it are read in the caller's own module, where they are measured.",
       "count": 2
     },
     {
@@ -176,12 +176,12 @@
     {
       "file": "lib/surface-lint.ts",
       "violation": "lib/surface-lint.ts: dirname(import.meta.dir) is derived from this module's directory and is used in a way this reader does not prove \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "A parameter named packageRoot handed in by the caller; the reader binds names per file, not per scope, so another binding of the same name that holds this module's directory makes it unproven. pkg[1] is a path inside the installed package that the lint then checks exists, not a read of a file the package must ship."
+      "reason": "PACKAGE_ROOT, this package's root, is the default of danglingReadTargets' packageRoot parameter. The default is not a read of a file; what the lint does with it is in the next entry."
     },
     {
       "file": "lib/surface-lint.ts",
       "violation": "lib/surface-lint.ts: resolveTarget(surface, t.target, packageRoot) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "A parameter named packageRoot handed in by the caller; the reader binds names per file, not per scope, so another binding of the same name that holds this module's directory makes it unproven. pkg[1] is a path inside the installed package that the lint then checks exists, not a read of a file the package must ship."
+      "reason": "packageRoot (defaulting to this package's root) is handed to resolveTarget, which joins a path found in a rendered surface onto it and checks that it exists. The lint checks for a file; it does not read one the package must ship."
     },
     {
       "file": "lib/test-suite-lock.ts",
@@ -310,12 +310,6 @@
       "file": "scripts/status-view.ts",
       "violation": "scripts/status-view.ts: spawnSync(\"bun\", [CLI_ENTRY, \"board-conformance\", \"--emit-readings\", out], { cwd: root, encoding: \"utf-8\", maxBuffer:... hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "Runs bin/rungate.ts (CLI_ENTRY, a literal join under the package root, published) with `board-conformance`; cwd is the project root the caller chose. The unproven part is the argument list built around that one published entry point."
-    },
-    {
-      "file": "scripts/sync-sc-status.ts",
-      "violation": "scripts/sync-sc-status.ts: ROOT_READING is derived from this module's directory and is used in a way this reader does not prove \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "ROOT is the consumer's project (resolveSyncRoot) with this package as the fallback; the specs and test directories it joins are the project's.",
-      "count": 2
     },
     {
       "file": "scripts/sync-sc-status.ts",

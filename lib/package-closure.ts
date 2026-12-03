@@ -587,9 +587,18 @@ export function reachOf(source: string): Reach {
    * `dirname` turns it into the directory, and `isFileAnchor` is what a
    * `dirname` call checks.
    */
+  const fileChecking = new Set<string>();
   const isFileAnchor = (n: AstNode): boolean => {
     if (n.type === "MemberExpression" && !n.computed && node(n.object)?.type === "MetaProperty") return FILE_PROPS.has(String(node(n.property)?.name));
-    return n.type === "Identifier" && n.name === "__filename" && !binderCount.has(keyOfRef(n)) && !bindings.has("__filename");
+    if (n.type !== "Identifier") return false;
+    const key = keyOfRef(n);
+    if (n.name === "__filename" && !binderCount.has(key) && !bindings.has("__filename")) return true;
+    // `const self = import.meta.path` / `let f = __filename`: a name holding the file is the file.
+    if (fileChecking.has(key)) return false;
+    fileChecking.add(key);
+    const yes = (carried.get(key) ?? []).some(isFileAnchor);
+    fileChecking.delete(key);
+    return yes;
   };
   /** Does this call have an argument that derives from an anchor — `dirname(<own file>)` counting. */
   const hasAnchoredArg = (call: AstNode, args: AstNode[]): boolean => anyOpen(args) || (recognised(call) === "dirname" && args.some(isFileAnchor));
@@ -895,6 +904,9 @@ export function reachOf(source: string): Reach {
     // The direct arguments of the forms that evaluate them: a call that did not evaluate was reported at the call.
     if (p.type === "ImportExpression" || (p.type === "CallExpression" && (recognised(p) || isRequireCall(p))) || isUrlNew(p)) return true;
     if (MESSAGE_PARENTS.has(p.type)) return true;
+    // Compared, or asked a yes/no question: no path is derived from it.
+    if (p.type === "BinaryExpression" && COMPARISONS.has(String(p.operator))) return true;
+    if (p.type === "UnaryExpression" && ["!", "typeof", "void"].includes(String(p.operator))) return true;
     if ((p.type === "CallExpression" || p.type === "NewExpression") && (isMessageCall(p) || predicateCall(p))) return true;
     if (p.type === "VariableDeclarator") {
       const declaration = parent.get(p);
