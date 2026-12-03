@@ -1273,7 +1273,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
       remedy: "",
     };
   }
-  const existsNote = `If ${SECURITY_REVIEW_WORKFLOW_FILE} is not in the tree yet, run \`bun bin/rungate.ts scaffold .\` first so the check exists. `;
+  const existsNote = `If ${SECURITY_REVIEW_WORKFLOW_FILE} is not in the tree yet, re-run the rungate scaffold first so the check exists. `;
   const confirm =
     (existsNote) +
     `Require \`${CODEQL_RESULT_CHECK}\` on this branch. Confirm its exact name from the first run's ` +
