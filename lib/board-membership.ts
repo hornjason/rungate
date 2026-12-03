@@ -20,7 +20,7 @@
  *   - a card added                               → counted;
  *   - any issue the board did not take           → named, and the caller's exit is non-zero.
  */
-import { readBoardProjectId } from "./config-readers";
+import { readBoardIdReading } from "./config-readers";
 
 export interface BoardMembershipApi {
   /** The GraphQL node id of an issue, or `null` when it cannot be read. May throw; the message becomes the reported cause. */
@@ -78,7 +78,11 @@ export function liveBoardMembership(env: Record<string, string | undefined> = pr
 /** The board to add to: the variable the workflows already set, else `board.id` from the config. */
 export function boardProjectFor(root: string, env: Record<string, string | undefined> = process.env): string | null {
   const fromEnv = (env.RUNGATE_PROJECT_ID ?? "").trim();
-  return fromEnv !== "" ? fromEnv : readBoardProjectId(root);
+  if (fromEnv !== "") return fromEnv;
+  const reading = readBoardIdReading(root);
+  // An unreadable config is not a missing one: throw, so putOnBoard reports every issue as failed (#3515).
+  if (reading.status === "unreadable") throw new Error(reading.why);
+  return reading.status === "present" ? reading.id : null;
 }
 
 export interface MembershipReading {

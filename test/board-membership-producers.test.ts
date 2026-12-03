@@ -12,7 +12,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { liveBoardMembership, putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
+import { boardProjectFor, liveBoardMembership, putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
 import { successorTitle } from "../lib/criterion-successor";
 import { main as successorMain, type SuccessorGitHub } from "../scripts/criterion-successor";
 import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
@@ -281,5 +281,29 @@ describe("#3485: the live board API, through a stub gh on PATH", () => {
     stubGh(true);
     const r = await putOnBoard({ repo: "o/n", numbers: [9], projectId: "P", api: { nodeId: async () => "n", addItem: liveBoardMembership({}).addItem, sleep: async () => {} } });
     expect(r.failed[0]!.why).toContain("missing project scope");
+  });
+
+  describe("boardProjectFor reads the board id three ways (#3515)", () => {
+    const withConfig = (config: unknown) => {
+      const root = tree();
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate.json"), JSON.stringify(config));
+      return root;
+    };
+    test("present: the id; absent: null", () => {
+      expect(boardProjectFor(withConfig({ board: { id: " PVT_x " } }), {})).toBe("PVT_x");
+      expect(boardProjectFor(withConfig({}), {})).toBeNull();
+    });
+    test("a non-string, blank or non-object board.id throws instead of reading as no board", () => {
+      for (const config of [{ board: { id: 12345 } }, { board: { id: "  " } }, { board: [] }]) {
+        expect(() => boardProjectFor(withConfig(config), {})).toThrow();
+      }
+    });
+    test("through putOnBoard an unreadable id is a failure row for every issue, not UNMEASURED", async () => {
+      const root = withConfig({ board: { id: 12345 } });
+      const r = await putOnBoard({ repo: "o/n", numbers: [1, 2], projectId: () => boardProjectFor(root, {}), api: board().api });
+      expect(r.unmeasured).toBeNull();
+      expect(r.failed.map(f => f.number)).toEqual([1, 2]);
+    });
   });
 });
