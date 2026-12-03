@@ -1681,6 +1681,24 @@
         "test/release-guard.test.ts"
       ],
       "issue": 3368
+    },
+    {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
+    },
+    {
+      "owner": "w/3536-rg-w264",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3536
     }
   ]
 }
