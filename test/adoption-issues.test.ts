@@ -84,6 +84,10 @@ describe("SC-2829: each filed issue names the release note, the files and the cr
     expect(planFilings([c], [defuseCriterion(c.title)]).file.length).toBe(0);
     expect(criterionAnswer({ title: "t", body: issueBody(c) }, ["SC-2829"]).answered).toBe(false);
   });
+  test("defusing touches criterion-shaped ids only: a real path like Node-18 keeps its hyphen", () => {
+    const b = issueBody(cand(10, { files: ["src/Node-18-shim.ts"] }));
+    expect(b).toContain("`src/Node-18-shim.ts`");
+  });
   test("a candidate with no release note, or no files, is refused, never filed", () => {
     const parsed = parseCandidates(
       JSON.stringify([cand(1), { title: "x", releaseNote: "", files: ["a.ts"] }, { title: "y", releaseNote: "n", files: [] }, { title: "", releaseNote: "n", files: ["a"] }]),

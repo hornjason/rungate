@@ -128,7 +128,7 @@ export function planFilings(candidates: readonly Candidate[], openTitles: readon
  */
 export function defuseCriterion(t: string): string {
   return t
-    .replace(/\b([A-Z][A-Za-z]*)-(?=[A-Za-z]?\d)/g, "$1\u2011")
+    .replace(/\b([A-Z]{2,})-(?=[A-Z]?\d)/g, "$1\u2011")
     .replace(/serves no criterion/gi, m => m.replace(/ /g, "\u00a0"));
 }
 
