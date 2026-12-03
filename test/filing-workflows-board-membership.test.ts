@@ -26,7 +26,8 @@ function stripComment(line: string): string {
     const c = line[i];
     if (quote) { if (c === quote) quote = ""; continue; }
     if (c === '"' || c === "'") { quote = c; continue; }
-    if (c === "#" && (i === 0 || /\s/.test(line[i - 1])) && (i + 1 === line.length || /\s/.test(line[i + 1]))) return line.slice(0, i);
+    if (c === "#" && line.slice(0, i).trim() === "") return line.slice(0, i); // a line opening with # is all comment
+    if (c === "#" && /\s/.test(line[i - 1] ?? "") && (i + 1 === line.length || /\s/.test(line[i + 1]))) return line.slice(0, i);
   }
   return line;
 }
@@ -113,6 +114,9 @@ describe("#3453: every workflow step this census recognises as a filer (named ru
     // a '#' inside a quoted argument is not a comment: the --write after it is still seen
     const quoted: Step = { name: "q", run: 'bunx rungate@1 plan-issues --decompose "scope # a" --repo r --write' };
     expect(unmemberedFilings({ j: { steps: [quoted] } }, "w.yml")).toEqual(["w.yml: q"]);
+    // a line opening with '#bunx ...' is a comment too
+    const bare: Step = { ...member, run: "#bunx rungate@1 board-init --repo r --write" };
+    expect(unmemberedFilings({ j: { steps: [filing, bare] } }, "w.yml")).toEqual(["w.yml: file"]);
     // the job's own token cannot write a project
     expect(unmemberedFilings({ j: { steps: [filing, { ...member, env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" } }] } }, "w.yml")).toEqual(["w.yml: file"]);
   });
