@@ -549,7 +549,12 @@ export async function readReadyFileClaims(
       const prs = d?.repository?.pullRequests;
       if (!prs) return { unmeasured: "the open pull request read returned no pullRequests connection" };
       for (const pr of prs.nodes ?? []) {
-        if (pr?.files?.pageInfo?.hasNextPage) {
+        if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
+          return {
+            unmeasured: `PR #${pr?.number} came back with no readable files connection, so its files cannot be held`,
+          };
+        }
+        if (pr.files.pageInfo.hasNextPage) {
           return {
             unmeasured: `PR #${pr.number} changes more than 100 files and only the first 100 can be read, so the files past them could be seated onto`,
           };

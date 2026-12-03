@@ -1773,6 +1773,26 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
     expect(src).toContain("mayWriteChange(c, repo, values.ready === true)");
     expect(src).toContain("isOurs(i, repo, values.ready === true)");
+    // eligible is the mayWrite-filtered set, and the skipped set is its complement.
+    expect(src).toMatch(/const eligible = readyChanges\.filter\(mayWrite\);/);
+    expect(src).toMatch(/const readySkipped = readyChanges\.filter\(c => !mayWrite\(c\)\);/);
+  });
+
+  test("a PR whose files connection is null or lacks pageInfo is UNMEASURED, not an empty claim", async () => {
+    const mk = (pr: unknown) => ({
+      graphql: async () => ({ repository: { pullRequests: { nodes: [pr], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      comments: async () => [],
+    });
+    const who = { candidates: [], readyIncumbents: [] };
+    const repo = { owner: "o", name: "r" };
+    for (const pr of [
+      { number: 7, files: null },
+      { number: 7, files: { nodes: [{ path: "a.ts" }] } },
+      { number: 7, files: { pageInfo: { hasNextPage: false }, nodes: null } },
+    ]) {
+      const r = await readReadyFileClaims(mk(pr), repo, who);
+      expect("unmeasured" in r).toBe(true);
+    }
   });
 
   test("main reads the claims under --ready and hands splitReadyChanges that reading, not null", () => {
