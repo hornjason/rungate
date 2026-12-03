@@ -41,7 +41,7 @@ function run(args: readonly string[], token: string | undefined, dropGhToken = f
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
   if (dropGhToken) delete env.GH_TOKEN;
-  if (token !== undefined && token !== "") env.GH_TOKEN = token;
+  if (token !== undefined && token !== "") Object.assign(env, { GH_TOKEN: token });
   const proc = Bun.spawnSync(["gh", ...args], { env });
   if (proc.exitCode !== 0) throw new Error(new TextDecoder().decode(proc.stderr).trim().slice(0, 300));
   return new TextDecoder().decode(proc.stdout);
