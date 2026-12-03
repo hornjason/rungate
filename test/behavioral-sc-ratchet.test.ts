@@ -75,7 +75,7 @@ const SPECS = join(ROOT, "specs");
  * behavioural. Nothing about those four criteria changed. The measurement
  * did.
  */
-// 36: SC-2837 (#3475) is ticked by test/package-core-closure.test.ts, which binds it to a refusal fixture and a mutation of the one site.
+// 36: SC-2837 (#3475) is ticked by test/package-core-closure.test.ts, which binds it to refusal fixtures; its mutation check is the PR's, not a test's.
 const BEHAVIORAL_TICKED_RATCHET = 36;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {

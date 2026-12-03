@@ -11,7 +11,7 @@
  * SC-2837: the rule, run over the real tree and over fixtures that break it.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
@@ -57,6 +57,12 @@ describe("SC-2837: the rungate package reaches nothing the table gave away", () 
     expect(coreHooks(ROOT)).toContain("hooks/StaleTTLCleanup.hook.ts");
     expect(closureOf(ROOT, ["hooks/StaleTTLCleanup.hook.ts"]).has("scripts/worktree-sweep.ts")).toBe(true);
     expect(coreClosureViolations(ROOT, readBoundaryTable(ROOT))).toEqual([]);
+  });
+
+  test("SC-2837: core ships lib/ and hooks/ whole, which is why a lib file is vendored and not given away", () => {
+    const files: string[] = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")).files;
+    expect(files).toContain("lib/");
+    expect(files).toContain("hooks/");
   });
 
   test("SC-2837: a command core keeps and a clean hook pass", () => {

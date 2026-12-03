@@ -239,7 +239,8 @@ export function coreHooks(root: string): string[] {
  * package vendors the lib files its scripts reach, and `rungate` publishes
  * `lib/` whole, so a hook reaching one needs nothing the table removed
  * (measured at #3475: 16 hook-to-lib reaches of files only review commands
- * also reach, all shipped by core).
+ * also reach, all shipped by core). That holds while `package.json` `files[]`
+ * lists `lib/` and `hooks/` whole; `test/package-core-closure.test.ts` asserts it.
  */
 export function givenAwayFiles(root: string, table: BoundaryTable, scripts: Map<string, string>): Map<string, string> {
   const given = new Map<string, string>();
@@ -257,7 +258,8 @@ export function givenAwayFiles(root: string, table: BoundaryTable, scripts: Map<
  * The closure rule `rungate` is held to like the others (SC-2837): no command
  * it keeps, and no hook it ships, reaches a file the table gave to another
  * package. A script that is in no row or whose file is missing is not read
- * here; `boundaryViolations` names it.
+ * here; `boundaryViolations` names it. It reads imports the way `closureOf`
+ * does, so a spelling those readers miss is missed here too (#3517).
  */
 export function coreClosureViolations(
   root: string,
