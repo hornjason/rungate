@@ -13,7 +13,8 @@
 # empty directory inside a repository it has just made, with no commits, no
 # refs and nothing staged (measured 2026-11-24, claude 2.1.331, in #2751), and
 # that repository is used as it is. Anywhere else the guard refuses and writes
-# nothing, so no fixture file lands in somebody's working tree.
+# nothing, so no fixture file lands in somebody's working tree: a repository
+# with history, a ref, a staged or untracked file anywhere in it is refused.
 set -euo pipefail
 
 # Set to 1 by scaffold_guard when it made the repository itself.
@@ -37,19 +38,21 @@ scaffold_guard() {
   # and an empty index (staged work shows in no ref and in no directory
   # listing). git's answer is read in the C locale, so a translated git is not
   # misread, and any other answer is refused rather than read as "none".
-  # Outside any repository, one is made. Nothing here writes git config, so no
-  # repository's identity is touched (#84).
+  # Outside any repository, one is made, and only that one is given an identity
+  # (the harness's own repository gets none, #84).
   if out="$(LC_ALL=C git rev-parse --git-dir 2>&1)"; then
     # ls-files lists only the current directory's part of the index, and this
     # directory is empty, so it is asked from the top of the working tree.
     if ! refs="$(git for-each-ref --count=1 2>&1)" || [ -n "$refs" ] || git rev-parse --verify -q HEAD >/dev/null \
-      || ! top="$(git rev-parse --show-toplevel 2>&1)" || ! staged="$(git -C "$top" ls-files --cached 2>&1)" || [ -n "$staged" ]; then
-      echo "scaffold.sh: refusing to write inside a git repository that has history or staged work, or that has no working tree: $PWD" >&2
+      || ! top="$(git rev-parse --show-toplevel 2>&1)" || ! staged="$(git -C "$top" ls-files --cached --others 2>&1)" || [ -n "$staged" ]; then
+      echo "scaffold.sh: refusing to write inside a git repository that has history, staged or untracked files, or that has no working tree: $PWD" >&2
       exit 1
     fi
   else
     case "$out" in
-      *"not a git repository"*) git init -q; SCAFFOLD_MADE_REPO=1 ;;
+      *"not a git repository"*) git init -q; SCAFFOLD_MADE_REPO=1
+        git -C "$SCAFFOLD_DIR" config user.email "eval@test.com"
+        git -C "$SCAFFOLD_DIR" config user.name "Eval" ;;
       *) echo "scaffold.sh: git could not read this directory: $out" >&2; exit 1 ;;
     esac
   fi
@@ -148,12 +151,5 @@ cat > package.json << 'JSONEOF'
 }
 JSONEOF
 
-# An agent in the workspace commits, so a repository made here carries an
-# identity. The harness's own repository gets none (#84): the commit below
-# takes its identity from the command line.
-if [ "$SCAFFOLD_MADE_REPO" = 1 ]; then
-  git -C "$SCAFFOLD_DIR" config user.email "eval@test.com"
-  git -C "$SCAFFOLD_DIR" config user.name "Eval"
-fi
 git add -A .
 git -c user.email="eval@test.com" -c user.name="Eval" -c commit.gpgsign=false commit -q -m "init eval workspace"

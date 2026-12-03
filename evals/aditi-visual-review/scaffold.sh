@@ -7,7 +7,7 @@ set -euo pipefail
 # directory, inside an empty repository, that `claude plugin eval --scaffold`
 # hands the case, or an empty directory outside any repository, where one is
 # made. See that file for every starting state it refuses (#3361).
-source "$(dirname "${BASH_SOURCE[0]}")/../scaffold-workspace.sh"
+source "$(dirname "${BASH_SOURCE[0]:-$0}")/../scaffold-workspace.sh"
 scaffold_guard
 
 mkdir -p components .claude/rungate

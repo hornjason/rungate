@@ -1200,7 +1200,8 @@
         "evals/rook-security-scan/scaffold.sh",
         "evals/serena-analysis-only/scaffold.sh",
         "evals/serena-coupling-analysis/scaffold.sh",
-        "evals/README.md"
+        "evals/README.md",
+        ".github/workflows/brief-evals.yml"
       ],
       "issue": 3361
     }

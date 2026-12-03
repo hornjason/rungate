@@ -89,7 +89,22 @@ const ROWS: Row[] = [
     name: "an empty directory outside any repository",
     setup: (root) => { mkdirSync(join(root, "cwd")); return join(root, "cwd"); },
     writes: true,
-    after: (_root, cwd) => expect(existsSync(join(cwd, ".git"))).toBe(true),
+    after: (_root, cwd) => {
+      expect(existsSync(join(cwd, ".git"))).toBe(true);
+      // The repository the scaffold made carries an identity, so an agent in it can commit.
+      const cfg = Bun.spawnSync(["git", "-C", cwd, "config", "--local", "--get", "user.email"], { stdout: "pipe" });
+      expect(cfg.exitCode, "the repository the scaffold made carries no identity").toBe(0);
+    },
+  },
+  {
+    name: "an empty subdirectory of a repository with no commits whose tree holds an untracked file",
+    setup: (root) => {
+      git(root, "init", "-q");
+      writeFileSync(join(root, "mine.txt"), "someone's work\n");
+      mkdirSync(join(root, "cwd"));
+      return join(root, "cwd");
+    },
+    writes: false,
   },
   {
     // This machine's git may carry no translations, so a translated git is
@@ -161,7 +176,7 @@ exec "$REAL_GIT" "$@"
       return join(root, "tmp");
     },
     writes: false,
-    message: "history or staged work",
+    message: "staged or untracked files",
   },
   {
     // Every ref is gone, so for-each-ref is empty; only the detached HEAD is left.
@@ -175,7 +190,7 @@ exec "$REAL_GIT" "$@"
       return join(root, "tmp");
     },
     writes: false,
-    message: "history or staged work",
+    message: "staged or untracked files",
   },
   {
     name: "a directory that cannot be listed, holding a file",
@@ -230,7 +245,7 @@ describe("#3361: the ten older scaffolds are copies of the shared one", () => {
   test("the two newer scaffolds call the shared guard rather than carrying their own", () => {
     for (const c of ["evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"]) {
       const body = readFileSync(join(ROOT, c), "utf-8");
-      expect(body, c).toContain('source "$(dirname "${BASH_SOURCE[0]}")/../scaffold-workspace.sh"');
+      expect(body, c).toContain('source "$(dirname "${BASH_SOURCE[0]:-$0}")/../scaffold-workspace.sh"');
       expect(body, `${c} sources the guard and never calls it`).toMatch(/^scaffold_guard$/m);
       expect(body, `${c} carries its own for-each-ref guard`).not.toContain("for-each-ref");
     }
