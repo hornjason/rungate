@@ -36,15 +36,10 @@ import {
 } from "./managed-workflow";
 import { PRE_PUSH_MANAGED_MARKER, prePushHookScript } from "./pre-push-hook";
 import {
-  AI_REVIEW_AUTH_STEP_ID,
-  AI_REVIEW_CREDS_RELOCATE_STEP_ID,
   AI_REVIEW_JOB,
   AI_REVIEW_PULL_REQUEST_TYPES,
   aiReviewScaffoldAction,
   buildAuthDetectStep,
-  credsRelocateLines,
-  reviewModel,
-  vertexAuthLines,
   buildOutcomesHeader,
   buildReviewRunStep,
   vertexCiConfig,
@@ -4816,26 +4811,9 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     setupBunWith: bunStep,
     setupBunEnv: setupBunEnv("        "),
     version: harnessVersion(),
-    // SC-2826 (ADR-031 decision 7): the weekly dependency read runs the
-    // reader on the review job's credential, rendered by the functions
-    // ai-review.yml is built from, off the one `vertex` reading above.
-    dependencyRead: {
-      authDetectStep: buildAuthDetectStep(vertex, "      ", { continueOnError: true }),
-      vertexSteps:
-        [...vertexAuthLines(vertex, actionRef(GOOGLE_AUTH_ACTION)), ...credsRelocateLines(vertex)]
-          .map(l => (l ? `      ${l}` : ""))
-          .join("\n"),
-      vertex: vertex.config !== null,
-      vertexEnv:
-        vertex.config === null
-          ? []
-          : [`ANTHROPIC_VERTEX_PROJECT_ID: ${vertex.config.project}`, `CLOUD_ML_REGION: ${vertex.config.region}`],
-      reviewAction: actionRef(CLAUDE_CODE_ACTION),
-      model: reviewModel(vertex),
-      authStepId: AI_REVIEW_AUTH_STEP_ID,
-      relocateStepId: AI_REVIEW_CREDS_RELOCATE_STEP_ID,
-      updateBot: UPDATE_BOT_LOGIN,
-    },
+    // #3119 (ADR-031 decision 7): the weekly dependency read's inputs and
+    // readings. Its release-note reader is not part of it yet.
+    dependencyRead: { updateBot: UPDATE_BOT_LOGIN },
   });
 
   // #1046, SC-2767: each merged pull request's CI breakdown, written to the

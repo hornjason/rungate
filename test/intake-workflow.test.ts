@@ -21,13 +21,11 @@ import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { actionRef } from "../lib/workflow-actions";
 import {
-  DEPENDENCY_READ_CANDIDATES,
   DEPENDENCY_READ_CRON,
   DEPENDENCY_READ_JOB,
   INTAKE_COMMAND,
   INTAKE_JOB,
   INTAKE_WORKFLOW_FILE,
-  buildAdoptionFilingScript,
   buildDependencyCommentScript,
   buildDependencyInputsScript,
   buildDependencyReadingsScript,
@@ -141,12 +139,12 @@ describe("#2233: a reading never fails the run, and UNMEASURED is never silent",
 });
 
 /**
- * SC-2826 (ADR-031 decision 7): the weekly dependency read. The step bodies are
+ * #3119 (ADR-031 decision 7): the weekly dependency read. The step bodies are
  * executed as Actions runs them (`bash -e`) against stub `bunx`, `gh` and `jq`
  * recording their arguments, so what is asserted is the text the workflow
  * carries, and a reading that fails is shown not to turn the run red.
  */
-describe("SC-2826: the generated intake workflow runs a weekly dependency read", () => {
+describe("#3119: the generated intake workflow runs a weekly dependency read", () => {
   const yml = generated();
   const doc = Bun.YAML.parse(yml) as any;
   const job = doc.jobs[DEPENDENCY_READ_JOB];
@@ -154,60 +152,26 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
   const runs = () => steps().map(s => String(s.run ?? "")).join("\n");
   const index = (needle: string) => steps().findIndex(s => `${s.run ?? ""}${s.uses ?? ""}`.includes(needle));
 
-  test("SC-2826: it runs weekly and on demand, never on a push", () => {
+  test("#3119: it runs weekly and on demand, never on a push", () => {
     expect(doc.on.schedule).toEqual([{ cron: DEPENDENCY_READ_CRON }]);
     expect(Object.keys(doc.on)).toContain("workflow_dispatch");
     expect(job.if).toBe("github.event_name != 'push'");
   });
 
-  test("SC-2826: it takes the model-pins and bun-audit readings through the published CLI", () => {
+  test("#3119: it takes the model-pins and bun-audit readings through the published CLI", () => {
     expect(runs()).toMatch(new RegExp(`bunx rungate@\\S+ ${INTAKE_COMMAND} --source model-pins`));
     expect(runs()).toMatch(new RegExp(`bunx rungate@\\S+ ${INTAKE_COMMAND} --source bun-audit`));
     expect(runs(), "a consumer has node_modules/rungate, not scripts/").not.toContain("bun scripts/");
   });
 
-  test("SC-2826: it reads the merged update pull requests since its last run and the Dashboard's majors", () => {
+  test("#3119: it reads the merged update pull requests since its last run and the Dashboard's majors", () => {
     const inputs = runs();
     expect(inputs).toContain('gh run list --workflow intake.yml --event "$ev" --status success');
     expect(inputs).toContain('gh pr list --state merged --author "app/renovate" --search "merged:>=$since"');
     expect(inputs).toContain("Dependency Dashboard in:title");
-    const reader = steps().find(s => String(s.uses ?? "").startsWith("anthropics/claude-code-action@"));
-    expect(reader?.with?.prompt).toContain("merged-updates.json");
-    expect(reader?.with?.prompt).toContain("Pending Approval");
   });
 
-  test("SC-2826: the reader holds no shell, and runs on the review job's credential modes", () => {
-    const reader = steps().find(s => String(s.uses ?? "").startsWith("anthropics/claude-code-action@"));
-    const args = String(reader?.with?.claude_args);
-    expect(args).toMatch(/--allowedTools Read,Grep,Glob,Write,WebFetch\(domain:github\.com\)/);
-    // The spelling #836 measured (ai-review-step.ts): bare Write, the payload dir via --add-dir, the checkout denied by Edit(./**). A Write(<path>) rule is not consulted.
-    expect(args).toMatch(/--add-dir .+\/dependency-read --disallowedTools/);
-    expect(args.split("--disallowedTools ")[1]!.split(",")).toContain("Edit(./**)");
-    expect(args).toMatch(/--disallowedTools Bash,/);
-    expect(args.split("--allowedTools ")[1]!.split(" ")[0]).not.toContain("Bash");
-    expect(String(reader?.with?.use_vertex)).toContain("ai-review-auth.outputs.mode == 'vertex'");
-    expect(String(reader?.with?.claude_code_oauth_token)).toContain("CLAUDE_CODE_OAUTH_TOKEN");
-    expect(String(reader?.with?.anthropic_api_key)).toContain("ANTHROPIC_API_KEY");
-    expect(reader?.["continue-on-error"]).toBe(true);
-    const detect = steps().find(s => s.id === "ai-review-auth");
-    expect(detect?.["continue-on-error"], "RUNGATE_REQUIRE_AI_REVIEW must not redden the weekly read").toBe(true);
-  });
-
-  test("SC-2826: candidates go to adoption-issues after the reader, then one comment on the Dashboard closes the job", () => {
-    const reader = index("anthropics/claude-code-action");
-    const filing = index("adoption-issues --repo");
-    const comment = index("gh issue comment");
-    expect(reader).toBeGreaterThan(-1);
-    expect(filing).toBeGreaterThan(reader);
-    expect(comment).toBeGreaterThan(filing);
-    expect(comment).toBe(steps().length - 2);
-    const last = steps()[steps().length - 1]!;
-    expect(last.if, "the window refusal runs even after a failed step").toBe("always()");
-    expect(runs().match(/gh issue comment/g)).toHaveLength(1);
-    expect(runs()).toContain(`--candidates "$dir/${DEPENDENCY_READ_CANDIDATES}" --write`);
-  });
-
-  test("SC-2826: an unread merged-update window is UNMEASURED and reds the run, never a zero", () => {
+  test("#3119: an unread merged-update window is UNMEASURED and reds the run, never a zero", () => {
     const inputs = runs();
     expect(inputs, "a failed list must not be replaced by an empty JSON list").not.toContain("echo '[]'");
     expect(inputs).toContain("merged-updates.unmeasured");
@@ -216,15 +180,27 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
     const last = steps()[steps().length - 1]!;
     expect(String(last.run)).toContain("merged-updates.unmeasured");
     expect(String(last.run)).toContain("exit 1");
-    expect(runs(), "the merged list is in the comment, so a failed reader does not lose the week's updates").toContain("### Merged update pull requests");
+    expect(runs(), "the merged list is in the comment, so the week's updates are named in the one reading").toContain("### Merged update pull requests");
   });
 
-  test("SC-2826: checkout leaves no token in .git/config for a reader that can Read the workspace", () => {
+  test("#3119: one comment on the Dashboard, then the window refusal closes the job", () => {
+    expect(index("gh issue comment")).toBe(steps().length - 2);
+    expect(runs().match(/gh issue comment/g)).toHaveLength(1);
+    expect(steps()[steps().length - 1]!.if, "the refusal runs even after a failed step").toBe("always()");
+  });
+
+  test("#3119: no model, no credential and no shell-reachable write scope is in the job until a write scope has been measured", () => {
+    expect(steps().filter(s => String(s.uses ?? "").startsWith("anthropics/"))).toEqual([]);
+    expect(yml).not.toContain("adoption-issues");
+    expect(job.permissions["id-token"]).toBeUndefined();
+  });
+
+  test("#3119: checkout leaves no token in .git/config", () => {
     const checkout = steps().find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
     expect(checkout?.with?.["persist-credentials"]).toBe(false);
   });
 
-  test("SC-2826: the job's grants are the narrow set the work needs", () => {
+  test("#3119: the job's grants are the narrow set the work needs", () => {
     expect(job.permissions).toEqual({ contents: "read", issues: "write", "pull-requests": "read", actions: "read" });
   });
 
@@ -305,34 +281,6 @@ esac`;
       expect(r.read("dashboard.unmeasured")).toBe("");
     });
 
-    test("no candidates file is UNMEASURED and files nothing; the step exits 0", () => {
-      const r = exec(buildAdoptionFilingScript("9.9.9"), { bunx: "exit 0" });
-      expect(r.status).toBe(0);
-      expect(r.calls).not.toContain("adoption-issues");
-      expect(r.read("filed.txt")).toContain("adoption-issues: UNMEASURED");
-      expect(r.out).toMatch(/::warning::UNMEASURED/);
-    });
-
-    test("a failing adoption-issues is UNMEASURED and the step exits 0", () => {
-      const dir = mkdtempSync(join(tmpdir(), "rg-dep-cand-"));
-      try {
-        // a candidates file placed where the step looks: RUNNER_TEMP/dependency-read
-        mkdirSync(join(dir, "dependency-read"));
-        writeFileSync(join(dir, "dependency-read", DEPENDENCY_READ_CANDIDATES), '{"candidates":[]}');
-        const stub = join(dir, "bin");
-        mkdirSync(stub);
-        writeFileSync(join(stub, "bunx"), "#!/bin/sh\necho refused; exit 2\n", { mode: 0o755 });
-        const r = spawnSync("bash", ["-e", "-c", buildAdoptionFilingScript("9.9.9")], {
-          env: { PATH: `${stub}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_REPOSITORY: "o/r" },
-          encoding: "utf-8",
-        });
-        expect(r.status).toBe(0);
-        expect(r.stdout + r.stderr).toMatch(/::warning::UNMEASURED — adoption-issues did not complete/);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
-
     test("with no Dashboard the reading goes to the job summary and the step exits 0; with one it is posted once", () => {
       const none = exec(buildDependencyCommentScript(), { gh: "exit 9" });
       expect(none.status).toBe(0);
@@ -363,7 +311,7 @@ esac`;
     });
   });
 
-  test("SC-2826: a Dashboard comment that cannot be posted is a warning and the step exits 0", () => {
+  test("#3119: a Dashboard comment that cannot be posted is a warning and the step exits 0", () => {
     const dir = mkdtempSync(join(tmpdir(), "rg-dep-post-fail-"));
     try {
       mkdirSync(join(dir, "dependency-read"));
@@ -381,7 +329,7 @@ esac`;
     }
   });
 
-  test("SC-2826: a consumer's older intake.yml, with only the fix-commits job, gains the job and its triggers on re-scaffold", () => {
+  test("#3119: a consumer's older intake.yml, with only the fix-commits job, gains the job and its triggers on re-scaffold", () => {
     const older = `# Managed by rungate — do not edit.\nname: Intake — fix commits\n\non:\n  push:\n    branches: [main]\n\npermissions:\n  contents: read\n\njobs:\n  ${INTAKE_JOB}:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo old\n`;
     const merged = Bun.YAML.parse(mergeManagedWorkflow(older, yml)) as any;
     expect(Object.keys(merged.jobs)).toEqual([INTAKE_JOB, DEPENDENCY_READ_JOB]);

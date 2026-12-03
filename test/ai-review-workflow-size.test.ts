@@ -695,12 +695,12 @@ function parameterNames(fn: Function): string[] {
 
 /**
  * The inputs the two step emitters take: the two readings the matrix varies,
- * plus refs, version, indent and opts (a YAML key on the step, not script text), which carry no consumer config into a script.
+ * plus refs, version and indent, which carry no consumer config into a script.
  * A new input threaded in from the scaffold fails the coverage test, by name,
  * until it has an axis and this list names it.
  */
 const EMITTER_PARAMETERS: { buildAuthDetectStep: string[]; buildReviewRunStep: string[] } = {
-  buildAuthDetectStep: ["vertex", "indent", "opts"],
+  buildAuthDetectStep: ["vertex", "indent"],
   buildReviewRunStep: ["vertex", "refs", "version", "indent", "depth"],
 };
 
@@ -714,7 +714,7 @@ type Holds<T extends true[]> = T;
  */
 type EmitterInputsAreTheAxes = Holds<
   [
-    Same<Parameters<typeof buildAuthDetectStep>, [VertexCiDecision, string?, { continueOnError?: boolean }?]>,
+    Same<Parameters<typeof buildAuthDetectStep>, [VertexCiDecision, string?]>,
     Same<
       Parameters<typeof buildReviewRunStep>,
       [VertexCiDecision, AiReviewActionRefs, string, string?, ReviewDepthDecision?]
