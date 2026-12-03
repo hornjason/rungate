@@ -97,9 +97,8 @@ export function forwardCommand(name: string, args: string[], opts: ForwardOption
     writeFileSync(join(scratch, "package.json"), "{}\n");
     // The registry and its credentials come from the consumer's own config; a
     // scratch directory without it would fail a package `bun x` can fetch.
-    for (const rc of [".npmrc", "bunfig.toml"]) {
-      if (existsSync(rc)) copyFileSync(rc, join(scratch, rc));
-    }
+    if (existsSync(".npmrc")) copyFileSync(".npmrc", join(scratch, ".npmrc"));
+    if (existsSync("bunfig.toml")) copyFileSync("bunfig.toml", join(scratch, "bunfig.toml"));
     fetched = run([process.execPath, "info", spec, "version"], scratch);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
