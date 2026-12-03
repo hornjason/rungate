@@ -1,0 +1,130 @@
+/**
+ * The build step of #3477 (ADR-039 decisions 1 and 2): what it copies, what
+ * it writes, and what it refuses. The end-to-end run of a built package is
+ * `test/package-worktrees.test.ts`; this file holds the unit cases, run on a
+ * miniature repository so each refusal can be provoked on its own.
+ *
+ * What was broken to make each case fail: the dependency check removed makes
+ * "an import no root dependency covers" build; the core guard removed builds
+ * `rungate` out of its own table; `private` always written makes the named
+ * package private.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import {
+  bareSpecifiers,
+  buildPackage,
+  dispatcherSource,
+  manifestFor,
+} from "../lib/package-build";
+
+const made: string[] = [];
+afterAll(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
+/** A repository holding one published script `x` that imports `../lib/y.ts`. */
+function miniRepo(opts: { yBody?: string; deps?: Record<string, string> } = {}): string {
+  const root = mkdtempSync(join(tmpdir(), "pkg-build-root-"));
+  made.push(root);
+  const put = (rel: string, text: string) => {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  };
+  put("scripts/x.ts", 'import { y } from "../lib/y.ts";\nconsole.log(y);\n');
+  put("lib/y.ts", opts.yBody ?? 'export const y = "y";\n');
+  put(
+    "package.json",
+    JSON.stringify({
+      name: "rungate",
+      version: "9.9.9",
+      files: ["scripts/x.ts", "lib/"],
+      dependencies: opts.deps ?? {},
+      repository: { type: "git", url: "x" },
+    }),
+  );
+  return root;
+}
+
+const out = (): string => {
+  const d = mkdtempSync(join(tmpdir(), "pkg-build-out-"));
+  made.push(d);
+  return d;
+};
+
+const TABLE = { packages: { rungate: [], p: ["x"] } };
+
+describe("bareSpecifiers", () => {
+  test("reads imports, not prose in a comment", () => {
+    const src = [
+      '// import "nothing there at all"',
+      "/* from 'a comment' */",
+      'import { z } from "zod";',
+      'import fs from "fs";',
+      'import "node:path";',
+      'import { a } from "@octokit/rest/dist";',
+      'import { r } from "./rel.ts";',
+      'const m = await import("acorn");',
+    ].join("\n");
+    expect(bareSpecifiers(src)).toEqual(["@octokit/rest", "acorn", "zod"]);
+  });
+});
+
+describe("buildPackage", () => {
+  test("copies the closure, writes a bin and a manifest at the root's version", () => {
+    const root = miniRepo();
+    const o = out();
+    const built = buildPackage(root, TABLE, "p", o);
+    expect(built.files).toEqual(["lib/y.ts", "scripts/x.ts"]);
+    expect(existsSync(join(o, "bin/p.ts"))).toBe(true);
+    const manifest = JSON.parse(readFileSync(join(o, "package.json"), "utf-8"));
+    expect(manifest.version).toBe("9.9.9");
+    expect(manifest.bin).toEqual({ "rungate-p": "bin/p.ts" });
+    expect(manifest.private).toBe(true);
+    expect(manifest.dependencies).toBeUndefined();
+  });
+
+  test("naming the package is what makes it publishable", () => {
+    const m = manifestFor(miniRepo(), "p", ["scripts/x.ts"], { npmName: "@scope/p" });
+    expect(m.name).toBe("@scope/p");
+    expect(m.private).toBeUndefined();
+    expect(m.bin).toEqual({ "@scope/p": "bin/p.ts" });
+  });
+
+  test("an import no root dependency covers is a refusal, not a package that fails at run time", () => {
+    const root = miniRepo({ yBody: 'import { z } from "zod";\nexport const y = z;\n' });
+    expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/imports "zod", which is not in the root package.json/);
+  });
+
+  test("a covered import is carried into dependencies at the root's range", () => {
+    const root = miniRepo({ yBody: 'import { z } from "zod";\nexport const y = z;\n', deps: { zod: "^4.6.6", acorn: "^8" } });
+    const built = buildPackage(root, TABLE, "p", out());
+    const manifest = JSON.parse(readFileSync(join(built.outDir, "package.json"), "utf-8"));
+    expect(manifest.dependencies).toEqual({ zod: "^4.6.6" });
+  });
+
+  test("refuses core, an unknown package, and a row naming no script", () => {
+    const root = miniRepo();
+    expect(() => buildPackage(root, TABLE, "rungate", out())).toThrow(/published from package.json/);
+    expect(() => buildPackage(root, TABLE, "nope", out())).toThrow(/no package "nope"/);
+    expect(() => buildPackage(root, { packages: { rungate: [], p: ["ghost"] } }, "p", out())).toThrow(/ghost/);
+  });
+
+  test("empties the output directory first, so a stale file cannot ship", () => {
+    const root = miniRepo();
+    const o = out();
+    writeFileSync(join(o, "stale.ts"), "export {};\n");
+    buildPackage(root, TABLE, "p", o);
+    expect(existsSync(join(o, "stale.ts"))).toBe(false);
+  });
+});
+
+describe("dispatcherSource", () => {
+  test("names the package and lists its commands", () => {
+    const text = dispatcherSource("p", ["b", "a"]);
+    expect(text).toContain('["a","b"]');
+    expect(text).toContain("GENERATED");
+  });
+});
