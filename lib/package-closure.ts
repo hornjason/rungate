@@ -986,6 +986,16 @@ export function reachOf(source: string): Reach {
       if (!ancestorReported(n) && !containsReported(n)) report(n, "is a location this module proves, returned to callers this reader does not follow");
       continue;
     }
+    // The same value handed out by `export const X = join(...)`, `export { X }` or `export default X`: the importing
+    // module glues onto it, and this reader reads one module at a time (#3554 round 9).
+    if (kind(n) === "closed") {
+      const decl = p.type === "VariableDeclarator" && p.init === n ? parent.get(parent.get(p) as AstNode) : undefined;
+      const exported = decl?.type === "ExportNamedDeclaration" || p.type === "ExportSpecifier" || p.type === "ExportDefaultDeclaration";
+      if (exported && n.type !== "Literal" && !ancestorReported(n) && !containsReported(n)) {
+        report(n, "is a location this module proves, exported to importers this reader does not follow");
+      }
+      continue;
+    }
     if (kind(n) !== "open") continue;
     // A predicate's callee (`dir.startsWith(...)`) is a derived value only until the call turns it into a boolean.
     if (n.type === "MemberExpression" && p.type === "CallExpression" && p.callee === n && predicateCall(p)) continue;

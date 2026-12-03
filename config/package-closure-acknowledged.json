@@ -340,6 +340,26 @@
       "file": "scripts/sync-spec-tests.ts",
       "violation": "scripts/sync-spec-tests.ts: harnessRootFor(join(import.meta.dir, \"..\")) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "Hands the package root to harnessRootFor, which resolves the harness tree. The callee is in lib/, which publishes whole, and the reads under that root are measured in its own module."
+    },
+    {
+      "file": "lib/agent-brief-validation.ts",
+      "violation": "lib/agent-brief-validation.ts: join(dirname(fileURLToPath(import.meta.url)), \"..\", \"config\", \"brief-policies.json\") is a location this module proves, exported to importers this reader does not follow \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "PACKAGED_BRIEF_POLICIES is read in this module only, as loadBriefPolicySet's default argument; its one other user is gates/brief-assembler.test.ts, which compares it and builds no path from it. config/ is published."
+    },
+    {
+      "file": "lib/scaffold/process-files.ts",
+      "violation": "lib/scaffold/process-files.ts: join(import.meta.dir, \"..\", \"..\", \"templates\", \"process\") is a location this module proves, exported to importers this reader does not follow \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "PROCESS_TEMPLATES_DIR is read in this module only, as processFiles' default argument. templates/ is published."
+    },
+    {
+      "file": "lib/scaffold/steps.ts",
+      "violation": "lib/scaffold/steps.ts: join(import.meta.dir, \"..\", \"..\", \"templates\", \"board-defaults.json\") is a location this module proves, exported to importers this reader does not follow \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "BOARD_DEFAULTS_TEMPLATE is read in this module only, as the default argument of expediteLabelTemplate and expediteLabelDefault. templates/ is published."
+    },
+    {
+      "file": "scripts/board-conformance.ts",
+      "violation": "scripts/board-conformance.ts: join(import.meta.dir, \"board-snapshot.ts\") is a location this module proves, exported to importers this reader does not follow \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "DEFAULT_PRODUCER is read in this module only, as a default argument; scripts/board-snapshot.ts is the sibling it names and is published with it."
     }
   ]
 }

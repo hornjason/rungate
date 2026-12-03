@@ -1160,6 +1160,9 @@ describe("#3539: an anchor-derived value is unproven unless it ends in a proven 
     ["resolve from the module's own file", 'readFileSync(resolve(import.meta.path, "..", name));'],
     ["a user function named like a sink", "function MyError(p) { return readFileSync(p); } MyError(import.meta.dir);"],
     ["a local console", "const console = { log: readFileSync }; console.log(import.meta.dir);"],
+    ["a proven location exported by declaration (round 9)", 'export const CONFIG_DIR = join(import.meta.dir, "..", "config");'],
+    ["a proven location exported by name (round 9)", 'const CONFIG_DIR = join(import.meta.dir, "..", "config"); export { CONFIG_DIR };'],
+    ["a proven location exported as default (round 9)", 'const CONFIG_DIR = join(import.meta.dir, "..", "config"); export default CONFIG_DIR;'],
     ["a proven location returned to callers", 'export function p() { return join(import.meta.dir, "x"); }'],
     ["a conditional branch", 'readFileSync(ok ? import.meta.dir + "/a" : "b");'],
     // Found by ai-review round 2 on #3554.
