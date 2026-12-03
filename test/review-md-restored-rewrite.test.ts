@@ -41,30 +41,48 @@ describe("#3603: the reviewer reads the pull request's rewrite of a restored lin
     expect(section).toMatch(/before you quote/i);
   });
 
-  test("a rewrite that records what the changed code now does is not a convention break", () => {
-    expect(section).toMatch(/not a (convention )?break/i);
-    expect(section).toMatch(/no finding|do not raise/i);
+  // Each bullet of the section, whitespace-collapsed, so a phrase must sit in ITS bullet.
+  const bullets = section.split(/ - \*\*/).slice(1).map(b => "**" + b);
+  const bullet = (re: RegExp) => bullets.find(b => re.test(b)) ?? "";
+
+  test("the section has three bullets: descriptive, prescriptive, absent diff", () => {
+    expect(bullets.length).toBe(3);
   });
 
-  test("a rewrite that only loosens a prohibition the code would break is still held to the base copy", () => {
-    expect(section).toMatch(/loosens/i);
-    expect(section).toMatch(/base copy/i);
-    expect(section).toMatch(/`high`/);
+  test("a descriptive line the diff rewrites to match the code is not a convention break", () => {
+    const b = bullet(/^\*\*Descriptive/);
+    expect(b).toMatch(/not a convention break/);
+    expect(b).toMatch(/Raise no convention-break finding on that line/);
+    expect(b).toMatch(/defect in the code's behaviour is still a finding/);
   });
 
-  test("a rewrite of a security, gate or CI rule never approves the change that needs it", () => {
-    expect(section).toMatch(/security|secret|gate|workflow/i);
-    expect(section).toMatch(/never/i);
+  test("a prescriptive line the diff edits to pass is held to the base copy at `high`", () => {
+    const b = bullet(/^\*\*Prescriptive/);
+    expect(b).toMatch(/hold the code to the base copy and report it `high`/);
+    expect(b).toMatch(/a branch cannot approve itself/);
+  });
+
+  test("a security, gate or CI rule is prescriptive however worded, and that bullet wins", () => {
+    const b = bullet(/^\*\*Prescriptive/);
+    expect(b).toMatch(/wins over the first bullet/);
+    expect(b).toMatch(/security, secrets, a gate, a workflow or CI is prescriptive/);
+    expect(b).toMatch(/never rewritten into compliance/);
   });
 
   test("an UNMEASURED or absent diff leaves the base copy in force", () => {
-    expect(section).toMatch(/UNMEASURED/);
+    const b = bullet(/^\*\*The diff is absent/);
+    expect(b).toMatch(/UNMEASURED/);
+    expect(b).toMatch(/base copy\s+stays in force|base copy stays in force/);
   });
 
-  test("the convention row itself still carries no carve-out (#3343)", () => {
+  test("the section says it is the one exception to the legalise paragraph", () => {
+    expect(section).toMatch(/one exception to "hold the code to what you read"/);
+  });
+
+  test("the convention row itself carries no carve-out (#3343)", () => {
     expect(conventionRow).toBeDefined();
-    expect(conventionRow).not.toMatch(/rewrites the sentence/);
     expect(conventionRow).toMatch(/One you can quote[^.]*is `high`/);
+    expect(conventionRow).not.toMatch(/unless|except|rewrit|edits? (that|the) (line|sentence)|carve/i);
   });
 
   test("the section sits after the restore paragraph it qualifies", () => {
