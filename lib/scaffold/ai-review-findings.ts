@@ -2714,9 +2714,9 @@ function readPayload(
       }
       // CRC-B4's MECHANICAL pre-check (#3446): a finding none of whose cited
       // identifiers occurs in the cited file at the head is about code that is
-      // not there (#1614's final round, `TRIGGER_NAME`). Demoted on CRC-B8's
-      // terms, with the identifier, the file and the count in the detail. An
-      // unreadable head leaves it blocking and says UNMEASURED.
+      // not there (#1614's final round, `TRIGGER_NAME`). It is RECORDED with
+      // the identifier, the file and the count, and it still blocks (see the
+      // branch below for why). An unreadable head says UNMEASURED.
       const identifiers = absentCitedIdentifiers(finding, citedLines);
       if (identifiers.kind === "absent") {
         // READ, NOT DEMOTED (review rounds 1-2 of #3457). The head alone cannot

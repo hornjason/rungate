@@ -94,6 +94,7 @@ describe("CRC-B4 pre-check: a finding whose cited identifier is absent at the he
       head,
     );
     expect(r.outcome).toBe("BLOCKED");
+    expect(r.identifierAbsentReported, "a present name means the finding is not recorded as absent").toEqual([]);
   });
 
   test("a head the pre-check cannot read leaves the finding blocking and says UNMEASURED", () => {
