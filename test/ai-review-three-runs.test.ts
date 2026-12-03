@@ -39,8 +39,9 @@ import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
 import {
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_DRIFT_STEP_ID,
-  AI_REVIEW_DRIFT_RUN_EXECUTION_VAR,
-  AI_REVIEW_DRIFT_RUN_OUTCOME_VAR,
+  AI_REVIEW_DRIFT_FAILED_FIRST_VAR,
+  AI_REVIEW_KEEP_FAILED_OUTPUT,
+  AI_REVIEW_KEEP_RUN_OUTCOME_VAR,
   AI_REVIEW_BASELINE_STEP_ID,
   AI_REVIEW_KEPT_DIR_SUFFIX,
   AI_REVIEW_JOB,
@@ -130,6 +131,15 @@ const step = (id: string): Record<string, any> => {
 const dirExpr = `\${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.dir }}`;
 const canonicalExpr = `\${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.path }}`;
 
+/** Each (step, read) where a step's env reads a run's outcome or execution file. */
+const outcomeReads = (steps: Record<string, any>[]): string[] =>
+  steps.flatMap(s => {
+    const env = JSON.stringify(s.env ?? {});
+    return [...AI_REVIEW_ACTION_STEP_IDS, AI_REVIEW_RETRY_STEP_ID].flatMap(run =>
+      [`steps.${run}.outcome`, `steps.${run}.outputs.execution_file`].filter(read => env.includes(read)).map(read => `${s.id}: ${read}`),
+    );
+  });
+
 describe("CRC-B11: three reviewer invocations, then one merge, in the generated job", () => {
   test("the round is three runs, each followed by keeping its execution file, then the merge, then the drift check", () => {
     expect(AI_REVIEW_RUNS).toBe(3);
@@ -202,30 +212,14 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     // CRC-B14: the decide step reads every run's outcome and execution file,
     // because deciding on them is its whole job; it describes no round.
     const owners = new Set([AI_REVIEW_MERGE_STEP_ID, AI_REVIEW_RETRY_DECIDE_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID, ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS]);
-    // #2950: a drift step reads the outcome and execution file of the ONE run
-    // it checks, through its two named variables, to tell an action that
-    // failed before writing its record from a reviewer write. It describes
-    // no round, so it is not the failure above. Each must name exactly its own
-    // run, and nothing else in its env may read any run.
-    const checks = new Map<string, string>([
-      ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as [string, string]),
-      [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_RETRY_STEP_ID],
-    ]);
     const readers = STEPS.filter(s => !owners.has(String(s?.id)));
-    for (const s of readers) {
-      const own: Record<string, unknown> = { ...(s.env ?? {}) };
-      const run = checks.get(String(s.id));
-      if (run !== undefined) {
-        expect(own[AI_REVIEW_DRIFT_RUN_OUTCOME_VAR], `${s.id} checks another run`).toBe(`\${{ steps.${run}.outcome }}`);
-        expect(own[AI_REVIEW_DRIFT_RUN_EXECUTION_VAR], `${s.id} checks another run`).toBe(`\${{ steps.${run}.outputs.execution_file }}`);
-        delete own[AI_REVIEW_DRIFT_RUN_OUTCOME_VAR];
-        delete own[AI_REVIEW_DRIFT_RUN_EXECUTION_VAR];
-      }
-      const env = JSON.stringify(own);
-      for (const run of AI_REVIEW_ACTION_STEP_IDS) {
-        expect(env, `${s.id} reads ${run}'s outcome`).not.toContain(`steps.${run}.outcome`);
-        expect(env, `${s.id} reads ${run}'s execution file`).not.toContain(`steps.${run}.outputs.execution_file`);
-      }
+    expect(outcomeReads(readers), "a step that is not an owner reads a run's outcome or execution file").toEqual([]);
+    // The invariant can fail (#2994): a drift step handed a run's outcome, or
+    // the spare's, is named, and so is one handed an execution file.
+    for (const read of [`\${{ steps.${AI_REVIEW_ACTION_STEP_IDS[0]}.outcome }}`, `\${{ steps.${AI_REVIEW_RETRY_STEP_ID}.outcome }}`, `\${{ steps.${AI_REVIEW_ACTION_STEP_IDS[1]}.outputs.execution_file }}`]) {
+      const drift = step(aiReviewRunDriftStepId(1));
+      const mutant = { ...drift, env: { ...drift.env, X: read } };
+      expect(outcomeReads([mutant]), read).toEqual([`${drift.id}: ${read.slice(3, -3).trim()}`]);
     }
     const readsMerge = readers.filter(s => JSON.stringify(s.env ?? {}).includes(`${merge}.execution_file`));
     expect(readsMerge.length, "no step reads the round's execution file").toBeGreaterThan(0);
@@ -234,7 +228,7 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
 
   test("#2674: the drift check after a run is the drift step itself, against the same baseline", () => {
     // Same script, same seal, same base ref: only the id, the name and the run
-    // each checks differ (#2950; the case above asserts that run), so there is
+    // each checks differ (#2994; test/ai-review-untrusted-restore.test.ts asserts that run), so there is
     // one drift rule and no second copy of it to fall behind.
     // #3448: the one sentence that differs is what the refusal says about the
     // spare, which depends on whether the check is before or after its decision.
@@ -243,7 +237,7 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
         .replace(/This is the check after the spare run \(CRC-B14\), which failed too: no further run exists\. /g, "<SPARE>")
         .replace(/That stop comes before the decision about a spare, so the spare run \(CRC-B14\) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore\. /g, "<SPARE>");
     const shape = (st: Record<string, any>) =>
-      JSON.stringify({ ...st, run: spareSentence(String(st.run)), id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: undefined, [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: undefined } });
+      JSON.stringify({ ...st, run: spareSentence(String(st.run)), id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_FAILED_FIRST_VAR]: undefined } });
     const last = step(AI_REVIEW_DRIFT_STEP_ID);
     for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
       expect(shape(step(aiReviewRunDriftStepId(k))), `the drift check after run ${k} is not the drift step`).toBe(shape(last));
@@ -292,13 +286,14 @@ const sealedOnce = new Map<string, string>();
 
 describe("#2648: keeping a run's draft and execution file out of the next run's reach", () => {
   // Sealed once per round, before run 1, as the job does (#2674 security review).
-  const runKeep = (k: number, f: ReturnType<typeof findingsDir>, src: string) => {
+  const runKeep = (k: number, f: ReturnType<typeof findingsDir>, src: string, outcome?: string) => {
     if (!sealedOnce.has(f.dir)) sealedOnce.set(f.dir, sealInputs(f).sha);
     return spawnSync("bash", ["-e", "-c", buildKeepExecutionScript(k)], {
       env: {
         PATH: process.env.PATH ?? "",
         AI_REVIEW_FINDINGS_PATH: f.payload,
         AI_REVIEW_EXECUTION_FILE: src,
+        ...(outcome === undefined ? {} : { [AI_REVIEW_KEEP_RUN_OUTCOME_VAR]: outcome }),
         GITHUB_OUTPUT: f.out,
         AI_REVIEW_INPUTS_SHA: sealedOnce.get(f.dir)!,
       },
@@ -317,7 +312,7 @@ describe("#2648: keeping a run's draft and execution file out of the next run's 
     expect(readFileSync(join(f.kept, aiReviewExecutionCopyBasename(1)), "utf-8")).toBe('{"run":1}');
     expect(existsSync(f.payload), "left at the round's payload path, where the next run would be read as having written it").toBe(false);
     expect(existsSync(src), "left at the fixed path for the next run to be read as").toBe(false);
-    expect(outputs(f.out)).toEqual({ draft_sha: sha('{"findings":[]}'), execution_sha: sha('{"run":1}') });
+    expect(outputs(f.out)).toEqual({ draft_sha: sha('{"findings":[]}'), execution_sha: sha('{"run":1}'), [AI_REVIEW_KEEP_FAILED_OUTPUT]: "false" });
   });
 
   test("run 2 that writes nothing is not read as having written run 1's draft", () => {
@@ -344,9 +339,31 @@ describe("#2648: keeping a run's draft and execution file out of the next run's 
       expect(r.stdout).toContain("wrote no execution file");
       expect(existsSync(join(f.kept, aiReviewDraftBasename(2)))).toBe(false);
       expect(existsSync(join(f.kept, aiReviewExecutionCopyBasename(2)))).toBe(false);
-      expect(outputs(f.out)).toEqual({ draft_sha: "", execution_sha: "" });
+      expect(outputs(f.out)).toEqual({ draft_sha: "", execution_sha: "", [AI_REVIEW_KEEP_FAILED_OUTPUT]: "false" });
     }
   });
+
+  // #2994: the keep step is the one reader of a run's outcome, and what the
+  // drift step after it is told. A failed run that set no execution_file is
+  // `true`; a failure that did set one, a success without one, and an outcome
+  // nobody passed are not.
+  test("#2994: the step says the run failed before the reviewer only for outcome failure with no execution file", () => {
+    const rows: [string | undefined, string, string][] = [
+      ["failure", "", "true"],
+      ["failure", "/nonexistent/claude-execution-output.json", "false"],
+      ["success", "", "false"],
+      ["cancelled", "", "false"],
+      ["skipped", "", "false"],
+      [undefined, "", "false"],
+    ];
+    for (const [outcome, src, expected] of rows) {
+      const f = findingsDir();
+      writeFileSync(f.payload, '{"findings":[]}');
+      const r = runKeep(1, f, src, outcome);
+      expect(r.status, r.stderr).toBe(0);
+      expect(outputs(f.out)[AI_REVIEW_KEEP_FAILED_OUTPUT], `outcome=${outcome} execution_file=${JSON.stringify(src)}`).toBe(expected);
+    }
+  }, 60_000);
 
   test("run 2 that writes nothing is not read as run 1, whose transcript sat at the same fixed path", () => {
     const f = findingsDir();
@@ -370,6 +387,14 @@ describe("#2648: keeping a run's draft and execution file out of the next run's 
     const r = runKeep(3, f, src);
     expect(r.status, `a run with unsealed inputs was kept:\n${r.stdout}`).not.toBe(0);
     expect(r.stdout).toMatch(/::error title=AI review inputs::UNMEASURED/);
+  });
+
+  test("#2994: a round the step refuses still reports a failed-first run, so the drift step is not left blaming the reviewer", () => {
+    const f = findingsDir();
+    writeFileSync(join(f.root, "ai-review-1.kept"), "a file where the kept directory should be");
+    const r = runKeep(1, f, "", "failure");
+    expect(r.status).not.toBe(0);
+    expect(outputs(f.out)[AI_REVIEW_KEEP_FAILED_OUTPUT]).toBe("true");
   });
 });
 
