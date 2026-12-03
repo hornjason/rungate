@@ -1,5 +1,6 @@
 /**
- * Covers SC-2834 (SCAFFOLD-DECOMPOSITION-SPEC.md), #3476.
+ * Works toward the bunx-forwarding criterion of SCAFFOLD-DECOMPOSITION-SPEC.md, #3476.
+ * It is not claimed here: the criterion ticks with its successor, once a package is published.
  *
  * `bunx rungate@<version> <command>` from an empty directory must run a
  * split-out package's command from that package at the same version, and name
@@ -39,8 +40,15 @@ function capture(codes: number[] = []) {
   return { calls, cwds, hadPackageJson, run };
 }
 
-describe("SC-2834: a split-out package's command runs from that package at the same version", () => {
-  test("SC-2834: the package is fetched, then run, at the version rungate is, args untouched", () => {
+describe("#3476: a split-out package's command runs from that package at the same version", () => {
+  test("#3476: the fetch step's stdout goes to stderr, the command's stays stdout", () => {
+    const flags: Array<boolean | undefined> = [];
+    const run = (_argv: string[], _cwd?: string, toErr?: boolean) => (flags.push(toErr), 0);
+    forwardCommand("claim-files", [], { version: "0.8.52", table: TABLE, splitOut: SPLIT, run });
+    expect(flags).toEqual([true, undefined]);
+  });
+
+  test("#3476: the package is fetched, then run, at the version rungate is, args untouched", () => {
     const { calls, run } = capture();
     const code = forwardCommand("claim-files", ["--claim", "a.ts", "--owner", "o"], {
       version: "0.8.52",
@@ -55,7 +63,7 @@ describe("SC-2834: a split-out package's command runs from that package at the s
     ]);
   });
 
-  test("SC-2834: the fetch runs where a package.json exists, the command runs where the consumer is", () => {
+  test("#3476: the fetch runs where a package.json exists, the command runs where the consumer is", () => {
     // `bun info` in an empty directory exits 1 with "could not find a
     // package.json", which is where every generated workflow calls from.
     const { cwds, hadPackageJson, run } = capture();
@@ -64,12 +72,12 @@ describe("SC-2834: a split-out package's command runs from that package at the s
     expect(cwds[1]).toBeUndefined();
   });
 
-  test("SC-2834: the command's own exit code is the exit code", () => {
+  test("#3476: the command's own exit code is the exit code", () => {
     const { run } = capture([0, 3]);
     expect(forwardCommand("verify-merge-ref", [], { version: "1.0.0", table: TABLE, splitOut: SPLIT, run })).toBe(3);
   });
 
-  test("SC-2834: a package that cannot be fetched exits non-zero naming it, and the command never runs", () => {
+  test("#3476: a package that cannot be fetched exits non-zero naming it, and the command never runs", () => {
     const { calls, run } = capture([1]);
     const errors: string[] = [];
     const orig = console.error;
@@ -86,7 +94,7 @@ describe("SC-2834: a split-out package's command runs from that package at the s
     expect(calls.some(c => c[0] === "x")).toBe(false);
   });
 
-  test("SC-2834: the real fetch, against a registry that refuses connections, fails and names the package", () => {
+  test("#3476: the real fetch, against a registry that refuses connections, fails and names the package", () => {
     const dir = mkdtempSync(join(tmpdir(), "dispatch-"));
     const prior = process.env.BUN_CONFIG_REGISTRY;
     process.env.BUN_CONFIG_REGISTRY = "http://127.0.0.1:9/";
@@ -110,7 +118,7 @@ describe("SC-2834: a split-out package's command runs from that package at the s
     }
   });
 
-  test("SC-2834: a command rungate owns, or one whose package is not published, is not forwarded", () => {
+  test("#3476: a command rungate owns, or one whose package is not published, is not forwarded", () => {
     const { calls, run } = capture();
     expect(forwardCommand("create-spec", [], { version: "1", table: TABLE, splitOut: SPLIT, run })).toBeNull();
     expect(forwardCommand("claim-files", [], { version: "1", table: TABLE, splitOut: {}, run })).toBeNull();
@@ -118,11 +126,11 @@ describe("SC-2834: a split-out package's command runs from that package at the s
     expect(calls).toEqual([]);
   });
 
-  test("SC-2834: every published package name is a package in the boundary table", () => {
+  test("#3476: every published package name is a package in the boundary table", () => {
     for (const pkg of Object.keys(SPLIT_OUT_PACKAGES)) expect(Object.keys(TABLE.packages)).toContain(pkg);
   });
 
-  test("SC-2834: a table-name lookup finds the owner by script basename, as the table names commands", () => {
+  test("#3476: a table-name lookup finds the owner by script basename, as the table names commands", () => {
     // `scaffold` is the CLI name; the table row is its script's basename.
     expect(CLI_COMMANDS.scaffold.script).toContain("scaffold-project");
     expect(forwardTarget("scaffold", TABLE, SPLIT)).toBeNull();
@@ -130,13 +138,13 @@ describe("SC-2834: a split-out package's command runs from that package at the s
   });
 });
 
-describe("SC-2834: bin/rungate.ts forwards a command a split-out package owns", () => {
+describe("#3476: bin/rungate.ts forwards a command a split-out package owns", () => {
   // Nothing is published yet, so the shipped registry forwards nothing. This
   // runs the real bin from a copy of the package whose registry names
   // `worktrees`, from an empty directory, against a registry that refuses
   // connections: the bin must exit non-zero naming the package at the version
   // in package.json, and must not run the script it still has.
-  test("SC-2834: from an empty directory it exits non-zero naming the package at its own version", () => {
+  test("#3476: from an empty directory it exits non-zero naming the package at its own version", () => {
     const pkgCopy = mkdtempSync(join(tmpdir(), "bin-forward-pkg-"));
     const empty = mkdtempSync(join(tmpdir(), "bin-forward-cwd-"));
     try {

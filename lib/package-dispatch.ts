@@ -30,12 +30,15 @@ import { CORE_PACKAGE, type BoundaryTable } from "./package-boundaries";
 export const SPLIT_OUT_PACKAGES: Record<string, string> = {};
 
 /** Runs `argv[0]` with the rest, stdio inherited, in `cwd` when given; returns the exit code. */
-export type Runner = (argv: string[], cwd?: string) => number;
+export type Runner = (argv: string[], cwd?: string, stdoutToStderr?: boolean) => number;
 
 const commandOfScript = (script: string): string => script.replace(/^.*\//, "").replace(/\.ts$/, "");
 
-export const spawnRunner: Runner = (argv, cwd) => {
-  const r = spawnSync(argv[0], argv.slice(1), { stdio: "inherit", cwd, env: process.env });
+export const spawnRunner: Runner = (argv, cwd, stdoutToStderr) => {
+  // The fetch step prints the version it found; on stdout that would sit ahead
+  // of the command's own output, which a caller parses (bin/rungate.ts).
+  const stdio: ["inherit", "inherit" | 2, "inherit"] = ["inherit", stdoutToStderr ? 2 : "inherit", "inherit"];
+  const r = spawnSync(argv[0], argv.slice(1), { stdio, cwd, env: process.env });
   if (r.error) {
     console.error(`rungate: could not run ${argv.join(" ")}: ${r.error.message}`);
     return 1;
@@ -99,7 +102,7 @@ export function forwardCommand(name: string, args: string[], opts: ForwardOption
     // scratch directory without it would fail a package `bun x` can fetch.
     if (existsSync(".npmrc")) copyFileSync(".npmrc", join(scratch, ".npmrc"));
     if (existsSync("bunfig.toml")) copyFileSync("bunfig.toml", join(scratch, "bunfig.toml"));
-    fetched = run([process.execPath, "info", spec, "version"], scratch);
+    fetched = run([process.execPath, "info", spec, "version"], scratch, true);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

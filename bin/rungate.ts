@@ -77,10 +77,15 @@ if (rest.some(a => a === "--help" || a === "-h")) {
 // belongs to the install check below.
 if (Object.keys(SPLIT_OUT_PACKAGES).length > 0) {
   const pkg = await import(join(PACKAGE_ROOT, "package.json"), { with: { type: "json" } });
-  const forwarded = forwardCommand(name, rest, {
-    version: (pkg.default ?? pkg).version,
-    table: readBoundaryTable(PACKAGE_ROOT),
-  });
+  let table: ReturnType<typeof readBoundaryTable> | null = null;
+  try {
+    table = readBoundaryTable(PACKAGE_ROOT);
+  } catch {
+    // A damaged install: fall through to the install check below, which names it.
+  }
+  const forwarded = table
+    ? forwardCommand(name, rest, { version: (pkg.default ?? pkg).version, table })
+    : null;
   if (forwarded !== null) process.exit(forwarded);
 }
 
