@@ -19,11 +19,17 @@ const ROOT = resolve(import.meta.dir, "..");
 function main(argv: string[]): number {
   const flag = (name: string): string | undefined => {
     const i = argv.indexOf(name);
-    return i >= 0 ? argv[i + 1] : undefined;
+    const value = i >= 0 ? argv[i + 1] : undefined;
+    // `--out --name x` must not take `--name` as the directory.
+    return value !== undefined && value.startsWith("--") ? undefined : value;
   };
   if (argv.includes("--list")) {
     for (const pkg of Object.keys(readBoundaryTable(ROOT).packages)) if (pkg !== CORE_PACKAGE) console.log(pkg);
     return 0;
+  }
+  if (argv.includes("--name") && flag("--name") === undefined) {
+    console.error("build-packages: --name needs a value");
+    return 2;
   }
   const pkg = flag("--package");
   const out = flag("--out");

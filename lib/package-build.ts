@@ -25,7 +25,8 @@
  */
 import { builtinModules } from "module";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from "fs";
-import { dirname, join } from "path";
+import { homedir } from "os";
+import { dirname, join, relative, resolve } from "path";
 import { stripJsComments } from "./strip-js-comments";
 import {
   assembledFiles,
@@ -137,6 +138,20 @@ function listFiles(dir: string, base = dir): string[] {
   );
 }
 
+/** The output directory is emptied, so it must not be the checkout, one of its ancestors, or a home or root directory. */
+export function refuseUnsafeOutDir(root: string, outDir: string): void {
+  const out = resolve(outDir);
+  const here = resolve(root);
+  const rel = relative(out, here);
+  const containsRoot = rel === "" || (!rel.startsWith("..") && !rel.startsWith("/"));
+  if (containsRoot || out === resolve(homedir()) || out === resolve("/")) {
+    throw new Error(`package-build: refusing to empty ${out}: it is, or contains, the checkout or a home or root directory`);
+  }
+}
+
+/** An npm package name, scoped or not. */
+export const NPM_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+
 /**
  * Build `pkg` into `outDir`, which is emptied first. Refuses core (it is
  * published by `files[]`), an unknown package, a table that does not hold, and
@@ -152,6 +167,9 @@ export function buildPackage(
   if (pkg === CORE_PACKAGE) throw new Error(`package-build: "${CORE_PACKAGE}" is published from package.json files[], not assembled`);
   const commands = table.packages[pkg];
   if (!commands) throw new Error(`package-build: no package "${pkg}" in the boundary table`);
+  if (opts.npmName !== undefined && !NPM_NAME.test(opts.npmName)) {
+    throw new Error(`package-build: "${opts.npmName}" is not an npm package name`);
+  }
   const scripts = publishedCommandScripts(root);
   const missing = commands.filter(c => !scripts.has(c) || !existsSync(join(root, scripts.get(c) as string)));
   if (missing.length > 0) throw new Error(`package-build: ${pkg} names ${missing.join(", ")}, which is not a script on disk`);
@@ -159,6 +177,7 @@ export function buildPackage(
   const files = [...assembledFiles(root, table, pkg)].sort();
   const manifest = manifestFor(root, pkg, files, opts);
 
+  refuseUnsafeOutDir(root, outDir);
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   for (const file of files) {

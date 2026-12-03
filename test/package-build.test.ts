@@ -11,11 +11,12 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { homedir, tmpdir } from "os";
 import { dirname, join } from "path";
 import {
   bareSpecifiers,
   buildPackage,
+  refuseUnsafeOutDir,
   dispatcherSource,
   manifestFor,
 } from "../lib/package-build";
@@ -118,6 +119,29 @@ describe("buildPackage", () => {
     writeFileSync(join(o, "stale.ts"), "export {};\n");
     buildPackage(root, TABLE, "p", o);
     expect(existsSync(join(o, "stale.ts"))).toBe(false);
+  });
+});
+
+describe("the output directory is emptied, so it is checked first", () => {
+  test("refuses the checkout, its parent, home and root; allows a sibling", () => {
+    const root = miniRepo();
+    for (const bad of [root, dirname(root), join(root, "."), "/", homedir()]) {
+      expect(() => refuseUnsafeOutDir(root, bad)).toThrow(/refusing to empty/);
+    }
+    expect(() => refuseUnsafeOutDir(root, join(root, "dist/p"))).not.toThrow();
+    expect(() => buildPackage(root, TABLE, "p", root)).toThrow(/refusing to empty/);
+    expect(existsSync(join(root, "scripts/x.ts"))).toBe(true);
+  });
+
+  test("a name that is not an npm name is refused", () => {
+    for (const bad of ["--out", "Bad Name", "@/x", ""]) {
+      expect(() => buildPackage(miniRepo(), TABLE, "p", out(), { npmName: bad })).toThrow(/not an npm package name/);
+    }
+  });
+
+  test("the script takes no flag as another flag's value", () => {
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../scripts/build-packages.ts"), "--package", "worktrees", "--out", "--name", "x"], { stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode).toBe(2);
   });
 });
 

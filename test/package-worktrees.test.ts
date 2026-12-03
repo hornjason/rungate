@@ -17,7 +17,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, relative, resolve } from "path";
+import { dirname, join, relative, resolve } from "path";
 import { assembledFiles, readBoundaryTable } from "../lib/package-boundaries";
 import { buildPackageFromTable } from "../lib/package-build";
 
@@ -64,6 +64,8 @@ describe("the worktrees package is built from the table", () => {
     const expected = [...assembledFiles(ROOT, readBoundaryTable(ROOT), "worktrees")];
     expect(expected.length).toBeGreaterThan(2);
     for (const f of expected) expect(existsSync(join(OUT, f))).toBe(true);
+    const onDisk = [...new Bun.Glob("**/*").scanSync({ cwd: OUT, dot: true })].sort();
+    expect(onDisk).toEqual([...expected, "bin/worktrees.ts", "package.json"].sort());
     expect(existsSync(join(OUT, "bin/worktrees.ts"))).toBe(true);
     expect(existsSync(join(OUT, "package.json"))).toBe(true);
     // Another command's script is not in it: the table, not a copy of the repo, decides.
@@ -73,8 +75,9 @@ describe("the worktrees package is built from the table", () => {
 
   test("it is placed where no other rungate package can be resolved", () => {
     expect(relative(ROOT, OUT).startsWith("..")).toBe(true);
-    expect(existsSync(join(OUT, "node_modules"))).toBe(false);
-    expect(existsSync(join(scratch, "node_modules"))).toBe(false);
+    for (let dir = OUT; dirname(dir) !== dir; dir = dirname(dir)) {
+      expect(existsSync(join(dir, "node_modules")), `${dir}/node_modules`).toBe(false);
+    }
   });
 });
 
@@ -115,6 +118,6 @@ describe("it runs claim-files and verify-merge-ref on its own", () => {
     rmSync(join(broken, "lib/file-claims.ts"));
     const r = sh([process.execPath, join(broken, "bin/worktrees.ts"), "claim-files", "--list"], consumer);
     expect(r.code).not.toBe(0);
-    expect(r.err).toMatch(/file-claims/);
+    expect(r.err).toMatch(/Cannot find module.*file-claims/s);
   });
 });
