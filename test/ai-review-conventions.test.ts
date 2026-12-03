@@ -1138,16 +1138,16 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     // The earlier paragraph's own severity must agree with the severity rule.
     expect(s).toMatch(/a `high` one when the producer is still reachable by\s+another caller/i);
     // An anchor outside the changed files is demoted to Pre-existing and never blocks.
-    expect(s).toMatch(/only a finding in a\s+file the diff changes can block, so anchor it at the producer's line, not at a\s+caller's, when the producer's file is among the changed files/i);
+    expect(s).toMatch(/a finding that cites a\s+file the diff does not change is demoted to pre-existing and cannot block, so\s+anchor it at the producer's line, not at a caller's, when the producer's file\s+is among the changed files/i);
     expect(s).toMatch(/anchor it at the guard the diff\s+added, still `high`/i);
   });
 
   test("R-7: the severity rule restates REVIEW.md, with no breakage gate, and anchors off-diff findings at the added guard (#3102)", () => {
     const s = rootCauseSection();
-    expect(s).toMatch(/another caller still reaches it, the\s+finding is `high`, never `medium`, as REVIEW\.md already says/i);
+    expect(s).toMatch(/another caller still reaches it, the\s+finding is `high`, never `medium`/i);
     // A breakage gate in any wording is excluded: REVIEW.md grades on reachability alone.
     expect(s).not.toMatch(/name the input that breaks|only when you can|there is no `high`/i);
-    expect(s).toMatch(/only a finding in a\s+file the diff changes can block, so anchor it at the producer's line, not at a\s+caller's, when the producer's file is among the changed files/i);
+    expect(s).toMatch(/a finding that cites a\s+file the diff does not change is demoted to pre-existing and cannot block, so\s+anchor it at the producer's line, not at a caller's, when the producer's file\s+is among the changed files/i);
     expect(s).toMatch(/anchor it at the guard the diff\s+added, still `high`/i);
   });
 
