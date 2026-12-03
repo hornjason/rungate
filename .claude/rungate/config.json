@@ -70,6 +70,6 @@
     "timeout": 300000
   },
   "dev": {
-    "agentTestCmd": "prose: your own changed test files, then the census tests, whose bun test line scripts/census-routing.ts prints (it prints nothing when no census row fires)"
+    "agentTestCmd": "bun scripts/agent-test.ts"
   }
 }
