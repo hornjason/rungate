@@ -776,14 +776,29 @@ async function main(): Promise<number> {
       );
       return EXIT_REFUSED;
     }
-    for (const pr of prs.nodes ?? []) {
-      if (pr?.files?.pageInfo?.hasNextPage) {
+    if (!Array.isArray(prs.nodes)) {
+      console.log(
+        "::warning::UNMEASURED — the open pull request read returned no nodes list, so which files " +
+          "are taken could not be told. Nothing written.",
+      );
+      return EXIT_REFUSED;
+    }
+    for (const pr of prs.nodes) {
+      if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
         console.log(
-          `::warning::PR #${pr.number} changes more than 100 files; only the first 100 are held, so a ` +
-            "collision with the rest cannot be seen this fill.",
+          `::warning::UNMEASURED — PR #${pr?.number} came back with no readable files connection, so its ` +
+            "files cannot be held and an issue could be started onto one of them. Nothing written.",
         );
+        return EXIT_REFUSED;
       }
-      for (const f of pr?.files?.nodes ?? []) {
+      if (pr.files.pageInfo.hasNextPage) {
+        console.log(
+          `::warning::UNMEASURED — PR #${pr.number} changes more than 100 files and only the first 100 can ` +
+            "be read, so the files past them could be seated onto. Nothing written.",
+        );
+        return EXIT_REFUSED;
+      }
+      for (const f of pr.files.nodes) {
         if (typeof f?.path === "string" && !held.has(f.path)) held.set(f.path, `PR #${pr.number}`);
       }
     }
