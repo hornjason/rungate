@@ -172,7 +172,8 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 console.log("\nHuman steps owed on GitHub:");
 // #3115, SC-2823: the Renovate App first, so the board's row stays the last line.
 const humanReadings = await readHumanSteps(projectPath);
-console.log(`  ${renovateAppStep(humanReadings.slug)}`);
+// Only where this run wrote the config: `minimal` skips createCiWorkflows, which writes it.
+if (isStepIncluded("createCiWorkflows", profile)) console.log(`  ${renovateAppStep(humanReadings.slug)}`);
 for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
 
 if (refusals > 0) process.exit(1);

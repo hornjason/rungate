@@ -7,8 +7,8 @@
  * - the Dependency Dashboard on, so every pending update is listed, majors
  *   waiting for approval included. Its footer says the issue `serves no
  *   criterion`, which `criterion-label` reads and leaves it alone;
- * - patch and minor updates on a weekly schedule, all non-major npm updates in
- *   one group that merges itself (decision 5);
+ * - patch and minor updates of every kind on a weekly schedule, and all
+ *   non-major npm updates in one group that merges itself (decision 5);
  * - the rungate pin outside that group, in a pull request of its own labelled
  *   `rungate-upgrade` and never auto-merged, so `rungate-upgrade.yml`
  *   (SC-2824) completes it before anyone can merge it;
@@ -71,12 +71,16 @@ export function buildRenovateConfig(): RenovateConfig {
   const everythingButBunAndRungate = ["*", `!${RUNGATE_PACKAGE}`, ...BUN_GROUP_PACKAGES.map(n => `!${n}`)];
   const packageRules: RenovateRule[] = [
     {
+      description: "Patch and minor updates of every kind open once a week",
+      matchUpdateTypes: ["minor", "patch"],
+      schedule: RENOVATE_WEEKLY_SCHEDULE,
+    },
+    {
       description: "Every non-major npm update, in one pull request a week",
       matchDatasources: ["npm"],
       matchPackageNames: everythingButBunAndRungate,
       matchUpdateTypes: ["minor", "patch"],
       groupName: WEEKLY_GROUP_NAME,
-      schedule: RENOVATE_WEEKLY_SCHEDULE,
       automerge: true,
     },
     {
@@ -88,7 +92,6 @@ export function buildRenovateConfig(): RenovateConfig {
       description: "The Bun group's patch and minor updates merge themselves, weekly",
       matchPackageNames: [...BUN_GROUP_PACKAGES],
       matchUpdateTypes: ["minor", "patch"],
-      schedule: RENOVATE_WEEKLY_SCHEDULE,
       automerge: true,
     },
     {

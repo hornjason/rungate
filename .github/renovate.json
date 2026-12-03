@@ -24,6 +24,16 @@
   ],
   "packageRules": [
     {
+      "description": "Patch and minor updates of every kind open once a week",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
       "description": "Every non-major npm update, in one pull request a week",
       "matchDatasources": [
         "npm"
@@ -42,9 +52,6 @@
         "patch"
       ],
       "groupName": "weekly patch and minor updates",
-      "schedule": [
-        "before 6am on monday"
-      ],
       "automerge": true
     },
     {
@@ -70,9 +77,6 @@
       "matchUpdateTypes": [
         "minor",
         "patch"
-      ],
-      "schedule": [
-        "before 6am on monday"
       ],
       "automerge": true
     },

@@ -109,6 +109,14 @@ describe("SC-2823: `rungate scaffold` writes a Renovate config in which every pe
     }
   });
 
+  test("a patch or minor update that is not npm opens weekly too, and does not merge itself", () => {
+    for (const type of ["patch", "minor"] as const) {
+      const u = effective(config, { dep: "node", type, manager: "dockerfile", datasource: "docker" });
+      expect(u.schedule, type).toEqual(["before 6am on monday"]);
+      expect(u.automerge, type).toBeUndefined();
+    }
+  });
+
   test("every major update waits for approval on the Dashboard, never merges itself, and says so", () => {
     for (const dep of ["lodash", "rungate", "bun", "bun-types", "@types/bun"]) {
       const m = effective(config, npm(dep, "major"));
@@ -200,12 +208,16 @@ describe("SC-2823: the evaluator and the config can fail", () => {
     expect(effective(buildRenovateConfig(), { dep: gone, type: "minor", manager: "github-actions", datasource: "github-tags" }).enabled).toBe(false);
   });
 
-  test("dropping the major rule and the major block lets a major through without approval, and the case sees it", () => {
-    const mutant = structuredClone(buildRenovateConfig());
-    delete (mutant as Record<string, unknown>).major;
-    mutant.packageRules = (mutant.packageRules as Record<string, unknown>[]).filter(r => r.dependencyDashboardApproval !== true);
-    expect(effective(mutant, npm("lodash", "major")).dependencyDashboardApproval).toBeUndefined();
-    expect(effective(buildRenovateConfig(), npm("lodash", "major")).dependencyDashboardApproval).toBe(true);
+  test("each mechanism of major approval holds alone: dropping one leaves a major waiting, dropping both does not", () => {
+    const dropBlock = structuredClone(buildRenovateConfig());
+    delete (dropBlock as Record<string, unknown>).major;
+    const dropRule = structuredClone(buildRenovateConfig());
+    dropRule.packageRules = (dropRule.packageRules as Record<string, unknown>[]).filter(r => r.dependencyDashboardApproval !== true);
+    const dropBoth = structuredClone(dropBlock);
+    dropBoth.packageRules = dropRule.packageRules;
+    expect(effective(dropBlock, npm("lodash", "major")).dependencyDashboardApproval).toBe(true);
+    expect(effective(dropRule, npm("lodash", "major")).dependencyDashboardApproval).toBe(true);
+    expect(effective(dropBoth, npm("lodash", "major")).dependencyDashboardApproval).toBeUndefined();
   });
 
   test("an unreadable matcher is refused, not skipped", () => {
