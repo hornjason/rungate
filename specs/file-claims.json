@@ -1041,48 +1041,6 @@
       "issue": 2895
     },
     {
-      "owner": "w/3447-rg-w132",
-      "paths": [
-        "lib/work-status.ts",
-        "scripts/work-status.ts",
-        "test/work-status-conditional.test.ts"
-      ],
-      "issue": 3447
-    },
-    {
-      "owner": "w/3441-rg-w128",
-      "paths": [
-        "lib/finding-jury.ts",
-        "test/finding-jury.test.ts"
-      ],
-      "issue": 3441
-    },
-    {
-      "owner": "w/3448-rg-w133",
-      "paths": [
-        "lib/scaffold/ai-review-step.ts",
-        ".github/workflows/ai-review.yml",
-        "test/ai-review-three-runs.test.ts",
-        "test/ai-review-untrusted-restore.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
-      ],
-      "issue": 3448
-    },
-    {
-      "owner": "w/3408-rg-w154",
-      "paths": [
-        "templates/process/work-loop.md",
-        "lib/generators/agents-md.ts",
-        "AGENTS.md",
-        ".claude/commands/work-loop.md",
-        "scripts/claim-files.ts",
-        "lib/file-claims.ts",
-        "test/file-claims.test.ts",
-        ".claude/rules/parallel-sessions.md"
-      ],
-      "issue": 3408
-    },
-    {
       "owner": "w/3071-rg-w126",
       "paths": [
         "docs/adr/ADR-039-package-boundaries-from-evidence.md",
@@ -1102,6 +1060,23 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3426
+    },
+    {
+      "owner": "w/3447-rg-w132",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3447
+    },
+    {
+      "owner": "w/3441-rg-w128",
+      "paths": [
+        "lib/finding-jury.ts",
+        "test/finding-jury.test.ts"
+      ],
+      "issue": 3441
     },
     {
       "owner": "w/3446-rg-w136",
@@ -1135,6 +1110,17 @@
       "issue": 3188
     },
     {
+      "owner": "w/3448-rg-w133",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-untrusted-restore.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3448
+    },
+    {
       "owner": "w/3272-rg-w148",
       "paths": [
         "evals/ai-review-control/run.ts",
@@ -1160,6 +1146,94 @@
         "test/work-status-ready-order.test.ts"
       ],
       "issue": 3204
+    },
+    {
+      "owner": "w/3408-rg-w154",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/generators/agents-md.ts",
+        "AGENTS.md",
+        ".claude/commands/work-loop.md",
+        "scripts/claim-files.ts",
+        "lib/file-claims.ts",
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md"
+      ],
+      "issue": 3408
+    },
+    {
+      "owner": "w/3400-rg-w97",
+      "paths": [
+        ".claude/rules/review-repeats.md",
+        "test/review-repeats-landed.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "lib/finding-recurrence.ts",
+        "lib/review-ledger-collect.ts",
+        "lib/review-repeat-sink.ts",
+        "test/review-repeat-sink.test.ts",
+        "test/finding-recurrence.test.ts",
+        "test/review-ledger-collect.test.ts",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 3400
+    },
+    {
+      "owner": "w/3114-rg-w127",
+      "paths": [
+        "lib/scaffold/rungate-upgrade-workflow.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "lib/scaffold/steps.ts",
+        "test/rungate-upgrade-workflow.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "test/conformity-sc-binding.test.ts",
+        "test/scaffold-ownership.test.ts"
+      ],
+      "issue": 3114
+    },
+    {
+      "owner": "w/3453-rg-w140",
+      "paths": [
+        "test/filing-workflows-board-membership.test.ts"
+      ],
+      "issue": 3453
+    },
+    {
+      "owner": "w/3057-rg-w151",
+      "paths": [
+        "package.json",
+        "bun.lock",
+        "gates/schema.ts",
+        "gates/orchestrator.ts",
+        "lib/config-loader.ts",
+        "lib/config-readers.ts",
+        "lib/feature-manifest.ts",
+        "lib/rungate-schema.ts",
+        "specs/file-claims.json",
+        "test/zod-version.test.ts",
+        "test/discovery-stability.test.ts",
+        "test/suite-measurement-parity.test.ts",
+        "test/discovery-branch-coverage.test.ts",
+        "specs/HARNESS-GATES.md"
+      ],
+      "issue": 3057
+    },
+    {
+      "owner": "w/3427-rg-w157",
+      "paths": [
+        ".github/workflows/release.yml",
+        "scripts/check-distribution-currency.ts",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/published-artifact.ts"
+      ],
+      "issue": 3427
     }
   ]
 }

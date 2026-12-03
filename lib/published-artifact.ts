@@ -617,6 +617,13 @@ export async function measureArtifactStanding(opts: {
   latestVersion: (pkg: string) => Promise<string>;
   fetchImpl?: typeof fetch;
   base?: string;
+  /**
+   * A reading of the local pack taken earlier (CRC-M15, #3427): the release
+   * records what `npm pack` produced BEFORE `npm publish`, and compares the
+   * served tarball against that, so a tree that changed between the two cannot
+   * make a mismatched package read as matching. Absent: the tree is packed now.
+   */
+  recorded?: PackReading;
 }): Promise<ArtifactStanding> {
   let treeVersion: string | null = null;
   let publishedVersion: string | null = null;
@@ -628,7 +635,7 @@ export async function measureArtifactStanding(opts: {
 
   let local: ArtifactFile[] = [];
   try {
-    const pack = localArtifact(opts.root, opts.run);
+    const pack = opts.recorded ?? localArtifact(opts.root, opts.run);
     treeVersion = pack.version;
     local = pack.files;
   } catch (e) {

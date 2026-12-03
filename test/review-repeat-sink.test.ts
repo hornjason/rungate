@@ -7,8 +7,8 @@
  * instruction file, in a block the writer owns.
  *
  * What it does NOT do, and the tests below say so: it collects no ledgers (the
- * caller hands them in) and nothing runs it on a schedule, so CRC-A8 stays
- * unticked.
+ * caller hands them in) and nothing runs it on a schedule; CRC-A8 is ticked
+ * from one by-hand run's block (test/review-repeats-landed.test.ts, #3400).
  *
  * What separates pass from fail: the same findings promote or do not depending
  * only on how many DISTINCT pull requests carry the class (RS-1, RS-2). A mutant

@@ -19,7 +19,8 @@
  *   AGENTS.md rule 9 sends through an ADR.
  * - **It writes no rule.** The candidate reaches `promoteCandidates` in a test.
  *   The write is `lib/review-repeat-sink.ts` (#3318), which counts over a
- *   window of ledgers instead and is run by hand, so CRC-A8 stays unticked.
+ *   window of ledgers instead and is run by hand (CRC-A8 is ticked from the
+ *   block that run wrote, `.claude/rules/review-repeats.md`, #3400).
  * - **The count is per pull request**, because the adjudicator reads only that
  *   pull request's threads. The cross-PR count is that module's.
  * - **A class is only as good as the slug the reviewer chose.** Nothing yet
