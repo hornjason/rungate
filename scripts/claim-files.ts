@@ -445,7 +445,11 @@ if (import.meta.main) {
     const baseRef = () => args.ref ?? `origin/${requireDefaultBranch(args.project)}`;
     // One refresh for the whole run, and whether it worked is an input to
     // every liveness answer below. See `ownerLiveness`.
-    const fetched = args.fetch ? refreshRefs(args.project) : false;
+    // `--resolve` reads the index's stages and no ref: no fetch, and no other mode beside it.
+    if (args.resolve && (args.check.length > 0 || args.claim.length > 0 || args.release || args.list)) {
+      throw new Error("--resolve runs alone: it cannot be combined with --check, --claim, --release or --list");
+    }
+    const fetched = args.fetch && !args.resolve ? refreshRefs(args.project) : false;
 
     if (args.check.length > 0) {
       // THE THIRD AXIS (#1458). Two refusals below guard an unreadable

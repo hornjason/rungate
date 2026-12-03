@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 603ae63d22644c8d
+generated-sha: a9ec05d2eddfbf44
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -60,7 +60,7 @@ remote.
    Wait over REST, which costs no GraphQL quota (`gh pr checks --watch` spends
    it on every poll): `gh api repos/{owner}/{repo}/pulls/<PR> --jq .merged`
    says `true` once it merged, and
-   `gh api repos/{owner}/{repo}/commits/<sha>/check-runs --jq '.check_runs[] | [.name,.conclusion] | @tsv'`
+   `gh api repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100 --jq '.check_runs[] | [.name,.conclusion] | @tsv'`
    names what is red. The first red check ends the wait: fix it, push, and pin
    again from step 7. Go on only once `merged` is `true`.
 9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR> --after-merge`.

@@ -747,7 +747,7 @@ finished branch pending approval, and do not ask whether to push.
 
 Wait on checks over REST, which costs no GraphQL quota (\`gh pr checks --watch\`
 spends it on every poll): \`gh api repos/{owner}/{repo}/pulls/<N> --jq .merged\`,
-and \`gh api repos/{owner}/{repo}/commits/<sha>/check-runs --jq '.check_runs[] | [.name,.conclusion] | @tsv'\`
+and \`gh api repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100 --jq '.check_runs[] | [.name,.conclusion] | @tsv'\`
 for what is red. The first red ends the wait, not the whole suite.
 
 **Why:** unpushed finished work is invisible. It makes the tracker lie, it

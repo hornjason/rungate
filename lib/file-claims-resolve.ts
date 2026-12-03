@@ -19,24 +19,32 @@ import { join } from "path";
 
 import { FILE_CLAIMS_CONTROL_KEY, FILE_CLAIMS_PATH, readFileClaims, type FileClaim } from "./file-claims.ts";
 
-const same = (a: FileClaim | undefined, b: FileClaim | undefined): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** Equal by content, whatever order the keys were written in. */
+const canon = (c: FileClaim | undefined): string =>
+  c === undefined ? "absent" : JSON.stringify(Object.fromEntries(Object.entries(c).sort(([a], [b]) => (a < b ? -1 : 1))));
+const same = (a: FileClaim | undefined, b: FileClaim | undefined): boolean => canon(a) === canon(b);
 
 /**
  * Three-way merge of two claim lists by owner.
  *
  * - removed on one side (in base, absent there) and not changed on the other → removed;
  * - changed on one side only → that side's entry;
- * - changed on both sides to different entries → `ours`, the branch being merged INTO
- *   (during a rebase git swaps the stages, so that is the upstream's entry; an owner's
- *   entry is only written by its own branch, so the case needs two edits of one owner);
+ * - changed on both sides to different entries → a CONFLICT, named in `conflicts`. Git swaps
+ *   stages 2 and 3 during a rebase, so "ours" is not the same side in every command and no
+ *   choice here is safe; the caller refuses and a person says which entry stands;
  * - added on one side → kept.
  * Order: base order, then `ours`' additions, then `theirs`'.
  */
-export function mergeClaims(base: readonly FileClaim[], ours: readonly FileClaim[], theirs: readonly FileClaim[]): FileClaim[] {
+export function mergeClaims(
+  base: readonly FileClaim[],
+  ours: readonly FileClaim[],
+  theirs: readonly FileClaim[],
+): { claims: FileClaim[]; conflicts: string[] } {
   const by = (cs: readonly FileClaim[]) => new Map(cs.map(c => [c.owner, c]));
   const [b, o, t] = [by(base), by(ours), by(theirs)];
   const owners = [...new Set([...base, ...ours, ...theirs].map(c => c.owner))];
   const out: FileClaim[] = [];
+  const conflicts: string[] = [];
   for (const owner of owners) {
     const [cb, co, ct] = [b.get(owner), o.get(owner), t.get(owner)];
     if (cb !== undefined && (co === undefined || ct === undefined)) {
@@ -47,9 +55,10 @@ export function mergeClaims(base: readonly FileClaim[], ours: readonly FileClaim
     }
     if (same(co, cb)) { if (ct) out.push(ct); continue; }
     if (same(ct, cb)) { if (co) out.push(co); continue; }
+    if (co !== undefined && ct !== undefined && !same(co, ct)) conflicts.push(owner);
     out.push((co ?? ct) as FileClaim);
   }
-  return out;
+  return { claims: out, conflicts };
 }
 
 export type ResolveResult = { status: "resolved"; owners: number } | { status: "refused"; reason: string };
@@ -73,7 +82,10 @@ export function resolveConflict(project: string): ResolveResult {
   const [b, o, t] = [read(base, "base"), read(ours, "ours"), read(theirs, "theirs")];
   const bad = [b, o, t].find((x): x is string => typeof x === "string");
   if (bad !== undefined) return { status: "refused", reason: `a side of the conflict is unreadable — ${bad}` };
-  const merged = mergeClaims(b as FileClaim[], o as FileClaim[], t as FileClaim[]);
+  const { claims: merged, conflicts } = mergeClaims(b as FileClaim[], o as FileClaim[], t as FileClaim[]);
+  if (conflicts.length > 0) {
+    return { status: "refused", reason: `both sides changed the entry for ${conflicts.join(", ")} differently; nothing written — edit ${FILE_CLAIMS_PATH} by hand for those owners` };
+  }
   const bytes = JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: merged }, null, 2) + "\n";
   const back = readFileClaims(bytes, FILE_CLAIMS_PATH);
   if (back.status !== "read") return { status: "refused", reason: `the merged registry would not read back — ${back.reason ?? back.status}; nothing written` };
