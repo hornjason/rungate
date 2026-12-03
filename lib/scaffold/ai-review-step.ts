@@ -11642,8 +11642,7 @@ export function buildDriftScript(opts: { spareDecided?: boolean } = {}): string 
     `So these paths are not counted as a reviewer write; who changed them is ` +
     `UNMEASURED. `;
   // #2994: a path that differs from the baseline after a failed-first run is
-  // fatal whatever ${AI_REVIEW_REQUIRE_VAR} says: it could be a reviewer write, and a
-  // warning would let that through green.
+  // fatal: it could be a reviewer write, and a warning would pass it green.
   // #3448. The drift steps after runs 1-3 come before the spare's decision;
   // the one after the merge checks the spare itself, so the same words
   // would be false there.
@@ -12010,10 +12009,10 @@ fi
 # as before. The fact is the run's keep step's output, and anything but the
 # literal \`true\` falls through (#2994).
 #
-# #2994: a path left over after a failed-first run is fatal whatever
-# ${AI_REVIEW_REQUIRE_VAR} says, because it cannot be told from a reviewer
-# write and a warning would pass one green. The switch decides only the
-# cases with no such path.
+# #2994: a path left over after a failed-first run is fatal, as it was before
+# the keep step reported the fact. It cannot be told from a reviewer write, so
+# the switch does not soften it; making it follow the switch waits on the
+# baseline recording the paths such a run leaves.
 if [ "\${${AI_REVIEW_DRIFT_FAILED_FIRST_VAR}:-}" = true ]; then
   echo "::error title=${AI_REVIEW_UNMEASURED_TITLE}::${failedFirst}: $(escape_annotation "\${added}")" >&2
   exit ${AI_REVIEW_REQUIRED_EXIT}
