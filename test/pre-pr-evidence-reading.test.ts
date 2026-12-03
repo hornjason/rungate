@@ -643,12 +643,15 @@ describe("the run proof recorder (ADR-046)", () => {
     // publishes), and release.yml runs this suite on that commit. So the release that moves the pin names itself
     // here with the start still null, and the first pull request after its merge sets the start and moves the
     // version to RELEASE_REACHED_CI below, in one edit. A pin in neither place fails.
-    const AWAITING_START = new Set(["0.8.54"]);
+    const AWAITING_START = new Set<string>();
     const awaiting = AWAITING_START.has(pinned!);
     expect(RUN_PROOF_WINDOW_START === null).toBe(predates || awaiting);
     // A released pin is a deliberate pair: the version and the instant that release reached CI, written here by
     // the release that moves the pin. A pin with no row, or a start that is not that row's, fails.
-    const RELEASE_REACHED_CI: Record<string, string> = {};
+    const RELEASE_REACHED_CI: Record<string, string> = {
+      // #3589 merged 2026-12-03T21:38:15Z, the commit that moved closing-references.yml to the first pin carrying the check.
+      "0.8.54": "2026-12-03T21:38:15Z",
+    };
     if (!predates && !awaiting) {
       expect(RELEASE_REACHED_CI[pinned!], `pin ${pinned} has no row in RELEASE_REACHED_CI`).toBeDefined();
       expect(RUN_PROOF_WINDOW_START).toBe(RELEASE_REACHED_CI[pinned!]!);
