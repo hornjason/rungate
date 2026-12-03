@@ -1,6 +1,6 @@
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
-generated-sha: 81f3ccf3d500d583
+generated-sha: be4997d09650a343
 ---
 
 ## Command Routing
@@ -26,6 +26,7 @@ Generated from the CLI's command registry. Run one as
 | `plan-issues` | Apply an approved issue plan: --decompose files issues, --repair links and demotes them |
 | `consumer-triage` | Give each consumer-filed issue with no verdict exactly one |
 | `criterion-label` | Label open issues that name no criterion |
+| `adoption-issues` | File at most three issues a run from a dependency reader's candidates |
 | `board-scope` | Spec criteria and opt-in, with looks-done hints |
 | `board` | Each phase's open issues and blockers |
 | `work-status` | What is being worked, what is Ready next, and the plan, read live |
