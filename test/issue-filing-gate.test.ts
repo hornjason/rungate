@@ -4324,7 +4324,9 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
       budgetKeyFor("acme/tools", here),
     );
     expect(budgetKeyFor("ghe.example.com/acme/tools", here), "a host the resolver declines has no key").toBeNull();
-    expect(budgetKeyFor(null, here, true), "an opaque GraphQL repositoryId has no key, not the checkout's").toBeNull();
+    expect(budgetKeyFor(null, here, { opaque: true }), "an opaque GraphQL repositoryId has no key, not the checkout's").toBeNull();
+    expect(budgetKeyFor(null, here, { directGh: false }), "a wrapped clause or a sibling GH_REPO has no key").toBeNull();
+    expect(budgetKeyFor("acme/tools", here, { directGh: false }), "but a named --repo needs no direct gh").toBe("acme/tools");
   });
 
   test("FG-321: a reservation with no budget key appends nothing and is UNRESOLVED, never a silent skip (#3449)", () => {
@@ -7356,16 +7358,25 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
     const premise = filingAttempts(graphql("x"))[0];
     expect([premise.repo, premise.directGh], "the premise: GraphQL reads as repo null, direct").toEqual([null, true]);
 
-    // The reviewer's fixture: another tracker's real criterion, not one these specs state.
+    // The criterion reading is UNMEASURED for each: the specs are not read for an
+    // unknown target, in either direction.
+    const ambientAttempt = filingAttempts(`export GH_REPO=zqxj-owner/elsewhere && ${cmd(body(null))}`).at(-1)!;
+    for (const attempt of [premise, ambientAttempt]) {
+      expect(criteriaForTarget(IDS, () => null, attempt).reading, "no specs are read for an unknown target").toBe("UNMEASURED");
+    }
+
+    // Since #3449 the GATE refuses what it cannot count against a repository:
+    // UNMEASURED_CAP, not a pass on this checkout's specs and not a charge to
+    // this checkout's origin. The reviewer's fixture: another tracker's real criterion.
     const foreign = await gate(graphql("It serves SC-2813: the routes."));
-    expect(foreign.rows[0].refusal).toBe("UNMEASURED");
+    expect(foreign.rows[0].refusal).toBe("UNMEASURED_CAP");
     // The reverse: an id these specs DO state proves nothing about the target's.
     const local = await gate(graphql("It serves SC-9001: the probe."));
-    expect(local.rows[0].refusal).toBe("UNMEASURED");
+    expect(local.rows[0].refusal).toBe("UNMEASURED_CAP");
 
     // A sibling clause that exports GH_REPO retargets the create after it.
     const ambient = await gate(`export GH_REPO=zqxj-owner/elsewhere && ${cmd(body(null))}`);
-    expect(ambient.rows[0].refusal).toBe("UNMEASURED");
+    expect(ambient.rows[0].refusal).toBe("UNMEASURED_CAP");
     // CONTROL: the same create with no export is this checkout's, and refused.
     expect((await gate(cmd(body(null)))).rows[0].refusal).toBe("MALFORMED");
   });

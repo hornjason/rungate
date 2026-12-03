@@ -1321,17 +1321,23 @@ export function repoIntents(
  *   a clause that names another repository, and never a raw spelling: re-pointing
  *   `origin` or varying the spelling must not mint a fresh budget.
  * - `null` back means **the target cannot be named** (a host-qualified form
- *   `ghRepoTarget` declines, or a GraphQL `repositoryId`, which is opaque), so
+ *   `ghRepoTarget` declines, a GraphQL `repositoryId`, which is opaque, or a
+ *   clause with no `--repo` that is not a plain `gh` call), so
  *   the caller refuses UNMEASURED rather than charging a repository the issue
  *   never reached.
  */
 export function budgetKeyFor(
   target: string | null,
   checkoutOrigin: string,
-  opaque: boolean = false,
+  how: { opaque?: boolean; directGh?: boolean } = {},
 ): string | null {
-  if (opaque) return null;
-  return target === null ? checkoutOrigin : repoSlug(ghRepoTarget(target));
+  if (how.opaque === true) return null;
+  // A clause that names no repository lands where `gh` resolves it, and this
+  // file can vouch for that only for a plain `gh` invocation: behind a wrapper
+  // or after a sibling `export GH_REPO=…` the target is unknown, the same
+  // reading `criteriaForTarget` makes (#3449).
+  if (target === null) return how.directGh === false ? null : checkoutOrigin;
+  return repoSlug(ghRepoTarget(target));
 }
 
 function liveIntents(
@@ -4321,21 +4327,27 @@ export async function filingGate(
       notes.push(queueCeilingNote(queuedBy, clauseCap, cap));
     }
     const runOver = spent >= clauseCap;
-    const budgetKey = budgetKeyFor(attempt.repo, checkoutOrigin, attempt.targetOpaque === true);
+    const budgetKey = budgetKeyFor(attempt.repo, checkoutOrigin, { opaque: attempt.targetOpaque === true, directGh: attempt.directGh });
     const unresolvedTarget = budgetKey === null;
     const origin = budgetKey ?? checkoutOrigin;
     const repoSpent = repoSpentFor(origin);
     const repoOver = repoSpent >= REPO_FILINGS_PER_DAY;
-    const capped = uncountable || unresolvedTarget || ((runOver || repoOver) && !planned.planned);
+    // An unnamed repository blocks a filing that would reach the tracker and is
+    // not planned: a plan exempts the cap alone and takes no place in the
+    // budget. An `UNMEASURED` reading above does NOT excuse it: that policy lets
+    // the clause through, and a clause that reaches the tracker must be counted
+    // against SOME repository, so the reservation stage refuses it too (#3449).
+    const unresolvedBlocks = unresolvedTarget && !planned.planned;
+    const capped = uncountable || unresolvedBlocks || ((runOver || repoOver) && !planned.planned);
     const verdict: FilingAdjudication =
       wouldEmit && capped
         ? {
             ...read2,
             outcome: "REFUSE",
-            refusal: uncountable || unresolvedTarget ? "UNMEASURED_CAP" : "OVER_CAP",
+            refusal: uncountable || unresolvedBlocks ? "UNMEASURED_CAP" : "OVER_CAP",
             reason: uncountable
               ? uncountableReason(await targetFor(attempt.repo))
-              : unresolvedTarget
+              : unresolvedBlocks
                 ? unresolvedTargetReason(attempt.repo, attempt.targetOpaque === true)
                 : runOver
                 ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
@@ -4638,7 +4650,10 @@ export async function filingGate(
         append,
         readLedger: readAgain,
         cap: rowCap,
-        budgetKey: budgetKeyFor(attempts[index].repo, checkoutOrigin, attempts[index].targetOpaque === true),
+        budgetKey: budgetKeyFor(attempts[index].repo, checkoutOrigin, {
+          opaque: attempts[index].targetOpaque === true,
+          directGh: attempts[index].directGh,
+        }),
       });
       if (reading.outcome === "WON") {
         reserved.push(reading.intent);

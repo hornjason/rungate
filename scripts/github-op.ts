@@ -133,7 +133,8 @@ function reserveFiling(title: string, projectRoot: string, repo: string): Filing
   // then refuse (round 4 of #3286: a second, looser parser here let a URL form
   // reserve, fail in `createIssue` outside its try, and strand the intent).
   const parsed = parseOwnerRepo(repo);
-  const origin = budgetKeyFor(`${parsed.owner}/${parsed.repo}`, reading.repo ?? NON_CHECKOUT_RUN);
+  // The target is named, so the checkout's origin is not read; the argument is the required fallback only.
+  const origin = budgetKeyFor(`${parsed.owner}/${parsed.repo}`, NON_CHECKOUT_RUN);
   if (origin === null) {
     throw new Error(`--repo "${repo}" does not name a GitHub repository (owner/name), so nothing was reserved.`);
   }
