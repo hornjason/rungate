@@ -114,7 +114,7 @@ describe("the report", () => {
   });
 
   test("the message names the issue, the markup and the remedy", () => {
-    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set());
+    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set(), 0);
     expect(msg).toContain("#1157");
     expect(msg).toContain("code-span");
     expect(msg).toContain("closingIssuesReferences");
@@ -127,7 +127,7 @@ describe("the report", () => {
   // diagnosed a registration race and a token that cannot see links.
   test("a pull request that links issues is told which, and is not told it links none", () => {
     const body = "Fixes #3222\n\nQuoted: `fix(#1103` and `fix(#72`.\n";
-    const msg = inertClosingMessage(inertClosingReferences(body), 3223, new Set([3222]));
+    const msg = inertClosingMessage(inertClosingReferences(body), 3223, new Set([3222]), 1);
     expect(msg).not.toContain("has no closingIssuesReferences");
     expect(msg).toContain("links #3222");
     expect(msg).toContain("#1103");
@@ -135,7 +135,7 @@ describe("the report", () => {
   });
 
   test("several linked issues are all named, in order", () => {
-    const msg = inertClosingMessage(inertClosingReferences("`Fixes #9`\n"), 5, new Set([30, 4]));
+    const msg = inertClosingMessage(inertClosingReferences("`Fixes #9`\n"), 5, new Set([30, 4]), 2);
     expect(msg).toContain("links #4, #30");
     expect(msg).toContain("so that issue is not among them");
     expect(msg).not.toContain("has no closingIssuesReferences");
@@ -146,11 +146,11 @@ describe("the report", () => {
   test("a field holding only other-repository links is not called empty", () => {
     const msg = inertClosingMessage(inertClosingReferences("`Fixes #9`\n"), 7, new Set(), 1);
     expect(msg).not.toContain("has no closingIssuesReferences");
-    expect(msg).toContain("1 closing reference(s) GitHub recorded, none in this repository");
+    expect(msg).toContain("1 closing reference(s) read, none of them in this repository");
   });
 
   test("an empty linked set still says it links nothing", () => {
-    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set());
+    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set(), 0);
     expect(msg).toContain("has no closingIssuesReferences");
     expect(msg).not.toContain("not among them");
   });
