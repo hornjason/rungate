@@ -206,6 +206,6 @@ export function testRule(testCmd: string, agentTestCmd?: string | null): TestRul
   return {
     rulesLine: `- Run full test suite (${full}) and show real output — no summaries, no skipped files`,
     loopRun: `the full test suite (${full})`,
-    loopNote: "CI runs the same command on every pull request.",
+    loopNote: "",
   };
 }
