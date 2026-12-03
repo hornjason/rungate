@@ -1241,7 +1241,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
     return {
       verdict: "PASS",
       reason:
-        `no ${SECURITY_REVIEW_WORKFLOW_FILE} with an ${SECURITY_REVIEW_JOB} job in this tree, so no ` +
+        `no ${SECURITY_REVIEW_WORKFLOW_FILE} running the CodeQL analysis in this tree, so no ` +
         `${CODEQL_RESULT_CHECK} check exists to require and requiring it would block every merge.`,
       remedy: "",
     };
