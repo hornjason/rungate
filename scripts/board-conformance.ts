@@ -2226,7 +2226,9 @@ export function main(argv: readonly string[]): number {
   if (named !== undefined) {
     const reading = takeReading(named, board);
     console.log(formatReading(reading));
-    return reading.status === "met" || reading.reportOnly === true ? 0 : REFUSE_EXIT;
+    // Report-only is uncounted in the full battery; a NAMED reading that could
+    // not be read is still not a clean one (UNMEASURED exits non-zero).
+    return reading.status === "met" || (reading.reportOnly === true && reading.status !== "unmeasured") ? 0 : REFUSE_EXIT;
   }
 
   const readings = takeReadings(board);

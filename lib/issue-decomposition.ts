@@ -1051,7 +1051,10 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   const rows = afterRows.filter(r => !titled.has(r.outcome));
   // #2951: a row the earlier text had under the same outcome, with a different
   // set of files. Its title is filed already, so `decompose` skips it and the
-  // issue keeps the old list: this is the report that stops that being silent.
+  // issue keeps the old list: the row-level list is exposed here for a caller to print;
+  // today the report that stops it being silent is `files-drift` in
+  // board-conformance, which reads the issue against the row. Nothing in
+  // plan-issues or decompose prints `amended` yet.
   const wasByOutcome = new Map(was.map(r => [r.outcome, r]));
   const amended: AmendedRow[] = [];
   const amendedLines: string[] = [];
@@ -1059,6 +1062,12 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   for (const r of afterRows) {
     const earlier = wasByOutcome.get(r.outcome);
     if (earlier === undefined || sameFileSet(earlier.files, r.files)) continue;
+    // A row whose Milestone or Blocked-by changed with its Files stays `grew`:
+    // only a Files-only edit is a pure amendment.
+    if (
+      earlier.milestone !== r.milestone ||
+      [...earlier.blockedBy].sort().join("\n") !== [...r.blockedBy].sort().join("\n")
+    ) continue;
     amended.push({ criterion: r.criterion, outcome: r.outcome, was: [...earlier.files], now: [...r.files] });
     amendedLines.push((afterLines[r.line - 1] ?? "").trim());
   }

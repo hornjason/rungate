@@ -458,8 +458,9 @@ export function plannedByUnmergedAdr(root: string, git: GitRunner): Map<string, 
  *
  * A row names its issue by its outcome, which is the title `plan-issues` filed
  * it under, resolved the way {@link declaredDependencies} resolves it: only an
- * OPEN issue, and a title two open issues share resolves to neither, because
- * attributing a list to the wrong one of two is worse than naming none.
+ * OPEN issue, and a title two open issues share (or two rows share) is UNREAD for each
+ * candidate, because attributing a list to the wrong one of two is worse than
+ * naming none, and dropping it would read as a match.
  * `issueFiles` is null when the issue carries no readable list, which the
  * reading calls UNMEASURED and never a match: an empty list compared with a
  * row's files would otherwise read as drift for the wrong reason, or as a pass
@@ -470,21 +471,32 @@ export function readPlacedFiles(
   issues: readonly { number: number; title: string; state: string; body: string | null }[],
 ): PlacedFiles[] {
   const open = issues.filter(i => i.state === "OPEN");
-  const byTitle = new Map<string, (typeof open)[number] | null>();
-  for (const i of open) byTitle.set(i.title, byTitle.has(i.title) ? null : i);
+  const byTitle = new Map<string, (typeof open)[number][]>();
+  for (const i of open) byTitle.set(i.title, [...(byTitle.get(i.title) ?? []), i]);
+  // An outcome two rows share cannot be told apart by title: both are UNREAD.
+  const rowsPerOutcome = new Map<string, number>();
+  for (const p of plans) for (const r of p.rows) rowsPerOutcome.set(r.outcome, (rowsPerOutcome.get(r.outcome) ?? 0) + 1);
   const filesHeading = headingFor(ISSUE_SECTIONS.find(s => s.id === "files")!);
   const out: PlacedFiles[] = [];
   for (const p of plans) {
     for (const r of p.rows) {
-      const issue = byTitle.get(r.outcome);
-      if (issue === undefined || issue === null) continue;
+      const candidates = byTitle.get(r.outcome) ?? [];
+      if (candidates.length === 0) continue;
+      // Ambiguous (two open issues, or two rows, share the outcome): one
+      // unreadable entry per candidate, so the reading goes UNMEASURED naming
+      // them instead of dropping drift it cannot attribute.
+      if (candidates.length > 1 || (rowsPerOutcome.get(r.outcome) ?? 0) > 1) {
+        for (const c of candidates) out.push({ issue: c.number, outcome: r.outcome, adr: p.path, rowFiles: [...r.files], issueFiles: null });
+        continue;
+      }
+      const issue = candidates[0]!;
       // BOTH sides go through `declaredFiles`, the decider that reads an
       // issue's list. It keeps only a path-shaped word (a `/` and an
       // extension), so a row's `AGENTS.md` would otherwise differ from an
       // issue that was filed with it and lost it in the read. A row with
-      // nothing path-shaped has nothing to compare and is left out.
+      // nothing path-shaped compares as an empty list, so an issue still
+      // listing a path is drift, not silence.
       const rowFiles = declaredFiles(`${filesHeading}\n\n${r.files.map(f => `- \`${f}\``).join("\n")}\n`);
-      if (rowFiles.length === 0) continue;
       const body = issue.body ?? "";
       const listed = declaredFiles(body);
       // A body with the heading and no path (a successor's "Not named yet") has
