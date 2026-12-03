@@ -53,9 +53,17 @@ export interface BunAuditReading {
   belowHigh: number;
 }
 
+const AUDIT_TIMEOUT_MS = 120_000;
+
 /** The default runner: the real `bun audit --json`, in the project. */
 export const runBunAudit: AuditRun = (projectRoot) => {
-  const r = Bun.spawnSync(["bun", "audit", "--json"], { cwd: projectRoot, stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync(["bun", "audit", "--json"], {
+    cwd: projectRoot,
+    stdout: "pipe",
+    stderr: "pipe",
+    // A registry that never answers is UNMEASURED, not a hung command.
+    timeout: AUDIT_TIMEOUT_MS,
+  });
   return {
     status: r.exitCode ?? null,
     stdout: r.stdout.toString(),
@@ -89,15 +97,22 @@ function lowest(versions: string[]): string | null {
 /**
  * The lowest version that fixes an advisory with this `vulnerable_versions`
  * range, given the versions of the package the lock holds.
+ *
+ * Only a clause an installed version is in can name the fix. If none is, or
+ * the lock lists no version, the fix is unknown (`null`), never the lowest
+ * bound of some clause the tree is not in, which can be older than what is
+ * installed. If any such clause is inclusive or open (no `<X`), its copy has
+ * no named fix, and so neither does the package.
  */
 export function fixedVersion(vulnerable: string, installed: readonly string[]): string | null {
   const clauses = vulnerable.split("||").map((c) => c.trim()).filter(Boolean);
   const hit = clauses.filter((c) => installed.some((v) => Bun.semver.satisfies(v, c)));
-  const from = hit.length > 0 ? hit : clauses;
+  if (hit.length === 0) return null;
   const bounds: string[] = [];
-  for (const c of from) {
+  for (const c of hit) {
     const b = upperBound(c);
-    if (b !== null) bounds.push(b);
+    if (b === null) return null;
+    bounds.push(b);
   }
   return lowest(bounds);
 }
@@ -186,6 +201,12 @@ export function readBunAudit(opts: { projectRoot: string; run?: AuditRun }): Bun
         fixedIn: fixedVersion(a.vulnerable_versions, installed.get(pkg) ?? []),
       });
     }
+  }
+
+  // bun exits 0 when clean and 1 when it found advisories. Any other status
+  // (a signal, a timeout kill, a crash) means the answer may be partial.
+  if (run.status !== 0 && run.status !== 1) {
+    return unmeasured(`bun audit exited ${run.status}, not 0 (clean) or 1 (advisories found)`);
   }
 
   // A clean audit exits 0. An empty object with any other status is a run that

@@ -67,8 +67,14 @@ describe("SC-2830: the lowest version that fixes an advisory", () => {
     expect(fixedVersion(">=1.0.0", ["1.4.0"])).toBeNull();
   });
 
-  test("SC-2830: with no installed version in a range, the lowest upper bound speaks", () => {
-    expect(fixedVersion("<1.2.0 || >=2.0.0 <2.1.5", [])).toBe("1.2.0");
+  test("SC-2830: with no installed version in any clause, the fix is unknown, not an older clause's bound", () => {
+    expect(fixedVersion("<1.2.0 || >=2.0.0 <2.1.5", [])).toBeNull();
+    expect(fixedVersion("<5.7.2 || >=7.0.0 <7.5.2", ["6.0.0"])).toBeNull();
+  });
+
+  test("SC-2830: a copy in an inclusive clause leaves the package with no named fix", () => {
+    expect(fixedVersion("<=5.0.0 || >=7.0.0 <7.5.2", ["4.0.0", "7.0.0"])).toBeNull();
+    expect(fixedVersion("<5.7.2 || >=7.0.0 <7.5.2", ["5.7.0", "7.0.0"])).toBe("5.7.2");
   });
 });
 
@@ -135,6 +141,12 @@ describe("SC-2830: what it cannot read is UNMEASURED, never clean", () => {
     unmeasured(answer({}, null));
   });
 
+  test("SC-2830: an exit other than 0 or 1 (a signal, a timeout kill) is UNMEASURED even with a body", () => {
+    unmeasured(answer({ lodash: [adv("high", "<4.17.21")] }, 2));
+    unmeasured(answer({ lodash: [adv("high", "<4.17.21")] }, null));
+    unmeasured(answer({}, 137));
+  });
+
   test("SC-2830: an advisory with an unknown severity or no range is UNMEASURED, and is not dropped silently", () => {
     unmeasured(answer({ zod: [adv("severe", "<1.0.0")] }));
     unmeasured(answer({ zod: [{ severity: "high" }] }));
@@ -155,6 +167,14 @@ describe("SC-2830: what it cannot read is UNMEASURED, never clean", () => {
     });
     expect(r.reading).toBe("MEASURED");
     expect(r.advisories).toHaveLength(1);
+  });
+
+  test("SC-2830: a multi-line banner before the JSON is read too", () => {
+    const r = readBunAudit({
+      projectRoot: project(),
+      run: answer(`bun audit v1\nchecking...\n${JSON.stringify({ lodash: [adv("high", "<4.17.21")] })}`),
+    });
+    expect(r.reading).toBe("MEASURED");
   });
 });
 

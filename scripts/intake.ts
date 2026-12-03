@@ -90,8 +90,7 @@ export function main(argv: readonly string[], deps: { workStore?: string } = {})
     const pins = modelPinsDetail(r);
     const audit = bunAuditDetail(r);
     if (audit) {
-      console.log(`${s.id}: ${r.reading} — ${audit.advisories.length} advisory(ies) at high or above` +
-        (r.reading === "UNMEASURED" ? `; ${r.unmeasuredReasons.join("; ")}` : ""));
+      console.log(`${s.id}: ${r.reading} — ${r.reading === "MEASURED" ? `${audit.advisories.length} advisory(ies) at high or above` : r.unmeasuredReasons.join("; ")}`);
       for (const line of formatBunAudit(audit)) console.log(line);
     } else if (pins) {
       console.log(`${s.id}: ${r.reading} — ${pins.pins.length} model id(s) at ${r.commitsScanned} site(s)` +
