@@ -109,12 +109,11 @@ import {
   parseOwnerRepo,
   TRUSTED_ASSOCIATIONS,
   WORKFLOW_BOT_LOGIN,
-  workflowBotAuthored,
   type GitHubClient,
   type OpenIssue,
   type OpenIssuePage,
 } from "./github";
-import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue } from "./issue-decomposition";
+import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue, SUCCESSOR_ISSUE_MARKER, trustedAuthored } from "./issue-decomposition";
 import { branchOf, toplevel } from "./launch-base";
 import { readWorktreeRemote, repoSlug, type RemoteReading } from "./worktree-repo";
 import {
@@ -3553,8 +3552,7 @@ export function describeDrops(dropped: readonly CorpusDrop[]): string {
  * is planned is `readPlannedIssue`'s reading, the one triage reads too (#2927).
  */
 export function trustedAuthor(issue: Pick<OpenIssue, "authorAssociation" | "authorLogin" | "authorType" | "body">): boolean {
-  if (TRUSTED_ASSOCIATIONS.has(issue.authorAssociation)) return true;
-  return workflowBotAuthored(issue) && readPlannedIssue(issue.body).kind !== "unplanned";
+  return trustedAuthored({ association: issue.authorAssociation, login: issue.authorLogin ?? "", type: issue.authorType ?? "", body: issue.body });
 }
 
 /**

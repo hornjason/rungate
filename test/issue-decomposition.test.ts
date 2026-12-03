@@ -33,6 +33,8 @@ import {
   matchAdrStatus,
   type UnmeasuredAdrStatus,
   closedIssueCounts,
+  SUCCESSOR_ISSUE_MARKER,
+  trustedAuthored,
   decomposedBody,
   hasDecompositionTable,
   newlyAccepted,
@@ -1822,6 +1824,28 @@ describe("#2953: a closed issue the plan filed counts as finished work, and noth
     expect(closedIssueCounts({ author_association: "NONE", user_login: "someone", user_type: "User", state_reason: "completed", body: planned })).toBe(false);
     expect(closedIssueCounts({ ...bot, user_type: "User", state_reason: "completed", body: planned })).toBe(false);
     expect(closedIssueCounts({ ...bot, state_reason: "completed", body: `see ${PLANNED_ISSUE_FOOTER}x` })).toBe(false);
+  });
+
+  // #2905: the criterion-successor bot's issues are the workflow bot's too.
+  const successor = `${SUCCESSOR_ISSUE_MARKER} when #3427 closed. CRC-M15 is still unticked.\n\n## What must become true\n\n> x\n`;
+
+  test("#2905: completed, by the workflow bot, opening with the criterion-successor marker: counts", () => {
+    expect(closedIssueCounts({ ...bot, state_reason: "completed", body: successor })).toBe(true);
+    expect(trustedAuthored({ association: "NONE", login: PLAN_BOT_LOGIN, type: "Bot", body: successor })).toBe(true);
+  });
+
+  test("#2905: the marker by dependabot, by a NONE user, mid-body, or on a not-planned close does not count", () => {
+    expect(closedIssueCounts({ author_association: "NONE", user_login: "dependabot[bot]", user_type: "Bot", state_reason: "completed", body: successor })).toBe(false);
+    expect(closedIssueCounts({ author_association: "NONE", user_login: "someone", user_type: "User", state_reason: "completed", body: successor })).toBe(false);
+    expect(closedIssueCounts({ ...bot, user_type: "User", state_reason: "completed", body: successor })).toBe(false);
+    expect(closedIssueCounts({ ...bot, state_reason: "completed", body: `Where we are\n\n${successor}` })).toBe(false);
+    expect(closedIssueCounts({ ...bot, state_reason: "not_planned", body: successor })).toBe(false);
+  });
+
+  test("#2905: one decider — an owner is trusted, a bare NONE user and a null body are not", () => {
+    expect(trustedAuthored({ association: "OWNER", login: "hornjason", type: "User", body: null })).toBe(true);
+    expect(trustedAuthored({ association: "NONE", login: "someone", type: "User", body: planned })).toBe(false);
+    expect(trustedAuthored({ association: "NONE", login: PLAN_BOT_LOGIN, type: "Bot", body: null })).toBe(false);
   });
 
   // The agreement with lib/github.ts's WORKFLOW_BOT_LOGIN is asserted in

@@ -1091,20 +1091,50 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   return { kind: "grew", rows, ...extra };
 }
 
-/** The author associations whose closed issue may stand for a plan's row. */
-export const TRUSTED_AUTHORS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+/**
+ * The first words of an issue `rungate criterion-successor` files
+ * (`successorBody` in `lib/criterion-successor.ts` writes them, #2905). Like
+ * the planned-issue footer it is text, so it says nothing about who wrote it.
+ */
+export const SUCCESSOR_ISSUE_MARKER = "Filed by `rungate criterion-successor`";
 
 /**
- * May this CLOSED issue stand for a plan row with the same title? (SC-2738)
+ * Whose issue is trusted: THE one decider (#2905). Three readers used to keep
+ * three rules; `trustedAuthor` in `lib/issue-filing-gate.ts` (what may suppress
+ * a filing), `closedIssueCounts` below (what a close counts for, in the plan
+ * and in the filing cap) and a bare association list. They all call this.
  *
- * Only finished work, opened by somebody who can merge or by the plan itself.
- * Security review of #2009: on a public repository anyone can open an issue
- * titled with a row's outcome (copied from the open ADR pull request) and
- * close it themselves; read as done, the row is never filed and its
- * dependents point at the stranger's issue. The plan's own issues are the one
- * other author (#2953): opened as this repository's workflow bot, which no
- * stranger can author as, and carrying the planned-issue footer. A close as
- * "not planned" or "duplicate" is not finished work either.
+ * Trusted is an association of OWNER, MEMBER or COLLABORATOR, or an issue the
+ * repository's workflow bot filed AND whose text opens as one of the bot's
+ * own filings does: a plan's issue (the footer after a `---` rule, as
+ * `readPlannedIssue` reads it, #2927) or a criterion successor (its marker as
+ * the body's first words). The login and type alone are not enough, as #2901
+ * found: the same bot writes the pinned status issue, whose text comes from
+ * titles anybody can write, and that body opens with neither. A stranger
+ * cannot author as the bot, and a stranger who types the footer or the marker
+ * into their own issue is still a stranger.
+ */
+export function trustedAuthored(issue: {
+  association: string;
+  login: string;
+  type: string;
+  body: string | null | undefined;
+}): boolean {
+  if (["OWNER", "MEMBER", "COLLABORATOR"].includes(issue.association)) return true;
+  if (issue.type !== "Bot" || issue.login !== PLAN_BOT_LOGIN) return false;
+  return readPlannedIssue(issue.body).kind !== "unplanned" || (issue.body ?? "").startsWith(SUCCESSOR_ISSUE_MARKER);
+}
+
+/**
+ * May this CLOSED issue stand for a plan row with the same title, and count
+ * as a close toward the filing cap? (SC-2738)
+ *
+ * Only finished work, opened by somebody `trustedAuthored` trusts. Security
+ * review of #2009: on a public repository anyone can open an issue titled
+ * with a row's outcome (copied from the open ADR pull request) and close it
+ * themselves; read as done, the row is never filed and its dependents point
+ * at the stranger's issue. A close as "not planned" or "duplicate" is not
+ * finished work either.
  */
 export function closedIssueCounts(issue: {
   state_reason: string | null;
@@ -1114,18 +1144,7 @@ export function closedIssueCounts(issue: {
   body: string | null;
 }): boolean {
   if (issue.state_reason !== "completed") return false;
-  if (TRUSTED_AUTHORS.includes(issue.author_association)) return true;
-  // #2953: an issue the plan itself filed. The plan files as the workflow bot
-  // with association NONE, so without this arm every planned issue it closed
-  // read as unfinished and a re-run of the plan filed it again. The login
-  // and type alone are not enough, as #2901 found for the open-issue check:
-  // the same bot writes the pinned status issue, whose text comes from titles
-  // anybody can write. Anybody can also type the planned-issue footer, so it
-  // is the two together that hold: among the bot's issues only a plan's
-  // carries the footer after a `---` rule, as `readPlannedIssue` reads it
-  // (#2927), because a title quoted in the status issue's list holds no
-  // newline, and a stranger cannot author as the bot.
-  return issue.user_type === "Bot" && issue.user_login === PLAN_BOT_LOGIN && readPlannedIssue(issue.body).kind !== "unplanned";
+  return trustedAuthored({ association: issue.author_association, login: issue.user_login, type: issue.user_type, body: issue.body });
 }
 
 /**
