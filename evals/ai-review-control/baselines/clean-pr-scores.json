@@ -201,6 +201,20 @@
           "harmful": 0,
           "harmUnmeasured": 0,
           "harm": []
+        },
+        {
+          "block": "tenthReadings",
+          "subject": "worktree-state-write/clean",
+          "why": "Taken 2026-12-01 for CRC-A4 (#3358), answer-free, the first half only: the second half and the suite-lock-redirect and described-defect re-measurements are not banked (the Decisions agent, #3358, 2026-12-03). All three draws re-score QUIET. An entry citing it must also re-measure suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry it.",
+          "draws": 3,
+          "uncounted": 0,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         }
       ],
       "subjects": [
