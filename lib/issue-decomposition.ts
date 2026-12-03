@@ -812,17 +812,14 @@ export function decomposedBody(
 }
 
 /**
- * #3488: `body` with its "Files this will change" list replaced by `files`,
- * or `null` when the body has no such section outside a fenced block (the
- * caller names that, it never writes a guess). The section runs from the
- * heading to the next heading, so a prose note inside it goes with the old
- * list; every other section is untouched. Import-free like the rest of this
- * module: a test copies it into a scratch directory.
+ * #3488: where the "Files this will change" section sits in `body`, outside
+ * any fenced block: its lines (split on LF only, so a CR stays on its line),
+ * the heading's index and the index of the next heading (or the end). `null`
+ * when there is no such section, or a fence opened and never closed, so the
+ * section's extent cannot be told. Import-free like the rest of this module:
+ * a test copies it into a scratch directory.
  */
-export function rewriteFilesSection(body: string, files: readonly string[]): string | null {
-  // Split on LF only: a CR stays on its line, so a lone CR or mixed endings
-  // outside the Files section come back byte for byte.
-  const crlf = body.includes("\r\n");
+function findFilesSection(body: string): { lines: string[]; start: number; end: number } | null {
   const lines = body.split("\n");
   let fence: string | null = null;
   let start = -1;
@@ -848,9 +845,43 @@ export function rewriteFilesSection(body: string, files: readonly string[]): str
   }
   // An unclosed fence leaves `end` unset and would swallow every later section.
   if (start < 0 || fence !== null) return null;
-  const eol = crlf ? "\r" : "";
+  return { lines, start, end };
+}
+
+const FILES_ITEM = /^\s*[-*]\s+`([^`]+)`\s*$/;
+
+/**
+ * #3488: the paths listed in a body's "Files this will change" section, root
+ * files included (`declaredFiles` reads only paths with a `/`), or `null` when
+ * there is no such section to read. Only the section is read: a path named in
+ * another section does not count.
+ */
+export function filesSectionItems(body: string): string[] | null {
+  const sec = findFilesSection(body);
+  if (sec === null) return null;
+  const out: string[] = [];
+  for (const line of sec.lines.slice(sec.start + 1, sec.end)) {
+    const m = FILES_ITEM.exec(line.replace(/\r$/, ""));
+    if (m !== null) out.push(m[1]!);
+  }
+  return out;
+}
+
+/**
+ * #3488: `body` with its "Files this will change" list replaced by `files`,
+ * or `null` when {@link findFilesSection} finds no section (the caller names
+ * that, it never writes a guess). Only the list items are replaced: a prose
+ * line a person wrote inside the section stays, after the new list. Every
+ * other section is untouched.
+ */
+export function rewriteFilesSection(body: string, files: readonly string[]): string | null {
+  const sec = findFilesSection(body);
+  if (sec === null) return null;
+  const eol = body.includes("\r\n") ? "\r" : "";
+  const kept = sec.lines.slice(sec.start + 1, sec.end).filter(l => l.trim() !== "" && !FILES_ITEM.test(l.replace(/\r$/, "")));
   const list = files.map(f => `- \`${f}\`${eol}`);
-  return [...lines.slice(0, start + 1), eol, ...list, eol, ...lines.slice(end)].join("\n");
+  const prose = kept.length === 0 ? [] : [...kept, eol];
+  return [...sec.lines.slice(0, sec.start + 1), eol, ...list, eol, ...prose, ...sec.lines.slice(sec.end)].join("\n");
 }
 
 /** Every status an ADR may declare (#2955). */

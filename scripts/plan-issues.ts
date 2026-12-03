@@ -50,12 +50,12 @@ import {
   parseDecompositionPlan,
   planDecomposition,
   readPlannedIssue,
+  filesSectionItems,
   rewriteFilesSection,
   sameFileSet,
   trustedAuthored,
 } from "../lib/issue-decomposition";
 import type { DecompositionRow, LiveTracker } from "../lib/issue-decomposition";
-import { declaredFiles } from "../lib/issue-file-overlap";
 import { readQueueLabel } from "../lib/config-readers";
 import { boardProjectFor, liveBoardMembership, putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
@@ -341,7 +341,7 @@ export function issueTitleMap(out: string, state: "open" | "closed"): Map<string
   return map;
 }
 
-const LIVE_DECOMPOSE: DecomposeGitHub = {
+export const LIVE_DECOMPOSE: DecomposeGitHub = {
   /**
    * Every open issue, PAGINATED.
    *
@@ -628,9 +628,8 @@ export type FilesRewrite =
 
 /**
  * For each row whose issue is open, compare the issue's "Files this will
- * change" with the row's, as sets and through `declaredFiles` on both sides
- * (the reader `files-drift` uses, so a path it cannot read is not a
- * difference). A difference is written when the body is one `decompose` filed
+ * change" with the row's, as sets of the section's own list items (root files
+ * included; a path named in another section does not count). A difference is written when the body is one `decompose` filed
  * and has a Files section, and named when it is not: a hand-written issue's
  * list is its author's. A read or write that fails is a failure, never a
  * quiet skip. Without `issueBody` (a stub) nothing is compared.
@@ -650,16 +649,15 @@ async function alignFiles(
     const issue = a.number;
     try {
       const body = (await api.issueBody(repo, issue)) ?? "";
-      const asList = (files: readonly string[]) => declaredFiles(`## Files this will change\n\n${files.map(f => `- \`${f}\``).join("\n")}\n`);
-      const now = asList(a.row.files);
-      const was = declaredFiles(body);
-      // declaredFiles reads only paths with a "/", so a root file (AGENTS.md)
-      // is compared by its literal text as well.
-      const root = (files: readonly string[]) => files.filter(f => !f.includes("/"));
-      const rootNow = root(a.row.files);
-      const rootWas = body.includes("## Files this will change") ? rootNow.filter(f => !body.includes(`\`${f}\``)) : [];
-      if (sameFileSet(was, now) && rootWas.length === 0) continue;
+      const now = a.row.files;
+      const items = filesSectionItems(body);
+      const was = items ?? [];
+      if (sameFileSet(was, now)) continue;
       const planned = readPlannedIssue(body);
+      if (planned.kind === "planned-row-unread") {
+        entries.push({ issue, kind: "not-rewritten", why: `its plan footer is there but the body's template cannot be read (${planned.why}), so its Files list is left as it is` });
+        continue;
+      }
       if (planned.kind !== "planned") {
         entries.push({ issue, kind: "not-rewritten", why: "its body is not one `decompose` filed, so its file list is its author's" });
         continue;

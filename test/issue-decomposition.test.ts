@@ -16,7 +16,7 @@ import { tmpdir } from "os";
 import { join, relative } from "path";
 import { importBindings, parseTsModule, type AstNode } from "../lib/ts-ast";
 import type { BoardMembershipApi } from "../lib/board-membership";
-import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
+import { LIVE_DECOMPOSE, REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
 
 /** A board that takes every card: these suites read the repo's own board.id, and must never reach the live one (#3485). */
 const NO_BOARD: BoardMembershipApi = { nodeId: async () => "node", addItem: async () => "item" };
@@ -2536,6 +2536,34 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     expect(writes[0]!.body).toContain("`AGENTS.md`");
   });
 
+  test("a root file dropped from the row leaves the list, and one the body mentions elsewhere is still added", async () => {
+    const withRoot = rewriteFilesSection(issueBody(OLD_FILES), [...OLD_FILES, "AGENTS.md"])!;
+    const drop = tracker(withRoot);
+    await decomposeWith(drop.api, OLD_FILES.join(", "), ["--write"]);
+    expect(drop.writes).toHaveLength(1);
+    expect(readFilesOf(drop.writes[0]!.body)).toEqual(OLD_FILES);
+    const mention = issueBody(OLD_FILES).replace("## Criteria this serves", "## Criteria this serves\n`AGENTS.md` is named here");
+    const add = tracker(mention);
+    await decomposeWith(add.api, [...OLD_FILES, "AGENTS.md"].join(", "), ["--write"]);
+    expect(add.writes).toHaveLength(1);
+    expect(readFilesOf(add.writes[0]!.body)).toContain("AGENTS.md");
+  });
+
+  test("prose a person wrote inside the section survives a rewrite", () => {
+    const body = issueBody(OLD_FILES).replace("- `lib/old-b.ts`", "- `lib/old-b.ts`\nAlso touches the generator; see #1234.");
+    const next = rewriteFilesSection(body, ["lib/new.ts"])!;
+    expect(next).toContain("Also touches the generator; see #1234.");
+    expect(readFilesOf(next)).toEqual(["lib/new.ts"]);
+  });
+
+  test("a planned body whose template cannot be read is not called hand-written", async () => {
+    const body = issueBody(OLD_FILES).replace("## How we will know", "## How we will know ");
+    const { api, writes } = tracker(body);
+    const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(writes).toEqual([]);
+    if (/template cannot be read/.test(out)) expect(out).not.toMatch(/not one `decompose` filed/);
+  });
+
   test("an issue whose author is not trusted is named, never written", async () => {
     const { api, writes } = tracker(issueBody(OLD_FILES), { issueTrusted: async () => false });
     const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
@@ -2623,9 +2651,26 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     expect(r.out).toContain("HTTP 502");
   });
 
-  test("the live tracker implements both calls", () => {
-    const src = readFileSync(join(import.meta.dir, "..", "scripts", "plan-issues.ts"), "utf-8");
-    expect(src).toMatch(/LIVE_DECOMPOSE[\s\S]*issueBody:/);
-    expect(src).toMatch(/LIVE_DECOMPOSE[\s\S]*setBody:/);
+  test("the live tracker reads a body, reads the author and writes through gh", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-fakegh-3488-"));
+    const log = join(dir, "calls.log");
+    writeFileSync(
+      join(dir, "gh"),
+      `#!/bin/sh\necho "$@" >> "${log}"\ncat > /dev/null\ncase "$*" in\n  *'.body | @json'*) echo '"the body"';;\n  *author_association*) echo '["MEMBER","someone","User","text"]';;\nesac\n`,
+      { mode: 0o755 },
+    );
+    const was = process.env.PATH;
+    process.env.PATH = `${dir}:${was}`;
+    try {
+      expect(await LIVE_DECOMPOSE.issueBody!("o/r", 7)).toBe("the body");
+      expect(await LIVE_DECOMPOSE.issueTrusted!("o/r", 7)).toBe(true);
+      await LIVE_DECOMPOSE.setBody!("o/r", 7, "next");
+      const calls = readFileSync(log, "utf-8");
+      expect(calls).toContain("repos/o/r/issues/7");
+      expect(calls).toContain("issue edit 7 --repo o/r --body-file -");
+    } finally {
+      process.env.PATH = was;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
