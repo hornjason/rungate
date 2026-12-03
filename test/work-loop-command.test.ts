@@ -181,6 +181,15 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   });
 });
 
+describe("#3498: step 8 says which hold held-by-review is before it gives a remedy", () => {
+  test("the template tells a requested change from an unreadable hold, and says no push clears the first", () => {
+    const t = readFileSync(join(ROOT, "templates/process/work-loop.md"), "utf-8");
+    expect(t).toContain("`changes\n   requested by <who>`");
+    expect(t).toContain("`REST cannot say why`");
+    expect(t).toContain("no push does: say so and stop");
+  });
+});
+
 /**
  * #1656: between "I think this is done" and "a PR exists", the agent shows what
  * it ran, and a reviewer with no memory of writing the change reads the diff.

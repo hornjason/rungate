@@ -131,7 +131,7 @@ export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: 
   const rv = pages([`repos/${repo}/pulls/${pr}/reviews?per_page=100`]);
   if ("err" in rv) return { unreadable: `reviews: ${rv.err}` };
   const classic = get([`repos/${repo}/branches/${j.base.ref.split("/").map(encodeURIComponent).join("/")}`]);
-  const rules = get([`repos/${repo}/rules/branches/${j.base.ref.split("/").map(encodeURIComponent).join("/")}`]);
+  const rules = get(["--paginate", "--slurp", `repos/${repo}/rules/branches/${j.base.ref.split("/").map(encodeURIComponent).join("/")}`]);
   const req = reduceRequired(classic, rules);
   return {
     pr: { state: j.state, merged: j.merged, mergeable_state: j.mergeable_state, head_sha: head, base_ref: j.base.ref },
@@ -170,7 +170,8 @@ export function reduceRequired(classic: { status: number; out: string }, rules: 
   const ru = parse(rules);
   const names = [
     ...(c?.protection?.required_status_checks?.contexts ?? []),
-    ...(Array.isArray(ru) ? (ru as Page[]) : [])
+    // --paginate --slurp gives one array per page of rules; flat() reads every page.
+    ...(Array.isArray(ru) ? (ru.flat() as Page[]) : [])
       .filter(x => x.type === "required_status_checks")
       .flatMap(x => (((x.parameters as Page | undefined)?.required_status_checks as Page[] | undefined) ?? []).map(q => String(q.context))),
   ];

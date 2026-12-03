@@ -147,6 +147,15 @@ describe("#3498: pr-wait prints one named terminal state", () => {
     expect(checkRuns!.some(x => x.includes("per_page=100"))).toBe(true);
   });
 
+  test("the required-rules read is paginated and slurped, so a rule past page 1 counts", () => {
+    const calls: string[][] = [];
+    run({ runs: green, mergeable_state: "blocked" }, { gh: fakeGh({ runs: green, mergeable_state: "blocked" }, calls) });
+    const rules = calls.find(a => a.some(x => x.includes("/rules/branches/")));
+    expect(rules, "the rules read").toBeDefined();
+    expect(rules).toContain("--paginate");
+    expect(rules).toContain("--slurp");
+  });
+
   test("a pending check keeps the wait going until it passes", () => {
     let polls = 0;
     const base = fakeGh({ runs: green, mergeable_state: "clean" });
@@ -198,6 +207,9 @@ describe("the reductions are TypeScript over raw JSON, so these run them (#3498,
     const classic = ok({ protection: { required_status_checks: { contexts: ["test", "gates"] } } });
     const rules = ok([{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "test" }, { context: "ai-review" }] } }, { type: "deletion" }]);
     expect(reduceRequired(classic, rules)).toEqual({ required: ["test", "gates", "ai-review"], unreadable: false });
+    // --paginate --slurp: a required check on page 2 of the rules is still required.
+    const pages = ok([[{ type: "deletion" }], [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "gates" }] } }]]);
+    expect(reduceRequired(classic, pages)).toEqual({ required: ["test", "gates"], unreadable: false });
     expect(reduceRequired(classic, { status: 1, out: "" }).unreadable).toBe(true);
     expect(reduceRequired({ status: 1, out: "" }, rules).unreadable).toBe(true);
     expect(reduceRequired(classic, { status: 0, out: "<html>" }).unreadable).toBe(true);

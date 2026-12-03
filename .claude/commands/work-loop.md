@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 9ddb31bcaeef8662
+generated-sha: 5c442b79a94031fa
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -66,11 +66,13 @@ remote.
    and one of: `merged` (go on), `red` (a required check failed: fix it, push,
    and pin again from step 7), `closed` (closed without merging: stop and
    say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
-   the line says which) or `held-by-review` (every check passed but a thread
-   holds the merge: push the fix, arm again from step 7, then reply and
-   resolve; a standing requested change, a missing approval or another rule
-   can hold it too, which a reviewer clears and no push does: say so and
-   stop). Go on only on `STATE merged`.
+   the line says which) or `held-by-review` (every check passed and the merge
+   still waits; read the line's reason for which hold it is. `changes
+   requested by <who>`: a reviewer clears it, no push does: say so and stop.
+   `REST cannot say why`: look at the pull request's threads yourself: if one
+   is open, push the fix, arm again from step 7, then reply and resolve; if
+   none is, a missing approval or another rule holds it, which no push
+   fixes: say so and stop). Go on only on `STATE merged`.
 9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR> --after-merge`.
    Only when it passes, remove the worktree with `git worktree remove ../<worktree>`.
 
