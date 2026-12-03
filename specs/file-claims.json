@@ -1684,21 +1684,6 @@
       "issue": 3512
     },
     {
-      "owner": "w/3536-rg-w264",
-      "paths": [
-        "evals/ai-review-control/clean-pr-score.ts",
-        "test/clean-pr-score.test.ts"
-      ],
-      "issue": 3536
-    },
-    {
-      "owner": "w/3077-rg-w213",
-      "paths": [
-        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
-      ],
-      "issue": 3077
-    },
-    {
       "owner": "w/3119-rg-w224",
       "paths": [
         "lib/scaffold/intake-workflow.ts",
@@ -1714,6 +1699,68 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3119
+    },
+    {
+      "owner": "w/3536-rg-w264",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3536
+    },
+    {
+      "owner": "w/3077-rg-w213",
+      "paths": [
+        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
+      ],
+      "issue": 3077
+    },
+    {
+      "owner": "w/3517-rg-w193",
+      "paths": [
+        "lib/package-closure.ts",
+        "lib/package-boundaries.ts",
+        "lib/text-path-scan.ts",
+        "lib/affected-tests.ts",
+        "lib/text-dependents.ts",
+        "config/package-closure-acknowledged.json",
+        "test/package-closure.test.ts",
+        "test/package-boundaries.test.ts",
+        "test/publish-window.test.ts",
+        "test/behavioral-sc-ratchet.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3517
+    },
+    {
+      "owner": "w/3539-rg-w232",
+      "paths": [
+        "lib/package-closure.ts",
+        "lib/text-path-scan.ts",
+        "lib/text-dependents.ts",
+        "lib/affected-tests.ts",
+        "lib/package-boundaries.ts",
+        "test/package-closure.test.ts",
+        "test/package-boundaries.test.ts",
+        "test/package-dispatch.test.ts",
+        "test/publish-window.test.ts",
+        "config/package-closure-acknowledged.json",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/behavioral-unmeasured-census.test.ts"
+      ],
+      "issue": 3539
+    },
+    {
+      "owner": "w/3542-rg-w265",
+      "paths": [
+        "scripts/release-rehearsal-read.ts",
+        "test/release-rehearsal-read.test.ts",
+        "docs/guides/RELEASING.md",
+        ".claude/spec-write-opaque-ratchet.json",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3542
     }
   ]
 }
