@@ -1335,6 +1335,17 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/3485-rg-w178",
+      "paths": [
+        "scripts/plan-issues.ts",
+        "scripts/criterion-successor.ts",
+        "lib/board-membership.ts",
+        "test/board-membership-producers.test.ts",
+        "test/filing-workflows-board-membership.test.ts"
+      ],
+      "issue": 3485
     }
   ]
 }
