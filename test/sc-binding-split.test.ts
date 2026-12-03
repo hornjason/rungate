@@ -697,7 +697,11 @@ const UNCLAIMED_RATCHET = 150;
 // 247: SC-2825 (#3116) ticked by `sync-sc-status --only SC-2825` — a reading of
 // what each provider's own list says about each pinned id, over lists the
 // tests inject; no registered pattern expresses it (2026-12-02).
-const CLAIMED_UNBINDABLE = 247;
+// 248: SC-2824 (#3114) ticked by `sync-sc-status --only SC-2824` — a pull
+// request that changes the rungate pin is completed with its re-scaffold, a
+// behaviour of a generated workflow's shell steps that no registered pattern
+// expresses; test/rungate-upgrade-workflow.test.ts executes them (2026-12-02).
+const CLAIMED_UNBINDABLE = 248;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
