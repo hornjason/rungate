@@ -3,40 +3,12 @@
 # Called by case.yaml context.scaffold_script.
 set -euo pipefail
 
-# Refuse anything but an empty directory. The fixture below writes files, and a
-# directory that holds anything, a .git included, is somebody's work. The eval
-# harness hands the case an empty directory (measured 2026-11-24, claude
-# 2.1.331), so this refuses nothing the harness runs.
-# A listing that fails is not an empty directory, so it is refused too.
-if ! listing="$(ls -A . 2>&1)"; then
-  echo "scaffold.sh: refusing to write into a directory that cannot be listed: $PWD ($listing)" >&2
-  exit 1
-fi
-if [ -n "$listing" ]; then
-  echo "scaffold.sh: refusing to write into a directory that is not empty: $PWD" >&2
-  exit 1
-fi
-
-# Claude Code needs a git repository. The harness runs the case in a directory
-# inside a repository it has just created, with no commits and no refs at all,
-# and that repository is used as it is. Any repository with a ref, a branch or
-# a tag on any line of history, is somebody's checkout, and is refused, so no
-# fixture file lands in a real working tree. Outside any repository, one is
-# made here. git's answer is read in the C locale, so a translated git is not
-# misread, and any other answer is refused rather than read as "none".
-# Nothing here writes git config or commits, so no repository's identity is
-# touched (#84).
-if out="$(LC_ALL=C git rev-parse --git-dir 2>&1)"; then
-  if ! refs="$(git for-each-ref --count=1 2>&1)" || [ -n "$refs" ] || git rev-parse --verify -q HEAD >/dev/null; then
-    echo "scaffold.sh: refusing to write inside a git repository that has history: $(git rev-parse --show-toplevel 2>&1)" >&2
-    exit 1
-  fi
-else
-  case "$out" in
-    *"not a git repository"*) git init -q ;;
-    *) echo "scaffold.sh: git could not read this directory: $out" >&2; exit 1 ;;
-  esac
-fi
+# The shared guard (evals/scaffold-workspace.sh): refuse anything but the empty
+# directory, inside an empty repository, that `claude plugin eval --scaffold`
+# hands the case, or an empty directory outside any repository, where one is
+# made. See that file for every starting state it refuses (#3361).
+source "$(dirname "${BASH_SOURCE[0]:-$0}")/../scaffold-workspace.sh"
+scaffold_guard
 
 mkdir -p components .claude/rungate
 
