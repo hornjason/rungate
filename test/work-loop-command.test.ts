@@ -269,6 +269,7 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     expect(pr).toContain("once per");
     expect(pr).toContain("ID straight after");
     expect(pr).toContain("sync-sc-status");
+    expect(pr).toContain("commit the tick");
     expect(pr).toContain("in lowercase");
     expect(pr).not.toContain("closing-reference-audit");
   });
