@@ -51,6 +51,8 @@ import {
   readMergeSerialisation,
   readPushCi,
   readThreadProducer,
+  readSecurityGate,
+  readSecurityPass,
   unmeasuredPushCi,
 } from "./branch-protection";
 import { stripJsComments } from "./strip-js-comments";
@@ -5226,6 +5228,57 @@ export function runBranchProtectionValidation(
       // `verdict` to "FAIL", so the comparison typechecks as a contradiction
       // and reads as dead. It is what turns the finding into a red suite.
       expect(disposition.verdict as string, `${disposition.reason}\n\nREMEDY: ${disposition.remedy}`).toBe("PASS");
+    });
+
+    /**
+     * PROTECT-3 (CRC-C2, ADR-032 decision 3) — a security finding blocks the merge.
+     *
+     * The same probe and facts as PROTECT-1 and PROTECT-2. A tree that
+     * generates `security-review.yml` runs CodeQL on every pull request, but
+     * its `analyze` job passes whatever it finds: only the `CodeQL` check that
+     * code scanning creates from the results can go red, so only requiring
+     * that context holds an open security finding. FAILS, like its siblings.
+     */
+    test("PROTECT-3: a pull request cannot merge while a security finding is open", async () => {
+      const slug = subject(root);
+      if (!slug) {
+        addFinding({
+          ruleId: "PROTECT-3",
+          severity: "WARN",
+          file: "",
+          message:
+            "UNMEASURED: this tree's origin remote names no owner/name, so there is no repo to " +
+            "read protection for. Nothing was checked, which is not the same as nothing being wrong.",
+        });
+        return;
+      }
+
+      const facts = await factsFor(slug);
+      const gate = readSecurityGate(facts, readSecurityPass(root));
+
+      if (gate.verdict === "UNMEASURED") {
+        addFinding({ ruleId: "PROTECT-3", severity: "WARN", file: "", message: gate.reason });
+        return;
+      }
+      if (gate.verdict === "PASS") {
+        // No ci.codeql and no generated file: a PASS the operator must be told the limit of,
+        // since a hand-written CodeQL workflow is outside this reading (#3563).
+        const pass = readSecurityPass(root);
+        if (!pass.present) addFinding({ ruleId: "PROTECT-3", severity: "WARN", file: "", message: `${gate.reason} See #3563.` });
+        return;
+      }
+
+      addFinding({
+        ruleId: "PROTECT-3",
+        severity: "FAIL",
+        file: "",
+        message: `${gate.reason}\n\nREMEDY: ${gate.remedy}`,
+        // Reads. Never writes — the line PROTECT-1 and PROTECT-2 hold.
+        fixCommand: `gh api repos/${facts.slug}/branches/${facts.branch ?? "main"}/protection -q .required_status_checks.contexts`,
+      });
+      // Widened for the same reason as PROTECT-1: the narrowing makes the
+      // comparison read as dead, and it is what turns the finding red.
+      expect(gate.verdict as string, `${gate.reason}\n\nREMEDY: ${gate.remedy}`).toBe("PASS");
     });
   });
 }
