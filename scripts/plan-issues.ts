@@ -649,8 +649,9 @@ export function amendedFiles(root: string, planPath: string, wasPath: string | u
       const log = git("log", "--format=%H", "-n", "2", "--", rel);
       if (log.status !== 0) return { kind: "unmeasured", why: log.stderr.trim() || "git log failed" };
       const shas = log.stdout.split("\n").filter(l => l !== "");
-      if (shas.length < 2) return { kind: "known", outcomes: new Set() };
-      const shown = git("show", `${shas[1]}:${rel}`);
+      const earlier = shas[1];
+      if (earlier === undefined) return { kind: "known", outcomes: new Set() };
+      const shown = git("show", `${earlier}:${rel}`);
       if (shown.status !== 0) return { kind: "unmeasured", why: shown.stderr.trim() || "git show failed" };
       before = shown.stdout;
     }
