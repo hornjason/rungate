@@ -1416,6 +1416,16 @@
         "test/board-id-reading.test.ts"
       ],
       "issue": 3515
+    },
+    {
+      "owner": "w/3486-rg-w179",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts",
+        ".claude/rungate/config.json",
+        "AGENTS.md"
+      ],
+      "issue": 3486
     }
   ]
 }
