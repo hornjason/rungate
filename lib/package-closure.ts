@@ -689,6 +689,28 @@ export function reachOf(source: string): Reach {
       gluedTexts.add(`${t.length > 120 ? t.slice(0, 117) + "..." : t} glues text onto a value derived from this module's directory`);
     }
   }
+  // The same act by other operators: `p += "/x"` on a name holding a location,
+  // or a method that returns a new string from one (`p.concat`, `p.replace`).
+  // Predicates that only answer a question about it derive no path.
+  const PREDICATES = new Set(["startsWith", "endsWith", "includes", "indexOf", "localeCompare", "toString"]);
+  for (const n of walkNodes(tree)) {
+    let hit = false;
+    if (n.type === "AssignmentExpression" && n.operator === "+=") {
+      hit = anchorDerived(node(n.left)) || anchorDerived(node(n.right));
+    } else if (n.type === "CallExpression") {
+      const callee = node(n.callee);
+      const obj = node(callee?.object);
+      const method = node(callee?.property);
+      hit = callee?.type === "MemberExpression" && !!obj && !isAnchorRef(obj) && anchorDerived(obj) &&
+        !(method?.type === "Identifier" && PREDICATES.has(String(method.name))) &&
+        // `path.join(...)` itself has an Identifier object that is not a location.
+        obj.type !== "CallExpression";
+    }
+    if (hit) {
+      const t = text(n);
+      gluedTexts.add(`${t.length > 120 ? t.slice(0, 117) + "..." : t} extends a value derived from this module's directory`);
+    }
+  }
   out.unproven.push(...gluedTexts);
 
   const seenReads = new Set<string>();
