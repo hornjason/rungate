@@ -274,7 +274,7 @@ describe("#523: an unmeasurable field stops being excused the moment it is persi
    * register being checked. Sourcing the fixture from the list under test is
    * the shape that lets a list agree with itself forever.
    */
-  const stateShape = () => (WorkflowStateSchema as any)._def.shape() as Record<string, unknown>;
+  const stateShape = () => (WorkflowStateSchema as any)._def.shape as Record<string, unknown>;
 
   test("every entry is genuinely absent from WorkflowStateSchema", () => {
     const shape = stateShape();

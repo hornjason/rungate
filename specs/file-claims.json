@@ -1174,6 +1174,26 @@
       "issue": 3285
     },
     {
+      "owner": "w/3057-rg-w151",
+      "paths": [
+        "package.json",
+        "bun.lock",
+        "gates/schema.ts",
+        "gates/orchestrator.ts",
+        "lib/config-loader.ts",
+        "lib/config-readers.ts",
+        "lib/feature-manifest.ts",
+        "lib/rungate-schema.ts",
+        "specs/file-claims.json",
+        "test/zod-version.test.ts",
+        "test/discovery-stability.test.ts",
+        "test/suite-measurement-parity.test.ts",
+        "test/discovery-branch-coverage.test.ts",
+        "specs/HARNESS-GATES.md"
+      ],
+      "issue": 3057
+    },
+    {
       "owner": "w/3272-rg-w148",
       "paths": [
         "evals/ai-review-control/run.ts",
@@ -1199,6 +1219,24 @@
         "test/work-status-ready-order.test.ts"
       ],
       "issue": 3204
+    },
+    {
+      "owner": "w/3436-rg-w161",
+      "paths": [
+        "docs/adr/ADR-041-fleet-init-and-rule-promotion.md"
+      ],
+      "issue": 3436
+    },
+    {
+      "owner": "w/3427-rg-w157",
+      "paths": [
+        ".github/workflows/release.yml",
+        "scripts/check-distribution-currency.ts",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/published-artifact.ts"
+      ],
+      "issue": 3427
     }
   ]
 }
