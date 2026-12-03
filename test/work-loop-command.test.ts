@@ -24,7 +24,7 @@ import { structuralCut } from "../lib/source-slice";
 import { generateAgentsMd } from "../lib/generators/agents-md";
 import type { ProjectScan } from "../lib/generators/types";
 import { scanProject } from "../lib/scanner";
-import { agentTestCommand, testCommandDecision, testRule } from "../lib/test-command";
+import { agentTestCommand, NO_COMMAND_RULE, testCommandDecision, testRule } from "../lib/test-command";
 
 const ROOT = join(import.meta.dir, "..");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")) as { files: string[] };
@@ -78,7 +78,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
         "--add-assignee @me",
         "git worktree add",
         "origin/HEAD",
-        "giving it that test file's path",
+        "the full test suite (",
         "Fixes #",
         "bunx rungate verify-merge-ref --pr",
         "--match-head-commit",
@@ -102,7 +102,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   test("the test step names the command the AGENTS.md Rules line names", () => {
     const { root, command } = scaffoldConsumer({ scripts: { test: "vitest run --reporter=dot" } });
     try {
-      expect(command).toContain("run `vitest run --reporter=dot`, giving it that test file's path");
+      expect(command).toContain("the full test suite (`vitest run --reporter=dot`)");
       expect(readFileSync(join(root, "AGENTS.md"), "utf-8")).toContain("`vitest run --reporter=dot`");
       expect(command).not.toContain("`bun test`");
     } finally {
@@ -315,10 +315,10 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
 describe("#3512: the work loop's test step and the AGENTS.md Rules line agree on what to run", () => {
   const FULL = "bun test --bail";
   const BRANCHES: Array<{ branch: string; agentTestCmd: string | null; run: string }> = [
-    { branch: "default", agentTestCmd: null, run: "`" + FULL + "`, giving it that test file's path" },
+    { branch: "default", agentTestCmd: null, run: "the full test suite (`" + FULL + "`)" },
     { branch: "agentTestCmd", agentTestCmd: "bun scripts/agent-test.ts", run: "`bun scripts/agent-test.ts`" },
     { branch: "prose", agentTestCmd: "prose:the suites under test/foo/", run: "the tests your change touches: the suites under test/foo/" },
-    { branch: "bare prose", agentTestCmd: "prose:", run: "`" + FULL + "`, giving it that test file's path" },
+    { branch: "bare prose", agentTestCmd: "prose:", run: "the full test suite (`" + FULL + "`)" },
   ];
   const loopStep4 = (agentTestCmd: string | null) => {
     const command = processFiles(false, undefined, FULL, agentTestCmd).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
@@ -330,7 +330,7 @@ describe("#3512: the work loop's test step and the AGENTS.md Rules line agree on
     test(`${branch}: step 4 and the Rules line name the same thing to run`, () => {
       expect(loopStep4(agentTestCmd)).toContain(`run ${run}, and see it fail`);
       expect(testRule(FULL, agentTestCmd).loopRun).toBe(run);
-      expect(rulesLine(agentTestCmd)).toContain(run.replace(", giving it that test file's path", "").replace("the tests your change touches: ", ""));
+      expect(rulesLine(agentTestCmd)).toContain(run.replace("the full test suite (", "").replace(/\)$/, "").replace("the tests your change touches: ", ""));
     });
   }
 
@@ -370,5 +370,33 @@ describe("#3512: the scaffold hands dev.agentTestCmd to the work loop", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+// #3512 review: the scope (one file's tests, or the full suite) was written in
+// both strings of each branch, and the command-span test could not see it
+// drift; a `$'` in a command was read by replaceAll as a replacement pattern.
+describe("#3512: the producer's scope agrees, and a command with $ renders verbatim", () => {
+  for (const agentTestCmd of [null, "bun scripts/agent-test.ts", "prose:the suites under test/foo/", "prose:"]) {
+    test(`agentTestCmd ${JSON.stringify(agentTestCmd)}: the Rules line and step 4 agree on full suite or touched tests`, () => {
+      const rule = testRule("bun test --bail", agentTestCmd);
+      const rulesFull = rule.rulesLine.includes("Run full test suite");
+      expect(rule.loopRun.includes("full test suite"), `${rule.rulesLine} / ${rule.loopRun}`).toBe(rulesFull);
+      expect(rule.loopRun.includes("touches"), `${rule.rulesLine} / ${rule.loopRun}`).toBe(!rulesFull && rule.rulesLine.includes("touches") && rule.loopRun.includes("touches"));
+    });
+  }
+
+  test("a test command containing $' and $& reaches step 4 unchanged", () => {
+    const cmd = "bun test -t '^add$' $& $$";
+    const content = processFiles(false, undefined, cmd, null).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    const step4 = structuralCut(content, "4. **Test first:**", { endAnchor: "\n5. " });
+    expect(step4).toContain(`(\`${cmd}\`)`);
+    expect(content).toContain("5. **Fresh-context review:**");
+  });
+
+  test("with no command, step 4 renders the fallback the producer module owns", () => {
+    const content = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    expect(content.replace(/\s+/g, " ")).toContain(NO_COMMAND_RULE.loopRun);
+    expect(content.replace(/\s+/g, " ")).toContain(NO_COMMAND_RULE.loopNote);
   });
 });
