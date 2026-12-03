@@ -1164,15 +1164,6 @@
       "issue": 3448
     },
     {
-      "owner": "w/3227-rg-w146",
-      "paths": [
-        "lib/closing-reference-audit.ts",
-        "scripts/audit-closing-references.ts",
-        "test/closing-reference-audit.test.ts"
-      ],
-      "issue": 3227
-    },
-    {
       "owner": "w/3118-rg-w156",
       "paths": [
         "lib/bun-audit.ts",
@@ -1325,6 +1316,18 @@
       "issue": 3427
     },
     {
+      "owner": "w/2894-rg-w166",
+      "paths": [
+        "lib/scaffold/feature-map-step.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/scaffold-feature-map.test.ts",
+        "lib/generators/agents-md.ts",
+        ".claude/rules/feature-map.md",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 2894
+    },
+    {
       "owner": "w/3361-rg-w153",
       "paths": [
         "evals/scaffold-workspace.sh",
@@ -1345,6 +1348,45 @@
         ".github/workflows/brief-evals.yml"
       ],
       "issue": 3361
+    },
+    {
+      "owner": "w/2951-rg-w141",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "scripts/board-conformance.ts",
+        "scripts/board-snapshot.ts",
+        "scripts/check-state-claims.ts",
+        "scripts/status-view.ts",
+        "test/issue-decomposition.test.ts",
+        "test/board-conformance.test.ts",
+        "test/board-snapshot.test.ts",
+        "test/check-state-claims.test.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 2951
+    },
+    {
+      "owner": "w/3408-rg-w154",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/generators/agents-md.ts",
+        "AGENTS.md",
+        ".claude/commands/work-loop.md",
+        "scripts/claim-files.ts",
+        "lib/file-claims.ts",
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md"
+      ],
+      "issue": 3408
+    },
+    {
+      "owner": "w/3227-rg-w146",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "scripts/audit-closing-references.ts",
+        "test/closing-reference-audit.test.ts"
+      ],
+      "issue": 3227
     },
     {
       "owner": "w/3491-rg-w171",
@@ -1368,20 +1410,14 @@
       "issue": 3117
     },
     {
-      "owner": "w/2951-rg-w141",
+      "owner": "w/3285-rg-w152",
       "paths": [
-        "lib/issue-decomposition.ts",
-        "scripts/board-conformance.ts",
-        "scripts/board-snapshot.ts",
-        "scripts/check-state-claims.ts",
-        "scripts/status-view.ts",
-        "test/issue-decomposition.test.ts",
-        "test/board-conformance.test.ts",
-        "test/board-snapshot.test.ts",
-        "test/check-state-claims.test.ts",
-        "test/status-view.test.ts"
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        ".claude/commands/work-loop.md"
       ],
-      "issue": 2951
+      "issue": 3285
     },
     {
       "owner": "w/3486-rg-w179",
@@ -1394,32 +1430,6 @@
       "issue": 3486
     },
     {
-      "owner": "w/2894-rg-w166",
-      "paths": [
-        "lib/scaffold/feature-map-step.ts",
-        "lib/scaffold/owned-files.ts",
-        "test/scaffold-feature-map.test.ts",
-        "lib/generators/agents-md.ts",
-        ".claude/rules/feature-map.md",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
-      ],
-      "issue": 2894
-    },
-    {
-      "owner": "w/3408-rg-w154",
-      "paths": [
-        "templates/process/work-loop.md",
-        "lib/generators/agents-md.ts",
-        "AGENTS.md",
-        ".claude/commands/work-loop.md",
-        "scripts/claim-files.ts",
-        "lib/file-claims.ts",
-        "test/file-claims.test.ts",
-        ".claude/rules/parallel-sessions.md"
-      ],
-      "issue": 3408
-    },
-    {
       "owner": "w/3472-rg-w176",
       "paths": [
         "evals/ai-review-control/run.ts",
@@ -1430,14 +1440,15 @@
       "issue": 3472
     },
     {
-      "owner": "w/3285-rg-w152",
+      "owner": "w/3494-rg-w180",
       "paths": [
-        "templates/process/work-loop.md",
-        "lib/scaffold/process-files.ts",
-        "test/work-loop-command.test.ts",
-        ".claude/commands/work-loop.md"
+        "test/ai-review-workflow-size.test.ts",
+        "test/incident-drive.test.ts",
+        "test/ai-review-changed-files-step.test.ts",
+        "test/ai-review-step-reads.test.ts",
+        "test/helpers/git-fixture-budget.ts"
       ],
-      "issue": 3285
+      "issue": 3494
     }
   ]
 }
