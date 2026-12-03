@@ -185,7 +185,7 @@ Those last two name no cause, so the naming rule passes them: #3189's base held
 `suite-lock-redirect`'s planted line, and `check-base` passed until the file
 was deleted by hand. Main carries three such files today, `test/prompt-audit-lens.test.ts`, `test/clean-pr-score.test.ts` and
 `test/review-control-capture.test.ts` (it loads the subjects through `control.ts`, which the import rule now reads),
-and the cut above removes both; `check-base` names any other. It runs from the primary checkout, which still has this
+and the cut above removes all three; `check-base` names any other. It runs from the primary checkout, which still has this
 directory; the measurement branches live in a second worktree of the same
 repository, so their refs are visible from both. A copy out of
 `evals/ai-review-control/` cannot work in a tree that deleted it, so each

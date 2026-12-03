@@ -132,8 +132,8 @@ const SUBJECT_IMPORT =
  * `base-keeps.txt`: `[common]` for every subject, and `[<dir>]` for the
  * files that leak another subject's answer but not this one's. An entry ending
  * `/` is a prefix; any other is a path. A file in the tree that no entry names
- * is refused, spelling or not: the greps below are a diagnostic over what the
- * list admits, never the gate.
+ * is refused, spelling or not. The greps below still run over every tracked
+ * path, listed or not, and refuse on a hit: a listed file is not excused.
  */
 export const BASE_KEEPS_PATH = join(import.meta.dir, "base-keeps.txt");
 
