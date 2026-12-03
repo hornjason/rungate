@@ -549,14 +549,6 @@ export function reachOf(source: string): Reach {
       if (v.kind === "dir") {
         // `join(<module dir>, "..")` with nothing below is the find-the-root idiom, not a read of a file.
         if (v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
-        else {
-          // The root idiom is fine as a value, but not when a further path is
-          // glued on by `+` or a template: that path is never evaluated.
-          const par = parent.get(n);
-          if (par?.type === "TemplateLiteral" || (par?.type === "BinaryExpression" && par.operator === "+")) {
-            out.unproven.push(`${text(par)} appends a path to this module's directory by concatenation`);
-          }
-        }
       } else if (args.some(a => touchesAnchor(a))) {
         out.unproven.push(`${text(n)} has an argument anchored on this module's directory that is not a proven literal`);
       }
@@ -574,16 +566,6 @@ export function reachOf(source: string): Reach {
   // consuming it is a path this reader never evaluated: string concatenation,
   // an interpolated template, a call it does not model. Reaching the anchor is
   // not the same as reading what it is joined to, so each such use is unproven.
-  const rawAnchor = (n: AstNode | undefined): boolean => {
-    if (!n) return false;
-    if (n.type === "MemberExpression" && !n.computed) {
-      return node(n.object)?.type === "MetaProperty" && ["dir", "dirname", "url"].includes(String(node(n.property)?.name));
-    }
-    if (n.type === "Identifier") return n.name === "__dirname" && !binderCount.has("__dirname") && !bindings.has("__dirname");
-    if (n.type === "LogicalExpression") return rawAnchor(node(n.left)) || rawAnchor(node(n.right));
-    if (n.type === "ConditionalExpression") return rawAnchor(node(n.consequent)) || rawAnchor(node(n.alternate));
-    return false;
-  };
   const isAnchorRef = (n: AstNode): boolean => {
     const par = parent.get(n);
     if (n.type === "MemberExpression" && !n.computed) {
@@ -600,12 +582,7 @@ export function reachOf(source: string): Reach {
     // `__filename` is the module itself, which is in its own closure.
     if (name === "__dirname" && !binderCount.has(name) && !bindings.has(name)) return true;
     // A name that can hold the directory is the directory wherever it is used.
-    // Only where a path is built by gluing text on: a name holding a RAW
-    // anchor (not a join of one, which is a path the readers evaluate) used
-    // as an operand of `+` or inside a template.
-    if (!carried.has(name) || !par) return false;
-    if (!(par.type === "TemplateLiteral" || (par.type === "BinaryExpression" && par.operator === "+"))) return false;
-    return (carried.get(name) ?? []).some(rawAnchor);
+    return false;
   };
   const consumed = (start: AstNode): boolean => {
     let cur = start;
@@ -644,6 +621,75 @@ export function reachOf(source: string): Reach {
     const t = text(at);
     out.unproven.push(`${t.length > 120 ? t.slice(0, 117) + "..." : t} uses this module's directory in an expression this reader does not model`);
   }
+
+  // Gluing text onto a location. Any value derived from an anchor (a raw
+  // anchor, a join/dirname/URL of one, or a name holding either) used as an
+  // operand of `+` or inside a template builds a path no reader here evaluated,
+  // wherever the value came from. One rule over the class, not its spellings.
+  const visiting = new Set<string>();
+  const anchorDerived = (n: AstNode | undefined): boolean => {
+    if (!n) return false;
+    if (n.type === "MemberExpression" && !n.computed) {
+      return node(n.object)?.type === "MetaProperty" && ["dir", "dirname", "url"].includes(String(node(n.property)?.name));
+    }
+    if (n.type === "Identifier") {
+      const name = String(n.name);
+      if (name === "__dirname") return !binderCount.has(name) && !bindings.has(name);
+      // Names are bound per file, not per scope: a name with several binders may be a different variable at each, so only a sole binder is read.
+      if ((binderCount.get(name) ?? 0) > 1 || visiting.has(name)) return false;
+      visiting.add(name);
+      const yes = (carried.get(name) ?? []).some(anchorDerived);
+      visiting.delete(name);
+      return yes;
+    }
+    if (n.type === "CallExpression") {
+      const callee = node(n.callee);
+      const fn = (callee ? nameOf(callee) : null)?.replace(/^unbound:/, "");
+      return (fn === "join" || fn === "resolve" || fn === "dirname" || fn === "fileURLToPath") && ((n.arguments ?? []) as AstNode[]).some(anchorDerived);
+    }
+    if (n.type === "NewExpression") return node(n.callee)?.name === "URL" && ((n.arguments ?? []) as AstNode[]).some(anchorDerived);
+    if (n.type === "LogicalExpression") return anchorDerived(node(n.left)) || anchorDerived(node(n.right));
+    if (n.type === "ConditionalExpression") return anchorDerived(node(n.consequent)) || anchorDerived(node(n.alternate));
+    return false;
+  };
+  const gluedTexts = new Set<string>();
+  for (const n of walkNodes(tree)) {
+    const operands: AstNode[] =
+      n.type === "TemplateLiteral" ? ((n.expressions ?? []) as AstNode[])
+      : n.type === "BinaryExpression" && n.operator === "+" ? [node(n.left), node(n.right)].filter((x): x is AstNode => !!x)
+      : [];
+    // Report the outermost expression once, not each link of a `a + b + c` chain.
+    const par = parent.get(n);
+    if (n.type === "BinaryExpression" && par?.type === "BinaryExpression" && par.operator === "+") continue;
+    const all: AstNode[] = [];
+    const collect = (x: AstNode) => {
+      if (x.type === "BinaryExpression" && x.operator === "+") {
+        for (const side of [node(x.left), node(x.right)]) if (side) collect(side);
+      } else all.push(x);
+    };
+    for (const o of operands) collect(o);
+    // A message handed to `throw`, an Error constructor or console prints the
+    // path; it does not open it.
+    let top: AstNode = n;
+    for (;;) {
+      const up = parent.get(top);
+      if (up && (up.type === "TemplateLiteral" || up.type === "ConditionalExpression" || up.type === "LogicalExpression" || (up.type === "BinaryExpression" && up.operator === "+"))) top = up;
+      else break;
+    }
+    const sink = parent.get(top);
+    const sinkCallee = node(sink?.callee);
+    const sinkName = String(sinkCallee?.name ?? "");
+    const isMessage =
+      sink?.type === "ThrowStatement" ||
+      (sink?.type === "NewExpression" && /Error$/.test(sinkName)) ||
+      (sink?.type === "CallExpression" && sinkCallee?.type === "MemberExpression" && node(sinkCallee.object)?.name === "console") ||
+      (sink?.type === "CallExpression" && sinkCallee?.type === "MemberExpression" && node(node(sinkCallee.object)?.object)?.name === "process" && ["stderr", "stdout"].includes(String(node(sinkCallee.object)?.property && node(node(sinkCallee.object)?.property)?.name)));
+    if (!isMessage && all.some(o => !isAnchorRef(o) && anchorDerived(o))) {
+      const t = text(n);
+      gluedTexts.add(`${t.length > 120 ? t.slice(0, 117) + "..." : t} glues text onto a value derived from this module's directory`);
+    }
+  }
+  out.unproven.push(...gluedTexts);
 
   const seenReads = new Set<string>();
   out.reads = out.reads.filter(r => {

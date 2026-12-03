@@ -132,6 +132,56 @@
       "file": "lib/surface-lint.ts",
       "violation": "lib/surface-lint.ts: join(packageRoot, pkg[1]) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "A parameter named packageRoot handed in by the caller; the reader binds names per file, not per scope, so another binding of the same name that holds this module's directory makes it unproven. pkg[1] is a path inside the installed package that the lint then checks exists, not a read of a file the package must ship."
+    },
+    {
+      "file": "gates/gate-executor.ts",
+      "violation": "gates/gate-executor.ts: `cat '${b2InputPath}' | claude -p - --model haiku --system-prompt-file \"${b2PromptPath}\" --output-format text --allow... glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A shell command line and an error message that print the prompt and input file paths of a gate step; the paths are read by claude, not by this module, and gates/ is published whole."
+    },
+    {
+      "file": "gates/gate-executor.ts",
+      "violation": "gates/gate-executor.ts: `cat '${proveInputPath}' | claude -p - --model sonnet --system-prompt-file \"${provePromptPath}\" --output-format text ... glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A shell command line and an error message that print the prompt and input file paths of a gate step; the paths are read by claude, not by this module, and gates/ is published whole."
+    },
+    {
+      "file": "gates/gate-executor.ts",
+      "violation": "gates/gate-executor.ts: `evidence-validator.md prompt not found at ${b2PromptPath}` glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A shell command line and an error message that print the prompt and input file paths of a gate step; the paths are read by claude, not by this module, and gates/ is published whole."
+    },
+    {
+      "file": "gates/workflow.test.ts",
+      "violation": "gates/workflow.test.ts: `${baselinePath} contains no usable checksum lines` glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A development test that ships only because gates/ publishes whole; the text is an assertion message or a git command over the checkout, never run from the tarball."
+    },
+    {
+      "file": "gates/workflow.test.ts",
+      "violation": "gates/workflow.test.ts: `git -C \"${repoRoot}\" diff --name-only HEAD -- \"${rel}\"` glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A development test that ships only because gates/ publishes whole; the text is an assertion message or a git command over the checkout, never run from the tarball."
+    },
+    {
+      "file": "gates/workflow.test.ts",
+      "violation": "gates/workflow.test.ts: `missing ${baselinePath} \u2014 the baseline IS the immutability record` glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A development test that ships only because gates/ publishes whole; the text is an assertion message or a git command over the checkout, never run from the tarball."
+    },
+    {
+      "file": "lib/agent-brief-validation.ts",
+      "violation": "lib/agent-brief-validation.ts: `brief policies declare no \"${GATED_BRIEF_AGENT}\" policy (${packaged}, then ${overridePath}); every ship brief is che... glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A message that prints a resolved path in a returned or collected string; the text is shown to the user and names a file, it does not open one, so no read is missed."
+    },
+    {
+      "file": "lib/agent-brief-validation.ts",
+      "violation": "lib/agent-brief-validation.ts: `brief policies not found at ${packaged}; the package ships config/brief-policies.json, and an installation without i... glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A message that prints a resolved path in a returned or collected string; the text is shown to the user and names a file, it does not open one, so no read is missed."
+    },
+    {
+      "file": "lib/paths.ts",
+      "violation": "lib/paths.ts: `HARNESS_ROOT is unset and ${repoRoot} carries no HARNESS.md marker. ${FIXES}` glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A message that prints a resolved path in a returned or collected string; the text is shown to the user and names a file, it does not open one, so no read is missed."
+    },
+    {
+      "file": "lib/paths.ts",
+      "violation": "lib/paths.ts: `from ${repoRoot}: no root was given, and the tree it guessed has uncommitted ` glues text onto a value derived from this module's directory \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A message that prints a resolved path in a returned or collected string; the text is shown to the user and names a file, it does not open one, so no read is missed."
     }
   ]
 }

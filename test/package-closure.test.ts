@@ -1065,8 +1065,14 @@ describe("#3517 round 2: a name that can hold the module directory is the direct
     ["a __dirname alias concatenated", 'const here = __dirname; readFileSync(here + "/../config/r.json");'],
     ["the root idiom concatenated", 'readFileSync(join(import.meta.dir, "..") + "/config/m.json");'],
     ["the root idiom in a template", 'readFileSync(`${join(__dirname, "..")}/config/x.json`);'],
+    ["a join with a literal prefix, then a suffix glued on", 'readFileSync(join(import.meta.dir, "lib") + "/../config/m.json");'],
+    ["a name holding a join result, then a suffix glued on", 'const root = join(import.meta.dir, ".."); readFileSync(root + "/config/m.json");'],
   ])("%s is unproven", (_n, src) => {
     expect(unproven(src)).toBeGreaterThan(0);
+  });
+  test("a message that only prints the directory is not a path built from it", () => {
+    expect(unproven('const here = import.meta.dir; console.log(here + " failed");')).toBe(0);
+    expect(unproven('const here = import.meta.dir; throw new Error(`bad ${here}`);')).toBe(0);
   });
   test("a const alias joined with literals stays a proven read", () => {
     const src = 'const here = import.meta.dir; readFileSync(join(here, "..", "c", "m.json"));';
