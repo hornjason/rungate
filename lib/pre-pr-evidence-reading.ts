@@ -374,7 +374,8 @@ export function runProofRefusal(
   const notLive = windowStartRefusal(window.start);
   if (notLive !== null) return notLive;
   if (reading.reading !== "MEASURED") return `the reading is UNMEASURED: ${reading.reason ?? "no reason given"}`;
-  if (window.since === undefined || Date.parse(window.since) < Date.parse(window.start!)) {
+  if (Number.isNaN(Date.parse(window.start!))) return `RUN_PROOF_WINDOW_START "${window.start}" is not a time`;
+  if (window.since === undefined || !(Date.parse(window.since) >= Date.parse(window.start!))) {
     return `the window starts ${window.since ?? "nowhere"}, before the check reached CI at ${window.start}`;
   }
   if (reading.streak < window.streak) {

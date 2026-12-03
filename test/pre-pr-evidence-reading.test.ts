@@ -595,6 +595,19 @@ describe("the run proof recorder (ADR-046)", () => {
       env: { ...process.env, NO_COLOR: "1" },
     });
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain("UNMEASURED");
+    expect(r.stderr.toString()).toContain("--record cannot be passed with --from");
+  });
+
+  test("--record beside --repo is refused: the recorded command could not re-take another repository's cohort", () => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--repo", "o/n", "--record"], {
+      cwd: join(import.meta.dir, ".."),
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain("--record cannot be passed with --repo");
+  });
+
+  test("a window start that is not a time refuses everything instead of passing every window", () => {
+    expect(runProofRefusal(run(30), window({ start: "not-a-time" }))).toContain("is not a time");
   });
 });

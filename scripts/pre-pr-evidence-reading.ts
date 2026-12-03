@@ -122,14 +122,18 @@ function parseArgs(argv: readonly string[]): Args {
       }
     }
   }
+  if (out.record && out.from !== undefined) {
+    // A saved file is a page somebody could have edited; the proof's command re-takes a live fetch.
+    refuse("--record cannot be passed with --from: a run proof is a reading taken live, so its command can be run again");
+  }
+  if (out.record && out.repo !== undefined) {
+    // The recorded command re-takes the cohort in this checkout's repository; another's PRs would not reproduce there.
+    refuse("--record cannot be passed with --repo: a run proof is read over this repository's own pull requests");
+  }
   if (out.record) {
     // Before any fetch: with the check not in CI there is nothing a reading could prove.
     const notLive = windowStartRefusal(RUN_PROOF_WINDOW_START);
     if (notLive !== null) refuse(`not recorded: ${notLive}`);
-  }
-  if (out.record && out.from !== undefined) {
-    // A saved file is a page somebody could have edited; the proof's command re-takes a live fetch.
-    refuse("--record cannot be passed with --from: a run proof is a reading taken live, so its command can be run again");
   }
   for (const flag of ["since", "until"] as const) {
     const value = out[flag];
