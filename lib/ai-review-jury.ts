@@ -553,7 +553,7 @@ export function juryLedgerRow(
 }
 
 /**
- * CRC-B4's deciding half (#3546): one demotion, as a ledger row.
+ * CRC-B4's deciding half (#3546): one would-be demotion, as a ledger row. The finding still blocks; nothing is demoted.
  *
  * The two mechanical readings are written as the two votes of a group of two,
  * both `real: false`, so the row reads under the same `demotionReading` the
@@ -586,7 +586,9 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
     symptomHash: symptomHash(finding),
     category: classifyCategory(finding),
     severity: null,
-    disposition: "DROP",
+    // The finding still blocks and keeps its thread (#3546, decided
+    // 2026-12-03), so it is not a DROP: the row records a reading, not a decision.
+    disposition: "COMMENT",
     refusal: null,
     emitted: false,
     withheldBy: "IDENTIFIER_ABSENT",
@@ -626,8 +628,8 @@ export function recordIdentifierDemotions(demotions: readonly IdentifierDemotion
   return unwritten === 0
     ? []
     : [
-        `${unwritten} of ${demotions.length} identifier demotion(s) could not be appended to the finding ledger, so ` +
-          `they are UNMEASURED for every later threshold. The demotion stands: a record that cannot be written must ` +
+        `${unwritten} of ${demotions.length} would-be identifier demotion(s) could not be appended to the finding ledger, so ` +
+          `they are UNMEASURED for every later threshold. The verdict is unchanged: a record that cannot be written must ` +
           `not change what it records`,
       ];
 }

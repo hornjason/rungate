@@ -3644,7 +3644,7 @@ export function main(
     } catch (e) {
       demotionNotes = [
         `${demotions.length} identifier demotion(s) could not be written to the finding ledger (${(e as Error).message}); ` +
-          `the demotion itself stands and the verdict is unchanged`,
+          `the verdict is unchanged (nothing is demoted)`,
       ];
     }
   }

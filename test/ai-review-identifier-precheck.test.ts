@@ -320,7 +320,7 @@ describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time
     expect(row.withheldBy).toBe("IDENTIFIER_ABSENT");
     expect(row.key).toContain("/d0");
     expect(row.emitted).toBe(false);
-    expect(row.disposition).toBe("DROP");
+    expect(row.disposition).toBe("COMMENT"); // the finding still blocks, so no DROP
     expect(row.jury!.ballot.map(v => v.real)).toEqual([false, false]);
     expect(demotionReading(row.jury!.ballot, { groupSize: 2 }).demote).toBe(true);
   });
