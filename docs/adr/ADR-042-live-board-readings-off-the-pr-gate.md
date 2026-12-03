@@ -49,7 +49,7 @@ A pull request's `test` holds only readings that depend on the tree the pull req
 
 - The schedule's interval, the issue's exact title and label, and the exact path list of Decision 4: the implementation derives and tests them.
 - Whether a short reading should ever stop a **release**. This ADR removes the board readings from `release.yml`'s `bun test`, as the 0.8.54 hold (#3368) shows it should not wait on them. Whether a release should instead read the Decision 3 issue's last reading and refuse on `UNMEASURED` is a separate decision, and `docs/guides/RELEASING.md` step 2b governs it until one is made: it still runs `test/stage-ladder.test.ts` against the live board and stops a tag on red, and whoever implements Decision 1 states in that PR whether 2b stays as written or is superseded.
-- Whether the 30 tree-only done items should also be sampled rather than run in full on every pull request. Nothing here is evidence about them.
+- Whether the 29 tree-only done items should also be sampled rather than run in full on every pull request. Nothing here is evidence about them.
 - Changing any reading's own definition, or the `LIVE_BOARD_REREADS` re-read, which stays for the pull requests that keep the live readings (Decision 4).
 
 ## Criteria
