@@ -8,8 +8,9 @@
  * a saved page, `evals/pre-pr-review/run.json`, that
  * `bun scripts/pre-pr-evidence-reading.ts --criterion CRC-A2 --since
  * 2026-12-03T02:00:00Z --until 2026-12-03T10:00:00Z --limit 300 --save <file>`
- * wrote, and this file reads it back through the function CI judges a body by
- * (`readPrePrEvidence`). Re-taking it needs only the command above; the page
+ * wrote, and this file reads it back through `readPrePrEvidence`, which judges
+ * each body with `prePrEvidenceViolations`, the judge CI applies to one body.
+ * Re-taking it needs only the command above; the page
  * is the cohort, named by both ends.
  *
  * A heading alone proves little: a body can carry "## Pre-PR review" and
@@ -62,6 +63,11 @@ const HEADING = /^#{1,6}[ \t]*(?:pre[- ]?pr|fresh[- ]context) review\b.*$/im;
  * `null` when the body has none. A second, simpler reader than the one CI judges
  * a body by: it only sizes what sits under the heading the judge already found.
  */
+/** The section names a fresh-context or subagent reviewer, and does not say one was not used. */
+function attributesReview(s: string): boolean {
+  return /fresh[- ]context|subagent/i.test(s) && !/\b(no|not|never|without)\b[^.\n]{0,40}\b(fresh[- ]context|subagent)|\b(subagent|reviewer)\b[^.\n]{0,30}\b(was|were) not\b|\bnot (run|spawned|used)/i.test(s);
+}
+
 function section(body: string): string | null {
   const m = HEADING.exec(body);
   if (m === null) return null;
@@ -83,7 +89,7 @@ describe("CRC-A2: a fresh-context subagent reviews the diff before the PR opens"
     expect(page.until).toBe("2026-12-03T10:00:00Z");
     const r = readIt(prs, page);
     expect(r.reading).toBe("MEASURED");
-    // The spec's gap entry states this count; moving one without the other fails here.
+    // The spec's CRC-A2 entry states this count (32); no test reads that line, so moving one without the other is caught by a reader of the entry, not by a run.
     expect(r.owed).toBe(32);
     expect(r.missing).toEqual([]);
     expect(r.unmeasured).toEqual([]);
@@ -99,10 +105,9 @@ describe("CRC-A2: a fresh-context subagent reviews the diff before the PR opens"
     expect(reviewed.every(x => x.s.length > 0)).toBe(true);
 
     // Attribution, and not its negation ("no subagent was run").
-    const attributed = reviewed.filter(
-      ({ s }) => /fresh[- ]context|subagent/i.test(s) && !/\bno (fresh[- ]context )?subagent|\bnot (run|spawned)/i.test(s),
-    );
-    // One section in the window (#3481) describes AI-review rounds and a re-scope, not a pre-PR review.
+    const attributed = reviewed.filter(({ s }) => attributesReview(s));
+    // One section in the window describes AI-review rounds and a re-scope, not a pre-PR review: it is #3481, and no other.
+    expect(reviewed.filter(({ s }) => !attributesReview(s)).map(({ p }) => p.number)).toEqual([3481]);
     expect(attributed.length).toBe(owing.size - 1);
 
     // A finding names something in the diff: a file this pull request changed.
@@ -111,8 +116,14 @@ describe("CRC-A2: a fresh-context subagent reviews the diff before the PR opens"
     );
     expect(namesFile.length).toBeGreaterThanOrEqual(5);
     // A review the author acted on says it fixed something, and not "not fixed".
-    const fixed = reviewed.filter(({ s }) => /(?<!not )\bfixed\b/i.test(s));
+    const fixed = reviewed.filter(({ s }) => /(?<!not )(?<!nothing was )\bfixed\b/i.test(s));
     expect(fixed.length).toBeGreaterThanOrEqual(10);
+  });
+
+  test("the attribution reader can fail: a negated section is not counted", () => {
+    expect(attributesReview("A fresh-context subagent reviewed the diff.")).toBe(true);
+    expect(attributesReview("A fresh-context subagent was not used for this PR; the author checked the diff alone.")).toBe(false);
+    expect(attributesReview("No subagent was run.")).toBe(false);
   });
 
   test("the reading can fail: the same page with the review sections taken out reads missing", () => {
