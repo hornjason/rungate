@@ -341,7 +341,7 @@ function scanRefFiles(root: string): RefFile[] {
   try {
     return readdirSorted(refDir).map(f => ({
       file: f,
-      what: "Historical reference",
+      what: "Reference material",
     }));
   } catch {
     return [];

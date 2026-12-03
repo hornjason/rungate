@@ -518,7 +518,7 @@ export function generateAgentsMdContent(
   const refEntries: RefFile[] = [];
   if (existsSync(refDir)) {
     for (const f of readdirSorted(refDir)) {
-      refEntries.push({ file: f, what: "Historical reference" });
+      refEntries.push({ file: f, what: "Reference material" });
     }
   }
 

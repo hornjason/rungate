@@ -117,7 +117,7 @@ describe("#3151: the Reference row makes no claim the folder's frontmatter contr
     mkdirSync(join(dir, "reference"), { recursive: true });
     const scanned = scanProject(dir).categories;
     expect(scanned.length).toBeGreaterThan(0);
-    expect(scanned).toEqual(DOC_CATEGORIES);
+    expect(scanned).toEqual([...DOC_CATEGORIES]);
     expect(scanned.filter(c => INACTIVE.test(c.label) || INACTIVE.test(c.notes))).toEqual([]);
   });
 });
