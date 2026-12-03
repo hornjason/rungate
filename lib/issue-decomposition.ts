@@ -762,7 +762,7 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
 const NON_TEST_KINDS: Readonly<Record<string, (id: string) => string>> = {
   run: id =>
     [
-      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder, which ADR-046 plans as its own row and this tree does not have yet, so do not hand-write that line: leave the criterion unticked and say what is left.`,
+      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder (\`bun scripts/pre-pr-evidence-reading.ts --record\`), which is not switched on yet (\`RUN_PROOF_WINDOW_START\` is null, ADR-046), so do not hand-write that line: leave the criterion unticked and say what is left.`,
       "Name the command that takes the reading, and what it must print for the criterion to be met.",
     ].join(" "),
   measurement: id =>
@@ -773,11 +773,17 @@ const NON_TEST_KINDS: Readonly<Record<string, (id: string) => string>> = {
 
 /** True when the kind is known by a test claim, so the tick line applies to it. */
 export function claimsATest(needs: string | null): boolean {
-  return NON_TEST_KINDS[needs?.trim() ?? ""] === undefined;
+  return nonTestSentence(needs) === undefined;
+}
+
+/** Own keys only: `__proto__` and `constructor` are not kinds. */
+function nonTestSentence(needs: string | null): ((id: string) => string) | undefined {
+  const k = needs?.trim() ?? "";
+  return Object.hasOwn(NON_TEST_KINDS, k) ? NON_TEST_KINDS[k] : undefined;
 }
 
 export function howWeWillKnow(id: string, needs: string | null): string {
-  const write = NON_TEST_KINDS[needs?.trim() ?? ""];
+  const write = nonTestSentence(needs);
   return write !== undefined ? write(id) : `A test names ${id} in a declaring position, and \`sync-sc-status\` ticks it from that claim.`;
 }
 

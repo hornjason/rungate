@@ -2463,6 +2463,11 @@ describe("#3557: decomposedBody asks a needs: run row for the run proof, never a
       expect(body).not.toContain("The tick comes from the test");
     }
   });
+  test("a prototype key is not a kind: __proto__ and constructor keep the test claim", () => {
+    for (const kind of ["__proto__", "constructor", "toString"]) {
+      expect(decomposedBody(r, H, "docs/adr/ADR-009.md", kind)).toContain("A test names CRC-A1 in a declaring position");
+    }
+  });
   test("no kind keeps the test claim", () => {
     const body = decomposedBody(r, H, "docs/adr/ADR-009.md");
     expect(body).toContain("A test names CRC-A1 in a declaring position");
