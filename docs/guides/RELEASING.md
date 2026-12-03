@@ -93,14 +93,15 @@ npm view rungate version
   for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
     RUN=$(gh run list --workflow release-rehearsal.yml --branch rg/release-XYZ \
           --limit 5 --json databaseId,headSha \
-          --jq "map(select(.headSha == \"$HEAD_SHA\")) | .[0].databaseId // empty")
+          --jq "map(select(.headSha == \"$HEAD_SHA\")) | .[0].databaseId // empty") || RUN=""
     [ -n "$RUN" ] && break
     sleep 10
   done
   [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
   gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: read it below
   gh run view "$RUN" --json status,conclusion,url --jq '"status: \(.status)  conclusion: \(.conclusion)  \(.url)"'
-  gh run view "$RUN" --log | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true )   # you read this, nothing here decides for you
+  LOG=$(gh run view "$RUN" --log)   # a failed log read stops the step here, loudly
+  printf '%s\n' "$LOG" | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true )   # you read this, nothing here decides for you
 #    Record the run URL on the release issue: it is the step 4b reading.
 #    EXPECTED red: step 4's two distribution-standing cases, because no tag
 #    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
