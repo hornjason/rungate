@@ -273,9 +273,18 @@ export function packageShipViolations(
       out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
     }
     const lines = unproven.map(u => ({ u, v: unprovenViolation(u.file, u.what) }));
-    const kept = new Set(withoutAcknowledged(acknowledgements(root), lines.map(l => l.v)));
+    // A multiset, not a set: an acknowledgement for fewer occurrences than
+    // appear excuses exactly that many, and the rest are still reported.
+    const remaining = new Map<string, number>();
+    for (const v of withoutAcknowledged(acknowledgements(root), lines.map(l => l.v))) remaining.set(v, (remaining.get(v) ?? 0) + 1);
+    const total = new Map<string, number>();
+    for (const l of lines) total.set(l.v, (total.get(l.v) ?? 0) + 1);
+    const seen = new Map<string, number>();
     for (const { u, v } of lines) {
-      if (kept.has(v)) out.push(`${pkg}: ${command}: ${u.file}: ${u.what} — UNMEASURED`);
+      // The acknowledged ones come first in `lines`, so the unacknowledged are the last `remaining` of each text.
+      const nth = (seen.get(v) ?? 0) + 1;
+      seen.set(v, nth);
+      if (nth > (total.get(v) ?? 0) - (remaining.get(v) ?? 0)) out.push(`${pkg}: ${command}: ${u.file}: ${u.what} — UNMEASURED`);
     }
     // The second walk. A file Bun's scanner follows that the first walk did
     // not is a reader defect, and is reported as one: not as clean.

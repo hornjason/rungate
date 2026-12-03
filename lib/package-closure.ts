@@ -294,8 +294,19 @@ export function reachOf(source: string): Reach {
         }
       }
     } else if (n.type === "FunctionDeclaration" || n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression") {
-      for (const prm of (n.params ?? []) as unknown[]) for (const name of patternNames(prm)) bind(name);
+      for (const prm of (n.params ?? []) as unknown[]) {
+        for (const name of patternNames(prm)) bind(name);
+        // A parameter's default is a value the name can hold.
+        const dflt = node(prm);
+        if (dflt?.type === "AssignmentPattern" && node(dflt.right)) {
+          for (const name of patternNames(dflt.left)) carried.set(name, [...(carried.get(name) ?? []), node(dflt.right) as AstNode]);
+        }
+      }
       for (const name of patternNames(n.id)) bind(name);
+    } else if (n.type === "AssignmentExpression" && node(n.left)?.type === "Identifier" && node(n.right)) {
+      // `dir = __dirname` after the declaration: the name can hold it.
+      const name = String(node(n.left)?.name);
+      carried.set(name, [...(carried.get(name) ?? []), node(n.right) as AstNode]);
     } else if (n.type === "ClassDeclaration" || n.type === "ClassExpression") {
       for (const name of patternNames(n.id)) bind(name);
     } else if (n.type === "CatchClause") {
@@ -505,6 +516,19 @@ export function reachOf(source: string): Reach {
     }
   };
 
+  const parent = new Map<AstNode, AstNode>();
+  const link = (n: AstNode) => {
+    for (const v of Object.values(n)) {
+      for (const c of Array.isArray(v) ? v : [v]) {
+        if (isNode(c)) {
+          parent.set(c, n);
+          link(c);
+        }
+      }
+    }
+  };
+  link(tree);
+
   for (const n of walkNodes(tree)) {
     if ((n.type === "ImportDeclaration" || n.type === "ExportAllDeclaration" || n.type === "ExportNamedDeclaration") && node(n.source)) {
       const v = String(node(n.source)?.value);
@@ -525,13 +549,21 @@ export function reachOf(source: string): Reach {
       if (v.kind === "dir") {
         // `join(<module dir>, "..")` with nothing below is the find-the-root idiom, not a read of a file.
         if (v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
+        else {
+          // The root idiom is fine as a value, but not when a further path is
+          // glued on by `+` or a template: that path is never evaluated.
+          const par = parent.get(n);
+          if (par?.type === "TemplateLiteral" || (par?.type === "BinaryExpression" && par.operator === "+")) {
+            out.unproven.push(`${text(par)} appends a path to this module's directory by concatenation`);
+          }
+        }
       } else if (args.some(a => touchesAnchor(a))) {
         out.unproven.push(`${text(n)} has an argument anchored on this module's directory that is not a proven literal`);
       }
     } else if (n.type === "NewExpression") {
       const callee = node(n.callee);
       const args = (n.arguments ?? []) as AstNode[];
-      if (callee?.type === "Identifier" && callee.name === "URL" && args.length === 2 && evaluate(args[1]).kind === "url") {
+      if (callee?.type === "Identifier" && callee.name === "URL" && args.length === 2 && (evaluate(args[1]).kind === "url" || touchesAnchor(args[1]))) {
         const v = evaluate(n);
         if (v.kind !== "dir") out.unproven.push(`${text(n)} is anchored on import.meta.url and its path is not a proven literal`);
         else if (v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
@@ -542,18 +574,16 @@ export function reachOf(source: string): Reach {
   // consuming it is a path this reader never evaluated: string concatenation,
   // an interpolated template, a call it does not model. Reaching the anchor is
   // not the same as reading what it is joined to, so each such use is unproven.
-  const parent = new Map<AstNode, AstNode>();
-  const link = (n: AstNode) => {
-    for (const v of Object.values(n)) {
-      for (const c of Array.isArray(v) ? v : [v]) {
-        if (isNode(c)) {
-          parent.set(c, n);
-          link(c);
-        }
-      }
+  const rawAnchor = (n: AstNode | undefined): boolean => {
+    if (!n) return false;
+    if (n.type === "MemberExpression" && !n.computed) {
+      return node(n.object)?.type === "MetaProperty" && ["dir", "dirname", "url"].includes(String(node(n.property)?.name));
     }
+    if (n.type === "Identifier") return n.name === "__dirname" && !binderCount.has("__dirname") && !bindings.has("__dirname");
+    if (n.type === "LogicalExpression") return rawAnchor(node(n.left)) || rawAnchor(node(n.right));
+    if (n.type === "ConditionalExpression") return rawAnchor(node(n.consequent)) || rawAnchor(node(n.alternate));
+    return false;
   };
-  link(tree);
   const isAnchorRef = (n: AstNode): boolean => {
     const par = parent.get(n);
     if (n.type === "MemberExpression" && !n.computed) {
@@ -566,9 +596,16 @@ export function reachOf(source: string): Reach {
     }
     if (n.type !== "Identifier") return false;
     const name = String(n.name);
-    if (parent.get(n)?.type === "VariableDeclarator" && (parent.get(n) as AstNode).id === n) return false;
+    if (par?.type === "VariableDeclarator" && par.id === n) return false;
     // `__filename` is the module itself, which is in its own closure.
-    return name === "__dirname" && !binderCount.has(name) && !bindings.has(name);
+    if (name === "__dirname" && !binderCount.has(name) && !bindings.has(name)) return true;
+    // A name that can hold the directory is the directory wherever it is used.
+    // Only where a path is built by gluing text on: a name holding a RAW
+    // anchor (not a join of one, which is a path the readers evaluate) used
+    // as an operand of `+` or inside a template.
+    if (!carried.has(name) || !par) return false;
+    if (!(par.type === "TemplateLiteral" || (par.type === "BinaryExpression" && par.operator === "+"))) return false;
+    return (carried.get(name) ?? []).some(rawAnchor);
   };
   const consumed = (start: AstNode): boolean => {
     let cur = start;
@@ -777,6 +814,9 @@ export function acknowledgements(root: string): Acknowledgement[] {
   for (const e of list) {
     if (typeof e?.file !== "string" || typeof e?.violation !== "string" || typeof e?.reason !== "string" || e.reason.trim() === "") {
       throw new Error(`${ACKNOWLEDGED_PATH}: every entry needs a file, the exact violation, and a reason`);
+    }
+    if (e.count !== undefined && !(Number.isInteger(e.count) && e.count >= 1)) {
+      throw new Error(`${ACKNOWLEDGED_PATH}: "count" must be a whole number of at least 1, got ${JSON.stringify(e.count)}`);
     }
   }
   return list;

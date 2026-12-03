@@ -122,6 +122,16 @@
       "file": "scripts/sync-sc-status.ts",
       "violation": "scripts/sync-sc-status.ts: join(root, file) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "dir is the consumer's project directory (specsDir/testDir argument) with this package's as the fallback; the files it joins are the project's."
+    },
+    {
+      "file": "lib/scaffold/process-files.ts",
+      "violation": "lib/scaffold/process-files.ts: join(dir, name) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A parameter named dir in a function that is handed a directory by its caller; the reader binds names per file, not per scope, so another binding of the same name that holds this module's directory makes it unproven. The reads are the work-loop templates, which package.json files[] ships."
+    },
+    {
+      "file": "lib/surface-lint.ts",
+      "violation": "lib/surface-lint.ts: join(packageRoot, pkg[1]) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A parameter named packageRoot handed in by the caller; the reader binds names per file, not per scope, so another binding of the same name that holds this module's directory makes it unproven. pkg[1] is a path inside the installed package that the lint then checks exists, not a read of a file the package must ship."
     }
   ]
 }

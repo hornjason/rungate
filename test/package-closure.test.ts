@@ -1053,3 +1053,34 @@ describe("#3517: an unproven path fails the check, and an acknowledgement is exa
     }
   });
 });
+
+describe("#3517 round 2: a name that can hold the module directory is the directory wherever it is used", () => {
+  const unproven = (src: string) => unresolvedModuleRelativeJoins(src).length;
+  test.each([
+    ["a let base for new URL", 'let base = import.meta.url; readFileSync(new URL("../config/m.json", base));'],
+    ["a defaulted parameter", 'export function load(root = join(import.meta.dir, "..")) { return readFileSync(join(root, "config", "r.json")); }'],
+    ["a __dirname default", 'function f(dir = __dirname) { return readFileSync(join(dir, "..", "c", "m.json")); }'],
+    ["a reassignment", 'let dir = "lib"; if (x) dir = __dirname; readFileSync(join(dir, "..", "c", "m.json"));'],
+    ["an alias concatenated", 'const here = import.meta.dir; readFileSync(here + "/../config/r.json");'],
+    ["a __dirname alias concatenated", 'const here = __dirname; readFileSync(here + "/../config/r.json");'],
+    ["the root idiom concatenated", 'readFileSync(join(import.meta.dir, "..") + "/config/m.json");'],
+    ["the root idiom in a template", 'readFileSync(`${join(__dirname, "..")}/config/x.json`);'],
+  ])("%s is unproven", (_n, src) => {
+    expect(unproven(src)).toBeGreaterThan(0);
+  });
+  test("a const alias joined with literals stays a proven read", () => {
+    const src = 'const here = import.meta.dir; readFileSync(join(here, "..", "c", "m.json"));';
+    expect(unproven(src)).toBe(0);
+    expect(runtimeReads(src)).toHaveLength(1);
+  });
+  test("an acknowledgement count that is not a whole number is refused", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ack-count-"));
+    try {
+      mkdirSync(join(dir, "config"), { recursive: true });
+      writeFileSync(join(dir, "config/package-closure-acknowledged.json"), JSON.stringify({ acknowledged: [{ file: "a.ts", violation: "a.ts x", reason: "r", count: "three" }] }));
+      expect(() => acknowledgements(dir)).toThrow(/count/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
