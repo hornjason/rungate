@@ -132,19 +132,28 @@ describe("CRC-B4 pre-check: the contract carries the field", () => {
     expect(AI_REVIEW_OPTIONAL_FINDING_FIELDS).toContain(f.citedIdentifiers);
     expect(buildReviewPrompt()).toContain(f.citedIdentifiers);
   });
+
+  test("#3567: existenceClaim is optional, the prompt asks for it, and says never to set it for missing code", () => {
+    expect(AI_REVIEW_OPTIONAL_FINDING_FIELDS).toContain(f.existenceClaim);
+    const prompt = buildReviewPrompt();
+    expect(prompt).toContain(f.existenceClaim);
+    expect(prompt).toContain("does not exist");
+    expect(prompt).toContain("should have been added");
+  });
 });
 
 describe("CRC-B4 pre-check: the scope line counts the reading", () => {
   test("the line names how many findings the pre-check recorded", async () => {
     const { aiReviewScopeLine } = await import("../lib/scaffold/ai-review-findings");
     const r = readAiReviewFindings(payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]), undefined as never, null, head);
-    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head: 1, of which absent at the base too and demoted: 0");
+    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head: 1, of which marked an existence claim, absent at the base too and demoted: 0");
   });
 });
 
 /**
  * CRC-B4's deciding half (#3546): a finding whose cited identifiers are absent
- * at the reviewed head AND at the base ref is demoted. Two mechanical readings
+ * at the reviewed head AND at the base ref is recorded, and still blocks (#3567: nothing
+ * is demoted until a verifier ballot decides). Two mechanical readings
  * that agree, which is the `VERIFIER_DEMOTE_QUORUM` floor met by readings and
  * not by model votes. The base is read from a ref the branch cannot write, so
  * "this pull request removed it" stays blocking.
@@ -316,6 +325,8 @@ describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time
       base: "bbbb222",
       headCounts: { TRIGGER_NAME: 0 },
       baseCounts: { TRIGGER_NAME: 0 },
+      existenceClaim: false,
+      demoted: false,
     });
     expect(row.withheldBy).toBeNull(); // it reached a reader
     expect(row.key).toContain("/d0");
@@ -454,5 +465,71 @@ describe("CRC-B4 deciding half: an UNMEASURED round records no demotion", () => 
     expect(r.outcome).toBe("UNMEASURED");
     expect(r.identifierDemotions).toEqual([]);
     expect(r.identifierDemotedReported).toEqual([]);
+  });
+});
+
+/**
+ * CRC-B4 (#3567), CRC-N6 route B: demotion needs BOTH the reviewer's mark and
+ * the two mechanical readings. Head and base text alone cannot tell an invented
+ * name from a missing check (`requireAdmin` that should have been added), so the
+ * mark is the only thing that separates them, and a finding without it keeps
+ * blocking whatever it cites.
+ */
+describe("CRC-B4 (#3567, re-scoped): the existenceClaim mark is recorded and demotes nothing", () => {
+  const claim = (over: Record<string, unknown> = {}) =>
+    finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"], [f.existenceClaim]: true, [f.summary]: "TRIGGER_NAME does not exist in this file", ...over });
+  const read = (fs: Record<string, unknown>[], reader: CitedLines = baseWith(["x"])) =>
+    readAiReviewFindings(payload(fs), undefined as never, null, reader);
+
+  test("witness: marked true, absent at head and base, summary says it does not exist: still BLOCKS, mark ledgered", () => {
+    const r = read([claim()]);
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.blockingReported).toHaveLength(1);
+    expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.identifierDemotions).toHaveLength(1);
+    expect(r.identifierDemotions![0].existenceClaim).toBe(true);
+  });
+
+  test("a marked missing-check finding, in any wording, blocks", () => {
+    for (const summary of [
+      "the handler never calls requireAdmin",
+      "There is no such guard in the workflow",
+      "No retry: the withRetry wrapper does not exist, so uploads are never retried",
+    ]) {
+      const r = read([claim({ [f.summary]: summary })]);
+      expect(r.outcome).toBe("BLOCKED");
+      expect(r.identifierDemotedReported).toEqual([]);
+    }
+  });
+
+  test("only the literal true is recorded as the mark", () => {
+    for (const mark of ["true", 1, false, null, "yes"]) {
+      const r = read([claim({ [f.existenceClaim]: mark })]);
+      expect(r.outcome).toBe("BLOCKED");
+      expect(r.identifierDemotions![0].existenceClaim).toBe(false);
+    }
+  });
+
+  test("an UNMEASURED round hands the ledger nothing, even a reading taken on the way", () => {
+    const noVerdict = JSON.stringify({ [AI_REVIEW_FINDINGS_KEY]: [claim()] });
+    const r = readAiReviewFindings(noVerdict, undefined as never, null, baseWith(["x"]));
+    expect(r.outcome).toBe("UNMEASURED");
+    expect(r.identifierDemotions).toEqual([]);
+  });
+
+  test("a marked finding opens a thread", async () => {
+    const { reviewThreadPlan } = await import("../lib/scaffold/ai-review-findings");
+    expect(reviewThreadPlan(read([claim()])).requests).toHaveLength(1);
+  });
+
+  test("the scope line counts zero demoted", async () => {
+    const { aiReviewScopeLine } = await import("../lib/scaffold/ai-review-findings");
+    expect(aiReviewScopeLine(read([claim()]))).toContain("absent at the base too and demoted: 0");
+  });
+
+  test("the ledger row records the mark and demoted: false", async () => {
+    const { identifierDemotionLedgerRow } = await import("../lib/ai-review-jury");
+    const row = identifierDemotionLedgerRow(read([claim()]).identifierDemotions![0], "2026-12-03T14:00:00.000Z", 0);
+    expect(row.identifierDemotion).toMatchObject({ existenceClaim: true, demoted: false, headCounts: { TRIGGER_NAME: 0 }, baseCounts: { TRIGGER_NAME: 0 } });
   });
 });

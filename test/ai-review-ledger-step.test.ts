@@ -933,6 +933,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
         remedy: null,
         defectClass: null,
         citedIdentifiers: null,
+        existenceClaim: null,
       },
     ]);
     expect(r.rounds![0].round).toBe(2);
