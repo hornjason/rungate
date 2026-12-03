@@ -1,5 +1,5 @@
 # The paths of main that may stay in a measurement base (#3472). One path per line; a line ending / is a prefix.
-# Read by run.ts check-base. This is NOT a .json/.md/.ts file on purpose: it names every file of main, and the
+# Read by run.ts check-base. This is NOT a .json/.md/.ts file on purpose: it names every file of main at recordedAt (later files are not listed; prune-base drops them), and the
 # doc-hygiene reference index (HYGIENE-3) scans those extensions and would count each name as a reference, hiding every orphan.
 # [common] holds the files every subject may keep; [<subject dir>] holds files kept for that subject only, i.e. files that leak
 # ANOTHER subject's answer and must be listed under every subject except the one they leak.
