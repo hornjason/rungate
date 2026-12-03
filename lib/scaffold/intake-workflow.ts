@@ -105,8 +105,9 @@ ${reading("model-pins", "model-pins.txt")}${reading("bun-audit", "bun-audit.txt"
 /**
  * Step 2 body: the release notes. Merged update pull requests since the last
  * successful scheduled or dispatched run of this workflow (seven days when there is none),
- * and the Dependency Dashboard, whose "Pending Approval" section lists the
- * majors waiting. Reads go through `gh` with the job's GITHUB_TOKEN; a read
+ * and the Dependency Dashboard, whose number it records for the comment and whose
+ * body it keeps in dashboard.md for the release-note reader that follows (#3550);
+ * nothing in this job reads the majors list yet. Reads go through `gh` with the job's GITHUB_TOKEN; a read
  * that fails is an UNMEASURED line in the file, never an empty list.
  */
 export function buildDependencyInputsScript(updateBot: string): string {
@@ -149,7 +150,7 @@ if gh issue list --state open --author "${author}" --search "Dependency Dashboar
   echo "Dependency Dashboard: #$(cat "$dir/dashboard-number.txt")"
 else
   echo "dashboard: UNMEASURED — no open Dependency Dashboard issue by ${author} could be read" | tee "$dir/dashboard.unmeasured"
-  echo "::warning::UNMEASURED — no Dependency Dashboard issue was found, so there is no majors list to read and nowhere to post the week's comment. This is not zero majors."
+  echo "::warning::UNMEASURED — no Dependency Dashboard issue was found, so there is nowhere to post the week's comment."
 fi
 `;
 }
@@ -250,7 +251,9 @@ export function buildIntakeWorkflow(opts: IntakeWorkflowOptions): string {
 # Mines the default branch's fix commits into rule candidates on every push to
 # it (#2233). Jason's #1126 decision: each intake source runs on its own
 # trigger, never on scaffold. Advisory: a reading never fails the run, and an
-# UNMEASURED one is raised as a warning rather than read as zero.
+# UNMEASURED one is raised as a warning rather than read as zero. The one
+# exception is the weekly job's last step, which reds the run when its merged
+# update window could not be read, so that window is read again next time.
 #
 # Weekly, and on demand, the ${DEPENDENCY_READ_JOB} job reads what the week's dependency
 # updates added (ADR-031 decision 7, #3119). The release-note reader is not in

@@ -1,10 +1,12 @@
-# generated-sha: 297e836f52c73347
+# generated-sha: a2e895ec688ed572
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
 # it (#2233). Jason's #1126 decision: each intake source runs on its own
 # trigger, never on scaffold. Advisory: a reading never fails the run, and an
-# UNMEASURED one is raised as a warning rather than read as zero.
+# UNMEASURED one is raised as a warning rather than read as zero. The one
+# exception is the weekly job's last step, which reds the run when its merged
+# update window could not be read, so that window is read again next time.
 #
 # Weekly, and on demand, the dependency-read job reads what the week's dependency
 # updates added (ADR-031 decision 7, #3119). The release-note reader is not in
@@ -141,7 +143,7 @@ jobs:
             echo "Dependency Dashboard: #$(cat "$dir/dashboard-number.txt")"
           else
             echo "dashboard: UNMEASURED — no open Dependency Dashboard issue by app/renovate could be read" | tee "$dir/dashboard.unmeasured"
-            echo "::warning::UNMEASURED — no Dependency Dashboard issue was found, so there is no majors list to read and nowhere to post the week's comment. This is not zero majors."
+            echo "::warning::UNMEASURED — no Dependency Dashboard issue was found, so there is nowhere to post the week's comment."
           fi
       - name: Post the week's reading on the Dependency Dashboard
         env:
