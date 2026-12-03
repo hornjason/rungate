@@ -196,16 +196,17 @@ body="$dir/comment.md"
   if [ -s "$dir/merged-updates.capped" ]; then echo; cat "$dir/merged-updates.capped"; fi
   echo
   echo "### Merged update pull requests"
-  # At most 100 titles: a comment over GitHub's 65536 characters is refused, and a
-  # refused post reds the run, which would repeat with a larger window every week.
+  # At most 100 titles and 20000 characters per reading: a comment over GitHub's
+  # 65536 characters is refused, and a refused post reds the run, which would
+  # repeat with a larger window every week.
   jq -r '.[:100][] | "- #\\(.number) \\(.title)"' "$dir/merged-updates.json" 2>/dev/null || echo "merged-updates: UNMEASURED — no readable list"
-  jq -r 'if length > 100 then "- … and \\(length - 100) more, in the merged-updates list of this run"  else empty end' "$dir/merged-updates.json" 2>/dev/null || true
+  jq -r 'if length > 100 then "- … and \\(length - 100) more, not listed here"  else empty end' "$dir/merged-updates.json" 2>/dev/null || true
   echo
   echo "### model-pins"
-  echo '\`\`\`'; cat "$dir/model-pins.txt" 2>/dev/null || echo "model-pins: UNMEASURED — the readings step did not run"; echo '\`\`\`'
+  echo '\`\`\`'; head -c 20000 "$dir/model-pins.txt" 2>/dev/null || echo "model-pins: UNMEASURED — the readings step did not run"; echo '\`\`\`'
   echo
   echo "### bun-audit"
-  echo '\`\`\`'; cat "$dir/bun-audit.txt" 2>/dev/null || echo "bun-audit: UNMEASURED — the readings step did not run"; echo '\`\`\`'
+  echo '\`\`\`'; head -c 20000 "$dir/bun-audit.txt" 2>/dev/null || echo "bun-audit: UNMEASURED — the readings step did not run"; echo '\`\`\`'
 } > "$body"
 cat "$body" >> "$GITHUB_STEP_SUMMARY"
 if [ ! -s "$dir/dashboard-number.txt" ]; then

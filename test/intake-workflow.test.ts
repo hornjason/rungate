@@ -244,7 +244,7 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
       expect(r.out).toMatch(/::warning::UNMEASURED — the bun-audit reading/);
     });
 
-    test("the Dashboard comment names at most 100 merged titles and counts the rest", () => {
+    test("the Dashboard comment names at most 100 merged titles, caps each reading, and stays under the comment limit", () => {
       const dir = mkdtempSync(join(tmpdir(), "rg-dep-cap-"));
       try {
         mkdirSync(join(dir, "dependency-read"));
@@ -257,7 +257,15 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
         expect(r.status).toBe(0);
         const body = readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8");
         expect(body.match(/^- #\d+ /gm)).toHaveLength(100);
-        expect(body).toContain("… and 30 more");
+        expect(body).toContain("… and 30 more, not listed here");
+        writeFileSync(join(dir, "dependency-read", "bun-audit.txt"), "x".repeat(100_000));
+        writeFileSync(join(dir, "dependency-read", "model-pins.txt"), "y".repeat(100_000));
+        const r2 = spawnSync("bash", ["-e", "-c", buildDependencyCommentScript()], {
+          env: { PATH: process.env.PATH!, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, "s.md") },
+          encoding: "utf-8",
+        });
+        expect(r2.status).toBe(0);
+        expect(readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8").length, "under GitHub's 65536-character comment limit").toBeLessThan(60_000);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
