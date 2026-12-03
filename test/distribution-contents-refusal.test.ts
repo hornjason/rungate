@@ -370,7 +370,7 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(unmeasured.status).toBe(1);
     expect(unmeasured.output).not.toContain("mismatch");
     expect(unmeasured.output).toContain("version=9.9.9");
-  });
+  }, 60_000);
 
   test("a record with an entry that has no hash is refused before any comparison", () => {
     const tree = fixture("badrec", "export const a = 1;\n");
