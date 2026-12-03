@@ -1660,6 +1660,14 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3283
+    },
+    {
+      "owner": "w/3557-rg-w262",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 3557
     }
   ]
 }

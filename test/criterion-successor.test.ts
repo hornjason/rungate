@@ -844,3 +844,33 @@ describe("#3160: a merge that accepts an ADR planning a criterion and closes its
     expect(w.issues.length, "issues filed again").toBe(before);
   });
 });
+
+// CRC-A1 is a `needs: run` criterion and ADR-046 says a test claim must never
+// be how it is known (ADR-033 decision 5). These tests do not claim it: the
+// run proof ticks it, and this file proves only what the successor's body asks for.
+describe("#3557: a needs: run criterion's successor asks for the run proof, never a test claim", () => {
+  const RUN_SPEC = SPEC.replace("- [ ] TST-1: the first thing a consumer can observe is true", "- [ ] TST-1: the first thing a consumer can observe is true\n      needs: run");
+  const TEST_SPEC = SPEC.replace("- [ ] TST-1: the first thing a consumer can observe is true", "- [ ] TST-1: the first thing a consumer can observe is true\n      needs: test");
+  const plan = (text: string) => {
+    const p = planSuccessors({ number: 5, names: ["TST-1"] }, [{ id: "TST-1", source: "specs/FIX.md" }], path => (path === "specs/FIX.md" ? text : null), MILESTONES);
+    if ("why" in p) throw new Error(p.why);
+    return p.file[0]!.body;
+  };
+
+  test("needs: run — the body names the run proof and does not ask for a test claim", () => {
+    const body = plan(RUN_SPEC);
+    expect(body).toContain("proved-by: run <date> <command>");
+    expect(body).toContain("ADR-046");
+    expect(body).not.toContain("declaring position");
+    expect(body).not.toContain("ticks it from that claim");
+    expect(body).toContain("## Criteria this serves\n\nTST-1");
+  });
+
+  test("needs: test, and a criterion with no needs line — the test-claim sentence is unchanged", () => {
+    for (const text of [TEST_SPEC, SPEC]) {
+      const body = plan(text);
+      expect(body).toContain("A test names TST-1 in a declaring position");
+      expect(body).not.toContain("proved-by: run");
+    }
+  });
+});
