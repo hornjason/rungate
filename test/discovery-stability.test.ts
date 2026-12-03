@@ -98,9 +98,9 @@ function resolveInSchema(root: any, path: string): string | null {
 
 describe("#523: every declared stable field exists in the schema that emits it", () => {
   /**
-   * `acs` holds `ACSchema`, which is a `ZodEffects` (it has a `superRefine`).
-   * Resolving through it is the reason `unwrap` handles that wrapper, and this
-   * assertion is what notices if the schema stops being reachable that way.
+   * `acs` holds `ACSchema`, which is a plain object under zod 4 (its `superRefine`
+   * adds a check, not a wrapper). This assertion notices if the schema stops
+   * being reachable as an object through the `acs` array.
    */
   test("ACSchema is reachable through the state schema's `acs` array", () => {
     expect(resolveInSchema(WorkflowStateSchema, "acs[].id")).toBeNull();

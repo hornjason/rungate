@@ -26,7 +26,13 @@ describe("zod has no open advisory (#3057)", () => {
   test("package.json declares a zod range that floors at the fixed release", () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
     const range: string = pkg.dependencies.zod;
-    expect(atLeast(parse(range), FIXED)).toBe(true);
+    // Every alternative of a `||` range must floor at the fixed release.
+    for (const alt of range.split("||")) expect(atLeast(parse(alt), FIXED)).toBe(true);
+  });
+
+  test("a range with a lower alternative fails the floor", () => {
+    const alts = "^4.6.6 || ^3.25.76".split("||");
+    expect(alts.every(a => atLeast(parse(a), FIXED))).toBe(false);
   });
 
   test("the installed zod is at or above the fixed release", () => {

@@ -225,7 +225,7 @@ Source: 4-member adversarial council, 3 rounds, unanimous on all findings. Root 
 
 Gate failure detail must include actual Zod validation error paths — not hardcoded "failed" strings. The Zod errors (path + message) are computed at `gates/workflow.test.ts:59` but discarded at `gates/run-gate.ts:291` where `detail` is hardcoded to `"failed"`. The heal agent at `workflows/ship.js:152-159` receives failures with no specifics, making single-pass repair impossible.
 
-**Rule:** After matching a `(fail)` test line, `run-gate.ts` must capture subsequent non-result lines as the detail string. Detail must include the Zod error path (e.g., `acs.0.threshold.op: Invalid enum value. Expected '==' | '>=' | ..., received 'equals'`).
+**Rule:** After matching a `(fail)` test line, `run-gate.ts` must capture subsequent non-result lines as the detail string. Detail must include the Zod error path (e.g., `acs.0.threshold.op: Invalid option: expected one of "=="|">="|...`).
 
 ### Schema Validation at Write Time
 

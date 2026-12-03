@@ -1135,7 +1135,8 @@
         "test/zod-version.test.ts",
         "test/discovery-stability.test.ts",
         "test/suite-measurement-parity.test.ts",
-        "test/discovery-branch-coverage.test.ts"
+        "test/discovery-branch-coverage.test.ts",
+        "specs/HARNESS-GATES.md"
       ],
       "issue": 3057
     },
