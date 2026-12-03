@@ -177,6 +177,35 @@ export function closureOf(root: string, scripts: string[]): Set<string> {
   return seen;
 }
 
+/**
+ * The import graph again, read by a different instrument.
+ *
+ * `closureOf` reads imports with this repository's own readers. This reads
+ * them from Bun's scanner (`Transpiler.scanImports`), which is the parser that
+ * decides what the code actually loads. The two share no parsing code, so an
+ * import spelling one misses is a disagreement here rather than a shared blind
+ * spot. Imports only: a runtime file read has no second reader to ask.
+ */
+export function bunImportClosure(root: string, scripts: string[]): Set<string> {
+  const seen = new Set<string>();
+  const queue = [...scripts];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
+    const loader = file.endsWith(".tsx") ? "tsx" : /\.(ts|mts)$/.test(file) ? "ts" : "js";
+    const scanned = new Bun.Transpiler({ loader }).scanImports(readFileSync(join(root, file), "utf-8").replace(/^#!.*/, ""));
+    for (const imp of scanned) {
+      if (!imp.path.startsWith(".")) continue;
+      const found = candidatePaths(resolve(dirname(join(root, file)), imp.path)).find(c => existsSync(c) && statSync(c).isFile());
+      const hit = found ? relative(root, found) : null;
+      if (hit !== null && !hit.startsWith("..") && !seen.has(hit)) queue.push(hit);
+    }
+  }
+  return seen;
+}
+
 /** What the build step copies into a split-out package: its scripts and everything they reach. */
 export function assembledFiles(root: string, table: BoundaryTable, pkg: string): Set<string> {
   const commands = table.packages[pkg];
@@ -204,7 +233,14 @@ export function packageShipViolations(
   for (const command of commands) {
     const script = scripts.get(command);
     if (!script) continue; // `boundaryViolations` names a row with no command
-    for (const file of closureOf(root, [script])) {
+    const first = closureOf(root, [script]);
+    // A file Bun loads that the first reader did not see is a reader defect,
+    // reported as one rather than as a clean package.
+    for (const file of bunImportClosure(root, [script])) {
+      if (!first.has(file)) out.push(`${pkg}: ${command} reaches ${file} by an import the first reader did not see — UNMEASURED`);
+      if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
+    }
+    for (const file of first) {
       if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
       if (/\.(ts|tsx|mts|js|mjs)$/.test(file) && existsSync(join(root, file))) {
         for (const expr of unresolvedModuleRelativeJoins(readFileSync(join(root, file), "utf-8"))) {

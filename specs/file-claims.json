@@ -1549,6 +1549,14 @@
         "test/ai-review-threads.test.ts"
       ],
       "issue": 3078
+    },
+    {
+      "owner": "w/3517-second-walk",
+      "paths": [
+        "lib/package-boundaries.ts",
+        "test/package-boundaries.test.ts"
+      ],
+      "issue": 3517
     }
   ]
 }

@@ -16,6 +16,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   assembledFiles,
+  bunImportClosure,
   boundaryViolations,
   closureOf,
   packageShipViolations,
@@ -167,5 +168,38 @@ describe("#3474: the readers follow what Bun follows", () => {
     withTree({ "package.json": JSON.stringify({ files: ["scripts/fleet-view.ts"] }) }, dir => {
       expect(() => publishedCommandScripts(dir)).toThrow("share \"fleet-view\"");
     });
+  });
+});
+
+describe("#3517: the import graph is read twice, by readers that share no parser", () => {
+  const withTree = (files: Record<string, string>, run: (dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "pkg-bun-walk-"));
+    try {
+      for (const [rel, body] of Object.entries(files)) {
+        mkdirSync(join(dir, rel, ".."), { recursive: true });
+        writeFileSync(join(dir, rel), body);
+      }
+      run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("Bun's scanner reaches a file the repository's own reader misses", () => {
+    // `import"../lib/util"` (no space) is a spelling closureOf does not read.
+    withTree({ "scripts/a.ts": 'import"../lib/util";\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
+      expect(closureOf(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(false);
+      expect(bunImportClosure(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(true);
+    });
+  });
+
+  test("on the live tree every published script's second walk adds nothing the first lacks", () => {
+    const scripts = [...publishedCommandScripts(ROOT).values()];
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const script of scripts) {
+      const first = closureOf(ROOT, [script]);
+      const extra = [...bunImportClosure(ROOT, [script])].filter(f => !first.has(f));
+      expect(extra, `${script}: reached by Bun, missed by the first reader`).toEqual([]);
+    }
   });
 });
