@@ -54,12 +54,17 @@
       "issue": 3368
     },
     {
-      "owner": "w/3603-rg-w292",
+      "owner": "w/3574-rg-w283",
       "paths": [
-        "REVIEW.md",
-        "test/review-md-restored-rewrite.test.ts"
+        "lib/scaffold/ai-review-answered-workflow.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        ".github/workflows/ai-review-answered.yml",
+        "test/ai-review-answered.test.ts"
       ],
-      "issue": 3603
+      "issue": 3574
     }
   ]
 }
