@@ -3472,8 +3472,8 @@ export async function openIssueComments(
  * wrote, and this gate turns it into a refusal.
  *
  * - **Author trust.** `OWNER`/`MEMBER`/`COLLABORATOR`, or an issue an
- *   accepted ADR's plan filed as this repository's workflow bot; see
- *   `trustedAuthor`.
+ *   accepted ADR's plan or `criterion-successor` filed as this repository's
+ *   workflow bot; see `trustedAuthor`.
  * - **A key cap per issue.** One issue stuffed with symptom keys matches
  *   everything, so it is dropped rather than allowed to.
  *
@@ -3600,7 +3600,7 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
         reason: "untrusted-author",
         detail:
           `author association ${issue.authorAssociation === "" ? "(absent)" : issue.authorAssociation}` +
-          ` is not one of ${[...TRUSTED_ASSOCIATIONS].join("/")}, and it is not an issue the plan filed as this repository's workflow bot (${WORKFLOW_BOT_LOGIN}, a ${JSON.stringify(PLANNED_ISSUE_FOOTER.trim())} footer after a --- rule)`,
+          ` is not one of ${[...TRUSTED_ASSOCIATIONS].join("/")}, and it is not an issue the plan or criterion-successor filed as this repository's workflow bot (${WORKFLOW_BOT_LOGIN}, a ${JSON.stringify(PLANNED_ISSUE_FOOTER.trim())} footer after a --- rule, or a ${JSON.stringify(SUCCESSOR_ISSUE_MARKER)} opening)`,
       });
       continue;
     }
@@ -3614,7 +3614,15 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
       dropped.push({ id, reason: "planned-row-unread", detail: `planned from ${planned.plan}, but ${planned.why}` });
       continue;
     }
-    const body = planned.kind === "planned" ? planned.row : issue.body;
+    // A successor opens with the same marker paragraph as every other (#2905),
+    // as a planned issue shares its template: compared on the text after it, so
+    // two successors do not read as duplicates on their boilerplate.
+    const body =
+      planned.kind === "planned"
+        ? planned.row
+        : issue.body.startsWith(SUCCESSOR_ISSUE_MARKER)
+          ? issue.body.slice(issue.body.indexOf("\n\n") + 2)
+          : issue.body;
     const finding: Finding = { id, title: issue.title, body };
     if (!withinKeyCap(finding)) {
       dropped.push({

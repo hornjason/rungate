@@ -121,7 +121,7 @@ import {
 } from "../lib/issue-filing-gate";
 import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "../lib/board-mirror";
 import { API_BOOLEAN_FLAGS, filingDirectory, UNREADABLE_COMMAND } from "../lib/issue-create-override";
-import { closedIssueCounts, decomposedBody, PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER } from "../lib/issue-decomposition";
+import { closedIssueCounts, decomposedBody, PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, SUCCESSOR_ISSUE_MARKER } from "../lib/issue-decomposition";
 import { plannedFrom } from "../lib/consumer-triage";
 import {
   ISSUE_SECTIONS,
@@ -1142,6 +1142,15 @@ describe("#1261 the four suppression classes", () => {
   test("FG-290: an issue the plan filed as this repository's workflow bot is in the corpus", () => {
     const planIssue = trusted({ ...bot, body: planBody });
     expect(kept(trustedCorpus(page([planIssue]))), "the plan's own issue is compared against").toHaveLength(1);
+  });
+
+  test("#2905: a criterion successor the workflow bot filed is in the corpus, compared without its marker paragraph", () => {
+    const body = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked.\n\n## What must become true\n\n> the staleness check reads contents\n`;
+    const [f] = kept(trustedCorpus(page([trusted({ ...bot, body })])));
+    expect(f.body.startsWith("## What must become true")).toBe(true);
+    // Not the bot's: dropped, as any other NONE author is.
+    const r = trustedCorpus(page([trusted({ authorAssociation: "NONE", authorLogin: "someone", authorType: "User", body })]));
+    expect(kept(r)).toHaveLength(0);
   });
 
   test("FG-291 CONTROL: any other NONE author is still untrusted, and the drop names the bot rule", () => {
