@@ -1056,6 +1056,22 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3273-rg-w149",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/finding-population.test.ts",
+        "test/ai-review-prompt-paths.test.ts",
+        "test/helpers/ai-review-prompt.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-restored-paths-prompt.test.ts",
+        "test/ai-review-verdict-contract.test.ts",
+        "test/ai-review-diff-scope.test.ts"
+      ],
+      "issue": 3273
     }
   ]
 }
