@@ -8,14 +8,20 @@
  * shared object and both views must lose it.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import {
+  JSON_OMITTED_BARS,
+  JSON_SECTION_OF_BAR,
+  endedJson,
   milestoneViewLines,
   milestoneViewRows,
   newStatusView,
+  planSection,
   planView,
   pullRequestViewLines,
+  readySection,
   readyViewLines,
   statusJson,
   type StatusView,
@@ -62,7 +68,7 @@ describe("#3188: --json and the text view render from one object", () => {
       { name: "Phase 1", open: 4, claimed: 1, blocked: 2, startable: 1, done: 2, dropped: 1 },
     ]);
     expect(milestoneViewLines(v).length).toBe(1 + json.milestones.length);
-    expect(json.plan).toEqual({ status: "READ", goal: "ship it", goalUnmeasured: null, next: "B" });
+    expect(json.plan).toEqual({ status: "READ", goal: "ship it", goalUnmeasured: null, goalSource: "project-state.json", next: "B" });
   });
 
   test("dropping a Ready row from the shared object changes both views", () => {
@@ -84,7 +90,7 @@ describe("#3188: --json and the text view render from one object", () => {
 
   test("a plan that could not be read says so, never an empty plan", () => {
     const p = planView({ kind: "UNMEASURED", why: "absent" }, { kind: "UNMEASURED", why: "absent" });
-    expect(p).toEqual({ status: "UNMEASURED", goal: null, goalUnmeasured: "absent", next: null });
+    expect(p).toEqual({ status: "UNMEASURED", goal: null, goalUnmeasured: "absent", goalSource: null, next: null });
   });
 
   test("a READ plan with an unmeasured goal keeps the reason (round 1)", () => {
@@ -92,7 +98,7 @@ describe("#3188: --json and the text view render from one object", () => {
       { kind: "UNMEASURED", why: "goal has no statement" },
       { kind: "READ", next: "B", blocked: null, open: [], retrosOwed: [] },
     );
-    expect(p).toEqual({ status: "READ", goal: null, goalUnmeasured: "goal has no statement", next: "B" });
+    expect(p).toEqual({ status: "READ", goal: null, goalUnmeasured: "goal has no statement", goalSource: null, next: "B" });
   });
 
   test("the JSON carries the Ready cards it omits and the gate verdict (round 1)", () => {
@@ -158,5 +164,77 @@ describe("#3188: the script renders each section from the object, and prints JSO
       expect(lines.length, fill).toBe(1);
       expect(lines[0].startsWith(fill), `${fill} must start its line, unindented and unguarded`).toBe(true);
     }
+  });
+});
+
+describe("#3464: every section carries a status, and every exit prints the object", () => {
+  test("a fresh view says every section is UNMEASURED with a reason, never an empty fact", () => {
+    const j = JSON.parse(statusJson(newStatusView()));
+    expect(Object.keys(j.sections).sort()).toEqual(["milestones", "plan", "pullRequests", "ready"]);
+    for (const s of Object.values(j.sections) as any[]) {
+      expect(s.status).toBe("UNMEASURED");
+      expect(s.reason).toContain("ended before");
+    }
+    expect(j.run).toEqual({ exit: null, reason: null });
+  });
+
+  test("planSection is UNMEASURED only when the ladder is, and keeps a partial reason", () => {
+    const read = { kind: "READ", next: "B", blocked: null, open: [], retrosOwed: [] } as const;
+    expect(planSection({ kind: "UNMEASURED", why: "g" }, { kind: "UNMEASURED", why: "l" })).toEqual({ status: "UNMEASURED", reason: "l" });
+    expect(planSection({ kind: "UNMEASURED", why: "g" }, read)).toEqual({ status: "MEASURED", reason: "g" });
+    expect(planSection({ kind: "READ", statement: "s", from: "SUCCESS.md" }, read)).toEqual({ status: "MEASURED", reason: null });
+  });
+
+  test("readySection: UNMEASURED gate is UNMEASURED, REFUSE keeps a whole list with its reason", () => {
+    expect(readySection({ verdict: "UNMEASURED", why: "census failed" })).toEqual({ status: "UNMEASURED", reason: "census failed" });
+    expect(readySection({ verdict: "REFUSE", why: "short" })).toEqual({ status: "MEASURED", reason: "short" });
+    expect(readySection(null)).toEqual({ status: "MEASURED", reason: null });
+  });
+
+  test("endedJson records the exit and the reason on the same object", () => {
+    const j = JSON.parse(endedJson(newStatusView(), 2, "UNMEASURED: no board"));
+    expect(j.run).toEqual({ exit: 2, reason: "UNMEASURED: no board" });
+  });
+
+  test("every text section is a JSON section or a stated omission", () => {
+    const src = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+    const bars = [...src.matchAll(/^bar\("([^"—]+?)\s*(?:—|")/gm)].map(m => m[1].trim());
+    expect(bars.length).toBeGreaterThanOrEqual(8);
+    for (const b of bars) {
+      expect(b in JSON_SECTION_OF_BAR || b in JSON_OMITTED_BARS, `section "${b}" has no JSON field and no stated omission`).toBe(true);
+    }
+    for (const b of Object.keys({ ...JSON_SECTION_OF_BAR, ...JSON_OMITTED_BARS })) expect(bars, b).toContain(b);
+  });
+
+  const run = (root: string, env: Record<string, string>, preload?: string) => {
+    const r = Bun.spawnSync(
+      ["bun", ...(preload ? ["--preload", preload] : []), join(ROOT, "scripts", "work-status.ts"), "--json", "--project-root", root],
+      { env: { PATH: process.env.PATH ?? "", HOME: root, ...env }, stdout: "pipe", stderr: "pipe" },
+    );
+    return { code: r.exitCode, out: r.stdout.toString() };
+  };
+
+  test("an argument refusal (exit 2) prints an object saying so", () => {
+    const root = mkdtempSync(join(tmpdir(), "ws-json-"));
+    const r = run(root, {});
+    expect(r.code).toBe(2);
+    const j = JSON.parse(r.out);
+    expect(j.run.exit).toBe(2);
+    expect(j.run.reason).toContain("no board is configured");
+    expect(j.sections.ready.status).toBe("UNMEASURED");
+  });
+
+  test("a thrown error (exit 1) prints an object saying so, once", () => {
+    const root = mkdtempSync(join(tmpdir(), "ws-json-"));
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ board: { id: "PVT_x" } }));
+    const stub = join(root, "stub-fetch.ts");
+    writeFileSync(stub, 'globalThis.fetch = (async () => new Response("boom", { status: 500 })) as any;\n');
+    const r = run(root, { GITHUB_TOKEN: "x", GITHUB_REPOSITORY: "o/r" }, stub);
+    expect(r.code).toBe(1);
+    const j = JSON.parse(r.out);
+    expect(j.run.exit).toBe(1);
+    expect(j.run.reason).toContain("UNMEASURED: the run threw");
+    expect(j.sections.milestones.status).toBe("UNMEASURED");
   });
 });

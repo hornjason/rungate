@@ -930,7 +930,40 @@ export async function conditionalList(
 // object cannot disagree about a row: drop a Ready row from the object and
 // both views lose it.
 
+export type SectionName = "ready" | "pullRequests" | "milestones" | "plan";
+export type SectionStatus = { status: "MEASURED" | "UNMEASURED"; reason: string | null };
+
+/**
+ * #3464: which JSON key carries each section the text view prints, by the
+ * title its `bar(...)` gives it, or the stated reason it has none. A section
+ * in neither list fails `test/work-status-json.test.ts`, so a new text section
+ * must choose: get a field, or say why a coordinator does not get it.
+ */
+export const JSON_SECTION_OF_BAR: Readonly<Record<string, SectionName>> = {
+  "THE PLAN": "plan",
+  "EVERY MILESTONE": "milestones",
+  "OPEN PULL REQUESTS": "pullRequests",
+  "START HERE": "ready",
+};
+export const JSON_OMITTED_BARS: Readonly<Record<string, string>> = {
+  "WHAT IS ACTUALLY BEING WORKED": "local branches and worktrees: a coordinator reads claims off the tracker",
+  "PROMOTION CANDIDATES": "input to the Ready lane, not work to start",
+  "FILING CAP": "a filing-side budget, read by the filing gate",
+  "BOARD LANE HEALTH": "a human diagnosis of the lanes; its gate verdict is `readyGate`",
+};
+
 export type StatusView = {
+  /**
+   * #3464: how the run ended. `exit` is the process exit code (0, 3 and 4 from
+   * the Ready gate; 2 an argument or credential refusal; 1 a thrown error) and
+   * `reason` says why when it is not 0. `null` only while the run is still going.
+   */
+  run: { exit: number | null; reason: string | null };
+  /**
+   * #3464: one reading per section, so a section the run never reached is
+   * UNMEASURED with a reason and never an empty list that looks like a fact.
+   */
+  sections: Record<SectionName, SectionStatus>;
   /** The Ready lane, in the order the text view lists it. */
   ready: { number: number; title: string; files: string[] }[];
   pullRequests: {
@@ -968,18 +1001,23 @@ export type StatusView = {
     status: "READ" | "UNWRITTEN" | "UNMEASURED";
     goal: string | null;
     goalUnmeasured: string | null;
+    /** Where a READ goal came from (project-state.json or SUCCESS.md); null when no goal was read. */
+    goalSource: string | null;
     next: string | null;
   };
 };
 
 export function newStatusView(): StatusView {
+  const unread: SectionStatus = { status: "UNMEASURED", reason: "the run ended before this section was read" };
   return {
+    run: { exit: null, reason: null },
+    sections: { ready: { ...unread }, pullRequests: { ...unread }, milestones: { ...unread }, plan: { ...unread } },
     ready: [],
     readyNotShown: 0,
     readyGate: null,
     pullRequests: [],
     milestones: [],
-    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: null, next: null },
+    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: null, goalSource: null, next: null },
   };
 }
 
@@ -1000,8 +1038,26 @@ export function planView(goal: GoalReading, ladder: LadderReport): StatusView["p
     status: ladder.kind,
     goal: goal.kind === "READ" ? goal.statement : null,
     goalUnmeasured: goal.kind === "UNMEASURED" ? goal.why : null,
+    goalSource: goal.kind === "READ" ? goal.from : null,
     next: ladder.kind === "READ" ? ladder.next : null,
   };
+}
+
+/** #3464: the plan section's reading — UNMEASURED only when the ladder could not be read. */
+export function planSection(goal: GoalReading, ladder: LadderReport): SectionStatus {
+  if (ladder.kind === "UNMEASURED") return { status: "UNMEASURED", reason: ladder.why };
+  const partial = goal.kind === "UNMEASURED" ? goal.why : ladder.kind === "UNWRITTEN" ? ladder.why : null;
+  return { status: "MEASURED", reason: partial };
+}
+
+/**
+ * #3464: the Ready section's reading from the gate's verdict. A lane the gate
+ * could not establish is UNMEASURED with its reason; a REFUSE keeps its reason
+ * on a MEASURED section, because the list is whole and the lane is short.
+ */
+export function readySection(refusal: { verdict: string; why: string } | null): SectionStatus {
+  if (refusal?.verdict === "UNMEASURED") return { status: "UNMEASURED", reason: refusal.why };
+  return { status: "MEASURED", reason: refusal?.why ?? null };
 }
 
 /**
@@ -1042,6 +1098,16 @@ export function milestoneViewLines(view: StatusView): string[] {
         `${n(r.startable)} ${n(r.done)} ${n(r.dropped)}`,
     ),
   ];
+}
+
+/**
+ * #3464: the object a run that ends early prints — an argument refusal (2) or a
+ * thrown error (1) — so stdout holds one object on every exit. Sections read
+ * before the end stay as read; the rest say they were not.
+ */
+export function endedJson(view: StatusView, exit: number, reason: string): string {
+  view.run = { exit, reason };
+  return statusJson(view);
 }
 
 /** What `--json` prints: the object itself, nothing derived a second time. */
