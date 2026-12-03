@@ -1207,14 +1207,25 @@ export function unrecognisedSecurityWorkflow(text: string): string | null {
   const lines = text.split(/\r?\n/);
   const has = (re: RegExp) => lines.some(l => re.test(l));
   const missing: string[] = [];
-  if (!(lines[0] ?? "").startsWith("# Managed by rungate")) missing.push("the managed-file header on its first line");
-  if (!has(/^ {2}pull_request:\s*$/)) missing.push("a `pull_request:` trigger");
+  // The scaffold stamps `# generated-sha: <hex>` above the header, so the header is the first line after it.
+  const first = lines.find(l => !/^# generated-sha: [0-9a-f]+\s*$/.test(l)) ?? "";
+  if (!first.startsWith("# Managed by rungate")) missing.push("the managed-file header on its first line");
+  // The whole `pull_request:` block must be the generated one: types only, no branch filter,
+  // and the generated event list, or the required result never reports on some pull requests.
+  const pr = lines.findIndex(l => /^ {2}pull_request:\s*$/.test(l));
+  if (pr < 0) missing.push("a `pull_request:` trigger");
+  else {
+    const block: string[] = [];
+    for (let i = pr + 1; i < lines.length && /^( {3,}\S|\s*#|\s*$)/.test(lines[i]); i++) if (!/^\s*(#|$)/.test(lines[i])) block.push(lines[i].trim());
+    if (block.length !== 1 || block[0] !== "types: [opened, synchronize, reopened, edited]") missing.push("the generated `pull_request:` block (types: [opened, synchronize, reopened, edited] and nothing else)");
+  }
+  if (!has(/^ {2}merge_group:\s*$/)) missing.push("a `merge_group:` trigger");
   if (!has(new RegExp(`^ {2}${SECURITY_REVIEW_JOB}:\\s*$`))) missing.push(`the \`${SECURITY_REVIEW_JOB}:\` job`);
   if (!has(/^\s*- uses: github\/codeql-action\/init@\S+/)) missing.push("the codeql-action/init step");
   if (!has(/^\s*- uses: github\/codeql-action\/analyze@\S+/)) missing.push("the codeql-action/analyze step");
   // A filter or a condition can make the check skip a pull request, so the
   // required `CodeQL` result would never report there.
-  const forbidden = lines.filter(l => /^\s*(paths|paths-ignore|branches-ignore|if)\s*:/.test(l)).map(l => l.trim().split(":")[0]);
+  const forbidden = lines.filter(l => /^\s*(- )?(paths|paths-ignore|branches-ignore|if|continue-on-error)\s*:/.test(l)).map(l => l.trim().replace(/^- /, "").split(":")[0]);
   const problems = [
     ...missing.map(m => `lacks ${m}`),
     ...[...new Set(forbidden)].map(k => `carries a \`${k}:\` key the generated file never has`),
