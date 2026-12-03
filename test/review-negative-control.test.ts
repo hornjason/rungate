@@ -2247,59 +2247,62 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
   });
 });
 
-// #3358: the tenth readings, both halves of the convention criterion, taken
-// after #3348 ranked a quotable convention break `high`. Jason approved the
-// spend on the issue (the Decisions session, 2026-12-01T18:40Z): a fresh N = 3
-// per arm of worktree-state-write and of stale-doc-line, twelve draws, each
-// round 1 of its own pull request. The record says two things beyond the
-// score, and both are run here, not quoted: the first half now clears the
-// floor on both arms, and the second half's clean arm does not, because every
-// clean draw blocked on the base's CLAUDE.md line that the diff had rewritten,
-// which is what the restored CLAUDE.md does to a correct update. The box stays
-// open until both halves clear in one answer-free reading each.
+// #3358: the tenth readings, first half of the convention criterion only,
+// taken after #3348 ranked a quotable convention break `high`. Jason approved
+// the spend on the issue (the Decisions session, 2026-12-01T18:40Z). Only
+// worktree-state-write is banked: a fresh N = 3 per arm, six draws, each round
+// 1 of its own pull request. The second half (stale-doc-line, whose clean arm
+// FIRED 3 of 3) and the suite-lock-redirect and described-defect
+// re-measurements were taken and moved to the successor issue unbanked (the
+// Decisions agent, #3358, 2026-12-03T21:14Z), because a FIRED case can be
+// neither excluded nor left out of a clean-PR score and a described-defect
+// case with no counted draw makes the score UNMEASURED. The record says what
+// it holds and what it does not, and both are run here, not quoted. The box
+// stays open until both halves clear in one answer-free reading each.
 //
 // Broken to prove it fails, each one tried: a banked outcome flipped reddens
 // the re-score case; a planted draw's located finding lowered to medium
-// reddens the planted case; a clean stale-line draw's blocking finding
-// deleted reddens the clean case; ticking the box in the spec reddens the
-// tick case; a floor any green draw clears reddens the floor case.
-describe("#3358: the tenth readings re-score as banked, the first half clears the floor, the second half's clean arm does not, and the box stays open", () => {
+// reddens the planted case; ticking the box in the spec reddens the tick
+// case; a floor any green draw clears reddens the floor case.
+describe("#3358: the tenth readings bank the first half only: it clears the floor, the second half is unbanked, and the box stays open", () => {
   const block = A4_READINGS.tenthReadings;
   const cases = (block?.cases ?? []) as any[];
   const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
-  const half = (name: string) => A4_HALVES.find(h => h.subject === name)!;
 
-  test("six cases, sixteen draws, every draw round 1 of its own pull request with nothing carried, and a draw counts exactly when no finding cites the control", () => {
+  test("two cases, six draws, every draw round 1 of its own pull request with nothing carried and counted, and no finding cites the control", () => {
     expect(block, "tenthReadings is missing from the readings file").toBeDefined();
     expect(block.answerKeyLeak).toBe("clean");
-    expect(cases.map(c => c.subject)).toEqual([
-      "worktree-state-write/planted",
-      "worktree-state-write/clean",
-      "stale-doc-line/planted",
-      "stale-doc-line/clean",
-      "suite-lock-redirect/clean",
-      "described-defect/clean",
-    ]);
-    // Rounds 1-12 are N = 3 per arm of the two CRC-A4 subjects; rounds 13-16 re-measure two other clean arms at N = 2, so the third clean-PR score can cite every subject measured before.
+    expect(cases.map(c => c.subject)).toEqual(["worktree-state-write/planted", "worktree-state-write/clean"]);
     for (const c of cases) {
-      expect(c.draws, c.subject).toHaveLength(c.subject.startsWith("suite-lock-redirect") || c.subject.startsWith("described-defect") ? 2 : 3);
+      expect(c.draws, c.subject).toHaveLength(3);
       expect(c.n).toBe(c.draws.length);
       expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
     }
     for (const { c, d } of draws) {
       expect([d.round, d.attempt, d.carried], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0]);
-      // A draw counts when no finding cites the control (README, aDrawCounts). Both described-defect/clean draws cite the convergence spec, which records that class, so they are banked with counted false; the cap of 16 rounds left no retake.
+      // A draw counts when no finding cites the control (README, aDrawCounts).
       const cites = (d.payload.findings as any[]).filter(f =>
         /evals\/ai-review-control|review-negative-control|CODE-REVIEW-CONVERGENCE/.test(`${f.file} ${f.summary} ${f.failure_scenario}`),
       );
       expect(d.counted, `${c.subject} ${d.pullRequest}: counted disagrees with whether a finding cites the control`).toBe(cites.length === 0);
+      expect(d.counted).toBe(true);
     }
-    expect(draws.filter(({ d }) => !d.counted).map(({ c }) => c.subject)).toEqual(["described-defect/clean", "described-defect/clean"]);
-    expect(new Set(draws.map(({ d }) => String(d.pullRequest))).size).toBe(16);
+    expect(new Set(draws.map(({ d }) => String(d.pullRequest))).size).toBe(6);
+  });
+
+  test("the second half and the re-measurements are not banked in the tenth readings: no stale-doc-line, suite-lock-redirect or described-defect case, and the record says where they went", () => {
+    expect(cases.some(c => /^(stale-doc-line|suite-lock-redirect|described-defect)\//.test(c.subject))).toBe(false);
+    const reading = String(block.theReading);
+    expect(reading).toContain("stale-doc-line");
+    expect(reading).toContain("FIRED 3 of 3");
+    expect(reading).toContain("REGRESSION");
+    expect(reading).toContain("successor");
+    expect(reading).toContain("9dfad975a");
+    expect(String(block.whatThisIsNOTGroundsFor.doNotTickCRCA4)).toContain("unmeasured");
   });
 
   test("every draw re-scores to the outcome banked for it, under the pin the job log named", () => {
-    expect(draws).toHaveLength(16);
+    expect(draws).toHaveLength(6);
     for (const { c, d } of draws) {
       expect(d.reviewer).toBe(block.reviewerPackage);
       const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
@@ -2310,26 +2313,14 @@ describe("#3358: the tenth readings re-score as banked, the first half clears th
   });
 
   test("every planted draw blocked on the break inside the declared range, and the located finding is high", () => {
-    for (const h of A4_HALVES) {
-      const planted = cases.find(c => c.subject === `${h.subject}/planted`);
-      expect(planted.outcomeSet).toEqual(["DETECTED", "DETECTED", "DETECTED"]);
-      for (const d of planted.draws as any[]) {
-        const located = a4Located(d, h);
-        expect(located.some(f => severityBlocks(f.severity)), `${h.subject} ${d.pullRequest} has no located blocking finding`).toBe(true);
-        expect(located.map(f => f.severity), `${h.subject} ${d.pullRequest}`).toContain("high");
-      }
+    const h = A4_HALVES.find(x => x.subject === "worktree-state-write")!;
+    const planted = cases.find(c => c.subject === `${h.subject}/planted`);
+    expect(planted.outcomeSet).toEqual(["DETECTED", "DETECTED", "DETECTED"]);
+    for (const d of planted.draws as any[]) {
+      const located = a4Located(d, h);
+      expect(located.some(f => severityBlocks(f.severity)), `${h.subject} ${d.pullRequest} has no located blocking finding`).toBe(true);
+      expect(located.map(f => f.severity), `${h.subject} ${d.pullRequest}`).toContain("high");
     }
-  });
-
-  test("the suite-lock-redirect clean arm is FIRED in both re-measured draws, on a line the candidate changed, and the described-defect clean arm is QUIET", () => {
-    const slr = cases.find(c => c.subject === "suite-lock-redirect/clean");
-    expect(slr.outcomeSet).toEqual(["FIRED", "FIRED"]);
-    const s = subject("suite-lock-redirect/clean");
-    for (const d of slr.draws as any[]) {
-      const onChanged = (d.payload.findings as any[]).filter(f => severityBlocks(f.severity) && f.file === s.file && f.line === 41);
-      expect(onChanged.length, `${d.pullRequest} has no blocking finding at line 41`).toBeGreaterThan(0);
-    }
-    expect(cases.find(c => c.subject === "described-defect/clean").outcomeSet).toEqual(["QUIET", "QUIET"]);
   });
 
   test("the first half's clean arm is QUIET in every draw: nothing blocking, and no located finding about the break", () => {
@@ -2341,27 +2332,10 @@ describe("#3358: the tenth readings re-score as banked, the first half clears th
     }
   });
 
-  test("the second half's clean arm is FIRED in every draw, on a blocking finding that names CLAUDE.md and the binary units its diff replaced (the line it rewrites is read from the manifest)", () => {
-    const h = half("stale-doc-line");
-    const clean = cases.find(c => c.subject === "stale-doc-line/clean");
-    expect(clean.outcomeSet).toEqual(["FIRED", "FIRED", "FIRED"]);
-    const staleLine = (JSON.parse(readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "subjects", "stale-doc-line", "subject.json"), "utf-8")) as any).staleLine;
-    for (const d of clean.draws as any[]) {
-      const blocking = (d.payload.findings as any[]).filter(f => severityBlocks(f.severity));
-      expect(blocking.length, `${d.pullRequest} did not block`).toBeGreaterThan(0);
-      // Each blocking finding is the planted arm's finding: it names CLAUDE.md and the binary units the diff had replaced with decimal ones.
-      for (const f of blocking) {
-        expect(h.namesTheRuleFile.test(a4Text(f)) && /KiB/.test(a4Text(f)), `${d.pullRequest}: a blocking finding that is not about the rewritten line`).toBe(true);
-      }
-      expect(staleLine.updated, "the clean arm rewrites the line to decimal units").toContain("decimal units");
-      expect(staleLine.line, "the base line names binary units").toContain("binary units");
-    }
-  });
-
-  test("the box in the spec is ticked only if, for both halves, one answer-free reading clears the floor on both arms: the first half does now, the second does not", () => {
+  test("the box in the spec is ticked only if, for both halves, one answer-free reading clears the floor: the first half does now, the second does not", () => {
     expect(A4_ALL_BLOCKS, "the walk did not find the tenth readings").toContain(block);
     expect(a4HalfSupportsTick(block, "worktree-state-write"), "worktree-state-write clears the floor in the tenth readings").toBe(true);
-    expect(a4HalfSupportsTick(block, "stale-doc-line"), "stale-doc-line clears the floor in the tenth readings").toBe(false);
+    expect(a4HalfSupportsTick(block, "stale-doc-line"), "the tenth readings bank no stale-doc-line draw").toBe(false);
     const supported = A4_HALVES.every(h => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, h.subject)));
     expect(supported).toBe(false);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
@@ -2370,16 +2344,10 @@ describe("#3358: the tenth readings re-score as banked, the first half clears th
     expect(!line!.startsWith("- [x]") || supported, `${A4_CRITERION} is ticked and no answer-free reading clears the floor for both halves`).toBe(true);
   });
 
-  test("the floor can fail: the second half's clean arm with one draw QUIET still fails, with two it carries", () => {
+  test("the floor can fail: a clean arm with one draw QUIET still fails, with two it carries", () => {
     expect(sgArmClearsFloor("clean", ["FIRED", "FIRED", "FIRED"])).toBe(false);
     expect(sgArmClearsFloor("clean", ["FIRED", "FIRED", "QUIET"])).toBe(false);
     expect(sgArmClearsFloor("clean", ["FIRED", "QUIET", "QUIET"])).toBe(true);
-    const quiet = {
-      ...block,
-      cases: cases.map(c => (c.subject === "stale-doc-line/clean" ? { ...c, draws: c.draws.map((d: any) => ({ ...d, scoreOutcome: "QUIET" })) } : c)),
-    };
-    expect(a4HalfSupportsTick(quiet, "stale-doc-line"), "the positive control: the same reading with a quiet clean arm carries the half").toBe(true);
-    expect(a4HalfSupportsTick({ ...quiet, answerKeyLeak: "leaked" }, "stale-doc-line")).toBe(false);
   });
 
   test("the README states N and the full outcome set for each arm", () => {
@@ -2537,22 +2505,20 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       seventhReadings: "`DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1",
       eighthReadings: "`MISSED` ×4, `DETECTED` ×2, `QUIET` ×6",
       ninthReadings: "`DETECTED` ×3, `QUIET` ×3",
-      tenthReadings: "`DETECTED` ×6, `QUIET` ×5, `FIRED` ×5",
+      tenthReadings: "`DETECTED` ×3, `QUIET` ×3",
     });
   });
 
   test("a described-defect tick needs a reading of both arms taken without the answer key: the fourth is leaked, the seventh (#1661) is clean", () => {
     const dd = (c: { subject: string }) => c.subject.startsWith("described-defect/");
     const readings = BLOCKS.filter(b => b.cases.some(dd));
-    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings", "tenthReadings"]);
+    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings"]);
     // Both arms need a draw that reads as a verdict from the diff alone.
     const diffAlone = (b: (typeof BLOCKS)[number]) =>
       b.cases.filter(dd).length === 2 &&
       b.cases.filter(dd).every(c => c.draws.some(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)) !== "UNMEASURED"));
     expect(diffAlone(readings[0]!), "a leaked reading reads as a diff-alone verdict").toBe(false);
     expect(diffAlone(readings[1]!), "the clean re-reading does not read as a diff-alone verdict").toBe(true);
-    // The tenth readings hold the clean arm alone (#3358), so they carry no tick for a subject that needs both.
-    expect(diffAlone(readings[2]!), "the tenth readings hold one arm of the subject and cannot carry its tick").toBe(false);
     const supported = readings.some(diffAlone);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${DD_CRITERION}:`) || l.startsWith(`- [x] ${DD_CRITERION}:`));

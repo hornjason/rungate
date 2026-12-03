@@ -234,19 +234,10 @@ export const CLEAN_PR_SCORE_PLAN: readonly CleanPrPlannedScore[] = [
         subject: "intent-gap/clean",
         why: "Taken 2026-12-01 for CRC-B1 (#3205), answer-free, by the same reviewer (rungate@0.8.51), on a subject this entry does not measure. All three draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean, suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry this subject for the first time.",
       },
-    ],
-  },
-  {
-    cites: [
-      { block: "tenthReadings", subject: WSW },
-      { block: "tenthReadings", subject: "stale-doc-line/clean" },
-      { block: "tenthReadings", subject: SLR },
-    ],
-    excluded: [
       {
         block: "tenthReadings",
-        subject: "described-defect/clean",
-        why: "Taken 2026-12-01 for CRC-A4 (#3358), answer-free. Both draws re-score QUIET and are banked uncounted, because each cites the convergence spec, so the case holds no counted draw and measures nothing (ADR-044).",
+        subject: WSW,
+        why: "Taken 2026-12-01 for CRC-A4 (#3358), answer-free, the first half only: the second half and the suite-lock-redirect and described-defect re-measurements are not banked (the Decisions agent, #3358, 2026-12-03). All three draws re-score QUIET. An entry citing it must also re-measure suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry it.",
       },
     ],
   },

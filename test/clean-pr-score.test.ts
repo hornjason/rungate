@@ -185,7 +185,7 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
   // #1661, option B: the re-reading Jason approved on 2026-11-30, cut without the answer key.
   test("the second recorded score is the 2026-11-30 reading without the answer key: FIRST, and it sets the floor", () => {
     const history = readRecordedCleanPrScores();
-    expect(history).toHaveLength(3);
+    expect(history).toHaveLength(2);
     const second = history[1]!;
     expect([second.takenOn, second.answerKeyLeak]).toEqual(["2026-11-30", "clean"]);
     // #3194: the one FIRED draw (#3186) offered no remedy, so whether it would
@@ -195,13 +195,13 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
       { subject: SLR, draws: 2, quiet: 1, fired: 1, unmeasured: 0, harmful: 0, harmUnmeasured: 1 },
       { subject: "described-defect/clean", draws: 2, quiet: 2, fired: 0, unmeasured: 0, harmful: 0, harmUnmeasured: 0 },
     ]);
-    const reading = readCleanPrHistory(history.slice(0, 2));
+    const reading = readCleanPrHistory(history);
     expect([reading.verdict, reading.passed]).toEqual(["FIRST", true]);
     const detail = reading.detail.join("\n");
     expect(detail).toContain(`${SLR}: FIRED 1 of 2`);
     expect(detail).toContain("not compared, answer key leaked: 2026-10-24");
     // Compared against the leaked score, the same reading is a REGRESSION: that is the comparison option B refuses.
-    const asIfClean = history.slice(0, 2).map((s, i) => (i === 0 ? { ...s, answerKeyLeak: "clean" as const } : s));
+    const asIfClean = history.map((s, i) => (i === 0 ? { ...s, answerKeyLeak: "clean" as const } : s));
     const measuredAgainstTheLeak = readCleanPrHistory(asIfClean);
     expect(measuredAgainstTheLeak.verdict).toBe("REGRESSION");
     expect(measuredAgainstTheLeak.detail.join("\n")).toContain(`${SLR}: FIRED 0 of 2 → 1 of 2 — ROSE`);
@@ -209,7 +209,7 @@ describe("#1661: the recorded clean-PR score is read, in CI", () => {
 
   test("the score file says which entries could see the answer key, in each entry and in its `what`", () => {
     const committed = JSON.parse(COMMITTED) as { what: string; scores: Json[] };
-    expect(committed.scores.map(s => s.answerKeyLeak)).toEqual(["leaked", "clean", "clean"]);
+    expect(committed.scores.map(s => s.answerKeyLeak)).toEqual(["leaked", "clean"]);
     expect(committed.what).toContain("only an entry labelled clean is compared");
     expect(committed.what).toContain("answerKeyLeak");
   });
@@ -264,10 +264,10 @@ describe("#3060: the score file is the scorer's output, and CI compares it byte 
   test("`run.ts clean-pr-scores` checks the committed file and prints the verdict; it fails on a difference", () => {
     const r = spawnSync("bun", ["evals/ai-review-control/run.ts", "clean-pr-scores"], { cwd: REPO, encoding: "utf-8" });
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("answer key clean, each subject against the lowest FIRED rate measured before it");
+    expect(r.stdout).toContain("answer key clean, the first entry that can be compared");
     // The scorer's output names the score that could see the answer key, not only the file.
     expect(r.stdout).toContain("not compared, answer key leaked: 2026-10-24");
-  }, 30_000);
+  });
 });
 
 describe("#3060: the readings file is parsed with repeated keys refused, then read against a closed schema", () => {
@@ -401,6 +401,7 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
       ["eighthReadings", WSW, 3, 3, 0, 0, 0],
       ["eighthReadings", "stale-doc-line/clean", 3, 3, 0, 0, 0],
       ["ninthReadings", "intent-gap/clean", 3, 3, 0, 0, 0], // #3205: read for CRC-B1, measures no subject this entry does.
+      ["tenthReadings", WSW, 3, 3, 0, 0, 0], // #3358: the first half only; the rest is not banked, so it cannot be its own entry.
     ]);
   });
 
@@ -950,8 +951,7 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
 
   test("the reader prints the count for the latest score, with the reason a FIRED draw's harm is UNMEASURED", () => {
     const detail = readCleanPrHistory(readRecordedCleanPrScores()).detail.join("\n");
-    expect(detail).toContain(`${SLR}: harmful 0 of 0 FIRED draws measured; 2 FIRED draws' harm UNMEASURED`);
-    expect(detail).toContain("stale-doc-line/clean: harmful 2 of 2 FIRED draws measured; 1 FIRED draw's harm UNMEASURED");
+    expect(detail).toContain(`${SLR}: harmful 0 of 0 FIRED draws measured; 1 FIRED draw's harm UNMEASURED`);
     expect(detail).toContain(`${WSW}: harmful 0 of 0 FIRED draws measured`);
     expect(detail).toContain("no remedy offered");
   });
@@ -971,8 +971,8 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
  * HARMLESS, and one that cannot be run is `harmUnmeasured`, never zero.
  *
  * What the tick does NOT say, and the spec's status line must keep saying:
- * the recorded harm count is measured on `stale-doc-line/clean` only (the
- * tenth readings) and UNMEASURED on every other FIRED draw, not a measured zero.
+ * no banked draw carries a remedy, so the recorded harm count is UNMEASURED
+ * on every FIRED draw, not a measured zero.
  */
 describe("CRC-M7: the control counts the harm, and the spec says counted and what is not yet measured", () => {
   const spec = readFileSync(join(REPO, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");

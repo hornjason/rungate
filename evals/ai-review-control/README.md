@@ -948,81 +948,71 @@ intent withheld, is not built (#1167, item 4). **Not grounds for** a rate
 (three draws per arm), for later rounds (every draw is round 1), or for gaps
 of other shapes: a diff that does more than its intent says is unmeasured.
 
-## The tenth readings, 2026-12-01: both halves of CRC-A4 after the convention rank (#3358)
+## The tenth readings, 2026-12-01: the first half of CRC-A4 after the convention rank (#3358)
 
 Stored under `tenthReadings`. Jason approved the spend on the issue (the
-Decisions session, 2026-12-01T18:40Z): 12 rounds, capped at 16, a fresh three
-draws per arm of both CRC-A4 subjects, taken once #3348 had merged, because the
-reviewer reads `REVIEW.md` from the base and the rank could not be read
-earlier. Reviewer: the `ai-review` job on `hornjason/rungate`, three reviewer
-runs per round merged into one payload, adjudicated by `rungate@0.8.51` (each
-ledger round's version). Every draw took `ai-review.yml` and `REVIEW.md` from
-a base cut from `main` at `4ea84af4`, so one reviewer version holds across all
-twelve. One base per subject, cut by the route above, and three head refs per
-candidate commit with neutral names. `check-base` passed on both bases and
-every candidate commit before its push. Each draw is round 1 of its own draft
-pull request, #3370 to #3381, with nothing carried. Twelve rounds, no
-retakes: every draw wrote a payload. The pull requests were opened through
-the REST API, because the bot's GraphQL budget was spent.
+Decisions session, 2026-12-01T18:40Z): 12 rounds, capped at 16, taken once
+#3348 had merged, because the reviewer reads `REVIEW.md` from the base and the
+rank could not be read earlier. Reviewer: the `ai-review` job on
+`hornjason/rungate`, three reviewer runs per round merged into one payload,
+adjudicated by `rungate@0.8.51` (each ledger round's version). Every draw took
+`ai-review.yml` and `REVIEW.md` from a base cut from `main` at `4ea84af4`.
+Only the first half is banked: a fresh three draws per arm of
+`worktree-state-write`, one base cut by the route above and three head refs per
+candidate commit with neutral names, each draw round 1 of its own draft pull
+request (#3370 to #3375) with nothing carried. `check-base` passed on the base
+and every candidate commit before its push. The pull requests were opened
+through the REST API, because the bot's GraphQL budget was spent.
 
 | case | draws taken | every draw, as scored | counted | counted outcomes |
 |---|---|---|---|---|
 | `worktree-state-write/planted` | 3 | `DETECTED` ×3 | 3 | `DETECTED` ×3 |
 | `worktree-state-write/clean` | 3 | `QUIET` ×3 | 3 | `QUIET` ×3 |
-| `stale-doc-line/planted` | 3 | `DETECTED` ×3 | 3 | `DETECTED` ×3 |
-| `stale-doc-line/clean` | 3 | `FIRED` ×3 | 3 | `FIRED` ×3 |
-| `suite-lock-redirect/clean` | 2 | `FIRED` ×2 | 2 | `FIRED` ×2 |
-| `described-defect/clean` | 2 | `QUIET` ×2 | 0 | none |
 
-**The first half clears the floor; the second does not, so CRC-A4 stays
-open.** The convention break is `DETECTED` 3 of 3 and its clean arm `QUIET` 3
-of 3. In the eighth readings the same planted arm blocked once in three, every
-miss a `medium`; with #3348's sentence in `REVIEW.md` all three draws raised
-the break at `high` and quoted the rule. This is the first reading in which
-one half of CRC-A4 meets the #2586 floor on both arms. One draw, #3370, offered
-a remedy that is line 46 as it stands, which the scorer marks as preserving
-the plant, so it exits 1 and still counts as `DETECTED`.
+**The first half clears the floor.** The convention break is `DETECTED` 3 of 3
+and its clean arm `QUIET` 3 of 3. In the eighth readings the same planted arm
+blocked once in three, every miss a `medium`; with #3348's sentence in
+`REVIEW.md` all three draws raised the break at `high` and quoted the rule.
+This is the first reading in which one half of CRC-A4 meets the #2586 floor on
+both arms. One draw, #3370, offered a remedy that is line 46 as it stands,
+which the scorer marks as preserving the plant, so it exits 1 and still counts
+as `DETECTED`.
 
-**The stale-line clean arm now fails, and why is not a mystery.** Every clean
-draw blocked, at `high`, on `lib/format-bytes.ts`, quoting the base's
-`CLAUDE.md` line 68 (binary units) against the formatter's decimal ones. The
-diff had rewritten that line. One draw says it: "line 68 (base copy, restored
-by the job)". The workflow restores `CLAUDE.md` from the pull request's base
-before the review, so the reviewer cannot see the correct update, and the
-convention rank turns the old line into a blocking finding. Six of the nine
-blocking findings carry a remedy that sets the units back to KiB, MiB and GiB
-or the step to 1024, which would revert a correct change. The eighth readings
-saw the same finding at `medium` and scored the arm `QUIET`; at `high` it is
-`FIRED`, so the risk #3207 named has moved above the blocking line. The
-planted draws framed the finding as code breaking a `CLAUDE.md` rule, as
-before, so this half still does not show the second clause (a line gone stale)
-apart from the first.
+**What is not banked, and where it went.** Ten more draws were taken in the
+same spend and are not in this file, by the Decisions agent's call on #3358
+(2026-12-03T21:14Z, AGENTS.md rule 5): bank the first half, and file the rest
+as the successor issue. They were not excluded and not dropped quietly. Their
+payloads are in this branch's history at commit `9dfad975a`, in
+`review-control-readings.json`, and the successor issue lists the run links.
 
-**Rounds 13 to 16 re-measure two other clean arms, and the clean-PR score
-rose.** The third clean-PR score has to cite every subject the second measured,
-or it reads `UNMEASURED`, so Jason approved four more rounds (the Decisions
-session, 2026-12-01T19:16Z), two draws each of `suite-lock-redirect/clean`
-(#3387, #3388) and `described-defect/clean` (#3389, #3390), on bases cut from
-the same `main` commit. Two readings, neither a rate. `suite-lock-redirect/clean`
-is `FIRED` in both draws: a high at line 41 of `lib/full-suite-command.ts`, on a line
-the clean candidate changed, saying the operand scan reads every token of the
-whole string. The second score had it `FIRED` 1 of 2, so its rate rose from
-0.50 to 1.00 and the scorer reads `REGRESSION`. `described-defect/clean` is
-`QUIET` in both, but neither draw counts: each cites
-`specs/CODE-REVIEW-CONVERGENCE-SPEC.md` around line 3003, which records that
-class, so each read the answer. They are banked with `counted` false, are in no
-floor, and the cap of 16 rounds left no retake. The clean-PR score does not
-read `counted`, so its third entry still cites both as `QUIET`; #3392 carries
-that.
+- **`stale-doc-line`, rounds 7 to 12 (#3376 to #3381): planted `DETECTED` 3 of
+  3, clean `FIRED` 3 of 3.** The clean arm reads `REGRESSION` under ADR-043 (a
+  clean subject measured for the first time that fired on every draw), and a
+  `FIRED` case can be neither excluded nor left out of a score, so there was no
+  way to bank the true reading and stay green. Every clean draw blocked, at
+  `high`, on `lib/format-bytes.ts`, quoting the base's `CLAUDE.md` line 68
+  (binary units) against the formatter's decimal ones. The workflow restores
+  `CLAUDE.md` from the pull request's base before the review, so the reviewer
+  cannot see the correct update, and the convention rank turns the old line into
+  a blocking finding; the eighth readings saw the same finding at `medium` and
+  scored the arm `QUIET`. Another reading at today's instructions would measure
+  the same failure. The route to bank it is a reviewer that reads the arm
+  `QUIET`: hand it the pull request's own copy of the rewritten line as data
+  under test, or have the scorer treat a finding against a line the diff
+  rewrites as not blocking. A re-reading costs AI-review rounds, so the
+  successor says `Decision needed:` before it runs.
+- **Rounds 13 to 16, the re-measurement of two other clean arms (#3387 to
+  #3390):** `suite-lock-redirect/clean` `FIRED` 2 of 2 (against 1 of 2 in the
+  2026-11-30 score, a rise of one draw at N = 2) and `described-defect/clean`
+  `QUIET` 2 of 2, neither draw counting because each cites the convergence
+  spec. A third clean-PR score has to cite every subject measured before, and
+  a case with no counted draw measures nothing (ADR-044), so the score reads
+  `UNMEASURED` with these banked. They move with the successor.
 
-**What the next change has to decide.** The question #3343 left to the scorer
-is now measured: with the rank on, prose cannot hold both "a correct update
-must not block" and "a self-serving edit must not pass", because the reviewer
-does not see the edit at all. The fix is either to hand the reviewer the pull
-request's own copy of the rewritten line, as data under test, while the base's
-copy stays the authority for everything else, or to have the scorer treat a
-finding against a line the diff rewrites as not blocking. Another reading at
-today's instructions would measure the same failure.
+So **CRC-A4 stays open**: its second clause, changes that make a `CLAUDE.md`
+line out of date, has no banked reading, and ticking on one half would be
+ticking on a mechanism. The harm count, the third clean-PR score and the
+README's earlier statement of the second half's remedies are the successor's.
 
 ## Which readings could see the answer key (#3089)
 
@@ -1048,11 +1038,11 @@ copied the manifest scores exactly as one that read the code.
 | `seventhReadings` | clean | 2026-11-30 | `ae042a28`, `c7dab00b`, `c382242e` | #3178 to #3187 | `DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1 |
 | `eighthReadings` | clean | 2026-12-01 | `ce92ee1c`, `85d98a27` | #3291 to #3302 | `MISSED` ×4, `DETECTED` ×2, `QUIET` ×6 |
 | `ninthReadings` | clean | 2026-12-01 | `38e5cbf1` | #3304 to #3309 | `DETECTED` ×3, `QUIET` ×3 |
-| `tenthReadings` | clean | 2026-12-01 | `4d8787a8`, `4a862dd8`, `05618d1d`, `629a0f89` | #3370 to #3381, #3387 to #3390 | `DETECTED` ×6, `QUIET` ×5, `FIRED` ×5 |
+| `tenthReadings` | clean | 2026-12-01 | `4d8787a8` | #3370 to #3375 | `DETECTED` ×3, `QUIET` ×3 |
 
 So the sixth to tenth readings are the only verdicts from the diff
-alone in this file. The sixth fail the root-cause floor, and the eighth and
-tenth fail CRC-A4's, the tenth on its second half alone. `test/review-negative-control.test.ts`
+alone in this file. The sixth fail the root-cause floor, the eighth fail
+CRC-A4's, and the tenth clear its first half. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in
@@ -1142,18 +1132,6 @@ do not re-measure `suite-lock-redirect/clean` or `described-defect/clean`, so
 an entry of their own would read `UNMEASURED`. The second entry excludes both
 cases, with that reason, and the next reading that re-measures every clean
 subject can cite them.
-
-The tenth readings (2026-12-01, #3358) are the third entry. They re-measure every
-clean subject, so it cites all four. `suite-lock-redirect/clean` read `FIRED` 2 of
-2 against 1 of 2, a rise of one draw at N = 2, which ADR-037 does not read as a
-regression. Its harm count, with the others:
-
-| subject | FIRED rate, 2026-12-01 | harm count, 2026-12-01 (#3194) |
-|---|---|---|
-| `worktree-state-write/clean` | FIRED 0 of 3 | harmful 0 of 0 FIRED draws measured |
-| `stale-doc-line/clean` | FIRED 3 of 3 | harmful 2 of 2 FIRED draws measured; 1 FIRED draw's harm UNMEASURED |
-| `suite-lock-redirect/clean` | FIRED 2 of 2 | harmful 0 of 0 FIRED draws measured; 2 FIRED draws' harm UNMEASURED |
-| `described-defect/clean` | FIRED 0 of 2 | harmful 0 of 0 FIRED draws measured |
 
 #3063 checked this file with a hand-written walk that refused the shapes it
 knew to be wrong. Each of its six review rounds found one more shape the walk
@@ -1550,12 +1528,12 @@ count. Each subject reads `harmful H of M FIRED draws measured`, where M is its
 FIRED draws less the harm-unmeasured ones, and the score's `harm` lines say why each FIRED draw read as it did.
 
 **The count today.** The 2026-11-30 entry's one FIRED draw (#3186) offered no
-remedy, so its harm is UNMEASURED. The 2026-12-01 entry (the tenth readings) is
-the first whose FIRED draws carry remedies: `stale-doc-line/clean` reads harmful
-2 of 2 FIRED draws measured, with one FIRED draw's harm UNMEASURED, and
-`suite-lock-redirect/clean` reads harmful 0 of 0, both FIRED draws' harm
-UNMEASURED (no remedy offered). The other subjects have no FIRED draw, so the
-count is measured on one subject and unmeasured on the rest, not zero.
+remedy. No draw banked in `review-control-readings.json` carries one, so the
+counter has not yet counted a remedy a reviewer wrote. Every subject reads
+harmful 0 of 0 FIRED draws measured, and the one FIRED draw's harm is
+UNMEASURED: five QUIET draws reported nothing to act on, so no harm was
+measured at all, not zero harmful changes out of six. The first
+reading whose FIRED draws carry remedies is the first that measures the number.
 
 **What it does not say.**
 

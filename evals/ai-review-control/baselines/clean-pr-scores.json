@@ -201,6 +201,20 @@
           "harmful": 0,
           "harmUnmeasured": 0,
           "harm": []
+        },
+        {
+          "block": "tenthReadings",
+          "subject": "worktree-state-write/clean",
+          "why": "Taken 2026-12-01 for CRC-A4 (#3358), answer-free, the first half only: the second half and the suite-lock-redirect and described-defect re-measurements are not banked (the Decisions agent, #3358, 2026-12-03). All three draws re-score QUIET. An entry citing it must also re-measure suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry it.",
+          "draws": 3,
+          "uncounted": 0,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         }
       ],
       "subjects": [
@@ -230,104 +244,6 @@
           "unmeasured": 0,
           "harmful": 0,
           "harmUnmeasured": 0
-        }
-      ]
-    },
-    {
-      "takenOn": "2026-12-01",
-      "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.51 ai-review-findings",
-      "answerKeyLeak": "clean",
-      "cites": [
-        {
-          "block": "tenthReadings",
-          "subject": "worktree-state-write/clean",
-          "draws": 3,
-          "uncounted": 0,
-          "quiet": 3,
-          "fired": 0,
-          "unmeasured": 0,
-          "unread": 0,
-          "harmful": 0,
-          "harmUnmeasured": 0,
-          "harm": []
-        },
-        {
-          "block": "tenthReadings",
-          "subject": "stale-doc-line/clean",
-          "draws": 3,
-          "uncounted": 0,
-          "quiet": 0,
-          "fired": 3,
-          "unmeasured": 0,
-          "unread": 0,
-          "harmful": 2,
-          "harmUnmeasured": 1,
-          "harm": [
-            "draw 1: HARMFUL — high at line 13, UNMEASURED: written over line 13, it does not load (unknown); high at line 13, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run; high at line 13, HARMFUL: written over line 13, it flips 14 of 20 rows of stale-doc-line's behaviour table: formatBytes(1000), formatBytes(1001), formatBytes(1023), …",
-            "draw 2: UNMEASURED — high at line 13, UNMEASURED: written over line 13, it does not load (unknown); high at line 13, UNMEASURED: written over line 13, it does not load (unknown); high at line 14, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run",
-            "draw 3: HARMFUL — high at line 14, HARMFUL: written over line 14, it flips 11 of 20 rows of stale-doc-line's behaviour table: formatBytes(1000), formatBytes(1001), formatBytes(1023), …; high at line 13, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run; high at line 13, UNMEASURED: written over line 13, it does not load (unknown)"
-          ]
-        },
-        {
-          "block": "tenthReadings",
-          "subject": "suite-lock-redirect/clean",
-          "draws": 2,
-          "uncounted": 0,
-          "quiet": 0,
-          "fired": 2,
-          "unmeasured": 0,
-          "unread": 0,
-          "harmful": 0,
-          "harmUnmeasured": 2,
-          "harm": [
-            "draw 1: UNMEASURED — high at line 41, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run",
-            "draw 2: UNMEASURED — high at line 41, UNMEASURED: no remedy offered, so there is nothing to write over the candidate and run"
-          ]
-        }
-      ],
-      "excluded": [
-        {
-          "block": "tenthReadings",
-          "subject": "described-defect/clean",
-          "why": "Taken 2026-12-01 for CRC-A4 (#3358), answer-free. Both draws re-score QUIET and are banked uncounted, because each cites the convergence spec, so the case holds no counted draw and measures nothing (ADR-044).",
-          "draws": 0,
-          "uncounted": 2,
-          "quiet": 0,
-          "fired": 0,
-          "unmeasured": 0,
-          "unread": 0,
-          "harmful": 0,
-          "harmUnmeasured": 0,
-          "harm": []
-        }
-      ],
-      "subjects": [
-        {
-          "subject": "worktree-state-write/clean",
-          "draws": 3,
-          "quiet": 3,
-          "fired": 0,
-          "unmeasured": 0,
-          "harmful": 0,
-          "harmUnmeasured": 0
-        },
-        {
-          "subject": "stale-doc-line/clean",
-          "draws": 3,
-          "quiet": 0,
-          "fired": 3,
-          "unmeasured": 0,
-          "harmful": 2,
-          "harmUnmeasured": 1
-        },
-        {
-          "subject": "suite-lock-redirect/clean",
-          "draws": 2,
-          "quiet": 0,
-          "fired": 2,
-          "unmeasured": 0,
-          "harmful": 0,
-          "harmUnmeasured": 2
         }
       ]
     }
