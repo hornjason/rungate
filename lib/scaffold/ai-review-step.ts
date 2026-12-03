@@ -2632,8 +2632,8 @@ So answer two questions, and say which one you could not:
     computed the wrong value — not in the narrative.
   - Does the diff reach that line, or only the place where it surfaced? A
     guard added at the point of observation while the producer is untouched
-    is a finding, and a \`high\` one when another caller still reaches the
-    producer.
+    is a finding, and a \`high\` one when THE SEVERITY RULE below
+    applies.
 
 THE SEVERITY RULE, which you apply and do not skip: when the diff guards one
 caller, the producer is untouched, and another caller still reads it, and the
@@ -2643,7 +2643,9 @@ caller that reads a different, correct part of the producer does not count.
 It is not "the other caller lacks a
 fallback" — that frames the defect as the second caller's. Anchor it at the
 producer's line, not at a caller's, and name the producer and the caller that
-still reads it.
+still reads it. Only a finding in a file the diff changes can block: when the
+producer's file is not among the changed files, anchor it at the guard the diff
+added, still \`high\`, and name the producer's file and line in the text.
 
 A cause that is out of scope is a legitimate answer, and the pull request
 should say so. A fix that is silent about its own cause is the finding.`;

@@ -1136,7 +1136,10 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     expect(s).toMatch(/does the diff reach that line, or only the place where it surfaced\?/i);
     expect(s).toMatch(/guard added at the point of observation/i);
     // The earlier paragraph's own severity must agree with the severity rule.
-    expect(s).toMatch(/a `high` one when another caller still reaches the\s+producer/i);
+    expect(s).toMatch(/a `high` one when the severity rule below\s+applies/i);
+    // An anchor outside the changed files is demoted to Pre-existing and never blocks.
+    expect(s).toMatch(/only a finding in a file the diff changes can block/i);
+    expect(s).toMatch(/anchor it at the guard the diff\s+added, still `high`/i);
   });
 
   test("R-7: the severity rule needs the defect to reach the other caller, and a caller of a correct part does not count (#3102)", () => {
