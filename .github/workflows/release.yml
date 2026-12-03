@@ -75,6 +75,12 @@ jobs:
     # v0.8.14 (2026-11-07, green on 24.04) and v0.8.15 (2026-11-14), and 23
     # tests that pass on 24.04 failed there: v0.8.15 published nothing.
     runs-on: "ubuntu-24.04"
+    # CRC-M15 (#3427): the `deprecate` job below runs only when the Contents step
+    # found the served tarball differs from what was packed. Outputs survive a
+    # failed job, which is what lets a failed release hand it the version.
+    outputs:
+      mismatch: ${{ steps.contents.outputs.mismatch }}
+      version: ${{ steps.contents.outputs.version }}
     permissions:
       contents: read
       id-token: write # the OIDC credential npm publish authenticates with
@@ -229,6 +235,13 @@ jobs:
           AILS_API_KEY: ${{ secrets.AILS_API_KEY }}
       - run: bun scripts/typecheck.ts
 
+      # CRC-M15 (#3427): record what `npm pack` will publish, BEFORE the publish.
+      # The Contents step below compares the tarball npm serves with THIS record,
+      # not with the tree as it is by then, so a file rewritten between the two
+      # cannot make a mismatched package read as matching. No registry is read.
+      - name: Record — what npm publish will pack
+        run: bun scripts/check-distribution-currency.ts --record "$RUNNER_TEMP/pack-record.json"
+
       # No token and no `--provenance`. Authentication is the OIDC credential
       # minted from `id-token: write`, and provenance is produced automatically
       # under it. Adding NODE_AUTH_TOKEN back would silently prefer the token
@@ -278,11 +291,13 @@ jobs:
       - name: Postflight — what the registry says about this version
         run: bun scripts/release-guard.ts --phase postflight --publish-log "$RUNNER_TEMP/publish.log"
 
-      # CRC-M15 (#3347): the criterion asks that a package whose version is
-      # acceptable and whose CONTENTS differ from the tree is refused by a check
-      # a release depends on. This step does NOT meet it: it runs after the
-      # publish (successor #3427). It reads contents, not a version string: the
-      # tarball npm serves for this version must hold exactly these bytes.
+      # CRC-M15 (#3347, #3427): the criterion asks that a package whose version is
+      # acceptable and whose CONTENTS differ from the tree is refused, by name.
+      # It reads contents, not a version string: the tarball npm serves for this
+      # version must hold exactly the bytes recorded before the publish. On a
+      # mismatch the `deprecate` job below marks the version unusable, by name;
+      # this step still runs after the publish and cannot stop the package from
+      # being installed in the minutes before that.
       #
       # It cannot run on a merge: the tree is meant to differ from `latest`
       # between releases (`lib/distribution-currency.ts`), so there it would be
@@ -294,18 +309,62 @@ jobs:
       # version is immutable) waits the same 20 minutes before it fails.
       #
       # WHAT THIS CATCHES, said plainly: it runs AFTER the publish, so it cannot
-      # stop a bad package; it fails the job when the bytes npm serves for this
-      # version are not the bytes of the tagged tree. Before the publish there is
-      # nothing to compare: the tree's version is absent from the registry by
-      # `preflightRefusal`, and `latest` always differs.
+      # stop a bad package; it fails the job, and raises the `mismatch` output the
+      # `deprecate` job reads, when the bytes npm serves for this version are not
+      # the bytes recorded. Before the publish there is nothing served to compare:
+      # the version is absent from the registry by `preflightRefusal`, and
+      # `latest` always differs.
       # No `continue-on-error`, as for every step in this file.
       - name: Contents — the published tarball is this tree
+        id: contents
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           for attempt in $(seq 1 20); do
-            if bun scripts/check-distribution-currency.ts --version "$VERSION"; then exit 0; fi
+            if bun scripts/check-distribution-currency.ts --version "$VERSION" --recorded "$RUNNER_TEMP/pack-record.json" 2>&1 | tee "$RUNNER_TEMP/contents.log"; then exit 0; fi
+            # STALE: the registry served this version and its bytes are not the
+            # record's. A version is immutable, so waiting cannot fix it: hand the
+            # `deprecate` job the mismatch now. Any other refusal (a tarball not
+            # served yet) is retried and never raises it.
+            if grep -qx 'distribution currency: STALE' "$RUNNER_TEMP/contents.log"; then
+              echo "mismatch=true" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
             echo "attempt $attempt of 20 refused; waiting for the registry" >&2
             sleep 60
           done
           exit 1
+
+  # CRC-M15 (#3427): a package whose contents are not the tagged tree is marked
+  # unusable, by name. This is the ONLY job that holds an npm credential other
+  # than the OIDC one, and it holds no `id-token`, so it cannot publish.
+  # `NPM_DEPRECATE_TOKEN` is a granular token limited to `npm deprecate` on
+  # `rungate`; it is deliberately not `NPM_TOKEN` or `NODE_AUTH_TOKEN`, which
+  # test/release-guard.test.ts keeps out of this file (npm prefers a token over
+  # OIDC when both are present). It is used here and nowhere else.
+  # The release job FAILS on a mismatch, so `always()` is what lets this run.
+  deprecate:
+    needs: release
+    if: ${{ always() && needs.release.outputs.mismatch == 'true' }}
+    runs-on: "ubuntu-24.04"
+    permissions:
+      contents: read
+    steps:
+      - name: Deprecate — the published tarball is not the tagged tree
+        env:
+          NPM_DEPRECATE_TOKEN: ${{ secrets.NPM_DEPRECATE_TOKEN }}
+          VERSION: ${{ needs.release.outputs.version }}
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$NPM_DEPRECATE_TOKEN" ] || [ -z "$VERSION" ]; then
+            echo "::error::cannot deprecate rungate@${VERSION:-<unknown>}: NPM_DEPRECATE_TOKEN or the version is empty, so the mismatched package stays installable" >&2
+            exit 1
+          fi
+          # npm expands ${NPM_DEPRECATE_TOKEN} itself, so the secret is never in a command line.
+          printf '%s\n' '//registry.npmjs.org/:_authToken=${NPM_DEPRECATE_TOKEN}' > "$RUNNER_TEMP/npmrc"
+          npm deprecate --userconfig "$RUNNER_TEMP/npmrc" "rungate@${VERSION}" \
+            "Do not install: the tarball npm serves for ${VERSION} is not the tagged tree (CRC-M15). ${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}"

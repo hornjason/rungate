@@ -5,7 +5,15 @@
  *
  * ```
  * bun scripts/check-distribution-currency.ts [--project-root <dir>] [--version <v>] [--registry <url>]
+ * bun scripts/check-distribution-currency.ts --record <file>      # before `npm publish`
+ * bun scripts/check-distribution-currency.ts --version <v> --recorded <file>   # after it
  * ```
+ *
+ * `--record` writes what `npm pack` would publish (name, version, a hash per
+ * file) to `<file>` and exits 0: it reads no registry. `--recorded` compares
+ * the served tarball with that record instead of with the tree as it is by
+ * then (CRC-M15, #3427). An unreadable or empty record is an error, never
+ * read as "no record".
  *
  * `--version` compares the tree with THAT published version instead of the
  * registry's `latest`. `release.yml` passes the version it just published
@@ -27,6 +35,7 @@
  * file contains no second opinion about what is acceptable.
  */
 import { spawnSync } from "child_process";
+import { readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 import {
@@ -35,12 +44,17 @@ import {
   currencyReportLines,
   distributionCurrency,
 } from "../lib/distribution-currency";
-import { measureArtifactStanding, type RunCommand } from "../lib/published-artifact";
+import {
+  localArtifact,
+  measureArtifactStanding,
+  type PackReading,
+  type RunCommand,
+} from "../lib/published-artifact";
 import { publishedVersion } from "../lib/distribution-standing";
 
 const argv = process.argv.slice(2);
-if (argv.some(a => /^--(version|registry|project-root)=/.test(a))) {
-  throw new Error("--version, --registry and --project-root take a separate value, not --flag=value");
+if (argv.some(a => /^--(version|registry|project-root|record|recorded)=/.test(a))) {
+  throw new Error("--version, --registry, --project-root, --record and --recorded take a separate value, not --flag=value");
 }
 const rootFlag = argv.indexOf("--project-root");
 if (rootFlag !== -1 && argv[rootFlag + 1] === undefined) {
@@ -68,19 +82,45 @@ const run: RunCommand = (cmd, cwd) => {
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 };
 
-const standing = await measureArtifactStanding({
-  pkg: "rungate",
-  root,
-  run,
-  latestVersion: pinned === undefined ? publishedVersion : async () => pinned,
-  base: registryBase,
-});
-const currency = distributionCurrency(standing);
+const recordPath = flag("--record");
+const recordedPath = flag("--recorded");
+if ((argv.includes("--record") && !recordPath) || (argv.includes("--recorded") && !recordedPath)) {
+  throw new Error("--record and --recorded each take a value");
+}
+if (recordPath !== undefined) {
+  // A throw from `localArtifact` (npm failed, no files) is a non-zero exit with
+  // the reason on stderr: no record is a failed step, not an empty record.
+  const pack = localArtifact(root, run);
+  writeFileSync(recordPath, JSON.stringify(pack, null, 2) + "\n");
+  console.log(`recorded ${pack.name}@${pack.version}: ${pack.files.length} files -> ${recordPath}`);
+}
+// `--record` stops here without a second `process.exit`: the refusal below stays the
+// script's only one (test/distribution-currency.test.ts asserts it).
+if (recordPath === undefined) {
+  let recorded: PackReading | undefined;
+  if (recordedPath !== undefined) {
+    const parsed = JSON.parse(readFileSync(recordedPath, "utf8")) as Partial<PackReading>;
+    if (typeof parsed.name !== "string" || typeof parsed.version !== "string" || !Array.isArray(parsed.files) || parsed.files.length === 0) {
+      throw new Error(`${recordedPath} is not a pack record: it needs a name, a version and at least one file`);
+    }
+    recorded = parsed as PackReading;
+  }
 
-for (const line of currencyReportLines(currency)) console.log(line);
+  const standing = await measureArtifactStanding({
+    pkg: "rungate",
+    root,
+    run,
+    latestVersion: pinned === undefined ? publishedVersion : async () => pinned,
+    base: registryBase,
+    recorded,
+  });
+  const currency = distributionCurrency(standing);
 
-const refusal = currencyRefusal(currency);
-if (refusal !== null) {
-  console.error(`\n${refusal}`);
-  process.exit(DISTRIBUTION_STALE_EXIT);
+  for (const line of currencyReportLines(currency)) console.log(line);
+
+  const refusal = currencyRefusal(currency);
+  if (refusal !== null) {
+    console.error(`\n${refusal}`);
+    process.exit(DISTRIBUTION_STALE_EXIT);
+  }
 }
