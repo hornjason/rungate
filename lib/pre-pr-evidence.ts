@@ -150,12 +150,13 @@ function readBody(body: string): Reading[] {
   const seen: Reading[] = [];
   const markdown = (Bun as unknown as { markdown: MarkdownRenderer }).markdown;
   const text = (children: string) => {
-    seen.push({ kind: "text", text: withoutInlineComments(children) });
+    // Raw inline tags show nothing: `<span></span>` is an empty paragraph.
+    seen.push({ kind: "text", text: withoutTags(children) });
     return children;
   };
   markdown.render(body, {
     heading: (children, meta) => {
-      seen.push({ kind: "heading", level: meta?.level ?? 1, text: withoutInlineComments(children).trim() });
+      seen.push({ kind: "heading", level: meta?.level ?? 1, text: withoutTags(children).trim() });
       return children;
     },
     code: children => {
@@ -173,10 +174,6 @@ function readBody(body: string): Reading[] {
     listItem: text,
     // A review written as a table is read through its body cells.
     td: text,
-    // The default drops the markers, so a bold heading would read as plain words.
-    strong: children => `**${children}**`,
-    emphasis: children => `*${children}*`,
-    codespan: children => `\`${children}\``,
   });
   return seen;
 }

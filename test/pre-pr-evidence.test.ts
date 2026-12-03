@@ -230,6 +230,12 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n| Finding | Result |\n|---|---|\n") })).toEqual([A2]);
   });
 
+  test("a bold heading is the section's heading; an inline tag with no text shows nothing (#3267)", () => {
+    expect(named({ body: withReview("## **Pre-PR review**\n\nNothing to fix.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<span></span>\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n- <b></b>\n") })).toEqual([A2]);
+  });
+
   test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n[//]: # (paste the findings here)\n") })).toEqual([A2]);
     expect(named({ body: withReview("## Pre-PR review\n\n-\n\n>\n\n1.\n") })).toEqual([A2]);
