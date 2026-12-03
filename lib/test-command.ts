@@ -148,3 +148,64 @@ export function inferredTestCommand(root: string): TestCommandDecision {
     reason: "the project declares neither `dev.testCmd` nor a `test` script",
   };
 }
+
+/**
+ * `text` as one inline code span, exactly (CommonMark): fenced by a run of
+ * backticks longer than any run inside it, and padded with a space on each
+ * side when it starts or ends with a backtick, or starts and ends with a
+ * space, since a renderer strips one space from each side of such a span.
+ */
+export function inlineCode(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(m => m[0].length));
+  const fence = "`".repeat(longest + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") || (text.startsWith(" ") && text.endsWith(" ")) ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/** What AGENTS.md's Rules line and the work loop's step 4 say about running tests. */
+export interface TestRule {
+  /** The AGENTS.md Rules bullet. */
+  rulesLine: string;
+  /** What step 4 tells an agent to run: the same command the Rules line names. */
+  loopRun: string;
+  /** What step 4 adds about the suite CI runs. */
+  loopNote: string;
+}
+
+/**
+ * The one producer of the test-command rule (#3512, from #3285/#3467).
+ *
+ * The rule was written in two places that each ai-review round reworded one
+ * of, and the same contradiction came back every time. `generateAgentsMd`
+ * renders the Rules line from `rulesLine`; the work loop renders step 4 from
+ * `loopRun` and `loopNote`, so both name the same command by construction.
+ *
+ * `agentTestCmd` is `dev.agentTestCmd` (#2707). A value starting `prose:` is
+ * guidance, not a command, and is rendered with no code span (#3154); a bare
+ * `prose:` names nothing, so it is unset, like a blank value.
+ */
+export function testRule(testCmd: string, agentTestCmd?: string | null): TestRule {
+  const full = inlineCode(String(testCmd)); // a scan with no testCmd rendered "undefined" before; keep that rather than throw
+  const ciRuns = `CI's \`test\` job runs the full suite (${full}) on every pull request`;
+  const prose = agentTestCmd?.startsWith("prose:") ? agentTestCmd.slice("prose:".length).trim() : null;
+  if (prose) {
+    return {
+      rulesLine: `- Before you commit, run the tests your change touches: ${prose}. Show real output — no summaries. ${ciRuns}`,
+      loopRun: `the tests your change touches: ${prose}`,
+      loopNote: `${ciRuns}.`,
+    };
+  }
+  if (agentTestCmd && !agentTestCmd.startsWith("prose:")) {
+    const touched = inlineCode(agentTestCmd);
+    return {
+      rulesLine: `- Before you commit, run the tests your change touches (${touched}) and show real output — no summaries. ${ciRuns}`,
+      loopRun: touched,
+      loopNote: `${ciRuns}.`,
+    };
+  }
+  return {
+    rulesLine: `- Run full test suite (${full}) and show real output — no summaries, no skipped files`,
+    loopRun: `the full test suite (${full})`,
+    loopNote: "",
+  };
+}
