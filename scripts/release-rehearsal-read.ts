@@ -160,22 +160,23 @@ function removeMarker(path: string): void {
   rmSync(path, { force: true });
 }
 
+/** The marker inside the git dir, which a commit never picks up. Absent outside a git tree. */
+function defaultMarker(): string | undefined {
+  try {
+    const g = run(["git", "rev-parse", "--path-format=absolute", "--git-path", MARKER_NAME]);
+    return g.ok ? g.out.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const USAGE = "usage: release-rehearsal-read.ts --run <id> --sha <40-hex> [--repo owner/name] [--marker <path>]";
 
 export function main(argv: string[]): number {
   const runId = arg("run", argv);
   const sha = arg("sha", argv);
   const repo = arg("repo", argv);
-  let marker = arg("marker", argv);
-
-  if (!marker) {
-    try {
-      const g = run(["git", "rev-parse", "--path-format=absolute", "--git-path", MARKER_NAME]);
-      marker = g.ok ? g.out.trim() : undefined;
-    } catch {
-      marker = undefined;
-    }
-  }
+  const marker = arg("marker", argv) ?? defaultMarker();
   // Cleared before anything else is read: whatever happens below, no earlier acceptance survives.
   if (marker) removeMarker(marker);
 

@@ -1678,7 +1678,8 @@
       "paths": [
         "scripts/release-rehearsal-read.ts",
         "test/release-rehearsal-read.test.ts",
-        "docs/guides/RELEASING.md"
+        "docs/guides/RELEASING.md",
+        ".claude/spec-write-opaque-ratchet.json"
       ],
       "issue": 3542
     }

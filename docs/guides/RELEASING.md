@@ -126,7 +126,8 @@ npm view rungate version
   SHA=$(cat "$(git rev-parse --git-path release-rehearsal-accepted)")
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
   git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
-  git push origin vX.Y.Z )
+  git push origin vX.Y.Z
+  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)" )   # consumed: the next release must run 4b
 #    release.yml runs the full suite and a typecheck, then publishes
 
 # 6. Wait for the run, then the registry. It takes several minutes and prints

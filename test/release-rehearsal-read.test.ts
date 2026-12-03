@@ -310,10 +310,12 @@ describe("the script: every refusal exits non-zero with no marker", () => {
   }
 
   test("usage errors refuse, and clear a stale marker too", () => {
-    for (const args of [[], ["--run", "42"], ["--run", "42", "--sha", "abc", "--marker", marker], ["--sha", SHA, "--marker", marker]]) {
+    const m = ["--marker", marker];
+    for (const args of [m, ["--run", "42", ...m], ["--run", "42", "--sha", "abc", ...m], ["--sha", SHA, ...m]]) {
       const r = runScript(SCRIPT, {}, args);
       expect(r.code).toBe(REFUSE_EXIT);
       expect(r.err).toContain("usage:");
+      expect(existsSync(marker), "a usage error left the earlier acceptance in place").toBe(false);
     }
   });
 });
@@ -376,6 +378,7 @@ describe("RELEASING.md hands acceptance to the tool and tags the SHA it wrote", 
     expect(step5.length).toBeGreaterThan(0);
     expect(step5).toContain(MARKER_NAME);
     expect(step5).toMatch(/git tag -a vX\.Y\.Z -m "[^"]*" "\$\{?SHA\}?"/);
+    expect(step5, "the marker must be consumed once the tag is pushed").toMatch(/git push origin vX\.Y\.Z\n\s+rm -f "\$\(git rev-parse --git-path release-rehearsal-accepted\)"/);
     expect(step5).toMatch(/\[\[ "\$SHA" =~ \^\[0-9a-f\]\{40\}\$ \]\]/);
   });
 });
