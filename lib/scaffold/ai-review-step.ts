@@ -4976,6 +4976,17 @@ export const AI_REVIEW_FINDING_FIELDS = {
    * so the prompt asks for consistency within one review only.
    */
   defectClass: "defectClass",
+  /**
+   * CRC-B4 (#3446): the identifiers the finding is about, as they are spelled
+   * in the code at the cited location, 1 to 5 strings. A mechanical pre-check
+   * reads the cited file at the reviewed head and RECORDS a finding none of
+   * whose identifiers occurs there. It does not demote it: a finding about
+   * removed or omitted code cites an absent name by design.
+   * Optional: absent reads as not checked, and "UNMEASURED" is its own
+   * reading, never "present".
+   * `absentCitedIdentifiers` in `lib/scaffold/ai-review-findings.ts` decides.
+   */
+  citedIdentifiers: "citedIdentifiers",
 } as const;
 
 /**
@@ -5009,6 +5020,7 @@ export const AI_REVIEW_OPTIONAL_FINDING_FIELDS: readonly string[] = [
   AI_REVIEW_FINDING_FIELDS.populationSearch,
   AI_REVIEW_FINDING_FIELDS.remedy,
   AI_REVIEW_FINDING_FIELDS.defectClass,
+  AI_REVIEW_FINDING_FIELDS.citedIdentifiers,
 ];
 
 /**
@@ -7430,7 +7442,8 @@ The payload is a single JSON object shaped exactly like this:
       "${f.population}": 1,
       "${f.populationSearch}": ["literal text you searched the cited file for"],
       "${f.remedy}": "the code that replaces the cited line",
-      "${f.defectClass}": "kind-of-defect"
+      "${f.defectClass}": "kind-of-defect",
+      "${f.citedIdentifiers}": ["a name in the cited code"]
     }
   ],
   "${AI_REVIEW_VERDICT_KEY}": "${AI_REVIEW_VERDICTS.join(" or ")}",
@@ -7438,9 +7451,7 @@ The payload is a single JSON object shaped exactly like this:
 }
 
 Every member name above except ${optionalList} is
-required on every finding. A finding missing \`${f.file}\` or \`${f.summary}\` reaches a
-maintainer as an annotation naming no code and no defect, which is the same
-as not reporting it.
+required on every finding. One missing \`${f.file}\` or \`${f.summary}\` is no report.
 
 \`${f.population}\` is how many places have the shape you just described,
 counting the one you cited and the ones OUTSIDE the diff. Scope it to the
@@ -7454,17 +7465,18 @@ characters on one line, matched as plain text (not a pattern). A later step
 counts the lines of \`${f.file}\` that carry any of them, and THAT is the
 population. A \`${f.population}\` with no search beside it is read as
 unmeasured and not believed, and one the search does not return is refused,
-with the search's count used instead. Use several strings when one class is
-spelled several ways. A search matching no line of the cited file is
+with the search's count used instead. A search matching no line of the cited file is
 unmeasured too.
 
 Both are optional, and the only honest reason to omit them is that you did not
 sweep. Leave them off in that case — absent reads as unmeasured, which is
 true. Do not write \`1\` for a class you did not check: that says you looked
-and found nothing else, and a maintainer who believes it stops looking. The non-blocking cap counts CLASSES, so a finding carrying
-\`"${f.population}": 9\` costs the same one slot as a finding carrying 1 —
-there is never a reason to split a class across findings or to hold
-instances back for a later round.
+and found nothing else, and a maintainer who believes it stops looking. The non-blocking cap counts CLASSES: a class costs one slot at any
+\`${f.population}\`, so never split one or hold instances back.
+
+\`${f.citedIdentifiers}\`, optional: one to five names the finding is about, as
+spelled in the cited file at the head. A finding none of whose names is there
+is recorded as such and still blocks, so list the names you SAW.
 
 \`${f.remedy}\` is optional too: the exact text that should replace the cited
 line, as the fixed code reads (several lines if the fix needs them). Code
@@ -12850,7 +12862,7 @@ findings="null"
 # docstring rather than left for a reader to discover.
 verdict="null"
 if [ -n "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ] && [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" ]; then
-  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end), ${AI_REVIEW_FINDING_FIELDS.defectClass}: (if has("${AI_REVIEW_FINDING_FIELDS.defectClass}") then .${AI_REVIEW_FINDING_FIELDS.defectClass} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
+  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end), ${AI_REVIEW_FINDING_FIELDS.defectClass}: (if has("${AI_REVIEW_FINDING_FIELDS.defectClass}") then .${AI_REVIEW_FINDING_FIELDS.defectClass} else null end), ${AI_REVIEW_FINDING_FIELDS.citedIdentifiers}: (if has("${AI_REVIEW_FINDING_FIELDS.citedIdentifiers}") then .${AI_REVIEW_FINDING_FIELDS.citedIdentifiers} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
     # Record the TEXT at each cited line, out of the checkout this round
     # reviewed. A later round cannot obtain it: \`actions/checkout\` above runs
     # at \`fetch-depth: 1\`, so the commit a finding was raised against is not
