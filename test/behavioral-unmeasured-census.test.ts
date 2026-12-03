@@ -135,8 +135,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * differ are one number. `AC-4c` is the case that holds them apart: it
  * asserts the relationship rather than the value, so the day a criterion
  * gains a reading the two diverge and the case says which one moved.
+ *
+ * 35 -> 36 on 2026-12-03 (#3474, #758), a rise. SC-2833 of
+ * SCAFFOLD-DECOMPOSITION-SPEC.md is ticked `(behavioral)`, and the cache is
+ * still absent, so the unmeasured population moves with the ticked one:
+ * `BEHAVIORAL_TICKED_RATCHET` went to 36 in the same change. Decided by
+ * default; its test fails when the boundary table or the closure is wrong.
  */
-const UNMEASURED_RATCHET = 35;
+const UNMEASURED_RATCHET = 36;
 
 const SPECS = join(import.meta.dir, "..", "specs");
 
