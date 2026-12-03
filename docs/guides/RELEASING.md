@@ -98,28 +98,34 @@ npm view rungate version
     sleep 10
   done
   [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
-  gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: read it below
-  gh run view "$RUN" --json status,conclusion,url --jq '"status: \(.status)  conclusion: \(.conclusion)  \(.url)"'
-  LOG=$(gh run view "$RUN" --log)   # a failed log read stops the step here, loudly
-  printf '%s\n' "$LOG" | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true )   # you read this, nothing here decides for you
-#    Record the run URL on the release issue: it is the step 4b reading.
-#    EXPECTED red: step 4's two distribution-standing cases, because no tag
-#    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
-#    line, or a run with no `(fail)` line that still failed, or one that took
-#    over 30 minutes: stop and fix it before tagging. A run that is cancelled,
-#    timed out, or has no conclusion reads UNMEASURED, and UNMEASURED means no
-#    tag. The reading is yours: nothing in this step accepts or refuses for you. Do not run this suite on
+  gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: the reader judges it
+  bun scripts/release-rehearsal-read.ts --run "$RUN" --sha "$HEAD_SHA" )   # exits non-zero unless it ACCEPTED
+#    Record the run URL it prints on the release issue: it is the step 4b reading.
+#    scripts/release-rehearsal-read.ts owns the acceptance (#3542; its tests:
+#    test/release-rehearsal-read.test.ts). It ACCEPTS a run that is completed and
+#    succeeded, or completed and failed with exactly step 4's two
+#    distribution-standing cases and nothing else (a third failing case, one
+#    missing, or an error outside a test is REFUSED). A run that is cancelled,
+#    timed out, has no conclusion, is another commit's or another workflow's, or
+#    whose log cannot be read reads UNMEASURED, and UNMEASURED means no tag. It
+#    removes any earlier marker first and writes the accepted SHA to
+#    `$(git rev-parse --git-path release-rehearsal-accepted)` last, only on
+#    ACCEPTED: step 5 tags that SHA. A run that took over 30 minutes: stop and
+#    look before tagging, the reader does not time it. Do not run this suite on
 #    the laptop to get the answer.
 #    The three suites that read this Mac's own state are a separate reading,
 #    not a release gate: test/hook-tree-divergence.test.ts,
 #    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts, one at a
 #    time with your own HOME (#3153). Any red there is this Mac's, not the tree's.
 
-# 5. Tag the HEAD you are on, push the tag. If you committed since 4b, run 4b
-#    again first: nothing here checks that HEAD is the commit 4b read (#3542).
+# 5. Tag the SHA step 4b accepted, not whatever HEAD is now, and push the tag.
+#    The reader wrote that SHA last, only on ACCEPTED, and removed any earlier
+#    one first, so a missing or malformed marker means 4b did not accept: run 4b.
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
-  git tag -a vX.Y.Z -m "rungate X.Y.Z"
+  SHA=$(cat "$(git rev-parse --git-path release-rehearsal-accepted)")
+  [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
+  git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
   git push origin vX.Y.Z )
 #    release.yml runs the full suite and a typecheck, then publishes
 

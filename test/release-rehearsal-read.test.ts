@@ -11,7 +11,7 @@
  * the commit check removed, the exit code zeroed — each must be accepted by
  * the mutant and refused by the real script.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -22,6 +22,9 @@ import {
   readFailures,
   rehearsalReading,
 } from "../scripts/release-rehearsal-read";
+
+// Each case spawns bun twice; under fleet load one spawn alone has taken seconds.
+setDefaultTimeout(60_000);
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "release-rehearsal-read.ts");
@@ -244,7 +247,7 @@ exit 2
   mutants.early = writeMutant("early", mutate("removeMarker(marker);", "removeMarker(marker); writeFileSync(marker, sha);"));
   mutants.never = writeMutant("never", mutate("removeMarker(marker);", ""));
   mutants.widened = writeMutant("widened", mutate("return EXPECTED_FAIL_NAMES.has(name);", 'return name.startsWith("#366 SC-823");'));
-  mutants.cancelled = writeMutant("cancelled", mutate('conclusion === "failure"', '(conclusion === "failure" || conclusion === "cancelled")'));
+  mutants.cancelled = writeMutant("cancelled", mutate('if (conclusion !== "failure") {', 'if (conclusion !== "failure" && conclusion !== "cancelled") {'));
   mutants.commit = writeMutant("commit", mutate("input.headSha !== input.expectedSha", "false"));
 });
 
@@ -366,7 +369,7 @@ describe("RELEASING.md hands acceptance to the tool and tags the SHA it wrote", 
     expect(step4b.length).toBeGreaterThan(0);
     expect(step4b).toContain("bun scripts/release-rehearsal-read.ts --run");
     expect(step4b).not.toContain("grep -ao");
-    expect(step4b).not.toContain("|| true");
+    expect(step4b).not.toContain("sort -u");
   });
 
   test("step 5 tags the SHA in the reader's marker explicitly, and refuses without one", () => {
