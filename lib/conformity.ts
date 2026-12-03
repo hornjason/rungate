@@ -5389,7 +5389,7 @@ export function runAbsenceValidation(root: string) {
 export const FEATURE_MANIFEST_PATH = "feature-manifest.json";
 
 /** What the adapter may take to run, in milliseconds: well inside the conformity budget. */
-const FEATURE_ADAPTER_TIMEOUT_MS = 30_000;
+export const FEATURE_ADAPTER_TIMEOUT_MS = 30_000;
 
 /** What no feature declares and no `shared` block holds. Routes are spelled `METHOD /path`. */
 export interface UndeclaredReading {
