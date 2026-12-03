@@ -30,7 +30,7 @@ Read on 2026-12-03 against `origin/main` at `336d2e158`:
 
 ## Decision
 
-A new commit status context, `ai-review-answered`, is set on the pull request's head SHA by **one** writer: a generated workflow, `ai-review-answered.yml`. It is `success` when every finding thread on the pull request has a reply from a person, `failure` when one has none, and `error` when the replies could not be read. It runs when a reply arrives (`pull_request_review_comment: created`) and when an `ai-review` run finishes (`workflow_run: completed`), which is after that run has posted its findings. Once Jason makes it a required context on `main`, a final-round finding resolved with no reply cannot be merged, because the status stays red whatever the thread's resolved flag says.
+A new commit status context, `ai-review-answered`, is set on the pull request's head SHA by **one** writer: a generated workflow, `ai-review-answered.yml`. It is `success` when every finding thread on the pull request has a reply from a person, `failure` when one has none, and `error` when the replies could not be read. It runs when a reply is created, edited or deleted (`pull_request_review_comment`) and when an `ai-review` run finishes (`workflow_run: completed`), which is after that run has posted its findings. Once Jason makes it a required context on `main`, a final-round finding resolved with no reply cannot be merged, because the status stays red whatever the thread's resolved flag says.
 
 ## Decisions
 
