@@ -506,6 +506,7 @@ export function inertClosingMessage(
   refs: InertClosingReference[],
   prNumber: number,
   linkedIssues: ReadonlySet<number>,
+  rawReferenceCount = 0,
 ): string {
   const rows = refs
     .map(r => `  ${r.text}  — inside a ${r.reason}, so GitHub never linked it (issue #${r.issue})`)
@@ -513,7 +514,9 @@ export function inertClosingMessage(
   const linked = [...linkedIssues].sort((a, b) => a - b).map(n => `#${n}`);
   const opening =
     linked.length === 0
-      ? `PR #${prNumber} has no closingIssuesReferences, and its body names `
+      ? rawReferenceCount === 0
+        ? `PR #${prNumber} has no closingIssuesReferences, and its body names `
+        : `PR #${prNumber} has ${rawReferenceCount} closing reference(s) GitHub recorded, none in this repository, and its body names `
       : `PR #${prNumber} links ${linked.join(", ")}, and its body also names `;
   const closing =
     linked.length === 0

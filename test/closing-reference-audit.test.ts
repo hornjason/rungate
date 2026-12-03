@@ -141,6 +141,14 @@ describe("the report", () => {
     expect(msg).not.toContain("has no closingIssuesReferences");
   });
 
+  // AI review round 1: only other-repository nodes → in-repo set empty, yet
+  // the field is not empty, so "has no closingIssuesReferences" is false.
+  test("a field holding only other-repository links is not called empty", () => {
+    const msg = inertClosingMessage(inertClosingReferences("`Fixes #9`\n"), 7, new Set(), 1);
+    expect(msg).not.toContain("has no closingIssuesReferences");
+    expect(msg).toContain("1 closing reference(s) GitHub recorded, none in this repository");
+  });
+
   test("an empty linked set still says it links nothing", () => {
     const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set());
     expect(msg).toContain("has no closingIssuesReferences");
