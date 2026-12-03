@@ -4168,7 +4168,7 @@ export function buildKeepExecutionScript(k: number): string {
     `kept_draft="$kept/${aiReviewDraftBasename(k)}"`,
     `kept_exec="$kept/${aiReviewExecutionCopyBasename(k)}"`,
     `src="\${${AI_REVIEW_EXECUTION_FILE_VAR}:-}"`,
-    `# #2994: the one read of this run's outcome. A run that failed and left no execution file cannot say whether the reviewer ran, and the drift step after it reads this, not the outcome.`,
+    `# #2994: the read of this run's outcome for the drift check. A run that failed and left no execution file cannot say whether the reviewer ran, and the drift step after it reads this, not the outcome.`,
     `failed_first=false`,
     `if [ "\${${AI_REVIEW_KEEP_RUN_OUTCOME_VAR}:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi`,
     `# Written before any refusal below, so a round this step refuses still tells the drift step the run failed first.`,
@@ -14220,8 +14220,9 @@ export function buildReviewRunStep(
   ];
 
   // #2994: what each drift step is told about the run it checks, from that
-  // run's keep step, which is the one step that reads the run's outcome. The
-  // step after the merge checks the spare.
+  // run's keep step. No drift step reads a run's outcome itself; the merge and
+  // retry-decide steps still do, for their own reasons. The step after the
+  // merge checks the spare.
   const driftChecks = (keepId: string) => [
     `    ${AI_REVIEW_DRIFT_FAILED_FIRST_VAR}: \${{ steps.${keepId}.outputs.${AI_REVIEW_KEEP_FAILED_OUTPUT} }}`,
   ];
