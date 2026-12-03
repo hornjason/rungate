@@ -14,6 +14,8 @@ import { join } from "path";
 import {
   RateLimitSpent,
   conditionalList,
+  coreCallsLine,
+  countsAsCoreCall,
   loadEtagCache,
   rateLimitReading,
   saveEtagCache,
@@ -190,5 +192,59 @@ describe("#3447: blocker reads are conditional", () => {
     const src = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
     expect(src).toMatch(/conditionalList\(\s*`https:\/\/api\.github\.com\/repos\/\$\{REPO\}\/issues\/\$\{i\.number\}\/dependencies\/blocked_by/);
     expect(src, "a 304 sits in the 3xx range send() treats as a redirect").toMatch(/status === 304/);
+  });
+});
+
+/**
+ * #3547: one run spent 544 core REST calls. The list reads (every issue, the
+ * open PRs, a comment page per Ready issue) were unconditional, so a repeat
+ * run over an unchanged tracker paid for them again. They now go through the
+ * same conditional reader as the blockers, and the run's last line says how
+ * many core calls it spent.
+ */
+describe("#3547: a repeat run spends almost no core calls, and says so", () => {
+  test("only a non-304 answer from a REST endpoint counts as a core call", () => {
+    const rest = "https://api.github.com/repos/o/r/issues?per_page=100";
+    expect(countsAsCoreCall(rest, 200)).toBe(true);
+    expect(countsAsCoreCall(rest, 404)).toBe(true);
+    expect(countsAsCoreCall(rest, 304), "a 304 is uncounted by GitHub").toBe(false);
+    expect(countsAsCoreCall("https://api.github.com/graphql", 200), "GraphQL has its own bucket").toBe(false);
+  });
+
+  test("the last line names the count in a fixed shape", () => {
+    expect(coreCallsLine(0)).toBe("Core REST calls spent: 0");
+    expect(coreCallsLine(57)).toBe("Core REST calls spent: 57");
+  });
+
+  test("40 pages read twice: the second pass counts 0 core calls", async () => {
+    const etags = (u: string) => `"e-${u}"`;
+    let spent = 0;
+    const send = async (url: string, headers: Record<string, string>): Promise<Response> => {
+      if (headers["if-none-match"] === etags(url)) return new Response(null, { status: 304 });
+      if (countsAsCoreCall(url, 200)) spent++;
+      const n = Number(/page=(\d+)/.exec(url)?.[1] ?? "1");
+      const link = n < 40 ? `<${BASE}?per_page=100&page=${n + 1}>; rel="next"` : "";
+      return new Response(JSON.stringify([{ number: n }]), { status: 200, headers: { etag: etags(url), ...(link ? { link } : {}) } });
+    };
+    const cache = loadEtagCache(null);
+    const first = { fetched: 0, notModified: 0 };
+    expect(await conditionalList(`${BASE}?per_page=100`, send, cache, first)).toHaveLength(40);
+    expect(spent).toBe(40);
+    spent = 0;
+    const second = { fetched: 0, notModified: 0 };
+    expect(await conditionalList(`${BASE}?per_page=100`, send, cache, second)).toHaveLength(40);
+    expect(spent).toBe(0);
+    expect(second).toEqual({ fetched: 0, notModified: 40 });
+  });
+
+  test("the script reads every list through conditionalList, counts in send(), and prints the line last", () => {
+    const src = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+    // restAll is the one list reader for issues, pulls and comments.
+    const restAll = /async function restAll[\s\S]*?\n}\n/.exec(src)?.[0] ?? "";
+    expect(restAll, "restAll must delegate to conditionalList").toMatch(/conditionalList\(/);
+    expect(restAll, "restAll must not fetch unconditionally any more").not.toMatch(/await send\(url\)/);
+    expect(src).toMatch(/countsAsCoreCall\(/);
+    expect(src).toMatch(/coreCallsLine\(/);
+    expect(src, "the line is printed from the exit handler so every exit ends on it").toMatch(/process\.on\("exit"/);
   });
 });
