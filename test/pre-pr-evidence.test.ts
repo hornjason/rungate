@@ -175,6 +175,11 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: `${BLOCK}\n${heading}` })).toEqual([]);
     const fence = `${BLOCK}\nFixes #9 <!-- see\n${FENCE}\n<!-- done -->\n${FENCE}\n${REVIEWED}`;
     expect(named({ body: fence })).toEqual([]);
+    // a quote, a list item and a rule end it too, so the section after them is kept
+    for (const interrupter of ["> quote", "- item", "---"]) {
+      const body = `${BLOCK}\nFixes #9 <!-- see\n${interrupter}\n## Pre-PR review\nNothing to fix.\n<!-- done -->\n`;
+      expect(named({ body })).toEqual([]);
+    }
   });
 
   test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {

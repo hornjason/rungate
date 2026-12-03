@@ -65,11 +65,16 @@ interface PrePrEvidenceRule {
 
 /**
  * What ends an inline comment's paragraph before the comment closes: a blank
- * line, an ATX heading or a fence line. CommonMark ends a paragraph at each
- * (#3267).
+ * line, an ATX heading, a fence line, a rule, a quote, a list item or a line
+ * opening another comment (an HTML block interrupts a paragraph). CommonMark
+ * ends a paragraph at each (#3267).
  */
 const endsParagraph = (line: string): boolean =>
-  /^[ \t]*$/.test(line) || atxHeading(line) !== null || fenceOpening(line) !== null;
+  /^[ \t]*$/.test(line) ||
+  atxHeading(line) !== null ||
+  fenceOpening(line) !== null ||
+  THEMATIC_BREAK.test(line) ||
+  /^ {0,3}(?:<!--|>|[-*+][ \t]+\S|1[.)][ \t]+\S)/.test(line);
 
 /**
  * Reads the prose at `lines[from]`, blanking each comment, and pushes one
