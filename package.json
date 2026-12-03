@@ -94,6 +94,7 @@
     "typecheck": "bun scripts/typecheck.ts",
     "verify-merge": "bun scripts/verify-merge-content.ts",
     "build:launch": "bun scripts/build-workflow-launch.ts",
+    "build:packages": "bun scripts/build-packages.ts",
     "test:structure": "bun test test/structure.test.ts",
     "test:external-deps": "bun test test/external-deps.test.ts"
   },
