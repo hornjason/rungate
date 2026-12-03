@@ -1,4 +1,4 @@
-# generated-sha: 83d3a3a3d13761fa
+# generated-sha: 523357da0624f963
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -270,8 +270,12 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/dependency-read"
           mkdir -p "$dir"
-          since=$(gh run list --workflow intake.yml --status success --limit 20 --json createdAt,event \
-            --jq '[.[] | select(.event != "push")][0].createdAt // empty' 2>/dev/null || true)
+          # Newest successful run of this job's own triggers. A push run is a different
+          # job of the same workflow and every merge makes one, so they are not asked for:
+          # under a shared limit they would crowd the weekly run out of the list.
+          since=$(for ev in schedule workflow_dispatch; do
+            gh run list --workflow intake.yml --event "$ev" --status success --limit 1 --json createdAt --jq '.[0].createdAt // empty' 2>/dev/null || true
+          done | sort | tail -1)
           if [ -z "$since" ]; then
             since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)
           fi
@@ -306,7 +310,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          claude_args: --model claude-haiku-5-5 --max-turns 40 --allowedTools Read,Grep,Glob,Write,WebFetch(domain:github.com) --setting-sources user --add-dir ${{ runner.temp }}/dependency-read --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebSearch,Edit(./**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          claude_args: --model claude-haiku-5-5 --max-turns 40 --allowedTools Read,Grep,Glob,Write(/${{ runner.temp }}/dependency-read/**),WebFetch(domain:github.com) --setting-sources user --add-dir ${{ runner.temp }}/dependency-read --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebSearch,Edit(./**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |
             You are the weekly dependency reader for this repository (ADR-031).
 

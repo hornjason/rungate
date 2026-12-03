@@ -108,7 +108,7 @@ ${reading("model-pins", "model-pins.txt")}${reading("bun-audit", "bun-audit.txt"
 
 /**
  * Step 2 body: the release notes. Merged update pull requests since the last
- * successful non-push run of this workflow (seven days when there is none),
+ * successful scheduled or dispatched run of this workflow (seven days when there is none),
  * and the Dependency Dashboard, whose "Pending Approval" section lists the
  * majors waiting. Reads go through `gh` with the job's GITHUB_TOKEN; a read
  * that fails is an UNMEASURED line in the file, never an empty list.
@@ -117,8 +117,12 @@ export function buildDependencyInputsScript(updateBot: string): string {
   const author = `app/${updateBot.replace(/\[bot\]$/, "")}`;
   return `dir="$RUNNER_TEMP/${DEPENDENCY_READ_DIR}"
 mkdir -p "$dir"
-since=$(gh run list --workflow intake.yml --status success --limit 20 --json createdAt,event \\
-  --jq '[.[] | select(.event != "push")][0].createdAt // empty' 2>/dev/null || true)
+# Newest successful run of this job's own triggers. A push run is a different
+# job of the same workflow and every merge makes one, so they are not asked for:
+# under a shared limit they would crowd the weekly run out of the list.
+since=$(for ev in schedule workflow_dispatch; do
+  gh run list --workflow intake.yml --event "$ev" --status success --limit 1 --json createdAt --jq '.[0].createdAt // empty' 2>/dev/null || true
+done | sort | tail -1)
 if [ -z "$since" ]; then
   since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)
 fi
@@ -277,7 +281,7 @@ export function buildIntakeWorkflow(opts: IntakeWorkflowOptions): string {
     `\${{ steps.${dr.authStepId}.outputs.mode == '${mode}' && secrets.${secret} || '' }}`;
   const denyRead = dr.vertex ? `\${{ steps.${dr.relocateStepId}.outputs.denyread }}` : "";
   const readerArgs =
-    `--model ${dr.model} --max-turns 40 --allowedTools Read,Grep,Glob,Write,WebFetch(domain:github.com) ` +
+    `--model ${dr.model} --max-turns 40 --allowedTools Read,Grep,Glob,Write(/${dir}/**),WebFetch(domain:github.com) ` +
     `--setting-sources user --add-dir ${dir} ` +
     `--disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebSearch,Edit(./**)${denyRead}`;
   const reader = [

@@ -168,7 +168,7 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
 
   test("SC-2826: it reads the merged update pull requests since its last run and the Dashboard's majors", () => {
     const inputs = runs();
-    expect(inputs).toContain("gh run list --workflow intake.yml --status success");
+    expect(inputs).toContain('gh run list --workflow intake.yml --event "$ev" --status success');
     expect(inputs).toContain('gh pr list --state merged --author "app/renovate" --search "merged:>=$since"');
     expect(inputs).toContain("Dependency Dashboard in:title");
     const reader = steps().find(s => String(s.uses ?? "").startsWith("anthropics/claude-code-action@"));
@@ -179,7 +179,8 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
   test("SC-2826: the reader holds no shell, and runs on the review job's credential modes", () => {
     const reader = steps().find(s => String(s.uses ?? "").startsWith("anthropics/claude-code-action@"));
     const args = String(reader?.with?.claude_args);
-    expect(args).toMatch(/--allowedTools Read,Grep,Glob,Write,WebFetch\(domain:github\.com\)/);
+    expect(args).toMatch(/--allowedTools Read,Grep,Glob,Write\(\/.+\/dependency-read\/\*\*\),WebFetch\(domain:github\.com\)/);
+    expect(args.split("--allowedTools ")[1]!.split(" ")[0], "Write must be scoped to the reader's own directory").not.toMatch(/(^|,)Write(,|$)/);
     expect(args).toMatch(/--disallowedTools Bash,/);
     expect(args.split("--allowedTools ")[1]!.split(" ")[0]).not.toContain("Bash");
     expect(String(reader?.with?.use_vertex)).toContain("ai-review-auth.outputs.mode == 'vertex'");
@@ -256,6 +257,27 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
       expect(r.read("merged-updates.unmeasured")).toContain("UNMEASURED");
       expect(r.read("dashboard.unmeasured")).toContain("UNMEASURED");
       expect(r.out).toMatch(/::warning::UNMEASURED — no Dependency Dashboard/);
+    });
+
+    test("the merged-since window starts at the newest scheduled or dispatched success, never a push run's", () => {
+      const gh = `case "$*" in
+  *"run list"*"--event schedule"*) echo 2026-11-24T06:17:00Z;;
+  *"run list"*"--event workflow_dispatch"*) echo 2026-11-26T09:00:00Z;;
+  *"run list"*) echo 2026-12-03T12:00:00Z;;
+  *"pr list"*) echo '[]';;
+  *"issue list"*) echo '[]';;
+esac`;
+      const r = exec(buildDependencyInputsScript("renovate[bot]"), { gh });
+      expect(r.status).toBe(0);
+      expect(r.read("since.txt").trim()).toBe("since: 2026-11-26T09:00:00Z");
+      expect(r.calls).toContain('merged:>=2026-11-26T09:00:00Z');
+      expect(r.calls, "a run list with no --event would see push runs").not.toMatch(/run list --workflow intake.yml --status/);
+    });
+
+    test("with no earlier run the window is seven days, and says so", () => {
+      const r = exec(buildDependencyInputsScript("renovate[bot]"), { gh: `case "$*" in *"pr list"*|*"issue list"*) echo '[]';; esac` });
+      expect(r.status).toBe(0);
+      expect(r.read("since.txt")).toMatch(/^since: \d{4}-\d\d-\d\dT/);
     });
 
     test("with a Dashboard the inputs step records its number and body", () => {
