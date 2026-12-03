@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: c3e2f49e9d35ed51
+generated-sha: f2cb1f49fb728d60
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -34,7 +34,7 @@ remote.
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
    run `bun test` on that test file, plus the census tests `bun scripts/census-routing.ts` names for your diff, and see it fail for the
-   right reason. Commit it. Then make the change and run the same tests until
+   right reason. Commit it. Then make the change and run the same tests (name the census tests again now: they follow the diff, and the change adds rows the test-first run did not see) until
    it passes, and commit it. Run the tests your change touches, not the whole
    suite: CI runs the whole suite, and several agents each running it at once
    overload the machine. (A project whose suite is small may run it all.)
@@ -46,7 +46,7 @@ remote.
    that did not write the change review `git diff origin/HEAD...` (committed
    work only), given only that diff and the issue, not your notes or
    reasoning. Fix what it finds that is real, commit, and
-   run the same tests again, so the body shows the last run's output.
+   run the same tests again (name the census tests again now: they follow the diff, and the change adds rows the test-first run did not see), so the body shows the last run's output.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says

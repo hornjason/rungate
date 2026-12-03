@@ -282,6 +282,18 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
     expect(stepOf(render(true), "4. **Test first:**", 5)).toContain("`bun scripts/census-routing.ts` names for your diff");
   });
 
+  test("this repository's loop names the census tests again once the change exists, in step 4 and step 5", () => {
+    const loop = render(true);
+    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("name the census tests again now");
+    expect(stepOf(loop, "5. **Fresh-context review:**", 6)).toContain("name the census tests again now");
+  });
+
+  test("a test command holding a placeholder is written exactly as declared, never filled in", () => {
+    const command = "echo {{CENSUS}} {{CENSUS_AGAIN}} && bun test";
+    const loop = processFiles(true, undefined, command).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    expect(loop).toContain("`" + command + "` on that test file");
+  });
+
   test("a consumer's loop names no census routing, which does not ship (ADR-023)", () => {
     expect(render(false)).not.toContain("census");
   });
