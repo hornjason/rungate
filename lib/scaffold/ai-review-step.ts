@@ -2638,11 +2638,12 @@ So answer two questions, and say which one you could not:
 THE SEVERITY RULE, which you apply and do not skip: when the diff guards one
 caller, the producer is untouched, and another caller still reaches it, the
 finding is \`high\`, never \`medium\`, as REVIEW.md already says. It is not "the other caller lacks a
-fallback" — that frames the defect as the second caller's. Anchor it at the
-producer's line, not at a caller's, and name the producer and the caller that
-still reads it. Only a finding in a file the diff changes can block: when the
-producer's file is not among the changed files, anchor it at the guard the diff
-added, still \`high\`, and name the producer's file and line in the text.
+fallback" — that frames the defect as the second caller's. Only a finding in a
+file the diff changes can block, so anchor it at the producer's line, not at a
+caller's, when the producer's file is among the changed files. When it is not,
+anchor it at the guard the diff added, still \`high\`, and name the producer's
+file and line in the text. Either way, name the producer and the caller that
+still reads it.
 
 A cause that is out of scope is a legitimate answer, and the pull request
 should say so. A fix that is silent about its own cause is the finding.`;
