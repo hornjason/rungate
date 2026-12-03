@@ -43,7 +43,6 @@ import {
   threadsLandedPhrase,
   unreasonedReport,
   unreasonedResolutions,
-  type AiReviewPendingClearer,
   type AiReviewThreadPoster,
   type AiReviewPullCommenter,
   type AiReviewThreadResponse,
@@ -189,39 +188,6 @@ const post: AiReviewThreadPoster = async request => {
   }
 };
 
-// #3078, CRC-B8: the pending-review lock belongs to this job's own identity, so
-// the job clears it. GitHub shows a pending review only to its author, so every
-// PENDING review this list returns is ours. Deleted, not submitted: a submitted
-// empty review would sit on the pull request as a review nobody wrote.
-const clearPending: AiReviewPendingClearer = async () => {
-  try {
-    // Paged to the end: reviews list oldest first, so the pending one is last.
-    const pending: { id: number }[] = [];
-    for (let page = 1; ; page++) {
-      const { data } = await client.rest.pulls.listReviews({
-        owner: parsed.owner,
-        repo: parsed.repo,
-        pull_number: parsed.pr,
-        per_page: 100,
-        page,
-      });
-      for (const r of data as { id: number; state?: string }[]) if (r.state === "PENDING") pending.push(r);
-      if (data.length < 100) break;
-    }
-    for (const r of pending) {
-      await client.rest.pulls.deletePendingReview({
-        owner: parsed.owner,
-        repo: parsed.repo,
-        pull_number: parsed.pr,
-        review_id: r.id,
-      });
-    }
-    return { ok: true, cleared: pending.length };
-  } catch (e) {
-    return { ok: false, message: refusalFrom(e).message };
-  }
-};
-
 // THE KEY-SYMMETRY HALF, on the producing side. The thread carries the key
 // a later round's suppression gate will form for the same finding, so the
 // text anchor must be read the same way both sides read it. A caller that
@@ -270,7 +236,7 @@ try {
       `GitHub refuses at the file has no fallback this round`,
   );
 }
-const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment, clearPending);
+const result = await postReviewThreads(reading, post, f => carryKey(f, lineTextFor(f)), fork, comment);
 for (const line of threadsDetailLines(result, COMMAND)) console.log(line);
 // One format, shared with the recorder that reads it back out of the job log
 // (#3131, CRC-M12), so the two cannot drift apart.
@@ -295,8 +261,9 @@ if (result.outcome === "FAILED") {
   console.log(
     `::warning title=AI review threads::${threadsLandedPhrase(result)}: this pull request already ` +
       `holds a pending review by this job's identity, and GitHub allows one per identity per pull ` +
-      `request. This job deletes its own pending review and retries, so reaching this line means ` +
-      `that was not attempted. The findings are in this run's annotations.`,
+      `request. Nothing the author can do clears it — the review belongs to the bot, not to a ` +
+      `person, so it does not appear in anyone's "Finish your review" banner. The findings are in ` +
+      `this run's annotations.`,
   );
 } else if (result.outcome === "UNMEASURED") {
   console.log(

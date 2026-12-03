@@ -303,51 +303,6 @@ describe("postReviewThreads", () => {
 
   // #3078, CRC-B8: a finding the round could not put in a review thread is
   // posted where the answered reading sees it, or refused with a name.
-  const PENDING = { ok: false, status: 422, message: "user_id can only have one pending review per pull request" } as const;
-
-  test("#3078 pending lock: the job clears its own pending review and the finding posts as a thread", async () => {
-    let locked = true;
-    const { sent, post } = recorder(() => (locked ? PENDING : { ok: true }));
-    const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, async () => {
-      locked = false;
-      return { ok: true, cleared: 1 };
-    });
-    expect(r.outcome).toBe("POSTED");
-    expect(r.posted).toBe(1);
-    expect(sent).toEqual([{ path: "src/a.ts", line: 12 }, { path: "src/a.ts", line: 12 }]);
-    expect(r.detail.join("\n")).toContain("deleted 1");
-  });
-
-  test("#3078 pending lock: a lock that cannot be cleared refuses the round, naming why", async () => {
-    const { post } = recorder(() => PENDING);
-    const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, async () => ({
-      ok: false,
-      message: "Resource not accessible by integration",
-    }));
-    expect(r.outcome).toBe("FAILED");
-    expect(aiReviewThreadsExitCode(r)).toBe(AI_REVIEW_THREADS_REFUSAL);
-    expect(r.detail.join("\n")).toContain("Resource not accessible by integration");
-    expect(r.detail.join("\n")).toContain("held to no answer");
-  });
-
-  test("#3078 pending lock: cleared once, a lock that comes back is named and refused, not cleared again", async () => {
-    let clears = 0;
-    const { post } = recorder(() => PENDING);
-    const r = await postReviewThreads(
-      reading([finding, { ...finding, file: "src/b.ts" }]), post, undefined, undefined, undefined,
-      async () => (clears += 1, { ok: true, cleared: 1 }),
-    );
-    expect(clears).toBe(1);
-    expect(r.outcome).toBe("FAILED");
-  });
-
-  test("#3078 pending lock: a clear that finds nothing to delete refuses the round, saying so, without a retry", async () => {
-    const { sent, post } = recorder(() => PENDING);
-    const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, async () => ({ ok: true, cleared: 0 }));
-    expect(r.outcome).toBe("FAILED");
-    expect(sent).toHaveLength(1);
-    expect(r.detail.join("\n")).toContain("nothing to clear");
-  });
 
   test("#3078 conversation fallback: with the conversation unreadable, another changed file still takes the finding", async () => {
     const post: AiReviewThreadPoster = async req => (req.path === "src/a.ts" ? refused() : { ok: true });

@@ -348,14 +348,6 @@ export interface AiReviewPullCommenter {
   existing: readonly string[];
 }
 
-/**
- * Clears the pending review this job's identity holds on the pull request
- * (#3078, CRC-B8). GitHub shows a pending review only to its author, so
- * everything a list returns here is the job's own. `cleared` is how many
- * were deleted; a refusal carries what GitHub said.
- */
-export type AiReviewPendingClearer = () => Promise<{ ok: true; cleared: number } | { ok: false; message: string }>;
-
 /** How many other changed files a refused finding is tried on before the conversation (#3078). */
 const FILE_LEVEL_RETRY_LIMIT = 3;
 
@@ -482,7 +474,6 @@ export async function postReviewThreads(
   keyFor?: (finding: Record<string, unknown>) => string | null,
   fork?: boolean | null,
   comment?: AiReviewPullCommenter,
-  clearPending?: AiReviewPendingClearer,
 ): Promise<AiReviewThreadsResult> {
   const detail: string[] = [];
 
@@ -526,8 +517,6 @@ export async function postReviewThreads(
   let forbidden = 0;
   let pending = 0;
   let failed = 0;
-  /** #3078: the lock is cleared at most once a round; what that attempt said. */
-  let cleared: string | null = null;
 
   // #3078: a finding refused at its file is tried on the other changed files.
   const otherFiles = (path: string): string[] => {
@@ -543,31 +532,6 @@ export async function postReviewThreads(
   for (const { request, sections } of threads) {
     const where = request.line === null ? request.path : `${request.path}:${request.line}`;
     let answer = await post(request);
-
-    // #3078: the lock belongs to this job's own identity, so the job can clear
-    // it. A lock that cannot be cleared, with a clearer supplied, is a finding
-    // held to nothing and is named as a failure; without one, the old reading
-    // (a state of the pull request) stands.
-    if (isPendingReviewRefusal(answer) && clearPending !== undefined) {
-      if (cleared === null) {
-        const result = await clearPending();
-        cleared = result.ok ? (result.cleared > 0 ? "cleared" : "nothing to clear") : result.message;
-        detail.push(
-          result.ok
-            ? `${where}: a pending review held by this identity blocked the comment; deleted ${result.cleared}, retrying`
-            : `${where}: a pending review blocked the comment and it could not be deleted: ${result.message}`,
-        );
-        if (result.ok && result.cleared > 0) answer = await post(request);
-      }
-      if (isPendingReviewRefusal(answer)) {
-        failed += 1;
-        detail.push(
-          `${where}: still blocked by a pending review after trying to clear it (${cleared ?? "not tried"}), ` +
-            `so this finding is held to no answer — refusing the round (CRC-B8)`,
-        );
-        continue;
-      }
-    }
 
     // Before the demotion, because the demotion cannot clear this one and a
     // second request would buy a second identical 422. The lock is on the
