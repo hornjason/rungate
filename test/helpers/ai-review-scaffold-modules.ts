@@ -51,6 +51,11 @@ export function siblingClosure(entry: string = AI_REVIEW_STEP, from: string = SC
     const path = join(from, name);
     for (const imp of parseImports(readFileSync(path, "utf-8"), path)) {
       const spec = imp.specifier;
+      if (spec.startsWith("rungate/")) {
+        throw new Error(
+          `${name} imports "${spec}", which names this package: a scratch copy of the closure cannot carry it`,
+        );
+      }
       if (!spec.startsWith(".") && !spec.startsWith("/")) continue;
       const m = /^\.\/([^/]+)$/.exec(spec);
       if (m === null) {

@@ -1057,7 +1057,9 @@
         "test/ai-review-changed-files-step.test.ts",
         "test/ai-review-carry-forward.test.ts",
         "test/ai-review-scaffold.test.ts",
-        "test/ai-review-findings.test.ts"
+        "test/ai-review-findings.test.ts",
+        ".claude/ai-review-surface-ratchet.json",
+        "test/helpers/ai-review-scaffold-modules.ts"
       ],
       "issue": 3191
     }
