@@ -20,6 +20,7 @@ import {
   newStatusView,
   planSection,
   gateExitCode,
+  gateRun,
   planView,
   pullRequestViewLines,
   readySection,
@@ -280,6 +281,11 @@ describe("#3464 round 4: the gate's exit and the fresh plan", () => {
     expect(gateExitCode({ verdict: "OK" }, codes)).toBe(0);
     expect(gateExitCode({ verdict: "REFUSE" }, codes)).toBe(3);
     expect(gateExitCode({ verdict: "UNMEASURED" }, codes)).toBe(4);
+  });
+  test("gateRun: the object's exit and reason come from the verdict — 0, 3 and 4", () => {
+    expect(gateRun(null, codes)).toEqual({ exit: 0, reason: null });
+    expect(gateRun({ verdict: "REFUSE", why: "short" }, codes)).toEqual({ exit: 3, reason: "short" });
+    expect(gateRun({ verdict: "UNMEASURED", why: "unread" }, codes)).toEqual({ exit: 4, reason: "unread" });
   });
   test("a fresh view's plan says why its goal is unread", () => {
     expect(newStatusView().plan.goalUnmeasured).toBe("the run ended before the plan was read");

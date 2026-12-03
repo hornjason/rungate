@@ -44,7 +44,7 @@ import {
   endedJson,
   planSection,
   readySection,
-  gateExitCode,
+  gateRun,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -1179,8 +1179,9 @@ const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 view.readyGate = refusal?.verdict ?? "OK";
 view.sections.ready = readySection(refusal);
 // The code the gate exits with, decided once: the object says it and the exits below use it (#3464).
-const gateExit = gateExitCode(refusal, { short: EXIT_READY_SHORT, unmeasured: EXIT_READY_UNMEASURED });
-view.run = { exit: gateExit, reason: refusal?.why ?? null };
+const gate = gateRun(refusal, { short: EXIT_READY_SHORT, unmeasured: EXIT_READY_UNMEASURED });
+view.run = gate;
+const gateExit: number = gate.exit;
 if (JSON_MODE) {
   // Awaited: the gate below may `process.exit`, and Bun truncates piped
   // stdout at 64 KB when it exits right after an unawaited large write.

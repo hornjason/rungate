@@ -1074,6 +1074,17 @@ export function gateExitCode(
 }
 
 /**
+ * #3464: the object's `run` for the gate path — the exit the process takes and
+ * the reason, from the one verdict, so the two cannot be written apart.
+ */
+export function gateRun(
+  refusal: { verdict: string; why: string } | null,
+  codes: { short: number; unmeasured: number },
+): { exit: number; reason: string | null } {
+  return { exit: gateExitCode(refusal, codes), reason: refusal?.why ?? null };
+}
+
+/**
  * #3464: the Ready section's reading from the gate's verdict. A lane the gate
  * could not establish is UNMEASURED with its reason; a REFUSE keeps its reason
  * on a MEASURED section, because the list is whole and the lane is short.
