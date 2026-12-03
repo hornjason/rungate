@@ -590,8 +590,11 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
     // 2026-12-03), so it is not a DROP: the row records a reading, not a decision.
     disposition: "COMMENT",
     refusal: null,
-    emitted: false,
-    withheldBy: "IDENTIFIER_ABSENT",
+    // It reached a reader (the finding still blocks and keeps its thread), so
+    // `emitted` and `withheldBy` read as for any finding that did; the
+    // `identifierDemotion` field below is what marks the row.
+    emitted: true,
+    withheldBy: null,
     jury: {
       reading: "MEASURED",
       passed: false,

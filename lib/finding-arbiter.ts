@@ -843,11 +843,6 @@ export type ArbiterRefusal =
   /** A cited line is past the end of the file it cites. */
   | "STALE_CITATION"
   /**
-   * Every identifier the finding cites occurs at neither the reviewed head nor
-   * the base ref (CRC-B4's mechanical readings, #3546). A review-round row only.
-   */
-  | "IDENTIFIER_ABSENT"
-  /**
    * The filing names no `SUCCESS.md` claim, so nothing says what it moves.
    * A chokepoint refusal only — a review round's findings are adjudicated
    * against a diff rather than filed by hand, and have no title to carry one.
