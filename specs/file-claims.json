@@ -1487,6 +1487,31 @@
         "test/package-core-closure.test.ts"
       ],
       "issue": 3475
+    },
+    {
+      "owner": "w/3115-rg-w182",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/human-steps.ts",
+        ".github/renovate.json",
+        "test/scaffold-renovate-config.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "test/conformity-sc-binding.test.ts",
+        "test/scaffold-ownership.test.ts"
+      ],
+      "issue": 3115
+    },
+    {
+      "owner": "w/3267-rg-w187",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "test/pre-pr-evidence.test.ts"
+      ],
+      "issue": 3267
     }
   ]
 }
