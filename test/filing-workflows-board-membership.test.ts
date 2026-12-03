@@ -22,7 +22,7 @@ type Step = { name?: string; run?: string; env?: Record<string, string> };
 /** A step's commands: shell comments (whole-line and trailing) dropped, continuations joined (a commented-out command runs nothing). */
 function commandText(step: Step): string {
   // Strip comments first (a comment ending in a backslash does not continue), then join continuations.
-  const lines = String(step.run ?? "").split("\n").map(l => l.replace(/(^|\s)#.*$/, ""));
+  const lines = String(step.run ?? "").split("\n").map(l => l.replace(/(^|\s)#(\s.*)?$/, ""));
   return lines.join("\n").replace(/\\\n/g, " ");
 }
 
@@ -95,6 +95,9 @@ describe("#3453: every workflow step this census recognises as a filer (named ru
     expect(unmemberedFilings({ j: { steps: [swallow] } }, "w.yml")).toEqual(["w.yml: sw"]);
     const trailing: Step = { ...member, run: "true # bunx rungate@1 board-init --repo r --write" };
     expect(unmemberedFilings({ j: { steps: [filing, trailing] } }, "w.yml")).toEqual(["w.yml: file"]);
+    // an issue reference like #3453 is not a comment: the filing after it is still seen
+    const ref: Step = { name: "ref", run: "echo filing for #3453 && gh issue create --title t --body b" };
+    expect(unmemberedFilings({ j: { steps: [ref] } }, "w.yml")).toEqual(["w.yml: ref"]);
     // the job's own token cannot write a project
     expect(unmemberedFilings({ j: { steps: [filing, { ...member, env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" } }] } }, "w.yml")).toEqual(["w.yml: file"]);
   });
