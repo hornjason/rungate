@@ -21,7 +21,7 @@ updated: 2026-12-03
 
 ## Decision
 
-1. A subject measured for the first time in the latest compared score, which FIRED on every draw it was measured on, is a REGRESSION, including in the first compared entry (which has no earlier floor, and a floor of zero allows nothing). A first-measured subject that did not fire on every draw is still named and not compared. The rule applies when the score is otherwise compared: the UNMEASURED returns (no draws, shared subjects all empty, first entry unread, missing subject) fail the gate on their own reading and do not name this rule.
+1. A subject measured for the first time in the latest compared score, which FIRED on every draw it was measured on, is a REGRESSION, including in the first compared entry (which has no earlier floor, and a floor of zero allows nothing). A first-measured subject that did not fire on every draw is still named and not compared. A subject whose every earlier reading FIRED on every draw (a floor of 100%) and which fires on every draw again is also a REGRESSION, not HELD: the first score that flags it must not become the floor that lets it through (decided by the Decisions agent under Jason's 14:10Z defect rule, 2026-12-03). The rule applies when the score is otherwise compared: the UNMEASURED returns (no draws, shared subjects all empty, first entry unread, missing subject) fail the gate on their own reading and do not name this rule.
 
 ## Decisions
 

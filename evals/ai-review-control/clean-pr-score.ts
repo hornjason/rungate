@@ -651,13 +651,16 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     // to 1 of 2 is a rise of 0.49 against a draw of 0.01).
     const oneDraw = Math.min(measured(l), measured(p));
     const withinNoise = rateUp && p.fired > 0 && step <= oneDraw;
-    const up = rateUp && !withinNoise;
+    // ADR-043: a subject that FIRED on every draw before and fires on every draw now is never clean: its
+    // floor is 100% and allows nothing, so the repeat is a REGRESSION and not HELD.
+    const neverClean = p.fired === measured(p) && l.fired === measured(l);
+    const up = (rateUp && !withinNoise) || neverClean;
     const down = step < 0;
     rose ||= up;
     fell ||= down;
     detail.push(
       `${l.subject}: FIRED ${p.fired} of ${measured(p)} → ${l.fired} of ${measured(l)}` +
-        `${up ? " — ROSE" : withinNoise ? ` — rose by one draw or less at N = ${Math.max(measured(l), measured(p))}, not read as a regression` : down ? " — fell" : ""} ` +
+        `${neverClean ? " — ROSE (fired on every draw before and on every draw now: a never-clean subject's floor allows nothing)" : up ? " — ROSE" : withinNoise ? ` — rose by one draw or less at N = ${Math.max(measured(l), measured(p))}, not read as a regression` : down ? " — fell" : ""} ` +
         `(against the lowest rate before it, ${takenOn})`,
     );
   }

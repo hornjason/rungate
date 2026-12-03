@@ -767,6 +767,23 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
       expect(later([quiet, quiet, fired(SG)]).verdict).toBe("HELD");
     });
 
+    test("a repeat at all-FIRED on a subject that never read clean is a REGRESSION, not HELD", () => {
+      const r = readCleanPrHistory(historyOf(
+        { takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet), [WSW]: n(2, quiet), [SG]: n(3, fired(SG)) } },
+        { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet), [WSW]: n(2, quiet), [SG]: n(3, fired(SG)) } },
+      ));
+      expect([r.verdict, r.passed], r.detail.join("\n")).toEqual(["REGRESSION", false]);
+      expect(r.detail.join("\n")).toContain("never-clean subject's floor allows nothing");
+    });
+
+    test("a repeat at all-FIRED after a floor that once read some QUIET draw is not the never-clean rule", () => {
+      const r = readCleanPrHistory(historyOf(
+        { takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet), [WSW]: n(2, quiet), [SG]: [quiet, fired(SG), fired(SG)] } },
+        { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet), [WSW]: n(2, quiet), [SG]: n(3, fired(SG)) } },
+      ));
+      expect(r.detail.join("\n")).not.toContain("never-clean");
+    });
+
     test("a first-measured subject that never fired holds", () => {
       expect(later(n(3, quiet)).verdict).toBe("HELD");
     });
