@@ -1444,8 +1444,9 @@ moves both numbers together, which is the same argument that produced
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-2829: `rungate adoption-issues` files at most three issues a run from a reader's candidates, none whose title an open issue already has, and each filed issue names the release note, the files the adoption would change and the criterion question (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-2830: `rungate intake --source bun-audit` reads `bun audit --json` against `bun.lock` and lists each advisory at `high` or above with its package, severity and the lowest version that fixes it; an advisory below `high` is counted, not listed, and a registry response it cannot read is UNMEASURED, never clean (ADR-031)
+- [x] SC-2830: `rungate intake --source bun-audit` reads `bun audit --json` against `bun.lock` and lists each advisory at `high` or above with its package, severity and the lowest version that fixes it; an advisory below `high` is counted, not listed, and a registry response it cannot read is UNMEASURED, never clean (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/bun-audit.test.ts "SC-2830: the lowest version that fixes an advisory"
 - [ ] SC-2833: A boundary table gives every published command to exactly one package, and a test refuses a command in none or in two, and refuses a package that does not ship every file its scripts' imports and runtime file reads reach, as `lib/package-closure.ts` reads them (behavioral)
 - [ ] SC-2834: Running a command that a split-out package owns through `bunx rungate@<version>` in an empty directory runs it from that package at the same version, and when the package cannot be fetched it exits non-zero naming the package (behavioral)
 - [ ] SC-2835: The worktrees package builds from the boundary table and runs claim-files and verify-merge-ref in a directory where no other rungate package is installed (behavioral)
