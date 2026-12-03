@@ -59,7 +59,7 @@ remote.
    Wait over REST, which costs no GraphQL quota (`gh pr checks --watch` spends
    it on every poll): `gh api repos/{owner}/{repo}/pulls/<PR> --jq .merged`
    says `true` once it merged, and
-   `gh api repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100 --jq '.check_runs[] | [.name,.conclusion] | @tsv'`
+   `gh api --paginate repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100 --jq '.check_runs[] | [.name,.conclusion] | @tsv'`
    names what is red. The first red check ends the wait: fix it, push, and pin
    again from step 7. Go on only once `merged` is `true`.
 9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR> --after-merge`.

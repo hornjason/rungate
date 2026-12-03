@@ -45,6 +45,16 @@ export function mergeClaims(
   const owners = [...new Set([...base, ...ours, ...theirs].map(c => c.owner))];
   const out: FileClaim[] = [];
   const conflicts: string[] = [];
+  // A registry with one owner listed twice cannot be merged by owner: `by` would keep only the
+  // last entry and silently drop the earlier claims. Name the owner and refuse.
+  for (const side of [base, ours, theirs]) {
+    const seen = new Set<string>();
+    for (const c of side) {
+      if (seen.has(c.owner) && !conflicts.includes(c.owner)) conflicts.push(c.owner);
+      seen.add(c.owner);
+    }
+  }
+  if (conflicts.length > 0) return { claims: [], conflicts };
   for (const owner of owners) {
     const [cb, co, ct] = [b.get(owner), o.get(owner), t.get(owner)];
     if (cb !== undefined && (co === undefined || ct === undefined)) {

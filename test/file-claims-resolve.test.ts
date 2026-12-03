@@ -15,6 +15,12 @@ const REPO = join(import.meta.dir, "..");
 const c = (owner: string, ...paths: string[]) => ({ owner, paths, issue: 1 });
 
 describe("#3408: mergeClaims is a three-way merge by owner", () => {
+  test("an owner listed twice on one side is a refusal, never a silent drop of the earlier entry", () => {
+    const base = [c("a", "x")];
+    const out = mergeClaims(base, [c("a", "x"), c("a", "y")], base);
+    expect(out.conflicts).toEqual(["a"]);
+    expect(out.claims).toEqual([]);
+  });
   test("two branches that each appended an entry keep both", () => {
     const base = [c("a", "x")];
     expect(mergeClaims(base, [...base, c("me", "m")], [...base, c("you", "y")]).claims.map(e => e.owner)).toEqual(["a", "me", "you"]);

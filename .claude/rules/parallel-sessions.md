@@ -149,7 +149,7 @@ repo's, or anything the project marks as requiring sign-off.
 SHA="$(bun scripts/verify-merge-ref.ts --pr <N>)" \
   && gh pr merge <N> --squash --auto --match-head-commit "$SHA"
 gh api repos/{owner}/{repo}/pulls/<N> --jq .merged   # REST, no GraphQL quota; --auto only ARMS
-gh api 'repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100' --jq '.check_runs[] | select(.conclusion=="failure") | .name'   # the first red ends the wait
+gh api --paginate 'repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100' --jq '.check_runs[] | select(.conclusion=="failure") | .name'   # the first red ends the wait
 bun scripts/verify-merge-ref.ts --pr <N> --after-merge   # not optional
 ```
 
