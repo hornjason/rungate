@@ -52,9 +52,7 @@ import {
   renderPrePrEvidenceReading,
   RUN_PROOF_STREAK,
   RUN_PROOF_WINDOW_START,
-  runProofRefusal,
-  runProofText,
-  runProofWriteRefusal,
+  recordRunProof,
   windowBound,
   windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
@@ -251,19 +249,18 @@ process.stdout.write(renderPrePrEvidenceReading(reading));
 if (reading.reading === "UNMEASURED") refuse(reading.reason ?? "the reading could not be taken");
 
 if (args.record) {
-  const refusal = runProofRefusal(reading, { since: page.since, start: RUN_PROOF_WINDOW_START, streak: RUN_PROOF_STREAK });
-  if (refusal !== null) refuse(`not recorded: ${refusal}`);
-  const proof = runProofText(reading, {
+  const specsDir = join(args.project, "specs");
+  const done = recordRunProof({
+    reading,
+    page,
+    start: RUN_PROOF_WINDOW_START,
+    streak: RUN_PROOF_STREAK,
     // A reading is a dated observation; the day is the day it was taken.
     date: localCalendarDay(),
-    since: page.since,
-    until: reading.rows[reading.rows.length - 1]!.mergedAt,
-    limit: page.limit,
+    specText: readFileSync(join(specsDir, RUN_PROOF_SPEC), "utf8"),
+    writer: withProofLine,
+    flip: (id, proof) => flipCheckboxes(RUN_PROOF_SPEC, [id], specsDir, false, new Map([[id, proof]])),
   });
-  const specText = readFileSync(join(args.project, "specs", RUN_PROOF_SPEC), "utf8");
-  const unwritable = runProofWriteRefusal(specText, args.criterion, proof, withProofLine);
-  if (unwritable !== null) refuse(`not recorded: ${unwritable}`);
-  const ticked = flipCheckboxes(RUN_PROOF_SPEC, [args.criterion], join(args.project, "specs"), false, new Map([[args.criterion, proof]]));
-  if (ticked === 0) refuse(`not recorded: ${args.criterion} is not an unticked criterion of specs/${RUN_PROOF_SPEC}`);
-  process.stdout.write(`recorded ${args.criterion}: proved-by: ${proof}\n`);
+  if ("refusal" in done) refuse(`not recorded: ${done.refusal}`);
+  process.stdout.write(`recorded ${args.criterion}: proved-by: ${done.proof}\n`);
 }

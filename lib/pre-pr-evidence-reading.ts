@@ -419,3 +419,37 @@ export function runProofWriteRefusal(
     ? null
     : `${id}'s block already carries a proved-by or waiver line, so a run proof would not be written; remove it first, or tick it by hand`;
 }
+
+export type RunProofRecording = { readonly proof: string } | { readonly refusal: string };
+
+/**
+ * The whole --record step, so the wiring is a function a test can call with a
+ * live window start (the script's own constant is null until the check is in
+ * CI). Every refusal comes back as `{ refusal }`; nothing is written before
+ * the last one has passed. The two spec writers are sync-sc-status's, passed in
+ * so lib/ imports nothing from scripts/.
+ */
+export function recordRunProof(input: {
+  readonly reading: PrePrEvidenceReading;
+  readonly page: { readonly since: string; readonly limit: number };
+  readonly start: string | null;
+  readonly streak: number;
+  readonly date: string;
+  readonly specText: string;
+  readonly writer: (content: string, id: string, proof: string) => { wrote: boolean };
+  readonly flip: (id: string, proof: string) => number;
+}): RunProofRecording {
+  const { reading, page } = input;
+  const refusal = runProofRefusal(reading, { since: page.since, start: input.start, streak: input.streak });
+  if (refusal !== null) return { refusal };
+  const proof = runProofText(reading, {
+    date: input.date,
+    since: page.since,
+    until: reading.rows[reading.rows.length - 1]!.mergedAt,
+    limit: page.limit,
+  });
+  const unwritable = runProofWriteRefusal(input.specText, reading.criterion, proof, input.writer);
+  if (unwritable !== null) return { refusal: unwritable };
+  if (input.flip(reading.criterion, proof) === 0) return { refusal: `${reading.criterion} is not an unticked criterion` };
+  return { proof };
+}

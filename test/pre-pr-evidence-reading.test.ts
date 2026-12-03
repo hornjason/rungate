@@ -25,6 +25,7 @@ import {
   renderPrePrEvidenceReading,
   RUN_PROOF_STREAK,
   RUN_PROOF_WINDOW_START,
+  recordRunProof,
   runProofRefusal,
   runProofWriteRefusal,
   runProofText,
@@ -552,6 +553,57 @@ describe("the run proof recorder (ADR-046)", () => {
       expect(runProofWriteRefusal(spec, "CRC-A1", "run 2026-12-10 x", withProofLine)).toContain("already carries");
     }
     expect(runProofWriteRefusal("- [x] CRC-A1: text\n", "CRC-A1", "p", withProofLine)).toContain("not an unticked criterion");
+  });
+
+  describe("recordRunProof: the whole --record step, with a live window start", () => {
+    const SPEC = "X-SPEC.md";
+    const setup = (block: string) => {
+      const dir = mkdtempSync(join(tmpdir(), "record-run-proof-"));
+      writeFileSync(join(dir, SPEC), block);
+      return dir;
+    };
+    const call = (dir: string, r: ReturnType<typeof run>, over: Partial<{ start: string | null; page: { since: string; limit: number } }> = {}) =>
+      recordRunProof({
+        reading: r,
+        page: over.page ?? { since: START, limit: 200 },
+        start: over.start === undefined ? START : over.start,
+        streak: 20,
+        date: "2026-12-10",
+        specText: readFileSync(join(dir, SPEC), "utf8"),
+        writer: withProofLine,
+        flip: (id, proof) => flipCheckboxes(SPEC, [id], dir, false, new Map([[id, proof]])),
+      });
+
+    test("a streak of 20 ticks the criterion and writes the proof naming the last row's merge time and the page limit", () => {
+      const dir = setup("- [ ] CRC-A1: text\n");
+      const r = run(20);
+      const done = call(dir, r);
+      const until = r.rows[r.rows.length - 1]!.mergedAt;
+      expect(done).toEqual({
+        proof: `run 2026-12-10 bun scripts/pre-pr-evidence-reading.ts --criterion CRC-A1 --since ${START} --until ${until} --limit 200`,
+      });
+      const after = readFileSync(join(dir, SPEC), "utf8");
+      expect(after).toContain("- [x] CRC-A1: text");
+      expect(after).toContain(`proved-by: ${(done as { proof: string }).proof}`);
+    });
+
+    test("each refusal leaves the spec byte for byte as it was", () => {
+      const held = "- [ ] CRC-A1: text\n      waived-by: jason\n";
+      const cases: Array<[string, string, ReturnType<typeof call>]> = [];
+      for (const [name, block, r, over] of [
+        ["short streak", "- [ ] CRC-A1: text\n", run(19), {}],
+        ["no window start", "- [ ] CRC-A1: text\n", run(20), { start: null }],
+        ["held waiver", held, run(20), {}],
+        ["ticked already", "- [x] CRC-A1: text\n", run(20), {}],
+      ] as const) {
+        const dir = setup(block);
+        const done = call(dir, r, over);
+        expect("refusal" in done, name).toBe(true);
+        expect(readFileSync(join(dir, SPEC), "utf8"), name).toBe(block);
+        cases.push([name, block, done]);
+      }
+      expect(cases).toHaveLength(4);
+    });
   });
 
   test("the proof text is `run <date> <command>` and its command names both ends and the page size", () => {
