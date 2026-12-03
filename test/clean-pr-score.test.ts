@@ -689,10 +689,10 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
   });
 
   test("a later score whose case banks no draws compares nothing", () => {
-    // No draw, so nothing unread either: only the measured-draws filter keeps it out of the comparison.
+    // #3526: a cited case with no draw measures nothing, and the zero-draw rule names it, as it names an unread draw.
     const reading = readCleanPrHistory(withLater(block("2026-11-29", [{ subject: SLR, draws: [] }, { subject: WSW, draws: n(2, quiet) }])));
     expect(reading).toMatchObject({ verdict: "UNMEASURED", passed: false });
-    expect(reading.detail.join("\n")).toContain(`measured before and not here: ${SLR}`);
+    expect(reading.detail.join("\n")).toContain(`2026-11-29 cites laterReadings/${SLR}: 0 draws, so nothing was measured`);
   });
 
   test("a later score after a history that measured nothing compares nothing", () => {
@@ -701,7 +701,22 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
       { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet) } },
     ));
     expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
-    expect(reading.detail.join("\n")).toContain("no clean subject was measured both here and before");
+    expect(reading.detail.join("\n")).toContain(`2026-11-01 cites aReadings/${SLR}: 0 draws, so nothing was measured`);
+  });
+
+  test("a score history whose only entry cites a case with no draws is UNMEASURED, never FIRST (#3526)", () => {
+    const reading = readCleanPrHistory(historyOf({ takenOn: "2026-11-01", draws: { [SLR]: [] } }));
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain(`2026-11-01 cites aReadings/${SLR}: 0 draws, so nothing was measured`);
+  });
+
+  test("an excluded case with no draws is named by the zero-draw rule too (#3526)", () => {
+    const history = withLater(block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]));
+    const last = history.at(-1)!;
+    last.excluded.push({ block: "emptyReadings", subject: SG, why: "no draws", draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] });
+    const reading = readCleanPrHistory(history);
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain(`2026-11-29 excludes emptyReadings/${SG}: 0 draws, so nothing was measured`);
   });
 
   // Security review of #3063: a subject measured before and absent from the
