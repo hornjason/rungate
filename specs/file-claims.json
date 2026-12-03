@@ -1627,6 +1627,16 @@
       "issue": 3524
     },
     {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
+    },
+    {
       "owner": "w/3283-rg-w150",
       "paths": [
         "scripts/board-mirror.ts",
@@ -1684,14 +1694,12 @@
       "issue": 3488
     },
     {
-      "owner": "w/3548-rg-w258",
+      "owner": "w/3536-rg-w264",
       "paths": [
-        "hooks/IssueCloseGuard.hook.ts",
-        "hooks/lib/close-account.ts",
-        "test/issue-close-guard-fail-closed.test.ts",
-        "test/issue-close-guard-account.test.ts"
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
       ],
-      "issue": 3548
+      "issue": 3536
     }
   ]
 }
