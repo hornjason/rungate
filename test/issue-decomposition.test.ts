@@ -2563,7 +2563,8 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     const { api, writes } = tracker(body);
     const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
     expect(writes).toEqual([]);
-    if (/template cannot be read/.test(out)) expect(out).not.toMatch(/not one `decompose` filed/);
+    expect(out).toMatch(/template cannot be read/);
+    expect(out).not.toMatch(/not one `decompose` filed/);
   });
 
   test("an issue whose author is not trusted is named, never written", async () => {
