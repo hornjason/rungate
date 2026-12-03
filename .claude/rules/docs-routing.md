@@ -1,6 +1,6 @@
 ---
 description: Documentation routing and file creation conventions
-generated-sha: 91aa8c0dd1dff8e2
+generated-sha: 3b5340c1c8d6e168
 ---
 
 ## Documentation Routing
