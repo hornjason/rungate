@@ -119,7 +119,10 @@ export interface CleanPrPlannedScore {
 
 /** One banked clean case's draws, each scored under the current rule. */
 export interface CaseTally {
+  /** The draws in the tally: every draw banked, less the `uncounted` ones (ADR-044). */
   draws: number;
+  /** ADR-044, #3518. QUIET draws banked `counted: false` with a reason, left out of every other number here. */
+  uncounted: number;
   quiet: number;
   fired: number;
   unmeasured: number;
@@ -355,11 +358,31 @@ function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped
   return { reading, line: `${where}: ${reading} — ${why.join("; ")}` };
 }
 
+/**
+ * ADR-044. `counted` is `true`, `false` or absent (absent is counted, as the readings before the field are). `false`
+ * must say why in `armInterpretationWhy`, so a flag nobody explained cannot take a draw out of the score.
+ */
+function drawCounted(draw: Json, where: string): boolean {
+  const v = draw.counted;
+  if (v === undefined || v === true) return true;
+  if (v !== false) refuse(`${where} banks counted as ${JSON.stringify(v)}; it is true, false or absent.`);
+  const why = draw.armInterpretationWhy;
+  if (typeof why !== "string" || why.trim() === "") {
+    refuse(`${where} is banked counted: false and says why in no armInterpretationWhy. A draw is left out of the score for a stated reason.`);
+  }
+  return false;
+}
+
 /** The one tally every banked clean case passes through, cited or excluded. */
 function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
-  const t: CaseTally = { draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] };
+  const t: CaseTally = { draws: 0, uncounted: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] };
   for (const [i, draw] of c.draws.entries()) {
     const { outcome: o, firing, remediesDropped, remediesNotRecorded } = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
+    // ADR-044: a flag removes a QUIET draw and nothing else. A FIRED draw or an unread one it could hide stays.
+    if (!drawCounted(draw, `${c.block}/${c.subject} draw ${i + 1}`) && o === "QUIET") {
+      t.uncounted++;
+      continue;
+    }
     t.draws++;
     if (o === "QUIET") t.quiet++;
     else if (o === "FIRED") {
@@ -508,6 +531,8 @@ function unreadDraws(scores: CleanPrScore[]): string[] {
   const out: string[] = [];
   for (const score of scores) {
     for (const c of score.cites) {
+      // ADR-044: a cited case with no counted draw measures nothing, and a subject reading HELD on no draw is not held.
+      if (c.draws === 0 && c.uncounted > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: every one of ${c.uncounted} draws is banked uncounted, so it measures nothing`);
       if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
     }
     for (const e of score.excluded) {
