@@ -110,7 +110,7 @@ describe("it runs claim-files and verify-merge-ref on its own", () => {
   test("a command the package does not own is refused, exit 2, naming the commands", () => {
     const r = sh([process.execPath, BIN, "board-mirror"], consumer);
     expect(r.code).toBe(2);
-    expect(r.err).toContain("claim-files, verify-merge-ref");
+    expect(r.err).toContain("claim-files, pr-wait, verify-merge-ref");
   });
 
   test("with a file its closure reaches removed, claim-files cannot run — the cases above are not vacuous", () => {
