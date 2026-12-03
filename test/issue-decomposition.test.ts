@@ -2610,11 +2610,17 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     expect(code).toBe(0);
     expect(writes).toEqual([]);
     expect(out, "a list left alone is still named, never silent").toMatch(/#1700.*did not change its row's Files cell/);
-    // The same body IS rewritten once an edit amends the row, so the case above
-    // is the trigger's doing and not a pass that never looked.
+    // An edit that amends the row still leaves that body alone: its list is
+    // neither the row's earlier list nor its new one, so a re-run on the same
+    // commit cannot take the hand-edit back out.
     const amended = tracker(handAdded);
-    await decomposeWith(amended.api, "lib/new.ts", ["--write"]);
-    expect(amended.writes).toHaveLength(1);
+    const again = await decomposeWith(amended.api, "lib/new.ts", ["--write"]);
+    expect(amended.writes).toEqual([]);
+    expect(again.out).toMatch(/#1700.*neither the row's earlier list nor its new one/);
+    // The same row amendment DOES rewrite a body still showing the earlier list.
+    const untouched = tracker(issueBody(OLD_FILES));
+    await decomposeWith(untouched.api, "lib/new.ts", ["--write"]);
+    expect(untouched.writes).toHaveLength(1);
   });
 
   test("a row whose Files cell changed together with its milestone still rewrites its issue's list", async () => {

@@ -628,7 +628,7 @@ export function plannedParse(rows: readonly DecompositionRow[], planLabel: strin
 }
 
 /** #3488: which rows this edit amended, or why that is not known. */
-export type AmendedFiles = { kind: "known"; outcomes: Set<string> } | { kind: "unmeasured"; why: string };
+export type AmendedFiles = { kind: "known"; outcomes: Set<string>; previous?: Map<string, string[]> } | { kind: "unmeasured"; why: string };
 
 /**
  * The outcomes whose Files cell the edit under reading changed, whatever
@@ -663,11 +663,15 @@ export function amendedFiles(root: string, planPath: string, wasPath: string | u
   if (before === null) return { kind: "known", outcomes: new Set() };
   const earlier = new Map(parseDecompositionPlan(before).rows.map(r => [r.outcome, r]));
   const outcomes = new Set<string>();
+  const previous = new Map<string, string[]>();
   for (const r of parseDecompositionPlan(after).rows) {
     const was = earlier.get(r.outcome);
-    if (was !== undefined && !sameFileSet(was.files, r.files)) outcomes.add(r.outcome);
+    if (was !== undefined && !sameFileSet(was.files, r.files)) {
+      outcomes.add(r.outcome);
+      previous.set(r.outcome, [...was.files]);
+    }
   }
-  return { kind: "known", outcomes };
+  return { kind: "known", outcomes, previous };
 }
 
 /** #3488: what the Files pass did for one open issue whose row has a different list. */
@@ -717,6 +721,14 @@ async function alignFiles(
         // moved by this edit is a hand-edit, or an amendment an earlier run
         // failed to write. Either way a run that prints nothing reads clean.
         entries.push({ issue, kind: "not-rewritten", why: "this edit did not change its row's Files cell, so its list is left as it is (`board-conformance` files-drift reports the difference)" });
+        continue;
+      }
+      // An issue whose list is neither the row's old list nor its new one was
+      // moved by a person, or already rewritten and edited since: a re-run on
+      // the same commit must not take that edit back out.
+      const prior = amended.previous?.get(a.row.outcome);
+      if (prior !== undefined && !sameFileSet(was, prior)) {
+        entries.push({ issue, kind: "not-rewritten", why: "its list is neither the row's earlier list nor its new one, so a person edited it after the last write and it is left as it is (`board-conformance` files-drift reports the difference)" });
         continue;
       }
       const planned = readPlannedIssue(body);
