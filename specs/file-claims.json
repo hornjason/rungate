@@ -1343,6 +1343,14 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/3139-rg-w39",
+      "paths": [
+        "docs/adr/ADR-036-a-release-reaches-latest-after-this-repository-runs-it.md",
+        "docs/adr/ADR-036-flow.html"
+      ],
+      "issue": 3290
     }
   ]
 }
