@@ -31,7 +31,11 @@ const SHARED = "evals/scaffold-workspace.sh";
 const COPIES = readdirSync(join(ROOT, "evals"))
   .filter((d) => /^(marcus|quinn|rook|serena)-/.test(d) && existsSync(join(ROOT, "evals", d, "scaffold.sh")))
   .map((d) => `evals/${d}/scaffold.sh`);
-const SCAFFOLDS = [SHARED, ...COPIES, "evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"];
+// The ten copies are one decider (asserted byte-identical below), so they run
+// the harness's own shape only, which proves each copy runs where the harness
+// runs it; the full table runs on the shared script and the two that source it.
+// sync-sc-status gives a test file 120 s, and all rows on all thirteen took 436 s.
+const SCAFFOLDS = [SHARED, "evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"];
 const IS_ROOT = process.getuid?.() === 0;
 
 const scratch: string[] = [];
@@ -226,6 +230,18 @@ describe("#3361: the ten older scaffolds are copies of the shared one", () => {
       expect(body, `${c} carries its own for-each-ref guard`).not.toContain("for-each-ref");
     }
   });
+});
+
+describe("#3361: each older copy runs in the harness's shape", () => {
+  test.each(COPIES.map((c) => [c] as const))("%s", (path) => {
+    const root = mkdtempSync(join(tmpdir(), "rg-eval-scaffold-"));
+    scratch.push(root);
+    const cwd = ROWS[0].setup(root);
+    const r = scaffold(path, cwd);
+    expect(r.code, r.err).toBe(0);
+    expect(readdirSync(cwd).filter((e) => e !== ".git").length, "the fixture was not written").toBeGreaterThan(0);
+    ROWS[0].after?.(root, cwd);
+  }, 120_000);
 });
 
 // #2754 review: the issue in the discovery prompt names one invoice line and
