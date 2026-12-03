@@ -22,8 +22,10 @@ import {
   INTAKE_SOURCES,
   defaultIntakeContext,
   mineObservedFailures,
+  modelPinsDetail,
   type IntakeContext,
 } from "../lib/intake-sources";
+import { formatModelPins } from "../lib/model-pins";
 
 /** A bad argument. The only non-zero exit: every reading exits 0. */
 export const EXIT_REFUSED = 2;
@@ -75,13 +77,19 @@ export function main(argv: readonly string[], deps: { workStore?: string } = {})
   const reading = mineObservedFailures(ctx, sources);
 
   if (json) {
-    console.log(JSON.stringify(reading, null, 2));
+    const modelPins = Object.values(reading.bySource).map(modelPinsDetail).find(Boolean);
+    console.log(JSON.stringify(modelPins ? { ...reading, modelPins } : reading, null, 2));
     return 0;
   }
 
   for (const s of sources) {
     const r = reading.bySource[s.id];
-    if (r.reading === "MEASURED") {
+    const pins = modelPinsDetail(r);
+    if (pins) {
+      console.log(`${s.id}: ${r.reading} — ${pins.pins.length} model id(s) at ${r.commitsScanned} site(s)` +
+        (r.reading === "UNMEASURED" ? `; ${r.unmeasuredReasons.join("; ")}` : ""));
+      for (const line of formatModelPins(pins)) console.log(line);
+    } else if (r.reading === "MEASURED") {
       console.log(
         `${s.id}: MEASURED — ${r.candidates.length} candidate(s) from ${r.commitsScanned} unit(s) of history read`,
       );
