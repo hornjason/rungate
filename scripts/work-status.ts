@@ -6,20 +6,25 @@
  *
  * **GitHub owns the state of work.** Whether an issue is open, what blocks it,
  * who claimed it, which pull request touches it, what column it sits in. Every
- * one of those is fetched here and none is cached.
+ * one of those is asked of GitHub on every run (what blocks an issue, for open
+ * issues only: a closed issue's blockers are not read), conditionally: an unchanged
+ * answer (304) returns the copy kept under ~/.rungate/etag-cache/, which holds
+ * issue, pull-request, comment and blocker pages, never a reading kept by hand.
  *
  * **`project-state.json` owns the plan** — AGENTS.md rule 10, the one place a
  * done-condition lives. Its `stages` are read on every run (#1984) and
  * nothing about them is restated here.
  *
- * Read-only against the repo and GitHub. Its one write is the blocker ETag
- * cache under ~/.rungate/etag-cache/ (#3447); where that is unwritable every
+ * Read-only against the repo and GitHub. Its one write is that ETag cache
+ * (#3447, #3547), one file per repository; where it is unwritable every
  * read is simply unconditional.
  */
 import { assertTokenMayReach, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import {
   NO_MILESTONE,
   conditionalList,
+  coreCallsLine,
+  countsAsCoreCall,
   loadEtagCache,
   saveEtagCache,
   isPickable,
@@ -41,6 +46,10 @@ import {
   readyLaneOrder,
   readyViewLines,
   statusJson,
+  endedJson,
+  planSection,
+  readySection,
+  gateRun,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -92,18 +101,42 @@ import {
   overlapLines,
 } from "../lib/issue-file-overlap";
 import { resolveRepo } from "./status-view";
-import { readFileSync } from "fs";
+import { readFileSync, writeSync } from "fs";
 import { homedir } from "os";
 import { join, resolve } from "path";
 
 // **`--json` (#3188)**: stdout is ONE JSON object, rendered from `view`, the
-// same object the text sections below render from, once the run reaches the
-// write before the Ready gate. A run that exits earlier (exit 2, a thrown
-// error) prints nothing to stdout; its exit code is the reading. The text is silenced for
+// same object the text sections below render from. The text is silenced for
 // the run; the refusal messages are written to stderr (see before the gate).
 const JSON_MODE = Bun.argv.includes("--json");
 if (JSON_MODE) console.log = () => {};
 const view = newStatusView();
+// **Every exit prints the object (#3464).** A run that ends before the write
+// ahead of the Ready gate — an argument or credential refusal (2), a thrown
+// error (1) — prints the object with `run.exit`, `run.reason` and the sections
+// it never reached UNMEASURED, so a coordinator never reads empty stdout as a
+// lane. Written synchronously: the process is about to exit.
+let jsonWritten = false;
+function ended(exit: number, reason: string): void {
+  if (JSON_MODE && !jsonWritten) {
+    jsonWritten = true;
+    writeSync(1, endedJson(view, exit, reason) + "\n");
+  }
+}
+// #3464, decision on #3464 (option C): an uncaught error or unhandled rejection
+// ends the run at once. The object says exit 1 and so does the process, and no
+// later section or gate can write a second reading over it.
+let exiting = false;
+for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+  process.on(event, e => {
+    if (!exiting) {
+      exiting = true;
+      console.error(e);
+      ended(1, `UNMEASURED: the run threw: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
+  });
+}
 
 // **The tree every read below names** (#1968, Claim 2), read once:
 // `--project-root <dir>`, else the directory the run started in — the shape
@@ -115,7 +148,9 @@ const ROOT = (() => {
   if (i === -1) return process.cwd();
   const dir = Bun.argv[i + 1];
   if (dir === undefined || dir.trim() === "" || dir.startsWith("--")) {
-    console.error("UNMEASURED: --project-root needs a directory after it. Nothing was read.");
+    const why = "UNMEASURED: --project-root needs a directory after it. Nothing was read.";
+    console.error(why);
+    ended(2, why);
     process.exit(2);
   }
   return resolve(dir);
@@ -125,10 +160,11 @@ const ROOT = (() => {
 // on what it would have looked with.
 const PROJECT = readBoardProjectId(ROOT);
 if (PROJECT === null) {
-  console.error(
+  const why =
     "UNMEASURED: no board is configured — board.id is absent or blank in this project's " +
-      "harness config, so there is no board to read the lanes from. Nothing was read.",
-  );
+    "harness config, so there is no board to read the lanes from. Nothing was read.";
+  console.error(why);
+  ended(2, why);
   process.exit(2);
 }
 // **The repository every read below names** (#2482, ADR-023): `--repo`, then
@@ -149,10 +185,11 @@ const repoReading = ((): { repo: string } | { why: string } => {
   }
 })();
 if ("why" in repoReading) {
-  console.error(
+  const why =
     `UNMEASURED: no repository to read (${repoReading.why}). Name it with --repo owner/name, ` +
-      "set GITHUB_REPOSITORY, or run it in a checkout whose origin remote is on GitHub. Nothing was read.",
-  );
+    "set GITHUB_REPOSITORY, or run it in a checkout whose origin remote is on GitHub. Nothing was read.";
+  console.error(why);
+  ended(2, why);
   process.exit(2);
 }
 const REPO = repoReading.repo;
@@ -213,16 +250,41 @@ const askedMilestone = (() => {
 // suite rather than the user.
 const token = resolveGitHubToken();
 if (!token) {
-  console.error(
+  const why =
     "UNMEASURED: no GitHub credential. Set GH_TOKEN or GITHUB_TOKEN — " +
-      'export GITHUB_TOKEN="$(gh auth token)"',
-  );
+    'export GITHUB_TOKEN="$(gh auth token)"';
+  console.error(why);
+  ended(2, why);
   process.exit(2);
 }
 const H = { authorization: `bearer ${token}`, accept: "application/vnd.github+json" };
 
 /** A redirect loop is a bug or an attack; neither deserves unbounded hops. */
 const MAX_REDIRECTS = 5;
+// #3547: the run's core-REST spend, and the one disk cache every conditional
+// read (issues, blockers, pull requests, comments) shares. `listReads` counts
+// the list pages; the blockers keep their own tally for their own line.
+let coreCalls = 0;
+const etagFile = join(
+  process.env.RUNGATE_ETAG_CACHE_DIR || join(homedir(), ".rungate", "etag-cache"),
+  `work-status-blocked-by-${REPO.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
+);
+const etagCache = loadEtagCache(etagFile);
+const listReads = { fetched: 0, notModified: 0 };
+const blockerReads = { fetched: 0, notModified: 0 };
+// The cache is written and the spend printed on every exit after the credential
+// check (which spent nothing), including the `process.exit` calls of the Ready
+// gate, so the last line of a run that made calls is the count
+// (stderr under --json, whose stdout is one object). Synchronous: the process is leaving.
+process.on("exit", () => {
+  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
+  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  try {
+    writeSync(JSON_MODE ? 2 : 1, coreCallsLine(coreCalls) + "\n");
+  } catch {
+    // A closed pipe must not turn the Ready gate's exit code into a crash.
+  }
+});
 
 /**
  * **Abandon a response, and release its socket on the way out.**
@@ -271,6 +333,7 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
   // legible enough to be wrong about, which is this comment's reason to exist.
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const r = await fetch(target, { ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" });
+    if (countsAsCoreCall(target, r.status)) coreCalls++;
     // A 304 answers a conditional request and is not a redirect (#3447).
     if (r.status === 304 || r.status < 300 || r.status > 399) return r;
     // **Release the connection before taking the next hop.** An unconsumed
@@ -313,16 +376,15 @@ async function rest(path: string): Promise<any> {
  * variable, asked of the second input that has the same shape.
  */
 async function restAll(path: string): Promise<any[]> {
-  const out: any[] = [];
-  let url: string | null = `https://api.github.com/${path}${path.includes("?") ? "&" : "?"}per_page=100`;
-  while (url) {
-    const r: Response = await send(url);
-    if (!r.ok) await releaseAndThrow(r, `${r.status} on ${url}`);
-    out.push(...((await r.json()) as any[]));
-    const next = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "");
-    url = next ? assertTokenMayReach(next[1], 'Link rel="next"', url).toString() : null;
-  }
-  return out;
+  // #3547: every page is a conditional read, kept on disk. An unchanged list
+  // is 304s, which GitHub does not charge; only a changed page costs a call.
+  return conditionalList(
+    `https://api.github.com/${path}${path.includes("?") ? "&" : "?"}per_page=100`,
+    (url, headers) => send(url, { headers }),
+    etagCache,
+    listReads,
+    (next, from) => assertTokenMayReach(next, 'Link rel="next"', from).toString(),
+  );
 }
 /**
  * The GraphQL endpoint, through the SAME `send()` as every REST read.
@@ -467,6 +529,7 @@ try {
 const goalRead = goalReading(planSource, "project-state.json", readSuccessDoc(ROOT));
 const ladderRead = ladderReport(planSource, "project-state.json");
 view.plan = planView(goalRead, ladderRead);
+view.sections.plan = planSection(goalRead, ladderRead);
 for (const line of goalLines(goalRead)) console.log(line);
 for (const line of ladderLines(ladderRead)) console.log(line);
 
@@ -489,14 +552,12 @@ const blockersByIssue = new Map<number, { state: string; number: number }[]>();
 // unconditional read per issue per run from two lanes spent it. Each page is
 // read with If-None-Match and its ETag kept on disk: an unchanged issue is a
 // 304, which counts against no limit.
-const etagFile = join(
-  process.env.RUNGATE_ETAG_CACHE_DIR || join(homedir(), ".rungate", "etag-cache"),
-  `work-status-blocked-by-${REPO.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
-);
-const etagCache = loadEtagCache(etagFile);
-const blockerReads = { fetched: 0, notModified: 0 };
 try {
-  for (const i of allIssues) {
+  // #3547: only an OPEN issue's blockers are read. The rollup consults them
+  // for open issues alone, and on this repository 1553 of 1597 issues are
+  // closed; their blocker lists embed the (still moving) blocking issues, so
+  // ~190 of them came back 200 on every run, uncacheable and unneeded.
+  for (const i of allIssues.filter((x: any) => x.state === "open")) {
     blockersByIssue.set(
       i.number,
       await conditionalList(
@@ -514,7 +575,7 @@ try {
   // message names the bucket, the endpoint and the reset time and starts with
   // UNMEASURED. An exit written here would be a new guard before the section
   // (#1983) for no gain.
-  saveEtagCache(etagFile, etagCache);
+  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
 }
 console.log(
   `Blocker reads: ${blockerReads.notModified} unchanged (304, uncounted), ${blockerReads.fetched} fetched`,
@@ -536,11 +597,13 @@ if (focus.kind === "unknown") {
       focus.known.map(k => `  ${k}`).join("\n") +
       `\n  none   — the ${NO_MILESTONE} lane\n  all    — every one (the default)\n`,
   );
+  ended(2, `UNMEASURED: no milestone is called "${focus.asked}"; these exist: ${[...focus.known, "none", "all"].join(", ")}`);
   process.exit(2);
 }
 
 bar("EVERY MILESTONE — open, and what is actually startable in each");
 view.milestones = milestoneViewRows(rollup);
+view.sections.milestones = { status: "MEASURED", reason: null };
 for (const line of milestoneViewLines(view)) console.log(line);
 const totals = rollup.reduce(
   (a, r) => ({ open: a.open + r.open, pick: a.pick + r.pickable }),
@@ -600,7 +663,12 @@ for (const i of issues) {
   console.log(`\n  #${i.number}  ${i.state.toUpperCase()}  board=${status.get(i.number) ?? "NOT ON BOARD"}`);
   console.log(`        ${i.title.slice(0, 72)}`);
   console.log(`        claimed by: ${who}`);
-  console.log(`        blocked by: ${openB.length ? openB.join(", ") : "nothing — pickable"}`);
+  // #3547: a closed issue's blockers are not read, so "nothing" would be a guess.
+  console.log(
+    `        blocked by: ${
+      !blockersByIssue.has(i.number) ? "not read (closed)" : openB.length ? openB.join(", ") : "nothing — pickable"
+    }`,
+  );
   console.log(`        pull requests: ${prs.length ? prs.join(", ") : "none yet"}`);
 }
 
@@ -657,6 +725,12 @@ for (const p of prs) {
     checks: roll,
   });
 }
+view.sections.pullRequests = {
+  status: "MEASURED",
+  reason: closingTruncated.length
+    ? `closing references did not fit one page on PR ${closingTruncated.map(n => `#${n}`).join(", ")}`
+    : null,
+};
 for (const line of pullRequestViewLines(view)) console.log(line);
 
 // ── what is actually being worked ──────────────────────────────────────────
@@ -1135,10 +1209,18 @@ export const EXIT_READY_UNMEASURED = 4;
 // own message goes to stderr, and the exit code is unchanged.
 const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 view.readyGate = refusal?.verdict ?? "OK";
+view.sections.ready = readySection(refusal);
+// The code the gate exits with, decided once: the object says it and the exits below use it (#3464).
+const gate = gateRun(refusal, { short: EXIT_READY_SHORT, unmeasured: EXIT_READY_UNMEASURED });
+view.run = gate;
+const gateExit: number = gate.exit;
 if (JSON_MODE) {
   // Awaited: the gate below may `process.exit`, and Bun truncates piped
   // stdout at 64 KB when it exits right after an unawaited large write.
   await Bun.write(Bun.stdout, statusJson(view) + "\n");
+  // Set only once the write succeeded: a write that rejects reaches the handler,
+  // whose ended() then still writes the object (exit 1) instead of finding it "written".
+  jsonWritten = true;
   console.log = console.error;
 }
 if (refusal?.verdict === "REFUSE") {
@@ -1147,7 +1229,7 @@ if (refusal?.verdict === "REFUSE") {
       "  Promote from the candidate list above, or lower the depth on purpose.\n" +
       "  A lane that is allowed to run dry is a lane nothing is working from.",
   );
-  process.exit(EXIT_READY_SHORT);
+  process.exit(gateExit);
 }
 if (refusal?.verdict === "UNMEASURED") {
   console.log(
@@ -1156,5 +1238,5 @@ if (refusal?.verdict === "UNMEASURED") {
       "  nothing here says it is empty. Re-run, and if it persists, fix what the\n" +
       "  reason above names — not this gate.",
   );
-  process.exit(EXIT_READY_UNMEASURED);
+  process.exit(gateExit);
 }

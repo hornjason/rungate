@@ -30,6 +30,8 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history: a depth-1 clone reads UNMEASURED in CRC-M3 IO-16
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Pinned by .bun-version — the project's single declaration (#622).

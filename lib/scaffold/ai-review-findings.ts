@@ -332,7 +332,21 @@ export function verifiedPopulation(v: PopulationVerdict): number | null {
  * `lib/ai-review-suppression.ts`, bounded to the checkout); `null` means no
  * checkout was given, and then every search is UNMEASURED.
  */
-export type CitedLines = (file: string) => readonly string[] | null;
+export type CitedLines = ((file: string) => readonly string[] | null) & {
+  /**
+   * CRC-B4 (#3546): the same file at the BASE ref, read from a ref the branch
+   * cannot write. Absent is "no base reader", which keeps a finding blocking.
+   */
+  atBase?: (file: string) => readonly string[] | null;
+  /**
+   * The same file at the HEAD COMMIT, read from the object database. The
+   * identifier pre-check prefers it to the working tree, which the reviewer can
+   * write, so the head counts describe the commit the ledger names.
+   */
+  atHead?: (file: string) => readonly string[] | null;
+  /** The head and base commits those two readers read, for the ledger row. */
+  revisions?: { head: string | null; base: string | null };
+};
 
 /**
  * One finding's population verdict (#1883). The count is the output of the
@@ -1306,8 +1320,40 @@ export type CitedIdentifierReading =
   | { kind: "undeclared" }
   | { kind: "unmeasured"; why: string }
   | { kind: "present"; counts: Record<string, number> }
-  | { kind: "absent"; file: string; counts: Record<string, number> };
+  | {
+      kind: "absent";
+      file: string;
+      counts: Record<string, number>;
+      /**
+       * The second mechanical reading (#3546). `absent` means every name has 0
+       * occurrences at the base too; `present` means this pull request removed
+       * one; `unmeasured` means the base could not be read, with why.
+       */
+      base:
+        | { kind: "absent"; counts: Record<string, number> }
+        | { kind: "present"; counts: Record<string, number> }
+        | { kind: "unmeasured"; why: string };
+    };
 
+/**
+ * How many concurring mechanical readings demote a finding: the head's and the
+ * base's. This is `VERIFIER_DEMOTE_QUORUM` in `lib/finding-jury.ts`, restated
+ * because this file imports nothing from `lib/` (a mutation battery copies it
+ * alone); `test/ai-review-identifier-precheck.test.ts` binds the two. Two
+ * readings agreeing is the floor, and one reading alone can never demote.
+ */
+export const IDENTIFIER_DEMOTE_READINGS = 2;
+
+/** A finding demoted because its cited identifiers occur at neither head nor base (CRC-B4, #3546). */
+export interface IdentifierDemotion {
+  /** The finding as read. */
+  item: unknown;
+  file: string;
+  head: string | null;
+  base: string | null;
+  headCounts: Record<string, number>;
+  baseCounts: Record<string, number>;
+}
 /** How many times `needle` occurs in `lines`, counted literally and across lines. */
 function occurrences(lines: readonly string[], needle: string): number {
   let n = 0;
@@ -1337,11 +1383,34 @@ export function absentCitedIdentifiers(
   const file = finding[AI_REVIEW_FINDING_FIELDS.file];
   if (typeof file !== "string" || file === "") return { kind: "unmeasured", why: "the finding names no cited file" };
   if (citedLines === null) return { kind: "unmeasured", why: "no checkout was given, so the head could not be read" };
-  const lines = citedLines(file);
+  const lines = citedLines.atHead !== undefined ? citedLines.atHead(file) : citedLines(file);
   if (lines === null) return { kind: "unmeasured", why: `${JSON.stringify(file)} could not be read at the reviewed head` };
   const counts: Record<string, number> = {};
   for (const name of names) counts[name] = occurrences(lines, name);
-  return names.every(n => counts[n] === 0) ? { kind: "absent", file, counts } : { kind: "present", counts };
+  if (!names.every(n => counts[n] === 0)) return { kind: "present", counts };
+  const baseLines = citedLines.atBase === undefined ? null : citedLines.atBase(file);
+  if (baseLines === null) {
+    return {
+      kind: "absent",
+      file,
+      counts,
+      base: {
+        kind: "unmeasured",
+        why:
+          citedLines.atBase === undefined
+            ? "no base reader was given, so the file at the base ref could not be read"
+            : `${JSON.stringify(file)} could not be read at the base ref (a file this pull request adds, a ref that did not resolve, or a run with no base)`,
+      },
+    };
+  }
+  const baseCounts: Record<string, number> = {};
+  for (const name of names) baseCounts[name] = occurrences(baseLines, name);
+  return {
+    kind: "absent",
+    file,
+    counts,
+    base: names.every(n => baseCounts[n] === 0) ? { kind: "absent", counts: baseCounts } : { kind: "present", counts: baseCounts },
+  };
 }
 
 // `unlocatableBlockingFinding` lived here and is gone. It was #1204's
@@ -1417,6 +1486,15 @@ export interface AiReviewFindingsReading {
    * `[]` is "checked, none".
    */
   identifierAbsentReported?: unknown[];
+  /**
+   * CRC-B4's deciding half (#3546): the subset of `identifierAbsentReported`
+   * whose names are absent at the base ref too. These do NOT block and get no
+   * thread; they stay in `reported`. Absent on a reading built before this
+   * existed; `[]` is "checked, none".
+   */
+  identifierDemotedReported?: unknown[];
+  /** The evidence for each entry of `identifierDemotedReported`, in the same order, for the ledger. */
+  identifierDemotions?: IdentifierDemotion[];
   /**
    * CRC-B7's tag for each entry of `reported`, BY PAYLOAD INDEX, or `null`
    * when there was no payload to tag.
@@ -1644,6 +1722,9 @@ export function reviewThreadPlan(
   const f = AI_REVIEW_FINDING_FIELDS;
   if (reading.reported === null) return { requests: [], unplaced: [] };
   const unlocatable = new Set(reading.unlocatableReported ?? []);
+  // CRC-B4 (#3546): a finding demoted for an identifier absent at head and base
+  // opens no thread. The poster reads `reported`, so the skip is here.
+  const identifierDemoted = new Set(reading.identifierDemotedReported ?? []);
 
   // Only a scope that was TAKEN can retire anything. `NOT_SUPPLIED` and
   // `UNMEASURED` leave `touched` null, which `findingPathScope` answers
@@ -1680,6 +1761,7 @@ export function reviewThreadPlan(
   const unplaced: string[] = [];
   for (const item of reading.reported) {
     if (typeof item !== "object" || item === null) continue;
+    if (identifierDemoted.has(item)) continue;
     const finding = item as Record<string, unknown>;
 
     // The scope check matches the NORMALISED spelling; the raw one —
@@ -2377,6 +2459,7 @@ export function readAiReviewFindings(
   const pastEnd: unknown[] = [];
   // CRC-B4 (#3446), appended to by `readPayload` for the same reason.
   const identifierAbsent: unknown[] = [];
+  const identifierDemotions: IdentifierDemotion[] = [];
   // Appended to by `readPayload`, for the same reason `preExisting` is: the
   // entries belong to the reading its caller composes, and every early return
   // in there is a state in which the split had not happened yet.
@@ -2399,8 +2482,9 @@ export function readAiReviewFindings(
     lineCounts.status === "MEASURED" ? lineCounts.counts : null,
     pastEnd,
     identifierAbsent,
+    identifierDemotions,
   );
-  return {
+  const composed = {
     // #1883: carried on the reading so every later render counts by search.
     citedLines,
     ...withScope(
@@ -2412,10 +2496,19 @@ export function readAiReviewFindings(
       lineCounts.status === "MEASURED" ? pastEnd : null,
     ),
     identifierAbsentReported: identifierAbsent,
+    // Nothing is demoted: the readings are ledger-only (#3546).
+    identifierDemotedReported: [],
+    identifierDemotions,
     suppressedReported: suppressed,
     suppressionReasons: suppression.reasons,
     suppressionUnmeasured: suppression.unmeasured,
   };
+  // An UNMEASURED round refused its own verdict: a demotion recorded on the way
+  // to that refusal is not a decision, so it reaches no ledger row and skips no
+  // thread (#3546, round 4 finding at the ledger write).
+  return composed.outcome === "UNMEASURED"
+    ? { ...composed, identifierDemotions: [], identifierDemotedReported: [] }
+    : composed;
 }
 
 /**
@@ -2440,6 +2533,7 @@ function readPayload(
   lineCounts: ReadonlyMap<string, number> | null = null,
   pastEnd: unknown[] = [],
   identifierAbsent: unknown[] = [],
+  identifierDemotions: IdentifierDemotion[] = [],
 ): AiReviewFindingsReading {
   if (raw === null) {
     return unmeasured(["FINDINGS_FILE_ABSENT"], ["no findings payload was produced"]);
@@ -2719,21 +2813,49 @@ function readPayload(
       // branch below for why). An unreadable head says UNMEASURED.
       const identifiers = absentCitedIdentifiers(finding, citedLines);
       if (identifiers.kind === "absent") {
-        // READ, NOT DEMOTED (review rounds 1-2 of #3457). The head alone cannot
-        // tell "the finding is about code that was never there" from "the
-        // finding is about code this pull request removed, renamed or failed to
-        // add": a finding about omitted code cites the missing name by design,
-        // and no wording test separates the two. Demoting needs the BASE
-        // version of the file, which the shallow checkout does not hold. Until
-        // then the finding is carried with its evidence and keeps blocking.
+        // The head alone cannot tell "the finding is about code that was never
+        // there" from "the finding is about code this pull request removed,
+        // renamed or failed to add" (review rounds 1-2 of #3457): a finding
+        // about omitted code cites the missing name by design. The BASE reading
+        // separates them (#3546). A name present at the base and gone from the
+        // head is this pull request's removal, so the finding keeps blocking.
+        // Absent at both, with the file read at both, is two concurring
+        // mechanical readings (`IDENTIFIER_DEMOTE_READINGS`): the finding is
+        // about text that exists in neither tree, and it is demoted. An
+        // unreadable base is not an absent one.
         identifierAbsent.push(item);
         const named = Object.entries(identifiers.counts)
           .map(([name, count]) => `${JSON.stringify(name)}: ${count} occurrence(s)`)
           .join(", ");
-        detail.push(
-          `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
-            `reviewer read, and none of them is there. That is evidence, not a verdict: a finding ` +
-            `about removed or omitted code cites a name that is absent by design, so it still blocks`,
+        // Count the concurring readings and compare with the floor, so the constant
+        // decides. The head reading is "absent" by construction here.
+        const baseReading = identifiers.base;
+        const agreeing = 1 + (baseReading.kind === "absent" ? 1 : 0);
+        if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
+          identifierDemotions.push({
+            item,
+            file: identifiers.file,
+            head: citedLines?.revisions?.head ?? null,
+            base: citedLines?.revisions?.base ?? null,
+            headCounts: identifiers.counts,
+            baseCounts: baseReading.counts,
+          });
+          detail.push(
+            `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+              `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
+              `readings agree. It WOULD have been demoted; it still blocks, because head and base ` +
+              `text cannot tell an invented name from a missing check (#3546, decided 2026-12-03). ` +
+              `The ledger records the identifier, the head, the base and both counts`,
+          );
+        } else detail.push(
+          baseReading.kind === "present"
+            ? `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+                `reviewer read, and at the base ref some of them occur: this pull request removed ` +
+                `them, so the finding is about the diff and still blocks`
+            : `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+                `reviewer read, and none of them is there; the base could not be read ` +
+                `(${baseReading.kind === "unmeasured" ? baseReading.why : "fewer readings than the demotion floor"}), so it is UNMEASURED whether this pull request removed them ` +
+                `and the finding still blocks`,
         );
       }
       if (identifiers.kind === "unmeasured") {
@@ -3222,10 +3344,12 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
         ? "0"
         : `${drops.length} (${drops.map(p => JSON.stringify(p)).join(", ")}), ` +
           `so this comparison ran over a NARROWER set than the pull request touched`;
+  const identifierDemoted =
+    reading.identifierDemotedReported === undefined ? "not checked" : String(reading.identifierDemotedReported.length);
   return (
     `${AI_REVIEW_SCOPE_LINE} ${reading.scope.status} — findings reported: ${produced}, ` +
     `allowed to block: ${blocking}, unlocatable: ${unlocatable}, past end of file: ${pastEnd}, ` +
-    `cited identifiers absent at the head (recorded, still blocking): ${identifierAbsent}, ` +
+    `cited identifiers absent at the head: ${identifierAbsent}, of which absent at the base too and demoted: ${identifierDemoted}, ` +
     `changed-file entries dropped: ${dropped}. ${reading.scope.detail}`
   );
 }
@@ -3418,6 +3542,10 @@ export function main(
   // list. `null` when no list is plumbed, as for `owed`. It adds an annotation
   // and decides nothing: the exit code never reads it.
   recurrence: AiReviewRecurrenceGate | null = null,
+  // CRC-B4's deciding half (#3546): bound by the wrapper to the ledger writer, so
+  // this module imports no ledger. It is handed each demotion at decision time
+  // and returns one sentence per row it could not write. `null` records nothing.
+  onDemotion: ((demotions: readonly IdentifierDemotion[]) => string[]) | null = null,
 ): number {
   const read = readArgv(argv, suppress, citedLines, lineCounts);
   // A population owed, or a finding unanswered, refuses a round that would
@@ -3501,6 +3629,23 @@ export function main(
         `run: ${(e as Error).message}. The verdict below is the adjudicator's own and is ` +
         `unchanged — the group decides nothing this round — but the votes for these findings ` +
         `are lost rather than merely unfavourable, and the ledger has no row to recover`;
+    }
+  }
+
+  // CRC-B4 (#3546): the demotions reach the ledger HERE, at decision time and
+  // before any branch below can return. A ledger that cannot be written must
+  // not change the verdict, so a throw is a sentence and nothing else: the
+  // demotion has already been decided by the reader above.
+  let demotionNotes: string[] = [];
+  const demotions = reading.identifierDemotions ?? [];
+  if (onDemotion !== null && demotions.length > 0) {
+    try {
+      demotionNotes = onDemotion(demotions);
+    } catch (e) {
+      demotionNotes = [
+        `${demotions.length} identifier demotion(s) could not be written to the finding ledger (${(e as Error).message}); ` +
+          `the verdict is unchanged (nothing is demoted)`,
+      ];
     }
   }
 
@@ -3650,6 +3795,10 @@ export function main(
           `on it would be a gate whose input is the thing it gates.`,
       )}`,
     );
+  }
+
+  for (const note of demotionNotes) {
+    console.log(`::warning title=${AI_REVIEW_FINDINGS_TITLE}::${escapeAnnotation(note)}`);
   }
 
   // A `::warning`, and the state is NAMED. An absent or unreadable ballot

@@ -32,11 +32,9 @@ remote.
    inside that worktree. If `origin/HEAD` is not set,
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
-   run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file{{CENSUS}}, and see it fail for the
+   run {{TEST_RUN}}{{CENSUS}}, and see it fail for the
    right reason. Commit it. Then make the change and run the same tests{{CENSUS_AGAIN}} until
-   it passes, and commit it. Run the tests your change touches, not the whole
-   suite: CI runs the whole suite, and several agents each running it at once
-   overload the machine. If the Rules line names the full suite, give that command the test file's path instead: a runner takes paths, so this runs the file, not the suite. (A project whose suite is small may run it all.)
+   it passes, and commit it. {{TEST_NOTE}}
    Keep that command and its verbatim output for the pull request body: "the
    tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
@@ -61,9 +59,17 @@ remote.
    A review thread blocks the merge: push the fix, arm again, then reply and
    resolve.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
-   `gh pr checks <PR> --watch --fail-fast` waits, and the first red check
-   ends the wait: fix it, push, and pin again from step 7. Go on only once
-   `gh pr view <PR> --json state` says `MERGED`.
+   `{{CLI}} pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
+   and one of: `merged` (go on), `red` (a required check failed: fix it, push,
+   and pin again from step 7), `closed` (closed without merging: stop and
+   say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
+   the line says which) or `held-by-review` (every check passed and the merge
+   still waits; read the line's reason for which hold it is. `changes
+   requested by <who>`: a reviewer clears it, no push does: say so and stop.
+   `REST cannot say why`: look at the pull request's threads yourself: if one
+   is open, push the fix, arm again from step 7, then reply and resolve; if
+   none is, a missing approval or another rule holds it, which no push
+   fixes: say so and stop). Go on only on `STATE merged`.
 9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR> --after-merge`.
    Only when it passes, remove the worktree with `git worktree remove ../<worktree>`.
 

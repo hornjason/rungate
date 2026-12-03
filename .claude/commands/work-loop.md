@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 93628c9cf34e162d
+generated-sha: 8a6c181184842050
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -33,11 +33,9 @@ remote.
    inside that worktree. If `origin/HEAD` is not set,
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
-   run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file, plus the census tests `bun scripts/census-routing.ts` names for your diff, and see it fail for the
+   run `bun scripts/agent-test.ts`, plus the census tests `bun scripts/census-routing.ts` names for your diff, and see it fail for the
    right reason. Commit it. Then make the change and run the same tests (run `bun scripts/census-routing.ts` again now and run the census tests it names too: they follow the diff, and the change adds rows the test-first run did not see) until
-   it passes, and commit it. Run the tests your change touches, not the whole
-   suite: CI runs the whole suite, and several agents each running it at once
-   overload the machine. If the Rules line names the full suite, give that command the test file's path instead: a runner takes paths, so this runs the file, not the suite. (A project whose suite is small may run it all.)
+   it passes, and commit it. CI's `test` job runs the full suite (`bun test`) on every pull request.
    Keep that command and its verbatim output for the pull request body: "the
    tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
@@ -62,9 +60,17 @@ remote.
    A review thread blocks the merge: push the fix, arm again, then reply and
    resolve.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
-   `gh pr checks <PR> --watch --fail-fast` waits, and the first red check
-   ends the wait: fix it, push, and pin again from step 7. Go on only once
-   `gh pr view <PR> --json state` says `MERGED`.
+   `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
+   and one of: `merged` (go on), `red` (a required check failed: fix it, push,
+   and pin again from step 7), `closed` (closed without merging: stop and
+   say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
+   the line says which) or `held-by-review` (every check passed and the merge
+   still waits; read the line's reason for which hold it is. `changes
+   requested by <who>`: a reviewer clears it, no push does: say so and stop.
+   `REST cannot say why`: look at the pull request's threads yourself: if one
+   is open, push the fix, arm again from step 7, then reply and resolve; if
+   none is, a missing approval or another rule holds it, which no push
+   fixes: say so and stop). Go on only on `STATE merged`.
 9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR> --after-merge`.
    Only when it passes, remove the worktree with `git worktree remove ../<worktree>`.
 

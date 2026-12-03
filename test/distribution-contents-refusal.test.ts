@@ -451,4 +451,18 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     // The probe may not be the only reader of the secret: the release's deprecate job still holds it.
     expect(jobText(readYml(), "deprecate")).toContain("secrets.NPM_DEPRECATE_TOKEN");
   });
+
+  // For #3506 (criterion CRC-M15 stays unticked): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.
+  test("the spec's audit bullet for the unticked criterion records the probe run that read the token's auth, and no longer says none is recorded", () => {
+    const spec = readFileSync(join(ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
+    const bullet = spec.split("\n").find((l) => l.startsWith("- **CRC-M15** `lib/distribution-standing.ts`"));
+    expect(bullet, "the audit bullet moved: find it again").toBeDefined();
+    expect(bullet).toContain("47112080257");
+    expect(bullet).not.toContain("no run is recorded yet");
+    expect(bullet, "the run is recorded as a success, with the notice it printed").toContain("success: \"NPM_DEPRECATE_TOKEN wrote rungate@0.8.51");
+    expect(bullet, "recording a probe run does not tick the criterion").toContain("The item stays unticked");
+    const box = spec.split("\n").find((l) => /^- \[.\] CRC-M15:/.test(l));
+    expect(box, "the criterion line moved: find it again").toBeDefined();
+    expect(box, "the criterion's own checkbox stays open").toMatch(/^- \[ \] CRC-M15:/);
+  });
 });

@@ -24,7 +24,8 @@ import { spawnSync } from "child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { adrPlacement, adrStatus, closedIssueCounts, newlyAccepted } from "../lib/issue-decomposition";
+import { adrPlacement, adrStatus, closedIssueCounts, newlyAccepted, SUCCESSOR_ISSUE_MARKER, trustedAuthored } from "../lib/issue-decomposition";
+import { TRUSTED_ASSOCIATIONS, WORKFLOW_BOT_LOGIN } from "../lib/github";
 import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { actionRef } from "../lib/workflow-actions";
@@ -543,6 +544,17 @@ describe("SC-2738: a closed issue stands for a row only when it is finished work
     for (const a of ["OWNER", "MEMBER", "COLLABORATOR"]) {
       expect(closedIssueCounts({ state_reason: "completed", author_association: a, ...PERSON })).toBe(true);
     }
+  });
+
+  // #2905: lib/issue-decomposition.ts spells the associations and the bot's
+  // login itself (it imports nothing); lib/github.ts is the other copy.
+  test("#2905: the decider agrees with lib/github.ts on every association and on the bot", () => {
+    for (const a of ["OWNER", "MEMBER", "COLLABORATOR", "NONE", "CONTRIBUTOR", "FIRST_TIMER", ""]) {
+      expect(trustedAuthored({ association: a, login: "someone", type: "User", body: null }), a).toBe(TRUSTED_ASSOCIATIONS.has(a));
+    }
+    const successor = `${SUCCESSOR_ISSUE_MARKER} when #1 closed.`;
+    expect(trustedAuthored({ association: "NONE", login: WORKFLOW_BOT_LOGIN, type: "Bot", body: successor })).toBe(true);
+    expect(trustedAuthored({ association: "NONE", login: "dependabot[bot]", type: "Bot", body: successor })).toBe(false);
   });
 
   test("SC-2738: completed by a stranger does NOT count — the row is filed", () => {

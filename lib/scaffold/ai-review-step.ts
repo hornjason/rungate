@@ -2632,8 +2632,19 @@ So answer two questions, and say which one you could not:
     computed the wrong value — not in the narrative.
   - Does the diff reach that line, or only the place where it surfaced? A
     guard added at the point of observation while the producer is untouched
-    is a finding, and a \`high\` one when another caller still reaches the
-    producer.
+    is a finding, and a \`high\` one when the producer is still reachable by
+    another caller, per THE SEVERITY RULE below.
+
+THE SEVERITY RULE, which you apply and do not skip: when the diff guards one
+caller, the producer is untouched, and another caller still reaches it, the
+finding is \`high\`, never \`medium\`. It is not "the other caller lacks a
+fallback" — that frames the defect as the second caller's. A finding that cites a
+file the diff does not change is demoted to Pre-existing and cannot block, so
+anchor it at the producer's line, not at a caller's, when the producer's file
+is among the changed files. When it is not,
+anchor it at the guard the diff added, still \`high\`, and name the producer's
+file and line in the text. Either way, name the producer and the caller that
+still reads it.
 
 A cause that is out of scope is a legitimate answer, and the pull request
 should say so. A fix that is silent about its own cause is the finding.`;
@@ -5110,9 +5121,10 @@ export const AI_REVIEW_FINDING_FIELDS = {
   /**
    * CRC-B4 (#3446): the identifiers the finding is about, as they are spelled
    * in the code at the cited location, 1 to 5 strings. A mechanical pre-check
-   * reads the cited file at the reviewed head and RECORDS a finding none of
-   * whose identifiers occurs there. It does not demote it: a finding about
-   * removed or omitted code cites an absent name by design.
+   * reads the cited file at the reviewed head and base and RECORDS a finding none
+   * of whose identifiers occurs in either. It does not demote it: a finding about
+   * removed or omitted code cites an absent name by design (#3546, decided
+   * 2026-12-03; demotion waits for a payload field marking a pure existence claim).
    * Optional: absent reads as not checked, and "UNMEASURED" is its own
    * reading, never "present".
    * `absentCitedIdentifiers` in `lib/scaffold/ai-review-findings.ts` decides.
@@ -7607,8 +7619,11 @@ and found nothing else, and a maintainer who believes it stops looking. The non-
 \`${f.population}\`, so never split one or hold instances back.
 
 \`${f.citedIdentifiers}\`, optional: one to five names the finding is about, as
-spelled in the cited file at the head. A finding none of whose names is there
-is recorded as such and still blocks, so list the names you SAW.
+spelled in the cited file at the head. A finding none of whose names is in the
+cited file at the head or at the base is recorded in the ledger as one that would
+have been demoted, and still blocks. So list only names you SAW in that file, and
+leave this field off when the finding is about code that is missing or should have
+been added.
 
 \`${f.remedy}\` is optional too: the exact text that should replace the cited
 line, as the fixed code reads (several lines if the fix needs them). Code
@@ -7901,10 +7916,25 @@ export function buildReviewRunScript(version: string, depth: ReviewDepthDecision
   // The measured overshoot. `base-action/src/run-claude-sdk.ts` at the pinned
   // SHA writes the execution file at `:222` and only then throws at `:249`
   // when `subtype === "success" && !is_error && num_turns > maxTurns` — so a
-  // result message saying `success` inside a run whose action FAILED is the
-  // action rejecting a review the CLI completed. Three runs tonight: 54, 51
+  // result message saying `success` and `is_error: false` inside a run whose
+  // action FAILED is the action rejecting a review the CLI completed. Three runs tonight: 54, 51
   // and 52 turns against 50.
   //
+  // #3240: a result reading `subtype: "success"` WITH `is_error: true` is the
+  // action reporting that the reviewer failed (run 40779361533: the Vertex
+  // grant was gone and the run took 18 seconds). The turn accounting above
+  // requires `!is_error`, so that run is not it, and a sentence blaming the
+  // turn budget sends the reader to the wrong lever.
+  const pendingActionError =
+    `The review action (#631) did not complete, and its execution file ` +
+    `reports a result of subtype success with is_error true: the action ` +
+    `reported the reviewer's run as FAILED. That is not the turn budget — ` +
+    `the action's turn accounting only rejects a run that is NOT an error — ` +
+    `so raising the turn budget will not help. Read the execution file's ` +
+    `result text and the action's own log for the error it reported; this ` +
+    `job does not know the cause and says so. This check ` +
+    `is UNMEASURED, not a passing review.`;
+
   // A text read of a JSON document, for the reason the success branch gives:
   // a runner is not guaranteed `jq`, and a false match here costs a different
   // sentence rather than a different verdict.
@@ -9092,10 +9122,18 @@ if [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ]; then
   route="${pendingPayload}"
 elif [ -s "\${${AI_REVIEW_EXECUTION_FILE_VAR}:-}" ]; then
   # A text read of a JSON document, deliberately — see the success branch.
-  # \`"subtype": "success"\` inside a run whose ACTION failed is the action
-  # rejecting a review the CLI completed, which at the pinned SHA is the turn
-  # accounting in base-action/src/run-claude-sdk.ts:244-250.
-  if grep -qE '"subtype"[[:space:]]*:[[:space:]]*"success"' "\${${AI_REVIEW_EXECUTION_FILE_VAR}}"; then
+  # \`"subtype": "success"\` with \`is_error\` false, inside a run whose ACTION
+  # failed, is the action rejecting a review the CLI completed, which at the
+  # pinned SHA is the turn accounting in base-action/src/run-claude-sdk.ts:244-250.
+  #
+  # #3240: \`is_error\` is read in the SAME result object as the subtype. The
+  # file is flattened to one line, and \`[^{}]*\` between the two keys keeps
+  # the match inside one object (one level of nested object, such as usage,
+  # may sit between the keys), so a tool result's own \`is_error\` elsewhere
+  # in the file cannot stand for the result's. Either key order matches.
+  if [ -n "$(tr -d '\\n' < "\${${AI_REVIEW_EXECUTION_FILE_VAR}}" | grep -E '"subtype"[[:space:]]*:[[:space:]]*"success"([^{}]|[{][^{}]*[}])*"is_error"[[:space:]]*:[[:space:]]*true|"is_error"[[:space:]]*:[[:space:]]*true([^{}]|[{][^{}]*[}])*"subtype"[[:space:]]*:[[:space:]]*"success"')" ]; then
+    route="${pendingActionError}"
+  elif grep -qE '"subtype"[[:space:]]*:[[:space:]]*"success"' "\${${AI_REVIEW_EXECUTION_FILE_VAR}}"; then
     route="${pendingRejected}"
   else
     route="${pendingExecuted}"

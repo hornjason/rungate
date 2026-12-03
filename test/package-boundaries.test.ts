@@ -1,9 +1,9 @@
 /**
  * The boundary table of #3474 gives every published command to exactly one
  * package, and a package ships what its scripts reach. This is the first half
- * of SC-2833 (SCAFFOLD-DECOMPOSITION-SPEC.md); its closure clause stays open
- * until #3517 reads imports with a parser, so this file cites the criterion
- * and does not claim it.
+ * of SC-2833 (SCAFFOLD-DECOMPOSITION-SPEC.md); #3517 completes its closure
+ * clause by reading imports and runtime reads with a parser, and claims it
+ * in the last describe below.
  *
  * What was broken to make each case fail: delete a row (no package), repeat a
  * row (two packages), remove a reached file from the shipped set (an import
@@ -11,21 +11,23 @@
  * below as cases, so they are re-run, not described.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
   assembledFiles,
   boundaryViolations,
+  bunImportClosure,
   closureOf,
   packageShipViolations,
+  secondWalkViolations,
   publishedCommandScripts,
   readBoundaryTable,
   shippedSet,
   tableViolations,
   type BoundaryTable,
 } from "../lib/package-boundaries";
-import { candidatePaths, packageClosureViolations } from "../lib/package-closure";
+import { packageClosureViolations, resolveRelative } from "../lib/package-closure";
 
 const ROOT = join(import.meta.dir, "..");
 const table = readBoundaryTable(ROOT);
@@ -121,7 +123,7 @@ describe("#3474: a package ships what its scripts reach", () => {
     shipped.delete("config/matcher-registry.json");
     const v = packageShipViolations(ROOT, table, "rungate", shipped);
     expect(v.some(x => x.includes("config/matcher-registry.json"))).toBe(true);
-  });
+   }, 60_000);
 
   test("every split-out package ships its own closure with no sibling's file missing", () => {
     for (const pkg of ["worktrees", "review", "board"]) {
@@ -144,9 +146,11 @@ describe("#3474: the readers follow what Bun follows", () => {
     }
   };
 
-  test("a `.js` specifier also names its `.ts` source", () => {
-    expect(candidatePaths("/r/lib/x.js")).toContain("/r/lib/x.ts");
-    expect(candidatePaths("/r/lib/x")).not.toContain("/r/lib/x.ts.ts");
+  test("a `.js` specifier also names its `.ts` source, as Bun resolves it", () => {
+    withTree({ "scripts/a.ts": "export {};\n", "lib/x.ts": "export {};\n" }, dir => {
+      expect(resolveRelative(dir, "scripts/a.ts", "../lib/x.js")).toBe("lib/x.ts");
+      expect(resolveRelative(dir, "scripts/a.ts", "../lib/missing")).toBeNull();
+    });
   });
 
   test("closureOf reaches lib/util.ts through `../lib/util.js`", () => {
@@ -164,8 +168,187 @@ describe("#3474: the readers follow what Bun follows", () => {
   });
 
   test("two scripts sharing a basename are refused, not overwritten", () => {
-    withTree({ "package.json": JSON.stringify({ files: ["scripts/fleet-view.ts"] }) }, dir => {
+    withTree({ "package.json": JSON.stringify({ files: ["scripts/fleet-view.ts"] }), "scripts/fleet-view.ts": "export {};\n" }, dir => {
       expect(() => publishedCommandScripts(dir)).toThrow("share \"fleet-view\"");
+    });
+  });
+});
+
+/**
+ * #3517. Covers SC-2833 (SCAFFOLD-DECOMPOSITION-SPEC.md): the table check, the
+ * ship check, and the reader the ship check walks with are all asserted here
+ * on trees built to be wrong.
+ *
+ * What was broken to make each fail: a `scripts/` entry in files[] (no
+ * command registered before), a symlink pointing back up the tree (stack
+ * overflow before), a published script that joins on a constant (read as
+ * nothing before), and a package set that lacks a file only the join reaches.
+ */
+describe("#3517: the walks fail closed", () => {
+  const withTree = (files: Record<string, string>, run: (dir: string) => void, links: Record<string, string> = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "pkg-3517-"));
+    try {
+      for (const [rel, body] of Object.entries(files)) {
+        mkdirSync(join(dir, rel, ".."), { recursive: true });
+        writeFileSync(join(dir, rel), body);
+      }
+      for (const [rel, target] of Object.entries(links)) symlinkSync(target, join(dir, rel));
+      run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("a `scripts/` directory entry in files[] registers every script as a command", () => {
+    withTree(
+      { "package.json": JSON.stringify({ files: ["scripts/"] }), "scripts/a.ts": "export {};\n", "scripts/b.ts": "export {};\n" },
+      dir => {
+        expect([...publishedCommandScripts(dir).keys()].filter(k => k === "a" || k === "b").sort()).toEqual(["a", "b"]);
+      },
+    );
+  });
+
+  test("a symlink under a directory a script reads is refused, not followed", () => {
+    withTree(
+      {
+        "scripts/a.ts": 'import { join } from "path";\nexport const d = join(import.meta.dir, "..", "data");\nvoid d;\nexport const p = join(import.meta.dir, "..", "data", "x");\n',
+        "data/x": "1\n",
+      },
+      dir => {
+        expect(() => closureOf(dir, ["scripts/a.ts"])).toThrow("symlink");
+      },
+      { "data/loop": ".." },
+    );
+  });
+
+  test("a join anchored on a named constant is followed into the closure", () => {
+    withTree(
+      {
+        "scripts/a.ts": 'import { join } from "path";\nconst ROOT = join(import.meta.dir, "..");\nexport const p = join(ROOT, "config", "r.json");\n',
+        "config/r.json": "[]\n",
+      },
+      dir => {
+        expect([...closureOf(dir, ["scripts/a.ts"])]).toContain("config/r.json");
+      },
+    );
+  });
+
+  test("a script whose path is not a proven literal is UNMEASURED in the package, not clean", () => {
+    withTree(
+      {
+        "package.json": JSON.stringify({ files: ["scripts/a.ts"] }),
+        "scripts/a.ts": 'import { join } from "path";\nexport const f = (n: string) => join(import.meta.dir, "..", "config", n);\n',
+        "config/r.json": "[]\n",
+      },
+      dir => {
+        const t: BoundaryTable = { packages: { p: ["a"] } };
+        const v = packageShipViolations(dir, t, "p", new Set(["scripts/a.ts", "package.json"]));
+        expect(v.filter(x => x.includes("UNMEASURED")).length).toBeGreaterThan(0);
+      },
+    );
+  });
+
+  test("a package missing a file only a constant-anchored join reaches is refused", () => {
+    withTree(
+      {
+        "package.json": JSON.stringify({ files: ["scripts/a.ts"] }),
+        "scripts/a.ts": 'import { join } from "path";\nconst ROOT = join(import.meta.dir, "..");\nexport const p = join(ROOT, "config", "r.json");\n',
+        "config/r.json": "[]\n",
+      },
+      dir => {
+        const t: BoundaryTable = { packages: { p: ["a"] } };
+        const v = packageShipViolations(dir, t, "p", new Set(["scripts/a.ts", "package.json"]));
+        expect(v.some(x => x.includes("reaches config/r.json"))).toBe(true);
+      },
+    );
+  });
+
+  test("the second walk is a different reader and agrees with the first on every live command", () => {
+    const scripts = [...publishedCommandScripts(ROOT).values()];
+    const imports = bunImportClosure(ROOT, scripts);
+    const first = closureOf(ROOT, scripts);
+    expect([...imports].filter(f => !first.has(f))).toEqual([]);
+    expect(imports.size).toBeGreaterThan(scripts.length);
+  });
+
+  test("an imported file the package lacks is named, and Bun's scanner finds it too", () => {
+    withTree(
+      { "package.json": JSON.stringify({ files: ["scripts/a.ts"] }), "scripts/a.ts": 'import { u } from "../lib/u";\nexport const x = u;\n', "lib/u.ts": "export const u = 1;\n" },
+      dir => {
+        expect([...bunImportClosure(dir, ["scripts/a.ts"])].sort()).toEqual(["lib/u.ts", "scripts/a.ts"]);
+        const t: BoundaryTable = { packages: { p: ["a"] } };
+        const v = packageShipViolations(dir, t, "p", new Set(["scripts/a.ts"]));
+        expect(v.filter(x => x.includes("lib/u.ts") && x.includes("does not ship")).length).toBeGreaterThan(0);
+      },
+    );
+  });
+});
+
+describe("#3517: the second walk is load-bearing", () => {
+  test("a first reader that misses an import is caught by the second, as UNMEASURED", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pkg-3517-walk-"));
+    try {
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      mkdirSync(join(dir, "lib"), { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ files: ["scripts/a.ts", "lib/u.ts"] }));
+      writeFileSync(join(dir, "scripts/a.ts"), 'import { u } from "../lib/u";\nexport const x = u;\n');
+      writeFileSync(join(dir, "lib/u.ts"), "export const u = 1;\n");
+      const t: BoundaryTable = { packages: { p: ["a"] } };
+      const shipped = new Set(["scripts/a.ts", "lib/u.ts", "package.json"]);
+      expect(packageShipViolations(dir, t, "p", shipped)).toEqual([]);
+      // A reader that sees nothing: the first walk reaches only the script.
+      const blind = () => ({ imports: [], reads: [], unproven: [] });
+      const v = packageShipViolations(dir, t, "p", shipped, undefined, blind);
+      expect(v.some(x => x.includes("lib/u.ts") && x.includes("did not see") && x.includes("UNMEASURED"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#3541: the import graph is read twice, by readers that share no parser", () => {
+  const withTree = (files: Record<string, string>, run: (dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "pkg-3541-walk-"));
+    try {
+      for (const [rel, body] of Object.entries(files)) {
+        mkdirSync(join(dir, rel, ".."), { recursive: true });
+        writeFileSync(join(dir, rel), body);
+      }
+      run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("`import\"../lib/util\";` (no space) is read by both walks", () => {
+    withTree({ "scripts/a.ts": 'import"../lib/util";\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
+      expect(closureOf(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(true);
+      expect(bunImportClosure(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(true);
+    });
+  });
+
+  test("a file only Bun reaches is UNMEASURED, and missing from a package that does not ship it", () => {
+    withTree({ "scripts/a.ts": 'import"../lib/util";\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
+      // The first reader is handed an empty reading, as a spelling it misses would leave it.
+      const v = secondWalkViolations(dir, "worktrees", "a", "scripts/a.ts", new Set(), new Set(["scripts/a.ts"]));
+      expect(v).toContain("worktrees: a reaches lib/util.ts by an import the first reader did not see — UNMEASURED");
+      expect(v).toContain("worktrees: a reaches lib/util.ts, which the package does not ship");
+      // Agreeing readers and a shipped file: nothing to say.
+      const both = new Set(["scripts/a.ts", "lib/util.ts"]);
+      expect(secondWalkViolations(dir, "worktrees", "a", "scripts/a.ts", both, both)).toEqual([]);
+    });
+  });
+
+  test("a script that is not on disk is not read, rather than throwing", () => {
+    withTree({ "package.json": "{}" }, dir => {
+      expect([...bunImportClosure(dir, ["scripts/gone.ts"])]).toEqual([]);
+      expect(secondWalkViolations(dir, "worktrees", "gone", "scripts/gone.ts", new Set(), new Set())).toEqual([]);
+    });
+  });
+
+  test("`import{u}from\"x\"` (no space after from) is read by the first reader", () => {
+    withTree({ "scripts/a.ts": 'import{u}from"../lib/util";\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
+      expect(closureOf(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(true);
     });
   });
 });

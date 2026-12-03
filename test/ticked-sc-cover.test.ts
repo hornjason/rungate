@@ -241,7 +241,11 @@ describe("SC-893 of GITHUB-API-MIGRATION-SPEC.md: gh never reaches a subprocess"
    *
    * The list ratchets both ways, so this cannot quietly refill.
    */
-  const KNOWN_GH_SUBPROCESS: string[] = [];
+  const KNOWN_GH_SUBPROCESS: string[] = [
+    // #3548: `gh auth token` is the only way to read the keyring account a
+    // close would run as; a hook has no Octokit token of its own to ask.
+    "hooks/lib/close-account.ts",
+  ];
 
   test("no gh subprocess in lib/, hooks/ or gates/ beyond the one known", () => {
     const offenders = sourceFiles()
