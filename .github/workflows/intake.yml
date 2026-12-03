@@ -1,4 +1,4 @@
-# generated-sha: b6cccd2ebdd83422
+# generated-sha: f99a99e4f08bfc2a
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -321,7 +321,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          claude_args: --model claude-haiku-5-5 --max-turns 40 --allowedTools Read,Grep,Glob,Write(/${{ runner.temp }}/dependency-read/**),WebFetch(domain:github.com) --setting-sources user --add-dir ${{ runner.temp }}/dependency-read --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebSearch,Edit(./**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          claude_args: --model claude-haiku-5-5 --max-turns 40 --allowedTools Read,Grep,Glob,Write,WebFetch(domain:github.com) --setting-sources user --add-dir ${{ runner.temp }}/dependency-read --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebSearch,Edit(./**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |
             You are the weekly dependency reader for this repository (ADR-031).
 

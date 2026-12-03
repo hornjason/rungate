@@ -276,7 +276,7 @@ export interface IntakeWorkflowOptions {
  * credential and the reader uses it.
  */
 export interface DependencyReadOptions {
-  /** `buildAuthDetectStep(vertex, "      ")` wrapped by `neverRedAuthDetect` (steps.ts): resolves the mode, never reds the run. */
+  /** `buildAuthDetectStep(vertex, "      ", { continueOnError: true })`: resolves the mode, never reds the run. */
   authDetectStep: string;
   /** The Vertex auth and credential-relocation steps at six spaces; empty when `ci.vertex` is not declared. */
   vertexSteps: string;
@@ -311,7 +311,7 @@ export function buildIntakeWorkflow(opts: IntakeWorkflowOptions): string {
     `\${{ steps.${dr.authStepId}.outputs.mode == '${mode}' && secrets.${secret} || '' }}`;
   const denyRead = dr.vertex ? `\${{ steps.${dr.relocateStepId}.outputs.denyread }}` : "";
   const readerArgs =
-    `--model ${dr.model} --max-turns 40 --allowedTools Read,Grep,Glob,Write(/${dir}/**),WebFetch(domain:github.com) ` +
+    `--model ${dr.model} --max-turns 40 --allowedTools Read,Grep,Glob,Write,WebFetch(domain:github.com) ` +
     `--setting-sources user --add-dir ${dir} ` +
     `--disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebSearch,Edit(./**)${denyRead}`;
   const reader = [

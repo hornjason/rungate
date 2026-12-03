@@ -5967,7 +5967,11 @@ exit 0
  * secret could break out of, and `${{ vars.X }}` inside `run:` is a shell
  * injection a repository variable can carry.
  */
-export function buildAuthDetectStep(vertex: VertexCiDecision, indent = "      "): string {
+export function buildAuthDetectStep(
+  vertex: VertexCiDecision,
+  indent = "      ",
+  opts: { continueOnError?: boolean } = {},
+): string {
   const env = [
     ...AI_REVIEW_AUTH_PRECEDENCE.map(c => `${c.secret}: \${{ secrets.${c.secret} }}`),
     `${AI_REVIEW_REQUIRE_VAR}: \${{ vars.${AI_REVIEW_REQUIRE_VAR} }}`,
@@ -5988,6 +5992,7 @@ export function buildAuthDetectStep(vertex: VertexCiDecision, indent = "      ")
   const lines = [
     `- name: ${AI_REVIEW_AUTH_STEP_NAME}`,
     `  id: ${AI_REVIEW_AUTH_STEP_ID}`,
+    ...(opts.continueOnError ? [`  continue-on-error: true`] : []),
     `  env:`,
     ...env.map(e => `    ${e}`),
     `  run: |`,

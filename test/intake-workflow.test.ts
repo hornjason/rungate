@@ -179,8 +179,10 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
   test("SC-2826: the reader holds no shell, and runs on the review job's credential modes", () => {
     const reader = steps().find(s => String(s.uses ?? "").startsWith("anthropics/claude-code-action@"));
     const args = String(reader?.with?.claude_args);
-    expect(args).toMatch(/--allowedTools Read,Grep,Glob,Write\(\/.+\/dependency-read\/\*\*\),WebFetch\(domain:github\.com\)/);
-    expect(args.split("--allowedTools ")[1]!.split(" ")[0], "Write must be scoped to the reader's own directory").not.toMatch(/(^|,)Write(,|$)/);
+    expect(args).toMatch(/--allowedTools Read,Grep,Glob,Write,WebFetch\(domain:github\.com\)/);
+    // The spelling #836 measured (ai-review-step.ts): bare Write, the payload dir via --add-dir, the checkout denied by Edit(./**). A Write(<path>) rule is not consulted.
+    expect(args).toMatch(/--add-dir \S+\/dependency-read /);
+    expect(args.split("--disallowedTools ")[1]!.split(",")).toContain("Edit(./**)");
     expect(args).toMatch(/--disallowedTools Bash,/);
     expect(args.split("--allowedTools ")[1]!.split(" ")[0]).not.toContain("Bash");
     expect(String(reader?.with?.use_vertex)).toContain("ai-review-auth.outputs.mode == 'vertex'");
