@@ -128,15 +128,21 @@ function addTree(root: string, rel: string, into: Set<string>): void {
  */
 export function closureOf(root: string, scripts: string[]): Set<string> {
   const seen = new Set<string>();
+  const missing = new Set<string>();
   const queue = [...scripts];
   while (queue.length > 0) {
     const file = queue.pop() as string;
-    if (seen.has(file)) continue;
+    if (seen.has(file) || missing.has(file)) continue;
     seen.add(file);
     if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
     // A file that is not on disk has no imports to follow; `tableViolations`
     // names a published command whose script is missing (#3475).
-    if (!existsSync(join(root, file))) continue;
+    // It is left out of the result, so no caller reads a path that is not there.
+    if (!existsSync(join(root, file))) {
+      seen.delete(file);
+      missing.add(file);
+      continue;
+    }
     const source = readFileSync(join(root, file), "utf-8");
     const enqueue = (rel: string) => {
       if (!seen.has(rel)) queue.push(rel);

@@ -150,9 +150,9 @@ describe("SC-2837: the rungate package reaches nothing the table gave away", () 
     });
   });
 
-  test("SC-2837: closureOf on a script that is not on disk reaches only itself, and does not throw", () => {
+  test("SC-2837: closureOf on a script that is not on disk returns nothing for it, and does not throw", () => {
     withFixture(base, root => {
-      expect([...closureOf(root, ["scripts/gone.ts"])]).toEqual(["scripts/gone.ts"]);
+      expect([...closureOf(root, ["scripts/gone.ts"])]).toEqual([]);
     });
   });
 
