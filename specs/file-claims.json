@@ -1115,6 +1115,13 @@
       "issue": 3441
     },
     {
+      "owner": "w/3453-rg-w140",
+      "paths": [
+        "test/filing-workflows-board-membership.test.ts"
+      ],
+      "issue": 3453
+    },
+    {
       "owner": "w/3446-rg-w136",
       "paths": [
         "lib/scaffold/ai-review-findings.ts",
