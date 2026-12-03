@@ -1751,6 +1751,20 @@
       "issue": 3557
     },
     {
+      "owner": "w/3546-rg-w241",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "lib/ai-review-jury.ts",
+        "lib/issue-filing-gate.ts",
+        "scripts/ai-review-findings.ts",
+        "scripts/ai-review-threads.ts",
+        "test/ai-review-identifier-precheck.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3546
+    },
+    {
       "owner": "w/3542-rg-w265",
       "paths": [
         "scripts/release-rehearsal-read.ts",
