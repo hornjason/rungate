@@ -45,6 +45,7 @@ function applySegment(segment: string, env: Env, touched: { any: boolean }): voi
         for (const k of TOKEN_VARS) delete env[k];
       } else if (w === "-C" || w === "--chdir" || w === "-P" || w === "--path") i++;
       else if (w === "-u" || w === "--unset") set(words[++i] ?? "", undefined);
+      else if (/^-u./.test(w)) set(w.slice(2), undefined);
       else if (w.startsWith("--unset=")) set(w.slice(8), undefined);
       else if (w.includes("=")) set(w.slice(0, w.indexOf("=")), w.slice(w.indexOf("=") + 1));
     }
@@ -78,12 +79,14 @@ export function closeAccountToken(
     if (persists) for (const k of TOKEN_VARS) scratch[k] === undefined ? delete effective[k] : (effective[k] = scratch[k]);
     if (/\bclose\b/.test(s)) closing = scratch;
   }
-  if (!touched.any) return undefined;
   // gh prefers GH_TOKEN over GITHUB_TOKEN, then falls back to its keyring.
+  // Untouched, the session's own pick still goes through gh's precedence: the
+  // label client prefers GITHUB_TOKEN, gh prefers GH_TOKEN.
   // Indexed through TOKEN_VARS: this reads the parsed command's variables,
   // not process.env, so the by-name census must not count it as a read.
   const named = TOKEN_VARS.map(n => closing[n]?.trim()).find(Boolean);
   if (named) return named;
+  if (!touched.any) return undefined;
   const stored = keyringToken(closing);
   if (!stored) throw new Error("the command unsets the token variables and `gh auth token` returned no account");
   return stored;

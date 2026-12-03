@@ -56,11 +56,12 @@ function fakeGh(keyringToken: string | null) {
   return bin;
 }
 
-async function runGuard(command: string, keyring: string | null = KEYRING) {
+async function runGuard(command: string, keyring: string | null = KEYRING, extra: Record<string, string> = {}) {
   const env: Record<string, string> = { ...process.env } as any;
   delete env.GITHUB_TOKEN;
   delete env.GH_REPO;
   env.GH_TOKEN = SESSION;
+  Object.assign(env, extra);
   env.RUNGATE_WORK_DIR = join(base, "work");
   env.GITHUB_API_URL = `http://127.0.0.1:${server.port}`;
   env.PATH = `${fakeGh(keyring)}:${process.env.PATH}`;
@@ -138,6 +139,18 @@ describe("#3548: labels are read as the account the close runs as", () => {
 
   test("an inline GH_TOKEN names its own account", async () => {
     const r = await runGuard(`GH_TOKEN=${KEYRING} ${CLOSE}`);
+    expect(r.decision, r.stdout).not.toBe("block");
+    expect(seen).toEqual([KEYRING]);
+  });
+
+  test("`env -uGH_TOKEN` (attached short form) is the same unset as `-u GH_TOKEN`", async () => {
+    const r = await runGuard(`env -uGH_TOKEN ${CLOSE}`);
+    expect(r.decision, r.stdout).not.toBe("block");
+    expect(seen).toEqual([KEYRING]);
+  });
+
+  test("a command naming no account reads with GH_TOKEN, as gh does, when GITHUB_TOKEN is also set", async () => {
+    const r = await runGuard(CLOSE, KEYRING, { GH_TOKEN: KEYRING, GITHUB_TOKEN: "token-without-access" });
     expect(r.decision, r.stdout).not.toBe("block");
     expect(seen).toEqual([KEYRING]);
   });
