@@ -23,8 +23,10 @@ import {
   defaultIntakeContext,
   mineObservedFailures,
   modelPinsDetail,
+  bunAuditDetail,
   type IntakeContext,
 } from "../lib/intake-sources";
+import { formatBunAudit } from "../lib/bun-audit";
 import { formatModelPins } from "../lib/model-pins";
 
 /** A bad argument. The only non-zero exit: every reading exits 0. */
@@ -78,14 +80,19 @@ export function main(argv: readonly string[], deps: { workStore?: string } = {})
 
   if (json) {
     const modelPins = Object.values(reading.bySource).map(modelPinsDetail).find(Boolean);
-    console.log(JSON.stringify(modelPins ? { ...reading, modelPins } : reading, null, 2));
+    const bunAudit = Object.values(reading.bySource).map(bunAuditDetail).find(Boolean);
+    console.log(JSON.stringify({ ...reading, ...(modelPins ? { modelPins } : {}), ...(bunAudit ? { bunAudit } : {}) }, null, 2));
     return 0;
   }
 
   for (const s of sources) {
     const r = reading.bySource[s.id];
     const pins = modelPinsDetail(r);
-    if (pins) {
+    const audit = bunAuditDetail(r);
+    if (audit) {
+      console.log(`${s.id}: ${r.reading} — ${r.reading === "MEASURED" ? `${audit.advisories.length} advisory(ies) at high or above` : r.unmeasuredReasons.join("; ")}`);
+      for (const line of formatBunAudit(audit)) console.log(line);
+    } else if (pins) {
       console.log(`${s.id}: ${r.reading} — ${pins.pins.length} model id(s) at ${r.commitsScanned} site(s)` +
         (r.reading === "UNMEASURED" ? `; ${r.unmeasuredReasons.join("; ")}` : ""));
       for (const line of formatModelPins(pins)) console.log(line);
