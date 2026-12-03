@@ -20,6 +20,8 @@ import { assertTokenMayReach, parseOwnerRepo, resolveGitHubToken } from "../lib/
 import {
   NO_MILESTONE,
   conditionalList,
+  coreCallsLine,
+  countsAsCoreCall,
   loadEtagCache,
   saveEtagCache,
   isPickable,
@@ -256,6 +258,23 @@ const H = { authorization: `bearer ${token}`, accept: "application/vnd.github+js
 
 /** A redirect loop is a bug or an attack; neither deserves unbounded hops. */
 const MAX_REDIRECTS = 5;
+// #3547: the run's core-REST spend, and the one disk cache every conditional
+// read (issues, blockers, pull requests, comments) shares. `listReads` counts
+// the list pages; the blockers keep their own tally for their own line.
+let coreCalls = 0;
+const etagFile = join(
+  process.env.RUNGATE_ETAG_CACHE_DIR || join(homedir(), ".rungate", "etag-cache"),
+  `work-status-blocked-by-${REPO.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
+);
+const etagCache = loadEtagCache(etagFile);
+const listReads = { fetched: 0, notModified: 0 };
+// The cache is written and the spend printed on EVERY exit, including the
+// `process.exit` calls of the Ready gate, so the last line is always the count
+// (stderr under --json, whose stdout is one object). Synchronous: the process is leaving.
+process.on("exit", () => {
+  saveEtagCache(etagFile, etagCache);
+  writeSync(JSON_MODE ? 2 : 1, coreCallsLine(coreCalls) + "\n");
+});
 
 /**
  * **Abandon a response, and release its socket on the way out.**
@@ -304,6 +323,7 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
   // legible enough to be wrong about, which is this comment's reason to exist.
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const r = await fetch(target, { ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" });
+    if (countsAsCoreCall(target, r.status)) coreCalls++;
     // A 304 answers a conditional request and is not a redirect (#3447).
     if (r.status === 304 || r.status < 300 || r.status > 399) return r;
     // **Release the connection before taking the next hop.** An unconsumed
@@ -346,16 +366,15 @@ async function rest(path: string): Promise<any> {
  * variable, asked of the second input that has the same shape.
  */
 async function restAll(path: string): Promise<any[]> {
-  const out: any[] = [];
-  let url: string | null = `https://api.github.com/${path}${path.includes("?") ? "&" : "?"}per_page=100`;
-  while (url) {
-    const r: Response = await send(url);
-    if (!r.ok) await releaseAndThrow(r, `${r.status} on ${url}`);
-    out.push(...((await r.json()) as any[]));
-    const next = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "");
-    url = next ? assertTokenMayReach(next[1], 'Link rel="next"', url).toString() : null;
-  }
-  return out;
+  // #3547: every page is a conditional read, kept on disk. An unchanged list
+  // is 304s, which GitHub does not charge; only a changed page costs a call.
+  return conditionalList(
+    `https://api.github.com/${path}${path.includes("?") ? "&" : "?"}per_page=100`,
+    (url, headers) => send(url, { headers }),
+    etagCache,
+    listReads,
+    (next, from) => assertTokenMayReach(next, 'Link rel="next"', from).toString(),
+  );
 }
 /**
  * The GraphQL endpoint, through the SAME `send()` as every REST read.
@@ -523,11 +542,6 @@ const blockersByIssue = new Map<number, { state: string; number: number }[]>();
 // unconditional read per issue per run from two lanes spent it. Each page is
 // read with If-None-Match and its ETag kept on disk: an unchanged issue is a
 // 304, which counts against no limit.
-const etagFile = join(
-  process.env.RUNGATE_ETAG_CACHE_DIR || join(homedir(), ".rungate", "etag-cache"),
-  `work-status-blocked-by-${REPO.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
-);
-const etagCache = loadEtagCache(etagFile);
 const blockerReads = { fetched: 0, notModified: 0 };
 try {
   for (const i of allIssues) {

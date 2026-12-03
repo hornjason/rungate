@@ -1625,6 +1625,16 @@
         "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
       ],
       "issue": 3524
+    },
+    {
+      "owner": "w/3547-rg-w257",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3547
     }
   ]
 }

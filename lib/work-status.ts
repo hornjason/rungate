@@ -801,6 +801,21 @@ export interface ConditionalStats {
   notModified: number;
 }
 
+/**
+ * #3547: whether a response was a core-REST call GitHub charges for. A 304
+ * answering a conditional request is uncounted, and GraphQL has its own
+ * bucket; everything else from the REST API is one call.
+ */
+export function countsAsCoreCall(url: string, status: number): boolean {
+  if (status === 304) return false;
+  return !/^https:\/\/api\.github\.com\/graphql(\?|$)/.test(url);
+}
+
+/** The run's last line: what it spent, so a reader can compare it with the `rate_limit` delta. */
+export function coreCallsLine(calls: number): string {
+  return `Core REST calls spent: ${calls}`;
+}
+
 /** A bucket the tracker says is spent: which one, where, and when it refills. */
 export class RateLimitSpent extends Error {
   constructor(

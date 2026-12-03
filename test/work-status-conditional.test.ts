@@ -222,7 +222,7 @@ describe("#3547: a repeat run spends almost no core calls, and says so", () => {
     const send = async (url: string, headers: Record<string, string>): Promise<Response> => {
       if (headers["if-none-match"] === etags(url)) return new Response(null, { status: 304 });
       if (countsAsCoreCall(url, 200)) spent++;
-      const n = Number(/page=(\d+)/.exec(url)?.[1] ?? "1");
+      const n = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? "1");
       const link = n < 40 ? `<${BASE}?per_page=100&page=${n + 1}>; rel="next"` : "";
       return new Response(JSON.stringify([{ number: n }]), { status: 200, headers: { etag: etags(url), ...(link ? { link } : {}) } });
     };
