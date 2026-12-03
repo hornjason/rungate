@@ -50,7 +50,8 @@
  * - **the unread rule**, over every score in the history: a score citing an
  *   `UNMEASURED` draw, or excluding an *unread* one (`UNMEASURED` and banking
  *   no finding: absent, null or an empty list, so nothing can show it did not
- *   fire), is not compared, and the history reads UNMEASURED. Applied to the
+ *   fire), or citing or excluding a case with no draws at all (#3526), is
+ *   not compared, and the history reads UNMEASURED. Applied to the
  *   latest score only, an earlier score's measured subset set the floor a
  *   later one was held to (#3063, V4Qy).
  *
@@ -243,7 +244,7 @@ const CLEAN_PR_SCORES_WHAT =
   "tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above " +
   "the lowest rate an earlier compared entry measured for it by more than one draw at the larger of the two Ns, and " +
   "always when that lowest rate is zero and the latest is not (ADR-037), or when any entry cites an UNMEASURED draw or excludes an " +
-  "unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
+  "unread one, or cites or excludes a case with no draws, which measured nothing (#3526). Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
   "clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or " +
   "nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest " +
   "entry is not clean. The criterion's own number is the harm count (#3194): each FIRED draw's firing findings have " +
