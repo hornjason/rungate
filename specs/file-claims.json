@@ -1486,6 +1486,16 @@
         "test/filing-workflows-board-membership.test.ts"
       ],
       "issue": 3485
+    },
+    {
+      "owner": "w/3476-rg-w194",
+      "paths": [
+        "bin/rungate.ts",
+        "lib/package-dispatch.ts",
+        "test/package-dispatch.test.ts",
+        "test/cli-contract.test.ts"
+      ],
+      "issue": 3476
     }
   ]
 }
