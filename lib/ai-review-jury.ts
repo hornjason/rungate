@@ -115,6 +115,7 @@ import {
   juryReading,
   parseVotes,
   severityOf,
+  VERIFIER_DEMOTE_QUORUM,
   type JuryReading,
   type VerifierVote,
 } from "./finding-jury";
@@ -123,6 +124,7 @@ import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_JURY_NOTICE_TITLE,
   advisoryKey,
+  type IdentifierDemotion,
 } from "./scaffold/ai-review-findings";
 import {
   AI_REVIEW_BALLOT_BASENAME,
@@ -548,6 +550,84 @@ export function juryLedgerRow(
     // one. `null` is the reading: there is no run to attribute it to.
     run: null,
   };
+}
+
+/**
+ * CRC-B4's deciding half (#3546): one demotion, as a ledger row.
+ *
+ * The two mechanical readings are written as the two votes of a group of two,
+ * both `real: false`, so the row reads under the same `demotionReading` the
+ * model ballot will use and a later threshold needs no second vocabulary. The
+ * identifier, head, base and both counts are first-class on the row
+ * (`identifierDemotion`), written now: a re-run would read a different tree.
+ */
+export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: string, index: number): FilingLedgerRow {
+  const finding = asFinding(
+    demotion.item !== null && typeof demotion.item === "object" && !Array.isArray(demotion.item)
+      ? (demotion.item as Record<string, unknown>)
+      : {},
+  );
+  const show = (counts: Record<string, number>) =>
+    Object.entries(counts)
+      .map(([name, n]) => `${name}: ${n}`)
+      .join(", ");
+  const ballot: VerifierVote[] = [
+    { verifier: "head-read", real: false, reason: `0 occurrences at the head ${demotion.head ?? "(unknown)"} (${show(demotion.headCounts)})` },
+    { verifier: "base-read", real: false, reason: `0 occurrences at the base ${demotion.base ?? "(unknown)"} (${show(demotion.baseCounts)})` },
+  ];
+  const batch = filingBatch(at);
+  return {
+    at,
+    key: batch === null ? null : `${batch}/${index}`,
+    id: UNFILED_ID,
+    title: finding.title,
+    symptomHash: symptomHash(finding),
+    category: classifyCategory(finding),
+    severity: null,
+    disposition: "DROP",
+    refusal: null,
+    emitted: false,
+    withheldBy: "STALE_CITATION",
+    jury: {
+      reading: "MEASURED",
+      passed: false,
+      votes: 2,
+      agree: 0,
+      quorum: VERIFIER_DEMOTE_QUORUM,
+      groupSize: 2,
+      ballot,
+      disagreed: false,
+      unmeasuredReasons: [],
+    },
+    duplicateOf: [],
+    overridden: false,
+    refiledAfter: null,
+    exemption: null,
+    run: null,
+    identifierDemotion: {
+      file: demotion.file,
+      head: demotion.head,
+      base: demotion.base,
+      headCounts: demotion.headCounts,
+      baseCounts: demotion.baseCounts,
+    },
+  };
+}
+
+/** Write each demotion's row; one sentence per row that could not be written. Never throws on a full disk. */
+export function recordIdentifierDemotions(demotions: readonly IdentifierDemotion[]): string[] {
+  const at = new Date().toISOString();
+  let unwritten = 0;
+  demotions.forEach((d, i) => {
+    if (!recordAdjudication(identifierDemotionLedgerRow(d, at, i))) unwritten += 1;
+  });
+  return unwritten === 0
+    ? []
+    : [
+        `${unwritten} of ${demotions.length} identifier demotion(s) could not be appended to the finding ledger, so ` +
+          `they are UNMEASURED for every later threshold. The demotion stands: a record that cannot be written must ` +
+          `not change what it records`,
+      ];
 }
 
 /** What the adjudicator's `main` consumes. Plain data, so it can be injected. */

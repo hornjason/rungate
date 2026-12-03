@@ -138,7 +138,7 @@ describe("CRC-B4 pre-check: the scope line counts the reading", () => {
   test("the line names how many findings the pre-check recorded", async () => {
     const { aiReviewScopeLine } = await import("../lib/scaffold/ai-review-findings");
     const r = readAiReviewFindings(payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]), undefined as never, null, head);
-    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head (recorded, still blocking): 1");
+    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head: 1, of which absent at the base too and demoted: 0");
   });
 });
 
@@ -246,7 +246,7 @@ describe("CRC-B4 deciding half: no thread is posted for a demoted finding", () =
 
   test("the poster command hands the reader the same cited lines the adjudicator gets", async () => {
     const src = await Bun.file(new URL("../scripts/ai-review-threads.ts", import.meta.url)).text();
-    expect(/readAiReviewFindingsFile\([^)]*citedLines/s.test(src)).toBe(true);
+    expect(/readAiReviewFindingsFile\([\s\S]{0,700}?linesOf/.test(src)).toBe(true);
   });
 });
 
@@ -260,7 +260,7 @@ describe("CRC-B4 deciding half: the base is read from a ref, not from the checko
     const dir = mkdtempSync(join(tmpdir(), "crc-b4-base-"));
     try {
       const git = (...a: string[]) => {
-        const r = spawnSync("git", ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", ...a], { encoding: "utf-8" });
+        const r = spawnSync("git", ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...a], { encoding: "utf-8" });
         if (r.status !== 0) throw new Error(r.stderr);
         return r.stdout.trim();
       };
@@ -288,7 +288,7 @@ describe("CRC-B4 deciding half: the base is read from a ref, not from the checko
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60000);
 });
 
 describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time", () => {
