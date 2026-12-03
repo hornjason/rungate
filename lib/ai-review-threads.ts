@@ -609,29 +609,38 @@ export async function postReviewThreads(
     return out.slice(0, FILE_LEVEL_RETRY_LIMIT);
   };
 
+  // #3534: the lock belongs to this job's own identity, so the job deletes
+  // its pending review(s) — once per round — and retries this one thread.
+  // This round's own posts are COMMENTED, which `pendingReviewIds` never
+  // selects and GitHub refuses to delete (measured on #3534). Called after the
+  // first post and again after a demotion, because the lock can answer the
+  // file-level retry first.
+  const clearAndRetry = async (
+    answer: AiReviewThreadResponse,
+    request: AiReviewThreadRequest,
+    where: string,
+  ): Promise<AiReviewThreadResponse> => {
+    if (!(isPendingReviewRefusal(answer) && clearPending !== undefined && !clearTried)) return answer;
+    clearTried = true;
+    let cleared: { cleared: number; message?: string };
+    try {
+      cleared = await clearPending();
+    } catch (e) {
+      cleared = { cleared: 0, message: (e as Error).message };
+    }
+    detail.push(
+      cleared.cleared > 0
+        ? `${where}: cleared ${cleared.cleared} pending ${cleared.cleared === 1 ? "review" : "reviews"} this identity held, and retried`
+        : `${where}: no pending review could be cleared${cleared.message === undefined ? "" : ` (${cleared.message})`}`,
+    );
+    return cleared.cleared > 0 ? await post(request) : answer;
+  };
+
   for (const { request, sections } of threads) {
     const where = request.line === null ? request.path : `${request.path}:${request.line}`;
     let answer = await post(request);
 
-    // #3534: the lock belongs to this job's own identity, so the job deletes
-    // its pending review(s) — once per round — and retries this one thread.
-    // This round's own posts are COMMENTED, which `pendingReviewIds` never
-    // selects and GitHub refuses to delete (measured on #3534).
-    if (isPendingReviewRefusal(answer) && clearPending !== undefined && !clearTried) {
-      clearTried = true;
-      let cleared: { cleared: number; message?: string };
-      try {
-        cleared = await clearPending();
-      } catch (e) {
-        cleared = { cleared: 0, message: (e as Error).message };
-      }
-      detail.push(
-        cleared.cleared > 0
-          ? `${where}: cleared ${cleared.cleared} pending ${cleared.cleared === 1 ? "review" : "reviews"} this identity held, and retried`
-          : `${where}: no pending review could be cleared${cleared.message === undefined ? "" : ` (${cleared.message})`}`,
-      );
-      if (cleared.cleared > 0) answer = await post(request);
-    }
+    answer = await clearAndRetry(answer, request, where);
 
     // Before the demotion, because the demotion cannot clear this one and a
     // second request would buy a second identical 422. The lock is on the
@@ -650,8 +659,16 @@ export async function postReviewThreads(
     // refused has nothing left to drop.
     if (!answer.ok && answer.status === UNPROCESSABLE && request.line !== null) {
       detail.push(`${where}: line refused (422), retrying as a file-level comment`);
-      answer = await post({ ...request, line: null });
+      const fileRequest = { ...request, line: null };
+      answer = await clearAndRetry(await post(fileRequest), fileRequest, where);
       if (answer.ok) demoted += 1;
+      if (isPendingReviewRefusal(answer)) {
+        pending += 1;
+        detail.push(
+          `${where}: 422 — the file-level retry found a pending review by this identity${clearTried ? " (a clear was tried this round and did not free it)" : ""}; a state of the pull request, not a finding this producer got wrong.`,
+        );
+        continue;
+      }
     }
 
     // #2338: refused at the file too. The path is not in this pull request's

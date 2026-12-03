@@ -532,6 +532,27 @@ describe("postReviewThreads", () => {
       expect(r.detail.join(" ")).toContain("cleared 1 pending review");
     });
 
+    test("a lock that answers only the file-level retry after a demotion is cleared and retried (#3534)", async () => {
+      let locked = false;
+      const sent: Array<number | null> = [];
+      const post: AiReviewThreadPoster = async req => {
+        sent.push(req.line);
+        if (req.line !== null) return { ok: false, status: 422, message: "line must be part of the diff" };
+        return locked ? { ok: false, status: 422, message: PENDING_422 } : { ok: true };
+      };
+      locked = true;
+      let clears = 0;
+      const clearPending: AiReviewPendingClearer = async () => {
+        clears += 1;
+        locked = false;
+        return { cleared: 1 };
+      };
+      const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, clearPending);
+      expect(r.outcome).toBe("POSTED");
+      expect(clears).toBe(1);
+      expect(sent).toEqual([12, null, null]);
+    });
+
     test("a clear that finds nothing leaves the round BLOCKED, tries once per round, and does not retry", async () => {
       const { sent, post } = recorder(() => ({ ok: false, status: 422, message: PENDING_422 }));
       let clears = 0;
