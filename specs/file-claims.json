@@ -1521,6 +1521,19 @@
         "test/ai-review-untrusted-restore.test.ts"
       ],
       "issue": 2994
+    },
+    {
+      "owner": "w/3119-rg-w224",
+      "paths": [
+        "lib/scaffold/intake-workflow.ts",
+        ".github/workflows/intake.yml",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "test/intake-workflow.test.ts",
+        "lib/scaffold/steps.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3119
     }
   ]
 }
