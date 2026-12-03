@@ -30,7 +30,7 @@
  * issue so each group is a `planSuccessors` call: one planner, so the two
  * modes cannot disagree about what a successor is or where it goes.
  */
-import { SUCCESSOR_ISSUE_MARKER } from "./issue-decomposition";
+import { howWeWillKnow, SUCCESSOR_ISSUE_MARKER } from "./issue-decomposition";
 import { parseCriteria } from "./spec-evidence";
 import { boardDeclaration, PHASE_VALUE, phaseInFamily, placementsById } from "./spec-placement";
 
@@ -92,6 +92,8 @@ export interface Successor {
   milestone: SuccessorMilestone;
   /** The tree's reading, kept so the default branch can be compared with it (#3350). */
   criterionText: string;
+  /** The criterion's `needs:` kind, which decides what "How we will know" asks for. */
+  needs: string | null;
   phase: string;
   prefix: string;
 }
@@ -125,7 +127,7 @@ export function successorTitle(id: string, text: string): string {
 /** Which run filed the successor: on the close's own event, or a later sweep (#2541). */
 export type SuccessorMode = "close" | "sweep";
 
-export function successorBody(id: string, source: string, text: string, closed: number, mode: SuccessorMode = "close"): string {
+export function successorBody(id: string, source: string, text: string, closed: number, mode: SuccessorMode = "close", needs: string | null = null): string {
   const how =
     mode === "sweep"
       ? `${SUCCESSOR_ISSUE_MARKER}, on a run that was not answering #${closed}'s own close. #${closed} was the last issue to name ${id}, and it is closed.`
@@ -143,7 +145,7 @@ export function successorBody(id: string, source: string, text: string, closed: 
     "",
     "## How we will know",
     "",
-    `A test names ${id} in a declaring position, and \`sync-sc-status\` ticks it from that claim.`,
+    howWeWillKnow(id, needs),
     "",
     "## Criteria this serves",
     "",
@@ -210,10 +212,11 @@ export function planSuccessors(
       id,
       source: o.source,
       criterionText: criterion.text,
+      needs: criterion.needs,
       phase,
       prefix,
       title: successorTitle(id, criterion.text),
-      body: successorBody(id, o.source, criterion.text, closed.number, mode),
+      body: successorBody(id, o.source, criterion.text, closed.number, mode, criterion.needs),
       milestone: { number: milestone.number, title: milestone.title },
     });
   }
@@ -303,14 +306,15 @@ export function confirmOnDefaultBranch(plan: { file: Successor[]; leave: { id: s
       leave.push({ id: s.id, why: `ticked on the default branch in ${s.source}, after this tree was read` });
     } else if (
       there.text !== s.criterionText ||
+      (there.needs?.trim() ?? null) !== (s.needs?.trim() ?? null) ||
       placementsById(content).get(s.id)?.match(PHASE_VALUE)?.[1] !== s.phase ||
       boardDeclaration(content).settings.prefix !== s.prefix ||
       boardDeclaration(content).scope !== "active"
     ) {
-      // Placement, board prefix and wording are facts of the tree too: a
+      // Placement, board prefix, wording and the `needs:` kind are facts of the tree too: a
       // successor filed from them would land in a milestone, or carry words,
       // main no longer holds. Leave it; a run from a fresh tree files it.
-      leave.push({ id: s.id, why: `${s.source} on the default branch words or places it differently (phase, board.prefix, board scope or text), so this tree's reading is stale; run again from a current tree` });
+      leave.push({ id: s.id, why: `${s.source} on the default branch words or places it differently (phase, board.prefix, board scope, text or needs), so this tree's reading is stale; run again from a current tree` });
     } else {
       file.push(s);
     }

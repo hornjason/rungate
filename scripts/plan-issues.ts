@@ -55,7 +55,9 @@ import {
   sameFileSet,
   trustedAuthored,
 } from "../lib/issue-decomposition";
+import { claimsATest } from "../lib/issue-decomposition";
 import type { DecompositionRow, LiveTracker } from "../lib/issue-decomposition";
+import { parseCriteria } from "../lib/spec-evidence";
 import { readQueueLabel } from "../lib/config-readers";
 import { boardProjectFor, liveBoardMembership, putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
@@ -827,6 +829,26 @@ async function decompose(
   // An id two specs both state is still STATED; it is ambiguous for the board
   // column, not absent.
   const statedCriteria = new Set(answerableIds(sweep));
+  // #3557: each stated criterion's `needs:` kind, so a `needs: run` row's body asks for a run proof.
+  const needs = new Map<string, string | null>();
+  for (const sp of sweep.specs) {
+    try {
+      for (const c of parseCriteria(readFileSync(join(root, sp.path), "utf-8"))) {
+        const k = c.needs?.trim() ?? null;
+        // an id two specs state with different kinds: the non-test kind wins, so no body asks for a forbidden test claim
+        const had = needs.get(c.id) ?? null;
+        needs.set(c.id, !claimsATest(had) ? had : k);
+      }
+    } catch (e) {
+      // a spec the sweep read and this read cannot: a missing kind would file a test-claim body for a needs: run criterion, so refuse
+      return refuse(
+        `UNMEASURED — ${sp.path} could not be re-read for its criteria's needs: kinds, so no row's proof section could be chosen:`,
+        [(e as Error).message],
+        [],
+        parse,
+      );
+    }
+  }
 
   // #2339: only the numbers this plan names, and only when it names any.
   const named = [
@@ -853,7 +875,7 @@ async function decompose(
     const milestones = await api.milestones(repo);
     const namedIssues = named.length > 0 ? await api.issueStates(repo, named) : new Map<number, "open" | "closed">();
     const openTitles = new Map([...openFirst, ...(await api.openTitles(repo))]);
-    live = { openTitles, closedTitles, milestones, statedCriteria, namedIssues };
+    live = { openTitles, closedTitles, milestones, statedCriteria, namedIssues, needs };
   } catch (e) {
     return refuse(
       `UNMEASURED — could not read the tracker, so the plan was not applied:`,
