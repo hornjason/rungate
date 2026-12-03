@@ -162,13 +162,14 @@ import {
 } from "./config-loader";
 import { queueLabelIn, readFilingOverrideLabel } from "./config-readers";
 
+// The heading that opens the files section: read from issue-shape, the one decider of section names.
+const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
+
 /**
  * What a criterion successor supplied: its text after the marker paragraph and
  * before the template sections every successor shares, line endings read as
  * `readPlannedIssue` reads them (review of #3503).
  */
-const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
-
 function successorRow(body: string): string {
   const text = body.replace(/\r\n?/g, "\n");
   const afterMarker = text.slice(text.indexOf("\n\n") + 2);
