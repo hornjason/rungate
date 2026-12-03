@@ -113,6 +113,12 @@ describe("SC-2780: scaffold writes specs-placed.yml, and it runs on a push that 
     expect(YML).toContain("plan-issues --place");
   });
 
+  test("#3211 review: a dispatch from any ref but main is refused at the job, a push is not", () => {
+    const cond = String(DOC.jobs[SPECS_PLACED_JOB].if);
+    expect(cond).toContain("github.ref == 'refs/heads/main'");
+    expect(cond).toContain("github.event_name != 'workflow_dispatch'");
+  });
+
   test("SC-2780: it calls the published CLI, and every command it calls is registered", () => {
     expect(YML, "a consumer has node_modules/rungate, not scripts/").not.toContain("bun scripts/");
     expect(YML, "a consumer has no ./lib to import at run time").not.toContain("./lib/");

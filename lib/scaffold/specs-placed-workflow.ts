@@ -246,8 +246,9 @@ on:
     paths: [${JSON.stringify(SPECS_PATH_FILTER)}]
   # #3211: a person starts it from the Actions tab, or \`gh workflow run ${SPECS_PLACED_WORKFLOW_FILE}\`.
   # When the board needs the engine and nothing can merge, no push touches
-  # specs/ and the engine never runs. A dispatch skips the merge gate and the
-  # did-specs-change question (both ask only a workflow_run) and runs everything.
+  # specs/ and the engine never runs. A dispatch runs everything: where a merge
+  # gate and a did-specs-change question exist, they ask only a workflow_run.
+  # The job refuses a dispatch from any ref but main, as the push trigger does.
   workflow_dispatch:${mergeTrigger}
 
 permissions:
@@ -266,6 +267,7 @@ concurrency:
 
 jobs:
   ${SPECS_PLACED_JOB}:
+    if: \${{ github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
     runs-on: ${opts.runsOn}
     steps:${gateStep}${mergeName === null ? "" : `${earlyCheckout}\n${setupBun}\n`}${specsStep}
       - name: Wait for an earlier ADR placement to finish${stepIf}

@@ -1,4 +1,4 @@
-# generated-sha: c224c8e8e7b905fa
+# generated-sha: 369792b6471fe141
 # Managed by rungate — do not edit. Opt a spec in with
 # board: { scope: active, prefix: <Name> } in its frontmatter and give it a
 # placement table; nothing here names a spec.
@@ -45,6 +45,7 @@ concurrency:
 
 jobs:
   run-the-engine:
+    if: ${{ github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
     runs-on: "ubuntu-24.04"
     steps:
       - name: Wait for an earlier ADR placement to finish
