@@ -1759,6 +1759,7 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     expect(mayWrite).toContain("ours(c.item)");
     expect(src).toMatch(/i\.status === READY && i\.state === "OPEN" && ours\(i\)/);
     expect(src).toContain("c.to !== READY && ours(c.item)");
+    expect(src).toContain("toLowerCase()");
   });
 
   test("main reads the claims under --ready and hands splitReadyChanges that reading, not null", () => {

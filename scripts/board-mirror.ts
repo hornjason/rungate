@@ -973,7 +973,7 @@ export async function main(argv: string[]): Promise<number> {
   // A Ready promotion needs its files read from --repo's issues, so a card
   // from another repository (or one whose repository was not read) is never
   // promoted by number (#3283, ai-review rounds 4-5).
-  const ours = (i: Item) => repo === null || !values.ready || i.repository === `${repo.owner}/${repo.name}`;
+  const ours = (i: Item) => repo === null || !values.ready || i.repository?.toLowerCase() === `${repo.owner}/${repo.name}`.toLowerCase();
   const mayWrite = (c: { item: Item; to: string }) =>
     MAY_OVERWRITE.includes(c.item.status) && c.item.assignees === 0 && (c.to !== READY || ours(c.item));
   const eligible = readyChanges.filter(mayWrite);
