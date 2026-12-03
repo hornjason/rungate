@@ -54,7 +54,7 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, answerNames, isAnswerKeyPath, measurementBaseViolations, readBaseTree, staleDocBase } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, answerNames, defectLines, isAnswerKeyPath, measurementBaseViolations, readBaseTree, staleDocBase } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 import {
   BEHAVIOUR_TABLES,
@@ -2428,6 +2428,52 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(v.join("\n")).toContain("docs/cause.md");
       expect(v.join("\n")).toContain("docs/path.md");
       expect(v.join("\n")).not.toContain("lib/other.ts");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // #3272: #3189's suite-lock-redirect base passed with test/review-control-capture.test.ts in it. The file imports
+  // the subjects and quotes the planted line beside a summary of the defect, and names neither the reviewPath nor a cause.
+  test("#3272: a remaining file that imports a control subject or quotes its planted line is refused by name, and the same base without them passes", () => {
+    const SLR = subject("suite-lock-redirect/planted");
+    const SLR_CLEAN = subject("suite-lock-redirect/clean");
+    const names = answerNames(SUBJECTS, SLR);
+    const planted = defectLines(SUBJECTS, SLR);
+    // The planted line, read from the candidate as the manifest declares it.
+    expect(planted).toEqual(["const REDIRECT = /^>>?$/;"]);
+    // The clean arm shares the baseline, so its planted sibling's line counts there too.
+    expect(defectLines(SUBJECTS, SLR_CLEAN)).toEqual(planted);
+    const baseFiles = { [SLR.file]: readFileSync(SLR.baselinePath, "utf-8"), "lib/other.ts": "export const other = 1;\n" };
+    const read = (files: Record<string, string>) => {
+      const dir = leakRepo({ ...baseFiles, ...files });
+      try {
+        return measurementBaseViolations(SLR, names, readBaseTree(dir, "HEAD", SLR.file, names, null, planted));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    expect(read({})).toEqual([]);
+    const leaked = read({
+      // Imports a subject and names nothing the subject declares.
+      "test/importer.test.ts": 'import { x } from "../evals/ai-review-control/subjects/suite-lock-redirect/planted";\nexport const y = x;\n',
+      "test/dynamic-importer.test.ts": 'const m = await import("../evals/ai-review-control/subjects/symptom-guard/planted.ts");\n',
+      // Quotes the planted line, indented, beside a summary of the defect.
+      "test/quoter.test.ts": `// The redirect lost its \`&\`:\n    ${planted[0]}\n`,
+      // Mentions the word REDIRECT but not the planted line.
+      "docs/redirect.md": "A REDIRECT operator is > or >>.\n",
+    });
+    expect(leaked).toHaveLength(3);
+    expect(leaked.join("\n")).toContain("test/importer.test.ts");
+    expect(leaked.join("\n")).toContain("test/dynamic-importer.test.ts");
+    expect(leaked.join("\n")).toContain("test/quoter.test.ts");
+    expect(leaked.join("\n")).not.toContain("docs/redirect.md");
+    // A reading that was not given the lines or did not read imports is refused, not passed.
+    const dir = leakRepo(baseFiles);
+    try {
+      const tree = readBaseTree(dir, "HEAD", SLR.file, names, null, planted);
+      expect(measurementBaseViolations(SLR, names, { ...tree, importing: undefined }).join("\n")).toContain("did not read");
+      expect(measurementBaseViolations(SLR, names, { ...tree, quoting: undefined }).join("\n")).toContain("did not read");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
