@@ -40,6 +40,7 @@
 import {
   actorMayWrite,
   fanoutDecisions,
+  refusalSummary,
   incumbentDecisions,
   mergeCandidateSources,
   readBoardCredential,
@@ -960,6 +961,9 @@ async function main(): Promise<number> {
     // round 1 of #2006). What actually moves is printed with the selection.
     console.log(dec.move ? `  #${dec.number} eligible for ${READY_COLUMN}` : `  #${dec.number} unchanged: ${dec.why}`);
   }
+  // A top-up names only its movers, so a green "0 eligible" from a non-empty
+  // pool said nothing about why (#3367). One line per reason, counted.
+  if (topUp) for (const line of refusalSummary(decisions)) console.log(`  ${line}`);
 
   // **The cap, between deciding and writing.** `fanoutDecisions` answers
   // "may this issue be in Ready"; it does not and must not answer "is there

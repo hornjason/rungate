@@ -10,7 +10,17 @@
 
 import type { LaneReading } from "./board-lane-health";
 import type { NetGrowthBasis } from "./issue-filing-gate";
-import { readyOccupancy, undispatchableRemedy } from "./board-ready-rule";
+import { NEEDS_CRITERION_LABEL, phaseOf } from "./board-mirror";
+import {
+  STATUS_VIEW_LABEL,
+  placementOf,
+  readyOccupancy,
+  readyOrderFor,
+  scopedCandidates,
+  undispatchableRemedy,
+  type ActiveMilestone,
+  type Rankable,
+} from "./board-ready-rule";
 import { PROJECT_STATE_KEYS, ladderViolations, nextStage, retrosOwed, unknownStateKeys, type ItemScope, type Stage } from "./stage-ladder";
 import { UNREADABLE, successThing } from "./success-doc";
 
@@ -646,3 +656,84 @@ export function netGrowthLine(
   );
 }
 
+
+/**
+ * Which labels hold an unplaced card out of Ready, for the card's own report
+ * line. Which cards ARE held out is `scopedCandidates`' answer; this only
+ * says why, so a mutation of the scope moves the list and not this sentence.
+ */
+function heldOutBy(labels: readonly string[]): string[] {
+  return [NEEDS_CRITERION_LABEL, STATUS_VIEW_LABEL].filter(l => labels.includes(l));
+}
+
+/**
+ * ADR-035 row 1b: what Ready draws from the candidates, said the way
+ * the writer decides it.
+ *
+ * Membership is `scopedCandidates` and order is `readyOrderFor` — the same two
+ * calls `scripts/board-ready.ts` and `scripts/board-mirror.ts` make — so this
+ * reading cannot disagree with them. Until row 1b the report told a session
+ * that Ready "never draws" an unplaced issue while the writer was drawing it.
+ *
+ * `drawn` is in the order the writer picks. `lines` names the unplaced cards
+ * among them, as unplaced, and the cards held out with their label. A board
+ * with neither prints neither line.
+ */
+export function readyScopeLines(
+  candidates: readonly Rankable[],
+  active: ActiveMilestone,
+  enginePrefix: string | null,
+  honoured: ReadonlySet<number>,
+  total: number,
+): {
+  drawn: Rankable[];
+  heldOut: { number: number; labels: string[] }[];
+  lines: string[];
+} {
+  const scoped = scopedCandidates(candidates, active, honoured);
+  const drawn = [...scoped.inScope].sort(readyOrderFor(enginePrefix, honoured));
+  const tierOf = (r: Rankable) => placementOf(r, enginePrefix, honoured).tier;
+  const unplaced = drawn.filter(r => tierOf(r) === "UNPLACED");
+  const expedited = drawn.filter(r => tierOf(r) === "NEXT");
+  const heldOut = scoped.outOfScope.map(r => ({ number: r.number, labels: heldOutBy(r.labels) }));
+  const lines = [
+    `  Eligible for Ready: ${drawn.length} of ${total} open unassigned unblocked issues (${expedited.length} work-this-next, ` +
+      `${drawn.length - unplaced.length - expedited.length} placed, ${unplaced.length} unplaced (no milestone, or a milestone with no phase in its title)); ` +
+      "unplaced rank after every placed issue (ADR-035). A run moves only as many as the lane has free slots, skips one that names a file a Ready card names; one not yet on the board is counted here but waits until `board-init --write` adds it",
+  ];
+  if (unplaced.length > 0) {
+    lines.push(
+      "  Unplaced issues eligible for Ready, in the order it would pull them (milestone due date, then what each\n" +
+        "  unblocks, then number; a dated milestone with no phase ranks its issues first):",
+      `    ${unplaced.map(r => `#${r.number}`).join(" ")}`,
+    );
+  }
+  if (heldOut.length > 0) {
+    lines.push(
+      "  Held out of Ready until the label is gone:",
+      `    ${heldOut.map(h => `#${h.number} (${h.labels.join(", ")})`).join(" ")}`,
+    );
+  }
+  return { drawn, heldOut, lines };
+}
+
+/**
+ * The lines `board-mirror --ready` prints for cards the scope held out of this
+ * run's promotions — each with the label that holds it, so the reader never
+ * has to guess why an eligible card waits.
+ */
+export function waitingLines(waiting: readonly { number: number; labels: readonly string[] }[]): string[] {
+  return waiting.map(
+    w =>
+      `    #${w.number} eligible but held out: it is unplaced and carries ${heldOutBy(w.labels).join(" and ")} (ADR-035)`,
+  );
+}
+
+/**
+ * The milestone cell for a Ready card's line: the milestone itself when a
+ * phase places it, else that it is unplaced and why.
+ */
+export function placementCell(milestone: string | null): string {
+  if (milestone === null || milestone === "") return "unplaced, no milestone";
+  return phaseOf(milestone) !== null ? milestone : `unplaced, milestone "${milestone}" has no phase`;
+}

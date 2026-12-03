@@ -356,6 +356,37 @@ export const AI_REVIEW_JOB = "ai-review";
 export const AI_REVIEW_CONVENTIONS_FILE = "REVIEW.md";
 
 /**
+ * SC-2803 (ADR-024, #2604): the paths whose change makes a pull request an
+ * instruction-surface pull request. `templates/` holds what scaffold copies
+ * into a consumer, `lib/generators/` writes agent briefs and routing files,
+ * and `lib/doc-routing.ts` writes the always-loaded routing rule. Text from
+ * any of them lands in a consumer's agents' context, where a defect costs
+ * every session rather than one run.
+ *
+ * A pull request that changes one is reviewed under the prompt-audit lens,
+ * the section `AI_REVIEW_PROMPT_AUDIT_SECTION` names in
+ * `AI_REVIEW_CONVENTIONS_FILE`. The lens is in that file and not in this
+ * prompt for two reasons. The file is restored from the base before the
+ * reviewer runs, so a branch cannot edit the lens it is reviewed under. And
+ * the prompt has no room: it is one GitHub expression, 20,913 of 21,000
+ * bytes when this was written (FP-24), and the paragraph that routed the
+ * lens from here took it to 21,595 and the workflow was refused. The prompt
+ * already tells the reviewer to read the file first and apply it.
+ *
+ * So this is the declaration and not the router: `test/prompt-audit-lens.test.ts`
+ * reads these two constants and requires the section to exist and to name
+ * every path, which is the one place the two could drift apart.
+ */
+export const AI_REVIEW_PROMPT_AUDIT_PATHS: readonly string[] = Object.freeze([
+  "templates/",
+  "lib/generators/",
+  "lib/doc-routing.ts",
+]);
+
+/** The heading, in `AI_REVIEW_CONVENTIONS_FILE`, of the prompt-audit lens. */
+export const AI_REVIEW_PROMPT_AUDIT_SECTION = "## Instruction-surface pull requests";
+
+/**
  * The same name, escaped for the POSIX ERE the generated step greps with.
  *
  * DERIVED and not written out, because the two spellings differ by exactly

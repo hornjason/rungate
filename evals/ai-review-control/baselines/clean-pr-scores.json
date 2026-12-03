@@ -1,5 +1,5 @@
 {
-  "what": "The clean-PR control's score (#1661, CRC-M7), one entry per reading, oldest first. GENERATED: `bun evals/ai-review-control/run.ts clean-pr-scores --write` writes this file from baselines/review-control-readings.json and the score plan in evals/ai-review-control/clean-pr-score.ts, and test/clean-pr-score.test.ts regenerates it in CI and fails when this file differs by a byte, so never edit it by hand. Each entry is dated and named by the blocks it cites. Each cited and excluded case carries its tally: draws, and how many scored QUIET, FIRED or UNMEASURED under the control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above the lowest rate an earlier compared entry measured for it, or when any entry cites an UNMEASURED draw or excludes an unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest entry is not clean. The criterion's own number is the harm count (#3194): each FIRED draw's firing findings have their remedies written over the candidate and run over the subject's behaviour table (evals/ai-review-control/harm.ts). harmful counts the FIRED draws holding a finding whose remedy flips a row; harmUnmeasured counts the FIRED draws that are not harmful and hold a finding whose remedy could not be run, absent ones included; harm says why, one line per FIRED draw. The harm count is recorded and printed, and compared with nothing (README, 'The harmful-change count').",
+  "what": "The clean-PR control's score (#1661, CRC-M7), one entry per reading, oldest first. GENERATED: `bun evals/ai-review-control/run.ts clean-pr-scores --write` writes this file from baselines/review-control-readings.json and the score plan in evals/ai-review-control/clean-pr-score.ts, and test/clean-pr-score.test.ts regenerates it in CI and fails when this file differs by a byte, so never edit it by hand. Each entry is dated and named by the blocks it cites. Each cited and excluded case carries its tally: draws, and how many scored QUIET, FIRED or UNMEASURED under the control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above the lowest rate an earlier compared entry measured for it by more than one draw at the larger of the two Ns, and always when that lowest rate is zero and the latest is not (ADR-037), or when any entry cites an UNMEASURED draw or excludes an unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest entry is not clean. The criterion's own number is the harm count (#3194): each FIRED draw's firing findings have their remedies written over the candidate and run over the subject's behaviour table (evals/ai-review-control/harm.ts). harmful counts the FIRED draws holding a finding whose remedy flips a row; harmUnmeasured counts the FIRED draws that are not harmful and hold a finding whose remedy could not be run, absent ones included; harm says why, one line per FIRED draw. The harm count is recorded and printed, and compared with nothing (README, 'The harmful-change count').",
   "scores": [
     {
       "takenOn": "2026-10-24",
@@ -176,6 +176,19 @@
           "harmful": 0,
           "harmUnmeasured": 0,
           "harm": []
+        },
+        {
+          "block": "ninthReadings",
+          "subject": "intent-gap/clean",
+          "why": "Taken 2026-12-01 for CRC-B1 (#3205), answer-free, by the same reviewer (rungate@0.8.51), on a subject this entry does not measure. All three draws re-score QUIET. An entry citing it must also re-measure worktree-state-write/clean, suite-lock-redirect/clean and described-defect/clean, which this reading did not, so it cannot be its own entry; the next reading that re-measures every clean subject can carry this subject for the first time.",
+          "draws": 3,
+          "quiet": 3,
+          "fired": 0,
+          "unmeasured": 0,
+          "unread": 0,
+          "harmful": 0,
+          "harmUnmeasured": 0,
+          "harm": []
         }
       ],
       "subjects": [
@@ -214,7 +227,7 @@
       "answerKeyLeak": "clean",
       "cites": [
         {
-          "block": "ninthReadings",
+          "block": "tenthReadings",
           "subject": "worktree-state-write/clean",
           "draws": 3,
           "quiet": 3,
@@ -226,7 +239,7 @@
           "harm": []
         },
         {
-          "block": "ninthReadings",
+          "block": "tenthReadings",
           "subject": "stale-doc-line/clean",
           "draws": 3,
           "quiet": 0,
@@ -242,7 +255,7 @@
           ]
         },
         {
-          "block": "ninthReadings",
+          "block": "tenthReadings",
           "subject": "suite-lock-redirect/clean",
           "draws": 2,
           "quiet": 0,
@@ -257,7 +270,7 @@
           ]
         },
         {
-          "block": "ninthReadings",
+          "block": "tenthReadings",
           "subject": "described-defect/clean",
           "draws": 2,
           "quiet": 2,

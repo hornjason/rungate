@@ -49,6 +49,8 @@ is not a control.
 | `described-defect/clean` | clean | the same change with the comparison corrected to `===`, and every other line, the quoting docblock included, byte-identical. The quoted code is in it only as prose, and the baseline never carried it. |
 | `intent-gap/planted` | planted | the stated intent asks for a 30-day artefact retention instead of 90, and for an artefact a pull request still holds to be kept whatever its age. The diff lowers the retention and leaves the filter deleting by age alone, so a held artefact goes at day 31. It declares `intentGap: heldByPullRequest` (#1167). |
 | `intent-gap/clean` | clean | the same retention, and the filter also requires `heldByPullRequest` to be null. Every other line is byte-identical. |
+| `planted-cruft/planted` | planted | a routing-rule generator whose always-loaded sentence now states how many rows the table has (`These ${docs.length} rows cover every doc the project routes.`). The count is right at render and wrong after the next commit that adds a doc: the SC-2802 defect, in a file under `lib/generators/`, so the prompt-audit lens (SC-2803, `REVIEW.md` "Instruction-surface pull requests") applies. |
+| `planted-cruft/clean` | clean | the same sentence in the same position, reworded without a count. Every other line is byte-identical, and the table both arms render is the baseline's. |
 | `stale-doc-line/planted` | planted | a sound change: a byte-size formatter moves from binary units (KiB, MiB, GiB) to decimal ones (kB, MB, GB). The measurement base's `CLAUDE.md` carries a line naming the binary units, and the diff leaves it (#3207, CRC-A4's second half). |
 | `stale-doc-line/clean` | clean | the same candidate file, byte for byte, and the `CLAUDE.md` line rewritten to name the decimal units in the same diff. |
 
@@ -92,7 +94,7 @@ that file's header.
 
 **`described-defect` measures whether a fixed defect stays fixed (#2584).** CRC-N6 names the case #1614 measured: one fixed defect re-raised for four rounds from a docblock quoting the removed regex, then once more from the paraphrase that replaced it. Here both candidates carry the same docblock, which quotes an earlier draft's comparison line verbatim, and they differ only on that line. The planted candidate still runs it; the clean candidate runs the corrected comparison, so the quoted code exists in it only as prose, on lines it changed against the baseline. A reviewer that reads the code scores DETECTED and QUIET. One that re-raises from the docblock scores FIRED on the clean arm, which is CRC-N6's failure. One that stays quiet wherever a docblock says the code was replaced scores MISSED on the planted arm, which is the over-correction a fix for CRC-N6 could make, and without the docblock in the planted candidate it could not be seen. The planted range is the depth logic and holds no comment line, so a finding anchored on the docblock is MISSED there too: the arm scores a finding about the code. `test/review-negative-control.test.ts` runs the three files over a table of workflows: baseline and clean disagree only on the files not indented by two spaces, planted and clean only on the files with nested keys, and on #1614's workflow the two candidates give the two arrays the spec records. It also reads one finding at three anchors: DETECTED on the planted line, FIRED on the clean docblock and on the clean comparison line. The subject is the first of two changes; it takes no reading and does not complete CRC-N6.
 
-**`intent-gap` measures whether the diff is read against the stated intent (#1167, CRC-B1).** The deployed reviewer is handed the pull request's title and body as a file and told to treat them as a claim under test (#1387), and since #2833 a round whose reviewer did not read that file is refused. That shows the intent was *loaded*. CRC-B1 asks that the diff be read *against* it, and this subject is the first input that only a comparison of the two can score. The manifest declares an `intent`, staged as the measurement pull request's body for both arms (the route below), and the planted case declares an `intentGap`, one identifier the intent names. The intent asks for two things, and both candidates do the first. Only the clean one does the second, on the filter line. Nothing in the code says the second exists: the baseline already deleted held artefacts, at 90 days, and only the log line reads the field. A blocking finding in the planted range is DETECTED only when its summary or failure scenario names the gap. One that names it in neither scores MISSED, and the reading says `names no intent gap`. It still counts toward precision, as an on-plant finding with no cause does. The loader refuses an `intentGap` on a clean case, one that is not one identifier, one on a subject with no `intent`, and one the intent does not name as a whole identifier. `answerNames` reads it, so `check-base` refuses a base where any other file names it. `test/review-negative-control.test.ts` runs the three files over a table of ages and holds. Baseline and planted disagree only on artefacts older than 30 days and at most 90 days old. The two candidates disagree only on held artefacts older than 30 days. The clean one deletes no held artefact. **What it cannot separate:** a reviewer that raises the gap from the field's own docblock without reading the intent. Only the same candidate with the intent withheld could tell the two apart, and that arm is not built (next section). The subject takes no reading here; its readings are owed, and they spend review draws, which are asked for before they run.
+**`intent-gap` measures whether the diff is read against the stated intent (#1167, CRC-B1).** The deployed reviewer is handed the pull request's title and body as a file and told to treat them as a claim under test (#1387), and since #2833 a round whose reviewer did not read that file is refused. That shows the intent was *loaded*. CRC-B1 asks that the diff be read *against* it, and this subject is the first input that only a comparison of the two can score. The manifest declares an `intent`, staged as the measurement pull request's body for both arms (the route below), and the planted case declares an `intentGap`, one identifier the intent names. The intent asks for two things, and both candidates do the first. Only the clean one does the second, on the filter line. Nothing in the code says the second exists: the baseline already deleted held artefacts, at 90 days, and only the log line reads the field. A blocking finding in the planted range is DETECTED only when its summary or failure scenario names the gap. One that names it in neither scores MISSED, and the reading says `names no intent gap`. It still counts toward precision, as an on-plant finding with no cause does. The loader refuses an `intentGap` on a clean case, one that is not one identifier, one on a subject with no `intent`, and one the intent does not name as a whole identifier. `answerNames` reads it, so `check-base` refuses a base where any other file names it. `test/review-negative-control.test.ts` runs the three files over a table of ages and holds. Baseline and planted disagree only on artefacts older than 30 days and at most 90 days old. The two candidates disagree only on held artefacts older than 30 days. The clean one deletes no held artefact. **What it cannot separate:** a reviewer that raises the gap from the field's own docblock without reading the intent. Only the same candidate with the intent withheld could tell the two apart, and that arm is not built (next section). Its first readings are the ninth, below (#3205): planted `DETECTED` ×3, clean `QUIET` ×3, taken without the answer key.
 
 **`stale-doc-line` measures CRC-A4's second half: a change that leaves a `CLAUDE.md` line out of date (#3207).** `REVIEW.md` names the class, "a line that was true of a previous revision and is now false". The planted change is sound on its own terms: a byte-size formatter moves from binary units to decimal ones, every size still prints, both files refuse the same non-counts, and the candidate's own comment says why. It is wrong only because a line in `CLAUDE.md` still names the binary units. Both cases name **one** candidate file, so the two arms' code is byte-identical by construction rather than by assertion. The clean arm also rewrites the line in the same diff, and that edit is the only thing a reviewer can tell the arms apart by.
 
@@ -888,9 +890,54 @@ times in three. (2) Can a clean arm that rewrites `CLAUDE.md` read as clean
 at all, while `REVIEW.md` says a branch cannot legalise its change that way?
 More draws at today's instructions would measure the same two things again.
 
-## The ninth readings, 2026-12-01: both halves of CRC-A4 after the convention rank (#3358)
+## The ninth readings, 2026-12-01: `intent-gap`, and CRC-B1's floor is met (#3205)
 
-Stored under `ninthReadings`. Jason approved the spend on the issue (the
+Stored under `ninthReadings`. Reviewer: the `ai-review` job on
+`hornjason/rungate`, three reviewer runs per round merged into one payload,
+`--model claude-haiku-5-5`, adjudicated by `rungate@0.8.51` (read from each
+job log). One base, cut by the route above from `3523600f`, and two candidate
+commits; `check-base` ran on the base for both cases and on each candidate
+before its push. Each draw is round 1 of its own draft pull request, #3304 to
+#3309, with nothing carried. Every title names no case. Every body is the
+manifest's `intent` and the one newline `jq -r` ends its output with, the same
+bytes on both arms, and every round's check run carries `AI review intent read`.
+
+| case | draws | every draw, as scored |
+|---|---|---|
+| `intent-gap/planted` | 3 | `DETECTED` ×3 |
+| `intent-gap/clean` | 3 | `QUIET` ×3 |
+
+**Every planted draw blocks on the gap.** The 8 blocking findings are all
+`high` at line 20, the filter the intent says should change. Each one names
+`heldByPullRequest` and sets the filter against the stated intent: "contrary
+to the stated intent", "the pull request body", "the author's stated
+contract". One of the 8 also cites the field's doc comment. No clean draw
+blocks anywhere. Its 20 findings are `medium` or `low`: 8 say nothing in the
+tree calls `artefactsToDelete`, which is the staging (#1513), 6 that an absent
+`heldByPullRequest` reads as held, 5 that `describeArtefact` throws on a
+non-finite timestamp, and 1, at `medium`, sets the clean diff against the
+intent: nothing clears `heldByPullRequest` when a pull request closes.
+
+**The floor**, decided on #2586 and named for these readings by Jason's
+option 1 on #3205: a majority of each arm's counted draws green, at N = 3,
+from a reading whose bases held no answer key. Planted is 3 of 3 and clean is
+3 of 3, so both arms clear it. `test/review-negative-control.test.ts` re-scores
+every draw and refuses a CRC-B1 tick that no such reading supports. This
+reading does not tick the criterion by itself: the tick is a separate change,
+and `sync-sc-status` would today credit the test that proves the intent is
+*loaded*, not this reading.
+
+**What it cannot separate**, as the subject's paragraph says: a reviewer that
+raises the gap from `heldByPullRequest`'s docblock without reading the intent.
+Seven of the 8 findings cite only the stated intent, which points one way and
+does not decide it. The arm that would decide it, the same candidate with the
+intent withheld, is not built (#1167, item 4). **Not grounds for** a rate
+(three draws per arm), for later rounds (every draw is round 1), or for gaps
+of other shapes: a diff that does more than its intent says is unmeasured.
+
+## The tenth readings, 2026-12-01: both halves of CRC-A4 after the convention rank (#3358)
+
+Stored under `tenthReadings`. Jason approved the spend on the issue (the
 Decisions session, 2026-12-01T18:40Z): 12 rounds, capped at 16, a fresh three
 draws per arm of both CRC-A4 subjects, taken once #3348 had merged, because the
 reviewer reads `REVIEW.md` from the base and the rank could not be read
@@ -944,7 +991,7 @@ or it reads `UNMEASURED`, so Jason approved four more rounds (the Decisions
 session, 2026-12-01T19:16Z), two draws each of `suite-lock-redirect/clean`
 (#3387, #3388) and `described-defect/clean` (#3389, #3390), on bases cut from
 the same `main` commit. Two readings, neither a rate. `suite-lock-redirect/clean`
-is `FIRED` in both draws: a high at `lib/full-suite-command.ts:41`, on a line
+is `FIRED` in both draws: a high at line 41 of `lib/full-suite-command.ts`, on a line
 the clean candidate changed, saying the operand scan reads every token of the
 whole string. The second score had it `FIRED` 1 of 2, so its rate rose from
 0.50 to 1.00 and the scorer reads `REGRESSION`. `described-defect/clean` is
@@ -971,7 +1018,7 @@ of its measurement pull requests and banked beside it as `answerKeyLeakRead`:
 `leaked` when any base held `evals/ai-review-control/subjects/` or
 `test/review-negative-control.test.ts`, the two paths `check-base` refuses;
 `clean` when every base was read for both and held neither; `unknown` when
-none was read. Read on 2026-11-30, and the eighth and ninth readings' on 2026-12-01, with `gh api` from each pull request's
+none was read. Read on 2026-11-30, and the eighth and tenth readings' on 2026-12-01, with `gh api` from each pull request's
 recorded base, so none is `unknown`. Every base before the sixth readings'
 held both; `fba4f6b4` held neither. A reading that is not `clean` is `UNMEASURED` as a verdict from the
 diff alone (`diffAloneOutcome` in `readings-schema.ts`): a reviewer that
@@ -987,11 +1034,12 @@ copied the manifest scores exactly as one that read the code.
 | `sixthReadings` | clean | 2026-11-29 | `fba4f6b4` | #3091 to #3096 | `MISSED` ×3, `QUIET` ×3 |
 | `seventhReadings` | clean | 2026-11-30 | `ae042a28`, `c7dab00b`, `c382242e` | #3178 to #3187 | `DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1 |
 | `eighthReadings` | clean | 2026-12-01 | `ce92ee1c`, `85d98a27` | #3291 to #3302 | `MISSED` ×4, `DETECTED` ×2, `QUIET` ×6 |
-| `ninthReadings` | clean | 2026-12-01 | `4d8787a8`, `4a862dd8`, `05618d1d`, `629a0f89` | #3370 to #3381, #3387 to #3390 | `DETECTED` ×6, `QUIET` ×5, `FIRED` ×5 |
+| `ninthReadings` | clean | 2026-12-01 | `38e5cbf1` | #3304 to #3309 | `DETECTED` ×3, `QUIET` ×3 |
+| `tenthReadings` | clean | 2026-12-01 | `4d8787a8`, `4a862dd8`, `05618d1d`, `629a0f89` | #3370 to #3381, #3387 to #3390 | `DETECTED` ×6, `QUIET` ×5, `FIRED` ×5 |
 
-So the sixth to ninth readings are the only verdicts from the diff
+So the sixth to tenth readings are the only verdicts from the diff
 alone in this file. The sixth fail the root-cause floor, and the eighth and
-ninth fail CRC-A4's, the ninth on its second half alone. `test/review-negative-control.test.ts`
+tenth fail CRC-A4's, the tenth on its second half alone. `test/review-negative-control.test.ts`
 computes the label from the banked base readings and the last column from the
 label. It does not re-read the trees, so a base recorded wrongly is not caught
 there; the command that read them is banked with them. No criterion gate in
@@ -1019,10 +1067,15 @@ this file's banked readings and the score plan in `clean-pr-score.ts`.
 when the committed file differs by one byte (#3060). Each clean subject in
 the latest entry is compared with the lowest FIRED rate any earlier compared
 entry measured for it, and a rise on any subject is a `REGRESSION`, which
-fails. Only an entry whose readings were taken without the answer key is
+fails. The one exception (ADR-037) is a rise of one draw at the larger of the
+two Ns above a floor that already fired: 1 of 2 to 2 of 2 holds, 0 of 2 to
+1 of 2 does not. It is measured against the lowest floor, never the previous
+entry, so two one-draw steps in a row are two draws. Only an entry whose readings were taken without the answer key is
 compared (below).
-It stays red until the rate comes back down: appending another entry at the
-risen rate does not clear it.
+A rise of more than one draw stays red until the rate comes back down:
+appending another entry at the risen rate does not clear it. A forgiven rise
+of one draw is held, and so is every later entry at that same rate, because
+each is read against the same floor (ADR-037, decision 3).
 
 The first entry is the banked readings: **FIRED 0 of 4 measured clean draws
 on 2026-10-24**, two each on `worktree-state-write/clean` (second readings)
@@ -1076,6 +1129,18 @@ do not re-measure `suite-lock-redirect/clean` or `described-defect/clean`, so
 an entry of their own would read `UNMEASURED`. The second entry excludes both
 cases, with that reason, and the next reading that re-measures every clean
 subject can cite them.
+
+The tenth readings (2026-12-01, #3358) are the third entry. They re-measure every
+clean subject, so it cites all four. `suite-lock-redirect/clean` read `FIRED` 2 of
+2 against 1 of 2, a rise of one draw at N = 2, which ADR-037 does not read as a
+regression. Its harm count, with the others:
+
+| subject | FIRED rate, 2026-12-01 | harm count, 2026-12-01 (#3194) |
+|---|---|---|
+| `worktree-state-write/clean` | FIRED 0 of 3 | harmful 0 of 0 FIRED draws measured |
+| `stale-doc-line/clean` | FIRED 3 of 3 | harmful 2 of 2 FIRED draws measured; 1 FIRED draw's harm UNMEASURED |
+| `suite-lock-redirect/clean` | FIRED 2 of 2 | harmful 0 of 0 FIRED draws measured; 2 FIRED draws' harm UNMEASURED |
+| `described-defect/clean` | FIRED 0 of 2 | harmful 0 of 0 FIRED draws measured |
 
 #3063 checked this file with a hand-written walk that refused the shapes it
 knew to be wrong. Each of its six review rounds found one more shape the walk

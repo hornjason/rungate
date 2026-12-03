@@ -44,6 +44,21 @@ claude plugin eval . --trust-plugin --threshold 0.7 --json results.json \
   --allow-tools "Write" "Edit" --no-publish --max-cost-usd 5
 ```
 
+## CI: a removed brief line runs that brief's cases
+
+`.github/workflows/brief-evals.yml` runs on a pull request that touches
+`templates/agent-briefs/**` (#2605). `bun scripts/brief-eval-cases.ts --base
+origin/main` prints one `--case` glob per brief that lost a line (`aditi-*`
+runs every `evals/aditi-*` case), and the job runs
+`claude plugin eval . --case <glob> --scaffold ... --max-cost-usd 5` for each,
+on the Vertex federation the AI review uses. A brief that lost a line and has
+no `evals/<brief>-*` case fails the job by name, so a brief gains its first
+case before it can lose a line. Adding lines costs nothing: only a deleted or
+reworded line counts. The check is not required and does not run on a fork's
+pull request. Cases whose scaffold still carries the #84 "refuse any git
+repository" guard fail under `--scaffold`; the shared-guard successor to #2605
+fixes that.
+
 ## Eval cases
 
 | Case | COMP | What it tests | Graders |

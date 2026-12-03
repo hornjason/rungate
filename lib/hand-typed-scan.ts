@@ -300,7 +300,7 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
 const namesWhole = (code: string, token: string) => new RegExp(String.raw`(?<![\w.-])${escape(token)}(?![\w-])`).test(code);
 
 /** The class of a document: generated and checked by a test, generated with nothing checking it, or typed by hand. */
-function documentClass(rel: string, text: string, testCode: readonly string[]): DocumentClass {
+export function documentClass(rel: string, text: string, testCode: readonly string[]): DocumentClass {
   const { generated, generator } = generatedMarker(text, "doc");
   if (!generated) return "hand";
   if (generator === null) return "generated-only";
@@ -541,7 +541,7 @@ export function scanHandTyped(root: string, features: readonly RegisteredFeature
   }
 
   const unmeasured: string[] = [];
-  /** The file's text, or null when it is not a regular file at its own path or cannot be read (named). */
+  /** The file's text, or null: a link or other non-regular file is skipped on purpose and not named (SC-2818 pins this); one that cannot be read is named. */
   const read = (rel: string): string | null => {
     try {
       if (!lstatSync(join(root, rel)).isFile()) return null;

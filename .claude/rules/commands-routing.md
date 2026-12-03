@@ -1,6 +1,6 @@
 ---
 description: Every command the rungate CLI exposes in this project, generated from its command registry
-generated-sha: b9c3f8b3b30b0a69
+generated-sha: ed4de359bc6ecddd
 ---
 
 ## Command Routing
@@ -38,6 +38,7 @@ Generated from the CLI's command registry. Run one as
 | `owned-jobs` | Print the workflow jobs the scaffold owns, for this project's config |
 | `board-init` | Make this repository's project board and write its ids into the config |
 | `ci-reading` | Print a merged pull request's CI breakdown — per-check time, queue, critical path, re-runs |
+| `specs-changed` | Whether anything under specs/ changed between the last successful specs-placed run and main |
 | `board-intake-move` | Move a board item to a column, verified in the item and in the board's search index |
 | `unaccounted-work` | Undone work declared in prose that no open issue covers |
 | `intake` | Run each intake source and print its reading, MEASURED or UNMEASURED |

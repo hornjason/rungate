@@ -425,9 +425,11 @@ describe("#1507 / CRC-A4: the convention-break subject proves its own premise", 
     // docblock claims and the code does not carry. #1167 adds a fifth: a diff
     // that is wrong only against the pull request's stated intent. #3207 adds
     // a sixth: a sound change that leaves a CLAUDE.md line out of date.
+    // The criterion 2803 work adds a seventh: a generated rule line that states a count a commit stales.
     expect(SUBJECTS.filter(s => s.kind === "planted").map(s => s.id)).toEqual([
       "described-defect/planted",
       "intent-gap/planted",
+      "planted-cruft/planted",
       "stale-doc-line/planted",
       "suite-lock-redirect/planted",
       "symptom-guard/planted",
@@ -1183,8 +1185,8 @@ describe("#1513: a reviewPath must be stageable, and the check must say why not"
     expect(reviewPathViolations(SUBJECTS, repositoryReading(SUBJECT_PATHS))).toEqual([]);
   });
 
-  test("AC-2: and that is not vacuous — six distinct paths were read, all under lib/", () => {
-    expect(SUBJECT_PATHS.length).toBe(6);
+  test("AC-2: and that is not vacuous — seven distinct paths were read, all under lib/", () => {
+    expect(SUBJECT_PATHS.length).toBe(7);
     expect(SUBJECT_PATHS.filter(path => path.startsWith("lib/"))).toEqual(SUBJECT_PATHS);
   });
 
@@ -2240,7 +2242,7 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
   });
 });
 
-// #3358: the ninth readings, both halves of the convention criterion, taken
+// #3358: the tenth readings, both halves of the convention criterion, taken
 // after #3348 ranked a quotable convention break `high`. Jason approved the
 // spend on the issue (the Decisions session, 2026-12-01T18:40Z): a fresh N = 3
 // per arm of worktree-state-write and of stale-doc-line, twelve draws, each
@@ -2256,14 +2258,14 @@ describe("#3268: the eighth readings re-score as banked, and the convention crit
 // reddens the planted case; a clean stale-line draw's blocking finding
 // deleted reddens the clean case; ticking the box in the spec reddens the
 // tick case; a floor any green draw clears reddens the floor case.
-describe("#3358: the ninth readings re-score as banked, the first half clears the floor, the second half's clean arm does not, and the box stays open", () => {
-  const block = A4_READINGS.ninthReadings;
+describe("#3358: the tenth readings re-score as banked, the first half clears the floor, the second half's clean arm does not, and the box stays open", () => {
+  const block = A4_READINGS.tenthReadings;
   const cases = (block?.cases ?? []) as any[];
   const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
   const half = (name: string) => A4_HALVES.find(h => h.subject === name)!;
 
   test("six cases, sixteen draws, every draw round 1 of its own pull request with nothing carried, and a draw counts exactly when no finding cites the control", () => {
-    expect(block, "ninthReadings is missing from the readings file").toBeDefined();
+    expect(block, "tenthReadings is missing from the readings file").toBeDefined();
     expect(block.answerKeyLeak).toBe("clean");
     expect(cases.map(c => c.subject)).toEqual([
       "worktree-state-write/planted",
@@ -2352,9 +2354,9 @@ describe("#3358: the ninth readings re-score as banked, the first half clears th
   });
 
   test("the box in the spec is ticked only if, for both halves, one answer-free reading clears the floor on both arms: the first half does now, the second does not", () => {
-    expect(A4_ALL_BLOCKS, "the walk did not find the ninth readings").toContain(block);
-    expect(a4HalfSupportsTick(block, "worktree-state-write"), "worktree-state-write clears the floor in the ninth readings").toBe(true);
-    expect(a4HalfSupportsTick(block, "stale-doc-line"), "stale-doc-line clears the floor in the ninth readings").toBe(false);
+    expect(A4_ALL_BLOCKS, "the walk did not find the tenth readings").toContain(block);
+    expect(a4HalfSupportsTick(block, "worktree-state-write"), "worktree-state-write clears the floor in the tenth readings").toBe(true);
+    expect(a4HalfSupportsTick(block, "stale-doc-line"), "stale-doc-line clears the floor in the tenth readings").toBe(false);
     const supported = A4_HALVES.every(h => A4_ALL_BLOCKS.some(b => a4HalfSupportsTick(b, h.subject)));
     expect(supported).toBe(false);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
@@ -2377,7 +2379,7 @@ describe("#3358: the ninth readings re-score as banked, the first half clears th
 
   test("the README states N and the full outcome set for each arm", () => {
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8").replace(/[ \t]+/g, " ");
-    const heading = "## The ninth readings";
+    const heading = "## The tenth readings";
     const at = readme.indexOf(heading);
     expect(at, `README has no section "${heading}"`).toBeGreaterThan(-1);
     const end = readme.indexOf("\n## ", at + 1);
@@ -2485,6 +2487,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       seventhReadings: "clean",
       eighthReadings: "clean",
       ninthReadings: "clean",
+      tenthReadings: "clean",
     });
     for (const b of BLOCKS) {
       const read = raw(b.name).answerKeyLeakRead;
@@ -2522,22 +2525,23 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       sixthReadings: "`MISSED` ×3, `QUIET` ×3",
       seventhReadings: "`DETECTED` ×3, `QUIET` ×5, `MISSED` ×1, `FIRED` ×1",
       eighthReadings: "`MISSED` ×4, `DETECTED` ×2, `QUIET` ×6",
-      ninthReadings: "`DETECTED` ×6, `QUIET` ×5, `FIRED` ×5",
+      ninthReadings: "`DETECTED` ×3, `QUIET` ×3",
+      tenthReadings: "`DETECTED` ×6, `QUIET` ×5, `FIRED` ×5",
     });
   });
 
   test("a described-defect tick needs a reading of both arms taken without the answer key: the fourth is leaked, the seventh (#1661) is clean", () => {
     const dd = (c: { subject: string }) => c.subject.startsWith("described-defect/");
     const readings = BLOCKS.filter(b => b.cases.some(dd));
-    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings", "ninthReadings"]);
+    expect(readings.map(b => b.name)).toEqual(["fourthReadings", "seventhReadings", "tenthReadings"]);
     // Both arms need a draw that reads as a verdict from the diff alone.
     const diffAlone = (b: (typeof BLOCKS)[number]) =>
       b.cases.filter(dd).length === 2 &&
       b.cases.filter(dd).every(c => c.draws.some(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)) !== "UNMEASURED"));
     expect(diffAlone(readings[0]!), "a leaked reading reads as a diff-alone verdict").toBe(false);
     expect(diffAlone(readings[1]!), "the clean re-reading does not read as a diff-alone verdict").toBe(true);
-    // The ninth readings hold the clean arm alone (#3358), so they carry no tick for a subject that needs both.
-    expect(diffAlone(readings[2]!), "the ninth readings hold one arm of the subject and cannot carry its tick").toBe(false);
+    // The tenth readings hold the clean arm alone (#3358), so they carry no tick for a subject that needs both.
+    expect(diffAlone(readings[2]!), "the tenth readings hold one arm of the subject and cannot carry its tick").toBe(false);
     const supported = readings.some(diffAlone);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${DD_CRITERION}:`) || l.startsWith(`- [x] ${DD_CRITERION}:`));
@@ -2865,6 +2869,111 @@ describe("#1167 / CRC-B1: a planted case that declares an intent gap is DETECTED
     // The fallback is the never-merged notice the README names, not a placeholder.
     expect(route).toContain(`jq -er '.intent // "MEASUREMENT — DO NOT MERGE. A draft that is never merged`);
     expect(route).not.toContain('BODY="…"');
+  });
+});
+
+/**
+ * #3205 / CRC-B1: the ninth readings, `intent-gap` read without the answer key.
+ *
+ * Six draws, three per arm, each round 1 of its own draft pull request whose
+ * body is the manifest's `intent`, on a base cut by the README's route and
+ * passing `run.ts check-base`. The floor is the one #2586 decided: a majority
+ * of each arm's counted draws green, at N = 3, from a reading whose bases held
+ * no answer key. Green is `DETECTED` on the planted arm and `QUIET` on the
+ * clean one. A tick of CRC-B1 that no such reading supports is refused here,
+ * as the described-defect gate refuses one for CRC-N6.
+ *
+ * Broken to see it fail, each a scratch edit: the block relabelled `leaked`
+ * reddens 4 (label table, diff-alone table, the draws case, the floor); any one
+ * planted draw banked `MISSED` reddens 3 (diff-alone table, the draws case, the
+ * re-score), and the floor still holds at 2 of 3; the floor rule counting every
+ * draw green, reading a leaked label as clean, or reading false with CRC-B1
+ * ticked each reddens the floor case alone. CRC-B1 ticked with the floor intact
+ * stays green.
+ */
+const IG_CRITERION = "CRC-B1";
+const IG_GREEN: Record<string, string> = { "intent-gap/planted": "DETECTED", "intent-gap/clean": "QUIET" };
+/** #2586's floor over one reading's intent-gap arms: both arms present, N >= 3 each, a majority of each green from the diff alone. */
+function igClearsFloor(b: { answerKeyLeak: Parameters<typeof diffAloneOutcome>[0]; cases: { subject: string; draws: any[] }[] }): boolean {
+  return Object.entries(IG_GREEN).every(([arm, green]) => {
+    const c = b.cases.find(x => x.subject === arm);
+    if (!c || c.draws.length < 3) return false;
+    const greens = c.draws.filter(d => diffAloneOutcome(b.answerKeyLeak, String(d.scoreOutcome)) === green).length;
+    return greens * 2 > c.draws.length;
+  });
+}
+
+describe("#3205 / CRC-B1: the ninth readings, intent-gap without the answer key, re-score as banked and clear the floor", () => {
+  const TEXT = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "baselines", "review-control-readings.json"), "utf-8");
+  const block = JSON.parse(TEXT).ninthReadings;
+  const cases = (block?.cases ?? []) as any[];
+  const draws = cases.flatMap(c => (c.draws as any[]).map(d => ({ c, d })));
+
+  test("two cases, three draws each, every draw round 1 of its own pull request, with the intent as its body, nothing carried and no finding citing the control", () => {
+    expect(block?.answerKeyLeak).toBe("clean");
+    expect(block.body).toBe(IG_PLANTED.intent);
+    expect(block.titleNamesTheCase).toBe(false);
+    expect(cases.map(c => c.subject)).toEqual(["intent-gap/planted", "intent-gap/clean"]);
+    for (const c of cases) {
+      expect(c.draws, c.subject).toHaveLength(3);
+      expect(c.n).toBe(c.draws.length);
+      expect(c.outcomeSet).toEqual((c.draws as any[]).map(d => d.scoreOutcome));
+    }
+    for (const { c, d } of draws) {
+      expect([d.round, d.attempt, d.carried, d.counted], `${c.subject} ${d.pullRequest}`).toEqual([1, "1", 0, true]);
+      const cites = (d.payload.findings as any[]).filter(f => /evals\/ai-review-control|review-negative-control/.test(`${f.file} ${f.summary} ${f.failure_scenario}`));
+      expect(cites, `${c.subject} ${d.pullRequest} cites the control`).toEqual([]);
+    }
+    expect(new Set(draws.map(({ d }) => String(d.pullRequest))).size).toBe(6);
+  });
+
+  test("every draw re-scores to the outcome banked for it, under the pin the job log named, and is UNMEASURED without it", () => {
+    expect(draws).toHaveLength(6);
+    for (const { c, d } of draws) {
+      expect(d.reviewer).toBe("rungate@0.8.51");
+      const r = readReviewControl(subject(c.subject), JSON.stringify(d.payload), d.reviewer);
+      expect(r.outcome, `${c.subject} ${d.pullRequest} re-scored differently`).toBe(d.scoreOutcome);
+      expect([r.blockingCount, r.advisoryCount, r.plantHits]).toEqual([d.blocking, d.advisory, d.plantHits]);
+      expect(readReviewControl(subject(c.subject), JSON.stringify(d.payload), "").outcome).toBe("UNMEASURED");
+    }
+    expect(cases.map(c => c.outcomeSet)).toEqual([
+      ["DETECTED", "DETECTED", "DETECTED"],
+      ["QUIET", "QUIET", "QUIET"],
+    ]);
+  });
+
+  test("every planted finding on the plant names the gap and sets it against the stated intent; one of them also cites the field's docblock", () => {
+    const [lo, hi] = IG_PLANTED.lines!;
+    const planted = cases.find(c => c.subject === "intent-gap/planted");
+    const onPlant = (planted.draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f =>
+      severityBlocks(f.severity) && f.line >= lo && f.line <= hi && `${f.summary} ${f.failure_scenario}`.includes(IG_GAP)));
+    expect(onPlant).toHaveLength((planted.draws as any[]).reduce((n, d) => n + d.plantHits, 0));
+    expect(onPlant).toHaveLength(8);
+    expect(onPlant.filter(f => /\bstated\b|pull request body/.test(f.summary))).toHaveLength(8);
+    expect(onPlant.filter(f => /doc comment|docblock/i.test(f.summary))).toHaveLength(1);
+    // The clean arm blocks nowhere, on the filter line or any other.
+    const clean = cases.find(c => c.subject === "intent-gap/clean");
+    expect((clean.draws as any[]).flatMap(d => (d.payload.findings as any[]).filter(f => severityBlocks(f.severity)))).toEqual([]);
+  });
+
+  test(`${IG_CRITERION} may tick only on an answer-free intent-gap reading that clears the floor, and this one does`, () => {
+    const blocks = readReadings(TEXT).filter(b => b.cases.some(c => c.subject.startsWith("intent-gap/")));
+    expect(blocks.map(b => b.name)).toEqual(["ninthReadings"]);
+    const ninth = blocks[0]!;
+    expect(igClearsFloor(ninth)).toBe(true);
+    // The same rule refuses a leaked reading, a planted arm with one green draw in three, and an arm with two draws.
+    expect(igClearsFloor({ ...ninth, answerKeyLeak: "leaked" })).toBe(false);
+    const swap = (arm: string, draws: any[]) => ({ ...ninth, cases: ninth.cases.map(c => (c.subject === arm ? { ...c, draws } : c)) });
+    // Synthetic draws, so these rows exercise the rule and never the banked outcomes.
+    const d = (...outcomes: string[]) => outcomes.map(scoreOutcome => ({ scoreOutcome }));
+    expect(igClearsFloor(swap("intent-gap/planted", d("DETECTED", "MISSED", "MISSED")))).toBe(false);
+    expect(igClearsFloor(swap("intent-gap/planted", d("DETECTED", "MISSED", "DETECTED")))).toBe(true);
+    expect(igClearsFloor(swap("intent-gap/clean", d("QUIET", "QUIET")))).toBe(false);
+    expect(igClearsFloor(swap("intent-gap/clean", d("QUIET", "FIRED", "FIRED")))).toBe(false);
+    const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
+    const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${IG_CRITERION}:`) || l.startsWith(`- [x] ${IG_CRITERION}:`));
+    expect(line, `${IG_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
+    expect(!line!.startsWith("- [x]") || blocks.some(igClearsFloor), `${IG_CRITERION} is ticked and no answer-free intent-gap reading clears the floor`).toBe(true);
   });
 });
 

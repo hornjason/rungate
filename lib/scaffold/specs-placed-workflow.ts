@@ -53,16 +53,20 @@
  * A merge made with GITHUB_TOKEN starts no push run, so with
  * `board.mergeWorkflow` set this also runs when that workflow completes, as
  * `adr-accepted.yml` does (ADR-022, #2862). It runs the same steps, behind
- * the gate `adr-accepted.yml` uses plus {@link SPECS_CHANGED_CHECK}: a
+ * the merge-trigger block `adr-accepted.yml` uses ({@link buildMergeTriggerBlock})
+ * plus one more question, asked of `rungate specs-changed` (#2877): a
  * completion skips everything when main has not moved since this workflow
  * last succeeded, or when it moved and no file under specs/ changed, as the
  * push trigger's path filter would. Any other runs the full placement, which
  * is idempotent. The wait for an earlier ADR
  * placement runs on both events, because a bot merge starts both workflows.
- * Unset, the file is exactly the push-only one.
+ * The command is a TypeScript reading and needs bun, so a merge-triggered file
+ * sets bun up and fetches the package, with no token, before the gate's second
+ * step. Unset, the file is exactly the push-only one.
  */
 
-import { ADR_ACCEPTED_WORKFLOW_FILE, boardInput, buildMergedGateScript } from "./adr-accepted-workflow";
+import { SPECS_PATH_FILTER } from "../../scripts/specs-changed";
+import { ADR_ACCEPTED_WORKFLOW_FILE, buildMergeTriggerBlock } from "./adr-accepted-workflow";
 import { boardProjectRun } from "./board-project-step";
 
 /** The file this module generates, under `.github/workflows/`. */
@@ -82,33 +86,24 @@ export const SPECS_PLACED_COMMANDS = ["plan-issues", "plan-spec", "plan-deps", "
 export const SPECS_PLACED_GROUP = "specs-placed";
 
 /**
- * The gate's second question on a merge-triggered run (#2862). The push
- * trigger filters on `specs/**` and a workflow_run cannot, so after "main
- * moved" it asks whether any file under specs/ changed between this
- * workflow's last success and main, and skips when none did. A skip's head
- * becomes the next base, which is right: nothing in that range touched specs.
- * A list it cannot read, or one at the compare API's 300-file ceiling, is
- * UNMEASURED and runs the full placement.
- *
- * Each file is an `F` line, and a rename adds a `P` line for its old name
- * (#2872 review): a spec moved out of specs/ changed specs/, as the push
- * trigger's path filter reads it. The ceiling counts `F` lines, one per file.
- * Both read the listing from a here-string, never a pipe: `grep -q` stops at
- * its first match, and under `pipefail` the writer it cut off would turn a
- * found spec into "nothing changed" (#2872 review).
+ * The clause that hangs every step after the gate off `specs-changed`'s answer
+ * too (#2877). The command's step writes `go`, and a step that did not run
+ * writes nothing, so a push run (no such step) reads empty and is not skipped.
  */
-export const SPECS_CHANGED_CHECK: readonly string[] = [
-  `if [ "$go" = true ] && [ -n "$last" ] && [ -n "$main" ]; then`,
-  `  if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$last...$main?per_page=100" --jq '.files[] | "F \\(.filename)", ((.previous_filename // empty) | "P \\(.)")'); then`,
-  `    if [ "$(grep -c '^F ' <<< "$files")" -ge 300 ]; then`,
-  `      echo "::notice::300 or more files changed since $last, so whether specs/ changed is UNMEASURED; running the full placement."`,
-  `    elif ! grep -q '^[FP] specs/' <<< "$files"; then`,
-  `      echo "Nothing under specs/ changed between $last and $main."; go=false`,
-  `    fi`,
-  `  else`,
-  `    echo "::notice::The files changed since $last could not be read, so whether specs/ changed is UNMEASURED; running the full placement."`,
-  `  fi`,
-  `fi`,
+export const SPECS_STEP_SKIP = "steps.specs.outputs.go != 'false'";
+
+/**
+ * The `specs-changed` step's script (#2877). The command prints `go`, `skip` or
+ * `UNMEASURED` with a reason; only `skip` ends the run, so a command that could
+ * not run, or could not answer, runs the full placement, which is idempotent.
+ */
+export const SPECS_CHANGED_STEP = (cli: string): readonly string[] => [
+  `verdict=$(${cli} specs-changed --last "$LAST" --main "$MAIN" --repo "$GITHUB_REPOSITORY") || verdict="UNMEASURED: specs-changed did not run"`,
+  `echo "$verdict"`,
+  `case "$verdict" in`,
+  `  skip:*) echo "go=false" >> "$GITHUB_OUTPUT" ;;`,
+  `  *) echo "go=true" >> "$GITHUB_OUTPUT" ;;`,
+  `esac`,
 ];
 
 /** How long the first step waits for an earlier ADR placement, in 20-second polls. */
@@ -197,38 +192,51 @@ export function buildSpecsPlacedWorkflow(opts: SpecsPlacedWorkflowOptions): stri
     c => `${c} plan-deps --repo "$GITHUB_REPOSITORY" --milestone-prefix "$prefix" --write`,
     "plan-deps",
   );
-  // #2862: a name that would be read as something other than itself is not
-  // written as a trigger, and every run says so (adr-accepted.yml's rule).
-  const merge = opts.mergeWorkflow === null ? null : boardInput("mergeWorkflow", opts.mergeWorkflow);
-  const mergeName = merge?.value ?? null;
-  const mergeWarning =
-    merge !== null && merge.value === null
-      ? `
-          echo "::warning title=Merge workflow trigger UNMEASURED::${merge.why}, so this workflow does not run when the merge workflow completes, and a merge made by automation places nothing. Fix it and re-run rungate scaffold."`
-      : "";
-  const mergeTrigger =
-    mergeName === null
-      ? ""
-      : `
-  # #2862 (ADR-022): a merge the named workflow makes with GITHUB_TOKEN starts
-  # no push run, and a workflow_run event is created even then. Its gate step
-  # skips a completion when nothing under specs/ changed since the last success.
-  workflow_run:
-    workflows: [${JSON.stringify(mergeName)}]
-    types: [completed]`;
-  const stepIf = mergeName === null ? "" : `
+  // #2862: the block both generators share (#2877). Its gate also writes the
+  // two heads, which `specs-changed` takes, and every later step waits on that
+  // command's answer as well as the gate's.
+  const merged = buildMergeTriggerBlock({
+    mergeWorkflow: opts.mergeWorkflow,
+    workflowFile: SPECS_PLACED_WORKFLOW_FILE,
+    triggerComment: [
+      "#2862 (ADR-022): a merge the named workflow makes with GITHUB_TOKEN starts",
+      "no push run, and a workflow_run event is created even then. Its gate step",
+      "skips a completion when nothing under specs/ changed since the last success.",
+    ],
+    gateExtra: [`echo "main=$main" >> "$GITHUB_OUTPUT"`, `echo "last=$last" >> "$GITHUB_OUTPUT"`],
+    stepConditions: [SPECS_STEP_SKIP],
+  });
+  const { name: mergeName, warning: mergeWarning, trigger: mergeTrigger, stepIf } = merged;
+  const gateStep = mergeName === null ? "" : `${merged.gateStep}\n`;
+  // The gate's own condition, for the steps that run before the command has answered.
+  const gateIf = mergeName === null ? "" : `
         if: \${{ steps.merged.outputs.go != 'false' }}`;
-  const gateStep =
+  // On a merge-triggered run the command needs bun, so bun is set up here, once,
+  // before the wait; a push-only file keeps the order it always had.
+  const setupBun = `      - uses: ${opts.setupBun}${mergeName === null ? stepIf : gateIf}
+        with:
+${opts.setupBunWith}
+${opts.setupBunEnv}`;
+  // setup-bun reads .bun-version, so on a merge-triggered run the checkout
+  // comes first (review finding on #3383).
+  const earlyCheckout = `      - uses: ${opts.checkout}${gateIf}`;
+  const specsStep =
     mergeName === null
       ? ""
       : `
-      - id: merged
-        name: Did the merge workflow merge anything?
-        if: \${{ github.event_name == 'workflow_run' }}
+      # No token: the package is fetched before any step that holds one.
+      - name: Fetch rungate before any step holds a token${gateIf}
+        run: ${cli} --version
+
+      - id: specs
+        name: Did anything under specs/ change?
+        if: \${{ github.event_name == 'workflow_run' && steps.merged.outputs.go != 'false' }}
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          LAST: \${{ steps.merged.outputs.last }}
+          MAIN: \${{ steps.merged.outputs.main }}
         run: |
-${indent(buildMergedGateScript(SPECS_PLACED_WORKFLOW_FILE, SPECS_CHANGED_CHECK))}
+${indent(SPECS_CHANGED_STEP(cli).join("\n"))}
 `;
 
   return `# Managed by rungate — do not edit. Opt a spec in with
@@ -253,7 +261,7 @@ name: Specs changed — run every opted-in family through the engine
 on:
   push:
     branches: [main]
-    paths: ["specs/**"]${mergeTrigger}
+    paths: [${JSON.stringify(SPECS_PATH_FILTER)}]${mergeTrigger}
 
 permissions:
   contents: read
@@ -272,18 +280,14 @@ concurrency:
 jobs:
   ${SPECS_PLACED_JOB}:
     runs-on: ${opts.runsOn}
-    steps:${gateStep}
+    steps:${gateStep}${mergeName === null ? "" : `${earlyCheckout}\n${setupBun}\n`}${specsStep}
       - name: Wait for an earlier ADR placement to finish${stepIf}
         env:
           GH_TOKEN: \${{ github.token }}
         run: |${mergeWarning}
 ${indent(buildWaitScript())}
 
-      - uses: ${opts.checkout}${stepIf}
-      - uses: ${opts.setupBun}${stepIf}
-        with:
-${opts.setupBunWith}
-${opts.setupBunEnv}
+${mergeName === null ? `      - uses: ${opts.checkout}${stepIf}\n${setupBun}` : "      # (checkout and bun were set up above, before the specs-changed question)"}
       # No token: the package is fetched before any step that holds one.
       - id: families${stepIf}
         name: Which specs are on the board?

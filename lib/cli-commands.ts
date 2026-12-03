@@ -407,6 +407,13 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Print a merged pull request's CI breakdown — per-check time, queue, critical path, re-runs",
     usage: "rungate ci-reading --pr <N> [--repo <owner/name>] [--format text|markdown]   (a reading always exits 0, UNMEASURED naming why; a bad command line exits 2)",
   },
+  // #2877: the specs-changed question of specs-placed.yml's merge-triggered
+  // gate (#2862), as a tested command. Reads the API only, so no `projectRootFlag`.
+  "specs-changed": {
+    script: "scripts/specs-changed.ts",
+    summary: "Whether anything under specs/ changed between the last successful specs-placed run and main",
+    usage: "rungate specs-changed --last <sha> --main <sha> [--repo <owner/name>]   (prints go, skip or UNMEASURED with a reason, always exit 0; a bad command line exits 2)",
+  },
   // #2193 (part 1 of #2183): the board-intake move step as a tested command.
   // `board-intake.yml` switches to it in #2183, once a release carries it.
   "board-intake-move": {

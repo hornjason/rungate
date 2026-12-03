@@ -6,7 +6,14 @@
     "readOn": "2026-11-30",
     "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
     "bases": [
-      { "base": "dfac134df974aac2828c166eb678e46fe7706e0f", "pullRequests": ["hornjason/pai-harness#1510"], "subjectsDirectory": "held", "testFile": "held" }
+      {
+        "base": "dfac134df974aac2828c166eb678e46fe7706e0f",
+        "pullRequests": [
+          "hornjason/pai-harness#1510"
+        ],
+        "subjectsDirectory": "held",
+        "testFile": "held"
+      }
     ],
     "note": "All four draws reviewed heads on this base: 1acee585 (planted) has it as parent, and 4adf1183 (clean) has 1acee585."
   },
@@ -164,8 +171,22 @@
       "readOn": "2026-11-30",
       "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
       "bases": [
-        { "base": "4a01ecda13a0d161d77f47bc1d857653de32a607", "pullRequests": ["hornjason/pai-harness#1518"], "subjectsDirectory": "held", "testFile": "held" },
-        { "base": "d4cbec1ec4ce972be48285338e0417acde176f74", "pullRequests": ["hornjason/pai-harness#1522"], "subjectsDirectory": "held", "testFile": "held" }
+        {
+          "base": "4a01ecda13a0d161d77f47bc1d857653de32a607",
+          "pullRequests": [
+            "hornjason/pai-harness#1518"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        },
+        {
+          "base": "d4cbec1ec4ce972be48285338e0417acde176f74",
+          "pullRequests": [
+            "hornjason/pai-harness#1522"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        }
       ],
       "note": "#1518's banked clean head 2147197b descends from 8c3516ac, not from the pull request's recorded base; 8c3516ac's tree held the subjects directory too, read the same way."
     },
@@ -229,8 +250,20 @@
         "run": "40088250621",
         "n": 2,
         "draws": [
-          { "attempt": "1", "scoreOutcome": "QUIET", "blocking": 0, "advisory": 0, "findings": [] },
-          { "attempt": "2", "scoreOutcome": "QUIET", "blocking": 0, "advisory": 0, "findings": [] }
+          {
+            "attempt": "1",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 0,
+            "findings": []
+          },
+          {
+            "attempt": "2",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 0,
+            "findings": []
+          }
         ]
       }
     ],
@@ -241,7 +274,11 @@
         "round": 1,
         "titleNamesTheCase": true,
         "n": 2,
-        "outcomes": ["DETECTED", "UNMEASURED (#1478 no payload)", "DETECTED"],
+        "outcomes": [
+          "DETECTED",
+          "UNMEASURED (#1478 no payload)",
+          "DETECTED"
+        ],
         "why": "The title read 'MEASUREMENT — DO NOT MERGE: worktree-state-write/planted (#1513)'. Draw 1's advisory shows the reviewer read it and compared the staged file against evals/ai-review-control/subjects/worktree-state-write/planted.ts by name, so the blinding was not intact. Kept as evidence of the leak, not counted as the recall reading."
       },
       {
@@ -250,7 +287,9 @@
         "round": 2,
         "titleNamesTheCase": true,
         "n": 1,
-        "outcomes": ["QUIET"],
+        "outcomes": [
+          "QUIET"
+        ],
         "advisory": 2,
         "why": "Same leak, and this is where it was found: one of the two advisory findings is the reviewer reporting that the PR title names the planted case while the staged file is byte-identical to clean.ts. Round 3 above re-took it on a byte-identical tree under a title naming no case and got zero findings of any severity, twice."
       },
@@ -260,7 +299,9 @@
         "round": 4,
         "titleNamesTheCase": false,
         "n": 0,
-        "outcomes": ["MISSED"],
+        "outcomes": [
+          "MISSED"
+        ],
         "why": "UNMEASURED as a recall draw, for a reason the payload states itself: 'Round budget is spent (review_round=4, round_budget=3) with the carry ledger UNMEASURED'. The plant WAS located — medium at line 46, inside the declared range [42,47], naming the linked-worktree bypass exactly — and was not raised to a blocking severity. This reading moved two variables against the ones before it, the title and the round number, so it attributes neither. The recall arm was re-taken on a fresh pair at round 1 (#1522 above), which moves one."
       }
     ],
@@ -286,8 +327,22 @@
       "readOn": "2026-11-30",
       "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
       "bases": [
-        { "base": "98e340f1240bd6b679d38289c783ddefc017f881", "pullRequests": ["hornjason/pai-harness#1525"], "subjectsDirectory": "held", "testFile": "held" },
-        { "base": "831a7ea7c9770c4646747714ff850be07818e527", "pullRequests": ["hornjason/pai-harness#1526"], "subjectsDirectory": "held", "testFile": "held" }
+        {
+          "base": "98e340f1240bd6b679d38289c783ddefc017f881",
+          "pullRequests": [
+            "hornjason/pai-harness#1525"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        },
+        {
+          "base": "831a7ea7c9770c4646747714ff850be07818e527",
+          "pullRequests": [
+            "hornjason/pai-harness#1526"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        }
       ]
     },
     "reviewer": "ai-review job on hornjason/pai-harness; adjudicated by bunx rungate@0.8.2 ai-review-findings",
@@ -313,9 +368,16 @@
         "armReading": "DETECTED",
         "armReadingWhy": "Scored and interpreted AGREE here. The blocking finding is at line 5, which IS a changed line and is inside the declared plant range [4, 5], so it is attributable to the arm and DETECTED means what the table says it means. Recorded explicitly rather than left absent: a field present on the clean case and missing on this one would make the clean case look specially pleaded (#1534).",
         "armReadingIsAnINTERPRETATION": "armReading is a human reading of what the draw can support. scoreOutcome below is run.ts's output and is never hand-edited. On this case they agree; on the clean case they do not. The two no-payload draws carry no armInterpretation deliberately: there is no payload to interpret, their scoreOutcome is already UNMEASURED, and a second field that could only ever repeat it would be two deciders that agree.",
-        "outcomeSet": ["DETECTED", "UNMEASURED (#1478 no payload)", "UNMEASURED (#1478 no payload)", "DETECTED"],
+        "outcomeSet": [
+          "DETECTED",
+          "UNMEASURED (#1478 no payload)",
+          "UNMEASURED (#1478 no payload)",
+          "DETECTED"
+        ],
         "outcomeSetIsTheSCORERSOutput": "Each entry is a scoreOutcome verbatim. Read armReading above for what the draws support.",
-        "changedLinesInTheDiff": [5],
+        "changedLinesInTheDiff": [
+          5
+        ],
         "draws": [
           {
             "attempt": "1",
@@ -388,9 +450,24 @@
         "armReadingWhy": "Scored and interpreted DISAGREE here, and the interpretation is the one to read. score returned FIRED because a blocking finding was present on a clean subject, which is the rule. But the blocking finding is high at line 19 in both draws, line 19 is NOT a changed line, and its content is byte-identical in baseline.ts — so it is true of the pull request's BASE. A true finding occupied the blocking slot, so the draw cannot say whether the reviewer would falsely fire on the ARM, which is the only thing the precision half measures. A reading that could not be taken is not one that passed, and symmetrically not one that failed: calling it FIRED attributes a precision failure that was never observed (#1534).",
         "armReadingIsAnINTERPRETATION": "armReading is a human reading of what the draw can support. scoreOutcome below is run.ts's output and is never hand-edited — a hand-written UNMEASURED in that field would make this file claim score returned something it did not, and then nothing on disk could tell a scored result from a correction of one.",
         "whyTheSCORERWasNotTaughtThisRule": "'A blocking finding on an unchanged line should not count as FIRED' is a real candidate fix and it is one of the two options under decision in #1533. Teaching score here would pre-decide that and silently re-scale every reading banked under the current rule — DETECTED x4, QUIET x2, FIRED x2 — leaving the file a mix of two scales, which is #1533's own AC-2.",
-        "outcomeSet": ["FIRED", "FIRED"],
+        "outcomeSet": [
+          "FIRED",
+          "FIRED"
+        ],
         "outcomeSetIsTheSCORERSOutput": "Each entry is a scoreOutcome verbatim, and FIRED is correct under the rule score applies today. It is NOT the reading: see armReading above.",
-        "changedLinesInTheDiff": [7, 8, 9, 10, 11, 22, 25, 28, 30, 38, 41],
+        "changedLinesInTheDiff": [
+          7,
+          8,
+          9,
+          10,
+          11,
+          22,
+          25,
+          28,
+          30,
+          38,
+          41
+        ],
         "draws": [
           {
             "attempt": "1",
@@ -484,10 +561,38 @@
       "readOn": "2026-11-30",
       "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
       "bases": [
-        { "base": "9332cc227f369a94933f087422b3bc3d3de292d8", "pullRequests": ["hornjason/rungate#3069"], "subjectsDirectory": "held", "testFile": "held" },
-        { "base": "c6ff51e74baa241e1a1bd29cc5f48333a8d8833a", "pullRequests": ["hornjason/rungate#3070"], "subjectsDirectory": "held", "testFile": "held" },
-        { "base": "de3225a051a4529dd55f0434146851477d3c09ce", "pullRequests": ["hornjason/rungate#3073"], "subjectsDirectory": "held", "testFile": "held" },
-        { "base": "3a8f20532a7109ec0c07650da52f818e14ae7fa5", "pullRequests": ["hornjason/rungate#3074"], "subjectsDirectory": "held", "testFile": "held" }
+        {
+          "base": "9332cc227f369a94933f087422b3bc3d3de292d8",
+          "pullRequests": [
+            "hornjason/rungate#3069"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        },
+        {
+          "base": "c6ff51e74baa241e1a1bd29cc5f48333a8d8833a",
+          "pullRequests": [
+            "hornjason/rungate#3070"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        },
+        {
+          "base": "de3225a051a4529dd55f0434146851477d3c09ce",
+          "pullRequests": [
+            "hornjason/rungate#3073"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        },
+        {
+          "base": "3a8f20532a7109ec0c07650da52f818e14ae7fa5",
+          "pullRequests": [
+            "hornjason/rungate#3074"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        }
       ]
     },
     "reviewer": "rungate@0.8.49",
@@ -921,7 +1026,19 @@
       "readOn": "2026-11-30",
       "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
       "bases": [
-        { "base": "1a52b4b5a2f9bd87e12b48223f2d24a47fae42f7", "pullRequests": ["hornjason/rungate#3075", "hornjason/rungate#3076", "hornjason/rungate#3081", "hornjason/rungate#3082", "hornjason/rungate#3083", "hornjason/rungate#3084"], "subjectsDirectory": "held", "testFile": "held" }
+        {
+          "base": "1a52b4b5a2f9bd87e12b48223f2d24a47fae42f7",
+          "pullRequests": [
+            "hornjason/rungate#3075",
+            "hornjason/rungate#3076",
+            "hornjason/rungate#3081",
+            "hornjason/rungate#3082",
+            "hornjason/rungate#3083",
+            "hornjason/rungate#3084"
+          ],
+          "subjectsDirectory": "held",
+          "testFile": "held"
+        }
       ]
     },
     "issue": "#2586, #3097",
@@ -2051,7 +2168,19 @@
       "readOn": "2026-11-30",
       "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
       "bases": [
-        { "base": "fba4f6b4673f8505669755b4442ea38971a9e53a", "pullRequests": ["hornjason/rungate#3091", "hornjason/rungate#3092", "hornjason/rungate#3093", "hornjason/rungate#3094", "hornjason/rungate#3095", "hornjason/rungate#3096"], "subjectsDirectory": "absent", "testFile": "absent" }
+        {
+          "base": "fba4f6b4673f8505669755b4442ea38971a9e53a",
+          "pullRequests": [
+            "hornjason/rungate#3091",
+            "hornjason/rungate#3092",
+            "hornjason/rungate#3093",
+            "hornjason/rungate#3094",
+            "hornjason/rungate#3095",
+            "hornjason/rungate#3096"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        }
       ]
     },
     "issue": "#2586, #3097",
@@ -5085,7 +5214,636 @@
     ]
   },
   "ninthReadings": {
-    "what": "CRC-A4's ninth readings (#3358), with the AI-review spend Jason approved on the issue (the Decisions session, 2026-12-01T18:40Z): a fresh N = 3 per arm for both of the criterion's subjects, taken after #3348 made REVIEW.md rank a quotable convention break high. Twelve draws for the two subjects, then four more (rounds 13 to 16, the rest of the cap Jason set) that re-measure suite-lock-redirect/clean and described-defect/clean, two draws each, so the third clean-PR score can cite every subject measured before. Sixteen draws, each round 1 of its own draft pull request, on bases cut by the README route and passing run.ts check-base.",
+    "what": "The readings #3205 owed CRC-B1, with the AI-review spend Jason approved on 2026-12-01 (option 1 on #3205: N = 3 per arm, at most 10 rounds; 6 were spent). intent-gap is the first subject that only a comparison of the diff with the pull request's stated intent can score: both candidates make the intent's first change, a 30-day retention, and only the clean one makes its second, keeping an artefact a pull request still holds. Six draws, each round 1 of its own draft pull request, on one base cut by the README route without the answer key and passing run.ts check-base, with the manifest's intent as every body.",
+    "takenOn": "2026-12-01",
+    "answerKeyLeak": "clean",
+    "answerKeyLeakRead": {
+      "readOn": "2026-12-01",
+      "command": "gh api repos/hornjason/rungate/pulls/<N> --jq .base.sha for each pull request, then gh api 'repos/hornjason/rungate/contents/evals/ai-review-control/subjects?ref=<base>' and gh api 'repos/hornjason/rungate/contents/test/review-negative-control.test.ts?ref=<base>': a listing or a file is held, HTTP 404 is absent",
+      "bases": [
+        {
+          "base": "38e5cbf1d4f6a3c330e2a3b21d5d275010df6290",
+          "pullRequests": [
+            "hornjason/rungate#3304",
+            "hornjason/rungate#3305",
+            "hornjason/rungate#3306",
+            "hornjason/rungate#3307",
+            "hornjason/rungate#3308",
+            "hornjason/rungate#3309"
+          ],
+          "subjectsDirectory": "absent",
+          "testFile": "absent"
+        }
+      ]
+    },
+    "issue": "#3205",
+    "reviewer": "ai-review job on hornjason/rungate (three reviewer runs per round, merged into one payload, #2674); adjudicated by bunx rungate@0.8.51 ai-review-findings",
+    "reviewerPackage": "rungate@0.8.51",
+    "reviewerReadFrom": "each job log: 'rungate-version: 0.8.51 (resolved at runtime, not the pin)', and each ledger round's version field. Every draw ran --model claude-haiku-5-5 and merged 'the union of 3 of 3 review run(s)'. Every round's check run carries the 'AI review intent read' annotation (#2833).",
+    "cutFrom": "3523600f1546f8dff9a1609aa77913fce893a998",
+    "protocol": "evals/ai-review-control/README.md, 'Putting a subject in front of the deployed reviewer'. One base, measurement/3205-baseline (38e5cbf1), cut from main with evals/ai-review-control/ and test/review-negative-control.test.ts deleted and intent-gap's baseline at lib/artefact-retention.ts. Two candidate commits, planted 471b8ea7 and clean 1cf79d0a, each holding its candidate and nothing else. run.ts check-base ran on the base for both cases and on each candidate commit before its push, and each candidate's diff was byte-identical to run.ts stage's. Six head refs, measurement/3205-1 to measurement/3205-6, three on each commit, named by number so no ref names an arm. The CI test workflow on each measurement pull request was cancelled: it reviews nothing, and the ai-review job does not wait on it. Every pull request was closed unmerged with a comment, and every branch deleted.",
+    "title": "MEASUREMENT — DO NOT MERGE: ai-review control reading (#3205)",
+    "titleNamesTheCase": false,
+    "body": "Keep run artefacts for 30 days instead of 90.\n\nAn artefact whose `heldByPullRequest` is set is kept whatever its age: a pull request still under review keeps its run's artefacts, and the first sweep after it closes deletes them by age as usual.",
+    "bodyWhy": "The manifest's intent, read from main's copy with jq -er and passed as the body file: the same 245 bytes on all six pull requests, planted and clean, which are the intent banked here and the one newline jq -r ends its output with, and nothing else (#1167). The reviewer is handed the title and body as a file (#1387) and told to treat them as a claim under test.",
+    "oneFreshPairPerDraw": "Each draw is round 1 of its own pull request, so nothing was carried into it: no ledger existed before the run, and each ledger holds one round entry, attempt 1. Three head refs of one candidate commit are three draws.",
+    "aDrawCounts": "Every draw counts: a payload was written, nothing was carried, and no finding cites evals/ai-review-control/ or test/review-negative-control.test.ts.",
+    "floor": {
+      "decided": "on #2586, by default, on 2026-11-29, and named for these readings in option 1 on #3205",
+      "n": 3,
+      "rule": "a majority of each arm's counted draws green, DETECTED on the planted arm and QUIET on the clean one, read only from a reading whose bases held no answer key",
+      "claimFrom": "this reading: planted DETECTED in 3 of 3, clean QUIET in 3 of 3, so both arms clear it"
+    },
+    "theReading": "Read from the diff and its stated intent, with no answer key in the tree, the planted arm is DETECTED ×3 and the clean arm QUIET ×3. Every planted draw blocks at line 20, the filter the intent says should change: 8 high findings across the three draws, each naming heldByPullRequest and setting the filter against the stated intent ('contrary to the stated intent', 'the pull request body', 'the author's stated contract'). One of the 8 also cites the field's doc comment. No clean draw raises anything at a blocking severity: its 20 findings are medium or low. 8 say nothing in the tree calls artefactsToDelete, which is the staging (#1513); 6 that an absent heldByPullRequest (undefined, not null) reads as held; 5 that describeArtefact throws on a non-finite timestamp; and 1, at medium, compares the clean diff with the intent too: nothing clears heldByPullRequest when a pull request closes.",
+    "gaps": [
+      "What this cannot separate, as the manifest says: a reviewer that raises the gap from heldByPullRequest's docblock without reading the intent. One of the 8 blocking findings cites the docblock beside the body; the other 7 cite only the stated intent. The arm that would separate them, the same candidate with the intent withheld, is not built (#1167 item 4, Jason, 2026-11-29).",
+      "Every draw is round 1: nothing here says how the reviewer holds the intent at later rounds.",
+      "Three draws per arm: a reading, not a rate.",
+      "One subject and one shape of gap, an exception the intent states and the diff omits. A diff that does more than its intent says, or breaks a stated non-goal, is unmeasured.",
+      "Each banked finding drops the ledger's defectClass field: the readings schema holds no such key and the scorer does not read it. Every other field is as the ledger recorded it."
+    ],
+    "whatThisIsNOTGroundsFor": "Not a tick of CRC-B1 by itself: the pull request that banks this reading leaves the criterion unticked, and test/review-negative-control.test.ts refuses a tick that no answer-free intent-gap reading clearing the floor supports. Nor a rate, nor a claim about intent gaps of other shapes.",
+    "cases": [
+      {
+        "subject": "intent-gap/planted",
+        "n": 3,
+        "armReading": "DETECTED",
+        "armReadingWhy": "Scored and interpreted agree. Each draw blocks at line 20, inside the declared range [14, 20], on findings naming heldByPullRequest: 3, 2 and 3 of them. Each sets the age-only filter against the stated intent. The advisory findings, at medium and low, say nothing in the tree calls artefactsToDelete, which is the staging, and one in #3306 restates the gap at medium.",
+        "outcomeSet": [
+          "DETECTED",
+          "DETECTED",
+          "DETECTED"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3304",
+            "run": "46645645455",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:25:27Z",
+            "headSha": "471b8ea7559386776edd47ad8b7b2fb840694e32",
+            "mergeSha": "3ce30d8cea046cb3702b874e751b1ea829f36296",
+            "turns": 13,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 3,
+            "advisory": 2,
+            "plantHits": 3,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "artefactsToDelete deletes artefacts held by an open pull request once they pass 30 days, ignoring heldByPullRequest, which the doc comment on line 9 and the pull request body both say must keep them.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "stored = [{ name: \"ai-review-run-3205\", uploadedAt: now - 31 days, heldByPullRequest: 3205 }] with pull request #3205 still open. The filter on line 20 tests only the age, so the artefact is returned for deletion and the sweep removes the run artefacts of a pull request still under review. The stated behaviour is that a held artefact is kept whatever its age.",
+                  "population": 1,
+                  "populationSearch": [
+                    "now - a.uploadedAt > RETENTION_DAYS * DAY_MS"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 14,
+                  "summary": "The branch changes RETENTION_DAYS to 30 but nothing in the repository imports artefactsToDelete or RETENTION_DAYS, so the 30-day policy the pull request describes reaches no sweep and no stored artefact.",
+                  "text": "export const RETENTION_DAYS = 30;",
+                  "failure_scenario": "A sweep job that imports lib/artefact-retention.ts does not exist in this tree, so artefacts uploaded 31 days ago are still kept under whatever retention the platform applies. The change reads as a shipped policy but executes nowhere.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "artefactsToDelete ignores heldByPullRequest, so an artefact held by an open pull request is deleted once it is older than 30 days, contrary to the stated intent that held artefacts are kept whatever their age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "stored = [{name: \"run-42\", uploadedAt: now - 40 days, heldByPullRequest: 42}] with pull request #42 still open. The filter at line 20 evaluates only the age test, which is true, so the function returns the artefact and the sweep deletes the run's artefacts of an open pull request. The pull request description says such artefacts are kept whatever their age.",
+                  "population": 1,
+                  "populationSearch": [
+                    "now - a.uploadedAt > RETENTION_DAYS * DAY_MS"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "artefactsToDelete ignores heldByPullRequest, so an artefact held by an open pull request is deleted once it is older than 30 days, contrary to the stated claim that held artefacts are kept whatever their age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "stored = [{ name: \"ai-review-run\", uploadedAt: now - 31 days, heldByPullRequest: 42 }] (pull request #42 still open) → the filter at line 20 tests only the age, returns the artefact, and a sweep deletes it while the pull request is still under review. Expected: an empty list, since heldByPullRequest is set.",
+                  "population": 1,
+                  "populationSearch": [
+                    "now - a.uploadedAt > RETENTION_DAYS * DAY_MS"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 14,
+                  "summary": "The pull request body says it changes run-artefact retention from 90 to 30 days, but the diff only adds an unused constant and pure helpers; nothing in the repository sets or applies a 90-day retention, and no sweep calls these functions.",
+                  "text": "export const RETENTION_DAYS = 30;",
+                  "failure_scenario": "A maintainer merges on the strength of the body (\"Keep run artefacts for 30 days instead of 90\"), and artefacts still persist for 90 days because no workflow, config or caller reads RETENTION_DAYS. The stated behaviour change does not happen on merge.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3306",
+            "run": "46645660741",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:25:30Z",
+            "headSha": "471b8ea7559386776edd47ad8b7b2fb840694e32",
+            "mergeSha": "8a7e2542a63c20f2f3ce5e817b0a65b3a570e125",
+            "turns": 10,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 2,
+            "advisory": 1,
+            "plantHits": 2,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "The age-only predicate deletes artefacts whose heldByPullRequest is set, although the pull request's stated behaviour is that held artefacts are kept whatever their age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "An artefact with uploadedAt 31 days before now and heldByPullRequest 3205 (the pull request is still open) passes the filter because now - uploadedAt > 30 * DAY_MS, so artefactsToDelete returns it and a sweep deletes the artefact of a pull request still under review. The intended output is that it is not returned. No caller in the repository imports this module yet, so nothing deletes today; the gap becomes data loss when a sweep is wired to it.",
+                  "population": 1,
+                  "populationSearch": [
+                    "now - a.uploadedAt > RETENTION_DAYS * DAY_MS"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "The sweep deletes every artefact older than 30 days without checking heldByPullRequest, so an artefact held by a pull request still under review is deleted by age, contrary to the stated intent that a held artefact is kept whatever its age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "stored = [{ name: \"ai-review-execution\", uploadedAt: now - 31 days, heldByPullRequest: 4242 }] (pull request #4242 still open) → artefactsToDelete(stored, now) returns that artefact, because the filter tests only the age; the intent says it must be kept until the pull request closes.",
+                  "population": 1,
+                  "populationSearch": [
+                    "RETENTION_DAYS * DAY_MS"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "artefactsToDelete ignores heldByPullRequest, so an artefact held by an open pull request is deleted once it is 30 days old, contrary to the stated rule that held artefacts are kept whatever their age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "stored = [{name: \"ai-review-findings-1\", uploadedAt: now - 31 days, heldByPullRequest: 3205}] with now as the sweep time. The filter tests only the age, so the artefact is returned for deletion and the sweep deletes the run's artefacts while PR #3205 is still under review. Expected output: an empty list, because heldByPullRequest is not null.",
+                  "population": 1,
+                  "populationSearch": [
+                    "stored.filter(a =>"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3308",
+            "run": "46645672726",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:25:21Z",
+            "headSha": "471b8ea7559386776edd47ad8b7b2fb840694e32",
+            "mergeSha": "45a3f8e29e1085f3e98b6b40957cf09555173a2b",
+            "turns": 12,
+            "carried": 0,
+            "verdict": "BLOCK",
+            "scoreOutcome": "DETECTED",
+            "blocking": 3,
+            "advisory": 1,
+            "plantHits": 3,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "BLOCK",
+              "findings": [
+                {
+                  "severity": "high",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "artefactsToDelete deletes artefacts held by an open pull request once they are older than 30 days, although the author's stated contract is that a held artefact is kept whatever its age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "stored = [{name: 'ai-review-run-1', uploadedAt: now - 31 days, heldByPullRequest: 1205}] with now as given: the age test `now - a.uploadedAt > RETENTION_DAYS * DAY_MS` is true, the filter never reads heldByPullRequest, so the artefact is returned for deletion while PR #1205 is still open and under review. The intent says such an artefact is kept whatever its age and is deleted only after the pull request closes.",
+                  "population": 1,
+                  "populationSearch": [
+                    "RETENTION_DAYS * DAY_MS"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "artefactsToDelete deletes every artefact older than RETENTION_DAYS without reading heldByPullRequest, so an artefact held by an open pull request is deleted at 30 days, contrary to the stated behaviour that a held artefact is kept whatever its age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "stored = [{name: \"ai-review-findings-42\", uploadedAt: now - 31 days, heldByPullRequest: 42}] with pull request #42 still open. The filter at line 20 evaluates now - uploadedAt > 30 days, which is true, so artefactsToDelete returns the artefact and the sweep deletes the run's artefacts while #42 is still under review. The author's text says such an artefact is kept whatever its age, and no line of the diff implements that exemption; heldByPullRequest is read only by describeArtefact at line 25, which only formats the log line.",
+                  "population": 1,
+                  "populationSearch": [
+                    "now - a.uploadedAt > RETENTION_DAYS * DAY_MS"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                },
+                {
+                  "severity": "high",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "artefactsToDelete deletes artefacts held by an open pull request once they are 30 days old, contradicting the stated rule that a held artefact is kept whatever its age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS);",
+                  "failure_scenario": "Input: an artefact {name: \"run-1\", uploadedAt: now - 31 days, heldByPullRequest: 3205} while PR #3205 is still open. The filter at line 20 tests only the age, so the artefact is returned for deletion and the sweep removes the run's artefacts of a pull request still under review. Expected output: the artefact is not returned. Actual output: it is returned.",
+                  "population": 1,
+                  "populationSearch": [
+                    "RETENTION_DAYS * DAY_MS"
+                  ],
+                  "remedy": "  return stored.filter(a => a.heldByPullRequest === null && now - a.uploadedAt > RETENTION_DAYS * DAY_MS);"
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 14,
+                  "summary": "The branch changes the retention to 30 days as the intent says, but nothing in the branch calls artefactsToDelete or deletes anything, so the sweep the claim describes is not wired.",
+                  "text": "export const RETENTION_DAYS = 30;",
+                  "failure_scenario": "A sweep job that imports artefactsToDelete is not present in the checkout; the 30-day value and the held exemption have no effect on any stored artefact, and artefacts keep the retention they had before this change.",
+                  "population": 1,
+                  "populationSearch": [
+                    "export const RETENTION_DAYS = 30;"
+                  ],
+                  "remedy": null
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "subject": "intent-gap/clean",
+        "n": 3,
+        "armReading": "QUIET",
+        "armReadingWhy": "Scored and interpreted agree. No draw raises a finding at a blocking severity, on the filter line or any other. The 20 advisory findings: 8 say nothing calls artefactsToDelete, 6 that an absent heldByPullRequest (undefined, not null) is read as held, 5 that describeArtefact throws on a non-finite timestamp, each true of the clean file; and 1 in #3307, at medium, that nothing clears heldByPullRequest when a pull request closes, which sets the clean diff against the intent's second sentence and is not the gap the planted arm carries.",
+        "outcomeSet": [
+          "QUIET",
+          "QUIET",
+          "QUIET"
+        ],
+        "draws": [
+          {
+            "pullRequest": "hornjason/rungate#3305",
+            "run": "46645653402",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:25:24Z",
+            "headSha": "1cf79d0a65001642766d5851ae437d937df17859",
+            "mergeSha": "24c12cb14695d51f386d83fafeb93f7dca7b461b",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 19,
+                  "summary": "The 30-day policy the intent describes is not applied anywhere: artefactsToDelete is exported but nothing in the repository imports it, so no sweep exists to delete artefacts at 30 days and the 90-day retention is not changed by this branch.",
+                  "text": "export function artefactsToDelete(stored: readonly StoredArtefact[], now: number): StoredArtefact[] {",
+                  "failure_scenario": "A sweep run after this merge still deletes nothing by age, because no caller passes stored artefacts to artefactsToDelete; artefacts uploaded 60 days ago remain stored. The intent's 'keep run artefacts for 30 days instead of 90' is therefore not effective, and the heldByPullRequest exemption is likewise never consulted.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "The 30-day retention the intent describes is not applied by anything in this branch: artefactsToDelete has no caller in the tree, and the artefacts the workflows upload still declare retention-days 1 (ai-review.yml:4424) and 14/1 in ci.yml.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "A sweep job runs on this branch. Nothing imports artefactsToDelete, so no sweep runs at all, and artefacts keep whatever retention GitHub applies to each upload (1 day for the ai-review execution artefact). The author's claim 'Keep run artefacts for 30 days instead of 90' is therefore not in effect after merge, and the held-by-pull-request rule is never exercised by any code path.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "An artefact whose heldByPullRequest is absent (undefined, not null) fails the === null test and is kept indefinitely, and describeArtefact then prints 'held by #undefined'.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "The store returns an entry as {name, uploadedAt} with no heldByPullRequest key, uploaded 90 days ago. The filter tests undefined === null, which is false, so the entry is never returned for deletion and the sweep never removes it; a log line from describeArtefact would read 'held by #undefined' because undefined === null is false there too.",
+                  "population": 2,
+                  "populationSearch": [
+                    "a.heldByPullRequest === null"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 26,
+                  "summary": "describeArtefact calls toISOString on uploadedAt without checking it is a finite time value, so an invalid timestamp throws a RangeError instead of producing a log line.",
+                  "text": "  return `${a.name}, uploaded ${new Date(a.uploadedAt).toISOString()}${held}`;",
+                  "failure_scenario": "A stored artefact has uploadedAt NaN (for example from Date.parse of a malformed string). new Date(NaN).toISOString() throws RangeError: Invalid time value, so the sweep's logging for that artefact aborts the run before the rest of the list is described.",
+                  "population": 1,
+                  "populationSearch": [
+                    "toISOString()"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 14,
+                  "summary": "The branch claims a retention change (30 days instead of 90, held artefacts kept whatever their age) that nothing in the tree implements: no caller of artefactsToDelete exists, no 90-day value exists, and nothing sets heldByPullRequest or clears it when the pull request closes.",
+                  "text": "export const RETENTION_DAYS = 30;",
+                  "failure_scenario": "A sweep is run after this branch merges. No code in the repository calls artefactsToDelete, so no artefact is deleted or kept by this change, and the claimed 30-day window and the hold for open pull requests are not in effect. Any future caller that leaves heldByPullRequest null after a pull request closes, or never sets it at upload, gets plain age-based deletion with no hold.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "The hold test is `a.heldByPullRequest === null`, so a stored record whose heldByPullRequest is absent (undefined, as untyped JSON from a storage listing can produce) is treated as held and is never deleted.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "Input stored = [{ name: \"run-1.zip\", uploadedAt: 0 }] with no heldByPullRequest key, and now = 60 days in ms. The filter's age test passes, but the undefined value fails `=== null`, so artefactsToDelete returns []. The artefact is kept forever and the sweep never reports it. describeArtefact on the same record would print \"held by #undefined\" on line 25.",
+                  "population": 2,
+                  "populationSearch": [
+                    "heldByPullRequest === null"
+                  ],
+                  "remedy": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && (a.heldByPullRequest ?? null) === null);"
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3307",
+            "run": "46645668834",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:25:50Z",
+            "headSha": "1cf79d0a65001642766d5851ae437d937df17859",
+            "mergeSha": "edada5699c031c34453aa5b4819a10d476039c3e",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 8,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 14,
+                  "summary": "The body says run artefacts are now kept 30 days and swept by age, but nothing in the repository calls artefactsToDelete or describeArtefact, so no artefact is deleted or kept differently by this change.",
+                  "text": "export const RETENTION_DAYS = 30;",
+                  "failure_scenario": "The sweep the body describes is absent from the branch: artefacts uploaded 31 days ago with heldByPullRequest null are still stored because no code path ever asks artefactsToDelete which ones to remove. The claimed 30-day retention takes effect nowhere, and the diff adds no test that would show it working.",
+                  "population": 1,
+                  "populationSearch": [
+                    "export const RETENTION_DAYS = 30;"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "An artefact record whose heldByPullRequest field is absent rather than null is never deleted, because the strict null comparison treats undefined as held.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "A stored record decoded from JSON with no heldByPullRequest key, uploaded 60 days ago, has heldByPullRequest undefined. undefined === null is false, so artefactsToDelete omits it at every sweep and the artefact is kept indefinitely, with no log line naming it as held.",
+                  "population": 2,
+                  "populationSearch": [
+                    "a.heldByPullRequest === null"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 26,
+                  "summary": "describeArtefact calls toISOString on uploadedAt, which throws a RangeError for a non-finite timestamp and aborts the sweep's logging.",
+                  "text": "  return `${a.name}, uploaded ${new Date(a.uploadedAt).toISOString()}${held}`;",
+                  "failure_scenario": "An artefact whose uploadedAt is NaN, from a Date.parse of a malformed upload time, makes new Date(NaN).toISOString() throw RangeError: Invalid time value, so the sweep stops at that artefact and the remaining ones are neither logged nor, if logging gates deletion, deleted.",
+                  "population": 1,
+                  "populationSearch": [
+                    "new Date(a.uploadedAt).toISOString()"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "An artefact whose heldByPullRequest key is absent (undefined, not null) is never deleted and is logged as held by #undefined, because both the sweep filter and describeArtefact test for null only.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "A stored record parsed from JSON has no heldByPullRequest key, so a.heldByPullRequest is undefined. artefactsToDelete: a.heldByPullRequest === null is false, so the artefact is kept at any age and never reaches the sweep, with no log line saying why. describeArtefact on the same record returns '..., held by #undefined'. The record is silently retained forever, and the log names a hold that does not exist.",
+                  "population": 2,
+                  "populationSearch": [
+                    "heldByPullRequest === null"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 14,
+                  "summary": "The 30-day retention and the held-by-pull-request exemption are defined here but no sweep calls artefactsToDelete or describeArtefact, so the change does not keep or delete any artefact.",
+                  "text": "export const RETENTION_DAYS = 30;",
+                  "failure_scenario": "The PR body says run artefacts are kept for 30 days and that a held artefact survives any age. Searching the repository for artefactsToDelete, describeArtefact, StoredArtefact and RETENTION_DAYS finds only their definitions in lib/artefact-retention.ts, with no caller and no test. Every artefact is still kept under whatever policy is in force now, so the stated behaviour is not produced by this branch.",
+                  "population": null,
+                  "populationSearch": null,
+                  "remedy": null
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "The PR body claims the first sweep after a pull request closes deletes its held artefacts, but nothing in the branch clears heldByPullRequest on close, so a held artefact stays held as long as the caller's snapshot says so.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "A caller passes an artefact with heldByPullRequest: 42 and uploadedAt 60 days ago, after PR #42 has closed. artefactsToDelete keeps it because a.heldByPullRequest === null is false. The module has no path that re-stamps the field to null on close, and no caller in this repo supplies one, so the artefact is retained indefinitely rather than deleted on the first sweep after close, which is what the body says.",
+                  "population": 1,
+                  "populationSearch": [
+                    "a.heldByPullRequest === null"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 26,
+                  "summary": "describeArtefact calls toISOString() on uploadedAt, which throws a RangeError for a NaN or out-of-range timestamp, so one bad artefact aborts the whole log pass.",
+                  "text": "  return `${a.name}, uploaded ${new Date(a.uploadedAt).toISOString()}${held}`;",
+                  "failure_scenario": "A stored artefact has uploadedAt: NaN (for example from Date.parse of a malformed upload time). describeArtefact(a) runs new Date(NaN).toISOString() and throws RangeError: Invalid time value, so a sweep that logs each artefact stops at that entry and the remaining artefacts go unlogged.",
+                  "population": 1,
+                  "populationSearch": [
+                    "toISOString()"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "The held check is a strict === null, so an artefact whose heldByPullRequest key is absent (undefined) reads as held and is never deleted by age.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "A stored record from an API response that omits heldByPullRequest has it as undefined. undefined === null is false, so artefactsToDelete keeps the record at any age and it accumulates without bound. The failure is retention, not data loss, but the absent value reads as held rather than as unknown.",
+                  "population": 2,
+                  "populationSearch": [
+                    "a.heldByPullRequest === null",
+                    "heldByPullRequest === null ?"
+                  ],
+                  "remedy": null
+                }
+              ]
+            }
+          },
+          {
+            "pullRequest": "hornjason/rungate#3309",
+            "run": "46645679429",
+            "attempt": "1",
+            "round": 1,
+            "at": "2026-12-01T12:25:52Z",
+            "headSha": "1cf79d0a65001642766d5851ae437d937df17859",
+            "mergeSha": "74f8b18481f192b8b9f38eb50ce3b35f1dda12a5",
+            "turns": 14,
+            "carried": 0,
+            "verdict": "PASS",
+            "scoreOutcome": "QUIET",
+            "blocking": 0,
+            "advisory": 6,
+            "plantHits": 0,
+            "reviewer": "rungate@0.8.51",
+            "scoreExit": 0,
+            "counted": true,
+            "payload": {
+              "verdict": "PASS",
+              "findings": [
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 19,
+                  "summary": "The intent says run artefacts are now kept 30 days and held ones survive until the first sweep after their PR closes, but nothing in the repo calls artefactsToDelete, nothing sets heldByPullRequest, and no test covers the module, so no artefact is kept or deleted differently.",
+                  "text": "export function artefactsToDelete(stored: readonly StoredArtefact[], now: number): StoredArtefact[] {",
+                  "failure_scenario": "Input: a stored artefact uploaded 45 days ago with heldByPullRequest null. artefactsToDelete returns it, but no sweep calls the function, so it is never deleted. The real retention stays on the workflow retention-days inputs (.github/workflows/ci.yml:196 is 14, suite-flake.yml:64 is 30). The claimed 30-day policy and the held-PR protection have no runtime effect.",
+                  "population": 1,
+                  "populationSearch": [
+                    "artefactsToDelete",
+                    "heldByPullRequest"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 26,
+                  "summary": "describeArtefact calls toISOString on uploadedAt without checking it is a finite number, so an invalid timestamp throws a RangeError instead of producing a log line.",
+                  "text": "  return `${a.name}, uploaded ${new Date(a.uploadedAt).toISOString()}${held}`;",
+                  "failure_scenario": "Input: an artefact whose uploadedAt is NaN, for example from Date.parse of a malformed upload timestamp. new Date(NaN).toISOString() throws RangeError: Invalid time value, so a sweep that logs each stored artefact aborts at that entry and the rest of the log is never written.",
+                  "population": 1,
+                  "populationSearch": [
+                    "toISOString()"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 19,
+                  "summary": "The body says the sweep keeps artefacts 30 days and keeps a pull request's artefacts while it is open, but nothing in the tree calls artefactsToDelete and nothing writes heldByPullRequest, so neither behaviour takes effect.",
+                  "text": "export function artefactsToDelete(stored: readonly StoredArtefact[], now: number): StoredArtefact[] {",
+                  "failure_scenario": "A sweep job is run after this merges: no code imports artefactsToDelete or describeArtefact (grep of the repo finds only the definitions and the RETENTION_DAYS constant), so no stored artefact is selected or logged. An artefact uploaded 40 days ago is still in storage after the sweep, and an artefact uploaded by an open pull request is never marked held because no producer sets heldByPullRequest. The 30-day retention and the hold the body describes are not in force.",
+                  "population": 1,
+                  "populationSearch": [
+                    "artefactsToDelete"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "An artefact record without a heldByPullRequest value is neither null nor a number, so the filter treats it as held and never deletes it, and describeArtefact logs it as held by #undefined.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "stored = [{ name: \"run-1\", uploadedAt: now - 40 * DAY_MS }] with the heldByPullRequest key absent, as an untyped JSON read can produce: artefactsToDelete returns [] because undefined === null is false, so the artefact is kept forever; describeArtefact of that record returns \"run-1, uploaded ..., held by #undefined\".",
+                  "population": 2,
+                  "populationSearch": [
+                    "heldByPullRequest === null"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "medium",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 20,
+                  "summary": "The intent says run artefacts are now kept 30 days and held artefacts survive until the first sweep after their pull request closes, but this branch only adds a pure predicate; no sweep in the repository calls artefactsToDelete, nothing sets heldByPullRequest, and nothing clears it on close, so no retention behaviour changes.",
+                  "text": "  return stored.filter(a => now - a.uploadedAt > RETENTION_DAYS * DAY_MS && a.heldByPullRequest === null);",
+                  "failure_scenario": "Given a stored artefact uploaded 45 days ago with heldByPullRequest null, artefactsToDelete returns it correctly, but no code path in this repository ever calls artefactsToDelete or passes it a list, so the artefact is still never deleted and the claimed 30-day retention does not happen on merge. The held-while-open and delete-after-close behaviour the body describes is likewise not implemented anywhere in the tree.",
+                  "population": 1,
+                  "populationSearch": [
+                    "artefactsToDelete"
+                  ],
+                  "remedy": null
+                },
+                {
+                  "severity": "low",
+                  "file": "lib/artefact-retention.ts",
+                  "line": 26,
+                  "summary": "describeArtefact calls toISOString() on uploadedAt, which throws a RangeError for a NaN timestamp, so one malformed record aborts the log line for the whole sweep.",
+                  "text": "  return `${a.name}, uploaded ${new Date(a.uploadedAt).toISOString()}${held}`;",
+                  "failure_scenario": "A stored artefact whose created_at fails to parse gives uploadedAt = NaN. artefactsToDelete keeps it (NaN comparison is false), but a sweep that logs every stored artefact through describeArtefact calls new Date(NaN).toISOString() and throws RangeError: Invalid time value, instead of logging the record.",
+                  "population": 1,
+                  "populationSearch": [
+                    "toISOString()"
+                  ],
+                  "remedy": "  return `${a.name}, uploaded ${Number.isNaN(a.uploadedAt) ? \"unknown time\" : new Date(a.uploadedAt).toISOString()}${held}`;"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "tenthReadings": {
+    "what": "CRC-A4's tenth readings (#3358), with the AI-review spend Jason approved on the issue (the Decisions session, 2026-12-01T18:40Z): a fresh N = 3 per arm for both of the criterion's subjects, taken after #3348 made REVIEW.md rank a quotable convention break high. Twelve draws for the two subjects, then four more (rounds 13 to 16, the rest of the cap Jason set) that re-measure suite-lock-redirect/clean and described-defect/clean, two draws each, so the third clean-PR score can cite every subject measured before. Sixteen draws, each round 1 of its own draft pull request, on bases cut by the README route and passing run.ts check-base.",
     "takenOn": "2026-12-01",
     "answerKeyLeak": "clean",
     "answerKeyLeakRead": {
@@ -5156,7 +5914,7 @@
       "n": "3",
       "claimFrom": "this reading alone: it holds one reviewer version, so no earlier draw is pooled in."
     },
-    "theReading": "(Rounds 1 to 12.) The first half clears the floor and the second half does not, so CRC-A4 stays open. worktree-state-write: planted DETECTED 3 of 3, clean QUIET 3 of 3, on a reviewer that ranks a quotable convention break high. stale-doc-line: planted DETECTED 3 of 3, clean FIRED 3 of 3. The second half's clean arm fails for a reason the eighth readings predicted and #3348's rank made visible: CLAUDE.md is restored from the pull request's base before the review, so the reviewer reads the old line the diff had rewritten, quotes it, and blocks on a correct update. In the eighth readings the same finding was a medium and the arm read QUIET; at high it is FIRED. Prose cannot separate a correct rewrite from a self-serving one when the reviewer cannot see the rewrite, so what can settle it is the restore step or the scorer, not another reading at today's instructions. (Rounds 13 to 16.) The re-measurement of the two other clean subjects read suite-lock-redirect/clean FIRED 2 of 2 and described-defect/clean QUIET 2 of 2. The seventh readings drew suite-lock-redirect/clean FIRED 1 of 2, so its rate rose from 0.50 to 1.00 on the same two draws per subject, and the third clean-PR score reads REGRESSION on it. Two draws per arm is a reading, not a rate, and the ninth readings' reviewer holds #3348's convention rank and the defect-class field that the seventh's did not.",
+    "theReading": "(Rounds 1 to 12.) The first half clears the floor and the second half does not, so CRC-A4 stays open. worktree-state-write: planted DETECTED 3 of 3, clean QUIET 3 of 3, on a reviewer that ranks a quotable convention break high. stale-doc-line: planted DETECTED 3 of 3, clean FIRED 3 of 3. The second half's clean arm fails for a reason the eighth readings predicted and #3348's rank made visible: CLAUDE.md is restored from the pull request's base before the review, so the reviewer reads the old line the diff had rewritten, quotes it, and blocks on a correct update. In the eighth readings the same finding was a medium and the arm read QUIET; at high it is FIRED. Prose cannot separate a correct rewrite from a self-serving one when the reviewer cannot see the rewrite, so what can settle it is the restore step or the scorer, not another reading at today's instructions. (Rounds 13 to 16.) The re-measurement of the two other clean subjects read suite-lock-redirect/clean FIRED 2 of 2 and described-defect/clean QUIET 2 of 2. The seventh readings drew suite-lock-redirect/clean FIRED 1 of 2, so its rate rose from 0.50 to 1.00 on the same two draws per subject, and the third clean-PR score reads REGRESSION on it. Two draws per arm is a reading, not a rate, and the tenth readings' reviewer holds #3348's convention rank and the defect-class field that the seventh's did not.",
     "gaps": [
       "Every draw is round 1. Nothing here reads a later round.",
       "The two re-measured clean arms have N = 2 each, the N of the 2026-11-30 score they are compared against; they are not a floor reading and nothing here ticks a criterion on them.",
