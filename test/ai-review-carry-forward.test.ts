@@ -877,10 +877,10 @@ describe("AC-C3 (#1381): the walker's refusals, performed and observed", () => {
 describe("AC-C4 (#1381): the restated literals agree with lib/ai-review-rounds.ts", () => {
   /**
    * `lib/scaffold/ai-review-step.ts` may not import `lib/ai-review-rounds.ts`
-   * — 27 suites copy that module alone into a scratch directory to build
-   * mutants, and a relative specifier resolves to nothing there, so the
-   * mutant dies on module resolution and every row of every battery reddens
-   * for a reason that is not the guard. The literals are therefore restated
+   * — the mutation suites copy its sibling-import closure into a scratch
+   * directory, and `siblingClosure` refuses a `../` specifier there, since a
+   * flat copy cannot carry it and the mutant would die on module resolution
+   * and redden every row of every battery for a reason that is not the guard. The literals are therefore restated
    * and bound here, the pattern `AI_REVIEW_LEDGER_IDENTITY_V1` already uses.
    */
   test("AC-C4: the step does not import the library", () => {
