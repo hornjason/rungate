@@ -1,0 +1,153 @@
+/**
+ * `rungate adoption-issues` — ADR-031 decision 7, #3117.
+ *
+ * Covers SC-2829 (SCAFFOLD-DECOMPOSITION-SPEC.md): at most three issues a run,
+ * none whose title an open issue already has, each naming the release note,
+ * the files the adoption would change and the criterion question.
+ *
+ * `gh` is injected, so the writes are read from the calls it received.
+ */
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "child_process";
+import { join } from "path";
+import { CLI_COMMANDS } from "../lib/cli-commands";
+import { criterionAnswer } from "../lib/board-mirror";
+import {
+  FILING_CAP,
+  CRITERION_QUESTION,
+  issueBody,
+  parseCandidates,
+  planFilings,
+  run,
+  type Candidate,
+} from "../lib/adoption-issues";
+
+const ROOT = join(import.meta.dir, "..");
+const cand = (n: number, extra: Partial<Candidate> = {}): Candidate => ({
+  title: `Adopt zod 4 feature ${n}`,
+  releaseNote: `zod 4.${n}: prefault replaces default for object defaults`,
+  files: [`lib/f${n}.ts`],
+  ...extra,
+});
+
+describe("SC-2829: the cap", () => {
+  test("five candidates file three, in the reader's order", () => {
+    const plan = planFilings([1, 2, 3, 4, 5].map(n => cand(n)), []);
+    expect(FILING_CAP).toBe(3);
+    expect(plan.file.map(c => c.title)).toEqual([1, 2, 3].map(n => `Adopt zod 4 feature ${n}`));
+    expect(plan.deferred.length).toBe(2);
+  });
+  test("a duplicate skipped does not spend the cap", () => {
+    const open = ["Adopt zod 4 feature 1"];
+    const plan = planFilings([1, 2, 3, 4].map(n => cand(n)), open);
+    expect(plan.file.map(c => c.title)).toEqual([2, 3, 4].map(n => `Adopt zod 4 feature ${n}`));
+    expect(plan.duplicates.map(c => c.title)).toEqual(["Adopt zod 4 feature 1"]);
+  });
+});
+
+describe("SC-2829: no title an open issue already has", () => {
+  test("case and spacing do not make a title new", () => {
+    const plan = planFilings([cand(1)], ["  adopt ZOD 4   feature 1 "]);
+    expect(plan.file).toEqual([]);
+    expect(plan.duplicates.length).toBe(1);
+  });
+  test("two candidates with one title file once", () => {
+    const plan = planFilings([cand(1), cand(1, { files: ["lib/other.ts"] })], []);
+    expect(plan.file.length).toBe(1);
+    expect(plan.duplicates.length).toBe(1);
+  });
+});
+
+describe("SC-2829: each filed issue names the release note, the files and the criterion question", () => {
+  const body = issueBody(cand(7, { files: ["lib/a.ts", "lib/b.ts"] }));
+  test("the body carries all three", () => {
+    expect(body).toContain("prefault replaces default");
+    expect(body).toContain("- `lib/a.ts`");
+    expect(body).toContain("- `lib/b.ts`");
+    expect(body).toContain(CRITERION_QUESTION);
+  });
+  test("the question is not itself an answer: the filing gate still asks for a criterion", () => {
+    expect(criterionAnswer({ title: "t", body }, ["SC-1", "SC-2829"]).answered).toBe(false);
+  });
+  test("a candidate with no release note, or no files, is refused, never filed", () => {
+    const parsed = parseCandidates(
+      JSON.stringify([cand(1), { title: "x", releaseNote: "", files: ["a.ts"] }, { title: "y", releaseNote: "n", files: [] }, { title: "", releaseNote: "n", files: ["a"] }]),
+    );
+    expect(parsed.candidates.length).toBe(1);
+    expect(parsed.rejected.length).toBe(3);
+  });
+  test("an unreadable candidates file is UNMEASURED, not an empty list", () => {
+    expect(parseCandidates("not json").unmeasured).toMatch(/not JSON/);
+    expect(parseCandidates('{"x":1}').unmeasured).toMatch(/array/);
+    expect(parseCandidates('{"candidates":[]}').unmeasured).toBeUndefined();
+  });
+});
+
+describe("SC-2829: run", () => {
+  const openReading = (titles: string[]) =>
+    JSON.stringify({
+      data: { repository: { issues: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: titles.map((title, i) => ({ number: i + 1, title, body: "", labels: { nodes: [], pageInfo: { hasNextPage: false } }, blockedBy: { nodes: [], pageInfo: { hasNextPage: false } } })) } } },
+    });
+  const fake = (titles: string[]) => {
+    const calls: string[][] = [];
+    const exec = (args: readonly string[]) => {
+      calls.push([...args]);
+      return args[0] === "api" ? openReading(titles) : "https://github.com/o/r/issues/99\n";
+    };
+    return { calls, exec };
+  };
+  const creates = (calls: string[][]) => calls.filter(c => c[0] === "issue" && c[1] === "create");
+
+  test("--write files exactly the planned three through gh issue create", async () => {
+    const f = fake(["Adopt zod 4 feature 2"]);
+    const r = await run({ repo: "o/r", write: true }, [1, 2, 3, 4, 5].map(n => cand(n)), f.exec);
+    const made = creates(f.calls);
+    expect(made.length).toBe(3);
+    expect(made.map(c => c[c.indexOf("--title") + 1])).toEqual(["Adopt zod 4 feature 1", "Adopt zod 4 feature 3", "Adopt zod 4 feature 4"]);
+    expect(made[0]).toContain("--repo");
+    expect(r.exit).toBe(0);
+  });
+  test("without --write nothing is created", async () => {
+    const f = fake([]);
+    const r = await run({ repo: "o/r", write: false }, [cand(1)], f.exec);
+    expect(creates(f.calls).length).toBe(0);
+    expect(r.lines.join("\n")).toMatch(/Dry run/);
+  });
+  test("a failed create is reported and exits non-zero, and the next is still tried", async () => {
+    let n = 0;
+    const exec = (args: readonly string[]) => {
+      if (args[0] === "api") return openReading([]);
+      if (n++ === 0) throw new Error("boom");
+      return "ok";
+    };
+    const r = await run({ repo: "o/r", write: true }, [cand(1), cand(2)], exec);
+    expect(r.exit).toBe(1);
+    expect(r.lines.join("\n")).toMatch(/FAILED .*boom/);
+    expect(n).toBe(2);
+  });
+  test("an unreadable open-issue list files nothing", async () => {
+    const calls: string[][] = [];
+    const exec = (args: readonly string[]) => {
+      calls.push([...args]);
+      throw new Error("gh down");
+    };
+    const r = await run({ repo: "o/r", write: true }, [cand(1)], exec);
+    expect(creates(calls).length).toBe(0);
+    expect(r.exit).toBe(1);
+    expect(r.lines.join("\n")).toMatch(/UNMEASURED/);
+  });
+});
+
+describe("SC-2829: the command is registered", () => {
+  test("the registry names it and --help runs", () => {
+    expect(CLI_COMMANDS["adoption-issues"]?.script).toBe("scripts/adoption-issues.ts");
+    const r = spawnSync("bun", ["scripts/adoption-issues.ts", "--help"], { cwd: ROOT, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("adoption-issues");
+  });
+  test("a missing --candidates is a refusal, not a no-op", () => {
+    const r = spawnSync("bun", ["scripts/adoption-issues.ts", "--repo", "o/r"], { cwd: ROOT, encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/--candidates/);
+  });
+});
