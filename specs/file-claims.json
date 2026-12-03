@@ -1438,6 +1438,15 @@
       "issue": 3515
     },
     {
+      "owner": "w/3464-rg-w174",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-json.test.ts"
+      ],
+      "issue": 3464
+    },
+    {
       "owner": "w/3494-rg-w180",
       "paths": [
         "test/ai-review-workflow-size.test.ts",
@@ -1457,6 +1466,19 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 3472
+    },
+    {
+      "owner": "w/2905-rg-w172",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "lib/issue-filing-gate.ts",
+        "lib/criterion-successor.ts",
+        "scripts/plan-issues.ts",
+        "test/adr-accepted-workflow.test.ts",
+        "test/issue-decomposition.test.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 2905
     },
     {
       "owner": "w/3474-rg-w177",
