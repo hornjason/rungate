@@ -61,7 +61,7 @@ const REPO_ROOT = join(import.meta.dir, "..");
  * which installs it for the unmeasured classifier, since #2046 one in
  * `adr-accepted.yml`, since #2045 one in `closing-references.yml` and since
  * #2047 one in `board-ready.yml`, since #2166 one in `board-intake.yml` and since
- * #2233 one in `intake.yml`, since #2305 one in `specs-placed.yml`, since #2342 one in `consumer-intake.yml`, since #2467 one in `criterion-label.yml` and since #2481 one in `board-flow.yml` and since #1046 one in `ci-reading.yml` and since #3114 one in `rungate-upgrade.yml` (only where package.json pins rungate) and since #3119 a second one in `intake.yml`, for its `dependency-read` job, and since SC-2826 a third, for its `dependency-file` job, all of which run the published CLI. Declared once, because three cases below count
+ * #2233 one in `intake.yml`, since #2305 one in `specs-placed.yml`, since #2342 one in `consumer-intake.yml`, since #2467 one in `criterion-label.yml` and since #2481 one in `board-flow.yml` and since #1046 one in `ci-reading.yml` and since #3114 one in `rungate-upgrade.yml` (only where package.json pins rungate) and since #3119 a second one in `intake.yml`, for its `dependency-read` job, and since #3550 a third, for its `dependency-file` job, all of which run the published CLI. Declared once, because three cases below count
  * them and three literals would drift apart.
  */
 const GENERATED_BUN_STEPS = 17;
