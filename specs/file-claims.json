@@ -1343,6 +1343,16 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/3494-rg-w180",
+      "paths": [
+        "test/ai-review-workflow-size.test.ts",
+        "test/incident-drive.test.ts",
+        "test/ai-review-changed-files-step.test.ts",
+        "test/ai-review-step-reads.test.ts"
+      ],
+      "issue": 3494
     }
   ]
 }
