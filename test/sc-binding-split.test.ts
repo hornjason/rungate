@@ -710,7 +710,12 @@ const UNCLAIMED_RATCHET = 150;
 // scaffold runs under `claude plugin eval --scaffold`: a reading of a live
 // harness's start state, which no registered pattern expresses;
 // test/eval-scaffold-guard.test.ts names it (2026-12-02).
-const CLAIMED_UNBINDABLE = 250;
+// 251: SC-2829 (#3117) ticked by `sync-sc-status --only SC-2829` — `rungate
+// adoption-issues` files at most three issues a run, none duplicating an open
+// title, each naming the release note, files and criterion question: a reading
+// of what a command writes through an injected `gh`, which no registered
+// pattern expresses; test/adoption-issues.test.ts names it (2026-12-02).
+const CLAIMED_UNBINDABLE = 251;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

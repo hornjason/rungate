@@ -1442,8 +1442,9 @@ moves both numbers together, which is the same argument that produced
       proved-by: test/model-pins.test.ts "SC-2825: model ids are found in the tree, each with its sites"
 - [ ] SC-2826: The generated intake workflow runs a weekly dependency read that takes the `model-pins` and `bun-audit` readings and the release notes of the updates merged since its last run and of the majors waiting for approval, hands the reader's candidates to `rungate adoption-issues`, posts the week's reading as one comment on the Dependency Dashboard, and never fails the run on what it finds (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-2829: `rungate adoption-issues` files at most three issues a run from a reader's candidates, none whose title an open issue already has, and each filed issue names the release note, the files the adoption would change and the criterion question (ADR-031)
+- [x] SC-2829: `rungate adoption-issues` files at most three issues a run from a reader's candidates, none whose title an open issue already has, and each filed issue names the release note, the files the adoption would change and the criterion question (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/adoption-issues.test.ts "SC-2829: the cap"
 - [ ] SC-2830: `rungate intake --source bun-audit` reads `bun audit --json` against `bun.lock` and lists each advisory at `high` or above with its package, severity and the lowest version that fixes it; an advisory below `high` is counted, not listed, and a registry response it cannot read is UNMEASURED, never clean (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-2833: A boundary table gives every published command to exactly one package, and a test refuses a command in none or in two, and refuses a package that does not ship every file its scripts' imports and runtime file reads reach, as `lib/package-closure.ts` reads them (behavioral)
