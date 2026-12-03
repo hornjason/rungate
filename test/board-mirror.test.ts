@@ -1650,7 +1650,7 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     to: READY,
   };
   const active = activeMilestone([{ milestone: "Zqengine Phase 6" }], "Zqengine");
-  const split = (claims: Parameters<typeof splitReadyChanges>[7]) =>
+  const split = (claims: Parameters<typeof splitReadyChanges>[6]) =>
     splitReadyChanges([candidate], 2, 0, "Zqengine", null, active, claims);
 
   async function claimsFor(opts: Parameters<typeof fakeRead>[0], incumbents: number[] = []) {
