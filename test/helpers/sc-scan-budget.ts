@@ -249,6 +249,7 @@ export const BUDGET_FLOOR_MS = 30_000;
  * to tidy a list is a behaviour change made for a bookkeeping reason.
  */
 export const SC_SCAN_SUITES = [
+  "feature-map.test.ts",
   "feature-proof.test.ts",
   "sc-binding-split.test.ts",
   "sc-claim-forms.test.ts",
@@ -441,7 +442,7 @@ export const GROWTH_FRACTION = 0.5;
  * which is the defect #1172 is filed about — the check exists precisely to
  * find files the roster does not have yet.
  */
-export const SC_SCAN_SURFACE = /^(sc-|sync-sc-|ticked-sc-|feature-proof).*\.test\.ts$/;
+export const SC_SCAN_SURFACE = /^(sc-|sync-sc-|ticked-sc-|feature-proof|feature-map).*\.test\.ts$/;
 
 /**
  * Does `test/<basename>` open with a `setDefaultTimeout(…)`?
