@@ -18,6 +18,7 @@
  * have a test, and a failure of the open-issue read files nothing: a duplicate
  * check made against an unread list is no check.
  */
+import { TRACKED_ID_PREFIX_SOURCE } from "./sc-ids";
 import { readLiveIssues, type GraphQlExec } from "./live-issues";
 
 /**
@@ -128,7 +129,7 @@ export function planFilings(candidates: readonly Candidate[], openTitles: readon
  */
 export function defuseCriterion(t: string): string {
   return t
-    .replace(/\b([A-Z]{2,})-(?=[A-Z]?\d)/g, "$1\u2011")
+    .replace(new RegExp(`\\b(${TRACKED_ID_PREFIX_SOURCE})-(?=[A-Z]?\\d)`, "g"), "$1\u2011")
     .replace(/serves no criterion/gi, m => m.replace(/ /g, "\u00a0"));
 }
 
