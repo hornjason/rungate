@@ -2,7 +2,7 @@
  * Covers SC-2794 (SPEC-TO-BOARD-PIPELINE-SPEC.md), #2486, ADR-023 row 8:
  * `rungate scaffold` installs the work loop as `.claude/commands/work-loop.md`
  * (pick from Ready with `rungate work-status`, claim, work in a worktree off
- * the default branch, test first with the project's own test command, open a
+ * the default branch, test first with the command the Rules line gives, open a
  * pull request with `Fixes #N`, merge pinned with `rungate verify-merge-ref`),
  * naming only commands a consumer has.
  *
@@ -75,7 +75,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
         "--add-assignee @me",
         "git worktree add",
         "origin/HEAD",
-        testCommandDecision(root).command,
+        "the command the Rules line gives",
         "Fixes #",
         "bunx rungate verify-merge-ref --pr",
         "--match-head-commit",
@@ -92,34 +92,22 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
     }
   });
 
-  test("the test step names the project's own test command, never a fixed one", () => {
+  // #3285: the loop carried its own copy of dev.testCmd while the Rules line
+  // names dev.agentTestCmd when set, so one case had two commands. The loop
+  // defers to the Rules line and names no test command of its own.
+  test("the test step defers to the Rules line and names no test command of its own", () => {
+    const declared = "server & PID=$$; FOO=`date` vitest run $& $'";
     const { root, command } = scaffoldConsumer({ scripts: { test: "vitest run --reporter=dot" } });
     try {
-      expect(testCommandDecision(root).command).toBe("vitest run --reporter=dot");
-      expect(command).toContain("`vitest run --reporter=dot`");
+      expect(command).toContain("with the command the Rules line gives");
+      expect(command).not.toContain("vitest run --reporter=dot");
       expect(command).not.toContain("`bun test`");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-
-  // Review of #2518: a string replacement reads `$$`, `$&` and `$'` as
-  // patterns, so a test command holding one was rendered as a different command.
-  test("a test command holding $ patterns is written exactly as the project declares it", () => {
-    const declared = "server & PID=$$; jest $& $' $1; kill $PID";
     const rendered = processFiles(false, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-    expect(rendered).toContain("`" + declared + "`");
-  });
-
-  // #2519: a backtick inside the command closed a one-backtick code span
-  // early, so the step showed a truncated command. The fence is a run longer
-  // than any inside, padded with a space when the command starts or ends with
-  // a backtick (CommonMark strips one space from each side of such a span).
-  test("a test command holding backticks renders as one code span, exactly", () => {
-    const render = (declared: string) => processFiles(false, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-    expect(render("FOO=`date` bun test")).toContain("run ``FOO=`date` bun test`` on that test file, and see it fail");
-    expect(render("`which bun` test")).toContain("run `` `which bun` test `` on that test file, and see it fail");
-    expect(render("echo ``x`` && bun test")).toContain("run ```echo ``x`` && bun test``` on that test file, and see it fail");
+    expect(rendered).toContain("with the command the Rules line gives");
+    expect(rendered).not.toContain("vitest run");
   });
 
   // #2519: the unread config's reason replaced whatever processFiles refused
@@ -218,9 +206,10 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   const step = (heading: string, next: number) =>
     structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
 
-  test("the test step keeps the project's own test command and its verbatim output for the pull request", () => {
+  test("the test step defers to the Rules line's command and keeps its verbatim output for the pull request", () => {
     const testStep = step("4. **Test first:**", 5);
-    expect(testStep).toContain("`" + declared + "`");
+    expect(testStep).toContain("with the command the Rules line gives");
+    expect(testStep).not.toContain(declared);
     expect(testStep).toContain("verbatim output");
     expect(testStep).toContain("pull request body");
   });
@@ -281,11 +270,11 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
   const stepOf = (command: string, heading: string, next: number) =>
     structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
 
-  test("steps 4 and 5 point the project's command at the touched test files, and say the suite is CI's", () => {
+  test("steps 4 and 5 point the Rules line's command at the touched test files, and say the suite is CI's", () => {
     for (const harness of [true, false]) {
       const command = render(harness);
       const testStep = stepOf(command, "4. **Test first:**", 5);
-      expect(testStep).toContain("`" + declared + "` on that test file");
+      expect(testStep).toContain("with the command the Rules line gives, on that test file");
       expect(testStep).toContain("not the whole suite");
       expect(testStep).toContain("CI runs");
       expect(stepOf(command, "5. **Fresh-context review:**", 6)).toContain("run the same tests again");
@@ -302,21 +291,22 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
     expect(stepOf(loop, "5. **Fresh-context review:**", 6)).toContain("run the census tests again now too");
   });
 
-  test("a test command holding a placeholder is written exactly as declared, never filled in", () => {
+  test("a test command holding a placeholder never reaches the loop, so nothing is filled into it", () => {
     const command = "echo {{CENSUS}} {{CENSUS_AGAIN}} && bun test";
     const loop = processFiles(true, undefined, command).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-    expect(loop).toContain("`" + command + "` on that test file");
+    expect(loop).not.toContain("echo");
+    expect(loop).not.toContain("{{");
   });
 
   test("a consumer's loop names no census routing, which does not ship (ADR-023)", () => {
     expect(render(false)).not.toContain("census");
   });
 
-  test("the bare suite command is never the whole instruction: every use of it is followed by a target", () => {
+  test("the loop never names the bare suite command: it runs the touched tests with the Rules line's command", () => {
     for (const harness of [true, false]) {
-      const uses = [...render(harness).matchAll(/`bun test`( on that test file)?/g)];
-      expect(uses.length, "the loop no longer names the test command").toBeGreaterThan(0);
-      expect(uses.filter(m => m[1] === undefined).map(m => m[0]), "a bare `bun test` instruction").toEqual([]);
+      const loop = render(harness);
+      expect(loop).not.toContain("`bun test`");
+      expect(loop).toContain("run the tests your change touches, with the command the Rules line gives, on that test file");
     }
   });
 });
