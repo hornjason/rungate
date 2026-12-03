@@ -19,17 +19,22 @@ const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 
 type Step = { name?: string; run?: string; env?: Record<string, string> };
 
+/** A step's commands: continuations joined, and shell comment lines dropped (a commented-out command runs nothing). */
+function commandText(step: Step): string {
+  return String(step.run ?? "").replace(/\\\n/g, " ").split("\n").filter(l => !l.trimStart().startsWith("#")).join("\n");
+}
+
 /** A step that writes new issues: a decomposition or successor filing with `--write`, or `gh issue create`. */
 function isFilingStep(step: Step): boolean {
   // A backslash-continued command is one command: join its lines first.
-  const run = String(step.run ?? "").replace(/\\\n/g, " ");
+  const run = commandText(step);
   if (/\bgh issue create\b/.test(run)) return true;
   return run.split("\n").some(line => /--write\b/.test(line) && (/\bcriterion-successor\b/.test(line) || (/\bplan-issues\b/.test(line) && /--decompose\b/.test(line))));
 }
 
 /** A step that puts issues on the board under the board's token: board-init --write, or the add mutation. */
 function isMembershipStep(step: Step): boolean {
-  const run = String(step.run ?? "").replace(/\\\n/g, " ");
+  const run = commandText(step);
   // Exactly the board secret: a `|| secrets.GITHUB_TOKEN` fallback cannot write a project.
   const holdsBoardToken = /^\$\{\{\s*secrets\.RUNGATE_PROJECT_TOKEN\s*\}\}$/.test(String(step.env?.GITHUB_TOKEN ?? "").trim());
   // The mutation call itself, not a name that survives in an error message.
@@ -79,6 +84,10 @@ describe("#3453: every workflow that files issues puts them on the board afterwa
     expect(unmemberedFilings({ j: { steps: [filing, stub] } }, "w.yml")).toEqual(["w.yml: file"]);
     const fallback: Step = { ...member, env: { GITHUB_TOKEN: "${{ secrets.RUNGATE_PROJECT_TOKEN || secrets.GITHUB_TOKEN }}" } };
     expect(unmemberedFilings({ j: { steps: [filing, fallback] } }, "w.yml")).toEqual(["w.yml: file"]);
+    // a commented-out membership command runs nothing, and a commented-out filing is no filing
+    const commented: Step = { ...member, run: "# bunx rungate@1 board-init --repo r --write" };
+    expect(unmemberedFilings({ j: { steps: [filing, commented] } }, "w.yml")).toEqual(["w.yml: file"]);
+    expect(unmemberedFilings({ j: { steps: [{ name: "c", run: "# bunx rungate@1 plan-issues --decompose x --write" }] } }, "w.yml")).toEqual([]);
     // the job's own token cannot write a project
     expect(unmemberedFilings({ j: { steps: [filing, { ...member, env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" } }] } }, "w.yml")).toEqual(["w.yml: file"]);
   });
