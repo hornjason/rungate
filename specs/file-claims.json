@@ -1075,12 +1075,15 @@
         "bun.lock",
         "gates/schema.ts",
         "gates/orchestrator.ts",
-        "gates/orchestrator.test.ts",
         "lib/config-loader.ts",
+        "lib/config-readers.ts",
         "lib/feature-manifest.ts",
         "lib/rungate-schema.ts",
-        "scripts/resolve-config.ts",
-        "test/config-access-adoption.test.ts"
+        "specs/file-claims.json",
+        "test/zod-version.test.ts",
+        "test/discovery-stability.test.ts",
+        "test/suite-measurement-parity.test.ts",
+        "test/discovery-branch-coverage.test.ts"
       ],
       "issue": 3057
     }
