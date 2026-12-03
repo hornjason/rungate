@@ -86,6 +86,7 @@ export const ResolvedConfigSchema = ProjectHarnessSchema.partial()
   .extend({
     // `null` is what a greenfield scaffold writes for a base URL it could not
     // detect. It is an authored absence, not a broken config.
+    schemaVersion: z.number().optional(),
     dev: DevSchema.partial().extend({ apiBase: LooseUrl, uiBase: LooseUrl }).optional(),
     test: TestSchema.extend({ apiBase: LooseUrl }).optional(),
     prod: ProdSchema.extend({ apiBase: LooseUrl, uiBase: LooseUrl }).optional(),

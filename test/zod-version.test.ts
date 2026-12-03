@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ResolvedConfigSchema } from "../lib/config-loader";
 
 const ROOT = join(import.meta.dir, "..");
 const FIXED = [4, 6, 6];
@@ -36,5 +37,14 @@ describe("zod has no open advisory (#3057)", () => {
   test("the comparison can fail: 3.25.76 is below the fixed release", () => {
     expect(atLeast(parse("^3.25.76"), FIXED)).toBe(false);
     expect(atLeast(parse("4.6.5"), FIXED)).toBe(false);
+  });
+
+  // zod 4 runs a default inside `.partial()`; zod 3 did not. An absent
+  // schemaVersion must stay absent in the resolved shape, or a config that
+  // never declared one reads as declaring 1.
+  test("a partial resolved config does not invent schemaVersion", () => {
+    const parsed = ResolvedConfigSchema.safeParse({});
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect("schemaVersion" in parsed.data).toBe(false);
   });
 });
