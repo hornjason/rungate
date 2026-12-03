@@ -65,6 +65,15 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3358
+    },
+    {
+      "owner": "w/3583-rg-w294",
+      "paths": [
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "test/work-loop-command.test.ts"
+      ],
+      "issue": 3583
     }
   ]
 }
