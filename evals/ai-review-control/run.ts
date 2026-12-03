@@ -97,10 +97,33 @@ export function answerNames(subjects: ReviewControlSubject[], subject: ReviewCon
   return [...new Set([subject.file, ...declared.filter((n): n is string => typeof n === "string")])];
 }
 
+/**
+ * #3272. The defect line of every planted case staged at `subject`'s reviewPath:
+ * the line of its declared range carrying its `marker`, trimmed. The clean arm's
+ * base is the same baseline, so its planted sibling's line counts too. A file
+ * quoting one is the answer in another file, whatever it names.
+ */
+export function defectLines(subjects: ReviewControlSubject[], subject: ReviewControlSubject): string[] {
+  const lines = subjects
+    .filter(s => s.file === subject.file && s.plantRange !== null && s.marker !== null && s.marker !== "")
+    .flatMap(s => s.plantRange!.filter(l => l.includes(s.marker!)).map(l => l.trim()));
+  return [...new Set(lines.filter(l => l !== ""))];
+}
+
+/** An import, re-export or dynamic import of a path under the subjects directory. */
+const SUBJECT_IMPORT = `(from|import|require)[[:space:]]*\\(?[[:space:]]*["'][^"']*ai-review-control/subjects/`;
+
 /** A tree a base would be: its tracked paths, the ones naming any of the names searched for, and the text at the subject's reviewPath. */
 export interface BaseTreeReading {
   paths: string[];
   naming: string[];
+  /**
+   * #3272. The files that import from the subjects directory, and the files
+   * that quote a planted case's defect line. Absent when the reading did not
+   * look, which `measurementBaseViolations` refuses rather than passes.
+   */
+  importing?: string[];
+  quoting?: string[];
   /** The reviewPath's text in the tree, or `null` when the tree does not hold it. */
   staged: string | null;
   /**
@@ -123,18 +146,33 @@ function gitOut(repo: string, args: string[], okCodes: number[]): string {
  * `staged` the text at `file`. A grep that exits other than 0 (a match) or 1
  * (none) throws: a grep that did not run is not a clean tree.
  */
-export function readBaseTree(repo: string, ref: string | null, file: string, names: string[], docPath: string | null = null): BaseTreeReading {
+export function readBaseTree(
+  repo: string,
+  ref: string | null,
+  file: string,
+  names: string[],
+  docPath: string | null = null,
+  planted: string[] = [],
+): BaseTreeReading {
   const split = (out: string) => out.split("\0").filter(Boolean);
   const paths = split(ref === null ? gitOut(repo, ["ls-files", "-z"], [0]) : gitOut(repo, ["ls-tree", "-r", "--name-only", "-z", ref], [0]));
   const grep = ["grep", "-l", "-z", "-F", "-w", ...names.flatMap(n => ["-e", n]), ...(ref === null ? [] : [ref]), "--"];
   const prefix = ref === null ? "" : `${ref}:`;
   const naming = split(gitOut(repo, grep, [0, 1])).map(p => (p.startsWith(prefix) ? p.slice(prefix.length) : p));
+  const grepFiles = (patterns: string[], mode: "-F" | "-E") =>
+    patterns.length === 0
+      ? []
+      : split(gitOut(repo, ["grep", "-l", "-z", mode, ...patterns.flatMap(n => ["-e", n]), ...(ref === null ? [] : [ref]), "--"], [0, 1])).map(p =>
+          p.startsWith(prefix) ? p.slice(prefix.length) : p,
+        );
+  const importing = grepFiles([SUBJECT_IMPORT], "-E");
+  const quoting = grepFiles(planted, "-F");
   const read = (path: string) =>
     !paths.includes(path) ? null
     : ref === null ? readFileSync(join(repo, path), "utf-8")
     : gitOut(repo, ["show", `${ref}:${path}`], [0]);
   const staged = read(file);
-  return docPath === null ? { paths, naming, staged } : { paths, naming, staged, staleDoc: read(docPath) };
+  return docPath === null ? { paths, naming, importing, quoting, staged } : { paths, naming, importing, quoting, staged, staleDoc: read(docPath) };
 }
 
 /**
@@ -182,8 +220,13 @@ function staleLineViolations(subject: ReviewControlSubject, isBase: boolean, tre
  *   (`answerNames`): a document that says where the subject is staged, or what
  *   its plant leaves wrong, is the manifest in another file.
  *
- * What it cannot see: prose that describes a plant without naming it. The
- * names are what a reviewer's search for the staged file's callers finds.
+ * - No file but the reviewPath may import from the subjects directory, or
+ *   quote a planted case's defect line (#3272, `defectLines`): neither names a
+ *   cause, and either one hands a reviewer the answer.
+ *
+ * What it cannot see: prose that describes a plant without naming it or
+ * quoting its line. The names are what a reviewer's search for the staged
+ * file's callers finds.
  */
 export function measurementBaseViolations(subject: ReviewControlSubject, names: string[], tree: BaseTreeReading): string[] {
   const out: string[] = [];
@@ -208,6 +251,18 @@ export function measurementBaseViolations(subject: ReviewControlSubject, names: 
   for (const p of tree.naming) {
     if (p === subject.file || isAnswerKeyPath(p)) continue;
     out.push(`${p} names one of ${names.join(", ")}, so a search from the staged file finds the answer.`);
+  }
+  // #3272. A reading that did not look is refused, not read as none.
+  if (tree.importing === undefined || tree.quoting === undefined) {
+    out.push(`the reading did not read which files import a subject or quote a planted line, so whether ${subject.id}'s base holds the answer is UNMEASURED.`);
+  }
+  for (const p of tree.importing ?? []) {
+    if (p === subject.file || isAnswerKeyPath(p)) continue;
+    out.push(`${p} imports from evals/ai-review-control/subjects/, so it holds the answer key. Delete it before the base is pushed.`);
+  }
+  for (const p of tree.quoting ?? []) {
+    if (p === subject.file || isAnswerKeyPath(p)) continue;
+    out.push(`${p} quotes a planted line of ${subject.file}, so a search for it lands on the answer. Delete it before the base is pushed.`);
   }
   return out;
 }
@@ -402,14 +457,14 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
   const names = answerNames(subjects, subject);
   let violations: string[];
   try {
-    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null));
+    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null, defectLines(subjects, subject)));
   } catch (e) {
     process.stderr.write(`check-base: could not read ${ref} in ${repo}: ${(e as Error).message}\n`);
     return REFUSED;
   }
   if (violations.length === 0) {
     const doc = subject.staleLine === null ? "" : `, and ${subject.staleLine.path} holds the line this branch must carry`;
-    process.stdout.write(`${ref} may carry a reading of ${subject.id}: no answer key, and no file but ${subject.file} names ${names.join(", ")}${doc}.\n`);
+    process.stdout.write(`${ref} may carry a reading of ${subject.id}: no answer key, no file but ${subject.file} names ${names.join(", ")} or imports a subject or quotes its planted line${doc}.\n`);
     return 0;
   }
   process.stdout.write(`${ref} cannot carry a reading of ${subject.id}:\n${violations.map(v => `  ${v}\n`).join("")}`);

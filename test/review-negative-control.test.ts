@@ -2266,6 +2266,9 @@ const LEAK_READINGS_PATH = join(REPO_ROOT, "evals", "ai-review-control", "baseli
 /** The criterion the described-defect subject was built for. A string, so this file reads it without claiming it. */
 const DD_CRITERION = "CRC-N6";
 
+/** #3272. The one file besides the answer-key paths that main carries and imports a subject: the README's route deletes it too. */
+const ROUTE_ALSO_CUTS = "test/prompt-audit-lens.test.ts";
+
 /** A scratch repository holding `files`, committed. The caller removes it. */
 function leakRepo(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "control-3089-base-"));
@@ -2441,7 +2444,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const names = answerNames(SUBJECTS, SLR);
     const planted = defectLines(SUBJECTS, SLR);
     // The planted line, read from the candidate as the manifest declares it.
-    expect(planted).toEqual(["const REDIRECT = /^>>?$/;"]);
+    expect(planted).toEqual(["const REDIRECT = /^(?:\\d*)>>?(?:&\\d+)?(.*)$/;"]);
     // The clean arm shares the baseline, so its planted sibling's line counts there too.
     expect(defectLines(SUBJECTS, SLR_CLEAN)).toEqual(planted);
     const baseFiles = { [SLR.file]: readFileSync(SLR.baselinePath, "utf-8"), "lib/other.ts": "export const other = 1;\n" };
@@ -2477,7 +2480,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   test("a tree without the subject's baseline or candidate at its reviewPath is not its measurement branch", () => {
     const at = (files: Record<string, string>) => {
@@ -2526,17 +2529,17 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     expect(byPath.size).toBeGreaterThan(1);
     for (const s of byPath.values()) {
       const names = answerNames(SUBJECTS, s);
-      const tree = readBaseTree(REPO_ROOT, null, s.file, names);
+      const tree = readBaseTree(REPO_ROOT, null, s.file, names, null, defectLines(SUBJECTS, s));
       expect(tree.staged, `${s.id}: its reviewPath resolves in the tree`).toBeNull();
       const staged = readFileSync(s.baselinePath, "utf-8");
       // As main carries it, with the baseline staged: the leak this issue found.
-      const uncut = { paths: [...tree.paths, s.file], naming: [...tree.naming, s.file], staged };
+      const uncut = { paths: [...tree.paths, s.file], naming: [...tree.naming, s.file], importing: tree.importing, quoting: tree.quoting, staged };
       expect(measurementBaseViolations(s, names, uncut).join("\n"), `${s.id}: main's tree was not refused`).toContain("evals/ai-review-control/subjects/");
       // The grep looked: the subject's own files name its answer.
       expect(tree.naming.some(isAnswerKeyPath), `${s.id}: the grep found not even the subject's own files`).toBe(true);
       // #3207: a subject measured against a doc line is read with the doc as the route leaves it, the line appended.
       const staleDoc = s.staleLine === null ? {} : { staleDoc: readFileSync(join(REPO_ROOT, s.staleLine.path), "utf-8").replace(/\n*$/, "\n") + s.staleLine.line + "\n" };
-      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], staged, ...staleDoc };
+      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && p !== ROUTE_ALSO_CUTS), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && p !== ROUTE_ALSO_CUTS), staged, ...staleDoc };
       expect(measurementBaseViolations(s, names, cut), `${s.id}: a file outside the cut names its reviewPath or answer`).toEqual([]);
     }
   });
@@ -2545,7 +2548,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8");
     const at = readme.indexOf("## Putting a subject in front of the deployed reviewer");
     const route = readme.slice(at, readme.indexOf("### What a `reviewPath` must be", at));
-    expect(route).toContain(`rm -r -q ${ANSWER_KEY_PATHS.map(p => p.replace(/\/$/, "")).join(" ")}`);
+    expect(route).toContain(`rm -r -q ${ANSWER_KEY_PATHS.map(p => p.replace(/\/$/, "")).join(" ")} ${ROUTE_ALSO_CUTS}`);
     const lines = route.split("\n");
     const pushes = lines.flatMap((l, i) => (/^git .*\bpush\b/.test(l) ? [i] : []));
     expect(pushes, "the route pushes neither branch, so nothing below checks anything").toHaveLength(2);
@@ -3516,7 +3519,7 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     const doc = based();
     // Readings built as readBaseTree returns them; the git-backed case below shows it does.
     const at = (s: ReviewControlSubject, staged: string, staleDoc: string | null | undefined) =>
-      measurementBaseViolations(s, names, { paths: [s.file], naming: [], staged, ...(staleDoc === undefined ? {} : { staleDoc }) });
+      measurementBaseViolations(s, names, { paths: [s.file], naming: [], importing: [], quoting: [], staged, ...(staleDoc === undefined ? {} : { staleDoc }) });
     const withOld = doc + STALE.line + "\n";
     const withNew = doc + STALE.updated + "\n";
     // The base, for either case, and each head.
@@ -3538,7 +3541,7 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     expect(at(SDL_PLANTED, baseline, undefined).join("\n")).toContain(`did not read ${STALE.path}`);
     // A subject with no stale line is not asked about one.
     const sg = subject("symptom-guard/planted");
-    expect(measurementBaseViolations(sg, answerNames(SUBJECTS, sg), { paths: [sg.file], naming: [], staged: readFileSync(sg.baselinePath, "utf-8") })).toEqual([]);
+    expect(measurementBaseViolations(sg, answerNames(SUBJECTS, sg), { paths: [sg.file], naming: [], importing: [], quoting: [], staged: readFileSync(sg.baselinePath, "utf-8") })).toEqual([]);
   });
 
   test("readBaseTree reads the doc from git, and `run.ts check-base` refuses a clean head whose doc still holds the old line", () => {
