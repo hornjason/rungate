@@ -98,8 +98,14 @@ function readProse(lines: readonly string[], from: number, out: string[]): numbe
     const block = pos === 0 && /^ {0,3}$/.test(line.slice(0, at));
     let endLine = -1;
     let endCol = 0;
+    // A heading holds one line, so a comment opened on one closes on it. A quote's
+    // comment runs across quoted lines: its `>` prefix is not an interrupter.
+    const oneLine = !block && atxHeading(line) !== null;
+    const quoted = !block && /^ {0,3}>/.test(lines[li]!);
     for (let j = li, searchFrom = at + 4; j < lines.length; j++, searchFrom = 0) {
-      if (j > li && !block && endsParagraph(lines[j]!)) break;
+      if (j > li && oneLine) break;
+      const probe = quoted ? lines[j]!.replace(/^ {0,3}>[ \t]?/, "") : lines[j]!;
+      if (j > li && !block && endsParagraph(probe)) break;
       const k = lines[j]!.indexOf("-->", searchFrom);
       if (k !== -1) {
         endLine = j;
@@ -126,6 +132,9 @@ function readProse(lines: readonly string[], from: number, out: string[]): numbe
       kept = "";
     }
     pos = endCol;
+    // What follows a block comment's `-->` on its line is part of that HTML block:
+    // visible text, but never a heading or a fence opener, so a backslash defuses it.
+    if (block && kept === "" && (atxHeading(line.slice(pos)) !== null || fenceOpening(line.slice(pos)) !== null)) kept = "\\";
   }
   out.push(kept);
   return li + 1;

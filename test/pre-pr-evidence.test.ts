@@ -182,6 +182,20 @@ describe("a Pre-PR review section that says what the review found", () => {
     }
   });
 
+  test("text after a block comment's closing marker is HTML, never a heading or a fence (#3267)", () => {
+    // a heading after the marker renders as no heading, so the review is not shown
+    expect(named({ body: `${BLOCK}\nFixes #9\n<!-- x -->## Pre-PR review\n\nNothing to fix.\n` })).toEqual([A2]);
+    expect(named({ body: `${BLOCK}\n<!--\npaste\n--> ## Pre-PR review\nNothing to fix.\n` })).toEqual([A2]);
+    // a fence opener after the marker opens no block, so the test output is not shown
+    const fence = `Fixes #9\n<!-- note --> ${FENCE}console\n$ bun test\n 3 pass\n${FENCE}\n${REVIEWED}`;
+    expect(named({ body: fence })).toEqual([A1]);
+  });
+
+  test("a comment opened in a quote runs across quoted lines; one opened on a heading line closes on it (#3267)", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\n> <!-- paste the findings here\n> -->\n") })).toEqual([A2]);
+    expect(named({ body: `${BLOCK}\nFixes #9\n## Pre-PR review <!-- see\nNothing to fix. -->\n` })).toEqual([]);
+  });
+
   test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n[//]: # (paste the findings here)\n") })).toEqual([A2]);
     expect(named({ body: withReview("## Pre-PR review\n\n-\n\n>\n\n1.\n") })).toEqual([A2]);
