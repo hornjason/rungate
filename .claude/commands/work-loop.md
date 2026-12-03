@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: d8a329e197a170a3
+generated-sha: 295d765c73c8fbfd
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -59,10 +59,10 @@ remote.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    Wait over REST, which costs no GraphQL quota (`gh pr checks --watch` spends
    it on every poll): `gh api repos/{owner}/{repo}/pulls/<PR> --jq .merged`
-   says `true` once it merged, and
+   says `true` once it merged (the same read with `--jq .state` says `closed` if it was closed unmerged), and
    `gh api --paginate repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100 --jq '.check_runs[] | [.name,.conclusion] | @tsv'`
-   names what is red. Repeat both with a pause between, until `merged` is `true` or a
-   check is red. The first red check ends the wait: fix it, push, and pin
+   names what is red. Repeat both with a pause between, until `merged` is `true`, a
+   check is red, or `state` reads `closed` with `merged` still `false` (stop and report it). The first red check ends the wait: fix it, push, and pin
    again from step 7. Go on only once `merged` is `true`.
 9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR> --after-merge`.
    Only when it passes, remove the worktree with `git worktree remove ../<worktree>`.

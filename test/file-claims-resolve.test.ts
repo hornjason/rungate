@@ -121,7 +121,7 @@ describe("#3408: claim-files --resolve on a real conflicted merge", () => {
     try {
       spawnSync("git", ["-C", clean, "init", "-q", "."]);
       const r = spawnSync("bun", [script, "--project", clean, "--resolve"], { encoding: "utf-8" });
-      expect(r.stdout).toContain("not in conflict");
+      expect(r.stdout).toContain("not a both-sides content conflict");
       expect(r.status).not.toBe(0);
     } finally {
       rmSync(clean, { recursive: true, force: true });

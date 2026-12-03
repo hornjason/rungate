@@ -6,7 +6,7 @@
  * two branches that each added an entry conflict at the array's tail although
  * neither touched the other's entry. The merge is by OWNER, which is the
  * registry's key: `claim-files` replaces an owner's entry and never appends a
- * second one (`claimFiles` in `scripts/claim-files.ts`).
+ * second one (the `--claim` branch of `scripts/claim-files.ts`).
  *
  * `mergeClaims` is the pure three-way merge; `resolveConflict` reads the
  * index's three stages and writes the merged file. It never runs `git add`:
@@ -96,7 +96,7 @@ export function resolveConflict(project: string): ResolveResult {
     return { status: "refused", reason: `a stage of ${FILE_CLAIMS_PATH} is in the index but git could not read it; nothing written` };
   }
   if (ours === null || theirs === null) {
-    return { status: "refused", reason: `${FILE_CLAIMS_PATH} is not in conflict here (stages 2 and 3 are not both in the index); nothing to resolve` };
+    return { status: "refused", reason: `${FILE_CLAIMS_PATH} is not a both-sides content conflict here (stages 2 and 3 are not both in the index — a delete/modify conflict is for a person to decide, and a clean file has nothing to resolve); nothing written` };
   }
   // A missing base (both sides added the file) is the empty registry, not an error.
   const read = (raw: string | null, name: string) => {
