@@ -1627,16 +1627,6 @@
       "issue": 3524
     },
     {
-      "owner": "w/3547-rg-w257",
-      "paths": [
-        "scripts/work-status.ts",
-        "lib/work-status.ts",
-        "test/work-status.test.ts",
-        "test/work-status-conditional.test.ts"
-      ],
-      "issue": 3547
-    },
-    {
       "owner": "w/3283-rg-w150",
       "paths": [
         "scripts/board-mirror.ts",
@@ -1682,6 +1672,26 @@
         ".claude/commands/work-loop.md"
       ],
       "issue": 3512
+    },
+    {
+      "owner": "w/3547-rg-w257",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3547
+    },
+    {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
     }
   ]
 }
