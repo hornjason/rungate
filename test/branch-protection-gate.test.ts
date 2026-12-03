@@ -49,7 +49,7 @@
  */
 import { describe, test, expect, afterAll } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 
@@ -1410,6 +1410,10 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     "continue-on-error added": GENERATED_SECURITY_REVIEW.replace("    runs-on:", "    continue-on-error: true\n    runs-on:"),
     "a step condition added": GENERATED_SECURITY_REVIEW.replace("      - uses: github/codeql-action/analyze", "      - if: false\n        uses: github/codeql-action/analyze"),
     "the merge_group trigger removed": GENERATED_SECURITY_REVIEW.replace(/^ {2}merge_group:\n/m, ""),
+    "a quoted job condition added": GENERATED_SECURITY_REVIEW.replace("    runs-on:", "    'if': false\n    runs-on:"),
+    "a multi-space step condition added": GENERATED_SECURITY_REVIEW.replace("      - uses: github/codeql-action/analyze", "      -   if: false\n        uses: github/codeql-action/analyze"),
+    "a merge_group branch filter added": GENERATED_SECURITY_REVIEW.replace(/^ {2}merge_group:\n/m, "  merge_group:\n    branches: [main]\n"),
+    "the CodeQL language matrix changed": GENERATED_SECURITY_REVIEW.replace("- language: javascript-typescript", "- language: python"),
     "the job renamed": GENERATED_SECURITY_REVIEW.replace(/^ {2}analyze:$/m, "  scan:"),
   };
   for (const [name, text] of Object.entries(HAND_EDITS)) {
@@ -1424,6 +1428,12 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
       }
     });
   }
+
+  test("a dangling security-review.yml symlink is UNMEASURED, not an absent pass", () => {
+    const root = project({ ".github/workflows/keep": "x" });
+    symlinkSync(join(root, "nowhere"), join(root, ".github", "workflows", "security-review.yml"));
+    expect(readSecurityPass(root).unmeasured).toContain("could not be read");
+  });
 
   test("CONTROL: the file as the scaffold writes it (stamped, custom runner and branches) is recognised, and so is this repo's own", () => {
     const stamped = "# generated-sha: df8dfeb9ed518ead\n" + buildSecurityReviewWorkflow({

@@ -88,13 +88,13 @@
  * check certifying the exact thing it exists to find.
  */
 
-import { readFileSync, readdirSync, statSync } from "fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
 
 import { createGitHubClient, parseOwnerRepo, type GitHubClient } from "./github";
 import { AI_REVIEW_THREADS_STEP_ID } from "./scaffold/ai-review-step";
 import { resolveConfig } from "./config-loader";
-import { CODEQL_RESULT_CHECK, SECURITY_REVIEW_JOB, SECURITY_REVIEW_WORKFLOW_FILE, codeqlEnabled } from "./scaffold/security-review-workflow";
+import { CODEQL_LANGUAGES, CODEQL_RESULT_CHECK, SECURITY_REVIEW_JOB, SECURITY_REVIEW_WORKFLOW_FILE, codeqlEnabled } from "./scaffold/security-review-workflow";
 import { originSlug } from "./verified-push";
 
 // ── Facts ───────────────────────────────────────────────
@@ -1219,13 +1219,17 @@ export function unrecognisedSecurityWorkflow(text: string): string | null {
     for (let i = pr + 1; i < lines.length && /^( {3,}\S|\s*#|\s*$)/.test(lines[i]); i++) if (!/^\s*(#|$)/.test(lines[i])) block.push(lines[i].trim());
     if (block.length !== 1 || block[0] !== "types: [opened, synchronize, reopened, edited]") missing.push("the generated `pull_request:` block (types: [opened, synchronize, reopened, edited] and nothing else)");
   }
-  if (!has(/^ {2}merge_group:\s*$/)) missing.push("a `merge_group:` trigger");
+  const mg = lines.findIndex(l => /^ {2}merge_group:\s*$/.test(l));
+  if (mg < 0) missing.push("a `merge_group:` trigger");
+  else if (lines.slice(mg + 1).find(l => !/^\s*(#|$)/.test(l))?.match(/^ {3,}\S/)) missing.push("a `merge_group:` trigger with no filter (the generated file has none)");
   if (!has(new RegExp(`^ {2}${SECURITY_REVIEW_JOB}:\\s*$`))) missing.push(`the \`${SECURITY_REVIEW_JOB}:\` job`);
   if (!has(/^\s*- uses: github\/codeql-action\/init@\S+/)) missing.push("the codeql-action/init step");
   if (!has(/^\s*- uses: github\/codeql-action\/analyze@\S+/)) missing.push("the codeql-action/analyze step");
+  const languages = lines.flatMap(l => { const m = l.match(/^\s*- language: (\S+)\s*$/); return m ? [m[1]] : []; });
+  if (languages.join(",") !== CODEQL_LANGUAGES.join(",")) missing.push("the generated CodeQL `language:` matrix rows");
   // A filter or a condition can make the check skip a pull request, so the
   // required `CodeQL` result would never report there.
-  const forbidden = lines.filter(l => /^\s*(- )?(paths|paths-ignore|branches-ignore|if|continue-on-error)\s*:/.test(l)).map(l => l.trim().replace(/^- /, "").split(":")[0]);
+  const forbidden = lines.filter(l => /^\s*(-\s+)?["']?(paths|paths-ignore|branches-ignore|if|continue-on-error)["']?\s*:/.test(l)).map(l => l.trim().replace(/^-\s+/, "").split(":")[0].replace(/["']/g, ""));
   const problems = [
     ...missing.map(m => `lacks ${m}`),
     ...[...new Set(forbidden)].map(k => `carries a \`${k}:\` key the generated file never has`),
@@ -1246,7 +1250,7 @@ export function readSecurityPass(root: string): SecurityPassReading {
   const wf = join(root, ".github", "workflows", SECURITY_REVIEW_WORKFLOW_FILE);
   let fileExists = false;
   try {
-    statSync(wf);
+    lstatSync(wf); // lstat: a dangling symlink exists, and is then unreadable, not absent
     fileExists = true;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { present: false, unmeasured: `${wf} could not be examined — ${(e as Error).message}` };
