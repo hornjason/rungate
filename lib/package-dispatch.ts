@@ -20,7 +20,7 @@
  * until one is published. Publishing a package is adding its row here.
  */
 import { spawnSync } from "child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { CLI_COMMANDS, type CliCommand } from "./cli-commands";
@@ -83,7 +83,8 @@ export interface ForwardOptions {
  * generated workflow calls from is exactly that. So it runs in a scratch
  * directory holding `{}`; the command itself runs where the consumer is, with
  * every argument untouched, because the package's own bin defaults its project
- * root to that directory.
+ * root to that directory. The consumer's `.npmrc` and `bunfig.toml` are copied
+ * into the scratch directory so a private registry resolves in both steps.
  */
 export function forwardCommand(name: string, args: string[], opts: ForwardOptions): number | null {
   const pkg = forwardTarget(name, opts.table, opts.splitOut);
@@ -94,6 +95,11 @@ export function forwardCommand(name: string, args: string[], opts: ForwardOption
   let fetched: number;
   try {
     writeFileSync(join(scratch, "package.json"), "{}\n");
+    // The registry and its credentials come from the consumer's own config; a
+    // scratch directory without it would fail a package `bun x` can fetch.
+    for (const rc of [".npmrc", "bunfig.toml"]) {
+      if (existsSync(rc)) copyFileSync(rc, join(scratch, rc));
+    }
     fetched = run([process.execPath, "info", spec, "version"], scratch);
   } finally {
     rmSync(scratch, { recursive: true, force: true });

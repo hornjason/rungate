@@ -16,7 +16,7 @@ import { fileURLToPath } from "url";
 import { CLI_COMMANDS, UNKNOWN_COMMAND_EXIT, helpText, runCommandScript } from "../lib/cli-commands";
 import { harnessVersionLine } from "../lib/harness-identity";
 import { readBoundaryTable } from "../lib/package-boundaries";
-import { forwardCommand } from "../lib/package-dispatch";
+import { SPLIT_OUT_PACKAGES, forwardCommand } from "../lib/package-dispatch";
 import { INCOMPLETE_INSTALL_EXIT, incompleteInstallMessage, missingDependencies } from "../lib/install-integrity";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -72,8 +72,10 @@ if (rest.some(a => a === "--help" || a === "-h")) {
 // A command a split-out package owns runs from that package, at this version
 // (#3476, ADR-039). After `--help`, which answers from this registry, and before
 // the install check, because the script may no longer be in this package.
-// Nothing forwards until a package is published (`SPLIT_OUT_PACKAGES`).
-{
+// Nothing forwards until a package is published (`SPLIT_OUT_PACKAGES`), and the
+// table is read only then: the read throws on a damaged install, and that case
+// belongs to the install check below.
+if (Object.keys(SPLIT_OUT_PACKAGES).length > 0) {
   const pkg = await import(join(PACKAGE_ROOT, "package.json"), { with: { type: "json" } });
   const forwarded = forwardCommand(name, rest, {
     version: (pkg.default ?? pkg).version,

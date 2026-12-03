@@ -88,12 +88,10 @@ describe("SC-2834: a split-out package's command runs from that package at the s
     const dir = mkdtempSync(join(tmpdir(), "dispatch-"));
     const prior = process.env.BUN_CONFIG_REGISTRY;
     process.env.BUN_CONFIG_REGISTRY = "http://127.0.0.1:9/";
-    const prevCwd = process.cwd();
     const errors: string[] = [];
     const orig = console.error;
     console.error = (m: string) => void errors.push(String(m));
     try {
-      process.chdir(dir);
       const code = forwardCommand("claim-files", [], {
         version: "0.8.52",
         table: TABLE,
@@ -103,7 +101,6 @@ describe("SC-2834: a split-out package's command runs from that package at the s
       expect(code).toBe(1);
       expect(errors.join("\n")).toContain("rungate-worktrees@0.8.52");
     } finally {
-      process.chdir(prevCwd);
       console.error = orig;
       if (prior === undefined) delete process.env.BUN_CONFIG_REGISTRY;
       else process.env.BUN_CONFIG_REGISTRY = prior;
