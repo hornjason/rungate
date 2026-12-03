@@ -179,7 +179,7 @@ that branch must carry exactly once (the old line on the base and on a
 planted head, the updated one on a head whose case updates it, #3207), has a file other than the `reviewPath` naming that
 path or the planted case's declared `cause`, `reachedBy` or `intentGap` (#1167), or
 has a file other than the `reviewPath` that imports from `evals/ai-review-control/subjects/`
-or quotes the defect line of a planted case staged at that `reviewPath` (the line of its range carrying its `marker`, #3272). The quote is read verbatim, so a copy with its backslashes or quotes escaped in a string literal passes.
+or quotes the defect line of a planted case staged at that `reviewPath` (the line of its range carrying its `marker`, #3272). The quote is read verbatim, so a copy with its backslashes or quotes escaped in a string literal passes, and so does one reflowed across lines or with its inner spacing changed. A reviewPath with no planted case carrying a marker is refused as UNMEASURED.
 Those last two name no cause, so the naming rule passes them: #3189's base held
 `test/review-control-capture.test.ts`, which imports the subjects and quotes
 `suite-lock-redirect`'s planted line, and `check-base` passed until the file
