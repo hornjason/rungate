@@ -1258,6 +1258,18 @@
         ".github/workflows/brief-evals.yml"
       ],
       "issue": 3361
+    },
+    {
+      "owner": "w/3117-rg-w168",
+      "paths": [
+        "lib/adoption-issues.ts",
+        "scripts/adoption-issues.ts",
+        "lib/cli-commands.ts",
+        ".claude/rules/commands-routing.md",
+        "package.json",
+        "test/adoption-issues.test.ts"
+      ],
+      "issue": 3117
     }
   ]
 }
