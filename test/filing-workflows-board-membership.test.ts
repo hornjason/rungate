@@ -19,10 +19,22 @@ const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 
 type Step = { name?: string; run?: string; env?: Record<string, string> };
 
+/** Drop a trailing shell comment: `#` after whitespace (or at the start), followed by space or end, outside quotes. */
+function stripComment(line: string): string {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) { if (c === quote) quote = ""; continue; }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    if (c === "#" && (i === 0 || /\s/.test(line[i - 1])) && (i + 1 === line.length || /\s/.test(line[i + 1]))) return line.slice(0, i);
+  }
+  return line;
+}
+
 /** A step's commands: shell comments (whole-line and trailing) dropped, continuations joined (a commented-out command runs nothing). */
 function commandText(step: Step): string {
   // Strip comments first (a comment ending in a backslash does not continue), then join continuations.
-  const lines = String(step.run ?? "").split("\n").map(l => l.replace(/(^|\s)#(\s.*)?$/, ""));
+  const lines = String(step.run ?? "").split("\n").map(l => stripComment(l));
   return lines.join("\n").replace(/\\\n/g, " ");
 }
 
@@ -98,6 +110,9 @@ describe("#3453: every workflow step this census recognises as a filer (named ru
     // an issue reference like #3453 is not a comment: the filing after it is still seen
     const ref: Step = { name: "ref", run: "echo filing for #3453 && gh issue create --title t --body b" };
     expect(unmemberedFilings({ j: { steps: [ref] } }, "w.yml")).toEqual(["w.yml: ref"]);
+    // a '#' inside a quoted argument is not a comment: the --write after it is still seen
+    const quoted: Step = { name: "q", run: 'bunx rungate@1 plan-issues --decompose "scope # a" --repo r --write' };
+    expect(unmemberedFilings({ j: { steps: [quoted] } }, "w.yml")).toEqual(["w.yml: q"]);
     // the job's own token cannot write a project
     expect(unmemberedFilings({ j: { steps: [filing, { ...member, env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" } }] } }, "w.yml")).toEqual(["w.yml: file"]);
   });
