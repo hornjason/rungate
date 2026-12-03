@@ -1949,6 +1949,16 @@
         "docs/adr/ADR-036-flow.html"
       ],
       "issue": 3290
+    },
+    {
+      "owner": "w/3598-rg-w287",
+      "paths": [
+        "scripts/hand-edits.ts",
+        "test/hand-edits-script.test.ts",
+        ".github/workflows/board-conformance.yml",
+        "test/board-conformance-job.test.ts"
+      ],
+      "issue": 3598
     }
   ]
 }
