@@ -1182,10 +1182,12 @@ view.sections.ready = readySection(refusal);
 const gateExit = gateExitCode(refusal, { short: EXIT_READY_SHORT, unmeasured: EXIT_READY_UNMEASURED });
 view.run = { exit: gateExit, reason: refusal?.why ?? null };
 if (JSON_MODE) {
-  jsonWritten = true;
   // Awaited: the gate below may `process.exit`, and Bun truncates piped
   // stdout at 64 KB when it exits right after an unawaited large write.
   await Bun.write(Bun.stdout, statusJson(view) + "\n");
+  // Set only once the write succeeded: a write that rejects reaches the handler,
+  // whose ended() then still writes the object (exit 1) instead of finding it "written".
+  jsonWritten = true;
   console.log = console.error;
 }
 if (refusal?.verdict === "REFUSE") {
