@@ -7901,10 +7901,25 @@ export function buildReviewRunScript(version: string, depth: ReviewDepthDecision
   // The measured overshoot. `base-action/src/run-claude-sdk.ts` at the pinned
   // SHA writes the execution file at `:222` and only then throws at `:249`
   // when `subtype === "success" && !is_error && num_turns > maxTurns` — so a
-  // result message saying `success` inside a run whose action FAILED is the
-  // action rejecting a review the CLI completed. Three runs tonight: 54, 51
+  // result message saying `success` and `is_error: false` inside a run whose
+  // action FAILED is the action rejecting a review the CLI completed. Three runs tonight: 54, 51
   // and 52 turns against 50.
   //
+  // #3240: a result reading `subtype: "success"` WITH `is_error: true` is the
+  // action reporting that the reviewer failed (run 40779361533: the Vertex
+  // grant was gone and the run took 18 seconds). The turn accounting above
+  // requires `!is_error`, so that run is not it, and a sentence blaming the
+  // turn budget sends the reader to the wrong lever.
+  const pendingActionError =
+    `The review action (#631) did not complete, and its execution file ` +
+    `reports a result of subtype success with is_error true: the action ` +
+    `reported the reviewer's run as FAILED. That is not the turn budget — ` +
+    `the action's turn accounting only rejects a run that is NOT an error — ` +
+    `so raising the turn budget will not help. Read the execution file's ` +
+    `result text and the action's own log for the error it reported; a ` +
+    `credential or cloud-permission failure is the usual cause. This check ` +
+    `is UNMEASURED, not a passing review.`;
+
   // A text read of a JSON document, for the reason the success branch gives:
   // a runner is not guaranteed `jq`, and a false match here costs a different
   // sentence rather than a different verdict.
@@ -9095,7 +9110,14 @@ elif [ -s "\${${AI_REVIEW_EXECUTION_FILE_VAR}:-}" ]; then
   # \`"subtype": "success"\` inside a run whose ACTION failed is the action
   # rejecting a review the CLI completed, which at the pinned SHA is the turn
   # accounting in base-action/src/run-claude-sdk.ts:244-250.
-  if grep -qE '"subtype"[[:space:]]*:[[:space:]]*"success"' "\${${AI_REVIEW_EXECUTION_FILE_VAR}}"; then
+  #
+  # #3240: \`is_error\` is read in the SAME result object as the subtype. The
+  # file is flattened to one line, and \`[^{}]*\` between the two keys keeps
+  # the match inside one object, so a tool result's own \`is_error\` elsewhere
+  # in the file cannot stand for the result's. Either key order matches.
+  if [ -n "$(tr -d '\\n' < "\${${AI_REVIEW_EXECUTION_FILE_VAR}}" | grep -E '"subtype"[[:space:]]*:[[:space:]]*"success"[^{}]*"is_error"[[:space:]]*:[[:space:]]*true|"is_error"[[:space:]]*:[[:space:]]*true[^{}]*"subtype"[[:space:]]*:[[:space:]]*"success"')" ]; then
+    route="${pendingActionError}"
+  elif grep -qE '"subtype"[[:space:]]*:[[:space:]]*"success"' "\${${AI_REVIEW_EXECUTION_FILE_VAR}}"; then
     route="${pendingRejected}"
   else
     route="${pendingExecuted}"
