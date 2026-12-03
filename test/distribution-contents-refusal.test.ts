@@ -433,7 +433,7 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
   });
 
   /** Run the rollback job's own `run:` body under bash against a fake `npm`/`node` registry. */
-  function runRollback(opts: { version: string; latest: string; versions: string[]; tagTakes?: boolean; npmVersion?: string }) {
+  function runRollback(opts: { version: string; latest: string; versions: string[]; tagTakes?: boolean; npmVersion?: string; refused?: string[] }) {
     const job = jobText(readYml(), "rollback");
     const body = job.split(/\n {8}run: \|\n/)[1];
     expect(body, "the rollback step has no run: block").toBeTruthy();
@@ -455,8 +455,9 @@ case "$1" in
   view) case "$3" in
           dist-tags.latest) cat "${state}" ;;
           versions) echo '${JSON.stringify(opts.versions)}' ;;
+          dist-tags) echo '${JSON.stringify(Object.fromEntries((opts.refused ?? []).map((v) => ["refused-" + v.replace(/\./g, "-"), v])))}' ;;
         esac ;;
-  dist-tag) ${opts.tagTakes === false ? "true" : `echo "\${3#rungate@}" > "${state}"`} ;;
+  dist-tag) if [ "$4" = latest ]; then ${opts.tagTakes === false ? "true" : `echo "\${3#rungate@}" > "${state}"`}; fi ;;
 esac
 `,
       { mode: 0o755 },
@@ -479,6 +480,22 @@ esac
     // Numeric, not lexical: 0.8.10 is above 0.8.9.
     const numeric = runRollback({ version: "0.8.11", latest: "0.8.11", versions: ["0.8.9", "0.8.10", "0.8.11"] });
     expect(numeric.calls).toContain("npm dist-tag add rungate@0.8.10 latest");
+  }, 60_000);
+
+  test("a version already refused is never the rollback target, and a rollback records its own refusal", () => {
+    // The pair varies only the refused tag: 0.8.53 was refused by an earlier rollback, so 0.8.52 is the target.
+    const skip = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.52", "0.8.53", "0.8.54"], refused: ["0.8.53"] });
+    expect(skip.status, skip.out).toBe(0);
+    expect(skip.calls).toContain("npm dist-tag add rungate@0.8.52 latest");
+    expect(skip.calls).not.toContain("rungate@0.8.53 latest");
+    const plain = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.52", "0.8.53", "0.8.54"] });
+    expect(plain.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
+    // The rollback writes the tag the next run reads.
+    expect(plain.calls).toContain("npm dist-tag add rungate@0.8.54 refused-0-8-54");
+    // Every earlier version refused: nothing to roll back to, no write.
+    const none = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.53", "0.8.54"], refused: ["0.8.53"] });
+    expect(none.status).toBe(1);
+    expect(none.calls).not.toContain("dist-tag add");
   }, 60_000);
 
   test("a latest newer than the mismatched version is not moved, and a tag that never moves is UNMEASURED, not done", () => {
