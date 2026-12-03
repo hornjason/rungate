@@ -78,7 +78,7 @@ describe("#3453: every workflow step this census recognises as a filer (named ru
     expect(filers).toContain("criterion-label.yml");
   });
 
-  test("no committed workflow files an issue with no membership step after it", () => {
+  test("no committed workflow step the census recognises as a filer lacks a membership step after it", () => {
     const bad = parsed.flatMap(p => unmemberedFilings(p.doc.jobs, p.file));
     expect(bad, `filed issues reach no board: ${bad.join("; ")}`).toEqual([]);
   });
