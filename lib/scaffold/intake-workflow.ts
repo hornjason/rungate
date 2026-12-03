@@ -154,13 +154,21 @@ if [ -s "$dir/merged-updates.unmeasured" ]; then
   echo "::warning::UNMEASURED — the merged update pull requests were not fully read: $(tr '\\n' ' ' < "$dir/merged-updates.unmeasured"). This is not zero updates."
 fi
 if gh issue list --state open --author "${author}" --search "Dependency Dashboard in:title" --limit 1 \\
-    --json number,title,body > "$dir/dashboard.json" && [ "$(jq length "$dir/dashboard.json")" -gt 0 ]; then
-  jq -r '.[0].number' "$dir/dashboard.json" > "$dir/dashboard-number.txt"
-  jq -r '.[0].body' "$dir/dashboard.json" > "$dir/dashboard.md"
-  echo "Dependency Dashboard: #$(cat "$dir/dashboard-number.txt")"
+    --json number,title,body > "$dir/dashboard.json"; then
+  if [ "$(jq length "$dir/dashboard.json")" -gt 0 ]; then
+    jq -r '.[0].number' "$dir/dashboard.json" > "$dir/dashboard-number.txt"
+    jq -r '.[0].body' "$dir/dashboard.json" > "$dir/dashboard.md"
+    echo "Dependency Dashboard: #$(cat "$dir/dashboard-number.txt")"
+  else
+    # Read, and empty: the repository has no Dashboard to post to. The reading
+    # goes to the job summary, and the window advances.
+    echo "dashboard: no open Dependency Dashboard issue by ${author} exists" | tee "$dir/dashboard.unmeasured"
+    echo "::warning::UNMEASURED — no Dependency Dashboard issue was found, so there is nowhere to post the week's comment."
+  fi
 else
-  echo "dashboard: UNMEASURED — no open Dependency Dashboard issue by ${author} could be read" | tee "$dir/dashboard.unmeasured"
-  echo "::warning::UNMEASURED — no Dependency Dashboard issue was found, so there is nowhere to post the week's comment."
+  # Not read: that is not an absent Dashboard. Red the run so the window is read again.
+  echo "dashboard: UNMEASURED — gh could not list the Dependency Dashboard issue" | tee "$dir/dashboard.unmeasured" >> "$dir/merged-updates.unmeasured"
+  echo "::warning::UNMEASURED — the Dependency Dashboard could not be read, so the week's comment cannot be posted; the run will fail so the window is read again."
 fi
 `;
 }

@@ -257,7 +257,16 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
       expect(r.status).toBe(0);
       expect(r.read("merged-updates.unmeasured")).toContain("UNMEASURED");
       expect(r.read("dashboard.unmeasured")).toContain("UNMEASURED");
-      expect(r.out).toMatch(/::warning::UNMEASURED — no Dependency Dashboard/);
+      expect(r.read("merged-updates.unmeasured"), "a failed Dashboard read reds the run: it is not an absent Dashboard").toContain("dashboard: UNMEASURED");
+      expect(r.out).toMatch(/::warning::UNMEASURED — the Dependency Dashboard could not be read/);
+    });
+
+    test("a Dashboard that was read and is absent goes to the job summary and does not red the run", () => {
+      const r = exec(buildDependencyInputsScript("renovate[bot]"), { gh: `case "$*" in *"run list"*) exit 0;; *) echo '[]';; esac` });
+      expect(r.status).toBe(0);
+      expect(r.read("dashboard.unmeasured")).toContain("no open Dependency Dashboard");
+      expect(r.read("merged-updates.unmeasured")).toBe("");
+      expect(r.out).toMatch(/::warning::UNMEASURED — no Dependency Dashboard issue was found/);
     });
 
     test("the merged-since window starts at the newest scheduled or dispatched success, never a push run's", () => {
