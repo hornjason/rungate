@@ -20,7 +20,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { DEFAULT_TEST_COMMAND, agentTestCommand, testCommandDecision } from "../lib/test-command";
-import { createCiWorkflows, generateAgentsMdContent } from "../lib/scaffold/steps";
+import { createCiWorkflows, generateAgentsMdContent, injectEnvironmentSection } from "../lib/scaffold/steps";
 import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
 import { readFileSync } from "fs";
 
@@ -162,6 +162,20 @@ describe("#2707: the Rules line follows dev.agentTestCmd, and CI keeps the full 
     expect(md, "the Commands table stopped naming the full suite").toContain("| Test | `bun test --bail` |");
   });
 
+  test("prose: guidance renders with no code span (#3154)", () => {
+    const root = project({ testCmd: "bun test", agentTestCmd: "prose: your changed files, then the census line" });
+    const md = generateAgentsMdContent(root, "code", []);
+    expect(md).toContain("run the tests your change touches: your changed files, then the census line. Show real output");
+    expect(md).not.toContain("prose:");
+  });
+
+  test("a bare prose: value is unset, not an empty guide or a code span (#3154)", () => {
+    for (const bare of ["prose:", "prose:   "]) {
+      const md = generateAgentsMdContent(project({ testCmd: "bun test", agentTestCmd: bare }), "code", []);
+      expect(md, JSON.stringify(bare)).toContain(FULL_RULE("bun test"));
+    }
+  });
+
   test("unset: the Rules line is today's, word for word", () => {
     const root = project({ testCmd: "bun test --bail" });
     expect(agentTestCommand(root)).toBeNull();
@@ -176,5 +190,36 @@ describe("#2707: the Rules line follows dev.agentTestCmd, and CI keeps the full 
       expect(agentTestCommand(root), JSON.stringify(blank)).toBeNull();
       expect(generateAgentsMdContent(root, "code", [])).toContain(FULL_RULE("bun test"));
     }
+  });
+});
+
+/**
+ * #3154: rungate's own AGENTS.md told its agents to run the full suite while
+ * `.claude/rules/self-referential-tests.md` forbids a bare full run. The key
+ * #2707 added was never set in rungate's own config, so the generated line
+ * stayed the full-suite one. This reads the repository itself, not a fixture:
+ * the property is about THIS config and THIS generated file.
+ */
+describe("#3154: rungate's own config sets dev.agentTestCmd, and AGENTS.md follows it", () => {
+  const repoRoot = join(import.meta.dir, "..");
+
+  test("the config names a targeted command, and the generated Rules line is the targeted one", () => {
+    const agentCmd = agentTestCommand(repoRoot);
+    expect(agentCmd, "dev.agentTestCmd is unset in .claude/rungate/config.json").not.toBeNull();
+    const agentsMd = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
+    expect(agentsMd).not.toContain("Run full test suite");
+    expect(agentCmd).toStartWith("prose:");
+    const line = agentsMd.split("\n").find((l) => l.includes("run the tests your change touches"));
+    expect(line, "the targeted Rules line is missing").toBeDefined();
+    expect(line, "the guidance is prose; a code span would be pasted into a shell").toContain("scripts/census-routing.ts prints");
+    expect(line!.split("CI's")[0], "no code span before the CI sentence").not.toContain("`");
+    expect(agentsMd, "a Dev header with nothing under it").not.toMatch(/\*\*Dev:\*\*\n\n##/);
+  });
+
+  test("a dev block holding only agentTestCmd writes no Environment section", () => {
+    const root = project({ agentTestCmd: "bun test x" });
+    writeFileSync(join(root, "AGENTS.md"), "# t\n\n## Workflow\n- x\n");
+    injectEnvironmentSection(root, []);
+    expect(readFileSync(join(root, "AGENTS.md"), "utf8")).not.toContain("## Environment");
   });
 });

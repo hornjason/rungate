@@ -33,6 +33,7 @@ import {
   AI_REVIEW_RUNS,
   AI_REVIEW_RETRY_SLOT,
 } from "../lib/scaffold/ai-review-step";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 import {
   AI_REVIEW_FINDING_FIELDS,
   readAiReviewChangedFiles,
@@ -376,7 +377,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     // above: the census over the generator's source holds the literal at its
     // own declaration and nothing else. This count is the weaker claim and
     // moves whenever a real consumer is added or removed.
-    const source = readFileSync(join(REPO_ROOT, "lib/scaffold/ai-review-step.ts"), "utf-8");
+    const source = closureText();
     expect(
       source.split(`"${AI_REVIEW_CHANGED_FILES_BASENAME}"`).length - 1,
       "the basename is written as a literal somewhere other than its own constant, " +
@@ -392,7 +393,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     const bindings = JOB.split(`${AI_REVIEW_CHANGED_FILES_PATH_VAR}: `).length - 1;
     expect(
       bindings,
-      "the env bindings for the list no longer number six plus one per run, one for the spare (CRC-B14) and one for its decide step. " +
+      "the env bindings for the list no longer number six plus one per run, one for the spare (CRC-B14), one for its decide step and one for the prompt step (#3273). " +
         "The consumers are `ai-review-changed-files` (writes it), " +
         "`ai-review-carry` (decides `review_scope` from it, #1600), each " +
         "run of `ai-review-action` (the reviewer is handed the path in its " +
@@ -403,17 +404,21 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
         "#3253). If you added or removed a consumer, update this number and " +
         "name it in the comment above; if you did not, a binding has gone " +
         "missing and a step is about to read a path nothing set.",
-    ).toBe(6 + AI_REVIEW_RETRY_SLOT + 1);
+    ).toBe(6 + AI_REVIEW_RETRY_SLOT + 2);
     // And the prompt's own mention, asserted separately rather than folded
     // into the count above: the reviewer cannot read an environment variable
     // (`--allowedTools Read,Grep,Glob,Write`), so the path has to be in the
     // text. See `test/ai-review-prompt-paths.test.ts`.
-    // One prompt per run (#2667).
+    // One prompt for every run (#3273): the prompt step writes it, with the
+    // path as a placeholder its `env:` fills, and the spare's decide script
+    // carries its own copy of the text. Each copy names the placeholder twice:
+    // once in the text and once in the line that substitutes it. Before #3273
+    // each run carried the text.
     expect(
-      JOB.split(AI_REVIEW_CHANGED_FILES_BASENAME).length - 1 - bindings,
+      JOB.split(`@@${AI_REVIEW_CHANGED_FILES_PATH_VAR}@@`).length - 1,
       "the reviewer's prompt no longer carries the changed-file list's path, " +
         "so a narrowed round has no list it can actually open",
-    ).toBe(AI_REVIEW_RUNS);
+    ).toBe(2 * 2);
     expect(AI_REVIEW_CHANGED_FILES_STEP_NAME.length).toBeGreaterThan(0);
   });
 
@@ -654,7 +659,7 @@ describe("#1357 / CF: the changed-files step writes each changed file's line cou
   });
 
   test("CF-13: the writer and the adjudicator name one file, by one constant", () => {
-    const source = readFileSync(join(REPO_ROOT, "lib/scaffold/ai-review-step.ts"), "utf-8");
+    const source = closureText();
     expect(source.split(`"${AI_REVIEW_LINE_COUNTS_BASENAME}"`).length - 1).toBe(1);
     const binding =
       `${AI_REVIEW_LINE_COUNTS_PATH_VAR}: ` +

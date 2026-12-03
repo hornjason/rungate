@@ -1173,6 +1173,23 @@
       "issue": 3227
     },
     {
+      "owner": "w/3191-rg-w144",
+      "paths": [
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/ai-review-untrusted-restore.test.ts",
+        "test/ai-review-rounds-step.test.ts",
+        "test/ai-review-changed-files-step.test.ts",
+        "test/ai-review-carry-forward.test.ts",
+        "test/ai-review-scaffold.test.ts",
+        "test/ai-review-findings.test.ts",
+        ".claude/ai-review-surface-ratchet.json",
+        "test/helpers/ai-review-scaffold-modules.ts"
+      ],
+      "issue": 3191
+    },
+    {
       "owner": "w/3247-rg-w147",
       "paths": [
         "templates/process/work-loop.md",
@@ -1229,6 +1246,37 @@
       "issue": 3204
     },
     {
+      "owner": "w/3449-rg-w162",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "lib/github.ts",
+        "scripts/github-op.ts",
+        "test/issue-filing-gate.test.ts",
+        "test/github-op.test.ts",
+        "test/github-create-gated.test.ts",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3449
+    },
+    {
+      "owner": "w/3273-rg-w165",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/finding-population.test.ts",
+        "test/ai-review-prompt-paths.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-verdict-contract.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-diff-scope.test.ts",
+        "test/ai-review-restored-paths-prompt.test.ts",
+        "test/ai-review-workflow-size.test.ts",
+        "test/ai-review-changed-files-step.test.ts",
+        "test/prompt-audit-lens.test.ts"
+      ],
+      "issue": 3273
+    },
+    {
       "owner": "w/3436-rg-w161",
       "paths": [
         "docs/adr/ADR-041-fleet-init-and-rule-promotion.md"
@@ -1267,6 +1315,22 @@
         ".github/workflows/brief-evals.yml"
       ],
       "issue": 3361
+    },
+    {
+      "owner": "w/2951-rg-w141",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "scripts/board-conformance.ts",
+        "scripts/board-snapshot.ts",
+        "scripts/check-state-claims.ts",
+        "scripts/status-view.ts",
+        "test/issue-decomposition.test.ts",
+        "test/board-conformance.test.ts",
+        "test/board-snapshot.test.ts",
+        "test/check-state-claims.test.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 2951
     }
   ]
 }
