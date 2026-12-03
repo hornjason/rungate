@@ -235,6 +235,8 @@ describe("#2490: rungate criterion-successor, end to end over a real spec", () =
     const variants = [
       SPEC.replace("| **Phase 1** | TST-1, TST-2 |", "| **Phase 1** | TST-2 |").replace("| **Phase 2** | TST-3 |", "| **Phase 2** | TST-1, TST-3 |"),
       SPEC.replace("the first thing a consumer can observe is true", "the first thing, reworded on main, is true"),
+      // #3557: the body's "How we will know" depends on `needs:`, so a kind main changed is stale too.
+      SPEC.replace("- [ ] TST-1: the first thing a consumer can observe is true", "- [ ] TST-1: the first thing a consumer can observe is true\n      needs: run"),
     ];
     for (const mainSpec of variants) {
       const { api, created } = gh({ mainSpec });

@@ -92,6 +92,8 @@ export interface Successor {
   milestone: SuccessorMilestone;
   /** The tree's reading, kept so the default branch can be compared with it (#3350). */
   criterionText: string;
+  /** The criterion's `needs:` kind, which decides what "How we will know" asks for. */
+  needs: string | null;
   phase: string;
   prefix: string;
 }
@@ -226,6 +228,7 @@ export function planSuccessors(
       id,
       source: o.source,
       criterionText: criterion.text,
+      needs: criterion.needs,
       phase,
       prefix,
       title: successorTitle(id, criterion.text),
@@ -319,14 +322,15 @@ export function confirmOnDefaultBranch(plan: { file: Successor[]; leave: { id: s
       leave.push({ id: s.id, why: `ticked on the default branch in ${s.source}, after this tree was read` });
     } else if (
       there.text !== s.criterionText ||
+      (there.needs?.trim() ?? null) !== (s.needs?.trim() ?? null) ||
       placementsById(content).get(s.id)?.match(PHASE_VALUE)?.[1] !== s.phase ||
       boardDeclaration(content).settings.prefix !== s.prefix ||
       boardDeclaration(content).scope !== "active"
     ) {
-      // Placement, board prefix and wording are facts of the tree too: a
+      // Placement, board prefix, wording and the `needs:` kind are facts of the tree too: a
       // successor filed from them would land in a milestone, or carry words,
       // main no longer holds. Leave it; a run from a fresh tree files it.
-      leave.push({ id: s.id, why: `${s.source} on the default branch words or places it differently (phase, board.prefix, board scope or text), so this tree's reading is stale; run again from a current tree` });
+      leave.push({ id: s.id, why: `${s.source} on the default branch words or places it differently (phase, board.prefix, board scope, text or needs), so this tree's reading is stale; run again from a current tree` });
     } else {
       file.push(s);
     }
