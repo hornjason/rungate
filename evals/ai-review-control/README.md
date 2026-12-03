@@ -223,6 +223,11 @@ BODY="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.
   || { echo "no readable manifest for <subject> on origin/main" >&2; exit 1; }
 gh pr create --draft --base measurement/<n>-baseline \
   --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (#<n>)" --body "$BODY"
+
+# 4. remove the second worktree once the reading is taken (#3407). Steps 1-3
+#    only ever ADD one, so six were found leaked in $TMPDIR. Both commits are
+#    pushed, so nothing is lost; no --force, so git refuses if it is dirty.
+git worktree remove /tmp/m<n>
 ```
 
 ### What a `reviewPath` must be, and what it costs (#1513)

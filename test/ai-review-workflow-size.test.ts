@@ -357,7 +357,8 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildRetryDecideScript", script: buildRetryDecideScript() },
     ...Array.from({ length: AI_REVIEW_RETRY_SLOT }, (_, i) => ({
       name: `buildDriftScript (after run ${i + 1})`,
-      script: buildDriftScript(),
+      // #3448: the check after the spare (the last slot) says another thing.
+      script: buildDriftScript({ spareDecided: i + 1 === AI_REVIEW_RETRY_SLOT }),
     })),
     { name: "buildMergeDraftsScript", script: buildMergeDraftsScript(version) },
     { name: "buildVerifierEvidenceScript", script: buildVerifierEvidenceScript() },
