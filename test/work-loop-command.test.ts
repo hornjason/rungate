@@ -321,10 +321,10 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
 describe("#3512: step 4 defers to the Rules line, which names the one command to run", () => {
   const FULL = "bun test --bail";
   const BRANCHES: Array<{ branch: string; agentTestCmd: string | null; names: string }> = [
-    { branch: "default", agentTestCmd: null, names: "`" + FULL + "`" },
-    { branch: "agentTestCmd", agentTestCmd: "bun scripts/agent-test.ts", names: "`bun scripts/agent-test.ts`" },
-    { branch: "prose", agentTestCmd: "prose:the suites under test/foo/", names: "the suites under test/foo/" },
-    { branch: "bare prose", agentTestCmd: "prose:", names: "`" + FULL + "`" },
+    { branch: "default", agentTestCmd: null, names: "Run full test suite (`" + FULL + "`)" },
+    { branch: "agentTestCmd", agentTestCmd: "bun scripts/agent-test.ts", names: "touches (`bun scripts/agent-test.ts`)" },
+    { branch: "prose", agentTestCmd: "prose:the suites under test/foo/", names: "touches: the suites under test/foo/." },
+    { branch: "bare prose", agentTestCmd: "prose:", names: "Run full test suite (`" + FULL + "`)" },
   ];
   const step4 = () => {
     const command = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
@@ -337,6 +337,8 @@ describe("#3512: step 4 defers to the Rules line, which names the one command to
     expect(step4()).toContain("with the test command in AGENTS.md's Rules section");
     expect(step4()).not.toContain(FULL);
     expect(step4()).not.toContain("bun scripts/agent-test.ts");
+    // Any runner, with or without a code span: step 4 names none.
+    expect(step4()).not.toMatch(/\b(bun|npm|npx|pnpm|yarn|vitest|jest|pytest|cargo|go test)\b/);
   });
 
   for (const { branch, agentTestCmd, names } of BRANCHES) {
@@ -347,6 +349,7 @@ describe("#3512: step 4 defers to the Rules line, which names the one command to
         const rules = generateAgentsMd(scan).split("\n").filter(l => l.startsWith("- ") && /test/i.test(l) && /real output/i.test(l));
         expect(rules.length, "exactly one Rules line says what to run").toBe(1);
         expect(rules[0]).toContain(names);
+        expect(rules[0], "a bare `prose:` is never rendered as the thing to run").not.toContain("prose:");
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
