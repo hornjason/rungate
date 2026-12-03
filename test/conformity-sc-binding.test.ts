@@ -103,6 +103,9 @@ const CHECKED_SC_BASELINE = 261;
  *
  * 400 -> 420 on 2026-12-02 (#2923). Ticking CRC-B14 and SC-2831 took the live
  * count to 401; the halves now sum to 394 (150 + 244). 420 is 19 above 401.
+ * 400 -> 420 on 2026-12-02 (#2892). Ticking SC-2815, proved by
+ * `test/feature-map.test.ts`, took the live count to 401. The split's halves
+ * sum to 394 (150 + 244); 420 is 19 above the live 401, the same margin.
  * Ticking SC-2824 (#3114) took it to 402; 420 is 18 above.
  */
 const UNMATCHED_BACKSTOP = 420;

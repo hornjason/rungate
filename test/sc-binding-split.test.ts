@@ -687,11 +687,14 @@ const UNCLAIMED_RATCHET = 150;
 // reviewer run after one that failed before its first model call, proved by
 // running the generated decide and merge steps; a retry is a behaviour of the
 // generated job that no registered pattern expresses (2026-12-02).
-// 245: SC-2824 (#3114) ticked by `sync-sc-status --only SC-2824` — a pull
+// 245: SC-2815 (#2892) — the feature-map page's own test claims it; what it
+// proves is a rendered page and a refusal, which no registered pattern
+// expresses (2026-12-02).
+// 246: SC-2824 (#3114) ticked by `sync-sc-status --only SC-2824` — a pull
 // request that changes the rungate pin is completed with its re-scaffold, a
 // behaviour of a generated workflow's shell steps that no registered pattern
 // expresses; test/rungate-upgrade-workflow.test.ts executes them (2026-12-02).
-const CLAIMED_UNBINDABLE = 245;
+const CLAIMED_UNBINDABLE = 246;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
