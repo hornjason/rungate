@@ -1285,6 +1285,65 @@ export function citedLinePastEnd(
   return line > count ? { line, count } : null;
 }
 
+/**
+ * CRC-B4's mechanical pre-check (#3446): what the cited file at the reviewed
+ * head says about the identifiers a finding cites.
+ *
+ * `absent` only when the finding declared a usable list, the cited file was
+ * read, and NONE of the identifiers occurs in it. One that occurs keeps the
+ * finding where it was: this stage errs toward blocking, the direction
+ * CRC-B7 and #1357 set. `unmeasured` says why a declared list could not be
+ * judged (not a usable list, no checkout, an unreadable file), and an
+ * unmeasured finding is left as it is. `undeclared` is a finding that cites
+ * none, the common case, and says nothing.
+ *
+ * Present, never RIGHT: that a name occurs says nothing about whether the
+ * finding is correct. The search is over the cited file, as the population
+ * search is (`CitedLines`), so a finding about a name defined elsewhere
+ * should not list it; the prompt says so.
+ */
+export type CitedIdentifierReading =
+  | { kind: "undeclared" }
+  | { kind: "unmeasured"; why: string }
+  | { kind: "present"; counts: Record<string, number> }
+  | { kind: "absent"; file: string; counts: Record<string, number> };
+
+/** How many times `needle` occurs in `lines`, counted literally and across lines. */
+function occurrences(lines: readonly string[], needle: string): number {
+  let n = 0;
+  for (const line of lines) {
+    let at = line.indexOf(needle);
+    while (at !== -1) {
+      n++;
+      at = line.indexOf(needle, at + needle.length);
+    }
+  }
+  return n;
+}
+
+export function absentCitedIdentifiers(
+  finding: Record<string, unknown>,
+  citedLines: CitedLines | null,
+): CitedIdentifierReading {
+  const raw = finding[AI_REVIEW_FINDING_FIELDS.citedIdentifiers];
+  if (raw === undefined || raw === null) return { kind: "undeclared" };
+  const names = searchTerms(raw);
+  if (names === null) {
+    return {
+      kind: "unmeasured",
+      why: `${AI_REVIEW_FINDING_FIELDS.citedIdentifiers} is not 1 to ${POPULATION_SEARCH_MAX_TERMS} literal strings of ${POPULATION_SEARCH_TERM_MIN} to ${POPULATION_SEARCH_TERM_MAX} characters on one line`,
+    };
+  }
+  const file = finding[AI_REVIEW_FINDING_FIELDS.file];
+  if (typeof file !== "string" || file === "") return { kind: "unmeasured", why: "the finding names no cited file" };
+  if (citedLines === null) return { kind: "unmeasured", why: "no checkout was given, so the head could not be read" };
+  const lines = citedLines(file);
+  if (lines === null) return { kind: "unmeasured", why: `${JSON.stringify(file)} could not be read at the reviewed head` };
+  const counts: Record<string, number> = {};
+  for (const name of names) counts[name] = occurrences(lines, name);
+  return names.every(n => counts[n] === 0) ? { kind: "absent", file, counts } : { kind: "present", counts };
+}
+
 // `unlocatableBlockingFinding` lived here and is gone. It was #1204's
 // refusal predicate, and the merge with CRC-B7 retired the refusal; the
 // comparison it performed now happens inside `readPayload` against
@@ -1351,6 +1410,13 @@ export interface AiReviewFindingsReading {
    * were not read. `null` and `[]` are "not checked" and "checked, none".
    */
   pastEndReported: unknown[] | null;
+  /**
+   * CRC-B4 (#3446): blocking findings none of whose cited identifiers occurs in the
+   * cited file at the head — RECORDED, and still blocking (the head alone
+   * cannot tell a removed name from a hallucinated one). Absent on a reading built before the pre-check existed;
+   * `[]` is "checked, none".
+   */
+  identifierAbsentReported?: unknown[];
   /**
    * CRC-B7's tag for each entry of `reported`, BY PAYLOAD INDEX, or `null`
    * when there was no payload to tag.
@@ -2309,6 +2375,8 @@ export function readAiReviewFindings(
   const preExisting: unknown[] = [];
   // #1357, appended to by `readPayload` for `preExisting`'s reason.
   const pastEnd: unknown[] = [];
+  // CRC-B4 (#3446), appended to by `readPayload` for the same reason.
+  const identifierAbsent: unknown[] = [];
   // Appended to by `readPayload`, for the same reason `preExisting` is: the
   // entries belong to the reading its caller composes, and every early return
   // in there is a state in which the split had not happened yet.
@@ -2330,6 +2398,7 @@ export function readAiReviewFindings(
     citedLines,
     lineCounts.status === "MEASURED" ? lineCounts.counts : null,
     pastEnd,
+    identifierAbsent,
   );
   return {
     // #1883: carried on the reading so every later render counts by search.
@@ -2342,6 +2411,7 @@ export function readAiReviewFindings(
       lineCounts,
       lineCounts.status === "MEASURED" ? pastEnd : null,
     ),
+    identifierAbsentReported: identifierAbsent,
     suppressedReported: suppressed,
     suppressionReasons: suppression.reasons,
     suppressionUnmeasured: suppression.unmeasured,
@@ -2369,6 +2439,7 @@ function readPayload(
   citedLines: CitedLines | null = null,
   lineCounts: ReadonlyMap<string, number> | null = null,
   pastEnd: unknown[] = [],
+  identifierAbsent: unknown[] = [],
 ): AiReviewFindingsReading {
   if (raw === null) {
     return unmeasured(["FINDINGS_FILE_ABSENT"], ["no findings payload was produced"]);
@@ -2640,6 +2711,36 @@ function readPayload(
             `finding is right is not decided here — only that it cites nothing`,
         );
         return;
+      }
+      // CRC-B4's MECHANICAL pre-check (#3446): a finding none of whose cited
+      // identifiers occurs in the cited file at the head is about code that is
+      // not there (#1614's final round, `TRIGGER_NAME`). It is RECORDED with
+      // the identifier, the file and the count, and it still blocks (see the
+      // branch below for why). An unreadable head says UNMEASURED.
+      const identifiers = absentCitedIdentifiers(finding, citedLines);
+      if (identifiers.kind === "absent") {
+        // READ, NOT DEMOTED (review rounds 1-2 of #3457). The head alone cannot
+        // tell "the finding is about code that was never there" from "the
+        // finding is about code this pull request removed, renamed or failed to
+        // add": a finding about omitted code cites the missing name by design,
+        // and no wording test separates the two. Demoting needs the BASE
+        // version of the file, which the shallow checkout does not hold. Until
+        // then the finding is carried with its evidence and keeps blocking.
+        identifierAbsent.push(item);
+        const named = Object.entries(identifiers.counts)
+          .map(([name, count]) => `${JSON.stringify(name)}: ${count} occurrence(s)`)
+          .join(", ");
+        detail.push(
+          `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+            `reviewer read, and none of them is there. That is evidence, not a verdict: a finding ` +
+            `about removed or omitted code cites a name that is absent by design, so it still blocks`,
+        );
+      }
+      if (identifiers.kind === "unmeasured") {
+        detail.push(
+          `finding ${i} declares cited identifiers and the pre-check is UNMEASURED: ${identifiers.why}. ` +
+            `It keeps blocking: an unreadable head is not an absent identifier`,
+        );
       }
       // CRC-B4's verifier quorum does NOT appear here, and its absence is
       // the decision rather than an omission.
@@ -3111,6 +3212,8 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
     reading.pastEndReported === null
       ? `not checked (line counts ${reading.lineCounts.status})`
       : String(reading.pastEndReported.length);
+  const identifierAbsent =
+    reading.identifierAbsentReported === undefined ? "not checked" : String(reading.identifierAbsentReported.length);
   const drops = reading.scopeDropped;
   const dropped =
     drops === null
@@ -3122,6 +3225,7 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
   return (
     `${AI_REVIEW_SCOPE_LINE} ${reading.scope.status} — findings reported: ${produced}, ` +
     `allowed to block: ${blocking}, unlocatable: ${unlocatable}, past end of file: ${pastEnd}, ` +
+    `cited identifiers absent at the head (recorded, still blocking): ${identifierAbsent}, ` +
     `changed-file entries dropped: ${dropped}. ${reading.scope.detail}`
   );
 }

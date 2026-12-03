@@ -1,0 +1,50 @@
+---
+doc-type: adr
+status: accepted
+created: 2026-12-02
+updated: 2026-12-02
+---
+
+# ADR-038 — The filing gate counts a daily budget per repository, across every checkout
+
+## Status
+
+**Written 2026-12-02 with `status: accepted` set for Jason's merge, which is the acceptance** (alignment-process.md, step 2). It changes what the filing gate refuses, so he merges it (AGENTS.md rule 9, step 2; #3286). The mechanism is Jason's call of 2026-12-01 ("cap engineer filings, using the mechanism that already exists"). The number is the DA's by default and the one thing to edit: see decision 2.
+
+## Context
+
+| Fact | Reading | How it was read |
+|---|---|---|
+| The per-run cap's unit is one checkout | `runIdFor` returns the checkout's toplevel; `intentsInRun` counts live intents carrying that `run` | `lib/issue-filing-gate.ts`, `runIdFor`, `runIntents` |
+| The v2 coordinator gives every worker a fresh worktree | A swarm of N workers has N runs, so N allowances of `FILINGS_PER_RUN_DIRECT` (12), and the fleet as a whole has none | #3286 body, agent-workbench#606 |
+| What that did on 2026-12-01 | Since 00:00Z rungate opened 45 issues and closed 31 (74 → 84 open). `rungate-bot` filed 34 and 20 are still open. The finding ledger holds 94 ISSUE verdicts across 54 sessions and 2 `OVER_CAP` refusals | #3286 body |
+| Later the same day | 68 opened by 18:30Z, 43 of them by v2 sessions from 38 sessions; the fleet merged 51, so it re-filed 84% of what it closed | #3286, comment of 2026-12-01 |
+| The ledger already spans checkouts | `ledgerPath()` is one file for every agent on the machine, so a repository-wide count needs no new store, only a repository on each row | `lib/issue-filing-gate.ts`, `ledgerPath` |
+
+## Decision
+
+**This ADR decides the rule; it does not implement it.** Until #3449 merges the gate enforces only the per-run cap, and `REPO_FILINGS_PER_DAY` does not exist in the code. The present tense below states what the gate will do once #3449 lands.
+
+On top of the per-run cap, the gate refuses (`OVER_CAP`) a filing once `REPO_FILINGS_PER_DAY` issues have been reserved against the same repository in the last 24 hours, counting every checkout. It is the same count by the same rule as the per-run cap: live intents in `RUN_WINDOW_MS`, a release gives its place back, and a title a merged plan names is exempt. The refusal says the budget is shared, so a fresh worktree is no reason to retry.
+
+## Decisions
+
+1. **The repository is the one the issue lands in, written on every row as `origin` — the DA, by default.** A clause with `--repo` is counted against that repository (`ghRepoTarget` of it, then `repoSlug`, so the `HOST/OWNER/REPO` spelling `gh` accepts keys the same way); one without lands where the checkout's origin points, so that origin is its key (`NON_CHECKOUT` for the shared bucket). Both reviews of this PR found the first draft, keyed by the checkout's own origin, one command from a bypass: re-point `origin` at a fresh slug and every worker gets a fresh budget while `--repo` still files to the real tracker. A row written before this change, or by a checkout still on an older branch, names no repository and is not counted; that lasts as long as old branches keep writing, not one day, and it narrows as they merge. The Octokit door (`scripts/github-op.ts issue-create`) writes the same `origin`, from its `--repo`, so it takes a place in the count too. `repoSlug` drops the host, so `github.com/a/b` and `gitlab.com/a/b` share a count; this project files to one host.
+2. **The budget is 24 per repository per 24 hours, in code — the DA, by default, reply to change.** 24 is `QUEUE_FILINGS_PER_RUN`, the ceiling the gate already grants the population the project itself declares, so no new calibration is claimed. It halves 2026-12-01's 45 opened and sits near the 31 closed, which is what `opened ÷ closed` under 1 needs. It is a constant and never config, for #1595's reason: a number an agent can raise is not a cap.
+3. **Planned filings stay exempt and queued filings do not — the DA, by default.** A title a merged plan names takes no place in either count, as today. A queued clause keeps its raised per-run ceiling but still counts against the repository budget: skipping it would make the queue label a way past the fleet's cap, which is the bypass the per-run cap's queue route was reviewed against (#1963).
+4. **The two counts are two reasons for one refusal, decided in both places the per-run cap is — the DA, by default.** The pre-read and the reservation stage each read the repository count beside the run count, so a filing in flight in another checkout is as visible as one in this one. Neither stage is a second decider: each asks the same two counts.
+
+## Not decided here
+
+- **Whether `criterion-successor` filings count.** They do not go through this gate's hook path today (#3350), so this budget does not bound them. #3350 decides that.
+- **Unkeyed sessions.** A filing with no `CLAUDE_CODE_SESSION_ID` has a null key, which cannot be named or released. The gate today keeps that null key and `releaseAllowance` refuses it, so a refused or failed unkeyed filing is not given back. #3449 decides the repair (the draft on `w/3286-code-preserved` gives the row a pid-plus-nonce key); nothing here claims it is in the tree.
+- **Other hosts.** `ghRepoTarget` returns null for a non-github.com host on purpose, and `repoSlug` drops the host, so `ghe.corp/a/b` and `github.com/a/b` would share one budget. This project files to one host; #3449 decides whether to key by host.
+- **The number.** 24 is a first reading. If the `drain-direction` row in agent-workbench's readout does not fall under 1 within a week, lower it by editing the constant and this line.
+
+## Criteria
+
+This ADR adds no criterion: it serves no criterion. #3286 says so, and the budget is a defect in the gate's own cap (#1595).
+
+## Decomposition
+
+This pull request carries the ADR alone and does not close #3286: the gate enforces nothing until #3449's pull request lands, and that one closes #3286. The code is not in it: it is preserved on the branch `w/3286-code-preserved` (ten review rounds, FG-314..319 tests) and lands through #3449, which replaces the door-by-door key derivation with one wrapper that derives the budget key and releases on every non-WON path. The SC block FG-314..319 and the file claim are made by that issue's pull request, not this one.

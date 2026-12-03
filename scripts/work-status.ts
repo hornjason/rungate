@@ -33,6 +33,14 @@ import {
   readyRefusal,
   readyScopeLines,
   resolveFocus,
+  milestoneViewLines,
+  milestoneViewRows,
+  newStatusView,
+  planView,
+  pullRequestViewLines,
+  readyLaneOrder,
+  readyViewLines,
+  statusJson,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -76,11 +84,26 @@ import {
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
-import { attachFileComments, fileOverlapGroups, markerLines, overlapLines } from "../lib/issue-file-overlap";
+import {
+  attachFileComments,
+  fileOverlapGroups,
+  issueFilesReading,
+  markerLines,
+  overlapLines,
+} from "../lib/issue-file-overlap";
 import { resolveRepo } from "./status-view";
 import { readFileSync } from "fs";
 import { homedir } from "os";
 import { join, resolve } from "path";
+
+// **`--json` (#3188)**: stdout is ONE JSON object, rendered from `view`, the
+// same object the text sections below render from, once the run reaches the
+// write before the Ready gate. A run that exits earlier (exit 2, a thrown
+// error) prints nothing to stdout; its exit code is the reading. The text is silenced for
+// the run; the refusal messages are written to stderr (see before the gate).
+const JSON_MODE = Bun.argv.includes("--json");
+if (JSON_MODE) console.log = () => {};
+const view = newStatusView();
 
 // **The tree every read below names** (#1968, Claim 2), read once:
 // `--project-root <dir>`, else the directory the run started in — the shape
@@ -441,8 +464,11 @@ try {
 }
 // #2925, SC-2822: the goal, and where it came from. With no goal in the plan
 // it is SUCCESS.md's `## The thing`, read from the same project root.
-for (const line of goalLines(goalReading(planSource, "project-state.json", readSuccessDoc(ROOT)))) console.log(line);
-for (const line of ladderLines(ladderReport(planSource, "project-state.json"))) console.log(line);
+const goalRead = goalReading(planSource, "project-state.json", readSuccessDoc(ROOT));
+const ladderRead = ladderReport(planSource, "project-state.json");
+view.plan = planView(goalRead, ladderRead);
+for (const line of goalLines(goalRead)) console.log(line);
+for (const line of ladderLines(ladderRead)) console.log(line);
 
 // ── every milestone, and the lane that is not one ───────────────────────────
 //
@@ -514,18 +540,8 @@ if (focus.kind === "unknown") {
 }
 
 bar("EVERY MILESTONE — open, and what is actually startable in each");
-console.log(
-  `  ${"milestone".padEnd(52)} ${"open".padStart(5)} ${"claim".padStart(5)} ` +
-    `${"block".padStart(5)} ${"pick".padStart(5)} ${"done".padStart(5)} ${"drop".padStart(5)}`,
-);
-for (const r of rollup) {
-  console.log(
-    `  ${r.milestone.slice(0, 52).padEnd(52)} ${String(r.open).padStart(5)} ` +
-      `${String(r.claimed).padStart(5)} ${String(r.blocked).padStart(5)} ` +
-      `${String(r.pickable).padStart(5)} ${String(r.done).padStart(5)} ` +
-      `${String(r.dropped).padStart(5)}`,
-  );
-}
+view.milestones = milestoneViewRows(rollup);
+for (const line of milestoneViewLines(view)) console.log(line);
 const totals = rollup.reduce(
   (a, r) => ({ open: a.open + r.open, pick: a.pick + r.pickable }),
   { open: 0, pick: 0 },
@@ -632,8 +648,16 @@ for (const p of prs) {
   }
   if (pr.closingIssuesReferences?.pageInfo?.hasNextPage) closingTruncated.push(p.number);
   const roll = pr.commits.nodes[0]?.commit?.statusCheckRollup?.state ?? "NO CHECKS REPORTED";
-  console.log(`  PR #${p.number}  ${pr.mergeStateStatus.padEnd(9)} checks=${roll.padEnd(8)} ${p.title.slice(0, 54)}`);
+  view.pullRequests.push({
+    number: p.number,
+    title: p.title,
+    head: p.head?.ref ?? "",
+    autoMerge: p.auto_merge != null,
+    mergeState: pr.mergeStateStatus,
+    checks: roll,
+  });
 }
+for (const line of pullRequestViewLines(view)) console.log(line);
 
 // ── what is actually being worked ──────────────────────────────────────────
 //
@@ -777,65 +801,6 @@ const pickable = open.filter((i: any) =>
   isPickable({ state: i.state, assignees: i.assignees ?? [], blockers: i.blockers }),
 );
 
-// The lane, read from the board — not re-derived from the candidate set.
-// Deriving it would make this list and the lane-health row below two
-// deciders about one question, and a board whose Ready column disagreed
-// with the rule would print as agreeing.
-const readyNow = open.filter((i: any) => status.get(i.number) === "Ready");
-// #3192: an issue whose body names no files may name them in a marked comment
-// from a trusted author — the only way to name a criterion-successor issue's
-// files without a hand edit to its body. Read for the two lists the collision
-// rows cover, and only where the body names nothing and GitHub counts a
-// comment, so an issue that names its files costs no request. Attached to the
-// issue objects, which are this script's own copies, so both readings below
-// see the same comments.
-await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
-if (readyNow.length === 0) {
-  console.log("  NOTHING IS READY. Promote before starting — see the candidates below.");
-} else {
-  for (const i of readyNow) console.log(`    #${i.number} ${i.title.slice(0, 62)}`);
-}
-// #1976, SC-2761: which of these collide on a file, so two sessions do not
-// start two issues that rewrite the same one.
-for (const line of overlapLines(fileOverlapGroups(readyNow), readyNow.length)) console.log(line);
-for (const line of markerLines(readyNow)) console.log(line);
-// #1842: say what this reading could not see. A draft has no issue number,
-// so it is invisible to every tool here while still occupying a slot the
-// depth rule budgeted for workable items. Reporting `1` on a column holding
-// two cards is how the lane ran dry without the number moving.
-const readyUnseen = unseenByLane.get("Ready") ?? 0;
-if (readyUnseen > 0) {
-  console.log(
-    `\n  NOT SHOWN: ${readyUnseen} card(s) in Ready ${readyUnseen === 1 ? "is" : "are"} not an issue — ` +
-      "a draft or a pull request.\n" +
-      "  Nothing in this repository can dispatch one: it has no number, so it cannot be\n" +
-      "  assigned, blocked, aged by the stale sweep, or closed by a PR. It is holding a\n" +
-      "  Ready slot. Convert it to an issue, or move it out of the lane.",
-  );
-}
-
-bar("PROMOTION CANDIDATES — input to the Ready lane, NOT work to start");
-console.log(
-  `  ${pickable.length} unblocked and unclaimed across the repo. Computed per issue from\n` +
-    "  the dependencies API, not from a search. These are what Ready draws from;\n" +
-    "  starting one directly is how the board stops describing the work.",
-);
-for (const line of overlapLines(fileOverlapGroups(pickable), pickable.length)) console.log(line);
-for (const line of markerLines(pickable)) console.log(line);
-
-// ## What places each candidate — #1853
-//
-// The list below groups by milestone, and on 2026-11-06 that put 28 of 38
-// candidates in one undifferentiated `(no milestone)` row. Every one of them
-// ranked `POSITIVE_INFINITY` in `readyOrder` and fell through to the issue
-// number, so **the lane was ordered by age** and nothing in this report said
-// so. The census is printed from `placementCensus`, the same module the
-// writer sorts with, so a mutation of the placement rule moves the promotion
-// order AND these three numbers.
-//
-// UNPLACED is its own count rather than part of `(no milestone)`: an issue
-// nothing can rank reads identically to one ranked last, which is the
-// distinction every row in the lane-health report below exists to keep.
 // SC-2741 (#2434): the same two ranking keys the writer reads, so this list
 // is the order `board-ready` would pull in. One mapping, tested against a
 // recorded REST issue in test/work-status.test.ts.
@@ -876,6 +841,59 @@ const workNext = workNextReading(
   "COMPLETE",
   readExpediteLabel(ROOT),
 );
+
+// The lane, read from the board — not re-derived from the candidate set.
+// Deriving it would make this list and the lane-health row below two
+// deciders about one question, and a board whose Ready column disagreed
+// with the rule would print as agreeing.
+const readyNow = readyLaneOrder(
+  open.filter((i: any) => status.get(i.number) === "Ready"),
+  enginePrefix,
+  workNext.honoured,
+);
+// #3192: an issue whose body names no files may name them in a marked comment
+// from a trusted author — the only way to name a criterion-successor issue's
+// files without a hand edit to its body. Read for the two lists the collision
+// rows cover, and only where the body names nothing and GitHub counts a
+// comment, so an issue that names its files costs no request. Attached to the
+// issue objects, which are this script's own copies, so both readings below
+// see the same comments.
+await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+view.ready = readyNow.map((i: any) => ({
+  number: i.number as number,
+  title: i.title as string,
+  files: [...issueFilesReading(i.body ?? "", i.fileComments).files],
+}));
+for (const line of readyViewLines(view)) console.log(line);
+// #1976, SC-2761: which of these collide on a file, so two sessions do not
+// start two issues that rewrite the same one.
+for (const line of overlapLines(fileOverlapGroups(readyNow), readyNow.length)) console.log(line);
+for (const line of markerLines(readyNow)) console.log(line);
+// #1842: say what this reading could not see. A draft has no issue number,
+// so it is invisible to every tool here while still occupying a slot the
+// depth rule budgeted for workable items. Reporting `1` on a column holding
+// two cards is how the lane ran dry without the number moving.
+const readyUnseen = unseenByLane.get("Ready") ?? 0;
+view.readyNotShown = readyUnseen;
+if (readyUnseen > 0) {
+  console.log(
+    `\n  NOT SHOWN: ${readyUnseen} card(s) in Ready ${readyUnseen === 1 ? "is" : "are"} not an issue — ` +
+      "a draft or a pull request.\n" +
+      "  Nothing in this repository can dispatch one: it has no number, so it cannot be\n" +
+      "  assigned, blocked, aged by the stale sweep, or closed by a PR. It is holding a\n" +
+      "  Ready slot. Convert it to an issue, or move it out of the lane.",
+  );
+}
+
+bar("PROMOTION CANDIDATES — input to the Ready lane, NOT work to start");
+console.log(
+  `  ${pickable.length} unblocked and unclaimed across the repo. Computed per issue from\n` +
+    "  the dependencies API, not from a search. These are what Ready draws from;\n" +
+    "  starting one directly is how the board stops describing the work.",
+);
+for (const line of overlapLines(fileOverlapGroups(pickable), pickable.length)) console.log(line);
+for (const line of markerLines(pickable)) console.log(line);
+
 if (workNext.status !== "NONE") console.log(`\n  ${workNext.why}`);
 // SC-2762: open issues that have not answered the criterion question, and the
 // oldest — none of them can be expedited, and the count is printed rather
@@ -903,6 +921,19 @@ const scope = readyScopeLines(candidateRankables, active, enginePrefix, workNext
 console.log(`\n  Focus: ${active.why}`);
 for (const line of scope.lines) console.log(line);
 
+// ## What places each candidate — #1853
+//
+// The list below groups by milestone, and on 2026-11-06 that put 28 of 38
+// candidates in one undifferentiated `(no milestone)` row. Every one of them
+// ranked `POSITIVE_INFINITY` in `readyOrder` and fell through to the issue
+// number, so **the lane was ordered by age** and nothing in this report said
+// so. The census is printed from `placementCensus`, the same module the
+// writer sorts with, so a mutation of the placement rule moves the promotion
+// order AND these three numbers.
+//
+// UNPLACED is its own count rather than part of `(no milestone)`: an issue
+// nothing can rank reads identically to one ranked last, which is the
+// distinction every row in the lane-health report below exists to keep.
 const census = placementCensus(candidateRankables, enginePrefix, workNext.honoured);
 console.log(
   `  work-this-next ${census.next}, placed by milestone ${census.phase}, ` +
@@ -1099,7 +1130,17 @@ export const EXIT_READY_UNMEASURED = 4;
 // #2940, #2965: a board offering no pickable work while work is off it is
 // decided in the Ready row itself, so this gate and the lane table above read
 // one reading (review round 1 of #3013).
+// `--json` (#3188): the object goes to stdout before the gate can exit, so a
+// refused or UNMEASURED lane still hands a coordinator its data; the gate's
+// own message goes to stderr, and the exit code is unchanged.
 const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
+view.readyGate = refusal?.verdict ?? "OK";
+if (JSON_MODE) {
+  // Awaited: the gate below may `process.exit`, and Bun truncates piped
+  // stdout at 64 KB when it exits right after an unawaited large write.
+  await Bun.write(Bun.stdout, statusJson(view) + "\n");
+  console.log = console.error;
+}
 if (refusal?.verdict === "REFUSE") {
   console.log(
     `\n  REFUSING: Ready is ${refusal.count} of ${refusal.against} — ${refusal.why}\n` +
