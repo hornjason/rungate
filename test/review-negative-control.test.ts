@@ -54,7 +54,7 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, answerNames, defectLines, isAnswerKeyPath, measurementBaseViolations, readBaseTree, staleDocBase } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, answerNames, defectLines, isAnswerKeyPath, measurementBaseViolations, readBaseTree, staleDocBase, unmarkedPlants } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 import {
   BEHAVIOUR_TABLES,
@@ -2504,6 +2504,15 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     }
     // The head holds the candidate there, and that is a measurement branch too.
     expect(at({ [SG.file]: readFileSync(SG.candidatePath, "utf-8") })).toEqual([]);
+  });
+
+  test("#3272: a planted case with no marked line is named, so check-base refuses it as UNMEASURED", () => {
+    const planted = SUBJECTS.find(s => s.plantRange !== null && s.marker)!;
+    expect(unmarkedPlants(SUBJECTS, planted)).toEqual([]);
+    for (const broken of [{ ...planted, marker: null }, { ...planted, marker: "" }, { ...planted, marker: "\u0000no-such-marker" }]) {
+      const set = SUBJECTS.map(s => (s === planted ? broken : s));
+      expect(unmarkedPlants(set, planted)).toEqual([planted.id]);
+    }
   });
 
   test("`run.ts check-base` exits non-zero on a base holding the answer key and zero once it is cut", () => {

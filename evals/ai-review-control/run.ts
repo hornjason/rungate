@@ -110,6 +110,13 @@ export function defectLines(subjects: ReviewControlSubject[], subject: ReviewCon
   return [...new Set(lines.filter(l => l !== ""))];
 }
 
+/** #3272. The planted cases staged at `subject`'s reviewPath whose range holds no line carrying their marker: their defect line is never searched. */
+export function unmarkedPlants(subjects: ReviewControlSubject[], subject: ReviewControlSubject): string[] {
+  return subjects
+    .filter(s => s.file === subject.file && s.plantRange !== null && (s.marker === null || s.marker === "" || !s.plantRange.some(l => l.includes(s.marker!))))
+    .map(s => s.id);
+}
+
 /**
  * The specifier of an import, re-export or dynamic import of the subjects
  * directory or its barrel. `git grep` reads one line at a time, so a statement a
@@ -467,7 +474,10 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
     const planted = defectLines(subjects, subject);
     violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null, planted));
     // #3272. No defect line to search for is an unread quote check, not a pass.
-    if (planted.length === 0) violations.push(`${subject.file} has no planted case with a marker in its plantRange, so whether a file quotes the planted line is UNMEASURED.`);
+    const unmarked = unmarkedPlants(subjects, subject);
+    if (planted.length === 0 || unmarked.length > 0) {
+      violations.push(`${planted.length === 0 ? subject.file : unmarked.join(", ")} has no planted case with a marker in its plantRange, so whether a file quotes the planted line is UNMEASURED.`);
+    }
   } catch (e) {
     process.stderr.write(`check-base: could not read ${ref} in ${repo}: ${(e as Error).message}\n`);
     return REFUSED;
