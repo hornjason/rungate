@@ -331,17 +331,22 @@ describe("#3512: step 4 defers to the Rules line, which names the one command to
     return structuralCut(command, "4. **Test first:**", { endAnchor: "\n5. " }).replace(/\s+/g, " ");
   };
 
+  // Step 4 has no per-project input (processFiles takes no agentTestCmd), so
+  // it is one rendering; the Rules line is what varies by branch.
+  test("step 4 sends the agent to the Rules line and names no command of its own", () => {
+    expect(step4()).toContain("with the test command in AGENTS.md's Rules section");
+    expect(step4()).not.toContain(FULL);
+    expect(step4()).not.toContain("bun scripts/agent-test.ts");
+  });
+
   for (const { branch, agentTestCmd, names } of BRANCHES) {
-    test(`${branch}: the Rules line names ${names} and step 4 sends the agent to it`, () => {
+    test(`${branch}: the Rules line names ${names}`, () => {
       const root = mkdtempSync(join(tmpdir(), "rg-3512-"));
       try {
         const scan = { ...scanProject(root), testCmd: FULL, agentTestCmd } as ProjectScan;
         const rules = generateAgentsMd(scan).split("\n").filter(l => l.startsWith("- ") && /test/i.test(l) && /real output/i.test(l));
         expect(rules.length, "exactly one Rules line says what to run").toBe(1);
         expect(rules[0]).toContain(names);
-        expect(step4()).toContain("with the test command in AGENTS.md's Rules section");
-        expect(step4(), "step 4 names no command of its own").not.toContain(FULL);
-        expect(step4()).not.toContain("bun scripts/agent-test.ts");
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
