@@ -2,7 +2,7 @@
 doc-type: code-map
 status: generated
 updated: 2026-12-03
-scanned-at-sha: 8797654a
+scanned-at-sha: 2d844956
 generator: rungate/scripts/generate-code-map.ts
 ---
 

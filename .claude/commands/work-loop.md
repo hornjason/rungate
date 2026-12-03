@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 16271e5d1c7e3d9d
+generated-sha: 007a92f756f21c7b
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -33,17 +33,18 @@ remote.
    inside that worktree. If `origin/HEAD` is not set,
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
-   run `bun test`, and see it fail for the right reason. Commit it.
-   Then make the change and run `bun test` until it passes, and
-   commit it. Keep that command and its verbatim output for the pull request
-   body: "the tests pass" is a claim, and the output is the evidence. This is
-   the command CI runs (`dev.testCmd` in the rungate config, or what scaffold
-   found in the project); if it is wrong, set `dev.testCmd` and re-scaffold.
+   run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file, plus the census tests `bun scripts/census-routing.ts` names for your diff, and see it fail for the
+   right reason. Commit it. Then make the change and run the same tests (run `bun scripts/census-routing.ts` again now and run the census tests it names too: they follow the diff, and the change adds rows the test-first run did not see) until
+   it passes, and commit it. Run the tests your change touches, not the whole
+   suite: CI runs the whole suite, and several agents each running it at once
+   overload the machine. If the Rules line names the full suite, give that command the test file's path instead: a runner takes paths, so this runs the file, not the suite. (A project whose suite is small may run it all.)
+   Keep that command and its verbatim output for the pull request body: "the
+   tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review `git diff origin/HEAD...` (committed
    work only), given only that diff and the issue, not your notes or
    reasoning. Fix what it finds that is real, commit, and
-   run `bun test` again, so the body shows the last run's output.
+   run the same tests again (run `bun scripts/census-routing.ts` again now and run the census tests it names too: they follow the diff, and the change adds rows the test-first run did not see), so the body shows the last run's output.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
@@ -52,7 +53,7 @@ remote.
    the heading `## Pre-PR review`, or a line under that heading saying it
    found none. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
    `closing-references` also needs, for each one, either this PR ticks it
-   (run bun bin/rungate.ts sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run `bun test` again and paste that output into the body) or the body says
+   (run bun bin/rungate.ts sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run that test file again, with the same command, and paste that output into the body) or the body says
    `does not complete <ID>`, with the ID straight after
    the words, in lowercase: "does not complete it" and "Does not complete SC-12" are refused. The check matches that phrase exactly.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR>`
