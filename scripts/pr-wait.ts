@@ -71,14 +71,14 @@ export function classify(r: Reading, heldBefore: boolean): { state: State; reaso
   if (failed.length) return { state: "red", reason: failed.map(n => `${n} (${r.checks[n]})`).join(", "), held: false };
   if (r.pr.mergeable_state === "dirty") return { state: "blocked", reason: `merge conflict with ${r.pr.base_ref}: rebase`, held: false };
   const green = watched.length > 0 && watched.every(n => PASS.includes(r.checks[n] ?? ""));
-  if (green && r.changesRequested.length) {
+  if (green && r.changesRequested.length && !r.requiredUnreadable) {
     return { state: "held-by-review", reason: `changes requested by ${r.changesRequested.join(", ")}`, held: true };
   }
   if (r.pr.mergeable_state === "draft") return { state: "blocked", reason: "the pull request is a draft: mark it ready", held: false };
   if (green && r.pr.mergeable_state === "behind") return { state: "blocked", reason: `behind ${r.pr.base_ref} and the branch must be up to date: update it`, held: false };
   const blockedNow = green && r.pr.mergeable_state === "blocked" && !r.requiredUnreadable;
   if (blockedNow && heldBefore) {
-    return { state: "held-by-review", reason: "every check passed, mergeable_state blocked: an unresolved review thread or a missing approval", held: true };
+    return { state: "held-by-review", reason: "every check passed and mergeable_state is blocked on two reads; REST cannot say why (a review thread, a missing approval, or another rule)", held: true };
   }
   return { state: null, held: blockedNow };
 }
@@ -98,33 +98,79 @@ export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: 
     return { unreadable: `pull request: malformed response (${(e as Error).message})` };
   }
   const head = j.head.sha;
-  const lines = (a: string[], jq: string) => {
-    const r = get(["--paginate", ...a, "--jq", jq]);
-    return r.status === 0 ? { rows: r.out.split("\n").filter(Boolean).map(l => l.split("\t")) } : { err: r.err.trim() || "gh api failed" };
+  // Raw JSON, one array of pages per --slurp: every reduction below is TypeScript the tests run (#3498).
+  const pages = (a: string[]): { pages: unknown[] } | { err: string } => {
+    const r = get(["--paginate", "--slurp", ...a]);
+    if (r.status !== 0) return { err: r.err.trim() || "gh api failed" };
+    try {
+      const v = JSON.parse(r.out);
+      if (!Array.isArray(v)) throw new Error("not a page list");
+      return { pages: v };
+    } catch (e) {
+      return { err: `malformed response (${(e as Error).message})` };
+    }
   };
-  const runs = lines([`repos/${repo}/commits/${head}/check-runs?per_page=100`], `.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv`);
+  const runs = pages([`repos/${repo}/commits/${head}/check-runs?per_page=100`]);
   if ("err" in runs) return { unreadable: `check runs: ${runs.err}` };
-  const sts = lines([`repos/${repo}/commits/${head}/status?per_page=100`], `.statuses[] | [.context, .state] | @tsv`);
+  const sts = pages([`repos/${repo}/commits/${head}/status?per_page=100`]);
   if ("err" in sts) return { unreadable: `statuses: ${sts.err}` };
+  const rv = pages([`repos/${repo}/pulls/${pr}/reviews?per_page=100`]);
+  if ("err" in rv) return { unreadable: `reviews: ${rv.err}` };
+  const classic = get([`repos/${repo}/branches/${j.base.ref}`]);
+  const rules = get([`repos/${repo}/rules/branches/${j.base.ref}`]);
+  const req = reduceRequired(classic, rules);
+  return {
+    pr: { state: j.state, merged: j.merged, mergeable_state: j.mergeable_state, head_sha: head, base_ref: j.base.ref },
+    checks: reduceChecks(runs.pages, sts.pages),
+    required: req.required,
+    requiredUnreadable: req.unreadable,
+    changesRequested: reduceReviews(rv.pages),
+  };
+}
+
+type Page = Record<string, unknown>;
+const rowsOf = (pgs: unknown[], key: string): Page[] => pgs.flatMap(p => ((p as Page)?.[key] as Page[] | undefined) ?? []);
+
+/** One entry per check name: the worst conclusion, else "pending" unless every report passed. */
+export function reduceChecks(runPages: unknown[], statusPages: unknown[]): Record<string, string> {
   const per = new Map<string, string[]>();
   const add = (n: string, v: string) => per.set(n, [...(per.get(n) ?? []), v]);
-  for (const [n, s, c] of runs.rows) add(n, s === "completed" ? c || "pending" : "pending");
-  for (const [n, s] of sts.rows) add(n, s);
+  for (const r of rowsOf(runPages, "check_runs")) add(String(r.name), r.status === "completed" ? String(r.conclusion || "pending") : "pending");
+  for (const s of rowsOf(statusPages, "statuses")) add(String(s.context), String(s.state));
   const checks: Record<string, string> = {};
   for (const [n, vs] of per) checks[n] = vs.find(v => BAD.includes(v)) ?? (vs.some(v => !PASS.includes(v)) ? "pending" : vs[0]);
+  return checks;
+}
 
-  const classic = get([`repos/${repo}/branches/${j.base.ref}`, "--jq", ".protection.required_status_checks.contexts[]?"]);
-  const rules = get([`repos/${repo}/rules/branches/${j.base.ref}`, "--jq", `[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context][]`]);
-  const names = (r: { status: number; out: string }) => (r.status === 0 ? r.out.split("\n").filter(Boolean) : []);
-  const required = [...new Set([...names(classic), ...names(rules)])];
-  const requiredUnreadable = classic.status !== 0 || rules.status !== 0; // one failed source leaves the set partial
+/** Required check names from classic protection and from rulesets; either source failing leaves the set partial, so unreadable. */
+export function reduceRequired(classic: { status: number; out: string }, rules: { status: number; out: string }): { required: string[]; unreadable: boolean } {
+  const parse = (r: { status: number; out: string }): unknown => {
+    if (r.status !== 0) return undefined;
+    try {
+      return JSON.parse(r.out);
+    } catch {
+      return undefined;
+    }
+  };
+  const c = parse(classic) as { protection?: { required_status_checks?: { contexts?: string[] } } } | undefined;
+  const ru = parse(rules);
+  const names = [
+    ...(c?.protection?.required_status_checks?.contexts ?? []),
+    ...(Array.isArray(ru) ? (ru as Page[]) : [])
+      .filter(x => x.type === "required_status_checks")
+      .flatMap(x => (((x.parameters as Page | undefined)?.required_status_checks as Page[] | undefined) ?? []).map(q => String(q.context))),
+  ];
+  return { required: [...new Set(names)], unreadable: c === undefined || !Array.isArray(ru) };
+}
 
-  const rv = lines([`repos/${repo}/pulls/${pr}/reviews?per_page=100`], `.[] | [.user.login, .state] | @tsv`);
-  if ("err" in rv) return { unreadable: `reviews: ${rv.err}` };
+/** Login of every reviewer whose latest review requests changes; the API lists oldest first, COMMENTED and PENDING do not change a verdict. */
+export function reduceReviews(pages: unknown[]): string[] {
   const latest = new Map<string, string>();
-  for (const [u, s] of rv.rows) if (s !== "COMMENTED" && s !== "PENDING") latest.set(u, s); // the API lists oldest first
-  const changesRequested = [...latest].filter(([, s]) => s === "CHANGES_REQUESTED").map(([u]) => u);
-  return { pr: { state: j.state, merged: j.merged, mergeable_state: j.mergeable_state, head_sha: head, base_ref: j.base.ref }, checks, required, requiredUnreadable, changesRequested };
+  for (const r of pages.flat() as Page[]) {
+    const s = String(r.state);
+    if (s !== "COMMENTED" && s !== "PENDING") latest.set(String((r.user as Page | undefined)?.login), s);
+  }
+  return [...latest].filter(([, s]) => s === "CHANGES_REQUESTED").map(([u]) => u);
 }
 
 export interface Io { gh: Gh; now: () => number; sleep: (ms: number) => void; print: (line: string) => void }

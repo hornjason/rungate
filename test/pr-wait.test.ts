@@ -9,7 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { classify, EXIT_BLOCKED, EXIT_CLOSED, EXIT_HELD, EXIT_MERGED, EXIT_RED, parseArgs, type Gh, wait } from "../scripts/pr-wait";
+import { reduceChecks, reduceRequired, reduceReviews, classify, EXIT_BLOCKED, EXIT_CLOSED, EXIT_HELD, EXIT_MERGED, EXIT_RED, parseArgs, type Gh, wait } from "../scripts/pr-wait";
 
 interface Fixture {
   state?: string;
@@ -29,14 +29,14 @@ function fakeGh(f: Fixture, calls: string[][] = []): Gh {
     const path = args.find(a => a.startsWith("repos/")) ?? "";
     if (f.fail && path.includes(f.fail)) return { status: 1, out: "", err: "HTTP 500" };
     const ok = (out: string) => ({ status: 0, out, err: "" });
-    if (/\/pulls\/\d+\/reviews/.test(path)) return ok((f.reviews ?? []).map(r => r.join("\t")).join("\n"));
+    if (/\/pulls\/\d+\/reviews/.test(path)) return ok(JSON.stringify([(f.reviews ?? []).map(([login, state]) => ({ user: { login }, state }))]));
     if (/\/pulls\/\d+$/.test(path)) {
       return ok(JSON.stringify({ state: f.state ?? "open", merged: f.merged ?? false, mergeable_state: f.mergeable_state ?? "unstable", head: { sha: "abcdef1234567" }, base: { ref: "main" } }));
     }
-    if (path.includes("/check-runs")) return ok((f.runs ?? []).map(r => r.join("\t")).join("\n"));
-    if (path.includes("/status")) return ok((f.statuses ?? []).map(r => r.join("\t")).join("\n"));
-    if (path.includes("/rules/branches/")) return ok("");
-    if (path.includes("/branches/")) return ok((f.required ?? []).join("\n"));
+    if (path.includes("/check-runs")) return ok(JSON.stringify([{ check_runs: (f.runs ?? []).map(([name, status, conclusion]) => ({ name, status, conclusion: conclusion || null })) }]));
+    if (path.includes("/status")) return ok(JSON.stringify([{ statuses: (f.statuses ?? []).map(([context, state]) => ({ context, state })) }]));
+    if (path.includes("/rules/branches/")) return ok("[]");
+    if (path.includes("/branches/")) return ok(JSON.stringify({ protection: { required_status_checks: { contexts: f.required ?? [] } } }));
     return { status: 1, out: "", err: `unexpected ${path}` };
   };
 }
@@ -100,7 +100,7 @@ describe("#3498: pr-wait prints one named terminal state", () => {
   test("held-by-review: green and mergeable_state blocked on two reads in a row, never on one", () => {
     const held = run({ runs: green, mergeable_state: "blocked" });
     expect(held.printed).toHaveLength(1);
-    expect(held.printed[0]).toMatch(/^STATE held-by-review: every check passed, mergeable_state blocked/);
+    expect(held.printed[0]).toMatch(/^STATE held-by-review: every check passed and mergeable_state is blocked on two reads/);
     expect(held.code).toBe(EXIT_HELD);
     // one blocked read is the moment auto-merge is about to fire: not yet held
     const r = { pr: { state: "open", merged: false, mergeable_state: "blocked", head_sha: "abcdef1", base_ref: "main" }, checks: { test: "success" }, required: ["test"], changesRequested: [] };
@@ -149,7 +149,7 @@ describe("#3498: pr-wait prints one named terminal state", () => {
     const base = fakeGh({ runs: green, mergeable_state: "clean" });
     const gh: Gh = args => {
       const path = args.find(a => a.startsWith("repos/")) ?? "";
-      if (path.includes("/check-runs")) { polls++; return { status: 0, out: polls < 3 ? "test\tin_progress\t" : "test\tcompleted\tfailure", err: "" }; }
+      if (path.includes("/check-runs")) { polls++; return { status: 0, out: JSON.stringify([{ check_runs: [polls < 3 ? { name: "test", status: "in_progress", conclusion: null } : { name: "test", status: "completed", conclusion: "failure" }] }]), err: "" }; }
       return base(args);
     };
     const { code, printed } = run({}, { gh });
@@ -182,5 +182,30 @@ describe("a partial read of the required set is not a hold, and a malformed read
     const a = run({}, { gh: bad, maxMin: 1 });
     expect(a.printed[0]).toMatch(/^STATE blocked: UNMEASURED.*malformed response/);
     expect(a.code).not.toBe(1);
+  });
+});
+
+describe("the reductions are TypeScript over raw JSON, so these run them (#3498, review round 4)", () => {
+  const ok = (v: unknown) => ({ status: 0, out: JSON.stringify(v) });
+  test("reduceChecks: worst conclusion wins per name, across pages and across runs and statuses", () => {
+    const runs = [{ check_runs: [{ name: "a", status: "completed", conclusion: "success" }] }, { check_runs: [{ name: "a", status: "completed", conclusion: "failure" }, { name: "b", status: "in_progress", conclusion: null }] }];
+    expect(reduceChecks(runs, [{ statuses: [{ context: "c", state: "success" }, { context: "b", state: "success" }] }])).toEqual({ a: "failure", b: "pending", c: "success" });
+  });
+  test("reduceRequired: reads classic contexts and ruleset contexts, de-duplicated; a failed or malformed source makes it unreadable", () => {
+    const classic = ok({ protection: { required_status_checks: { contexts: ["test", "gates"] } } });
+    const rules = ok([{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "test" }, { context: "ai-review" }] } }, { type: "deletion" }]);
+    expect(reduceRequired(classic, rules)).toEqual({ required: ["test", "gates", "ai-review"], unreadable: false });
+    expect(reduceRequired(classic, { status: 1, out: "" }).unreadable).toBe(true);
+    expect(reduceRequired({ status: 1, out: "" }, rules).unreadable).toBe(true);
+    expect(reduceRequired(classic, { status: 0, out: "<html>" }).unreadable).toBe(true);
+  });
+  test("reduceReviews: latest verdict per reviewer, oldest first; COMMENTED and PENDING change nothing", () => {
+    const rv = (login: string, state: string) => ({ user: { login }, state });
+    expect(reduceReviews([[rv("a", "CHANGES_REQUESTED"), rv("a", "COMMENTED")], [rv("b", "CHANGES_REQUESTED"), rv("b", "APPROVED")]])).toEqual(["a"]);
+  });
+  test("a requested change is not named a hold while the required checks are unreadable", () => {
+    const r = { pr: { state: "open", merged: false, mergeable_state: "blocked", head_sha: "abcdef1", base_ref: "main" }, checks: { test: "success" }, required: [], requiredUnreadable: true, changesRequested: ["alice"] };
+    expect(classify(r, false).state).toBeNull();
+    expect(classify({ ...r, requiredUnreadable: false }, false).state).toBe("held-by-review");
   });
 });
