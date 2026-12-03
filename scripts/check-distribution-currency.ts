@@ -123,7 +123,10 @@ if (recordPath === undefined) {
     if (!wellFormed) {
       throw new Error(`${recordedPath} is not a pack record: it needs a name, a version and files that each have a path, a size and a 64-hex sha256`);
     }
-    if (pinned !== undefined && parsed.version !== pinned) {
+    if (pinned === undefined) {
+      throw new Error(`--recorded needs --version: a record is only meaningful against the version it recorded`);
+    }
+    if (parsed.version !== pinned) {
       throw new Error(`${recordedPath} records version ${parsed.version}, not the ${pinned} being compared`);
     }
     recorded = parsed as PackReading;

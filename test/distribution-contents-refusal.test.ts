@@ -213,7 +213,7 @@ describe("the refusal is run by the release, and refuses by name (partial)", () 
     // The one condition is that the publish happened: Postflight failing on registry lag
     // must not skip the comparison. Any other `if:` could skip the refusal.
     const conditions = [...step.matchAll(/^\s*if:(.*)$/gm)].map(m => m[1].trim());
-    expect(conditions).toEqual(["${{ !cancelled() && steps.publish.outcome == 'success' }}"]);
+    expect(conditions).toEqual(["${{ always() && steps.publish.outcome == 'success' }}"]);
     // The 20-attempt, 60-second budget: a single attempt with no sleep would fail a good publish.
     expect(step).toContain("for attempt in $(seq 1 20); do");
     expect(step).toMatch(/\n\s+sleep 60\n\s+done\n/);
@@ -394,6 +394,10 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     const both = script(["--project-root", tree, "--record", rec, "--recorded", rec]);
     expect(both.status).not.toBe(0);
     expect(both.out).toContain("give one of them");
+    // --recorded without --version would compare a record for any version (ai-review round 1).
+    const unpinned = script(["--project-root", tree, "--recorded", rec, "--registry", "http://127.0.0.1:9"]);
+    expect(unpinned.status).not.toBe(0);
+    expect(unpinned.out).toContain("--recorded needs --version");
   }, 60_000);
 
   test("the deprecate job: own job, only on a mismatch, holds no publish credential, token named for its one use", () => {

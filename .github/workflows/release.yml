@@ -307,7 +307,8 @@ jobs:
       # refuses, so the loop retries and then fails rather than passing unread.
       # The budget is 20 minutes because v0.8.1's packument took about 16; how
       # far the tarball lags it is unmeasured. A genuinely STALE tarball (the
-      # version is immutable) waits the same 20 minutes before it fails.
+      # version is immutable) does not wait: the first STALE reading fails the step
+      # and raises `mismatch` at once.
       #
       # WHAT THIS CATCHES, said plainly: it runs AFTER the publish, so it cannot
       # stop a bad package; it fails the job, and raises the `mismatch` output the
@@ -319,8 +320,8 @@ jobs:
       - name: Contents — the published tarball is this tree
         id: contents
         # Runs whenever the publish happened, even when Postflight failed on registry
-        # lag: a package published but never compared would skip the refusal.
-        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        # lag or the run was cancelled (`always()`, not `!cancelled()`): a package published but never compared would skip the refusal.
+        if: ${{ always() && steps.publish.outcome == 'success' }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
