@@ -64,7 +64,7 @@ remote.
    `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, push,
    and pin again from step 7), `closed` (closed without merging: stop and
-   say so), `blocked` (a conflict to rebase, or a wait it could not measure:
+   say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
    the line says which) or `held-by-review` (every check passed but a thread
    or a requested change holds the merge: push the fix, arm again from
    step 7, then reply and resolve). Go on only on `STATE merged`.

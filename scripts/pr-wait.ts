@@ -90,7 +90,13 @@ export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: 
   const get = (args: string[]) => gh(["api", ...args]);
   const p = get([`repos/${repo}/pulls/${pr}`]);
   if (p.status !== 0) return { unreadable: `pull request: ${p.err.trim() || "gh api failed"}` };
-  const j = JSON.parse(p.out) as { state: string; merged: boolean; mergeable_state: string; head: { sha: string }; base: { ref: string } };
+  let j: { state: string; merged: boolean; mergeable_state: string; head: { sha: string }; base: { ref: string } };
+  try {
+    j = JSON.parse(p.out);
+    if (!j?.head?.sha || !j.base?.ref) throw new Error("missing head or base");
+  } catch (e) {
+    return { unreadable: `pull request: malformed response (${(e as Error).message})` };
+  }
   const head = j.head.sha;
   const lines = (a: string[], jq: string) => {
     const r = get(["--paginate", ...a, "--jq", jq]);
@@ -111,7 +117,7 @@ export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: 
   const rules = get([`repos/${repo}/rules/branches/${j.base.ref}`, "--jq", `[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context][]`]);
   const names = (r: { status: number; out: string }) => (r.status === 0 ? r.out.split("\n").filter(Boolean) : []);
   const required = [...new Set([...names(classic), ...names(rules)])];
-  const requiredUnreadable = classic.status !== 0 && rules.status !== 0;
+  const requiredUnreadable = classic.status !== 0 || rules.status !== 0; // one failed source leaves the set partial
 
   const rv = lines([`repos/${repo}/pulls/${pr}/reviews?per_page=100`], `.[] | [.user.login, .state] | @tsv`);
   if ("err" in rv) return { unreadable: `reviews: ${rv.err}` };
@@ -172,8 +178,12 @@ if (import.meta.main) {
     process.exit(64);
   }
   const gh: Gh = args => {
-    const r = Bun.spawnSync(["gh", ...args], { timeout: 120_000 }); // one hung call must not outlive --max-min
-    return { status: r.exitCode ?? 1, out: r.stdout.toString(), err: r.stderr.toString() };
+    try {
+      const r = Bun.spawnSync(["gh", ...args], { timeout: 120_000 }); // one hung call must not outlive --max-min
+      return { status: r.exitCode ?? 1, out: r.stdout.toString(), err: r.stderr.toString() };
+    } catch (e) {
+      return { status: 1, out: "", err: `gh could not be run: ${(e as Error).message}` }; // reads as UNMEASURED, never as exit 1 = red
+    }
   };
   process.exit(wait(o, { gh, now: Date.now, sleep: ms => Bun.sleepSync(Math.max(0, ms)), print: l => console.log(l) }));
 }

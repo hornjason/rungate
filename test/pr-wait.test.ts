@@ -35,7 +35,7 @@ function fakeGh(f: Fixture, calls: string[][] = []): Gh {
     }
     if (path.includes("/check-runs")) return ok((f.runs ?? []).map(r => r.join("\t")).join("\n"));
     if (path.includes("/status")) return ok((f.statuses ?? []).map(r => r.join("\t")).join("\n"));
-    if (path.includes("/rules/branches/")) return { status: 1, out: "", err: "404" };
+    if (path.includes("/rules/branches/")) return ok("");
     if (path.includes("/branches/")) return ok((f.required ?? []).join("\n"));
     return { status: 1, out: "", err: `unexpected ${path}` };
   };
@@ -162,5 +162,25 @@ describe("#3498: pr-wait prints one named terminal state", () => {
     expect(new Set([EXIT_MERGED, EXIT_RED, EXIT_CLOSED, EXIT_BLOCKED, EXIT_HELD]).size).toBe(5);
     expect(() => parseArgs([], () => "o/r")).toThrow("--pr");
     expect(parseArgs(["--pr", "9", "--repo", "a/b"], () => null)).toEqual({ repo: "a/b", pr: 9, maxMin: 60 });
+  });
+});
+
+describe("a partial read of the required set is not a hold, and a malformed read is UNMEASURED", () => {
+  const blockedGreen = { runs: green, mergeable_state: "blocked", required: ["test"] };
+  test("one failed required source (classic or rules) leaves requiredUnreadable true", () => {
+    for (const fail of ["/rules/branches/", "/branches/main"]) {
+      const base = fakeGh(blockedGreen);
+      const gh: Gh = args => ((args.find(a => a.startsWith("repos/")) ?? "").includes(fail) && !(fail === "/branches/main" && (args.find(a => a.startsWith("repos/")) ?? "").includes("/rules/")) ? { status: 1, out: "", err: "HTTP 500" } : base(args));
+      const { printed } = run({}, { gh, maxMin: 1 });
+      expect(printed[0]).toContain("required checks unreadable so a hold could not be read");
+      expect(printed[0]).toMatch(/^STATE blocked: timeout/);
+    }
+  });
+  test("a non-JSON pull request body, or a gh that cannot run, reads UNMEASURED, never red", () => {
+    const base = fakeGh(blockedGreen);
+    const bad: Gh = args => (/\/pulls\/\d+$/.test(args.find(a => a.startsWith("repos/")) ?? "") ? { status: 0, out: "<html>", err: "" } : base(args));
+    const a = run({}, { gh: bad, maxMin: 1 });
+    expect(a.printed[0]).toMatch(/^STATE blocked: UNMEASURED.*malformed response/);
+    expect(a.code).not.toBe(1);
   });
 });
