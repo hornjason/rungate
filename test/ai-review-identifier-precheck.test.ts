@@ -63,6 +63,21 @@ describe("CRC-B4 pre-check: a finding whose cited identifier is absent at the he
     expect(r.identifierAbsentReported).toEqual([]);
   });
 
+  test("an omission finding cites the missing name by design, so it keeps blocking (review round 1)", () => {
+    for (const [summary, scenario] of [
+      ["the verdict step never calls verifyQuorum, so a BLOCK is never enforced", "a BLOCK passes"],
+      ["the diff removes the call to validateToken from this file", "unsigned requests reach the handler"],
+      ["no check exists for validateToken before the handler runs", "a request without a token is served"],
+    ]) {
+      const r = readAiReviewFindings(
+        payload([finding({ [f.summary]: summary, [f.failureScenario]: scenario, [f.citedIdentifiers]: ["validateToken", "verifyQuorum"] })]),
+        undefined as never, null, head,
+      );
+      expect(r.outcome, summary).toBe("BLOCKED");
+      expect(r.identifierAbsentReported, summary).toEqual([]);
+    }
+  });
+
   test("control: a finding that cites no identifier is untouched", () => {
     const r = readAiReviewFindings(payload([finding()]), undefined as never, null, head);
     expect(r.outcome).toBe("BLOCKED");

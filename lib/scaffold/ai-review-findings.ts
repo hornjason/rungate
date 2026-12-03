@@ -1306,6 +1306,7 @@ export type CitedIdentifierReading =
   | { kind: "undeclared" }
   | { kind: "unmeasured"; why: string }
   | { kind: "present"; counts: Record<string, number> }
+  | { kind: "omission" }
   | { kind: "absent"; file: string; counts: Record<string, number> };
 
 /** How many times `needle` occurs in `lines`, counted literally and across lines. */
@@ -1321,6 +1322,16 @@ function occurrences(lines: readonly string[], needle: string): number {
   return n;
 }
 
+/**
+ * A finding ABOUT something missing cites the missing name because it is not
+ * there: "never calls verifyQuorum", "removes validateToken", "no check for X".
+ * Absence is its claim, not evidence against it, so the pre-check must not
+ * demote it (review round 1 of #3457). Worded loosely on purpose: a false match
+ * leaves a finding blocking, the safe direction.
+ */
+const OMISSION_WORDING =
+  /\b(never|not call|doesn'?t|does not|do not|fails? to|without|missing|omit\w*|remov\w*|delet\w*|drop(s|ped)?|lacks?|absent|no (check|guard|call|test|handler|validation)|nothing|unguarded|bypass\w*)\b/i;
+
 export function absentCitedIdentifiers(
   finding: Record<string, unknown>,
   citedLines: CitedLines | null,
@@ -1334,6 +1345,8 @@ export function absentCitedIdentifiers(
       why: `${AI_REVIEW_FINDING_FIELDS.citedIdentifiers} is not 1 to ${POPULATION_SEARCH_MAX_TERMS} literal strings of ${POPULATION_SEARCH_TERM_MIN} to ${POPULATION_SEARCH_TERM_MAX} characters on one line`,
     };
   }
+  const words = `${String(finding[AI_REVIEW_FINDING_FIELDS.summary] ?? "")} ${String(finding[AI_REVIEW_FINDING_FIELDS.failureScenario] ?? "")}`;
+  if (OMISSION_WORDING.test(words)) return { kind: "omission" };
   const file = finding[AI_REVIEW_FINDING_FIELDS.file];
   if (typeof file !== "string" || file === "") return { kind: "unmeasured", why: "the finding names no cited file" };
   if (citedLines === null) return { kind: "unmeasured", why: "no checkout was given, so the head could not be read" };
