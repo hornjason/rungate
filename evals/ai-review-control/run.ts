@@ -497,10 +497,19 @@ export function main(argv: string[]): number {
     return checkBase(subjects, find(subjects, id), ref, flag(rest, "--repo") ?? process.cwd());
   }
 
+  if (command === "prune-base") {
+    const [id] = rest;
+    if (id === undefined || id.startsWith("--")) {
+      process.stderr.write("usage: run.ts prune-base <subject-id> [--repo <dir>]\n");
+      return REFUSED;
+    }
+    return pruneBase(find(subjects, id), flag(rest, "--repo") ?? process.cwd());
+  }
+
   process.stderr.write(
     "usage: run.ts list | stage <id> <dir> | score <id> <payload> --reviewer <id>" +
       " | capture <ledger.json> --round <n> [--draw <k>] --out <payload.json>" +
-      " | rounds <pull-requests.json> | clean-pr-scores [--write] | check-base <id> <ref> [--repo <dir>]\n",
+      " | rounds <pull-requests.json> | clean-pr-scores [--write] | check-base <id> <ref> [--repo <dir>] | prune-base <id> [--repo <dir>]\n",
   );
   return REFUSED;
 }
@@ -523,6 +532,26 @@ function cleanPrScores(subjects: ReviewControlSubject[], write: boolean): number
   const reading = readCleanPrHistory(history);
   process.stdout.write(`${reading.verdict}\n${reading.detail.join("\n")}\n`);
   return reading.passed ? 0 : REFUSED;
+}
+
+/**
+ * #3472. Build the base from what it keeps: `git rm` every tracked file of the
+ * checkout that the subject's allowlist does not name, answer key included, so
+ * a file main gains after the list was recorded is not in the base (it is never
+ * admitted by default) and no list has to track main. Prints what it removed.
+ */
+function pruneBase(subject: ReviewControlSubject, repo: string): number {
+  let drop: string[];
+  try {
+    const tracked = gitOut(repo, ["ls-files", "-z"], [0]).split("\0").filter(p => p !== "");
+    drop = unlistedPaths(tracked, loadBaseKeeps(BASE_KEEPS_PATH, subject));
+    for (let i = 0; i < drop.length; i += 200) gitOut(repo, ["rm", "-q", "-f", "--", ...drop.slice(i, i + 200)], [0]);
+  } catch (e) {
+    process.stderr.write(`prune-base: ${(e as Error).message}\n`);
+    return REFUSED;
+  }
+  process.stdout.write(`prune-base: removed ${drop.length} file(s) the allowlist for ${subject.id} does not name.\n`);
+  return 0;
 }
 
 /**

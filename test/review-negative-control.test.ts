@@ -2606,6 +2606,27 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     }
   });
 
+  test("#3472: `run.ts prune-base` removes every tracked file the allowlist does not name, so a file main gains later is not in the base", () => {
+    const keeps = loadBaseKeeps(BASE_KEEPS_PATH, SG);
+    const listed = keeps.find(k => !k.endsWith("/"))!;
+    const dir = leakRepo({
+      [listed]: "kept\n",
+      "scripts/gained-after-the-list-was-recorded.ts": "// new on main\n",
+      "evals/ai-review-control/subjects/described-defect/subject.json": "{}\n",
+    });
+    try {
+      const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "prune-base", SG.id, "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+      expect(r.exitCode, r.stderr.toString()).toBe(0);
+      const left = Bun.spawnSync(["git", "ls-files"], { cwd: dir, stdout: "pipe" }).stdout.toString().split("\n").filter(Boolean);
+      expect(left).toContain(listed);
+      expect(left).not.toContain("scripts/gained-after-the-list-was-recorded.ts");
+      expect(left).not.toContain("evals/ai-review-control/subjects/described-defect/subject.json");
+      expect(unlistedPaths(left, keeps)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("`run.ts check-base` exits non-zero on a base holding the answer key and zero once it is cut", () => {
     const dir = leakRepo({
       [SG.file]: readFileSync(SG.baselinePath, "utf-8"),
@@ -2651,7 +2672,8 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8");
     const at = readme.indexOf("## Putting a subject in front of the deployed reviewer");
     const route = readme.slice(at, readme.indexOf("### What a `reviewPath` must be", at));
-    expect(route).toContain(`rm -r -q ${ANSWER_KEY_PATHS.map(p => p.replace(/\/$/, "")).join(" ")} ${ROUTE_ALSO_CUTS}`);
+    expect(route).toContain("run.ts prune-base <subject>/<case> --repo /tmp/m<n>");
+    expect(route).not.toContain("rm -r -q evals/ai-review-control");
     const lines = route.split("\n");
     const pushes = lines.flatMap((l, i) => (/^git .*\bpush\b/.test(l) ? [i] : []));
     expect(pushes, "the route pushes neither branch, so nothing below checks anything").toHaveLength(2);
