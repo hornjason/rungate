@@ -19,6 +19,8 @@ import {
   milestoneViewRows,
   newStatusView,
   planSection,
+  gateExitCode,
+  newStatusView,
   planView,
   pullRequestViewLines,
   readySection,
@@ -248,5 +250,19 @@ describe("#3464 round 1: plan carries the blocked reason", () => {
     );
     expect(p.blocked).toBe("stage B has agreed: null");
     expect(p.retrosOwed).toEqual(["A"]);
+  });
+});
+
+describe("#3464 round 4: the gate's exit and the fresh plan", () => {
+  const codes = { short: 3, unmeasured: 4 };
+  test("gateExitCode: OK 0, REFUSE 3, UNMEASURED 4, a handled crash 1", () => {
+    expect(gateExitCode(null, false, codes)).toBe(0);
+    expect(gateExitCode({ verdict: "OK" }, false, codes)).toBe(0);
+    expect(gateExitCode({ verdict: "REFUSE" }, false, codes)).toBe(3);
+    expect(gateExitCode({ verdict: "UNMEASURED" }, false, codes)).toBe(4);
+    expect(gateExitCode({ verdict: "REFUSE" }, true, codes)).toBe(1);
+  });
+  test("a fresh view's plan says why its goal is unread", () => {
+    expect(newStatusView().plan.goalUnmeasured).toBe("the run ended before the plan was read");
   });
 });

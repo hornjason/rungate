@@ -946,7 +946,7 @@ export const JSON_SECTION_OF_BAR: Readonly<Record<string, SectionName>> = {
   "START HERE": "ready",
 };
 export const JSON_OMITTED_BARS: Readonly<Record<string, string>> = {
-  "WHAT IS ACTUALLY BEING WORKED": "not yet a JSON field: unpushed and uncommitted local work is invisible to GitHub, so a coordinator reading only --json cannot see it",
+  "WHAT IS ACTUALLY BEING WORKED": "not yet a JSON field: the section's verdicts (INVISIBLE, PARKED, UNMEASURED) join GitHub claims to local branches, so a coordinator reading only --json sees neither the verdicts nor the local-only work behind them",
   "PROMOTION CANDIDATES": "input to the Ready lane, not work to start",
   "FILING CAP": "a filing-side budget, read by the filing gate",
   "MILESTONE": "the per-issue detail of one `--milestone`; `milestones` carries its rollup row",
@@ -991,7 +991,8 @@ export type StatusView = {
   readyNotShown: number;
   /**
    * The Ready gate's verdict, the one the exit code carries: OK, REFUSE (exit
-   * 3) or UNMEASURED (exit 4). When it is not OK, `ready` may be partial.
+   * 3) or UNMEASURED (exit 4). `ready` is the whole list the run read whatever
+   * the verdict; the verdict says whether the lane is short or unmeasured.
    */
   readyGate: "OK" | "REFUSE" | "UNMEASURED" | null;
   /**
@@ -1023,7 +1024,7 @@ export function newStatusView(): StatusView {
     readyGate: null,
     pullRequests: [],
     milestones: [],
-    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: null, goalSource: null, next: null, blocked: null, open: [], retrosOwed: [] },
+    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: "the run ended before the plan was read", goalSource: null, next: null, blocked: null, open: [], retrosOwed: [] },
   };
 }
 
@@ -1057,6 +1058,22 @@ export function planSection(goal: GoalReading, ladder: LadderReport): SectionSta
   if (ladder.kind === "UNMEASURED") return { status: "UNMEASURED", reason: ladder.why };
   if (goal.kind === "UNMEASURED") return { status: "UNMEASURED", reason: goal.why };
   return { status: "MEASURED", reason: ladder.kind === "UNWRITTEN" ? ladder.why : null };
+}
+
+/**
+ * #3464: the code the Ready gate exits with, decided once so the object's
+ * `run.exit` and the process exit read the same value. A handled non-fatal
+ * error (`crashed`) has already written exit 1.
+ */
+export function gateExitCode(
+  refusal: { verdict: string } | null,
+  crashed: boolean,
+  codes: { short: number; unmeasured: number },
+): number {
+  if (crashed) return 1;
+  if (refusal?.verdict === "REFUSE") return codes.short;
+  if (refusal?.verdict === "UNMEASURED") return codes.unmeasured;
+  return 0;
 }
 
 /**

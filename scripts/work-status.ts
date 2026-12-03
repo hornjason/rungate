@@ -44,6 +44,7 @@ import {
   endedJson,
   planSection,
   readySection,
+  gateExitCode,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -1174,9 +1175,7 @@ const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 view.readyGate = refusal?.verdict ?? "OK";
 view.sections.ready = readySection(refusal);
 // The code the gate exits with, decided once: the object says it and the exits below use it (#3464).
-const gateExit = crashed
-  ? 1
-  : refusal?.verdict === "REFUSE" ? EXIT_READY_SHORT : refusal?.verdict === "UNMEASURED" ? EXIT_READY_UNMEASURED : 0;
+const gateExit = gateExitCode(refusal, crashed, { short: EXIT_READY_SHORT, unmeasured: EXIT_READY_UNMEASURED });
 view.run = { exit: gateExit, reason: refusal?.why ?? null };
 if (JSON_MODE && !jsonWritten) {
   jsonWritten = true;
