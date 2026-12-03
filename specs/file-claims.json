@@ -1373,6 +1373,23 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/3498-rg-w181",
+      "paths": [
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "lib/generators/agents-md.ts",
+        ".claude/rules/parallel-sessions.md",
+        "test/work-loop-command.test.ts",
+        "test/rule-provenance.test.ts",
+        "scripts/pr-wait.ts",
+        "test/pr-wait.test.ts",
+        "lib/cli-commands.ts",
+        ".claude/rules/commands-routing.md",
+        "package.json"
+      ],
+      "issue": 3498
     }
   ]
 }
