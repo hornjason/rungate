@@ -1648,16 +1648,6 @@
       "issue": 3421
     },
     {
-      "owner": "w/3556-rg-w260",
-      "paths": [
-        "scripts/pre-pr-evidence-reading.ts",
-        "lib/pre-pr-evidence-reading.ts",
-        "test/pre-pr-evidence-reading.test.ts",
-        "AGENTS.md"
-      ],
-      "issue": 3556
-    },
-    {
       "owner": "w/3477-rg-w228",
       "paths": [
         "scripts/build-packages.ts",
@@ -1682,6 +1672,124 @@
         ".claude/commands/work-loop.md"
       ],
       "issue": 3512
+    },
+    {
+      "owner": "w/3556-rg-w260",
+      "paths": [
+        "scripts/pre-pr-evidence-reading.ts",
+        "lib/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        "AGENTS.md"
+      ],
+      "issue": 3556
+    },
+    {
+      "owner": "w/3517-rg-w193",
+      "paths": [
+        "lib/package-closure.ts",
+        "lib/package-boundaries.ts",
+        "lib/text-path-scan.ts",
+        "lib/affected-tests.ts",
+        "lib/text-dependents.ts",
+        "config/package-closure-acknowledged.json",
+        "test/package-closure.test.ts",
+        "test/package-boundaries.test.ts",
+        "test/publish-window.test.ts",
+        "test/behavioral-sc-ratchet.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3517
+    },
+    {
+      "owner": "w/3539-rg-w232",
+      "paths": [
+        "lib/package-closure.ts",
+        "lib/text-path-scan.ts",
+        "lib/text-dependents.ts",
+        "lib/affected-tests.ts",
+        "lib/package-boundaries.ts",
+        "test/package-closure.test.ts",
+        "test/package-boundaries.test.ts",
+        "test/package-dispatch.test.ts",
+        "test/publish-window.test.ts",
+        "config/package-closure-acknowledged.json",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/behavioral-unmeasured-census.test.ts"
+      ],
+      "issue": 3539
+    },
+    {
+      "owner": "w/3157-rg-w230",
+      "paths": [
+        "lib/branch-protection.ts",
+        "lib/conformity.ts",
+        "lib/scaffold/human-steps.ts",
+        "test/branch-protection-gate.test.ts",
+        "test/human-steps.test.ts",
+        "test/ai-review-workflow.test.ts"
+      ],
+      "issue": 3157
+    },
+    {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
+    },
+    {
+      "owner": "w/3536-rg-w264",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3536
+    },
+    {
+      "owner": "w/3546-rg-w241",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "lib/ai-review-jury.ts",
+        "lib/issue-filing-gate.ts",
+        "scripts/ai-review-findings.ts",
+        "scripts/ai-review-threads.ts",
+        "test/ai-review-identifier-precheck.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3546
+    },
+    {
+      "owner": "w/3542-rg-w265",
+      "paths": [
+        "scripts/release-rehearsal-read.ts",
+        "test/release-rehearsal-read.test.ts",
+        "docs/guides/RELEASING.md",
+        ".claude/spec-write-opaque-ratchet.json",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3542
+    },
+    {
+      "owner": "w/3119-rg-w224",
+      "paths": [
+        "lib/scaffold/intake-workflow.ts",
+        ".github/workflows/intake.yml",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "test/intake-workflow.test.ts",
+        "lib/scaffold/steps.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "lib/scaffold/ai-review-step.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3119
     }
   ]
 }
