@@ -17,6 +17,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { bunxInvocations, CLI_COMMANDS } from "../lib/cli-commands";
+import { DOES_NOT_COMPLETE } from "../lib/closing-reference-audit";
 import { ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, DRY_RUN_COMMAND_PATH, processFiles, WORK_LOOP_COMMAND_PATH } from "../lib/scaffold/process-files";
 import { runScaffoldWriteSteps, writeProcessFiles } from "../lib/scaffold/write-steps";
 import { structuralCut } from "../lib/source-slice";
@@ -257,5 +258,18 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   test("after the renumbering, the wait step still sends a red check back to the pinned merge", () => {
     expect(command).toContain("\n7. **Merge pinned:**");
     expect(step("8. **Wait for it:**", 9)).toContain("pin again from step 7");
+  });
+  // #3247: closing-references refuses a PR that closes a criterion-bearing
+  // issue unless the criterion is ticked or the body says the phrase with the
+  // ID straight after it. Workers learned this from a refusal, one CI round
+  // each. The phrase is read from the constant, never restated here.
+  test("the pull request step states closing-references' criterion rule, in the audit's own phrase", () => {
+    const pr = step("6. **Pull request:**", 7);
+    expect(pr).toContain("`" + DOES_NOT_COMPLETE + " <ID>`");
+    expect(pr).toContain("ID straight after");
+    expect(pr).toContain("sync-sc-status");
+    expect(pr).toContain("commit the tick, then run");
+    expect(pr).toContain("in lowercase");
+    expect(pr).not.toContain("closing-reference-audit");
   });
 });

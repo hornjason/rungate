@@ -24,9 +24,8 @@
 # reads. It does not run on a fork's pull request, which is given neither the
 # OIDC token nor a secret; that is a skip, and a skipped check is not a green one.
 #
-# Until the eval scaffolds share one guard that accepts the harness's empty
-# repository, a case that still carries the old #84 guard fails under
-# --scaffold at $0 (the successor issue to #2605 moves it).
+# Every eval scaffold runs evals/scaffold-workspace.sh's guard, which accepts
+# the empty repository --scaffold makes (#3361).
 #
 # Every `uses:` is pinned to a commit SHA, and test/brief-eval-cases.test.ts
 # asserts it.
