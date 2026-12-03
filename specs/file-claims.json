@@ -1322,6 +1322,13 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/3434-rg-w173",
+      "paths": [
+        "docs/adr/ADR-042-live-board-readings-off-the-pr-gate.md"
+      ],
+      "issue": 3434
     }
   ]
 }
