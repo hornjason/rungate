@@ -17,6 +17,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -40,8 +41,23 @@ function fixture(): string {
   return dir;
 }
 
-function run(dir: string, base = "HEAD") {
-  const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", base, "--print"], {
+const CENSUS = join(import.meta.dir, "..", "scripts", "census-routing.ts");
+
+// A mutant copy with the one refusal constant set to 0, run from a temp dir.
+function mutantScript(): string {
+  const src = readFileSync(SCRIPT, "utf8");
+  expect(src.match(/export const REFUSED = 2;/g)?.length, "REFUSED is defined once").toBe(1);
+  expect(src.match(/process\.exit\((?!REFUSED|0|run\.exitCode)/g), "no refusal bypasses the constant").toBeNull();
+  expect(src, "a relative import would kill the mutant on resolution").not.toMatch(/from\s+["']\./);
+  const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+  dirs.push(d);
+  const f = join(d, "agent-test.ts");
+  writeFileSync(f, src.replace("export const REFUSED = 2;", "export const REFUSED = 0;"));
+  return f;
+}
+
+function run(dir: string, base = "HEAD", script = SCRIPT, extra: string[] = []) {
+  const r = Bun.spawnSync(["bun", script, "--root", dir, "--base", base, "--census", CENSUS, "--print", ...extra], {
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -106,5 +122,31 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
     const r = run(dir);
     expect(r.code, r.err).toBe(0);
     expect(r.out.split(/\s+/)).toContain("gates/chain.test.ts");
+  });
+
+  test("each refusal exits non-zero for real and zero in the mutant", () => {
+    const mutant = mutantScript();
+    const quiet = fixture();
+    writeFileSync(join(quiet, "notes.txt"), "changed\n");
+    const bad = fixture();
+    for (const [dir, base] of [[quiet, "HEAD"], [bad, "no-such-ref"]] as const) {
+      expect(run(dir, base).code, `real, ${base}`).not.toBe(0);
+      expect(run(dir, base, mutant).code, `mutant, ${base}`).toBe(0);
+    }
+  });
+
+  test("a path git quotes (non-ASCII) is named, and printed shell-quoted when it has a space", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/a.test.ts"), "// a\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "a");
+    writeFileSync(join(dir, "test/a.test.ts"), "// a2\n");
+    writeFileSync(join(dir, "test/caf\u00e9.test.ts"), "// c\n");
+    writeFileSync(join(dir, "test/my widget.test.ts"), "// w\n");
+    const r = run(dir, "HEAD");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("test/caf\u00e9.test.ts");
+    expect(r.out).toContain("'test/my widget.test.ts'");
   });
 });
