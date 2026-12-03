@@ -41,7 +41,7 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { execFileSync } from "child_process";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
@@ -422,7 +422,7 @@ describe("an ignored .rungate/ beside node_modules/ does not hold a finished wor
     scratch.push(wt);
     git(root, "worktree", "add", "-q", "-b", "feature/ignored", wt);
     mkdirSync(join(wt, ".rungate"));
-    writeFileSync(join(wt, ".rungate", "state.json"), "{}\n");
+    writeFileSync(join(wt, ".rungate", "conformity-findings.json"), "{}\n");
     mkdirSync(join(wt, "node_modules"));
     writeFileSync(join(wt, "node_modules", "pkg.json"), "x\n");
     return wt;
@@ -445,11 +445,28 @@ describe("an ignored .rungate/ beside node_modules/ does not hold a finished wor
     expect(value.entries).toBe(1);
   });
 
-  test("transcripts and history under .rungate/ still hold the worktree (#3471 round 1)", () => {
+  for (const rel of [
+    "fresh-eyes-transcripts/run-1.json",
+    "fresh-eyes-results.json",
+    "test-brief-transcripts/t1/a.json",
+    "rule-health-history/2026-12-01.json",
+    "compliance-iterations.json",
+    "audit-compliance.json",
+    "some-unlisted-record.json",
+  ]) {
+    test(`.rungate/${rel} still holds the worktree (#3471 round 3: allowlist)`, () => {
+      const wt = worktreeIgnoring();
+      mkdirSync(join(wt, ".rungate", ...rel.split("/").slice(0, -1)), { recursive: true });
+      writeFileSync(join(wt, ".rungate", rel), "{}\n");
+      expect(holdsIgnoredWork(wt)).toBe(true);
+    });
+  }
+
+  test("a node_modules SYMLINK beside .rungate/ does not hold the worktree (#3471 round 2)", () => {
     const wt = worktreeIgnoring();
-    mkdirSync(join(wt, ".rungate", "fresh-eyes-transcripts"));
-    writeFileSync(join(wt, ".rungate", "fresh-eyes-transcripts", "run-1.json"), "{}\n");
-    expect(holdsIgnoredWork(wt)).toBe(true);
+    rmSync(join(wt, "node_modules"), { recursive: true });
+    symlinkSync(tmpdir(), join(wt, "node_modules"));
+    expect(holdsIgnoredWork(wt)).toBe(false);
   });
 
   test("an ignored FILE named .rungate still holds the worktree (#3471 round 1)", () => {

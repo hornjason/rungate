@@ -18,8 +18,8 @@
  *      or (#3407) every path the branch changed holds the same content on
  *      origin/main (ON_MAIN, read in lib/worktree-landed.ts)
  *   2. `git status --porcelain` was read and was empty, and no ignored file
- *      other than `node_modules` or `.rungate/` is there (`git worktree remove`
- *      deletes those)
+ *      other than `node_modules`, or `.rungate/` holding only a regenerated
+ *      report, is there (`git worktree remove` deletes those)
  *   3. no process holds a file under it
  *   4. nothing under it has been modified inside a declared age
  *
@@ -383,7 +383,9 @@ export function holdsIgnoredWork(dir: string): boolean {
   const REBUILT = new Set(["node_modules", "node_modules/", ".rungate/"]);
   const held = out.split("\n").some(l => l.trim() !== "" && !REBUILT.has(l.trim()));
   if (held) return true;
-  // `.rungate/` is scratch state, except what a person cannot regenerate: transcripts and history.
+  // `.rungate/` is exempt only while everything ignored inside it is a report a command
+  // regenerates. An ALLOWLIST: any other file (transcripts, history, iteration logs, a
+  // record nobody listed) holds the worktree, so an unlisted writer errs toward keeping.
   if (out.split("\n").some(l => l.trim() === ".rungate/")) {
     let inner: string;
     try {
@@ -391,18 +393,13 @@ export function holdsIgnoredWork(dir: string): boolean {
     } catch {
       return true;
     }
-    return inner.split("\n").some(l => DURABLE_RUNGATE.some(d => l.trim().startsWith(d)));
+    return inner.split("\n").some(l => l.trim() !== "" && !REGENERATED_RUNGATE.has(l.trim()));
   }
   return false;
 }
 
-/** Paths under `.rungate/` that hold records no command rebuilds (#3471 round 1). */
-const DURABLE_RUNGATE = [
-  ".rungate/fresh-eyes-transcripts/",
-  ".rungate/fresh-eyes-results.json",
-  ".rungate/test-brief-transcripts/",
-  ".rungate/rule-health-history/",
-];
+/** The only files under `.rungate/` a command rebuilds (`writeFindingsReport`, #3471 round 3). */
+const REGENERATED_RUNGATE = new Set([".rungate/conformity-findings.json"]);
 
 /* ------------------------------------------------------------------ *
  * Reading 3 — does any process hold a file under it?
