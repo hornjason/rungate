@@ -548,7 +548,8 @@ export async function readReadyFileClaims(
       const d: any = await read.graphql(OPEN_PRS_FILES_QUERY, { o: repo.owner, n: repo.name, c: cursor });
       const prs = d?.repository?.pullRequests;
       if (!prs) return { unmeasured: "the open pull request read returned no pullRequests connection" };
-      for (const pr of prs.nodes ?? []) {
+      if (!Array.isArray(prs.nodes)) return { unmeasured: "the open pull request read returned no nodes list" };
+      for (const pr of prs.nodes) {
         if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
           return {
             unmeasured: `PR #${pr?.number} came back with no readable files connection, so its files cannot be held`,
@@ -578,7 +579,8 @@ export async function readReadyFileClaims(
       const d: any = await read.graphql(OPEN_ISSUES_FILES_QUERY, { o: repo.owner, n: repo.name, c: cursor });
       const page = d?.repository?.issues;
       if (!page) return { unmeasured: "the open issue read returned no issues connection" };
-      for (const n of page.nodes ?? []) {
+      if (!Array.isArray(page.nodes)) return { unmeasured: "the open issue read returned no nodes list" };
+      for (const n of page.nodes) {
         issues.set(n.number, {
           number: n.number,
           body: typeof n?.body === "string" ? n.body : "",

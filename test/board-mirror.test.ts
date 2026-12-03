@@ -1783,6 +1783,22 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     expect(src).toMatch(/readyPassedOver: selection\.skipped\.map\(s => \(\{ number: s\.number, file: s\.file, holder: s\.holder \}\)\)/);
   });
 
+  test("a pullRequests or issues connection whose nodes is null is UNMEASURED, not an empty list", async () => {
+    const who = { candidates: [], readyIncumbents: [] };
+    const repo = { owner: "o", name: "r" };
+    const page = { nodes: null, pageInfo: { hasNextPage: false, endCursor: null } };
+    const prs = { graphql: async () => ({ repository: { pullRequests: page } }), comments: async () => [] };
+    const r1 = await readReadyFileClaims(prs, repo, who);
+    expect("unmeasured" in r1 && r1.unmeasured).toContain("nodes");
+    const okPrs = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+    const iss = {
+      graphql: async (q: string) => ({ repository: q.includes("pullRequests") ? { pullRequests: okPrs } : { issues: page } }),
+      comments: async () => [],
+    };
+    const r2 = await readReadyFileClaims(iss, repo, who);
+    expect("unmeasured" in r2 && r2.unmeasured).toContain("nodes");
+  });
+
   test("a PR whose files connection is null or lacks pageInfo is UNMEASURED, not an empty claim", async () => {
     const mk = (pr: unknown) => ({
       graphql: async () => ({ repository: { pullRequests: { nodes: [pr], pageInfo: { hasNextPage: false, endCursor: null } } } }),
