@@ -694,7 +694,10 @@ const UNCLAIMED_RATCHET = 150;
 // generated conformity test refuses a stale feature manifest, a reading of what
 // an external adapter prints against the file, which no registered pattern
 // expresses; test/feature-manifest-conformity.test.ts names it (2026-12-02).
-const CLAIMED_UNBINDABLE = 246;
+// 247: SC-2825 (#3116) ticked by `sync-sc-status --only SC-2825` — a reading of
+// what each provider's own list says about each pinned id, over lists the
+// tests inject; no registered pattern expresses it (2026-12-02).
+const CLAIMED_UNBINDABLE = 247;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

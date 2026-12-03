@@ -1066,6 +1066,17 @@
       "issue": 3441
     },
     {
+      "owner": "w/3116-rg-w138",
+      "paths": [
+        "lib/model-pins.ts",
+        "lib/intake-sources.ts",
+        "test/model-pins.test.ts",
+        "scripts/intake.ts",
+        "test/intake-sources.test.ts"
+      ],
+      "issue": 3116
+    },
+    {
       "owner": "w/3188-rg-w143",
       "paths": [
         "scripts/work-status.ts",
