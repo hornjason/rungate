@@ -58,6 +58,7 @@ import {
   createIssue,
   getIssue,
   markPRReady,
+  parseOwnerRepo,
   updateIssue,
   upsertPR,
   waitForCi,
@@ -67,6 +68,10 @@ import { commitSubject } from "../lib/commit-subject";
 import {
   committedConfigUnmeasuredNote,
   filingBatch,
+  REPO_FILINGS_PER_DAY,
+  budgetKeyFor,
+  releaseUnlessWon,
+  NON_CHECKOUT_RUN,
   committedFilingCap,
   ledgerPath,
   readLedgerRows,
@@ -115,7 +120,7 @@ import { gitCommittedFiles, readCommittedConfig } from "../lib/config-loader";
  * the cap acquires a third door. A planned filing goes through the CLI
  * path, where `plannedFiling` reads `origin/main`.
  */
-function reserveFiling(title: string, projectRoot: string): FilingDecision {
+function reserveFiling(title: string, projectRoot: string, repo: string): FilingDecision {
   const reading = runIdFor(projectRoot);
   if (reading.run === null) {
     throw new Error(
@@ -123,6 +128,16 @@ function reserveFiling(title: string, projectRoot: string): FilingDecision {
     );
   }
   const run = reading.run;
+  // The target is validated by the parser `createIssue` calls on this same raw
+  // string, so the reservation cannot be taken for a filing that parser will
+  // then refuse (round 4 of #3286: a second, looser parser here let a URL form
+  // reserve, fail in `createIssue` outside its try, and strand the intent).
+  const parsed = parseOwnerRepo(repo);
+  // The target is named, so the checkout's origin is not read; the argument is the required fallback only.
+  const origin = budgetKeyFor(`${parsed.owner}/${parsed.repo}`, NON_CHECKOUT_RUN);
+  if (origin === null) {
+    throw new Error(`--repo "${repo}" does not name a GitHub repository (owner/name), so nothing was reserved.`);
+  }
   // **The COMMITTED config, never the working tree** (#1964, SC-2753) — the
   // same read the `gh issue create` gate makes. This door used to read the
   // working tree, so an agent refused by the gate could edit its own
@@ -178,30 +193,35 @@ function reserveFiling(title: string, projectRoot: string): FilingDecision {
     append: (r: FilingLedgerRow) => recordAdjudication(r),
     readLedger: () => readLedgerRows(),
     cap,
+    // The repository the issue lands in, so the repository-wide budget counts
+    // this filing: `--repo` is the target, as for the CLI door (#3286, #3449).
+    budgetKey: origin,
   });
 
+  // Every non-WON reading gives back what it took, in one place, before any
+  // refusal is thrown: a reservation that won nothing and is never released
+  // strands the allowance (#3449).
+  releaseUnlessWon(outcome, recordAdjudication);
   if (outcome.outcome === "WON") {
     return { allowed: true, release: () => void releaseAllowance(outcome.intent, recordAdjudication) };
   }
   if (outcome.outcome === "LOST") {
-    // Give the losing position back before refusing. A reservation that won
-    // nothing and is never released strands the run's allowance by a rarer
-    // route than the one the race fix was written for, and it is the same
-    // stranding.
-    releaseAllowance(outcome.intent, recordAdjudication);
     throw new Error(
       // The window is DERIVED, never spelled. `overCapReason` already composes
       // it as `${RUN_WINDOW_MS / 3_600_000}h`, and a second literal spelling
       // of a value with one authoritative source goes stale silently the day
       // that source moves.
-      `this run has already filed ${outcome.already} issue(s) in the last ` +
-        `${RUN_WINDOW_MS / 3_600_000}h, and the cap is ${cap}. Tool-path filings are metered too as ` +
-        `of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and ` +
-        `the overflow is a comment.`,
+      (outcome.scope === "repository"
+        ? `${origin} has already had ${outcome.already} issue(s) reserved by every checkout in the last ` +
+          `${RUN_WINDOW_MS / 3_600_000}h, and the repository budget is ${REPO_FILINGS_PER_DAY}, shared across checkouts. ` +
+          `A fresh worktree is no reason to retry. Tool-path filings are metered too as of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and the overflow is a comment.`
+        : `this run has already filed ${outcome.already} issue(s) in the last ` +
+          `${RUN_WINDOW_MS / 3_600_000}h, and the cap is ${cap}. Tool-path filings are metered too as ` +
+          `of #1677 — this is the same ledger the CLI path reserves against, at ${ledgerPath()}, and ` +
+          `the overflow is a comment.`),
     );
   }
   if (outcome.outcome === "UNCOUNTABLE") {
-    releaseAllowance(outcome.intent, recordAdjudication);
     throw new Error(
       `the filing ledger at ${ledgerPath()} was appended to and could not be read back, so this run's ` +
         `position is unknown. Refusing rather than filing against a cap nobody can count.`,
@@ -501,7 +521,7 @@ export async function run(command: string, flags: Flags): Promise<unknown> {
         // Required, with no fallback to cwd, for the reason `gate` has no
         // default: a silent wrong answer here is a cap measured against the
         // wrong denominator, and nothing downstream could tell.
-        () => reserveFiling(title, required(flags, "project-root")),
+        () => reserveFiling(title, required(flags, "project-root"), repo),
       );
       return { number: data.number, html_url: data.html_url };
     }

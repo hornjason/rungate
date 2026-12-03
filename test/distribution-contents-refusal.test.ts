@@ -431,10 +431,11 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(code).toContain("secrets.NPM_DEPRECATE_TOKEN");
     expect(code).not.toContain("NODE_AUTH_TOKEN");
     expect(code).not.toContain("secrets.NPM_TOKEN");
-    // The same call the release's deprecate job makes, so a green probe is a reading of that path.
+    // The same authenticated write the release's deprecate job makes (auth lines pinned below); the message differs, so this reads the token's write path, not the release's payload.
     // It re-sends what the version already carries, so it changes nothing unless a release's deprecate job writes at the same moment (the probe's header says so).
     expect(code).toMatch(/CURRENT="\$\(npm view "rungate@\$\{VERSION\}" deprecated\)"/);
-    expect(code).toMatch(/npm deprecate --userconfig "\$RUNNER_TEMP\/npmrc" "rungate@\$\{VERSION\}" "\$\{CURRENT\}"/);
+    expect(code).toMatch(/^\s*npm deprecate --userconfig "\$RUNNER_TEMP\/npmrc" "rungate@\$\{VERSION\}" "\$\{CURRENT\}"\s*$/m);
+    expect(code, "an empty version is refused, as the release's job refuses it").toMatch(/\[ -z "\$VERSION" \]/);
     expect(code, "an empty token is UNMEASURED and fails by name, never skips").toContain("UNMEASURED");
     expect(code).not.toContain("continue-on-error");
     expect(code.slice(code.indexOf("\npermissions:"), code.indexOf("\njobs:")).trim().split("\n").map((l) => l.trim())).toEqual(["permissions:", "contents: read"]);

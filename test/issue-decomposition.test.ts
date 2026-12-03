@@ -2338,3 +2338,75 @@ describe("#2992: every reader of an ADR's status handles the unknown case on its
     expect(read.flatMap(r => r.comparisons.map(c => `${r.f}: ${c}`))).toEqual([]);
   });
 });
+
+/**
+ * #2951: an accepted ADR's amendment that changes the Files cell of a row whose
+ * outcome is unchanged is reported as its own kind, with the files it added and
+ * dropped. It used to read as `grew` with no rows: placed nothing, said nothing.
+ */
+describe("#2951: adrPlacement reports a changed Files cell as its own kind", () => {
+  const row = (files: string, outcome = "Placed work reaches its issue with the right file list") =>
+    `| SC-9951 | ${outcome} | ${files} | — | — |`;
+  const doc = (...rows: string[]) =>
+    `---\nstatus: accepted\n---\n\n# ADR\n\n## Decomposition\n\n${[...HEAD, ...rows].join("\n")}\n`;
+
+  test("a file added to an unchanged row is `amended`, naming the row, the file and the old set", () => {
+    const p = adrPlacement(doc(row("`lib/a.ts`")), doc(row("`lib/a.ts`, `src/consumer-registry.ts`")));
+    expect(p.kind).toBe("amended");
+    expect(p.rows, "a changed Files cell is not a new row to place").toEqual([]);
+    expect(p.amended).toEqual([
+      {
+        criterion: "SC-9951",
+        outcome: "Placed work reaches its issue with the right file list",
+        was: ["lib/a.ts"],
+        now: ["lib/a.ts", "src/consumer-registry.ts"],
+      },
+    ]);
+  });
+
+  test("a dropped file and a reorder: dropped is reported, a reorder alone is nothing", () => {
+    const dropped = adrPlacement(doc(row("`lib/a.ts`, `lib/b.ts`")), doc(row("`lib/a.ts`")));
+    expect(dropped.kind).toBe("amended");
+    expect(dropped.amended?.[0]?.now).toEqual(["lib/a.ts"]);
+    const reordered = adrPlacement(doc(row("`lib/a.ts`, `lib/b.ts`")), doc(row("`lib/b.ts`, `lib/a.ts`")));
+    expect(reordered.amended, "same set in another order is no drift").toBeUndefined();
+  });
+
+  test("a new row beside an amended one stays `grew`, and still reports the amendment", () => {
+    const p = adrPlacement(
+      doc(row("`lib/a.ts`")),
+      doc(row("`lib/a.ts`, `lib/c.ts`"), row("`lib/n.ts`", "A second row nobody has placed yet at all")),
+    );
+    expect(p.kind).toBe("grew");
+    expect(p.rows.map(r => r.outcome)).toEqual(["A second row nobody has placed yet at all"]);
+    expect(p.amended?.map(a => a.criterion)).toEqual(["SC-9951"]);
+  });
+
+  test("a Files edit with a Criterion or Blocks edit on the same line stays `grew`", () => {
+    const before = doc(row("`lib/a.ts`"));
+    const crit = adrPlacement(before, doc(row("`lib/a.ts`, `lib/b.ts`").replace("SC-9951", "SC-9952")));
+    expect(crit.kind).toBe("grew");
+    expect(crit.amended).toBeUndefined();
+    const blocksHead = [HEAD[0]!.replace(/\|\s*$/, "| Blocks |"), HEAD[1]! + "---|", ];
+    const withBlocks = (files: string, blocks: string) =>
+      `---\nstatus: accepted\n---\n\n# ADR\n\n## Decomposition\n\n${[...blocksHead, row(files).replace(/\|\s*$/, `| ${blocks} |`)].join("\n")}\n`;
+    const b = adrPlacement(withBlocks("`lib/a.ts`", "#12"), withBlocks("`lib/a.ts`, `lib/b.ts`", "#13"));
+    expect(b.kind).toBe("grew");
+    expect(b.amended).toBeUndefined();
+  });
+
+  test("an edit to another cell stays `grew` with no rows, as before, and reports no amendment", () => {
+    const before = doc(row("`lib/a.ts`"));
+    const after = before.replace("| — | — |", "| Phase 2 | — |");
+    const p = adrPlacement(before, after);
+    expect(p.kind).toBe("grew");
+    expect(p.rows).toEqual([]);
+    expect(p.amended).toBeUndefined();
+  });
+
+  test("an unchanged table is `none`, and an ADR accepted by this change reports no amendment", () => {
+    expect(adrPlacement(doc(row("`lib/a.ts`")), doc(row("`lib/a.ts`")))).toEqual({ kind: "none", rows: [] });
+    const proposed = doc(row("`lib/a.ts`")).replace("accepted", "proposed");
+    expect(adrPlacement(proposed, doc(row("`lib/z.ts`"))).kind).toBe("accepted");
+  });
+});
