@@ -121,7 +121,8 @@ for (const event of ["uncaughtException", "unhandledRejection"] as const) {
   process.on(event, e => {
     console.error(e);
     ended(1, `UNMEASURED: the run threw: ${e instanceof Error ? e.message : String(e)}`);
-    process.exitCode = 1;
+    // The object is written and says exit 1: end the run so no later gate exit contradicts it.
+    process.exit(1);
   });
 }
 

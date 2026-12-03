@@ -181,7 +181,7 @@ describe("#3464: every section carries a status, and every exit prints the objec
   test("planSection is UNMEASURED only when the ladder is, and keeps a partial reason", () => {
     const read = { kind: "READ", next: "B", blocked: null, open: [], retrosOwed: [] } as const;
     expect(planSection({ kind: "UNMEASURED", why: "g" }, { kind: "UNMEASURED", why: "l" })).toEqual({ status: "UNMEASURED", reason: "l" });
-    expect(planSection({ kind: "UNMEASURED", why: "g" }, read)).toEqual({ status: "MEASURED", reason: "g" });
+    expect(planSection({ kind: "UNMEASURED", why: "g" }, read)).toEqual({ status: "UNMEASURED", reason: "g" });
     expect(planSection({ kind: "READ", statement: "s", from: "SUCCESS.md" }, read)).toEqual({ status: "MEASURED", reason: null });
   });
 

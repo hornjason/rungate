@@ -1052,11 +1052,11 @@ export function planView(goal: GoalReading, ladder: LadderReport): StatusView["p
   };
 }
 
-/** #3464: the plan section's reading — UNMEASURED only when the ladder could not be read. */
+/** #3464: the plan section's reading — UNMEASURED when the ladder or the goal could not be read. */
 export function planSection(goal: GoalReading, ladder: LadderReport): SectionStatus {
   if (ladder.kind === "UNMEASURED") return { status: "UNMEASURED", reason: ladder.why };
-  const partial = goal.kind === "UNMEASURED" ? goal.why : ladder.kind === "UNWRITTEN" ? ladder.why : null;
-  return { status: "MEASURED", reason: partial };
+  if (goal.kind === "UNMEASURED") return { status: "UNMEASURED", reason: goal.why };
+  return { status: "MEASURED", reason: ladder.kind === "UNWRITTEN" ? ladder.why : null };
 }
 
 /**
