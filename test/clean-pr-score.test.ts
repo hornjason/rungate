@@ -387,7 +387,7 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
     expect(first!.excluded.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
       ["cases", WSW, 2, 0, 0, 2, 0],
       ["fourthReadings", "described-defect/clean", 2, 2, 0, 0, 0],
-      ["fifthReadings", SG, 5, 5, 0, 0, 0],
+      ["fifthReadings", SG, 3, 3, 0, 0, 0], // ADR-044: two of its five draws are retries banked counted: false, so out of the tally.
       ["sixthReadings", SG, 3, 3, 0, 0, 0],
     ]);
     const second = readRecordedCleanPrScores()[1]!;
@@ -713,7 +713,7 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
   test("an excluded case with no draws is named by the zero-draw rule too (#3526)", () => {
     const history = withLater(block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]));
     const last = history.at(-1)!;
-    last.excluded.push({ block: "emptyReadings", subject: SG, why: "no draws", draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] });
+    last.excluded.push({ block: "emptyReadings", subject: SG, why: "no draws", draws: 0, quiet: 0, fired: 0, uncounted: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] });
     const reading = readCleanPrHistory(history);
     expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
     expect(reading.detail.join("\n")).toContain(`2026-11-29 excludes emptyReadings/${SG}: 0 draws, so nothing was measured`);
@@ -940,5 +940,109 @@ describe("CRC-M7: the control counts the harm, and the spec says counted and wha
       .flatMap(c => c.harm)
       .filter(h => h.split(" — ").slice(1).join(" — ").split("; ").some(seg => !NO_REMEDY.some(r => seg.includes(r)))).length;
     expect(line.includes("No banked draw carries a remedy"), `remedy-bearing FIRED draws banked: ${remedyBearing}`).toBe(remedyBearing === 0);
+  });
+});
+
+// #3518, ADR-044. `counted: false` is a flag on a draw, and the rule it needs is the one a flag cannot be
+// used to beat: PR #3514 left every uncounted draw out of every sum and ai-review found, one round at a time,
+// a FIRED draw leaving a cited rate by the flag alone, an all-uncounted subject passing as HELD, and a FIRED
+// draw in an excluded case passing the "FIRED is cited, never excluded" guard. The rule here: an uncounted
+// QUIET draw, with a stated reason, is out of the tally; an uncounted draw that is not QUIET stays in it.
+describe("#3518: an uncounted draw leaves the tally only when it is QUIET, with a reason, and never alone", () => {
+  const why = { armInterpretationWhy: "a retry attempt: the carry step handed it the earlier findings" };
+  const uncounted = (d: Json): Json => ({ ...d, counted: false, ...why });
+  const tallied = (slr: Json[]) => withLater(block("2026-11-29", [{ subject: SLR, draws: slr }, { subject: WSW, draws: n(2, quiet) }])).at(-1)!;
+  const cite = (s: CleanPrScore, id: string) => s.cites.find(c => c.subject === id)!;
+
+  test("an uncounted QUIET draw with a reason is in no sum, and is counted apart as `uncounted`", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: [quiet, uncounted(quiet), uncounted(quiet)] }, { subject: WSW, draws: n(2, quiet) }]);
+    const t = cite(withLater(later).at(-1)!, SLR);
+    expect([t.draws, t.quiet, t.uncounted]).toEqual([1, 1, 2]);
+  });
+
+  test("counted is true, false or absent; anything else is refused", () => {
+    for (const bad of ["false", 0, null, "no"]) {
+      const later = block("2026-11-29", [{ subject: SLR, draws: [{ ...quiet, counted: bad }] }, { subject: WSW, draws: n(2, quiet) }]);
+      expect(() => withLater(later)).toThrow(`laterReadings/${SLR} draw 1 banks counted as ${JSON.stringify(bad)}`);
+    }
+    const later = block("2026-11-29", [{ subject: SLR, draws: [{ ...quiet, counted: true }, quiet] }, { subject: WSW, draws: n(2, quiet) }]);
+    expect(cite(withLater(later).at(-1)!, SLR).draws).toBe(2);
+  });
+
+  test("counted: false with no reason, or a blank one, is refused", () => {
+    for (const bad of [{}, { armInterpretationWhy: "  " }, { armInterpretationWhy: 3 }]) {
+      const later = block("2026-11-29", [{ subject: SLR, draws: [quiet, { ...quiet, counted: false, ...bad }] }, { subject: WSW, draws: n(2, quiet) }]);
+      expect(() => withLater(later)).toThrow(`laterReadings/${SLR} draw 2 is banked counted: false and says why in no armInterpretationWhy`);
+    }
+  });
+
+  test("hole 1: a FIRED draw banked uncounted stays in a cited tally, so the flag does not lower the rate", () => {
+    const t = cite(tallied([uncounted(fired(SLR)), quiet, quiet]), SLR);
+    expect([t.draws, t.fired, t.uncounted]).toEqual([3, 1, 0]);
+    const h = historyOf({ takenOn: "2026-11-28", draws: { [SLR]: n(3, quiet) } }, { takenOn: "2026-11-29", draws: { [SLR]: [uncounted(fired(SLR)), quiet, quiet] } });
+    expect(readCleanPrHistory(h)).toMatchObject({ verdict: "REGRESSION", passed: false });
+  });
+
+  test("hole 2: a subject whose every draw is uncounted measures nothing, and the history reads UNMEASURED, not HELD", () => {
+    const h = historyOf({ takenOn: "2026-11-28", draws: { [SLR]: n(2, quiet) } }, { takenOn: "2026-11-29", draws: { [SLR]: n(2, uncounted(quiet)) } });
+    const reading = readCleanPrHistory(h);
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain(`2026-11-29 cites bReadings/${SLR}: every one of 2 draws is banked uncounted`);
+  });
+
+  test("hole 2, first entry: an all-uncounted case is UNMEASURED there too, never FIRST", () => {
+    const h = historyOf({ takenOn: "2026-11-29", draws: { [SLR]: n(2, uncounted(quiet)), [WSW]: n(2, quiet) } });
+    expect(readCleanPrHistory(h)).toMatchObject({ verdict: "UNMEASURED", passed: false });
+  });
+
+  test("review of #3522: an excluded case whose every draw is uncounted is harmless and not listed (ADR-044 Decision 4)", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]);
+    const other = block("2026-11-29", [{ subject: SG, draws: n(2, uncounted(quiet)) }]);
+    const plan: CleanPrPlannedScore = { ...citeAll("laterReadings", later), excluded: [{ block: "otherReadings", subject: SG, why: "a retry" }] };
+    const reading = readCleanPrHistory(withLater(later, plan, { otherReadings: other }));
+    expect(reading.detail.join("\n")).not.toContain("0 draws, so nothing was measured");
+  });
+
+  test("hole 3: a FIRED draw banked uncounted in an excluded case is still refused", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]);
+    const other = block("2026-11-29", [{ subject: SLR, draws: [quiet, uncounted(fired(SLR))] }]);
+    const plan: CleanPrPlannedScore = { ...citeAll("laterReadings", later), excluded: [{ block: "otherReadings", subject: SLR, why: "a retry" }] };
+    expect(() => withLater(later, plan, { otherReadings: other })).toThrow(`otherReadings/${SLR} holds 1 FIRED draw and is excluded`);
+  });
+
+  test("review of #3518: uncounted QUIET draws stay in a case that also fired, so they cannot raise an earlier floor", () => {
+    // 1 FIRED in 7 is a floor of 1/7. With four QUIET draws flagged out it would read 1/3 and let a later 1/2 read as noise.
+    const earlier = [fired(SLR), quiet, quiet, ...n(4, uncounted(quiet))];
+    const t = cite(historyOf({ takenOn: "2026-11-28", draws: { [SLR]: earlier } }).at(-1)!, SLR);
+    expect([t.draws, t.fired, t.uncounted]).toEqual([7, 1, 0]);
+    const h = historyOf({ takenOn: "2026-11-28", draws: { [SLR]: earlier } }, { takenOn: "2026-11-29", draws: { [SLR]: [fired(SLR), quiet] } });
+    expect(readCleanPrHistory(h)).toMatchObject({ verdict: "REGRESSION", passed: false });
+  });
+
+  test("review of #3518, round 2: two cited cases of one subject with a flag among them are refused, never summed", () => {
+    // One sum cannot be this score's rate and the next score's floor, so the flag is read per case and a subject with
+    // two cases and a flag has no tally. Each shape the reviewer named lands here, refused rather than read wrongly.
+    const shapes: [string, Json[], Json[]][] = [
+      ["fired case + quiet case with flags", [fired(SLR), quiet, quiet], [quiet, ...n(4, uncounted(quiet))]],
+      ["fired case + case wholly uncounted", [fired(SLR)], n(3, uncounted(quiet))],
+    ];
+    for (const [name, aDraws, bDraws] of shapes) {
+      const a = block("2026-11-29", [{ subject: SLR, draws: aDraws }, { subject: WSW, draws: n(2, quiet) }]);
+      const b = block("2026-11-29", [{ subject: SLR, draws: bDraws }]);
+      const plan: CleanPrPlannedScore = { cites: [...citeAll("laterReadings", a).cites, { block: "otherReadings", subject: SLR }], excluded: [] };
+      expect(() => withLater(a, plan, { otherReadings: b }), name).toThrow(`cites 2 cases of ${SLR} and otherReadings banks`);
+    }
+    // Two cases and no flag stay readable.
+    const a = block("2026-11-29", [{ subject: SLR, draws: [fired(SLR), quiet] }, { subject: WSW, draws: n(2, quiet) }]);
+    const b = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }]);
+    const plan: CleanPrPlannedScore = { cites: [...citeAll("laterReadings", a).cites, { block: "otherReadings", subject: SLR }], excluded: [] };
+    expect(withLater(a, plan, { otherReadings: b }).at(-1)!.subjects.find(x => x.subject === SLR)!.draws).toBe(4);
+  });
+
+  test("an UNMEASURED draw banked uncounted stays in the tally, so the unread rule still reads it", () => {
+    const h = historyOf({ takenOn: "2026-11-28", draws: { [SLR]: n(2, quiet) } }, { takenOn: "2026-11-29", draws: { [SLR]: [quiet, quiet, uncounted(unread)] } });
+    const reading = readCleanPrHistory(h);
+    expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
+    expect(reading.detail.join("\n")).toContain("1 of 3 draws UNMEASURED");
   });
 });
