@@ -1656,6 +1656,32 @@
         "AGENTS.md"
       ],
       "issue": 3556
+    },
+    {
+      "owner": "w/3477-rg-w228",
+      "paths": [
+        "scripts/build-packages.ts",
+        "lib/package-build.ts",
+        "config/package-boundaries.json",
+        "package.json",
+        "test/package-build.test.ts",
+        "test/package-worktrees.test.ts"
+      ],
+      "issue": 3477
+    },
+    {
+      "owner": "w/3512-rg-w190",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        "lib/test-command.ts",
+        "lib/scaffold/write-steps.ts",
+        "lib/prompt-audit.ts",
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 3512
     }
   ]
 }
