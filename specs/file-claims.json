@@ -1250,6 +1250,15 @@
       "issue": 3204
     },
     {
+      "owner": "w/2934-rg-w160",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-restored-diff.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2934
+    },
+    {
       "owner": "w/3471-rg-w159",
       "paths": [
         "scripts/worktree-census.ts",
@@ -1414,13 +1423,14 @@
       "issue": 2905
     },
     {
-      "owner": "w/2934-rg-w160",
+      "owner": "w/3486-rg-w179",
       "paths": [
-        "lib/scaffold/ai-review-step.ts",
-        "test/ai-review-restored-diff.test.ts",
-        ".github/workflows/ai-review.yml"
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts",
+        ".claude/rungate/config.json",
+        "AGENTS.md"
       ],
-      "issue": 2934
+      "issue": 3486
     }
   ]
 }
