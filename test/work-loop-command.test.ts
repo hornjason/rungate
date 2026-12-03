@@ -302,4 +302,10 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
     expect(file?.content, "the loop was refused for a command it never renders").not.toBeNull();
     expect(file?.content).toContain("with the test command in AGENTS.md's Rules section");
   });
+
+  test("where the Rules line names the full suite, the loop says to point that command at the test file (#3285)", () => {
+    for (const harness of [true, false]) {
+      expect(stepOf(render(harness), "4. **Test first:**", 5)).toContain("If the Rules line names the full suite, give that command the test file's path instead");
+    }
+  });
 });

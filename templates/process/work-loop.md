@@ -36,7 +36,7 @@ remote.
    right reason. Commit it. Then make the change and run the same tests{{CENSUS_AGAIN}} until
    it passes, and commit it. Run the tests your change touches, not the whole
    suite: CI runs the whole suite, and several agents each running it at once
-   overload the machine. (A project whose suite is small may run it all.)
+   overload the machine. If the Rules line names the full suite, give that command the test file's path instead: a runner takes paths, so this runs the file, not the suite. (A project whose suite is small may run it all.)
    Keep that command and its verbatim output for the pull request body: "the
    tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
