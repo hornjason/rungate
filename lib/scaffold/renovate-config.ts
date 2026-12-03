@@ -30,6 +30,7 @@
  * the policy: grouping first, then the self-merge rules, then the rules that
  * take a merge away (the rungate pin, every major).
  */
+import { NAMES_NONE } from "../board-mirror";
 import { PINNING, actionRepo } from "../workflow-actions";
 import { RUNGATE_UPGRADE_AUTHOR_EMAIL } from "./rungate-upgrade-workflow";
 
@@ -54,9 +55,8 @@ export const BUN_GROUP_PACKAGES: readonly string[] = ["bun", "oven/bun", "docker
 export const BUN_GROUP_NAME = "bun";
 export const WEEKLY_GROUP_NAME = "weekly patch and minor updates";
 
-/** The Dashboard footer. `serves no criterion` is the phrase `criterion-label` reads. */
-export const DASHBOARD_FOOTER =
-  "This issue serves no criterion: it is Renovate's view of its own work (ADR-031). Update pull requests come from `renovate[bot]`.";
+/** The Dashboard footer. It carries the declaration `criterion-label` reads, spelled once as NAMES_NONE. */
+export const DASHBOARD_FOOTER = `This issue ${NAMES_NONE}: it is Renovate's view of its own work (ADR-031). Update pull requests come from \`renovate[bot]\`.`;
 
 /** The distinct repositories of the actions `lib/workflow-actions.ts` declares, in declaration order. */
 export function declaredActionRepos(): string[] {
