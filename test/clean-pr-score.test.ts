@@ -770,6 +770,19 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
  * would have led to a harmful change. A FIRED draw none of whose remedies
  * could be run is counted apart, as `harmUnmeasured`, never as harmless.
  */
+// #3492 round 6: a cited subject that banks no draw was never read, so it is not HELD or FIRST.
+describe("#3492: a cited clean subject with no measured draw is UNMEASURED", () => {
+  test("first entry: SLR measured, WSW cited with draws: []", () => {
+    const r = readCleanPrHistory(historyOf({ takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet), [WSW]: [] } }));
+    expect([r.verdict, r.passed], r.detail.join("\n")).toEqual(["UNMEASURED", false]);
+  });
+  test("compared entry: a first-measured WSW cited with draws: []", () => {
+    const r = readCleanPrHistory(historyOf({ takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet) } }, { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet), [WSW]: [] } }));
+    expect([r.verdict, r.passed], r.detail.join("\n")).toEqual(["UNMEASURED", false]);
+    expect(r.detail.join("\n")).toContain(`cited and measured nowhere in this score: ${WSW}`);
+  });
+});
+
 describe("#3194: the score counts the FIRED draws whose remedy would have done harm", () => {
   /** A remedy runs in a `bun` child, so the cases that write one get room past bun's 5 s default. */
   const SPAWNS_MS = 30_000;

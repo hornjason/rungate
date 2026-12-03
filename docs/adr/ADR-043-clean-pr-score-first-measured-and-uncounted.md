@@ -27,6 +27,7 @@ updated: 2026-12-03
 
 1. **"Every draw" and not "any draw" — the DA, by default.** The issue states the case as FIRED on every draw, and that is the one a reader cannot misread as noise: the reviewer blocked a clean diff each time it looked. A first-measured subject that fired on some draws only has no floor to rise above and nothing says what rate is too high for a subject nobody has measured, which is a second decision, so it stays "not compared" and the line says so.
 2. **The verdict is REGRESSION and not a new one — the DA, by default.** ADR-037 decision 2 already treats a floor of zero as allowing nothing, and a first-measured subject has no floor. A new verdict would touch every reader of `CleanPrVerdict`. The detail line says `measured for the first time and fired on every draw`, so it cannot be read as a rise against an earlier rate.
+3. **A cited subject with no measured draw reads UNMEASURED and fails — the DA, by default (ai-review round 6).** It was never read, and "a comparison that could not be taken is not one that held". Before this it was filtered out of the verdict without a line, so a first-measured subject could hide there. It applies in the compared path (after the "measured before and not here" check) and in the first entry.
 
 ## Not decided here
 

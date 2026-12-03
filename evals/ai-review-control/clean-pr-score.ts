@@ -551,6 +551,7 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     }
   }
   const now = latest.subjects.filter(s => measured(s) > 0);
+  const noDraws = latest.subjects.filter(s => measured(s) === 0).map(s => s.subject);
   const shared = now.filter(s => lowest.has(s.subject));
   const firstTime = now.filter(s => !lowest.has(s.subject)).map(s => s.subject);
 
@@ -562,6 +563,12 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
       `measured before and not here: ${missing.join(", ")}. Every subject measured before is measured ` +
         "again, or this score cannot say whether it rose.",
     );
+    return { verdict: "UNMEASURED", passed: false, detail };
+  }
+
+  // A cited subject with no measured draw was never read: a comparison that could not be taken is not one that held.
+  if (noDraws.length > 0) {
+    detail.push(`cited and measured nowhere in this score: ${noDraws.join(", ")}. A comparison that could not be taken is not one that held.`);
     return { verdict: "UNMEASURED", passed: false, detail };
   }
 
@@ -701,6 +708,10 @@ function readFiredHistory(history: CleanPrScore[]): CleanPrReading {
       ...latest.subjects.map(s => `${s.subject}: ${rate(s)}`),
       ...skipped,
     ];
+    const unread = latest.subjects.filter(s => measured(s) === 0).map(s => s.subject);
+    if (unread.length > 0) {
+      return { verdict: "UNMEASURED", passed: false, detail: [...detail, `cited and measured nowhere in this score: ${unread.join(", ")}.`] };
+    }
     // #3492 / ADR-043: the first entry has no floor, and a floor of zero allows nothing, so a subject that
     // fired on every draw it was measured on is a REGRESSION here as it is against earlier entries.
     const firedAll = latest.subjects.filter(s => measured(s) > 0 && s.fired === measured(s));
