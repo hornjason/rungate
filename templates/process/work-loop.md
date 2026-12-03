@@ -56,10 +56,11 @@ remote.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
-   A review thread that blocks the merge (a blocking finding): push the fix, arm again, then reply and
-   resolve. An advisory finding does not block: reply to it, and never push only for it, because every
-   push starts another ai-review round. Start the reply with one word, **Fixed** (only when the fix rode on a push
-   made for a blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; or name the follow-up
+   A finding is blocking when the ai-review check fails on it (its adjudicator exits non-zero), and advisory
+   when the check passes. A blocking finding: push the fix, arm again, then reply and resolve. An advisory
+   finding: reply, then resolve the thread, and never push only for it, because every push starts another
+   ai-review round. Every reply starts with one word, **Fixed** (only when the fix rode on a push made for a
+   blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; or it names the follow-up
    recorded in the PR body under `## Follow-ups`.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `{{CLI}} pr-wait --pr <PR>` waits over REST and prints one line, `STATE`

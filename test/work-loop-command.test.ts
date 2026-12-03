@@ -400,13 +400,15 @@ describe("#3583: step 7 pushes for a blocking finding and only replies to an adv
     const { root, command } = scaffoldConsumer({});
     try {
       const s = step7(command);
-      expect(s, "the blocking case").toMatch(/blocking finding[^.]*push the fix, arm again, then reply and resolve/i);
+      expect(s, "the signal that tells them apart").toMatch(/blocking when the ai-review check fails/i);
+      expect(s, "the blocking case").toMatch(/A blocking finding: push the fix, arm again, then reply and resolve/);
+      expect(s, "an advisory thread is resolved too, or it holds the merge").toMatch(/advisory finding: reply, then resolve the thread/);
       expect(s, "the advisory case is named").toMatch(/advisory finding/i);
       expect(s, "the advisory case says reply").toMatch(/advisory finding[^.]*reply/i);
       expect(s, "the advisory case says never push for it").toMatch(/never push (only )?for (an advisory|it)/i);
       for (const word of ["Fixed", "Intentional", "Wrong", "Unimportant"]) expect(s, word).toContain(`**${word}**`);
       expect(s, "a follow-up in the PR body is the other way to answer").toContain("## Follow-ups");
-      expect(s, "today's undifferentiated sentence").not.toContain("A review thread blocks the merge: push the fix");
+      expect(s, "today's undifferentiated sentence").not.toMatch(/review thread blocks the merge:\s+push the fix/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
