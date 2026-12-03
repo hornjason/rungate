@@ -2497,7 +2497,7 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
       writeFileSync(p, accepted(plan(ROW(files))));
       const wasArgs: string[] = [];
       if (was !== null) {
-        writeFileSync(join(dir, "was.md"), accepted(plan(ROW(was))));
+        writeFileSync(join(dir, "was.md"), accepted(plan(was.startsWith("|") ? was : ROW(was))));
         wasArgs.push("--was", join(dir, "was.md"));
       }
       const code = await planIssuesMain(
@@ -2597,14 +2597,23 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
   test("a path a maintainer hand-added survives --write when the row's Files cell did not change", async () => {
     const handAdded = rewriteFilesSection(issueBody(OLD_FILES), [...OLD_FILES, "docs/hand-added.md"])!;
     const { api, writes } = tracker(handAdded);
-    const { code } = await decomposeWith(api, OLD_FILES.join(", "), ["--write"]);
+    const { code, out } = await decomposeWith(api, OLD_FILES.join(", "), ["--write"]);
     expect(code).toBe(0);
     expect(writes).toEqual([]);
+    expect(out, "a list left alone is still named, never silent").toMatch(/#1700.*did not change its row's Files cell/);
     // The same body IS rewritten once an edit amends the row, so the case above
     // is the trigger's doing and not a pass that never looked.
     const amended = tracker(handAdded);
     await decomposeWith(amended.api, "lib/new.ts", ["--write"]);
     expect(amended.writes).toHaveLength(1);
+  });
+
+  test("a row whose Files cell changed together with its milestone still rewrites its issue's list", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const earlier = ROW(OLD_FILES.join(", ")).replace("Phase 3", "Phase 2");
+    await decomposeWith(api, "lib/new.ts", ["--write"], earlier);
+    expect(writes).toHaveLength(1);
+    expect(readFilesOf(writes[0]!.body)).toEqual(["lib/new.ts"]);
   });
 
   test("a plan whose earlier text cannot be read rewrites nothing and says so", async () => {

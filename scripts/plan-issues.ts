@@ -631,8 +631,8 @@ export function plannedParse(rows: readonly DecompositionRow[], planLabel: strin
 export type AmendedFiles = { kind: "known"; outcomes: Set<string> } | { kind: "unmeasured"; why: string };
 
 /**
- * The outcomes whose Files cell the edit under reading changed
- * (`adrPlacement`'s `amended`, #2951). `wasPath` is the plan before the edit;
+ * The outcomes whose Files cell the edit under reading changed, whatever
+ * else changed with it (a narrower reading than `adrPlacement`'s `amended`). `wasPath` is the plan before the edit;
  * absent, the commit before the last one that touched the plan is read. A
  * plan with no earlier commit has nothing amended.
  */
@@ -658,9 +658,16 @@ export function amendedFiles(root: string, planPath: string, wasPath: string | u
   } catch (e) {
     return { kind: "unmeasured", why: (e as Error).message };
   }
-  const placement = adrPlacement(before, after);
-  if (placement.kind === "unmeasured") return { kind: "unmeasured", why: placement.why ?? "its status could not be read" };
-  return { kind: "known", outcomes: new Set((placement.amended ?? []).map(r => r.outcome)) };
+  // A row whose Files cell changed together with its milestone or edges is
+  // amended too: only the Files cell decides whether the list moves.
+  if (before === null) return { kind: "known", outcomes: new Set() };
+  const earlier = new Map(parseDecompositionPlan(before).rows.map(r => [r.outcome, r]));
+  const outcomes = new Set<string>();
+  for (const r of parseDecompositionPlan(after).rows) {
+    const was = earlier.get(r.outcome);
+    if (was !== undefined && !sameFileSet(was.files, r.files)) outcomes.add(r.outcome);
+  }
+  return { kind: "known", outcomes };
 }
 
 /** #3488: what the Files pass did for one open issue whose row has a different list. */
@@ -698,13 +705,20 @@ async function alignFiles(
       entries.push({ issue, kind: "not-rewritten", why: `the plan's earlier text could not be read (${amended.why}), so no row is known to be amended and its list is left as it is` });
       continue;
     }
-    if (!amended.outcomes.has(a.row.outcome)) continue;
+    const rowAmended = amended.outcomes.has(a.row.outcome);
     try {
       const body = (await api.issueBody(repo, issue)) ?? "";
       const now = a.row.files;
       const items = filesSectionItems(body);
       const was = items ?? [];
       if (sameFileSet(was, now)) continue;
+      if (!rowAmended) {
+        // Said, not skipped: a list that differs from its row and was not
+        // moved by this edit is a hand-edit, or an amendment an earlier run
+        // failed to write. Either way a run that prints nothing reads clean.
+        entries.push({ issue, kind: "not-rewritten", why: "this edit did not change its row's Files cell, so its list is left as it is (`board-conformance` files-drift reports the difference)" });
+        continue;
+      }
       const planned = readPlannedIssue(body);
       if (planned.kind === "planned-row-unread") {
         entries.push({ issue, kind: "not-rewritten", why: `its plan footer is there but the body's template cannot be read (${planned.why}), so its Files list is left as it is` });
