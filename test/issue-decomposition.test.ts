@@ -2451,6 +2451,14 @@ describe("#3557: decomposedBody asks a needs: run row for the run proof, never a
     expect(body).not.toContain("in a declaring position");
     expect(body).not.toContain("The tick comes from the test");
   });
+  test("needs: measurement and needs: review — no test claim, no tick line", () => {
+    for (const kind of ["measurement", "review"]) {
+      const body = decomposedBody(r, H, "docs/adr/ADR-009.md", kind);
+      expect(body).toContain(`needs: ${kind}`);
+      expect(body).not.toContain("in a declaring position");
+      expect(body).not.toContain("The tick comes from the test");
+    }
+  });
   test("no kind keeps the test claim", () => {
     const body = decomposedBody(r, H, "docs/adr/ADR-009.md");
     expect(body).toContain("A test names CRC-A1 in a declaring position");

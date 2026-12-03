@@ -757,14 +757,26 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
  * test claim must not be asked for, because `sync-sc-status` would tick it from
  * a comment (ADR-033 decision 5). Every other criterion keeps the test claim.
  */
-export function howWeWillKnow(id: string, needs: string | null): string {
-  if (needs?.trim() === "run") {
-    return [
+const NON_TEST_KINDS: Readonly<Record<string, (id: string) => string>> = {
+  run: id =>
+    [
       `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder, which ADR-046 plans as its own row and this tree does not have yet, so do not hand-write that line: leave the criterion unticked and say what is left.`,
       "Name the command that takes the reading, and what it must print for the criterion to be met.",
-    ].join(" ");
-  }
-  return `A test names ${id} in a declaring position, and \`sync-sc-status\` ticks it from that claim.`;
+    ].join(" "),
+  measurement: id =>
+    `${id} is \`needs: measurement\`, so no test claims it and none should be written for it (ADR-034). It is known by a reading someone takes and records against it: name what is measured, by whom, and what the reading must show for the criterion to be met. Leave the criterion unticked until then.`,
+  review: id =>
+    `${id} is \`needs: review\`, so no test claims it and none should be written for it. It is known by a person's review: name who reviews, what they are shown, and what they must conclude for the criterion to be met. Leave the criterion unticked until then.`,
+};
+
+/** True when the kind is known by a test claim, so the tick line applies to it. */
+export function claimsATest(needs: string | null): boolean {
+  return NON_TEST_KINDS[needs?.trim() ?? ""] === undefined;
+}
+
+export function howWeWillKnow(id: string, needs: string | null): string {
+  const write = NON_TEST_KINDS[needs?.trim() ?? ""];
+  return write !== undefined ? write(id) : `A test names ${id} in a declaring position, and \`sync-sc-status\` ticks it from that claim.`;
 }
 
 /**
@@ -821,7 +833,7 @@ export function decomposedBody(
     PLANNED_TEMPLATE_HEADING,
     ``,
     howWeWillKnow(row.criterion, needs),
-    ...(needs?.trim() === "run"
+    ...(!claimsATest(needs)
       ? []
       : [
           `The tick comes from the test, never from closing this issue — AGENTS.md`,

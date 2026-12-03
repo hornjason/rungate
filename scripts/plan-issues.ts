@@ -50,6 +50,7 @@ import {
   parseDecompositionPlan,
   planDecomposition,
 } from "../lib/issue-decomposition";
+import { claimsATest } from "../lib/issue-decomposition";
 import type { DecompositionRow, LiveTracker } from "../lib/issue-decomposition";
 import { parseCriteria } from "../lib/spec-evidence";
 import { readQueueLabel } from "../lib/config-readers";
@@ -644,8 +645,9 @@ async function decompose(
     try {
       for (const c of parseCriteria(readFileSync(join(root, sp.path), "utf-8"))) {
         const k = c.needs?.trim() ?? null;
-        // an id two specs state with different kinds is ambiguous: keep the default test claim
-        needs.set(c.id, needs.has(c.id) && needs.get(c.id) !== k ? null : k);
+        // an id two specs state with different kinds: the non-test kind wins, so no body asks for a forbidden test claim
+        const had = needs.get(c.id) ?? null;
+        needs.set(c.id, !claimsATest(had) ? had : k);
       }
     } catch {
       // unreadable here was already UNMEASURED by the sweep; a missing kind reads as no kind
