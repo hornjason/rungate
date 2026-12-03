@@ -84,19 +84,24 @@ function installedVersions(lockText: string): Map<string, string[]> {
 }
 
 function upperBound(clause: string): string | null {
+  // An inclusive bound anywhere in the clause may be the binding one; naming
+  // the exclusive bound beside it would be a guess, so the clause names none.
+  if (/<=/.test(clause)) return null;
   const m = clause.match(/(?:^|\s)<\s*(\d[^\s]*)/);
   return m ? m[1] : null;
 }
 
-function lowest(versions: string[]): string | null {
+function highest(versions: string[]): string | null {
   let best: string | null = null;
-  for (const v of versions) if (best === null || Bun.semver.order(v, best) < 0) best = v;
+  for (const v of versions) if (best === null || Bun.semver.order(v, best) > 0) best = v;
   return best;
 }
 
 /**
  * The lowest version that fixes an advisory with this `vulnerable_versions`
- * range, given the versions of the package the lock holds.
+ * range, given the versions of the package the lock holds. When installed
+ * copies sit in several clauses, one version must clear all of them, so it is
+ * the highest of those clauses' bounds.
  *
  * Only a clause an installed version is in can name the fix. If none is, or
  * the lock lists no version, the fix is unknown (`null`), never the lowest
@@ -114,7 +119,7 @@ export function fixedVersion(vulnerable: string, installed: readonly string[]): 
     if (b === null) return null;
     bounds.push(b);
   }
-  return lowest(bounds);
+  return highest(bounds);
 }
 
 /** The JSON object in bun's stdout, which may carry a banner line before it. */
@@ -234,6 +239,7 @@ export function formatBunAudit(r: BunAuditReading): string[] {
       `  ${a.severity.padEnd(8)} ${a.package} — ${a.title || a.url} — ` +
       (a.fixedIn !== null ? `fixed in ${a.fixedIn}` : `no fixed version in the range (${a.vulnerableVersions})`),
   );
-  lines.push(`  ${r.belowHigh} advisory(ies) below high, counted not listed`);
+  // A partial count from an UNMEASURED reading would read like a measurement.
+  if (r.reading === "MEASURED") lines.push(`  ${r.belowHigh} advisory(ies) below high, counted not listed`);
   return lines;
 }

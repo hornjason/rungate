@@ -74,7 +74,22 @@ describe("SC-2830: the lowest version that fixes an advisory", () => {
 
   test("SC-2830: a copy in an inclusive clause leaves the package with no named fix", () => {
     expect(fixedVersion("<=5.0.0 || >=7.0.0 <7.5.2", ["4.0.0", "7.0.0"])).toBeNull();
-    expect(fixedVersion("<5.7.2 || >=7.0.0 <7.5.2", ["5.7.0", "7.0.0"])).toBe("5.7.2");
+    expect(fixedVersion("<5.7.2 || >=7.0.0 <7.5.2", ["5.7.0", "7.0.0"])).toBe("7.5.2");
+  });
+
+  test("SC-2830: an inclusive bound beside an exclusive one names no fix", () => {
+    expect(fixedVersion("<=1.5.0 <2.0.0", ["1.0.0"])).toBeNull();
+  });
+});
+
+describe("SC-2830: an UNMEASURED reading prints no below-high count", () => {
+  test("SC-2830: a partial count is not printed under UNMEASURED", () => {
+    const r = readBunAudit({
+      projectRoot: project(),
+      run: answer({ lodash: [adv("moderate", "<1"), adv("moderate", "<1"), { severity: "severe", vulnerable_versions: "<1" }] }, 1),
+    });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(formatBunAudit(r).join("\n")).not.toContain("below high");
   });
 });
 
