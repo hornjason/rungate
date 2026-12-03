@@ -112,7 +112,12 @@ function generate(shards: number): Record<string, string> {
         2,
       ),
     );
-    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "0.0.0" }));
+    // A pin on rungate so rungate-upgrade.yml is generated and its trigger
+    // checked too (#3114); it is written only where package.json pins rungate.
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "fixture", version: "0.0.0", devDependencies: { rungate: "0.8.49" } }),
+    );
 
     createCiWorkflows(root, [], { force: true });
 
@@ -157,7 +162,14 @@ function splitByRequirability(files: Record<string, string>) {
   const requirable: string[] = [];
   const reportsNothing: string[] = [];
   for (const name of Object.keys(files).sort()) {
-    (triggerBlock(files[name]).includes(REQUIRABLE_EVENT) ? requirable : reportsNothing).push(name);
+    const block = triggerBlock(files[name]);
+    // A `paths:` filter on the trigger makes a workflow skip pull requests that
+    // do not touch those paths, and a skipped workflow reports no status. A
+    // required check that does not always report is the thing a queue hangs
+    // on, so the generator never makes such a workflow required; it is
+    // `reportsNothing` for the queue's purposes (rungate-upgrade.yml, #3114).
+    const filtered = /^\s+paths:/m.test(block);
+    (block.includes(REQUIRABLE_EVENT) && !filtered ? requirable : reportsNothing).push(name);
   }
   return { requirable, reportsNothing };
 }
@@ -185,6 +197,7 @@ describe("#765: a merge queue cannot hang on a check that never reports", () => 
       "criterion-label.yml",
       "gates.yml",
       "intake.yml",
+      "rungate-upgrade.yml",
       "security-review.yml",
       "specs-placed.yml",
     ]);
@@ -212,7 +225,8 @@ describe("#765: a merge queue cannot hang on a check that never reports", () => 
       // criterion-label.yml since #2467: issue events, a schedule and dispatch, never a pull request.
       // board-flow.yml since #2481: issue events and pull_request_target, which reports no status a queue waits for.
       // ci-reading.yml since #1046: pull_request_target on close, which reports no status a queue waits for.
-    ).toEqual(["adr-accepted.yml", "ai-review-unmeasured.yml", "board-flow.yml", "board-intake.yml", "board-ready.yml", "ci-reading.yml", "consumer-intake.yml", "criterion-label.yml", "intake.yml", "specs-placed.yml"]);
+      // rungate-upgrade.yml since #3114: pull_request filtered by `paths: [package.json]`, so it skips most pull requests and is never required.
+    ).toEqual(["adr-accepted.yml", "ai-review-unmeasured.yml", "board-flow.yml", "board-intake.yml", "board-ready.yml", "ci-reading.yml", "consumer-intake.yml", "criterion-label.yml", "intake.yml", "rungate-upgrade.yml", "specs-placed.yml"]);
 
     // The two bodies must actually differ, or this file is testing one thing
     // twice and the sharded/unsharded distinction is unmeasured.

@@ -434,6 +434,9 @@ describe("#739: a job-preserving row names the job the generator actually emits"
       // file to read, and the case below refuses it as UNMEASURED.
       JSON.stringify({ slug: "owned739", test: { command: "bun test", timeout: 300000 }, ci: { codeql: true } }),
     );
+    // A pin on rungate, because rungate-upgrade.yml is written only where
+    // package.json pins it (#3114); without one that row has no file to read.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "owned739", devDependencies: { rungate: "0.8.49" } }));
     createCiWorkflows(root, [], { force: true });
 
     const out = new Map<string, string[]>();

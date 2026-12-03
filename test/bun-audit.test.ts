@@ -77,8 +77,35 @@ describe("SC-2830: the lowest version that fixes an advisory", () => {
     expect(fixedVersion("<5.7.2 || >=7.0.0 <7.5.2", ["5.7.0", "7.0.0"])).toBe("7.5.2");
   });
 
+  test("SC-2830: a bound inside another vulnerable clause is walked up out of it", () => {
+    expect(fixedVersion("<1.0.0 || >=1.0.0 <1.5.0", ["0.9.0"])).toBe("1.5.0");
+  });
+
   test("SC-2830: an inclusive bound beside an exclusive one names no fix", () => {
     expect(fixedVersion("<=1.5.0 <2.0.0", ["1.0.0"])).toBeNull();
+  });
+});
+
+describe("SC-2830: what the reader cannot trust it does not print", () => {
+  test("SC-2830: a pretty-printed answer after a banner line is read", () => {
+    const out = "bun audit v1.3.14\n" + JSON.stringify({ lodash: [adv("high", "<4.17.21")] }, null, 2);
+    const r = readBunAudit({ projectRoot: project(), run: answer(out) });
+    expect(r.reading).toBe("MEASURED");
+    expect(r.advisories.length).toBe(1);
+  });
+
+  test("SC-2830: an advisory for a package the lock does not list is UNMEASURED", () => {
+    const r = readBunAudit({ projectRoot: project(), run: answer({ "not-in-lock": [adv("high", "<1.0.0")] }) });
+    expect(r.reading).toBe("UNMEASURED");
+  });
+
+  test("SC-2830: an UNMEASURED reading prints no list and no count", () => {
+    const r = readBunAudit({
+      projectRoot: project(),
+      run: answer({ lodash: [adv("high", "<4.17.21"), { severity: "severe", vulnerable_versions: "<1" }] }),
+    });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(formatBunAudit(r)).toEqual([]);
   });
 });
 

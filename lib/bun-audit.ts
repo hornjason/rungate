@@ -119,7 +119,15 @@ export function fixedVersion(vulnerable: string, installed: readonly string[]): 
     if (b === null) return null;
     bounds.push(b);
   }
-  return highest(bounds);
+  // The bound can itself sit inside another vulnerable clause; walk up out of it.
+  let v = highest(bounds);
+  for (let i = 0; v !== null && i <= clauses.length; i++) {
+    const cur: string = v;
+    const inside = clauses.find((c) => Bun.semver.satisfies(cur, c));
+    if (inside === undefined) return cur;
+    v = upperBound(inside);
+  }
+  return null;
 }
 
 /** The JSON object in bun's stdout, which may carry a banner line before it. */
@@ -128,9 +136,18 @@ function parseAnswer(stdout: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    const line = text.split("\n").reverse().find((l) => l.trim().startsWith("{"));
-    if (line === undefined) throw new Error("no JSON object in the output");
-    return JSON.parse(line);
+    // A banner line may precede the object, which may be pretty-printed: try
+    // from each line that opens at column 0 with `{`, to the end.
+    const lines = text.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith("{")) continue;
+      try {
+        return JSON.parse(lines.slice(i).join("\n"));
+      } catch {
+        /* try the next opening line */
+      }
+    }
+    throw new Error("no JSON object in the output");
   }
 }
 
@@ -197,13 +214,18 @@ export function readBunAudit(opts: { projectRoot: string; run?: AuditRun }): Bun
         belowHigh++;
         continue;
       }
+      const have = installed.get(pkg) ?? [];
+      if (have.length === 0) {
+        problems.push(`${pkg}: bun.lock lists no installed version, so the fix cannot be read`);
+        continue;
+      }
       advisories.push({
         package: pkg,
         severity,
         title: typeof a.title === "string" ? a.title : "",
         url: typeof a.url === "string" ? a.url : "",
         vulnerableVersions: a.vulnerable_versions,
-        fixedIn: fixedVersion(a.vulnerable_versions, installed.get(pkg) ?? []),
+        fixedIn: fixedVersion(a.vulnerable_versions, have),
       });
     }
   }
@@ -234,12 +256,13 @@ export function readBunAudit(opts: { projectRoot: string; run?: AuditRun }): Bun
 
 /** The lines the CLI prints under a bun-audit reading. */
 export function formatBunAudit(r: BunAuditReading): string[] {
+  // A partial list or count under UNMEASURED would read like a measurement.
+  if (r.reading !== "MEASURED") return [];
   const lines = r.advisories.map(
     (a) =>
       `  ${a.severity.padEnd(8)} ${a.package} — ${a.title || a.url} — ` +
-      (a.fixedIn !== null ? `fixed in ${a.fixedIn}` : `no fixed version in the range (${a.vulnerableVersions})`),
+      (a.fixedIn !== null ? `fixed in ${a.fixedIn}` : `fixed version not named by the range (${a.vulnerableVersions})`),
   );
-  // A partial count from an UNMEASURED reading would read like a measurement.
-  if (r.reading === "MEASURED") lines.push(`  ${r.belowHigh} advisory(ies) below high, counted not listed`);
+  lines.push(`  ${r.belowHigh} advisory(ies) below high, counted not listed`);
   return lines;
 }
