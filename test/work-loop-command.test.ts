@@ -2,7 +2,7 @@
  * Covers SC-2794 (SPEC-TO-BOARD-PIPELINE-SPEC.md), #2486, ADR-023 row 8:
  * `rungate scaffold` installs the work loop as `.claude/commands/work-loop.md`
  * (pick from Ready with `rungate work-status`, claim, work in a worktree off
- * the default branch, test first with the command the Rules line gives, open a
+ * the default branch, test first with the test command in AGENTS.md's Rules section, open a
  * pull request with `Fixes #N`, merge pinned with `rungate verify-merge-ref`),
  * naming only commands a consumer has.
  *
@@ -75,7 +75,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
         "--add-assignee @me",
         "git worktree add",
         "origin/HEAD",
-        "the command the Rules line gives",
+        "the test command in AGENTS.md's Rules section",
         "Fixes #",
         "bunx rungate verify-merge-ref --pr",
         "--match-head-commit",
@@ -99,14 +99,14 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
     const declared = "server & PID=$$; FOO=`date` vitest run $& $'";
     const { root, command } = scaffoldConsumer({ scripts: { test: "vitest run --reporter=dot" } });
     try {
-      expect(command).toContain("with the command the Rules line gives");
+      expect(command).toContain("with the test command in AGENTS.md's Rules section");
       expect(command).not.toContain("vitest run --reporter=dot");
       expect(command).not.toContain("`bun test`");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
     const rendered = processFiles(false, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-    expect(rendered).toContain("with the command the Rules line gives");
+    expect(rendered).toContain("with the test command in AGENTS.md's Rules section");
     expect(rendered).not.toContain("vitest run");
   });
 
@@ -133,7 +133,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   // Review of #2518: the work loop's test command comes from the config, and a
   // malformed config made the process-file step throw before dry-run.md, the
   // ADR template and board.md were written. It refuses the work loop by name.
-  test("a config that cannot be read refuses the work loop by name, and the other process files are still written", () => {
+  test("a config that cannot be read no longer refuses the work loop: it names no command (#3285), and every process file is written", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-work-loop-bad-config-"));
     try {
       writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", version: "0.0.0" }));
@@ -141,12 +141,10 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
       writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
       const actions: string[] = [];
       expect(() => writeProcessFiles(root, actions)).not.toThrow();
-      for (const path of [DRY_RUN_COMMAND_PATH, ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH]) {
+      for (const path of [DRY_RUN_COMMAND_PATH, ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, WORK_LOOP_COMMAND_PATH]) {
         expect(existsSync(join(root, path)), `${path} was not written`).toBe(true);
       }
-      expect(existsSync(join(root, WORK_LOOP_COMMAND_PATH))).toBe(false);
-      const refusal = actions.find(a => a.startsWith(`REFUSED: ${WORK_LOOP_COMMAND_PATH}`)) ?? "";
-      expect(refusal).toContain("the rungate config could not be read");
+      expect(actions.find(a => a.startsWith(`REFUSED: ${WORK_LOOP_COMMAND_PATH}`))).toBeUndefined();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -208,7 +206,7 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
 
   test("the test step defers to the Rules line's command and keeps its verbatim output for the pull request", () => {
     const testStep = step("4. **Test first:**", 5);
-    expect(testStep).toContain("with the command the Rules line gives");
+    expect(testStep).toContain("with the test command in AGENTS.md's Rules section");
     expect(testStep).not.toContain(declared);
     expect(testStep).toContain("verbatim output");
     expect(testStep).toContain("pull request body");
@@ -274,7 +272,7 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
     for (const harness of [true, false]) {
       const command = render(harness);
       const testStep = stepOf(command, "4. **Test first:**", 5);
-      expect(testStep).toContain("with the command the Rules line gives, on that test file");
+      expect(testStep).toContain("with the test command in AGENTS.md's Rules section, on that test file");
       expect(testStep).toContain("not the whole suite");
       expect(testStep).toContain("CI runs");
       expect(stepOf(command, "5. **Fresh-context review:**", 6)).toContain("run the same tests again");
@@ -306,7 +304,13 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
     for (const harness of [true, false]) {
       const loop = render(harness);
       expect(loop).not.toContain("`bun test`");
-      expect(loop).toContain("run the tests your change touches, with the command the Rules line gives, on that test file");
+      expect(loop).toContain("run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file");
     }
+  });
+
+  test("with no test command passed, the loop is still written: it names none (#3285)", () => {
+    const file = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH);
+    expect(file?.content, "the loop was refused for a command it never renders").not.toBeNull();
+    expect(file?.content).toContain("with the test command in AGENTS.md's Rules section");
   });
 });

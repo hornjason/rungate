@@ -22,10 +22,10 @@
  * difference between the two renderings is the CLI.
  *
  * #2486, ADR-023 row 8, SC-2794: the work loop is the fourth. Its test step
- * names the project's own test command, the one the generated CI runs
- * (`testCommandDecision`), passed in by the caller so this file reads no
- * config. With none passed, the work loop is refused by name rather than
- * rendered with a guessed command. It is put in with a function replacer: a
+ * used to name the project's own test command (`testCommandDecision`); since
+ * #3285 it names none and defers to the test line in AGENTS.md, which already
+ * carries `dev.agentTestCmd` or `dev.testCmd`, so `testCommand` is no longer
+ * rendered and its absence no longer refuses the loop. It is put in with a function replacer: a
  * string replacement reads `$$`, `$&` and `$'` in the project's own
  * command as patterns and renders a different one (review of #2518).
  *
@@ -113,8 +113,6 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
       : { path: BOARD_COMMAND_PATH, content: board.replaceAll("{{CLI}}", cli) },
     workLoop === null
       ? missing(WORK_LOOP_COMMAND_PATH, "work-loop.md")
-      : testCommand === undefined || testCommand.trim() === ""
-        ? { path: WORK_LOOP_COMMAND_PATH, content: null, why: NO_TEST_COMMAND_WHY }
-        : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{CENSUS}}", harness ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", harness ? CENSUS_AGAIN_CLAUSE : "").replaceAll("{{TEST_COMMAND}}", () => inlineCode(testCommand)) },
+      : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{CENSUS}}", harness ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", harness ? CENSUS_AGAIN_CLAUSE : "")  },
   ];
 }

@@ -32,7 +32,7 @@ remote.
    inside that worktree. If `origin/HEAD` is not set,
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
-   run the tests your change touches, with the command the Rules line gives, on that test file{{CENSUS}}, and see it fail for the
+   run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file{{CENSUS}}, and see it fail for the
    right reason. Commit it. Then make the change and run the same tests{{CENSUS_AGAIN}} until
    it passes, and commit it. Run the tests your change touches, not the whole
    suite: CI runs the whole suite, and several agents each running it at once

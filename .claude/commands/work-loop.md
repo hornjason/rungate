@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: f990d6b13b4b28ec
+generated-sha: 4aa7d032d7d4d1fb
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -33,7 +33,7 @@ remote.
    inside that worktree. If `origin/HEAD` is not set,
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
-   run the tests your change touches, with the command the Rules line gives, on that test file, plus the census tests `bun scripts/census-routing.ts` names for your diff, and see it fail for the
+   run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file, plus the census tests `bun scripts/census-routing.ts` names for your diff, and see it fail for the
    right reason. Commit it. Then make the change and run the same tests (run the census tests again now too: they follow the diff, and the change adds rows the test-first run did not see) until
    it passes, and commit it. Run the tests your change touches, not the whole
    suite: CI runs the whole suite, and several agents each running it at once
