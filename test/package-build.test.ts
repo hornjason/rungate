@@ -72,6 +72,10 @@ describe("bareSpecifiers", () => {
     expect(bareSpecifiers(src)).toEqual(["@octokit/rest", "acorn", "zod"]);
   });
 
+  test("reads a dynamic import written with a template literal", () => {
+    expect(bareSpecifiers("const { z } = await import(`zod`);")).toEqual(["zod"]);
+  });
+
   test("reads an import written without whitespace", () => {
     expect(bareSpecifiers('import{parse}from"yaml";')).toEqual(["yaml"]);
   });
@@ -149,6 +153,10 @@ describe("the output directory is emptied, so it is checked first", () => {
     const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../scripts/build-packages.ts"), "--package", "worktrees", `--out=${o}`, "--name=@acme/worktrees"], { stdout: "pipe", stderr: "pipe" });
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(readFileSync(join(o, "package.json"), "utf-8")).name).toBe("@acme/worktrees");
+  });
+
+  test("a prototype key is not a package", () => {
+    expect(() => buildPackage(miniRepo(), TABLE, "constructor", out())).toThrow(/no package "constructor"/);
   });
 
   test("a name that is not an npm name is refused", () => {

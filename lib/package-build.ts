@@ -61,9 +61,9 @@ const packageOfSpecifier = (spec: string): string => (spec.startsWith("@") ? spe
 export function bareSpecifiers(source: string): string[] {
   const out = new Set<string>();
   // Comments out: prose such as "import ... nothing" is not an import.
-  const re = /(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s*|\brequire\s*\(\s*)(["'])([^"'\n]+)\1/gm;
+  const re = /(?:\bfrom\s*|^\s*import\s*)(["'])([^"'\n]+)\1|(?:\bimport|\brequire)\s*\(\s*(["'`])([^"'`\n$]+)\3/gm;
   for (const m of stripJsComments(source).matchAll(re)) {
-    const spec = m[2];
+    const spec = m[2] ?? m[4];
     if (spec.startsWith(".") || spec.startsWith("/")) continue;
     if (spec.startsWith("node:") || spec.startsWith("bun:") || BUILTINS.has(spec.split("/")[0]) || spec === "bun") continue;
     out.add(packageOfSpecifier(spec));
@@ -175,7 +175,7 @@ export function buildPackage(
   opts: BuildOptions = {},
 ): BuiltPackage {
   if (pkg === CORE_PACKAGE) throw new Error(`package-build: "${CORE_PACKAGE}" is published from package.json files[], not assembled`);
-  const commands = table.packages[pkg];
+  const commands = Object.hasOwn(table.packages, pkg) ? table.packages[pkg] : undefined;
   if (!commands) throw new Error(`package-build: no package "${pkg}" in the boundary table`);
   if (opts.npmName !== undefined && !NPM_NAME.test(opts.npmName)) {
     throw new Error(`package-build: "${opts.npmName}" is not an npm package name`);
