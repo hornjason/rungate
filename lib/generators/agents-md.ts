@@ -748,8 +748,9 @@ collided with a branch they could not see.
 When the work is done and CI is green: push, open a PR, merge it. Do not hold a
 finished branch pending approval, and do not ask whether to push.
 
-Wait on checks with \`gh pr checks <N> --watch --fail-fast\`: the first red
-ends the wait, not the whole suite.
+Wait with \`bunx rungate pr-wait --pr <N>\`: it prints one of merged, red,
+closed, blocked or held-by-review, and the first red ends the wait, not the
+whole suite.
 
 **Why:** unpushed finished work is invisible. It makes the tracker lie, it
 makes other sessions duplicate effort, and it is lost entirely if the session
