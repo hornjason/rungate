@@ -43,8 +43,10 @@
  * distinguishable from one that passes because the prompt is clean.
  */
 
-import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as step from "../lib/scaffold/ai-review-step";
 
@@ -185,5 +187,52 @@ describe("the reviewer's prompt names no value its toolset cannot obtain", () =>
         expression,
       );
     }
+  });
+});
+
+// #3273: the prompt is written by a shell step, not carried in `prompt:`.
+describe("the prompt step writes the prompt the reviewer is given", () => {
+  const scratch: string[] = [];
+  afterAll(() => scratch.forEach(d => rmSync(d, { recursive: true, force: true })));
+
+  // Values chosen to break a naive substitution: a space, `&` and a backslash.
+  const values = Object.fromEntries(
+    Object.keys(step.AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(n => [n, `/runner/a & b\\c/${n}.txt`]),
+  );
+
+  function run(env: Record<string, string>): { code: number; output: string } {
+    const dir = mkdtempSync(join(tmpdir(), "ai-review-prompt-step-"));
+    scratch.push(dir);
+    writeFileSync(join(dir, "script.sh"), step.buildPromptStepScript());
+    writeFileSync(join(dir, "out"), "");
+    const r = spawnSync("bash", ["-e", join(dir, "script.sh")], {
+      env: { PATH: process.env.PATH ?? "", ...env, GITHUB_OUTPUT: join(dir, "out") },
+    });
+    return { code: r.status ?? -1, output: readFileSync(join(dir, "out"), "utf-8") };
+  }
+
+  test("run by bash, its output is buildReviewPrompt with each path substituted, byte for byte", () => {
+    const { code, output } = run(values);
+    expect(code).toBe(0);
+    const expected = step.buildReviewPrompt(values).trimEnd();
+    expect(output).toBe(`prompt<<AI_REVIEW_PROMPT_OUTPUT\n${expected}\nAI_REVIEW_PROMPT_OUTPUT\n`);
+    expect(expected, "no path reached the text, so the substitution was not exercised").toContain(values[step.AI_REVIEW_FINDINGS_PATH_VAR]);
+  });
+
+  test("an empty path gives an empty prompt and a warning, not a prompt naming a blank path", () => {
+    for (const name of Object.keys(values)) {
+      const { code, output } = run({ ...values, [name]: "" });
+      expect(code).toBe(0);
+      expect(output, `${name} empty still produced a prompt`).toBe("prompt=\n");
+    }
+  });
+
+  test("the script carries no workflow expression, so GitHub's expression limit does not apply to it", () => {
+    expect(step.buildPromptStepScript()).not.toContain("${{");
+  });
+
+  test("promptTextOfScript reads the text back as buildReviewPrompt() builds it", () => {
+    expect(step.promptTextOfScript(step.buildPromptStepScript())).toBe(step.buildReviewPrompt().trimEnd());
+    expect(step.promptTextOfScript("echo nothing here"), "a script with no prompt must read as null").toBeNull();
   });
 });
