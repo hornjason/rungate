@@ -722,7 +722,12 @@ const UNCLAIMED_RATCHET = 150;
 // ships a rule that states the feature-map adapter contract, a reading of what
 // a generated rules file says that no registered pattern expresses; the
 // describe in test/scaffold-feature-map.test.ts names it (2026-12-03).
-const CLAIMED_UNBINDABLE = 253;
+// 254: SC-2823 (#3521) ticked by `sync-sc-status --only SC-2823` — the Renovate
+// config the scaffold writes behaves as a list of update classes, evaluated the
+// way Renovate applies `packageRules`, and its OSV key is read against what a
+// dry run showed; no registered pattern expresses it; the describe in
+// test/scaffold-renovate-config.test.ts names it (2026-12-03).
+const CLAIMED_UNBINDABLE = 254;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

@@ -1899,6 +1899,19 @@
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
       ],
       "issue": 3478
+    },
+    {
+      "owner": "w/3521-rg-w242",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        "test/scaffold-renovate-config.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        ".github/renovate.json",
+        "docs/adr/ADR-031-dependencies-are-found-bumped-and-read-for-features.md",
+        "docs/adr/ADR-032-codeql-is-the-separate-security-pass.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3521
     }
   ]
 }
