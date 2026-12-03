@@ -1067,6 +1067,16 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3285-rg-w152",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 3285
     }
   ]
 }
