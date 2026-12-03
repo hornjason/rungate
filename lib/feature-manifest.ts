@@ -80,7 +80,7 @@ export const featureManifestSchema = z
         routes: z.array(ROUTE).default([]),
       })
       .strict()
-      .default({}),
+      .prefault({}),
   })
   .strict();
 

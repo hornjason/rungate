@@ -846,6 +846,23 @@
       "issue": 3386
     },
     {
+      "owner": "w/3400-rg-w97",
+      "paths": [
+        ".claude/rules/review-repeats.md",
+        "test/review-repeats-landed.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "lib/finding-recurrence.ts",
+        "lib/review-ledger-collect.ts",
+        "lib/review-repeat-sink.ts",
+        "test/review-repeat-sink.test.ts",
+        "test/finding-recurrence.test.ts",
+        "test/review-ledger-collect.test.ts",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 3400
+    },
+    {
       "owner": "w/3407-rg-w103",
       "paths": [
         "scripts/worktree-census.ts",
@@ -969,6 +986,25 @@
       "issue": 3409
     },
     {
+      "owner": "w/3114-rg-w127",
+      "paths": [
+        "lib/scaffold/rungate-upgrade-workflow.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "lib/scaffold/steps.ts",
+        "test/rungate-upgrade-workflow.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "test/conformity-sc-binding.test.ts",
+        "test/scaffold-ownership.test.ts"
+      ],
+      "issue": 3114
+    },
+    {
       "owner": "w/2893-rg-w124",
       "paths": [
         "lib/conformity.ts",
@@ -1079,6 +1115,13 @@
       "issue": 3441
     },
     {
+      "owner": "w/3453-rg-w140",
+      "paths": [
+        "test/filing-workflows-board-membership.test.ts"
+      ],
+      "issue": 3453
+    },
+    {
       "owner": "w/3446-rg-w136",
       "paths": [
         "lib/scaffold/ai-review-findings.ts",
@@ -1119,6 +1162,35 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3057-rg-w151",
+      "paths": [
+        "package.json",
+        "bun.lock",
+        "gates/schema.ts",
+        "gates/orchestrator.ts",
+        "lib/config-loader.ts",
+        "lib/config-readers.ts",
+        "lib/feature-manifest.ts",
+        "lib/rungate-schema.ts",
+        "specs/file-claims.json",
+        "test/zod-version.test.ts",
+        "test/discovery-stability.test.ts",
+        "test/suite-measurement-parity.test.ts",
+        "test/discovery-branch-coverage.test.ts",
+        "specs/HARNESS-GATES.md"
+      ],
+      "issue": 3057
+    },
+    {
+      "owner": "w/3272-rg-w148",
+      "paths": [
+        "evals/ai-review-control/run.ts",
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/README.md"
+      ],
+      "issue": 3272
     },
     {
       "owner": "w/3211-rg-w145",
