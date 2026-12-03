@@ -1533,11 +1533,14 @@
       "issue": 3526
     },
     {
-      "owner": "w/3524-rg-w220",
+      "owner": "w/3518-rg-w192",
       "paths": [
-        "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "docs/adr/ADR-044-clean-pr-score-uncounted-draws.md"
       ],
-      "issue": 3524
+      "issue": 3518
     },
     {
       "owner": "w/3078-rg-w221",
@@ -1608,6 +1611,33 @@
       "issue": 3517
     },
     {
+      "owner": "w/3506-rg-w233",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/distribution-contents-refusal.test.ts",
+        ".github/workflows/deprecate-probe.yml"
+      ],
+      "issue": 3506
+    },
+    {
+      "owner": "w/3524-rg-w220",
+      "paths": [
+        "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
+      ],
+      "issue": 3524
+    },
+    {
+      "owner": "w/3283-rg-w150",
+      "paths": [
+        "scripts/board-mirror.ts",
+        "scripts/board-ready.ts",
+        "test/board-mirror.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3283
+    },
+    {
       "owner": "w/3421-rg-w214",
       "paths": [
         ".github/workflows/release-rehearsal.yml",
@@ -1618,23 +1648,16 @@
       "issue": 3421
     },
     {
-      "owner": "w/3518-rg-w192",
+      "owner": "w/3477-rg-w228",
       "paths": [
-        "evals/ai-review-control/clean-pr-score.ts",
-        "test/clean-pr-score.test.ts",
-        "evals/ai-review-control/baselines/clean-pr-scores.json",
-        "docs/adr/ADR-044-clean-pr-score-uncounted-draws.md"
+        "scripts/build-packages.ts",
+        "lib/package-build.ts",
+        "config/package-boundaries.json",
+        "package.json",
+        "test/package-build.test.ts",
+        "test/package-worktrees.test.ts"
       ],
-      "issue": 3518
-    },
-    {
-      "owner": "w/3506-rg-w233",
-      "paths": [
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/distribution-contents-refusal.test.ts",
-        ".github/workflows/deprecate-probe.yml"
-      ],
-      "issue": 3506
+      "issue": 3477
     },
     {
       "owner": "w/3512-rg-w190",
@@ -1651,17 +1674,6 @@
       "issue": 3512
     },
     {
-      "owner": "w/3283-rg-w150",
-      "paths": [
-        "scripts/board-mirror.ts",
-        "scripts/board-ready.ts",
-        "test/board-mirror.test.ts",
-        "test/board-ready-fanout.test.ts",
-        "test/helpers/fake-github.ts"
-      ],
-      "issue": 3283
-    },
-    {
       "owner": "w/3546-rg-w241",
       "paths": [
         "lib/scaffold/ai-review-findings.ts",
@@ -1676,16 +1688,14 @@
       "issue": 3546
     },
     {
-      "owner": "w/3477-rg-w228",
+      "owner": "w/3548-rg-w258",
       "paths": [
-        "scripts/build-packages.ts",
-        "lib/package-build.ts",
-        "config/package-boundaries.json",
-        "package.json",
-        "test/package-build.test.ts",
-        "test/package-worktrees.test.ts"
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
       ],
-      "issue": 3477
+      "issue": 3548
     }
   ]
 }
