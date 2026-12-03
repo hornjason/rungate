@@ -1684,28 +1684,6 @@
       "issue": 3421
     },
     {
-      "owner": "w/3157-rg-w230",
-      "paths": [
-        "lib/branch-protection.ts",
-        "lib/conformity.ts",
-        "lib/scaffold/human-steps.ts",
-        "test/branch-protection-gate.test.ts",
-        "test/human-steps.test.ts",
-        "test/ai-review-workflow.test.ts"
-      ],
-      "issue": 3157
-    },
-    {
-      "owner": "w/3548-rg-w258",
-      "paths": [
-        "hooks/IssueCloseGuard.hook.ts",
-        "hooks/lib/close-account.ts",
-        "test/issue-close-guard-fail-closed.test.ts",
-        "test/issue-close-guard-account.test.ts"
-      ],
-      "issue": 3548
-    },
-    {
       "owner": "w/3477-rg-w228",
       "paths": [
         "scripts/build-packages.ts",
@@ -1732,28 +1710,6 @@
       "issue": 3512
     },
     {
-      "owner": "w/3536-rg-w264",
-      "paths": [
-        "evals/ai-review-control/clean-pr-score.ts",
-        "test/clean-pr-score.test.ts"
-      ],
-      "issue": 3536
-    },
-    {
-      "owner": "w/3546-rg-w241",
-      "paths": [
-        "lib/scaffold/ai-review-findings.ts",
-        "lib/ai-review-suppression.ts",
-        "lib/ai-review-jury.ts",
-        "lib/issue-filing-gate.ts",
-        "scripts/ai-review-findings.ts",
-        "scripts/ai-review-threads.ts",
-        "test/ai-review-identifier-precheck.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
-      ],
-      "issue": 3546
-    },
-    {
       "owner": "w/3542-rg-w265",
       "paths": [
         "scripts/release-rehearsal-read.ts",
@@ -1763,6 +1719,16 @@
         "test/release-guard.test.ts"
       ],
       "issue": 3542
+    },
+    {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
     },
     {
       "owner": "w/3119-rg-w224",
@@ -1782,14 +1748,12 @@
       "issue": 3119
     },
     {
-      "owner": "w/3368-rg-w259-fix",
+      "owner": "w/3536-rg-w264",
       "paths": [
-        ".github/workflows/release.yml",
-        ".github/workflows/release-rehearsal.yml",
-        ".github/workflows/suite-flake.yml",
-        "test/release-guard.test.ts"
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
       ],
-      "issue": 3568
+      "issue": 3536
     },
     {
       "owner": "w/3077-rg-w213",
@@ -1807,6 +1771,52 @@
         "test/work-status-conditional.test.ts"
       ],
       "issue": 3547
+    },
+    {
+      "owner": "w/3157-rg-w230",
+      "paths": [
+        "lib/branch-protection.ts",
+        "lib/conformity.ts",
+        "lib/scaffold/human-steps.ts",
+        "test/branch-protection-gate.test.ts",
+        "test/human-steps.test.ts",
+        "test/ai-review-workflow.test.ts"
+      ],
+      "issue": 3157
+    },
+    {
+      "owner": "w/3546-rg-w241",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "lib/ai-review-jury.ts",
+        "lib/issue-filing-gate.ts",
+        "scripts/ai-review-findings.ts",
+        "scripts/ai-review-threads.ts",
+        "test/ai-review-identifier-precheck.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3546
+    },
+    {
+      "owner": "w/3556-rg-w260",
+      "paths": [
+        "scripts/pre-pr-evidence-reading.ts",
+        "lib/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        "AGENTS.md"
+      ],
+      "issue": 3556
+    },
+    {
+      "owner": "w/3368-rg-w259-fix",
+      "paths": [
+        ".github/workflows/release.yml",
+        ".github/workflows/release-rehearsal.yml",
+        ".github/workflows/suite-flake.yml",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3568
     }
   ]
 }

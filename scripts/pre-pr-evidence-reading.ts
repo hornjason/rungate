@@ -9,6 +9,7 @@
  * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30 --repo owner/name --limit 300
  * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30 --limit 300 --save saved.json
  * bun scripts/pre-pr-evidence-reading.ts --from saved.json   # the page --save wrote, read again
+ * bun scripts/pre-pr-evidence-reading.ts --since <check-in-CI time> --record   # write the run proof
  * ```
  *
  * `--criterion` names the artefact's criterion (default `CRC-A1`), `--project`
@@ -23,8 +24,10 @@
  *
  * "The last 50" rolls as pull requests merge, so two readings of it are about
  * different cohorts. `--since` and `--until` name the cohort, and a reading
- * with no `--until` ends at the moment it was taken, so its printed span is
- * what a re-take passes. Each bound is a date, or a date and time with an
+ * with no `--until` ends at the moment it was taken. A recorded proof's command
+ * passes the typed `--since` and the newest row's merge time as `--until`, which
+ * re-takes the same cohort; the printed oldest-to-newest span is not what it
+ * passes. Each bound is a date, or a date and time with an
  * explicit zone (`windowBound`), and a page that fills `--limit` is refused
  * rather than read as the whole window.
  *
@@ -42,14 +45,25 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
+import { join } from "node:path";
+
 import {
   GITHUB_SEARCH_CAP,
   parseGhPrList,
   readPrePrEvidence,
   renderPrePrEvidenceReading,
+  RUN_PROOF_WINDOW_START,
+  recordRunProof,
+  RUN_PROOF_RECORD_CONFIG,
   windowBound,
+  windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
+import { localCalendarDay } from "../lib/local-calendar-day.ts";
 import { testCommandDecision } from "../lib/test-command.ts";
+import { flipCheckboxes, withProofLine } from "./sync-sc-status.ts";
+
+/** The spec whose criteria this records a run proof for (ADR-046). */
+const RUN_PROOF_SPEC = "CODE-REVIEW-CONVERGENCE-SPEC.md";
 
 /** The one exit code every refusal routes through. */
 export const UNMEASURED_EXIT = 1;
@@ -71,12 +85,17 @@ interface Args {
   limit?: number;
   criterion: string;
   project: string;
+  record: boolean;
 }
 
 function parseArgs(argv: readonly string[]): Args {
-  const out: Args = { criterion: "CRC-A1", project: process.cwd() };
+  const out: Args = { criterion: "CRC-A1", project: process.cwd(), record: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]!;
+    if (flag === "--record") {
+      out.record = true;
+      continue;
+    }
     const value = argv[i + 1];
     if (value === undefined || value.startsWith("--")) refuse(`${flag} needs a value`);
     i++;
@@ -104,6 +123,19 @@ function parseArgs(argv: readonly string[]): Args {
         refuse(`--${flag} cannot be passed with --from: the file --save wrote carries its limit and window, and reads them`);
       }
     }
+  }
+  if (out.record && out.from !== undefined) {
+    // A saved file is a page somebody could have edited; the proof's command re-takes a live fetch.
+    refuse("--record cannot be passed with --from: a run proof is a reading taken live, so its command can be run again");
+  }
+  if (out.record && out.repo !== undefined) {
+    // The recorded command re-takes the cohort in this checkout's repository; another's PRs would not reproduce there.
+    refuse("--record cannot be passed with --repo: a run proof is read over this repository's own pull requests");
+  }
+  if (out.record) {
+    // Before any fetch: with the check not in CI there is nothing a reading could prove.
+    const notLive = windowStartRefusal(RUN_PROOF_WINDOW_START);
+    if (notLive !== null) refuse(`not recorded: ${notLive}`);
   }
   for (const flag of ["since", "until"] as const) {
     const value = out[flag];
@@ -217,3 +249,19 @@ const reading = readPrePrEvidence(parsed.prs, args.criterion, testCommand, {
 });
 process.stdout.write(renderPrePrEvidenceReading(reading));
 if (reading.reading === "UNMEASURED") refuse(reading.reason ?? "the reading could not be taken");
+
+if (args.record) {
+  const specsDir = join(args.project, "specs");
+  const done = recordRunProof({
+    reading,
+    page,
+    ...RUN_PROOF_RECORD_CONFIG,
+    // A reading is a dated observation; the day is the day it was taken.
+    date: localCalendarDay(),
+    specText: readFileSync(join(specsDir, RUN_PROOF_SPEC), "utf8"),
+    writer: withProofLine,
+    flip: (id, proof) => flipCheckboxes(RUN_PROOF_SPEC, [id], specsDir, false, new Map([[id, proof]])),
+  });
+  if ("refusal" in done) refuse(`not recorded: ${done.refusal}`);
+  process.stdout.write(`recorded ${args.criterion}: proved-by: ${done.proof}\n`);
+}
