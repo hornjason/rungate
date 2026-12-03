@@ -141,9 +141,12 @@ import { join, resolve } from "path";
 import { remedyMessage } from "../lib/check-remedy";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import {
+  ACKNOWLEDGED_PATH,
+  acknowledgements,
   instructionPaths,
   packageClosureViolations,
   publishedFiles,
+  reachOf,
   readPackageFiles,
   relativeImports,
   runtimeReads,
@@ -465,20 +468,23 @@ describe("#484 CLOSURE-10: what the scanner cannot read, it refuses", () => {
     // which the checker would then report on by name. A wrong answer stated
     // confidently is worse here than no answer.
     const src = String.raw`join(__dirname, "a\"b", "c.json")`;
-    expect(runtimeReads(src)).toEqual([]);
-    expect(unresolvedModuleRelativeJoins(src)).toHaveLength(1);
+    // The parser cooks the escape, so the segment is the string the runtime
+    // sees (`a"b`), not the text the author typed and not a dropped character.
+    expect(runtimeReads(src).map(r => r.segments)).toEqual([['a"b', "c.json"]]);
   });
 
-  test("an aliased join import is refused, because the scanner resolves by name", () => {
+  test("an aliased join import is read through its binding, not by its name (#3517)", () => {
     const dir = scratch();
     mkdirSync(join(dir, "lib"), { recursive: true });
     writeFileSync(
       join(dir, "lib", "s.ts"),
       'import { join as j } from "path";\nconst p = j(__dirname, "..", "config", "r.json");\n',
     );
+    mkdirSync(join(dir, "config"), { recursive: true });
+    writeFileSync(join(dir, "config", "r.json"), "[]\n");
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "f", version: "0.0.0", files: ["lib/"] }));
     const v = packageClosureViolations(dir, publishedFiles(dir, readPackageFiles(dir)));
-    expect(v.some(x => x.includes("alias"))).toBe(true);
+    expect(v.some(x => x.includes("config/r.json") && x.includes("does not publish"))).toBe(true);
   });
 
   test("a files[] entry that climbs out of the package throws", () => {
@@ -600,14 +606,14 @@ describe("#484 CLOSURE-13: a scan that read nothing is not a clean scan", () => 
 });
 
 describe("#484 CLOSURE-9: the runtime scanner is load-bearing", () => {
-  test("short-circuiting runtimeReads lets an unpublished read through", async () => {
+  test("emptying the reads the check walks lets an unpublished read through", async () => {
     const src = readFileSync(SOURCE, "utf-8");
-    const binding = "export function runtimeReads(source: string): RuntimeRead[] {";
+    const binding = "for (const read of reach.reads) {";
     expect(src.split(binding).length - 1, "the binding signature appears other than once").toBe(1);
 
     const dir = scratch();
     const mutantPath = join(dir, "mutant-reads.ts");
-    writeFileSync(mutantPath, buildMutant(src.replace(binding, `${binding}\n  return [];`)));
+    writeFileSync(mutantPath, buildMutant(src.replace(binding, "for (const read of [] as typeof reach.reads) {")));
 
     const broken = scratch();
     mkdirSync(join(broken, "lib"), { recursive: true });
@@ -855,5 +861,139 @@ describe("SC-2742: every process workflow calls the CLI and never bun scripts/",
       for (const c of w.commands) if (!(c in CLI_COMMANDS)) wrong.push(`${w.name}.yml calls \`rungate ${c}\`, which CLI_COMMANDS does not register`);
     }
     expect(wrong, "a consumer's copy of this workflow could not run it (ADR-014 decision 2)").toEqual([]);
+  });
+});
+
+/**
+ * #3517: the readers are a parser, and what the parser cannot prove is
+ * UNMEASURED. Each limit #3507 listed is a case below, read out of a source
+ * string, so it is re-run rather than described.
+ *
+ * Covers SC-2833 (SCAFFOLD-DECOMPOSITION-SPEC.md): the readers its closure
+ * clause names are `reachOf`, `resolveRelative` and the acknowledged-violation
+ * file, and every spelling here is one the text scanners could not see.
+ *
+ * What was broken to make them fail: restoring the text scanner made every
+ * `reads` case below return `[]`; emptying `reach.unproven` in the mutant
+ * makes the unproven fixture read as a closed package.
+ */
+describe("#3517: reads are parsed, not matched", () => {
+  const read = (src: string) => reachOf(src).reads.map(r => [r.up, ...r.segments]);
+
+  test.each([
+    ["path.join on a default import", 'import path from "path";\npath.join(import.meta.dir, "..", "config", "a.json");'],
+    ["a namespace-imported join", 'import * as p from "node:path";\np.join(import.meta.dir, "..", "config", "a.json");'],
+    ["an aliased join", 'import { join as j } from "path";\nj(import.meta.dir, "..", "config", "a.json");'],
+    ["a named constant anchor", 'import { join } from "path";\nconst HERE = import.meta.dir;\njoin(HERE, "..", "config", "a.json");'],
+    ["a constant built by resolve(import.meta.dir, '..')", 'import { join, resolve } from "path";\nconst ROOT = resolve(import.meta.dir, "..");\njoin(ROOT, "config", "a.json");'],
+    ["resolve rather than join", 'import { resolve } from "path";\nresolve(import.meta.dir, "..", "config", "a.json");'],
+    ["a template literal segment that is fully literal", 'import { join } from "path";\njoin(import.meta.dir, "..", `config`, `a${""}.json`);'],
+    ["a template segment built from a literal constant", 'import { join } from "path";\nconst N = "a";\njoin(import.meta.dir, "..", `config/${N}.json`);'],
+    ["new URL against import.meta.url", 'new URL("../config/a.json", import.meta.url);'],
+  ])("%s is read as one up, config, a.json", (_label, src) => {
+    expect(read(src)).toEqual([[1, "config", "a.json"]]);
+  });
+
+  test("an interpolated segment that is not a proven literal is unproven, never dropped", () => {
+    const src = 'import { join } from "path";\nexport const f = (n: string) => join(import.meta.dir, "..", `config/${n}.json`);';
+    expect(reachOf(src).reads).toEqual([]);
+    expect(reachOf(src).unproven).toHaveLength(1);
+  });
+
+  test("a join anchored on a constant that is not a proven literal is unproven", () => {
+    const src = 'import { join } from "path";\nconst ROOT = process.env.X ?? import.meta.dir;\njoin(ROOT, "config", "a.json");';
+    expect(reachOf(src).unproven).toHaveLength(1);
+  });
+
+  test("a join that touches no module anchor is not this check's business", () => {
+    expect(reachOf('import { join } from "path";\njoin(process.cwd(), dir, "a.json");')).toEqual({ imports: [], reads: [], unproven: [] });
+  });
+
+  test("a non-literal import() or require() is unproven", () => {
+    expect(reachOf("const m = await import(name);").unproven).toHaveLength(1);
+    expect(reachOf("const m = require(name);").unproven).toHaveLength(1);
+    expect(reachOf("const m = await import(`./x`);").imports).toEqual(["./x"]);
+  });
+
+  test("a source that does not parse is unproven, not empty", () => {
+    expect(reachOf("const = = ;").unproven).toHaveLength(1);
+  });
+
+  test("a sentence about a call is not a call", () => {
+    expect(reachOf('// join(import.meta.dir, "..", "config", "a.json")\nconst s = "import x from \\"./y\\"";').reads).toEqual([]);
+    expect(reachOf('const s = "import x from \\"./y\\"";').imports).toEqual([]);
+  });
+});
+
+describe("#3517: an unproven path fails the check, and an acknowledgement is exact", () => {
+  const plant = (src: string, extra: Record<string, string> = {}): string => {
+    const dir = scratch();
+    mkdirSync(join(dir, "lib"), { recursive: true });
+    mkdirSync(join(dir, "config"), { recursive: true });
+    writeFileSync(join(dir, "lib", "s.ts"), src);
+    for (const [rel, body] of Object.entries(extra)) {
+      mkdirSync(join(dir, rel, ".."), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    }
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "f", version: "0.0.0", files: ["lib/"] }));
+    return dir;
+  };
+  const SRC = 'import { join } from "path";\nexport const f = (n: string) => join(import.meta.dir, "..", "config", n);\n';
+  const violations = (dir: string) => packageClosureViolations(dir, publishedFiles(dir, readPackageFiles(dir)));
+
+  test("the check names it UNMEASURED", () => {
+    const v = violations(plant(SRC));
+    expect(v).toHaveLength(1);
+    expect(v[0]).toContain("UNMEASURED");
+  });
+
+  test("an acknowledgement matching the violation exactly excuses it", () => {
+    const dir = plant(SRC);
+    const [violation] = violations(dir);
+    mkdirSync(join(dir, "config"), { recursive: true });
+    writeFileSync(
+      join(dir, ACKNOWLEDGED_PATH),
+      JSON.stringify({ acknowledged: [{ file: "lib/s.ts", violation, reason: "n is a command name from the table" }] }),
+    );
+    const again = packageClosureViolations(dir, new Set(["lib/s.ts", "package.json", ACKNOWLEDGED_PATH]));
+    expect(again).toEqual([]);
+  });
+
+  test("an acknowledgement that no longer matches is itself a violation", () => {
+    const dir = plant('export const x = 1;\n', {
+      [ACKNOWLEDGED_PATH]: JSON.stringify({ acknowledged: [{ file: "lib/s.ts", violation: "lib/s.ts: gone", reason: "was needed once" }] }),
+    });
+    const v = packageClosureViolations(dir, new Set(["lib/s.ts", "package.json"]));
+    expect(v).toHaveLength(1);
+    expect(v[0]).toContain("no longer occurs");
+  });
+
+  test("an acknowledgement with no reason is refused, and a malformed file throws", () => {
+    const dir = plant(SRC, { [ACKNOWLEDGED_PATH]: JSON.stringify({ acknowledged: [{ file: "lib/s.ts", violation: "x", reason: " " }] }) });
+    expect(() => violations(dir)).toThrow("needs a file, the exact violation, and a reason");
+    const dir2 = plant(SRC, { [ACKNOWLEDGED_PATH]: "{" });
+    expect(() => violations(dir2)).toThrow();
+  });
+
+  test("emptying reach.unproven in the mutant reads the same package as closed", async () => {
+    const src = readFileSync(SOURCE, "utf-8");
+    const binding = "for (const what of reach.unproven) {";
+    expect(src.split(binding).length - 1, "the binding signature appears other than once").toBe(1);
+    const mutantPath = join(scratch(), "mutant-unproven.ts");
+    writeFileSync(mutantPath, buildMutant(src.replace(binding, "for (const what of [] as string[]) {")));
+    const dir = plant(SRC);
+    const set = publishedFiles(dir, readPackageFiles(dir));
+    expect(packageClosureViolations(dir, set)).toHaveLength(1);
+    const mutant = await import(mutantPath);
+    expect(mutant.packageClosureViolations(dir, set)).toEqual([]);
+  });
+
+  test("the live tree's acknowledgements are all real: each names a file and a reason", () => {
+    const acks = acknowledgements(ROOT);
+    expect(acks.length).toBeGreaterThan(0);
+    for (const a of acks) {
+      expect(a.reason.length, `${a.file} needs a reason that says why`).toBeGreaterThan(40);
+      expect(a.violation.startsWith(a.file)).toBe(true);
+    }
   });
 });

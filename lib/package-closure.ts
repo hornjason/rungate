@@ -46,26 +46,33 @@
  * things and both feed the one `packageClosureViolations` binding, so there is
  * still exactly one decider to mutate.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "fs";
-import { join, dirname, relative, resolve } from "path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { join, dirname, relative } from "path";
 import { stripStringsAndComments } from "./js-top-level-code";
-
-/** Extensions a bare specifier may acquire, in the order a resolver tries. */
-export const CANDIDATE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".mjs", ".json", "/index.ts", "/index.js"];
-
-/**
- * Every path a relative specifier can name. Bun resolves `./x.js` to `x.ts`,
- * and seven lib files import that way, so a bare suffix list never follows
- * them (#3474): the `.js`/`.mjs` spelling also names its `.ts` source.
- */
-export function candidatePaths(target: string): string[] {
-  const out = CANDIDATE_SUFFIXES.map(s => target + s);
-  const m = /^(.*)\.(?:js|mjs)$/.exec(target);
-  if (m) out.push(`${m[1]}.ts`, `${m[1]}.tsx`);
-  return out;
-}
+import { parseJsModule, parseTsModule, walkNodes, type AstNode } from "./ts-ast";
 
 const SOURCE_EXT = /\.(ts|tsx|mts|js|mjs)$/;
+
+/**
+ * The file a relative specifier names, as Bun resolves it, as a path relative
+ * to `root` — or `null` when Bun cannot resolve it from the tree on disk.
+ *
+ * Bun is the resolver the published code runs under, so what it follows is
+ * what the tarball must carry: `./x.js` naming `x.ts`, a directory's
+ * `index.ts`, a `.json`. A hand-kept suffix list was a second opinion about
+ * resolution that could only ever be narrower (#3474 was `.js` -> `.ts`).
+ * `null` is a specifier that resolves to nothing here, which typecheck owns;
+ * this check is about a file that exists and does not ship.
+ */
+export function resolveRelative(root: string, fromFile: string, specifier: string): string | null {
+  let abs: string;
+  try {
+    abs = Bun.resolveSync(specifier, dirname(join(realpathSync(root), fromFile)));
+  } catch {
+    return null;
+  }
+  return relative(realpathSync(root), abs).replace(/\\/g, "/");
+}
 
 /** `files[]` entries are either a directory ("lib/") or one exact path. */
 export function publishedFiles(root: string, patterns: string[]): Set<string> {
@@ -138,30 +145,32 @@ export function publishedFiles(root: string, patterns: string[]): Set<string> {
   return out;
 }
 
-/** Relative specifiers only — bare ones are the dependency resolver's problem. */
-export function relativeImports(source: string): string[] {
-  const found: string[] = [];
-  const patterns = [
-    /\bfrom\s+["'](\.[^"']+)["']/g,
-    /\bimport\s+["'](\.[^"']+)["']/g,
-    /\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g,
-    /\brequire\s*\(\s*["'](\.[^"']+)["']\s*\)/g,
-  ];
-  for (const pattern of patterns) {
-    let m: RegExpExecArray | null;
-    while ((m = pattern.exec(source)) !== null) found.push(m[1]);
-  }
-  return found;
-}
-
 /**
- * A path a module builds from its OWN location and then reads at runtime.
+ * What a module reaches, read from its syntax tree (#3517).
  *
- * `up` is how many directories above the source file the path starts, and
- * `segments` is what is appended. The two anchors below both mean "the
- * directory this module is in", so they are 0; every `dirname()` wrapped
- * around one, and every `".."` among the segments, adds a level.
+ * The first readers here were text scanners — four regular expressions for
+ * imports, a paren-matching walk for `join(...)` — and `#3507` listed what
+ * they could not see: `path.join(...)` and namespace-imported joins, a join
+ * anchored on a named constant or on `resolve(import.meta.dir, "..")`,
+ * template-literal segments, an aliased `join`. Each was a spelling the text
+ * did not match, and a spelling the reader misses is a file nobody checks
+ * ships. An AST asks the question instead of describing one answer to it.
+ *
+ * The rule that makes it a check rather than a hope: a path argument that is
+ * not a PROVEN literal is never dropped. It lands in `Reach.unproven`, and
+ * every caller reports it as UNMEASURED. "I could not read this" and "this
+ * reads nothing" must not return the same empty list.
+ *
+ * Evaluated, not guessed: string literals, template literals whose
+ * expressions all evaluate, top-level `const` bindings of those, and the
+ * module-directory anchors (`import.meta.dir`, `import.meta.dirname`,
+ * `__dirname`, `dirname(fileURLToPath(import.meta.url))`,
+ * `new URL("..", import.meta.url)`), through `join` and `resolve` however the
+ * module imported them — named, aliased, or off a namespace (`path.join`).
+ * Anything else that touches an anchor is unproven.
  */
+
+/** One `join(<module dir>, ...)`-shaped read, resolved. */
 export interface RuntimeRead {
   /** The expression as written, for the violation message. */
   expression: string;
@@ -171,123 +180,289 @@ export interface RuntimeRead {
   segments: string[];
 }
 
-/** Spellings of "the directory this module lives in". */
-const MODULE_DIR_ANCHORS = [
-  /\bdirname\s*\(\s*fileURLToPath\s*\(\s*import\.meta\.url\s*\)\s*\)/,
-  /\bimport\.meta\.dir\b/,
-  /\b__dirname\b/,
-];
+export interface Reach {
+  /** Relative specifiers imported, re-exported, `import()`ed or `require()`d. */
+  imports: string[];
+  /** Module-anchored paths proven literal, each naming something below the module. */
+  reads: RuntimeRead[];
+  /** Everything this reader could not prove: reported as UNMEASURED, never as clean. */
+  unproven: string[];
+}
 
-/** Split a `join(...)` argument list on top-level commas. */
-function splitArgs(argText: string): string[] {
-  const args: string[] = [];
-  let depth = 0;
-  let quote: string | null = null;
-  let current = "";
-  for (let i = 0; i < argText.length; i++) {
-    const c = argText[i];
-    if (quote) {
-      if (c === quote && argText[i - 1] !== "\\") quote = null;
-      current += c;
-      continue;
-    }
-    if (c === '"' || c === "'" || c === "`") { quote = c; current += c; continue; }
-    if (c === "(" || c === "[" || c === "{") depth++;
-    if (c === ")" || c === "]" || c === "}") depth--;
-    if (c === "," && depth === 0) { args.push(current.trim()); current = ""; continue; }
-    current += c;
+type Value =
+  | { kind: "str"; value: string }
+  | { kind: "dir"; up: number; segments: string[] } // a directory or file location anchored on the module
+  | { kind: "file" } // the module's own file
+  | { kind: "url" } // import.meta.url
+  | { kind: "unknown" };
+
+const UNKNOWN: Value = { kind: "unknown" };
+/** Helper names read as the `path`/`url` function of that name when nothing in the module binds them. */
+const UNBOUND_HELPERS = new Set(["join", "resolve", "dirname", "fileURLToPath"]);
+const isNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
+const node = (v: unknown): AstNode | undefined => (isNode(v) ? v : undefined);
+
+function parseForReach(source: string): { tree: AstNode; js: string } | null {
+  return parseTsModule(source) ?? parseJsModule(source);
+}
+
+/** Fold `..` and `.` into an anchored location. */
+function fold(base: { up: number; segments: string[] }, parts: string[]): { up: number; segments: string[] } {
+  const segments = [...base.segments];
+  let up = base.up;
+  for (const part of parts.flatMap(p => p.split("/")).filter(Boolean)) {
+    if (part === "..") {
+      if (segments.length) segments.pop();
+      else up++;
+    } else if (part !== ".") segments.push(part);
   }
-  if (current.trim()) args.push(current.trim());
-  return args;
+  return { up, segments };
 }
 
-/**
- * A segment the scanner is willing to resolve.
- *
- * No backslash: an escaped character means the written text and the runtime
- * string differ, and resolving the text would name a path the code does not
- * read. Such a segment falls through to `unresolved`, where it is reported,
- * rather than being turned into a plausible wrong answer.
- */
-const STRING_LITERAL = /^["'`]([^"'`\\]*)["'`]$/;
+export function reachOf(source: string): Reach {
+  const parsed = parseForReach(source);
+  if (!parsed) return { imports: [], reads: [], unproven: ["the source does not parse, so what it reaches is unknown"] };
+  const { tree, js } = parsed;
+  const out: Reach = { imports: [], reads: [], unproven: [] };
+  const text = (n: AstNode) => js.slice(n.start, n.end).replace(/\s+/g, " ");
 
-/**
- * Every `join(<this module's directory>, ...literals)` in a source file.
- *
- * Only fully-literal segment lists are returned. A `join` whose segments come
- * from a variable cannot be resolved statically and is NOT silently dropped —
- * `unresolvedModuleRelativeJoins` counts those separately so a new one is
- * visible rather than absorbed, which is the fail-open this whole module
- * exists to avoid.
- */
-export function runtimeReads(source: string): RuntimeRead[] {
-  return scanModuleRelativeJoins(source).resolved;
-}
-
-/** Module-relative `join(...)` calls whose segments are not all literals. */
-export function unresolvedModuleRelativeJoins(source: string): string[] {
-  return scanModuleRelativeJoins(source).unresolved;
-}
-
-function scanModuleRelativeJoins(raw: string): { resolved: RuntimeRead[]; unresolved: string[] } {
-  const resolved: RuntimeRead[] = [];
-  const unresolved: string[] = [];
-
-  // Comments out, string contents kept. The first draft of this scanner read
-  // raw source and reported THIS MODULE's own docstring — which quotes the
-  // `join(dirname(fileURLToPath(...)), "..", "config", ...)` expression to
-  // explain the bug — as a live violation. A detector that cannot tell a call
-  // from a sentence about a call is #454 again.
-  const source = stripStringsAndComments(raw, { keepStringContents: true });
-
-  for (let i = source.indexOf("join"); i !== -1; i = source.indexOf("join", i + 1)) {
-    // `join` must be the whole identifier, and an open paren must follow.
-    if (i > 0 && /[A-Za-z0-9_$.]/.test(source[i - 1])) continue;
-    let j = i + 4;
-    while (j < source.length && /\s/.test(source[j])) j++;
-    if (source[j] !== "(") continue;
-
-    // Walk to the matching close paren.
-    let depth = 0;
-    let k = j;
-    for (; k < source.length; k++) {
-      if (source[k] === "(") depth++;
-      else if (source[k] === ")") { depth--; if (depth === 0) break; }
+  // Names bound by imports: local -> { module, imported }.
+  const bindings = new Map<string, { module: string; imported: string }>();
+  for (const n of walkNodes(tree)) {
+    if (n.type !== "ImportDeclaration") continue;
+    const module = String(node(n.source)?.value);
+    for (const s of (n.specifiers ?? []) as AstNode[]) {
+      const local = node(s.local)?.name;
+      if (typeof local !== "string") continue;
+      const imported =
+        s.type === "ImportNamespaceSpecifier" ? "*" : s.type === "ImportDefaultSpecifier" ? "default" : String(node(s.imported)?.name ?? node(s.imported)?.value ?? local);
+      bindings.set(local, { module, imported });
     }
-    if (depth !== 0) continue;
+  }
+  const isPathModule = (m: string) => m === "path" || m === "node:path" || m === "path/posix" || m === "node:path/posix";
+  const isUrlModule = (m: string) => m === "url" || m === "node:url";
 
-    const argText = source.slice(j + 1, k);
-    const args = splitArgs(argText);
-    if (args.length < 2) continue;
+  // Top-level `const NAME = <init>` — evaluated lazily, with a cycle guard.
+  const consts = new Map<string, AstNode>();
+  for (const stmt of (tree.body ?? []) as AstNode[]) {
+    const decl = stmt.type === "ExportNamedDeclaration" ? node(stmt.declaration) : stmt;
+    if (decl?.type !== "VariableDeclaration" || decl.kind !== "const") continue;
+    for (const d of (decl.declarations ?? []) as AstNode[]) {
+      const id = node(d.id);
+      if (id?.type === "Identifier" && node(d.init)) consts.set(String(id.name), node(d.init) as AstNode);
+    }
+  }
+  const evaluating = new Set<string>();
 
-    const anchor = args[0];
-    if (!MODULE_DIR_ANCHORS.some(a => a.test(anchor))) continue;
-
-    // `dirname(fileURLToPath(import.meta.url))` IS the anchor, so remove it
-    // before counting the dirname() calls that genuinely climb.
-    const climbing = anchor.replace(MODULE_DIR_ANCHORS[0], "");
-    let up = (climbing.match(/\bdirname\s*\(/g) || []).length;
-
-    const expression = `join(${args.join(", ")})`;
-    const segments: string[] = [];
-    let literal = true;
-    for (const arg of args.slice(1)) {
-      const m = STRING_LITERAL.exec(arg);
-      if (!m) { literal = false; break; }
-      for (const part of m[1].split("/").filter(Boolean)) {
-        if (part === "..") { if (segments.length) segments.pop(); else up++; }
-        else if (part !== ".") segments.push(part);
+  /** `path.join` / `join` / `resolve` / `dirname` / `fileURLToPath`, however named. */
+  const nameOf = (callee: AstNode): string | null => {
+    if (callee.type === "Identifier") {
+      const b = bindings.get(String(callee.name));
+      if (b && (isPathModule(b.module) || isUrlModule(b.module))) return b.imported;
+      return b ? null : UNBOUND_HELPERS.has(String(callee.name)) ? "unbound:" + String(callee.name) : null;
+    }
+    if (callee.type === "MemberExpression" && !callee.computed) {
+      const obj = node(callee.object);
+      const prop = node(callee.property);
+      if (obj?.type === "Identifier" && prop?.type === "Identifier") {
+        const b = bindings.get(String(obj.name));
+        if (b && isPathModule(b.module) && (b.imported === "*" || b.imported === "default")) return String(prop.name);
+        if (b && isUrlModule(b.module) && (b.imported === "*" || b.imported === "default")) return String(prop.name);
+        if (!b && String(obj.name) === "path") return "unbound:" + String(prop.name);
       }
     }
+    return null;
+  };
 
-    // `join(import.meta.dir, "..")` with nothing below it is the "find the
-    // package root" idiom, not a read of a particular file. Eleven published
-    // modules use it and none of them is a closure question.
-    if (literal && segments.length > 0) resolved.push({ expression, up, segments });
-    else if (!literal) unresolved.push(expression);
+  function evaluate(n: AstNode): Value {
+    switch (n.type) {
+      case "Literal":
+        return typeof n.value === "string" ? { kind: "str", value: n.value } : UNKNOWN;
+      case "TemplateLiteral": {
+        const quasis = (n.quasis ?? []) as AstNode[];
+        const exprs = (n.expressions ?? []) as AstNode[];
+        let s = "";
+        for (let i = 0; i < quasis.length; i++) {
+          const cooked = (quasis[i].value as { cooked?: unknown } | undefined)?.cooked;
+          if (typeof cooked !== "string") return UNKNOWN;
+          s += cooked;
+          if (i < exprs.length) {
+            const v = evaluate(exprs[i]);
+            if (v.kind !== "str") return UNKNOWN;
+            s += v.value;
+          }
+        }
+        return { kind: "str", value: s };
+      }
+      case "Identifier": {
+        const name = String(n.name);
+        if (name === "__dirname") return bindings.has(name) ? UNKNOWN : { kind: "dir", up: 0, segments: [] };
+        if (name === "__filename") return { kind: "file" };
+        const init = consts.get(name);
+        if (!init || bindings.has(name) || evaluating.has(name)) return UNKNOWN;
+        evaluating.add(name);
+        try {
+          return evaluate(init);
+        } finally {
+          evaluating.delete(name);
+        }
+      }
+      case "MemberExpression": {
+        const obj = node(n.object);
+        const prop = node(n.property);
+        if (obj?.type === "MetaProperty" && prop?.type === "Identifier" && !n.computed) {
+          const p = String(prop.name);
+          if (p === "dir" || p === "dirname") return { kind: "dir", up: 0, segments: [] };
+          if (p === "path" || p === "filename" || p === "file") return { kind: "file" };
+          if (p === "url") return { kind: "url" };
+          return UNKNOWN;
+        }
+        // `.pathname` of a URL value is the same location.
+        if (prop?.type === "Identifier" && prop.name === "pathname" && !n.computed && obj) {
+          const v = evaluate(obj);
+          return v.kind === "dir" ? v : UNKNOWN;
+        }
+        return UNKNOWN;
+      }
+      case "NewExpression": {
+        const callee = node(n.callee);
+        const args = (n.arguments ?? []) as AstNode[];
+        if (callee?.type === "Identifier" && callee.name === "URL" && args.length === 2) {
+          const base = evaluate(args[1]);
+          if (base.kind !== "url") return UNKNOWN;
+          const rel = evaluate(args[0]);
+          if (rel.kind !== "str") return { kind: "unknown" };
+          return { kind: "dir", ...fold({ up: 0, segments: [] }, [rel.value]) };
+        }
+        return UNKNOWN;
+      }
+      case "CallExpression": {
+        const callee = node(n.callee);
+        const args = (n.arguments ?? []) as AstNode[];
+        const name = callee ? nameOf(callee) : null;
+        if (!name) return UNKNOWN;
+        const fn = name.replace(/^unbound:/, "");
+        if (fn === "fileURLToPath") {
+          const v = args[0] ? evaluate(args[0]) : UNKNOWN;
+          return v.kind === "url" ? { kind: "file" } : v.kind === "dir" ? v : UNKNOWN;
+        }
+        if (fn === "dirname") {
+          const v = args[0] ? evaluate(args[0]) : UNKNOWN;
+          if (v.kind === "file") return { kind: "dir", up: 0, segments: [] };
+          if (v.kind === "dir") return { kind: "dir", ...fold(v, [".."]) };
+          return UNKNOWN;
+        }
+        if (fn === "join" || fn === "resolve") {
+          const vals = args.map(evaluate);
+          if (args.some(a => a.type === "SpreadElement")) return UNKNOWN;
+          const first = vals[0];
+          if (!first || first.kind !== "dir") return UNKNOWN;
+          const parts: string[] = [];
+          for (const v of vals.slice(1)) {
+            if (v.kind === "str") {
+              // `resolve` restarts at an absolute segment: not this module's tree any more.
+              if (fn === "resolve" && v.value.startsWith("/")) return UNKNOWN;
+              parts.push(v.value);
+            } else if (v.kind === "dir") return UNKNOWN;
+            else return UNKNOWN;
+          }
+          return { kind: "dir", ...fold(first, parts) };
+        }
+        return UNKNOWN;
+      }
+      default:
+        return UNKNOWN;
+    }
   }
 
-  return { resolved, unresolved };
+  /** Does evaluating this subtree touch a module anchor at all? Decides unproven vs. not our business. */
+  function touchesAnchor(n: AstNode): boolean {
+    for (const m of walkNodes(n)) {
+      if (m.type === "MetaProperty") return true;
+      if (m.type === "Identifier" && (m.name === "__dirname" || m.name === "__filename")) return true;
+      if (m.type === "Identifier") {
+        const init = consts.get(String(m.name));
+        if (init && !evaluating.has(String(m.name))) {
+          evaluating.add(String(m.name));
+          try {
+            if (touchesAnchor(init)) return true;
+          } finally {
+            evaluating.delete(String(m.name));
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  const addSpecifier = (arg: AstNode | undefined, form: string, at: AstNode) => {
+    if (!arg) return;
+    const v = evaluate(arg);
+    if (v.kind === "str") {
+      if (v.value.startsWith(".")) out.imports.push(v.value);
+    } else if (v.kind === "dir") {
+      // `import(join(PACKAGE_ROOT, "x.json"))`: a module-anchored path, so a read.
+      if (v.segments.length > 0) out.reads.push({ expression: text(at), up: v.up, segments: v.segments });
+    } else {
+      out.unproven.push(`${form} of a specifier that is not a literal: ${text(at)}`);
+    }
+  };
+
+  for (const n of walkNodes(tree)) {
+    if ((n.type === "ImportDeclaration" || n.type === "ExportAllDeclaration" || n.type === "ExportNamedDeclaration") && node(n.source)) {
+      const v = String(node(n.source)?.value);
+      if (v.startsWith(".")) out.imports.push(v);
+    } else if (n.type === "ImportExpression") {
+      addSpecifier(node(n.source), "import()", n);
+    } else if (n.type === "CallExpression") {
+      const callee = node(n.callee);
+      const args = (n.arguments ?? []) as AstNode[];
+      if (callee?.type === "Identifier" && callee.name === "require" && !bindings.has("require")) {
+        addSpecifier(args[0], "require()", n);
+        continue;
+      }
+      const name = callee ? nameOf(callee) : null;
+      const fn = name?.replace(/^unbound:/, "");
+      if (fn !== "join" && fn !== "resolve") continue;
+      const v = evaluate(n);
+      if (v.kind === "dir") {
+        // `join(<module dir>, "..")` with nothing below is the find-the-root idiom, not a read of a file.
+        if (v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
+      } else if (args.some(a => touchesAnchor(a))) {
+        out.unproven.push(`${text(n)} has an argument anchored on this module's directory that is not a proven literal`);
+      }
+    } else if (n.type === "NewExpression") {
+      const callee = node(n.callee);
+      const args = (n.arguments ?? []) as AstNode[];
+      if (callee?.type === "Identifier" && callee.name === "URL" && args.length === 2 && evaluate(args[1]).kind === "url") {
+        const v = evaluate(n);
+        if (v.kind !== "dir") out.unproven.push(`${text(n)} is anchored on import.meta.url and its path is not a proven literal`);
+        else if (v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
+      }
+    }
+  }
+  const seenReads = new Set<string>();
+  out.reads = out.reads.filter(r => {
+    const key = `${r.up}|${r.segments.join("/")}|${r.expression}`;
+    return seenReads.has(key) ? false : (seenReads.add(key), true);
+  });
+  out.unproven = [...new Set(out.unproven)];
+  return out;
+}
+
+/** Relative specifiers only — bare ones are the dependency resolver's problem. */
+export function relativeImports(source: string): string[] {
+  return reachOf(source).imports;
+}
+
+/** Every module-anchored path read a source file proves literal. */
+export function runtimeReads(source: string): RuntimeRead[] {
+  return reachOf(source).reads;
+}
+
+/** Reads this reader could not prove: imports, joins and URLs alike. */
+export function unresolvedModuleRelativeJoins(source: string): string[] {
+  return reachOf(source).unproven;
 }
 
 /**
@@ -382,6 +557,46 @@ export function instructionPaths(raw: string): InstructionPath[] {
   return found;
 }
 
+export const ACKNOWLEDGED_PATH = "config/package-closure-acknowledged.json";
+
+/** The violation an unproven path produces, in the one wording every walk uses. */
+export function unprovenViolation(file: string, what: string): string {
+  return `${file}: ${what} — what it reaches is UNMEASURED, and unmeasured is not clean`;
+}
+
+export interface Acknowledgement {
+  file: string;
+  /** The violation text, exactly as `packageClosureViolations` prints it. */
+  violation: string;
+  reason: string;
+}
+
+/**
+ * Violations a person has read and accepted, each with the reason.
+ *
+ * Failing closed on a path nobody can prove literal leaves a dispatcher such
+ * as `join(PACKAGE_ROOT, command.script)` red forever unless something can
+ * say "this one is understood". This is that something, and it is built so it
+ * cannot become the allowlist that rots: an entry matches one violation
+ * EXACTLY, so a reformatted or changed site is a new violation; an entry that
+ * matches no violation over a file in the published set is itself a
+ * violation (stale); and a file that is absent acknowledges nothing, while one
+ * that is present and unreadable throws.
+ */
+export function acknowledgements(root: string): Acknowledgement[] {
+  const path = join(root, ACKNOWLEDGED_PATH);
+  if (!existsSync(path)) return [];
+  const raw = JSON.parse(readFileSync(path, "utf-8"));
+  const list = raw?.acknowledged;
+  if (!Array.isArray(list)) throw new Error(`${ACKNOWLEDGED_PATH} has no "acknowledged" array`);
+  for (const e of list) {
+    if (typeof e?.file !== "string" || typeof e?.violation !== "string" || typeof e?.reason !== "string" || e.reason.trim() === "") {
+      throw new Error(`${ACKNOWLEDGED_PATH}: every entry needs a file, the exact violation, and a reason`);
+    }
+  }
+  return list;
+}
+
 /**
  * The single binding. `test/package-closure.test.ts` builds a mutant of this
  * module with the body short-circuited to `return []` and asserts the suite
@@ -397,37 +612,19 @@ export function packageClosureViolations(root: string, published: Set<string>): 
     scanned++;
     const source = readFileSync(join(root, file), "utf-8");
 
-    // A module-relative path the scanner could not resolve statically is
-    // UNMEASURED, and unmeasured is not clean. The first draft of this module
-    // exported `unresolvedModuleRelativeJoins`, tested it in isolation, and
-    // never called it from here — so its own docstring claimed these were
-    // "NOT silently dropped" while the only path that produces violations
-    // dropped them. Found by the push security review, in the same commit
-    // that adds a section about exactly this to
-    // `.claude/rules/checks-must-be-able-to-fail.md`.
-    //
-    // Enforced strictly because the live tree has zero: there is no migration
-    // window to ratchet through, so a new one fails immediately.
-    for (const expression of unresolvedModuleRelativeJoins(source)) {
-      violations.push(
-        `${file} builds ${expression} from its own directory and the segments are not all literal — ` +
-          `the scanner cannot say what it reads, so whether it ships is UNMEASURED`,
-      );
-    }
-
-    // `join` resolved by identifier. An aliased import would be invisible, so
-    // it is refused rather than missed — the blind spot is small, and the
-    // point is that entering it cannot be silent.
-    if (/\bimport\s*\{[^}]*\bjoin\s+as\s+\w/.test(source)) {
-      violations.push(
-        `${file} imports join under an alias, which this scanner resolves by name and would not see`,
-      );
+    // What the parser could not prove is UNMEASURED, and unmeasured is not
+    // clean. One parse feeds all three questions below, so a file is read once
+    // and a spelling cannot be understood by one question and missed by the
+    // next. Enforced strictly because the live tree has zero.
+    const reach = reachOf(source);
+    for (const what of reach.unproven) {
+      violations.push(unprovenViolation(file, what));
     }
 
     // #484. A path built from the module's own location and read at runtime
     // asks the same question an import does, so it is answered here and not
     // in a second checker that could drift from this one.
-    for (const read of runtimeReads(source)) {
+    for (const read of reach.reads) {
       let dir = dirname(join(root, file));
       for (let n = 0; n < read.up; n++) dir = dirname(dir);
       const target = join(dir, ...read.segments);
@@ -470,20 +667,13 @@ export function packageClosureViolations(root: string, published: Set<string>): 
       }
     }
 
-    for (const specifier of relativeImports(source)) {
-      const target = resolve(dirname(join(root, file)), specifier);
-      const targetRel = relative(root, target);
-
+    for (const specifier of reach.imports) {
       // Resolvable against the working tree but absent from the tarball is
       // the whole defect — a path that does not exist at all is a different
       // bug, and typecheck already owns it.
-      const existsOnDisk = candidatePaths(target).some(p => existsSync(p));
-      if (!existsOnDisk) continue;
-
-      const isPublished = candidatePaths(target).some(p =>
-        published.has(relative(root, p).replace(/\/+/g, "/")),
-      );
-      if (!isPublished) {
+      const targetRel = resolveRelative(root, file, specifier);
+      if (targetRel === null || targetRel.startsWith("..")) continue;
+      if (!published.has(targetRel)) {
         violations.push(`${file} imports "${specifier}" -> ${targetRel}, which files[] does not publish`);
       }
     }
@@ -501,7 +691,16 @@ export function packageClosureViolations(root: string, published: Set<string>): 
         "reporting clean.",
     ];
   }
-  return violations.sort();
+  const acknowledged = acknowledgements(root);
+  const raised = new Set(violations);
+  const live = new Set(acknowledged.map(a => a.violation));
+  const unaccepted = violations.filter(v => !live.has(v));
+  for (const a of acknowledged) {
+    if (published.has(a.file) && !raised.has(a.violation)) {
+      unaccepted.push(`${ACKNOWLEDGED_PATH} acknowledges a violation that no longer occurs in ${a.file}: ${a.violation} — delete the entry`);
+    }
+  }
+  return unaccepted.sort();
 }
 
 export function readPackageFiles(root: string): string[] {

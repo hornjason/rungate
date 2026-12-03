@@ -12,16 +12,14 @@
  * - `boundaryViolations` — is every published command in exactly one package,
  *   and does every row name a command that is published?
  * - `packageShipViolations` — does a package's shipped file set contain every
- *   file its scripts reach? "Reach" is read the way `lib/package-closure.ts`
- *   reads it: the same readers (`relativeImports`, `runtimeReads`,
- *   `instructionPaths`, `candidatePaths`) feed the walk below. The walk
- *   itself (`closureOf`) is this module's, and `packageClosureViolations` is
- *   run over every shipped set as a second walk. It is NOT independent in
- *   what it can see: both walks take their reads from the same readers, so a
- *   spelling those readers miss (a template-literal `import(...)`, a join
- *   through `path.join` or a named constant, an interpolated segment) is
- *   missed by both. The second walk checks the shipped set against the same
- *   reading; #3517 replaces the readers with a parser that fails closed.
+ *   file its scripts reach? "Reach" is read from syntax trees by
+ *   `reachOf` in `lib/package-closure.ts`, and a path argument it cannot prove
+ *   literal is reported UNMEASURED, never dropped (#3517). The import graph
+ *   is then walked a second time by `bunImportClosure`, which reads imports
+ *   with Bun's own scanner and shares no parsing code with the first, and a
+ *   file only the second walk finds is a reader disagreement and a violation.
+ *   `packageClosureViolations` is run over every shipped set as well. Runtime
+ *   file reads have no second reader; they have the fail-closed rule instead.
  *
  * `assembledFiles` is what the build step (SC-2835) will copy into a split-out
  * package's tarball. It is the closure itself, so on its own it can only be
@@ -29,18 +27,18 @@
  * the shipped set as an argument for exactly that reason, so a test can hand
  * it a set with a file missing and watch it refuse.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "fs";
-import { dirname, join, relative, resolve } from "path";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "fs";
+import { dirname, join, relative } from "path";
 import { CLI_COMMANDS } from "./cli-commands";
 import {
-  candidatePaths,
   instructionPaths,
   packageClosureViolations,
   publishedFiles,
+  acknowledgements,
+  reachOf,
   readPackageFiles,
-  relativeImports,
-  runtimeReads,
-  unresolvedModuleRelativeJoins,
+  resolveRelative,
+  unprovenViolation,
 } from "./package-closure";
 
 export const BOUNDARY_TABLE_PATH = "config/package-boundaries.json";
@@ -76,7 +74,11 @@ export function readBoundaryTable(root: string): BoundaryTable {
 /** Every command a consumer can run: each published script, and each `rungate <name>` target. */
 export function publishedCommandScripts(root: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const file of readPackageFiles(root)) {
+  // `publishedFiles` expands a directory entry (`scripts/`) into the files
+  // npm would carry. Matching the raw `files[]` strings named a script only
+  // when it was listed one by one, so a directory entry published every
+  // script and registered none of them as a command (#3517).
+  for (const file of publishedFiles(root, readPackageFiles(root))) {
     if (/^scripts\/[^/]+\.ts$/.test(file)) out.set(commandOfScript(file), file);
   }
   for (const cmd of Object.values(CLI_COMMANDS)) {
@@ -113,56 +115,106 @@ export function boundaryViolations(published: Iterable<string>, table: BoundaryT
   return out.sort();
 }
 
+/**
+ * Every file under a directory. A symlink is refused, never followed: `stat`
+ * follows a link, so one pointing back up the tree recursed until the stack
+ * gave out, and one pointing outside enumerated files the package does not
+ * hold. `publishedFiles` refuses the same way, for the same reason.
+ */
 function addTree(root: string, rel: string, into: Set<string>): void {
   for (const entry of readdirSync(join(root, rel))) {
     const child = `${rel}/${entry}`;
-    if (statSync(join(root, child)).isDirectory()) addTree(root, child, into);
+    const st = lstatSync(join(root, child));
+    if (st.isSymbolicLink()) throw new Error(`${child} is a symlink under a directory a script reads — refusing to follow it`);
+    if (st.isDirectory()) addTree(root, child, into);
     else into.add(child);
   }
 }
 
+/** The files a set of scripts reach, and what the reader could not prove about them. */
+export interface Closure {
+  files: Set<string>;
+  /** Every path argument that was not a proven literal — UNMEASURED, never clean. */
+  unproven: { file: string; what: string }[];
+}
+
+const SOURCE = /\.(ts|tsx|mts|js|mjs)$/;
+
 /**
- * The files the given scripts reach: themselves, every relative import that
+ * The files the given scripts reach: themselves, every relative import Bun
  * resolves in the tree, every module-relative runtime read, every instruction
- * path. A directory read brings in the whole directory.
+ * path. A directory read brings in the whole directory. `Closure.unproven`
+ * carries what `reachOf` could not read, per file.
  */
+export function closureReport(root: string, scripts: string[]): Closure {
+  const seen = new Set<string>();
+  const unproven: { file: string; what: string }[] = [];
+  const queue = [...scripts];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!SOURCE.test(file)) continue;
+    const source = readFileSync(join(root, file), "utf-8");
+    const enqueue = (rel: string) => {
+      if (!seen.has(rel)) queue.push(rel);
+    };
+    const enqueueDirOrFile = (rel: string) => {
+      if (statSync(join(root, rel)).isDirectory()) {
+        const files = new Set<string>();
+        addTree(root, rel, files);
+        for (const f of files) enqueue(f);
+      } else enqueue(rel);
+    };
+
+    const reach = reachOf(source);
+    for (const what of reach.unproven) unproven.push({ file, what });
+    for (const specifier of reach.imports) {
+      const hit = resolveRelative(root, file, specifier);
+      if (hit !== null && !hit.startsWith("..")) enqueue(hit);
+    }
+    for (const read of reach.reads) {
+      let dir = dirname(join(root, file));
+      for (let n = 0; n < read.up; n++) dir = dirname(dir);
+      const rel = relative(root, join(dir, ...read.segments));
+      if (rel.startsWith("..") || !existsSync(join(root, rel))) continue;
+      enqueueDirOrFile(rel);
+    }
+    for (const { path } of instructionPaths(source)) {
+      if (existsSync(join(root, path))) enqueueDirOrFile(path);
+    }
+  }
+  return { files: seen, unproven };
+}
+
 export function closureOf(root: string, scripts: string[]): Set<string> {
+  return closureReport(root, scripts).files;
+}
+
+/**
+ * The import graph again, read by a different instrument.
+ *
+ * `closureOf` reads imports from an acorn tree. This reads them from Bun's own
+ * scanner (`Transpiler.scanImports`), which is the parser that decides what
+ * the code actually loads. The two share no parsing code, so a spelling one
+ * misses is a disagreement here rather than a second shared blind spot.
+ * Imports only: a runtime file read has no second reader to ask, and
+ * `closureOf` says so by reporting what it could not prove.
+ */
+export function bunImportClosure(root: string, scripts: string[]): Set<string> {
   const seen = new Set<string>();
   const queue = [...scripts];
   while (queue.length > 0) {
     const file = queue.pop() as string;
     if (seen.has(file)) continue;
     seen.add(file);
-    if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
-    const source = readFileSync(join(root, file), "utf-8");
-    const enqueue = (rel: string) => {
-      if (!seen.has(rel)) queue.push(rel);
-    };
-
-    for (const specifier of relativeImports(source)) {
-      const target = resolve(dirname(join(root, file)), specifier);
-      const hit = candidatePaths(target).find(p => existsSync(p) && statSync(p).isFile());
-      if (hit) enqueue(relative(root, hit));
-    }
-    for (const read of runtimeReads(source)) {
-      let dir = dirname(join(root, file));
-      for (let n = 0; n < read.up; n++) dir = dirname(dir);
-      const target = join(dir, ...read.segments);
-      const rel = relative(root, target);
-      if (rel.startsWith("..") || !existsSync(target)) continue;
-      if (statSync(target).isDirectory()) {
-        const files = new Set<string>();
-        addTree(root, rel, files);
-        for (const f of files) enqueue(f);
-      } else enqueue(rel);
-    }
-    for (const { path } of instructionPaths(source)) {
-      if (!existsSync(join(root, path))) continue;
-      if (statSync(join(root, path)).isDirectory()) {
-        const files = new Set<string>();
-        addTree(root, path, files);
-        for (const f of files) enqueue(f);
-      } else enqueue(path);
+    if (!SOURCE.test(file)) continue;
+    const loader = /\.(tsx)$/.test(file) ? "tsx" : /\.(ts|mts)$/.test(file) ? "ts" : "js";
+    const found = new Bun.Transpiler({ loader }).scanImports(readFileSync(join(root, file), "utf-8").replace(/^#!.*/, ""));
+    for (const imp of found) {
+      if (!imp.path.startsWith(".")) continue;
+      const hit = resolveRelative(root, file, imp.path);
+      if (hit !== null && !hit.startsWith("..") && !seen.has(hit)) queue.push(hit);
     }
   }
   return seen;
@@ -195,13 +247,21 @@ export function packageShipViolations(
   for (const command of commands) {
     const script = scripts.get(command);
     if (!script) continue; // `boundaryViolations` names a row with no command
-    for (const file of closureOf(root, [script])) {
+    const { files, unproven } = closureReport(root, [script]);
+    for (const file of files) {
       if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
-      if (/\.(ts|tsx|mts|js|mjs)$/.test(file)) {
-        for (const expr of unresolvedModuleRelativeJoins(readFileSync(join(root, file), "utf-8"))) {
-          out.push(`${pkg}: ${file} builds ${expr} from its own directory with a non-literal segment — UNMEASURED`);
-        }
+    }
+    const accepted = new Set(acknowledgements(root).map(a => a.violation));
+    for (const u of unproven) {
+      if (!accepted.has(unprovenViolation(u.file, u.what))) out.push(`${pkg}: ${command}: ${u.file}: ${u.what} — UNMEASURED`);
+    }
+    // The second walk. A file Bun's scanner follows that the first walk did
+    // not is a reader defect, and is reported as one: not as clean.
+    for (const file of bunImportClosure(root, [script])) {
+      if (!files.has(file)) {
+        out.push(`${pkg}: ${command} reaches ${file} by an import the first reader did not see — UNMEASURED`);
       }
+      if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
     }
   }
   // The same rule `package.json` is held to, applied to this package's set.
