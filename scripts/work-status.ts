@@ -6,7 +6,8 @@
  *
  * **GitHub owns the state of work.** Whether an issue is open, what blocks it,
  * who claimed it, which pull request touches it, what column it sits in. Every
- * one of those is asked of GitHub on every run, conditionally: an unchanged
+ * one of those is asked of GitHub on every run (what blocks an issue, for open
+ * issues only: a closed issue's blockers are not read), conditionally: an unchanged
  * answer (304) returns the copy kept under ~/.rungate/etag-cache/, which holds
  * issue, pull-request, comment and blocker pages, never a reading kept by hand.
  *
