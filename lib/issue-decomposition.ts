@@ -829,7 +829,8 @@ export function rewriteFilesSection(body: string, files: readonly string[]): str
     const line = lines[i]!;
     const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence !== null) {
-      if (m !== null && m[1]![0] === fence[0] && m[1]!.length >= fence.length) fence = null;
+      // A closing fence is the marker alone: an info string (```ts) opens, never closes.
+      if (m !== null && m[1]![0] === fence[0] && m[1]!.length >= fence.length && line.slice(m[0].length).trim() === "") fence = null;
       continue;
     }
     if (m !== null) {
@@ -837,7 +838,7 @@ export function rewriteFilesSection(body: string, files: readonly string[]): str
       continue;
     }
     if (start < 0) {
-      if (line.trim() === "## Files this will change") start = i;
+      if (line.trimEnd() === "## Files this will change") start = i;
     } else if (/^#{1,6}\s+\S/.test(line)) {
       end = i;
       break;

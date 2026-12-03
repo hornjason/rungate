@@ -622,6 +622,7 @@ async function alignFiles(
   repo: string,
   write: boolean,
   api: DecomposeGitHub,
+  planLabel: string,
 ): Promise<{ entries: FilesRewrite[]; failed: string[] }> {
   const entries: FilesRewrite[] = [];
   const failed: string[] = [];
@@ -638,6 +639,10 @@ async function alignFiles(
       const planned = readPlannedIssue(body);
       if (planned.kind !== "planned") {
         entries.push({ issue, kind: "not-rewritten", why: "its body is not one `decompose` filed, so its file list is its author's" });
+        continue;
+      }
+      if (planned.plan !== planLabel) {
+        entries.push({ issue, kind: "not-rewritten", why: `it was filed from ${planned.plan}, not ${planLabel}, so this plan's row is not the one that placed it` });
         continue;
       }
       const next = rewriteFilesSection(body, a.row.files);
@@ -799,7 +804,7 @@ async function decompose(
   // #3488: an issue a row already has keeps the list it was filed with, so an
   // amendment to the row's Files cell reached nobody. Brought in line here,
   // or named.
-  const filesPass = await alignFiles(planned.actions, repo, write, api);
+  const filesPass = await alignFiles(planned.actions, repo, write, api, planLabel);
   failed.push(...filesPass.failed);
 
   const edges: string[] = [];

@@ -2455,7 +2455,7 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     decomposedBody(
       { criterion: "CRC-C2", outcome: OUTCOME, files, milestone: "Phase 3", blockedBy: [], line: 1 },
       "## Criteria this serves",
-      "docs/adr/ADR-fixture.md",
+      "plan.md",
     );
 
   /** A tracker holding one open issue, #1700, with `body`; every body write is recorded. */
@@ -2535,7 +2535,25 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     const { code, out } = await decomposeWith(api, "lib/new.ts");
     expect(code).toBe(0);
     expect(writes).toEqual([]);
-    expect(out).toMatch(/files\s+#1700/);
+    expect(out).toMatch(/files\s+#1700 would be rewritten/);
+  });
+
+  test("an issue filed from another plan is left alone and the run names both plans", async () => {
+    const other = issueBody(OLD_FILES).replace("plan.md", "docs/adr/ADR-other.md");
+    const { api, writes } = tracker(other);
+    const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/not rewritten.*ADR-other\.md/);
+  });
+
+  test("rewriteFilesSection keeps CRLF, stops at the next heading, and a ``` info string does not close a fence", () => {
+    const crlf = "## Files this will change\r\n\r\n- `lib/a.ts`\r\n\r\n## After\r\n\r\ntext\r\n";
+    const out = rewriteFilesSection(crlf, ["lib/z.ts"])!;
+    expect(out).toBe("## Files this will change\r\n\r\n- `lib/z.ts`\r\n\r\n## After\r\n\r\ntext\r\n");
+    const tilde = "~~~\n## Files this will change\n~~~\n";
+    expect(rewriteFilesSection(tilde, ["lib/z.ts"])).toBeNull();
+    const info = "```\n```ts\n## Files this will change\n```\n";
+    expect(rewriteFilesSection(info, ["lib/z.ts"])).toBeNull();
   });
 
   test("a list that already matches, in any order, is not written", async () => {
