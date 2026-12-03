@@ -232,16 +232,32 @@ export function scanDocsDirectory(
   if (!existsSync(docsDir)) return [];
   const rows: DocRoutingRow[] = [];
 
-  for (const f of readdirSync(docsDir).filter(f => f.endsWith(".md"))) {
+  let topFiles: string[];
+  let subDirs: string[];
+  try {
+    topFiles = readdirSync(docsDir).filter(f => f.endsWith(".md"));
+    subDirs = readdirSync(docsDir, { withFileTypes: true })
+      .filter(d => d.isDirectory() && !categoryDirs.includes(`docs/${d.name}`))
+      .map(d => d.name);
+  } catch {
+    skipped.push("docs/");
+    return [];
+  }
+
+  for (const f of topFiles) {
     if (!regularOrSkipped(join(docsDir, f), `docs/${f}`, skipped)) continue;
-    const decision = topLevelDocRoute(f, readFileSync(join(docsDir, f), "utf-8"));
+    let text: string;
+    try {
+      text = readFileSync(join(docsDir, f), "utf-8");
+    } catch {
+      skipped.push(`docs/${f}`);
+      continue;
+    }
+    const decision = topLevelDocRoute(f, text);
     if (!decision.routed) continue;
     rows.push({ need: decision.need, file: `docs/${f}` });
   }
 
-  const subDirs = readdirSync(docsDir, { withFileTypes: true })
-    .filter(d => d.isDirectory() && !categoryDirs.includes(`docs/${d.name}`))
-    .map(d => d.name);
   for (const sub of subDirs) {
     // Recursive, as the category rows are (#91): a folder whose markdown all
     // sits one level down is still documentation (review of #2573).
