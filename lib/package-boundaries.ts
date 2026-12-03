@@ -281,6 +281,28 @@ export function assembledFiles(root: string, table: BoundaryTable, pkg: string):
 }
 
 /**
+ * A file Bun loads that the first reader did not see is a reader defect,
+ * reported as one rather than as a clean package; one the package does not
+ * ship is a missing file. A script that is not on disk reads as nothing here:
+ * `tableViolations` names it.
+ */
+export function secondWalkViolations(
+  root: string,
+  pkg: string,
+  command: string,
+  script: string,
+  first: Set<string>,
+  shipped: Set<string>,
+): string[] {
+  const out: string[] = [];
+  for (const file of bunImportClosure(root, [script])) {
+    if (!first.has(file)) out.push(`${pkg}: ${command} reaches ${file} by an import the first reader did not see — UNMEASURED`);
+    if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
+  }
+  return out;
+}
+
+/**
  * Files a package's commands reach that its shipped set lacks, as
  * `lib/package-closure.ts` reads reach. Unresolvable module-relative paths
  * are reported too: whether they ship is UNMEASURED, and unmeasured is not
@@ -291,10 +313,10 @@ export function packageShipViolations(
   table: BoundaryTable,
   pkg: string,
   shipped: Set<string>,
+  scripts: Map<string, string> = publishedCommandScripts(root),
   read: (source: string) => Reach = reachOf,
 ): string[] {
   const commands = table.packages[pkg] ?? [];
-  const scripts = publishedCommandScripts(root);
   const out: string[] = [];
   for (const command of commands) {
     const script = scripts.get(command);
@@ -310,14 +332,8 @@ export function packageShipViolations(
       out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
     }
     for (const u of unacknowledged(root, unproven)) out.push(`${pkg}: ${command}: ${u.file}: ${u.what} — UNMEASURED`);
-    // The second walk. A file Bun's scanner follows that the first walk did
-    // not is a reader defect, and is reported as one: not as clean.
-    for (const file of bunImportClosure(root, [script])) {
-      if (!files.has(file)) {
-        out.push(`${pkg}: ${command} reaches ${file} by an import the first reader did not see — UNMEASURED`);
-      }
-      if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
-    }
+    // The second walk: a file Bun's scanner follows that the first walk did not.
+    out.push(...secondWalkViolations(root, pkg, command, script, files, shipped));
   }
   // The same rule `package.json` is held to, applied to this package's set.
   if (shipped.size > 0) out.push(...packageClosureViolations(root, shipped).map(v => `${pkg}: ${v}`));
