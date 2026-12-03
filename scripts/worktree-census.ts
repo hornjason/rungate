@@ -367,7 +367,7 @@ export function cleanReading(dir: string): Measured<{ clean: boolean; entries: n
  * Ignored files that `git status --porcelain` never lists and `git worktree
  * remove` deletes without a word (a `.env.local`, local notes). The short
  * clean reading refuses a worktree holding any, apart from `node_modules`, which an
- * install rebuilds. A listing that fails reads as "holds some": the grace is
+ * install rebuilds, and `.rungate/`, the harness's own per-worktree state (#3471). A listing that fails reads as "holds some": the grace is
  * for rows we are sure about. (#3420 round 2)
  */
 export function holdsIgnoredWork(dir: string): boolean {
@@ -377,7 +377,8 @@ export function holdsIgnoredWork(dir: string): boolean {
   } catch {
     return true;
   }
-  return out.split("\n").some(l => l.trim() !== "" && l.replace(/\/$/, "") !== "node_modules");
+  const REBUILT = new Set(["node_modules", ".rungate"]);
+  return out.split("\n").some(l => l.trim() !== "" && !REBUILT.has(l.replace(/\/$/, "")));
 }
 
 /* ------------------------------------------------------------------ *
