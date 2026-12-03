@@ -1521,6 +1521,15 @@
         "test/ai-review-untrusted-restore.test.ts"
       ],
       "issue": 2994
+    },
+    {
+      "owner": "w/3240-rg-w223",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-turn-budget.test.ts"
+      ],
+      "issue": 3240
     }
   ]
 }
