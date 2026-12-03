@@ -425,7 +425,10 @@ export function runProofWriteRefusal(
  * object in lib/, so the script spreads it rather than naming two constants,
  * and a test reads the object the script uses.
  */
-export const RUN_PROOF_RECORD_CONFIG = { start: RUN_PROOF_WINDOW_START, streak: RUN_PROOF_STREAK } as const;
+export const RUN_PROOF_RECORD_CONFIG: { readonly start: string | null; readonly streak: number } = {
+  start: RUN_PROOF_WINDOW_START,
+  streak: RUN_PROOF_STREAK,
+};
 
 export type RunProofRecording = { readonly proof: string } | { readonly refusal: string };
 
