@@ -15,7 +15,14 @@ import {
   buildAuthDetectStep,
   vertexCiConfig,
 } from "../lib/scaffold/ai-review-step";
-import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
+import { parseImports } from "./helpers/import-specifiers";
+import {
+  AI_REVIEW_STEP,
+  SCAFFOLD_DIR,
+  closureText,
+  siblingClosure,
+  writeMutantClosure,
+} from "./helpers/ai-review-scaffold-modules";
 
 /**
  * Covers AC-1, AC-5, AC-6, AC-6b (#630 — the ai-review auth-detect step).
@@ -191,12 +198,24 @@ describe("AC-6b: the non-zero exit is routed through one exported constant", () 
     }
   });
 
-  test("AC-6b: the module has no relative imports", () => {
-    const rel = source.match(/from\s+["']\.{1,2}\//g) || [];
+  test("AC-6b: the module imports only siblings, and none of them imports it back", () => {
+    // `siblingClosure` throws on any relative import that is not `./name`: a flat scratch copy
+    // cannot carry `../x`, and the mutant would die on module resolution.
+    const closure = siblingClosure(AI_REVIEW_STEP);
+    // An extracted module that imported `ai-review-step.ts` would be a cycle, and a cycle puts
+    // the top-level template constants (AI_REVIEW_ANCHOR_READER interpolates
+    // AI_REVIEW_GIT_ISOLATED at load) into the temporal dead zone.
+    const importsEntry = closure
+      .filter(name => name !== AI_REVIEW_STEP)
+      .filter(name => {
+        const path = join(SCAFFOLD_DIR, name);
+        return parseImports(readFileSync(path, "utf-8"), path).some(
+          imp => imp.specifier === "./ai-review-step" || imp.specifier === "./ai-review-step.ts",
+        );
+      });
     expect(
-      rel,
-      "ai-review-step.ts imports nothing. The mutant copier carries sibling imports, so admitting " +
-        "one is a deliberate change to this assertion; any other relative import makes the copier refuse",
+      importsEntry,
+      "a sibling imports ai-review-step.ts, which is a cycle; move the name it needs down into a leaf",
     ).toEqual([]);
   });
 });

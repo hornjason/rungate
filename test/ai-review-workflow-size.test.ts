@@ -57,6 +57,7 @@ import {
   buildCredsRelocateScript,
   buildDisarmScript,
   buildDriftScript,
+  buildPromptStepScript,
   buildRetryDecideScript,
   AI_REVIEW_RETRY_SLOT,
   buildExecutionStageScript,
@@ -345,6 +346,7 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildChangedFilesScript", script: buildChangedFilesScript() },
     { name: "buildPlanEvidenceScript", script: buildPlanEvidenceScript(version) },
     { name: "buildCarryScript", script: buildCarryScript() },
+    { name: "buildPromptStepScript", script: buildPromptStepScript() },
     { name: "buildBaselineScript", script: buildBaselineScript() },
     { name: "buildSealInputsScript", script: buildSealInputsScript() },
     // CRC-B14: the spare is a fourth slot, with its own keep step and a

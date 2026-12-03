@@ -49,7 +49,11 @@ remote.
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
    test command with its verbatim output, and the review's findings under
    the heading `## Pre-PR review`, or a line under that heading saying it
-   found none.
+   found none. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
+   `closing-references` also needs, for each one, either this PR ticks it
+   (run {{CLI}} sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run {{TEST_COMMAND}} again and paste that output into the body) or the body says
+   `does not complete <ID>`, with the ID straight after
+   the words, in lowercase: "does not complete it" and "Does not complete SC-12" are refused. The check matches that phrase exactly.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
