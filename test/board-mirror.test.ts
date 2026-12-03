@@ -1609,7 +1609,7 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
   const REPO = { owner: "o", name: "n" };
   type FakeIssue = { number: number; body: string; assignees?: number | null; comments?: number };
   const fakeRead = (opts: {
-    prs?: { number: number; files: string[] }[];
+    prs?: { number: number; files: string[]; truncated?: boolean }[];
     issues: FakeIssue[];
     comments?: Record<number, object[]>;
     failIssues?: boolean;
@@ -1622,7 +1622,7 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
               pageInfo: { hasNextPage: false, endCursor: null },
               nodes: (opts.prs ?? []).map(p => ({
                 number: p.number,
-                files: { pageInfo: { hasNextPage: false }, nodes: p.files.map(path => ({ path })) },
+                files: { pageInfo: { hasNextPage: p.truncated === true }, nodes: p.files.map(path => ({ path })) },
               })),
             },
           },
@@ -1727,6 +1727,21 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
       { candidates: [101], readyIncumbents: [] },
     );
     expect("unmeasured" in noPrs).toBe(true);
+  });
+
+  test("a pull request cut at 100 files, or a candidate absent from the --repo read, is UNMEASURED", async () => {
+    const cut = await readReadyFileClaims(
+      fakeRead({ prs: [{ number: 300, files: ["lib/z.ts"], truncated: true }], issues: [{ number: 101, body: body("lib/a.ts") }] }),
+      REPO,
+      { candidates: [101], readyIncumbents: [] },
+    );
+    expect(cut).toEqual({ unmeasured: expect.stringContaining("PR #300 changes more than 100 files") });
+    const absent = await readReadyFileClaims(
+      fakeRead({ issues: [{ number: 101, body: body("lib/a.ts") }] }),
+      REPO,
+      { candidates: [101], readyIncumbents: [77] },
+    );
+    expect(absent).toEqual({ unmeasured: expect.stringContaining("#77 not among o/n's open issues") });
   });
 
   test("mutant: passing null claims promotes beside the holder — what this feature removes", async () => {

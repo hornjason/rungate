@@ -550,7 +550,9 @@ export async function readReadyFileClaims(
       if (!prs) return { unmeasured: "the open pull request read returned no pullRequests connection" };
       for (const pr of prs.nodes ?? []) {
         if (pr?.files?.pageInfo?.hasNextPage) {
-          notes.push(`PR #${pr.number} changes more than 100 files; only the first 100 are held`);
+          return {
+            unmeasured: `PR #${pr.number} changes more than 100 files and only the first 100 can be read, so the files past them could be seated onto`,
+          };
         }
         for (const f of pr?.files?.nodes ?? []) {
           if (typeof f?.path === "string" && !held.has(f.path)) held.set(f.path, `PR #${pr.number}`);
@@ -587,6 +589,12 @@ export async function readReadyFileClaims(
       cursor = step.cursor;
     }
     const wanted = [...new Set([...claimed, ...who.readyIncumbents, ...who.candidates])];
+    const unread = [...who.readyIncumbents, ...who.candidates].filter(n => !issues.has(n));
+    if (unread.length > 0) {
+      return {
+        unmeasured: `${unread.map(n => `#${n}`).join(", ")} not among ${repo.owner}/${repo.name}'s open issues (closed, or another repository's), so its files could not be read`,
+      };
+    }
     const toRead = wanted.flatMap(n => {
       const i = issues.get(n);
       return i === undefined ? [] : [i];
