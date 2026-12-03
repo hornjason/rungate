@@ -20,7 +20,11 @@
  */
 import { readLiveIssues, type GraphQlExec } from "./live-issues";
 
-/** Issues one run may file (ADR-031 decision 7). Assigned once; the test mutates it. */
+/**
+ * Issues one run may file (ADR-031 decision 7). The cap is per run: the weekly
+ * schedule is what bounds repeats, and the open-title check stops a second run
+ * re-filing what the first did.
+ */
 export const FILING_CAP = 3;
 
 /**

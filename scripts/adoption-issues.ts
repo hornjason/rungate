@@ -51,5 +51,6 @@ if (import.meta.main) {
   for (const r of parsed.rejected) console.error(`rejected ${r}`);
   const result = await run({ repo: repo!, write: process.argv.includes("--write") }, parsed.candidates, ghWithoutGhToken);
   for (const l of result.lines) console.log(l);
-  process.exitCode = result.exit;
+  // A malformed candidate is not filed and is not silence: exit non-zero even when the rest filed.
+  process.exitCode = result.exit !== 0 || parsed.rejected.length > 0 ? REFUSE_EXIT : 0;
 }

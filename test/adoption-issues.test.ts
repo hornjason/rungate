@@ -9,6 +9,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
+import { mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { criterionAnswer } from "../lib/board-mirror";
@@ -105,6 +107,8 @@ describe("SC-2829: run", () => {
     expect(made.length).toBe(3);
     expect(made.map(c => c[c.indexOf("--title") + 1])).toEqual(["Adopt zod 4 feature 1", "Adopt zod 4 feature 3", "Adopt zod 4 feature 4"]);
     expect(made[0]).toContain("--repo");
+    // What is filed, not only what is titled: the body is the three promised things.
+    expect(made.map(c => c[c.indexOf("--body") + 1])).toEqual([1, 3, 4].map(n => issueBody(cand(n))));
     expect(r.exit).toBe(0);
   });
   test("without --write nothing is created", async () => {
@@ -144,6 +148,13 @@ describe("SC-2829: the command is registered", () => {
     const r = spawnSync("bun", ["scripts/adoption-issues.ts", "--help"], { cwd: ROOT, encoding: "utf8" });
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("adoption-issues");
+  });
+  test("a malformed candidate is named on stderr, never silently dropped", () => {
+    const dir = mkdtempSync(join(tmpdir(), "adoption-issues-"));
+    const file = join(dir, "c.json");
+    writeFileSync(file, JSON.stringify([{ title: "x", releaseNote: "", files: [] }]));
+    const r = spawnSync("bun", ["scripts/adoption-issues.ts", "--repo", "o/r", "--candidates", file], { cwd: ROOT, encoding: "utf8", env: { ...process.env, PATH: process.env.PATH } });
+    expect(r.stderr).toMatch(/rejected candidate 1/);
   });
   test("a missing --candidates is a refusal, not a no-op", () => {
     const r = spawnSync("bun", ["scripts/adoption-issues.ts", "--repo", "o/r"], { cwd: ROOT, encoding: "utf8" });
