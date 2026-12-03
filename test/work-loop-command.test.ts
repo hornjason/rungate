@@ -96,7 +96,6 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   // names dev.agentTestCmd when set, so one case had two commands. The loop
   // defers to the Rules line and names no test command of its own.
   test("the test step defers to the Rules line and names no test command of its own", () => {
-    const declared = "server & PID=$$; FOO=`date` vitest run $& $'";
     const { root, command } = scaffoldConsumer({ scripts: { test: "vitest run --reporter=dot" } });
     try {
       expect(command).toContain("with the test command in AGENTS.md's Rules section");
@@ -105,9 +104,6 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-    const rendered = processFiles(false, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-    expect(rendered).toContain("with the test command in AGENTS.md's Rules section");
-    expect(rendered).not.toContain("vitest run");
   });
 
   // #2519: the unread config's reason replaced whatever processFiles refused
@@ -151,7 +147,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   });
 
   test("this repository's copy is the rendered one", () => {
-    const ours = processFiles(true, undefined, testCommandDecision(ROOT).command).find(f => f.path === WORK_LOOP_COMMAND_PATH);
+    const ours = processFiles(true).find(f => f.path === WORK_LOOP_COMMAND_PATH);
     expect(ours?.content, "processFiles renders no work loop").toBeTruthy();
     const onDisk = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8").replace(/^generated-sha: .*\n/m, "");
     expect(onDisk).toBe(ours!.content!);
@@ -174,7 +170,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   test("an installation missing the source refuses by name", () => {
     const empty = mkdtempSync(join(tmpdir(), "rg-work-loop-templates-"));
     try {
-      expect(processFiles(false, empty, "bun test").find(f => f.path === WORK_LOOP_COMMAND_PATH)).toEqual({
+      expect(processFiles(false, empty).find(f => f.path === WORK_LOOP_COMMAND_PATH)).toEqual({
         path: WORK_LOOP_COMMAND_PATH,
         content: null,
         why: "templates/process/work-loop.md is missing from this rungate installation",
@@ -199,7 +195,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
  */
 describe("#1656: the work loop shows the test output and has the diff reviewed before the pull request opens", () => {
   const declared = "vitest run --reporter=dot";
-  const command = processFiles(false, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+  const command = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
   // Whitespace folded after the cut: a re-wrapped line is the same instruction.
   const step = (heading: string, next: number) =>
     structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
@@ -264,7 +260,7 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
 describe("#3285: the work loop runs the tests a change touches, never the bare suite", () => {
   const declared = "bun test";
   const render = (harness: boolean) =>
-    processFiles(harness, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    processFiles(harness).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
   const stepOf = (command: string, heading: string, next: number) =>
     structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
 
@@ -285,15 +281,8 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
 
   test("this repository's loop names the census tests again once the change exists, in step 4 and step 5", () => {
     const loop = render(true);
-    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("run the census tests again now too");
-    expect(stepOf(loop, "5. **Fresh-context review:**", 6)).toContain("run the census tests again now too");
-  });
-
-  test("a test command holding a placeholder never reaches the loop, so nothing is filled into it", () => {
-    const command = "echo {{CENSUS}} {{CENSUS_AGAIN}} && bun test";
-    const loop = processFiles(true, undefined, command).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-    expect(loop).not.toContain("echo");
-    expect(loop).not.toContain("{{");
+    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("run the census tests it names too");
+    expect(stepOf(loop, "5. **Fresh-context review:**", 6)).toContain("run the census tests it names too");
   });
 
   test("a consumer's loop names no census routing, which does not ship (ADR-023)", () => {

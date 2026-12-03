@@ -21,17 +21,10 @@
  * from the repository it sits in and names no repository, so the one
  * difference between the two renderings is the CLI.
  *
- * #2486, ADR-023 row 8, SC-2794: the work loop is the fourth. Its test step
- * used to name the project's own test command (`testCommandDecision`); since
- * #3285 it names none and defers to the test line in AGENTS.md, which already
- * carries `dev.agentTestCmd` or `dev.testCmd`, so `testCommand` is no longer
- * rendered and its absence no longer refuses the loop. It is put in with a function replacer: a
- * string replacement reads `$$`, `$&` and `$'` in the project's own
- * command as patterns and renders a different one (review of #2518).
- *
- * #2519: the placeholder carries its own code span, because a one-backtick
- * span around a command holding a backtick closes early and shows a truncated
- * command. `inlineCode` fences it with a run longer than any inside it.
+ * #2486, ADR-023 row 8, SC-2794: the work loop is the fourth. Since #3285 its
+ * test step names no test command: it defers to the test line in AGENTS.md,
+ * which already carries `dev.agentTestCmd` or `dev.testCmd`, so the loop and
+ * the Rules line cannot disagree.
  */
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
@@ -59,24 +52,9 @@ const READY_NOW = {
  * names rungate's own census tests and does not ship (ADR-023), so a consumer's
  * loop leaves the clause out.
  */
-export const CENSUS_AGAIN_CLAUSE = " (run the census tests again now too: they follow the diff, and the change adds rows the test-first run did not see)";
+export const CENSUS_AGAIN_CLAUSE = " (run `bun scripts/census-routing.ts` again now and run the census tests it names too: they follow the diff, and the change adds rows the test-first run did not see)";
 export const CENSUS_CLAUSE = ", plus the census tests `bun scripts/census-routing.ts` names for your diff";
 
-/** Why the work loop is refused when no test command was given — a config that could not be read says more. */
-export const NO_TEST_COMMAND_WHY = "no test command was given, so the work loop's test step would name a guess";
-
-/**
- * `text` as one inline code span, exactly (CommonMark): fenced by a run of
- * backticks longer than any run inside it, and padded with a space on each
- * side when it starts or ends with a backtick, or starts and ends with a
- * space, since a renderer strips one space from each side of such a span.
- */
-export function inlineCode(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(m => m[0].length));
-  const fence = "`".repeat(longest + 1);
-  const pad = text.startsWith("`") || text.endsWith("`") || (text.startsWith(" ") && text.endsWith(" ")) ? " " : "";
-  return `${fence}${pad}${text}${pad}${fence}`;
-}
 
 /** A rendered process file, or why it could not be. */
 export type ProcessFile = { path: string; content: string } | { path: string; content: null; why: string };
@@ -87,7 +65,7 @@ function source(name: string, dir: string): string | null {
 }
 
 /** Every process file, rendered for this repository (`harness`) or a consumer. */
-export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR, testCommand?: string): ProcessFile[] {
+export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR): ProcessFile[] {
   const missing = (path: string, name: string): ProcessFile => ({
     path,
     content: null,
