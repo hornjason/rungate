@@ -155,13 +155,6 @@ function maskedRanges(body: string): { start: number; end: number; reason: Inert
 }
 
 /**
- * Closing keywords in `body` that name an issue and will not fire.
- *
- * Deduplicated by issue number: a body that names the same issue twice inside
- * backticks is one mistake, not two, and a message listing it twice reads as
- * two problems to fix.
- */
-/**
  * A closing keyword beside an issue number: `Fixes #12`, `closes: #12`.
  *
  * The one place the keyword list and its adjacency are decided, for a pull
@@ -181,6 +174,13 @@ function closingKeywordPattern(): RegExp {
   );
 }
 
+/**
+ * Closing keywords in `body` that name an issue and will not fire.
+ *
+ * Deduplicated by issue number: a body that names the same issue twice inside
+ * backticks is one mistake, not two, and a message listing it twice reads as
+ * two problems to fix.
+ */
 export function inertClosingReferences(body: string): InertClosingReference[] {
   if (!body) return [];
   const ranges = maskedRanges(body);
@@ -441,14 +441,6 @@ export function closingRequirementMessage(f: ClosingRequirementFailure, prNumber
   );
 }
 
-/**
- * The refusal text.
- *
- * It names the issue, the markup and the remedy, because
- * `.claude/rules/self-referential-tests.md` is explicit that a check without a
- * remedy is an obstacle. The remedy here is one character of punctuation, so
- * the message says exactly which.
- */
 /** A closing keyword in a commit message, which GitHub acts on wherever it sits. */
 export interface CommitClosingReference {
   readonly sha: string;
@@ -496,14 +488,45 @@ export function commitClosingMessage(refs: readonly CommitClosingReference[], pr
   );
 }
 
-export function inertClosingMessage(refs: InertClosingReference[], prNumber: number): string {
+/**
+ * The refusal text. It names the issue, the markup and the remedy, because
+ * `.claude/rules/self-referential-tests.md` is explicit that a check without a
+ * remedy is an obstacle.
+ *
+ * #3227: the refusal states the linked set it was judged against. It once said
+ * "has no closingIssuesReferences" whatever the set held, and on PR #3223, which
+ * linked #3222, that sentence sent two sessions after a registration race and a
+ * token that cannot see links. The cause was two backticked `fix(#N` in the body.
+ */
+export function inertClosingMessage(
+  allRefs: InertClosingReference[],
+  prNumber: number,
+  linkedIssues: ReadonlySet<number>,
+  rawReferenceCount: number,
+): string {
+  // "not among them" is only true of an issue the linked set lacks, so the
+  // sentence is built from those, whatever the caller already filtered.
+  const unlinked = allRefs.filter(r => !linkedIssues.has(r.issue));
+  const refs = unlinked.length > 0 ? unlinked : allRefs;
   const rows = refs
     .map(r => `  ${r.text}  — inside a ${r.reason}, so GitHub never linked it (issue #${r.issue})`)
     .join("\n");
+  const linked = [...linkedIssues].sort((a, b) => a - b).map(n => `#${n}`);
+  const opening =
+    linked.length === 0
+      ? rawReferenceCount === 0
+        ? `PR #${prNumber} has no closingIssuesReferences, and its body names `
+        : `PR #${prNumber} has ${rawReferenceCount} closing reference(s) read, none of them in this repository, and its body names `
+      : `PR #${prNumber} links ${linked.join(", ")}, and its body also names `;
+  // When every reference is already linked, nothing is "not among them".
+  const closing =
+    linked.length === 0 || unlinked.length === 0
+      ? "with a closing keyword that the markdown parser cannot see"
+      : "with a closing keyword that the markdown parser cannot see, so " +
+        `${refs.length === 1 ? "that issue is" : "those issues are"} not among them`;
   return (
-    `PR #${prNumber} has no closingIssuesReferences, and its body names ` +
-    `${refs.length === 1 ? "an issue" : "issues"} with a closing keyword that the markdown ` +
-    `parser cannot see:\n${rows}\n\n` +
+    opening +
+    `${refs.length === 1 ? "an issue" : "issues"} ${closing}:\n${rows}\n\n` +
     `GitHub does not read a reference inside backticks or a fenced block, so this ` +
     `pull request records no link to them and the merge will not close them. ` +
     `Something else still might — PR #1208 carried two inert references and its squash ` +
