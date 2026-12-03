@@ -55,6 +55,6 @@ describe("SC-2817: the scaffold ships the feature-map command and a rule that st
     const path = join(ROOT, ".claude", "rules", FEATURE_MAP_RULE_FILE);
     expect(existsSync(path), `${FEATURE_MAP_RULE_FILE} is not in this repository`).toBe(true);
     const ours = readFileSync(path, "utf-8").replace(/^generated-sha: .*\n/m, "");
-    expect(ours).toBe(featureMapRule());
+    expect(ours).toBe(featureMapRule("bun bin/rungate.ts"));
   });
 });

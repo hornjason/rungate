@@ -508,7 +508,7 @@ ${commandRoutingTable()}
 
   // #2894, ADR-028, SC-2817: what a consumer's adapter owes the feature map.
   // Scoped to the manifest — `lib/scaffold/feature-map-step.ts`.
-  rules.push({ filename: FEATURE_MAP_RULE_FILE, content: featureMapRule() });
+  rules.push({ filename: FEATURE_MAP_RULE_FILE, content: featureMapRule(cliPrefix) });
 
   rules.push({
     filename: "harness-managed.md",

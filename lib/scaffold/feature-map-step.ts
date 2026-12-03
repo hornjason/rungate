@@ -45,7 +45,7 @@ export const FEATURE_MAP_CONTRACT_PHRASES: readonly string[] = [
 ];
 
 /** The rules file: what a consumer's adapter must do, and what rungate does with the result. */
-export function featureMapRule(): string {
+export function featureMapRule(cliPrefix = "bunx rungate"): string {
   return `---
 description: The feature map — what a consumer's adapter writes, and what rungate derives from it
 paths:
@@ -64,8 +64,9 @@ what the code declares.
 1. The manifest's \`generatedBy\` field is the shell command that produces it,
    run from the repository root.
 2. That command exits 0 and prints the manifest to standard output
-   within 30 seconds, and writes nothing: a command that rewrites or deletes the file is
-   reported stale.
+   within 30 seconds, and writes nothing: a command that deletes the file or
+   changes its content is reported stale; a rewrite that changes only spelling
+   is put back and is not.
 3. The JSON it prints equals the content of \`${FEATURE_MAP_MANIFEST_PATH}\`;
    spelling and key order do not matter. The conformity suite runs it, so a
    manifest nobody regenerated is refused as stale. An adapter that cannot run,
@@ -76,7 +77,7 @@ what the code declares.
    must exist in the tree.
 5. A page, route or source file (code, not a data source) declared by no feature must be listed under
    \`shared\`. The conformity suite reports each one it finds declared by no
-   feature or marked shared. Today that is a report, and it becomes a refusal
+   feature and not marked shared. Today that is a report, and it becomes a refusal
    once a project's report is empty (ADR-028, decision 4).
 
 A project with no \`${FEATURE_MAP_MANIFEST_PATH}\` has not adopted the map, and nothing
@@ -84,7 +85,7 @@ is asked of it.
 
 ## Render it
 
-\`bunx rungate feature-map > feature-map.html\` renders one self-contained page,
+\`${cliPrefix} feature-map > feature-map.html\` renders one self-contained page,
 an overview of sources, features and consumers with a drill-down card each. It
 exits 1 and prints no page when the manifest is refused or a card's count
 disagrees with the rows it lists. \`--manifest <path>\` and \`--project-root <dir>\`
