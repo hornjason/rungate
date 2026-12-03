@@ -24,8 +24,10 @@
  *
  * "The last 50" rolls as pull requests merge, so two readings of it are about
  * different cohorts. `--since` and `--until` name the cohort, and a reading
- * with no `--until` ends at the moment it was taken, so its printed span is
- * what a re-take passes. Each bound is a date, or a date and time with an
+ * with no `--until` ends at the moment it was taken. A recorded proof's command
+ * passes the typed `--since` and the newest row's merge time as `--until`, which
+ * re-takes the same cohort; the printed oldest-to-newest span is not what it
+ * passes. Each bound is a date, or a date and time with an
  * explicit zone (`windowBound`), and a page that fills `--limit` is refused
  * rather than read as the whole window.
  *
