@@ -1344,6 +1344,13 @@ export type CitedIdentifierReading =
  */
 export const IDENTIFIER_DEMOTE_READINGS = 2;
 
+/**
+ * A summary that reads as "code is missing" keeps a marked existence claim
+ * blocking (round 1 of #3579): the mark is the reviewer's own boolean.
+ */
+export const OMISSION_WORDING =
+  /\b(never|lacks?|lacking|missing|without|omit\w*|absent|not (?:call|check|guard|validate)\w*|no (?:\w+ )?(?:check|guard|call)|should (?:have|call|check)|removed|fails? to)\b/i;
+
 /** A finding demoted because its cited identifiers occur at neither head nor base (CRC-B4, #3546). */
 export interface IdentifierDemotion {
   /** The finding as read. */
@@ -2842,7 +2849,10 @@ function readPayload(
         const agreeing = 1 + (baseReading.kind === "absent" ? 1 : 0);
         // #3567: ONLY the literal `true` marks an existence claim. A string "true",
         // a 1 or a missing field is not one, so a malformed marker blocks.
-        const existenceClaim = finding[AI_REVIEW_FINDING_FIELDS.existenceClaim] === true;
+        const marked = finding[AI_REVIEW_FINDING_FIELDS.existenceClaim] === true;
+        const omissionWording = OMISSION_WORDING.test(String(finding[AI_REVIEW_FINDING_FIELDS.summary] ?? ""));
+        // The ledger's `existenceClaim` is the EFFECTIVE claim: marked and not contradicted by the summary.
+        const existenceClaim = marked && !omissionWording;
         if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
           identifierDemotions.push({
             item,
@@ -2853,6 +2863,10 @@ function readPayload(
             baseCounts: baseReading.counts,
             existenceClaim,
           });
+          // Round 1 of #3579: the mark is the model's own boolean, so it cannot be
+          // the ONLY decider. A summary that says code is missing, omitted, never
+          // called or removed describes a missing check whatever the mark says,
+          // and keeps blocking (the second decider: it can disagree with the mark).
           if (existenceClaim) {
             // #3567: the reviewer said the whole claim is that the name does not
             // exist, and two mechanical readings agree it is in neither tree.
@@ -2872,8 +2886,11 @@ function readPayload(
           detail.push(
             `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
               `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
-              `readings agree. It WOULD have been demoted; it still blocks, because the reviewer did not ` +
-              `mark it ${AI_REVIEW_FINDING_FIELDS.existenceClaim} and head and base text cannot tell an ` +
+              `readings agree. It WOULD have been demoted; it still blocks, because ` +
+              (marked
+                ? `its summary reads as missing code (omission wording), whatever the mark says, `
+                : `the reviewer did not mark it ${AI_REVIEW_FINDING_FIELDS.existenceClaim}, `) +
+              `and head and base text cannot tell an ` +
               `invented name from a missing check (#3546, #3567). ` +
               `The ledger records the identifier, the head, the base and both counts`,
           );

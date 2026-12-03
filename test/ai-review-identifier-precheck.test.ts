@@ -499,6 +499,21 @@ describe("CRC-B4 (#3567): only a marked existence claim, absent at head and base
     expect(r.identifierDemotions![0].existenceClaim).toBe(false);
   });
 
+  test("round 1 of #3579: a MARKED finding whose summary says code is missing still blocks", () => {
+    for (const summary of [
+      "the handler never calls requireAdmin",
+      "Admin route lacks the requireAdminSession guard",
+      "the admin route is missing requireAdmin",
+    ]) {
+      const r = read([claim({ [f.summary]: summary })]);
+      expect(r.outcome).toBe("BLOCKED");
+      expect(r.blockingReported).toHaveLength(1);
+      expect(r.identifierDemotedReported).toEqual([]);
+      expect(r.identifierDemotions).toHaveLength(1); // still ledgered
+      expect(r.identifierDemotions![0].existenceClaim).toBe(false); // the effective claim
+    }
+  });
+
   test("only the literal true marks it: a string, a number, false and null all keep blocking", () => {
     for (const mark of ["true", 1, false, null, "yes"]) {
       const r = read([claim({ [f.existenceClaim]: mark })]);
