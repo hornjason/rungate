@@ -23,6 +23,7 @@ import {
   AI_REVIEW_RESTORED_DIFF_TITLE,
   AI_REVIEW_RESTORED_DIFF_UNMEASURED_PREFIX,
   AI_REVIEW_RESTORE_STEP_ID,
+  AI_REVIEW_SEAL_INPUTS_STEP_ID,
   AI_REVIEW_UNTRUSTED_PATHS,
   buildRestoredDiffScript,
   buildReviewPrompt,
@@ -159,7 +160,9 @@ describe("#2934 / RD: the reviewer is handed the diff of the paths it cannot rea
       const mine = at(AI_REVIEW_RESTORED_DIFF_STEP_ID);
       expect(mine, `${label}: runs before the restore`).toBeGreaterThan(at(AI_REVIEW_RESTORE_STEP_ID));
       expect(mine, `${label}: runs after the reviewer, which holds Write`).toBeLessThan(at(AI_REVIEW_ACTION_STEP_ID));
-      expect(at(AI_REVIEW_CHANGED_FILES_STEP_ID)).toBeLessThan(at(AI_REVIEW_ACTION_STEP_ID));
+      expect(mine, `${label}: runs after the seal, so the file is not sealed as an input`).toBeLessThan(
+        at(AI_REVIEW_SEAL_INPUTS_STEP_ID),
+      );
     }
   });
 
@@ -190,6 +193,14 @@ describe("#2934 / RD: the reviewer is handed the diff of the paths it cannot rea
     expect(body, "a path outside the restored list is in the diff").not.toContain("lib/a.ts");
   });
 
+  test("RD-3b: the diff reads the commits, not the working tree the restore step rewrote", () => {
+    const f = checkout({ "CLAUDE.md": "head rules\n" });
+    writeFileSync(join(f.work, "CLAUDE.md"), "base rules\n"); // what the restore does to the tree
+    const r = runStep(f);
+    expect(r.code, r.stderr).toBe(0);
+    expect(readFileSync(f.dest, "utf-8")).toContain("+head rules");
+  });
+
   test("RD-4: a run that changes no restored path writes no file", () => {
     const f = checkout({ "lib/a.ts": "export const a = 2;\n" });
     const r = runStep(f);
@@ -218,7 +229,7 @@ describe("#2934 / RD: the reviewer is handed the diff of the paths it cannot rea
     expect(existsSync(f.dest)).toBe(false);
   });
 
-  test("RD-6: the prompt names the file as the pull request's version, as data, and stays inside GitHub's limit", () => {
+  test("RD-6: the prompt names the file as the pull request's version, and as data (the length limit is FP-24's)", () => {
     const prompt = buildReviewPrompt();
     expect(prompt).toContain(AI_REVIEW_RESTORED_DIFF_BASENAME);
     expect(prompt).toContain("changed-file list");
