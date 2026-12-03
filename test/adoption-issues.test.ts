@@ -17,6 +17,8 @@ import { criterionAnswer } from "../lib/board-mirror";
 import {
   FILING_CAP,
   CRITERION_QUESTION,
+  defuseCriterion,
+  titleKey,
   issueBody,
   parseCandidates,
   planFilings,

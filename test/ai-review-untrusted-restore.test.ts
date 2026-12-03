@@ -144,6 +144,7 @@ import {
   stripScriptComments,
   type VertexCiDecision,
 } from "../lib/scaffold/ai-review-step";
+import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 import { actionRef } from "../lib/workflow-actions";
 import { BUN_VERSION_FILE, declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-version";
 import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
@@ -159,7 +160,8 @@ import { gitFixtureTestTimeout } from "./helpers/git-fixture-budget";
 setDefaultTimeout(gitFixtureTestTimeout());
 
 const REPO_ROOT = join(import.meta.dir, "..");
-const SOURCE = readFileSync(join(REPO_ROOT, "lib/scaffold/ai-review-step.ts"), "utf-8");
+// The closure, not the one file: code that moves into a sibling stays in view (#3191).
+const SOURCE = closureText();
 const COMMITTED = readFileSync(join(REPO_ROOT, ".github/workflows/ai-review.yml"), "utf-8");
 
 const VERTEX: VertexCiDecision = {
@@ -294,7 +296,7 @@ describe("AC-1: the restore is a harness-owned step, strictly before the baselin
   });
 
   test("#1013 review: the bun declaration is restored, and under the name bun-version.ts declares", () => {
-    // `lib/scaffold/ai-review-step.ts` has no relative imports — 27 suites
+    // `lib/scaffold/ai-review-step.ts` imports only siblings — 27 suites
     // copy it into an `mkdtemp` — so it spells this filename as a literal
     // and cannot read `BUN_VERSION_FILE`. That is a second declaring
     // position for one name, and this is the repair: the literal is compared
@@ -704,12 +706,11 @@ describe("AC-6: the cheapest wrong fix is applied and observed being refused", (
     if (count !== 1) {
       throw new Error(`could not build the mutant: the declaration appears ${count} times`);
     }
-    const path = join(scratchDir("ai-review-deny-mutant-"), "ai-review-step.ts");
-    writeFileSync(
-      path,
-      SOURCE.replace(needle, `export const AI_REVIEW_WORKSPACE_WRITE_DENY = "Edit(**)";`),
-    );
-    const mutant = (await import(path)) as { AI_REVIEW_WORKSPACE_WRITE_DENY: string };
+    const copy = writeMutantClosure({
+      mutate: s => s.replace(needle, `export const AI_REVIEW_WORKSPACE_WRITE_DENY = "Edit(**)";`),
+      dir: scratchDir("ai-review-deny-mutant-"),
+    });
+    const mutant = (await import(copy.entry)) as { AI_REVIEW_WORKSPACE_WRITE_DENY: string };
 
     // The input on which mutant and original differ, named rather than
     // assumed: the constant's own value.

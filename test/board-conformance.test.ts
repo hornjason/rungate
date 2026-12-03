@@ -193,6 +193,12 @@ const completeBoard = (): BoardSnapshot => ({
     { number: 32, names: [], servesNone: true },
   ],
   plannedEdges: [{ blocked: 2, blocker: 1, present: true }],
+  // #2951: one placed issue whose Files section is its ADR row's Files cell.
+  // PRESENT for the same reason as the populations above: absent is
+  // UNMEASURED, and the whole-board cases would then report a fixture.
+  placedFiles: [
+    { issue: 2, outcome: "A placed row", adr: "docs/adr/ADR-9.md", rowFiles: ["lib/a.ts", "test/a.test.ts"], issueFiles: ["test/a.test.ts", "lib/a.ts"] },
+  ],
   // SC-2752: one unticked criterion an open issue names, and one open stage
   // item whose `issue` is an open issue — accounted for by the two different
   // routes, so a reading that honoured only one route shows up here.
@@ -673,7 +679,7 @@ describe("the command's shape", () => {
     // is asserted as well as the names because `--list-readings` printing a
     // SUBSET would satisfy every `toContain` above — a list can only be
     // checked by its length and its membership together.
-    expect(READING_NAMES.length, "five engine, four repository-wide, declared work and consumer intake").toBe(11);
+    expect(READING_NAMES.length, "five engine, four repository-wide, declared work, consumer intake and the report-only files-drift").toBe(12);
   });
 
   test("every reading names the ladder item that owns wiring its source", () => {
@@ -685,7 +691,7 @@ describe("the command's shape", () => {
     // exercises it (rule 6), which is the same obligation a ladder item's
     // verify command carries.
     // `consumer-intake` likewise: SC-2783 (ADR-020).
-    expect(READINGS.map(r => r.item).sort()).toEqual(["B1", "B2", "B3", "B4", "B6", "E1", "E2", "E3", "E4", "SC-2752", "SC-2783"]);
+    expect(READINGS.map(r => r.item).sort()).toEqual(["B1", "B2", "B3", "B4", "B6", "E1", "E2", "E3", "E4", "SC-2752", "SC-2783", "#2951"].sort());
   });
 });
 
@@ -946,7 +952,7 @@ describe("each reading, planted short and planted complete", () => {
    * otherwise complete. The control above is what makes these mean
    * something: the same board, one field different.
    */
-  const breaks: { reading: string; what: string; break: (b: BoardSnapshot) => void }[] = [
+  const breaks: { reading: string; what: string; break: (b: BoardSnapshot) => void; reportOnly?: boolean }[] = [
     { reading: "milestones", what: "a phase whose milestone the board does not carry", break: b => void (b.phases[1]!.milestoneState = "create") },
     { reading: "criterion-coverage", what: "a criterion naming no issue and not recorded true", break: b => void (b.criteria[2]!.recordedTrue = false) },
     { reading: "blocked-by-edges", what: "a link on an engine issue that resolves to nothing", break: b => void (b.issues[1]!.blockedBy = [9999]) },
@@ -989,13 +995,19 @@ describe("each reading, planted short and planted complete", () => {
       what: "an old consumer issue with neither a verdict marker nor a milestone",
       break: b => void (b.consumerIntake!.issues[1]!.milestone = null),
     },
+    {
+      reading: "files-drift",
+      what: "a placed issue whose Files section differs from its ADR row's Files cell",
+      break: b => void (b.placedFiles![0]!.issueFiles = ["lib/a.ts"]),
+      reportOnly: true,
+    },
   ];
 
   test("the break list covers every reading, so none is silently untested", () => {
     expect(breaks.map(b => b.reading).sort()).toEqual([...READING_NAMES].sort());
   });
 
-  for (const b of breaks) {
+  for (const b of breaks.filter(x => x.reportOnly !== true)) {
     test(`${b.reading}: refuses on ${b.what}, and is met without it`, () => {
       const broken = completeBoard();
       b.break(broken);
@@ -1114,11 +1126,12 @@ describe("each reading, planted short and planted complete", () => {
         "criterion-coverage",
         "declared-work",
         "dependency-edges",
+        "files-drift",
         "milestones",
         "spec-placement",
       ],
     );
-    expect(conformant(readings), "ten of eleven met read as conformant").toBe(false);
+    expect(conformant(readings), "eleven of twelve met read as conformant").toBe(false);
   });
 });
 
@@ -2803,5 +2816,129 @@ describe("#2645: a finished engine reads MET, not 0 of 0", () => {
 
   test("an open engine issue means the engine is not finished, whatever is ticked", () => {
     expect(engineFinished({ ...finishedBoard(), issues: completeBoard().issues })).toBeNull();
+  });
+});
+
+/**
+ * #2951 (Jason's call, 2026-11-29: report-only, the way ADR-028 decision 4
+ * starts its checks): `files-drift` names each placed issue whose "Files this
+ * will change" is a different set of paths from its ADR row's Files cell. It
+ * is printed and emitted, and it is not counted in any exit.
+ *
+ * Broken to prove it: deleting the `reportOnly` filter in `conformant` / `main`
+ * turns the exit-zero cases red; making `measure` compare lengths only turns
+ * the same-size-different-file case green.
+ */
+describe("#2951: files-drift reads a placed issue's file list against its ADR row, and is report-only", () => {
+  const spec = () => READINGS.find(r => r.name === "files-drift")!;
+  const reading = (b: BoardSnapshot) => takeReading(spec(), b);
+  const row = (issueFiles: string[] | null, rowFiles = ["lib/a.ts", "src/consumer-registry.ts"]) => ({
+    issue: 2431,
+    outcome: "A placed row",
+    adr: "docs/adr/ADR-61.md",
+    rowFiles,
+    issueFiles,
+  });
+
+  test("the case seen on asaCommandCenter: a row with an added file, its issue listing the old set, reads SHORT and names the file", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(["lib/a.ts"])];
+    const r = reading(b);
+    expect(r.status).toBe("short");
+    expect(r.measured).toBe(0);
+    expect(r.target).toBe(1);
+    expect(r.offenders.join("\n")).toContain("#2431");
+    expect(r.offenders.join("\n")).toContain("src/consumer-registry.ts");
+    expect(r.offenders.join("\n")).toContain("docs/adr/ADR-61.md");
+  });
+
+  test("a file the issue has and the row dropped is named too", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(["lib/a.ts", "src/consumer-registry.ts", "lib/old.ts"])];
+    expect(reading(b).offenders.join("\n")).toContain("lib/old.ts");
+  });
+
+  test("same size, different file is SHORT: a length comparison would call it met", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(["lib/a.ts", "lib/other.ts"])];
+    expect(reading(b).status).toBe("short");
+  });
+
+  test("the same set in another order is met", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(["src/consumer-registry.ts", "lib/a.ts"])];
+    expect(reading(b).status).toBe("met");
+  });
+
+  test("an issue whose Files section could not be read is UNMEASURED, naming it; so is a producer that never read the placements", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(null)];
+    const r = reading(b);
+    expect(r.status).toBe("unmeasured");
+    expect(r.why).toContain("#2431");
+    delete b.placedFiles;
+    expect(reading(b).status).toBe("unmeasured");
+  });
+
+  test("nothing placed is met, not UNMEASURED: the placements were read and none is open", () => {
+    const b = completeBoard();
+    b.placedFiles = [];
+    expect(reading(b).status).toBe("met");
+  });
+
+  test("it is declared report-only, and every other reading is not", () => {
+    expect(READINGS.filter(r => r.reportOnly === true).map(r => r.name)).toEqual(["files-drift"]);
+  });
+
+  test("a SHORT files-drift is not counted: conformant() holds, and the whole-board command exits 0 saying so", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(["lib/a.ts"])];
+    const readings = takeReadings(b);
+    expect(readings.find(r => r.name === "files-drift")!.status).toBe("short");
+    expect(conformant(readings)).toBe(true);
+    const r = run(SCRIPT, ["--snapshot", plant("drift-whole", b)]);
+    expect(r.code, `${r.out}${r.err}`).toBe(0);
+    expect(r.out).toContain("SHORT       files-drift");
+    expect(r.out).toContain("report only");
+    // The phrase stays (the goal's verdict reads it) and says what it covers.
+    expect(r.out, "a short report-only reading was passed off as every reading met").toContain("every reading is met that the exit counts");
+    expect(r.out).toContain("Report-only, not counted: files-drift (short)");
+  });
+
+  test("it is still printed by --reading, and that run does not refuse either", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(["lib/a.ts"])];
+    const r = run(SCRIPT, ["--snapshot", plant("drift-named", b), "--reading", "files-drift"]);
+    expect(r.code, `${r.out}${r.err}`).toBe(0);
+    expect(r.out).toContain("SHORT");
+  });
+
+  test("it is emitted with the others, flagged report-only, even when short", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(["lib/a.ts"])];
+    const out = join(SCRATCH, "drift-emitted.json");
+    const r = run(SCRIPT, [`--snapshot=${plant("drift-emit", b)}`, `--emit-readings=${out}`]);
+    expect(r.code, `${r.out}${r.err}`).toBe(0);
+    const written = JSON.parse(readFileSync(out, "utf8")) as { name: string; status: string; reportOnly?: boolean }[];
+    const mine = written.find(x => x.name === "files-drift")!;
+    expect(mine.status).toBe("short");
+    expect(mine.reportOnly).toBe(true);
+    expect(written.filter(x => x.reportOnly === true)).toHaveLength(1);
+  });
+
+  test("another reading short still refuses beside a short files-drift: report-only excuses only itself", () => {
+    const b = completeBoard();
+    b.placedFiles = [row(["lib/a.ts"])];
+    b.issues[1]!.labels = ["bug"];
+    refuses(["--snapshot", plant("drift-and-queue", b)], "queue-label short beside files-drift short");
+  });
+
+  test("a snapshot's placedFiles is read in, and a malformed row leaves the population unread", () => {
+    const b = completeBoard();
+    const ok = readSnapshotText(JSON.stringify(b));
+    expect(ok.board?.placedFiles).toEqual(b.placedFiles);
+    const bad = JSON.parse(JSON.stringify(b)) as { placedFiles: unknown[] };
+    bad.placedFiles = [{ issue: "two", outcome: "x", adr: "a", rowFiles: [], issueFiles: [] }];
+    expect(readSnapshotText(JSON.stringify(bad)).board?.placedFiles, "a malformed row shortened the population").toBeUndefined();
   });
 });

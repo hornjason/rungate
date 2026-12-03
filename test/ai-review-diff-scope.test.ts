@@ -144,6 +144,10 @@ import {
   reviewScopeForRound,
 } from "../lib/ai-review-rounds.ts";
 import {
+  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_PROMPT_INPUT,
+  AI_REVIEW_PROMPT_STEP_ID,
+  promptTextOfScript,
   AI_REVIEW_CARRY_ABSENT,
   AI_REVIEW_CARRY_BASENAME,
   AI_REVIEW_CARRY_PATH_VAR,
@@ -920,13 +924,15 @@ describe("AC-N2-6: the committed workflow carries it", () => {
     expect(Object.keys(carry.env ?? {})).toContain(AI_REVIEW_CHANGED_FILES_PATH_VAR);
     expect(String(carry.env[AI_REVIEW_SNAPSHOT_ROUND_VAR])).toContain(AI_REVIEW_ROUNDS_STEP_ID);
 
-    const reviewer = steps.find(s => typeof s?.with?.prompt === "string");
+    const reviewer = steps.find(s => s?.id === AI_REVIEW_ACTION_STEP_ID);
     expect(reviewer, "no step hands the action a prompt").toBeTruthy();
+    expect(reviewer.with.prompt, "the action does not read the prompt step").toBe(AI_REVIEW_PROMPT_INPUT);
+    const promptText = promptTextOfScript(String(steps.find(s => s?.id === AI_REVIEW_PROMPT_STEP_ID)?.run ?? "")) ?? "";
     expect(
       Object.keys(reviewer.env ?? {}),
       "the reviewer is told to read a changed-file list it is not given",
     ).toContain(AI_REVIEW_CHANGED_FILES_PATH_VAR);
-    expect(String(reviewer.with.prompt)).toContain(AI_REVIEW_CARRY_SCOPE_KEY);
+    expect(promptText).toContain(AI_REVIEW_CARRY_SCOPE_KEY);
   });
 
   test("AC-N2-6: the ROUNDS step still decides no scope — #1255 is not reopened", () => {
