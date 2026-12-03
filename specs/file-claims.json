@@ -1338,6 +1338,15 @@
       "issue": 3361
     },
     {
+      "owner": "w/3491-rg-w171",
+      "paths": [
+        ".github/workflows/deprecate-probe.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3491
+    },
+    {
       "owner": "w/3117-rg-w168",
       "paths": [
         "lib/adoption-issues.ts",
