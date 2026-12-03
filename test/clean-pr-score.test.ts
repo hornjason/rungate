@@ -987,6 +987,15 @@ describe("#3518: an uncounted draw leaves the tally only when it is QUIET, with 
     expect(() => withLater(later, plan, { otherReadings: other })).toThrow(`otherReadings/${SLR} holds 1 FIRED draw and is excluded`);
   });
 
+  test("review of #3518: uncounted QUIET draws stay in a case that also fired, so they cannot raise an earlier floor", () => {
+    // 1 FIRED in 7 is a floor of 1/7. With four QUIET draws flagged out it would read 1/3 and let a later 1/2 read as noise.
+    const earlier = [fired(SLR), quiet, quiet, ...n(4, uncounted(quiet))];
+    const t = cite(historyOf({ takenOn: "2026-11-28", draws: { [SLR]: earlier } }).at(-1)!, SLR);
+    expect([t.draws, t.fired, t.uncounted]).toEqual([7, 1, 0]);
+    const h = historyOf({ takenOn: "2026-11-28", draws: { [SLR]: earlier } }, { takenOn: "2026-11-29", draws: { [SLR]: [fired(SLR), quiet] } });
+    expect(readCleanPrHistory(h)).toMatchObject({ verdict: "REGRESSION", passed: false });
+  });
+
   test("an UNMEASURED draw banked uncounted stays in the tally, so the unread rule still reads it", () => {
     const h = historyOf({ takenOn: "2026-11-28", draws: { [SLR]: n(2, quiet) } }, { takenOn: "2026-11-29", draws: { [SLR]: [quiet, quiet, uncounted(unread)] } });
     const reading = readCleanPrHistory(h);

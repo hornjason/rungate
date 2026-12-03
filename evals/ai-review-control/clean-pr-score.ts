@@ -375,11 +375,19 @@ function drawCounted(draw: Json, where: string): boolean {
 
 /** The one tally every banked clean case passes through, cited or excluded. */
 function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
+  const t = tallyDraws(subject, c, true);
+  // ADR-044: a flag takes QUIET draws out of a case that never fired. Out of one that did, it would raise that
+  // case's FIRED rate, and an earlier entry's rate is the floor a later one is held to: the flag would loosen it.
+  return t.fired > 0 && t.uncounted > 0 ? tallyDraws(subject, c, false) : t;
+}
+
+function tallyDraws(subject: ReviewControlSubject, c: BankedCase, honourFlag: boolean): CaseTally {
   const t: CaseTally = { draws: 0, uncounted: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] };
   for (const [i, draw] of c.draws.entries()) {
     const { outcome: o, firing, remediesDropped, remediesNotRecorded } = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
     // ADR-044: a flag removes a QUIET draw and nothing else. A FIRED draw or an unread one it could hide stays.
-    if (!drawCounted(draw, `${c.block}/${c.subject} draw ${i + 1}`) && o === "QUIET") {
+    const counted = drawCounted(draw, `${c.block}/${c.subject} draw ${i + 1}`);
+    if (honourFlag && !counted && o === "QUIET") {
       t.uncounted++;
       continue;
     }
