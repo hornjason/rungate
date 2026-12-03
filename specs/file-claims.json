@@ -1571,6 +1571,17 @@
         "test/package-core-closure.test.ts"
       ],
       "issue": 3475
+    },
+    {
+      "owner": "w/3521-rg-w242",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        "test/scaffold-renovate-config.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        ".github/renovate.json",
+        "docs/adr/ADR-031-dependencies-are-found-bumped-and-read-for-features.md"
+      ],
+      "issue": 3521
     }
   ]
 }
