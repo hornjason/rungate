@@ -39,7 +39,12 @@ function applySegment(segment: string, env: Env, touched: { any: boolean }): voi
   } else if (words[i] === "env") {
     for (i++; i < words.length && (words[i].startsWith("-") || words[i].includes("=")); i++) {
       const w = words[i];
-      if (w === "-u" || w === "--unset") set(words[++i] ?? "", undefined);
+      if (w === "-i" || w === "-" || w === "--ignore-environment") {
+        // Clears the whole environment: gh falls back to its keyring.
+        touched.any = true;
+        for (const k of TOKEN_VARS) delete env[k];
+      } else if (w === "-C" || w === "--chdir" || w === "-P" || w === "--path") i++;
+      else if (w === "-u" || w === "--unset") set(words[++i] ?? "", undefined);
       else if (w.startsWith("--unset=")) set(w.slice(8), undefined);
       else if (w.includes("=")) set(w.slice(0, w.indexOf("=")), w.slice(w.indexOf("=") + 1));
     }
@@ -61,12 +66,23 @@ export function closeAccountToken(
   const segments = command.split(/[;|&\n]+/);
   const effective: Env = { ...env };
   const touched = { any: false };
-  for (const s of segments) applySegment(s, effective, touched);
+  // Scope matters: an inline assignment or `env -u` changes only the command
+  // it prefixes, so `GH_TOKEN=x true && <close>` closes as the session. Only a
+  // bare `unset`, `export` or assignment outlives its segment.
+  let closing: Env = effective;
+  for (const s of segments) {
+    const scratch: Env = { ...effective };
+    applySegment(s, scratch, touched);
+    const w = s.trim().split(/\s+/);
+    const persists = /^(unset|export)$/.test(w[0]) || w.every(x => /^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
+    if (persists) for (const k of TOKEN_VARS) scratch[k] === undefined ? delete effective[k] : (effective[k] = scratch[k]);
+    if (/\bclose\b/.test(s)) closing = scratch;
+  }
   if (!touched.any) return undefined;
   // gh prefers GH_TOKEN over GITHUB_TOKEN, then falls back to its keyring.
-  const named = effective.GH_TOKEN?.trim() || effective.GITHUB_TOKEN?.trim();
+  const named = closing.GH_TOKEN?.trim() || closing.GITHUB_TOKEN?.trim();
   if (named) return named;
-  const stored = keyringToken(effective);
+  const stored = keyringToken(closing);
   if (!stored) throw new Error("the command unsets the token variables and `gh auth token` returned no account");
   return stored;
 }

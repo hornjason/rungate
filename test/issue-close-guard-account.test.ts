@@ -102,8 +102,32 @@ describe("#3548: labels are read as the account the close runs as", () => {
     const r = await runGuard(`env -u GH_TOKEN ${CLOSE}`, null);
     expect(r.decision).toBe("block");
     expect(r.stdout).toMatch(/could\s+not be read/);
+    // Pins the mechanism: the refusal came from the keyring lookup, not from
+    // an unrelated early block (which would also leave `seen` empty).
+    expect(r.stdout).toContain("gh auth token");
     // Never falls back to the session token the command said it would not use.
     expect(seen).not.toContain(SESSION);
+  });
+
+  test("an assignment prefixing another command does not change the close's account", async () => {
+    const r = await runGuard(`GH_TOKEN=${KEYRING} true && ${CLOSE}`);
+    expect(r.decision).toBe("block");
+    expect(seen).toEqual([SESSION]);
+  });
+
+  test("`env -u` on an earlier command does not change the close's account", async () => {
+    const r = await runGuard(`env -u GH_TOKEN true; ${CLOSE}`);
+    expect(r.decision).toBe("block");
+    expect(seen).toEqual([SESSION]);
+  });
+
+  test("`env -i` and `env -C dir -u` reach the keyring too", async () => {
+    for (const prefix of ["env -i", "env -C /tmp -u GH_TOKEN"]) {
+      seen.length = 0;
+      const r = await runGuard(`${prefix} ${CLOSE}`);
+      expect(r.decision, `${prefix}: ${r.stdout}`).not.toBe("block");
+      expect(seen, prefix).toEqual([KEYRING]);
+    }
   });
 
   test("`unset GH_TOKEN && close` resolves the keyring account too", async () => {
