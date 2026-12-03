@@ -15,6 +15,8 @@ import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { CLI_COMMANDS, UNKNOWN_COMMAND_EXIT, helpText, runCommandScript } from "../lib/cli-commands";
 import { harnessVersionLine } from "../lib/harness-identity";
+import { readBoundaryTable } from "../lib/package-boundaries";
+import { forwardCommand } from "../lib/package-dispatch";
 import { INCOMPLETE_INSTALL_EXIT, incompleteInstallMessage, missingDependencies } from "../lib/install-integrity";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -65,6 +67,19 @@ if (!command) {
 if (rest.some(a => a === "--help" || a === "-h")) {
   console.log(`rungate ${name} — ${command.summary}\n\nUsage: ${command.usage}`);
   process.exit(0);
+}
+
+// A command a split-out package owns runs from that package, at this version
+// (#3476, ADR-039). After `--help`, which answers from this registry, and before
+// the install check, because the script may no longer be in this package.
+// Nothing forwards until a package is published (`SPLIT_OUT_PACKAGES`).
+{
+  const pkg = await import(join(PACKAGE_ROOT, "package.json"), { with: { type: "json" } });
+  const forwarded = forwardCommand(name, rest, {
+    version: (pkg.default ?? pkg).version,
+    table: readBoundaryTable(PACKAGE_ROOT),
+  });
+  if (forwarded !== null) process.exit(forwarded);
 }
 
 // #2479: a half-written install crashes inside the script on a missing
