@@ -1646,6 +1646,16 @@
         "test/bun-version-agreement.test.ts"
       ],
       "issue": 3421
+    },
+    {
+      "owner": "w/3556-rg-w260",
+      "paths": [
+        "scripts/pre-pr-evidence-reading.ts",
+        "lib/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        "AGENTS.md"
+      ],
+      "issue": 3556
     }
   ]
 }
