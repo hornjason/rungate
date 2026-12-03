@@ -401,6 +401,7 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
       ["eighthReadings", WSW, 3, 3, 0, 0, 0],
       ["eighthReadings", "stale-doc-line/clean", 3, 3, 0, 0, 0],
       ["ninthReadings", "intent-gap/clean", 3, 3, 0, 0, 0], // #3205: read for CRC-B1, measures no subject this entry does.
+      ["tenthReadings", WSW, 3, 3, 0, 0, 0], // #3358: the first half only; the rest is not banked, so it cannot be its own entry.
     ]);
   });
 
