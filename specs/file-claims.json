@@ -1599,6 +1599,16 @@
         "lib/package-closure.ts"
       ],
       "issue": 3517
+    },
+    {
+      "owner": "w/3488-rg-w255",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "scripts/plan-issues.ts",
+        "test/issue-decomposition.test.ts",
+        "test/plan-issues.test.ts"
+      ],
+      "issue": 3488
     }
   ]
 }
