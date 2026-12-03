@@ -1558,6 +1558,16 @@
         "test/package-core-closure.test.ts"
       ],
       "issue": 3475
+    },
+    {
+      "owner": "w/3102-rg-w229",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-conventions.test.ts",
+        "evals/ai-review-control/subjects/symptom-guard/subject.json"
+      ],
+      "issue": 3102
     }
   ]
 }
