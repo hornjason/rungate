@@ -1530,6 +1530,16 @@
         "test/ai-review-turn-budget.test.ts"
       ],
       "issue": 3240
+    },
+    {
+      "owner": "w/3476-rg-w194",
+      "paths": [
+        "bin/rungate.ts",
+        "lib/package-dispatch.ts",
+        "test/package-dispatch.test.ts",
+        "test/cli-contract.test.ts"
+      ],
+      "issue": 3476
     }
   ]
 }
