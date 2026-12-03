@@ -1209,6 +1209,17 @@
         "test/work-status-ready-order.test.ts"
       ],
       "issue": 3204
+    },
+    {
+      "owner": "w/3427-rg-w157",
+      "paths": [
+        ".github/workflows/release.yml",
+        "scripts/check-distribution-currency.ts",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/published-artifact.ts"
+      ],
+      "issue": 3427
     }
   ]
 }
