@@ -54,6 +54,13 @@ const READY_NOW = {
     "--repo <owner/name> --project <board id> --actor \"$(env -u GH_TOKEN gh api user -q .login)\" --top-up`",
 };
 
+/**
+ * What this repository's work loop adds to the test step (#3285). `census-routing`
+ * names rungate's own census tests and does not ship (ADR-023), so a consumer's
+ * loop leaves the clause out.
+ */
+export const CENSUS_CLAUSE = ", plus the census tests `bun scripts/census-routing.ts` names for your diff";
+
 /** Why the work loop is refused when no test command was given — a config that could not be read says more. */
 export const NO_TEST_COMMAND_WHY = "no test command was given, so the work loop's test step would name a guess";
 
@@ -107,6 +114,6 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
       ? missing(WORK_LOOP_COMMAND_PATH, "work-loop.md")
       : testCommand === undefined || testCommand.trim() === ""
         ? { path: WORK_LOOP_COMMAND_PATH, content: null, why: NO_TEST_COMMAND_WHY }
-        : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_COMMAND}}", () => inlineCode(testCommand)) },
+        : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_COMMAND}}", () => inlineCode(testCommand)).replaceAll("{{CENSUS}}", harness ? CENSUS_CLAUSE : "") },
   ];
 }

@@ -116,9 +116,9 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   // a backtick (CommonMark strips one space from each side of such a span).
   test("a test command holding backticks renders as one code span, exactly", () => {
     const render = (declared: string) => processFiles(false, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
-    expect(render("FOO=`date` bun test")).toContain("run ``FOO=`date` bun test``, and see it fail");
-    expect(render("`which bun` test")).toContain("run `` `which bun` test ``, and see it fail");
-    expect(render("echo ``x`` && bun test")).toContain("run ```echo ``x`` && bun test```, and see it fail");
+    expect(render("FOO=`date` bun test")).toContain("run ``FOO=`date` bun test`` on that test file, and see it fail");
+    expect(render("`which bun` test")).toContain("run `` `which bun` test `` on that test file, and see it fail");
+    expect(render("echo ``x`` && bun test")).toContain("run ```echo ``x`` && bun test``` on that test file, and see it fail");
   });
 
   // #2519: the unread config's reason replaced whatever processFiles refused
@@ -244,7 +244,7 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     expect(testStep.slice(passes)).toContain("commit it");
     const review = step("5. **Fresh-context review:**", 6);
     expect(review).toContain("committed work only");
-    expect(review).toContain("run `" + declared + "` again");
+    expect(review).toContain("run the same tests again");
   });
 
   test("the pull request body carries both: the command with its verbatim output, and the review's findings", () => {
@@ -257,5 +257,40 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   test("after the renumbering, the wait step still sends a red check back to the pinned merge", () => {
     expect(command).toContain("\n7. **Merge pinned:**");
     expect(step("8. **Wait for it:**", 9)).toContain("pin again from step 7");
+  });
+});
+
+describe("#3285: the work loop runs the tests a change touches, never the bare suite", () => {
+  const declared = "bun test";
+  const render = (harness: boolean) =>
+    processFiles(harness, undefined, declared).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+  const stepOf = (command: string, heading: string, next: number) =>
+    structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
+
+  test("steps 4 and 5 point the project's command at the touched test files, and say the suite is CI's", () => {
+    for (const harness of [true, false]) {
+      const command = render(harness);
+      const testStep = stepOf(command, "4. **Test first:**", 5);
+      expect(testStep).toContain("`" + declared + "` on that test file");
+      expect(testStep).toContain("not the whole suite");
+      expect(testStep).toContain("CI runs");
+      expect(stepOf(command, "5. **Fresh-context review:**", 6)).toContain("run the same tests again");
+    }
+  });
+
+  test("this repository's loop also names the census tests census-routing selects for the diff", () => {
+    expect(stepOf(render(true), "4. **Test first:**", 5)).toContain("`bun scripts/census-routing.ts` names for your diff");
+  });
+
+  test("a consumer's loop names no census routing, which does not ship (ADR-023)", () => {
+    expect(render(false)).not.toContain("census");
+  });
+
+  test("the bare suite command is never the whole instruction: every use of it is followed by a target", () => {
+    for (const harness of [true, false]) {
+      const uses = [...render(harness).matchAll(/`bun test`( on that test file)?/g)];
+      expect(uses.length, "the loop no longer names the test command").toBeGreaterThan(0);
+      expect(uses.filter(m => m[1] === undefined).map(m => m[0]), "a bare `bun test` instruction").toEqual([]);
+    }
   });
 });

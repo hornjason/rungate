@@ -32,17 +32,20 @@ remote.
    inside that worktree. If `origin/HEAD` is not set,
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
-   run {{TEST_COMMAND}}, and see it fail for the right reason. Commit it.
-   Then make the change and run {{TEST_COMMAND}} until it passes, and
-   commit it. Keep that command and its verbatim output for the pull request
-   body: "the tests pass" is a claim, and the output is the evidence. This is
-   the command CI runs (`dev.testCmd` in the rungate config, or what scaffold
-   found in the project); if it is wrong, set `dev.testCmd` and re-scaffold.
+   run {{TEST_COMMAND}} on that test file{{CENSUS}}, and see it fail for the
+   right reason. Commit it. Then make the change and run the same tests until
+   it passes, and commit it. Run the tests your change touches, not the whole
+   suite: CI runs the whole suite, and several agents each running it at once
+   overload the machine. (A project whose suite is small may run it all.)
+   Keep that command and its verbatim output for the pull request body: "the
+   tests pass" is a claim, and the output is the evidence. The command is the
+   one CI runs (`dev.testCmd` in the rungate config, or what scaffold found in
+   the project); if it is wrong, set `dev.testCmd` and re-scaffold.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review `git diff origin/HEAD...` (committed
    work only), given only that diff and the issue, not your notes or
    reasoning. Fix what it finds that is real, commit, and
-   run {{TEST_COMMAND}} again, so the body shows the last run's output.
+   run the same tests again, so the body shows the last run's output.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
