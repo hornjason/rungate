@@ -82,6 +82,7 @@
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
+import { readBunAudit, type AuditRun, type BunAuditReading } from "./bun-audit";
 import { contentHash } from "./content-hash";
 import type { EvidenceCandidate, FailureIntakeReading } from "./failure-intake";
 import { mineFixCommits } from "./failure-intake";
@@ -112,6 +113,8 @@ export interface IntakeContext {
   env?: Record<string, string | undefined>;
   /** Provider model lists already read, for `model-pins`. A provider present here is not fetched. */
   modelLists?: Partial<Record<Provider, ProviderList>>;
+  /** Runs `bun audit --json`, for `bun-audit`. Absent means the real command; a test injects an answer. */
+  bunAudit?: AuditRun;
 }
 
 /**
@@ -341,6 +344,28 @@ function readModelPinsSource(ctx: IntakeContext): FailureIntakeReading {
   return reading;
 }
 
+// ── The bun-audit source (#3118, SC-2830) ────────────────────────────────
+
+const bunAuditDetails = new WeakMap<object, BunAuditReading>();
+
+/** The advisory list behind a `bun-audit` source reading, for the CLI to print. */
+export function bunAuditDetail(reading: FailureIntakeReading): BunAuditReading | undefined {
+  return bunAuditDetails.get(reading);
+}
+
+function readBunAuditSource(ctx: IntakeContext): FailureIntakeReading {
+  const detail = readBunAudit({ projectRoot: ctx.projectRoot, run: ctx.bunAudit });
+  const reading: FailureIntakeReading = {
+    reading: detail.reading,
+    unmeasuredReasons: detail.unmeasuredReasons,
+    // Units read: the advisories seen, listed or counted. Advisories are not failures, so no candidates.
+    commitsScanned: detail.advisories.length + detail.belowHigh,
+    candidates: [],
+  };
+  bunAuditDetails.set(reading, detail);
+  return reading;
+}
+
 // ── The registry ─────────────────────────────────────────────────────────
 
 /**
@@ -370,6 +395,13 @@ export const INTAKE_SOURCES: readonly IntakeSource[] = [
     precondition: (ctx) =>
       existsSync(join(ctx.projectRoot, ".git")) ? null : "no git repository at the project root",
     read: readModelPinsSource,
+  },
+  {
+    id: "bun-audit",
+    needs: "a bun.lock at the project root, and the package registry answering `bun audit`",
+    precondition: (ctx) =>
+      existsSync(join(ctx.projectRoot, "bun.lock")) ? null : "no bun.lock at the project root",
+    read: readBunAuditSource,
   },
 ];
 

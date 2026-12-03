@@ -149,7 +149,13 @@ describe("#545: every intake source declares what it needs and refuses without i
       "proj-1": gateRun(1, [{ check: "some-check: a thing refused" }], "2026-10-19T06:15:45Z"),
     });
     // `env: {}` so model-pins calls no provider with whatever this machine holds.
-    const ctx: IntakeContext = { projectRoot: ROOT, workStore: store, env: {} };
+    // `bunAudit` so bun-audit asks no registry about this repository's lock.
+    const ctx: IntakeContext = {
+      projectRoot: ROOT,
+      workStore: store,
+      env: {},
+      bunAudit: () => ({ status: 0, stdout: "{}", stderr: "" }),
+    };
     const readings = INTAKE_SOURCES.map((s) => ({
       id: s.id,
       missing: s.precondition(ctx),

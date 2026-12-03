@@ -59,6 +59,21 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { parseFrontmatter } from "./frontmatter";
+import type { Category } from "./generators/types";
+
+/**
+ * The document categories the routing rule and "Where to Create Things" are
+ * built from. One list for the scaffold (`lib/scaffold/steps.ts`) and the
+ * scanner (`lib/scanner.ts`), which were two copies (#3151).
+ */
+export const DOC_CATEGORIES: readonly Category[] = [
+  { dir: "specs", label: "Specs — success criteria, constraints, requirements", frontmatter: "`doc-type: spec`, `testable`, `governs`", notes: "SCs auto-generate tests" },
+  { dir: "docs/adr", label: "ADRs — architecture decisions", frontmatter: "`doc-type: adr`, `status`, `created`", notes: "Architecture decisions" },
+  { dir: "docs/research", label: "Research — findings, evaluations, competitive analysis", frontmatter: "`doc-type: research`, `governs`", notes: "Tool evaluations, competitive analysis, findings" },
+  { dir: "docs/council", label: "Council — synthesis, design debates", frontmatter: "`doc-type: council`", notes: "Council synthesis, design debates" },
+  { dir: "docs/guides", label: "Guides — setup, onboarding, reference", frontmatter: "`doc-type: guide`", notes: "Setup, onboarding, reference" },
+  { dir: "reference", label: "Reference — standing reference material (a file's `status:`, where it has one, says if it is current)", frontmatter: "—", notes: "Reference material" },
+];
 
 export interface DocRoutingRow {
   need: string;
@@ -217,20 +232,42 @@ export function scanDocsDirectory(
   if (!existsSync(docsDir)) return [];
   const rows: DocRoutingRow[] = [];
 
-  for (const f of readdirSync(docsDir).filter(f => f.endsWith(".md"))) {
+  let topFiles: string[];
+  let subDirs: string[];
+  try {
+    topFiles = readdirSync(docsDir).filter(f => f.endsWith(".md"));
+    subDirs = readdirSync(docsDir, { withFileTypes: true })
+      .filter(d => d.isDirectory() && !categoryDirs.includes(`docs/${d.name}`))
+      .map(d => d.name);
+  } catch {
+    skipped.push("docs/");
+    return [];
+  }
+
+  for (const f of topFiles) {
     if (!regularOrSkipped(join(docsDir, f), `docs/${f}`, skipped)) continue;
-    const decision = topLevelDocRoute(f, readFileSync(join(docsDir, f), "utf-8"));
+    let text: string;
+    try {
+      text = readFileSync(join(docsDir, f), "utf-8");
+    } catch {
+      skipped.push(`docs/${f}`);
+      continue;
+    }
+    const decision = topLevelDocRoute(f, text);
     if (!decision.routed) continue;
     rows.push({ need: decision.need, file: `docs/${f}` });
   }
 
-  const subDirs = readdirSync(docsDir, { withFileTypes: true })
-    .filter(d => d.isDirectory() && !categoryDirs.includes(`docs/${d.name}`))
-    .map(d => d.name);
   for (const sub of subDirs) {
     // Recursive, as the category rows are (#91): a folder whose markdown all
     // sits one level down is still documentation (review of #2573).
-    const subFiles = readdirSync(join(docsDir, sub), { recursive: true }).map(String).filter(f => f.endsWith(".md"));
+    let subFiles: string[];
+    try {
+      subFiles = readdirSync(join(docsDir, sub), { recursive: true }).map(String).filter(f => f.endsWith(".md"));
+    } catch {
+      skipped.push(`docs/${sub}/`);
+      continue;
+    }
     if (subFiles.length > 0) {
       // #2566: no count — it is stale after the next commit that adds a doc.
       rows.push({ need: sub, file: `docs/${sub}/` });
