@@ -20,7 +20,7 @@ import { join } from "path";
 
 import { criterionAnswer } from "../lib/board-mirror";
 import { CLI_COMMANDS } from "../lib/cli-commands";
-import { planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
+import { decideCloses, planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
 import { REFUSAL_EXIT, main, type SuccessorGitHub } from "../scripts/criterion-successor";
 import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
 
@@ -143,7 +143,7 @@ describe("#2490: rungate criterion-successor, end to end over a real spec", () =
     const created: { title: string; body: string; milestone: number }[] = [];
     const api: SuccessorGitHub = {
       specOnDefaultBranch: async () => ("mainSpec" in over ? over.mainSpec! : SPEC),
-      issue: async () => over.closed ?? { number: 5, state: "CLOSED", title: "the first thing", body: "## Criteria this serves\n\nTST-1, TST-2" },
+      issue: async () => over.closed ?? { number: 5, state: "CLOSED", title: "the first thing", body: "## Criteria this serves\n\nTST-1, TST-2", authorAssociation: "OWNER", authorIsBot: false },
       openIssues: async () => over.open ?? [],
       milestones: async () => MILESTONES,
       closedIssues: async () => [],
@@ -323,7 +323,7 @@ describe("#2541: planSuccessors over every owed criterion, citing the issue that
     expect(plan.file[0]!.body).toContain("#7");
     expect(plan.file[1]!.body).toContain("#6");
     // The per-issue body says "when #N closed"; a sweep files later, and says so.
-    expect(plan.file[0]!.body).toContain("--sweep");
+    expect(plan.file[0]!.body).toContain("not answering #7's own close");
     expect(plan.file[0]!.body).not.toContain("when #7 closed");
   });
 
@@ -369,9 +369,9 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
   const CLOSED: Closed[] = [
     { number: 5, title: "older", body: serves("TST-1"), closedAt: "2026-11-01T00:00:00Z", stateReason: "completed", ...OWNER },
     { number: 7, title: "newer", body: serves("TST-1"), closedAt: "2026-11-10T00:00:00Z", stateReason: "completed", ...OWNER },
-    // Newer still, and closed as not planned: a maintainer's "not planned" is
-    // not the work it names.
-    { number: 8, title: "declined", body: serves("TST-1"), closedAt: "2026-11-12T00:00:00Z", stateReason: "not_planned", ...OWNER },
+    // Closed as not planned, between #5 and #7: never the citation, and #7's
+    // later completed close is the newer word (#3351 covers the opposite order).
+    { number: 8, title: "declined", body: serves("TST-1"), closedAt: "2026-11-08T00:00:00Z", stateReason: "not_planned", ...OWNER },
     // Newest of all, about a criterion that is ticked: never a citation for TST-1.
     { number: 9, title: "about the second thing", body: serves("TST-2"), closedAt: "2026-11-15T00:00:00Z", stateReason: "completed", ...OWNER },
     // #2546: an outsider files an issue naming TST-1 and closes it as completed
@@ -492,6 +492,167 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     expect(r.out).toContain("API rate limit exceeded");
   });
 
+  // #3351: "Leave as is" has to be a state the tracker keeps. #3258
+  // was closed as not planned at 16:45Z and #3349 was filed for it at 16:46Z.
+  test("#3351: a not-planned close newer than a completed one defers the criterion: nothing is filed for it", async () => {
+    const declined: Closed = { number: 12, title: "leave it", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", ...OWNER };
+    const { api, created } = gh({ closed: async () => [...CLOSED, declined] });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone), "refiled TST-1 though #12 declined it, or lost TST-3").toEqual([12]);
+    expect(r.out).toMatch(/leave TST-1: #12 was closed as not planned/);
+  });
+
+  test("#3351: a completed close after a not-planned one is the newer word, and files", async () => {
+    const declined: Closed = { number: 12, title: "leave it", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", ...OWNER };
+    const later: Closed = { number: 13, title: "did it after all", body: serves("TST-1"), closedAt: "2026-11-21T00:00:00Z", stateReason: "completed", ...OWNER };
+    const { api, created } = gh({ closed: async () => [...CLOSED, declined, later] });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone)).toEqual([11, 12]);
+    expect(created[0]!.body).toContain("#13");
+  });
+
+  test("#3351: an outsider's not-planned close defers nothing", async () => {
+    const outsider: Closed = { number: 12, title: "drive-by", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", authorAssociation: "NONE", authorIsBot: false };
+    const { api, created } = gh({ closed: async () => [...CLOSED, outsider] });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone)).toEqual([11, 12]);
+  });
+
+  test("#3351: an outsider's issue is no citation on the close path either: nothing is filed for it", async () => {
+    const created: unknown[] = [];
+    const api: SuccessorGitHub = {
+      specOnDefaultBranch: async () => SPEC,
+      issue: async () => ({ number: 5, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: "not_planned", authorAssociation: "NONE", authorIsBot: false }),
+      openIssues: async () => [],
+      milestones: async () => MILESTONES,
+      closedIssues: async () => [],
+      createIssue: async (_r, i) => {
+        created.push(i);
+        return 400;
+      },
+    };
+    const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.length).toBe(0);
+  });
+
+  // The close event and the sweep read one rule: the newest trusted close that
+  // names a criterion decides it, so a late event for an older close files nothing.
+  test("#3351: a late close event for an older completed close does not overturn a newer not-planned one", async () => {
+    const created: unknown[] = [];
+    const api: SuccessorGitHub = {
+      specOnDefaultBranch: async () => SPEC,
+      issue: async () => ({ number: 5, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: "completed", closedAt: "2026-11-10T00:00:00Z", authorAssociation: "OWNER", authorIsBot: false }),
+      openIssues: async () => [],
+      milestones: async () => MILESTONES,
+      closedIssues: async () => [
+        { number: 5, title: "TST-1", body: serves("TST-1"), closedAt: "2026-11-10T00:00:00Z", stateReason: "completed", ...OWNER },
+        { number: 12, title: "leave it", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", ...OWNER },
+      ],
+      createIssue: async (_r, i) => {
+        created.push(i);
+        return 400;
+      },
+    };
+    const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([]);
+    expect(r.out).toMatch(/leave TST-1: #12 was closed as not planned/);
+  });
+
+  test("#3351: a close event whose own issue the listing lags on still decides (not planned over an older completed, and the reverse)", async () => {
+    for (const [reason, older, filed, cited] of [["not_planned", "completed", 0, ""], ["completed", "not_planned", 1, "#12"]] as const) {
+      const created: { body: string }[] = [];
+      const api: SuccessorGitHub = {
+        specOnDefaultBranch: async () => SPEC,
+        issue: async () => ({ number: 12, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: reason, closedAt: "2026-11-20T00:00:00Z", authorAssociation: "OWNER", authorIsBot: false }),
+        openIssues: async () => [],
+        milestones: async () => MILESTONES,
+        closedIssues: async () => [{ number: 7, title: "TST-1", body: serves("TST-1"), closedAt: "2026-11-10T00:00:00Z", stateReason: older, ...OWNER }],
+        createIssue: async (_r, i) => {
+          created.push(i);
+          return 400;
+        },
+      };
+      const r = await run(["--issue", "12", "--repo", "o/n", "--write"], tree(), api);
+      expect(r.code, r.out).toBe(0);
+      expect(created.length, `${reason}: ${r.out}`).toBe(filed);
+      if (filed === 1) expect(created[0]!.body).toContain(cited);
+    }
+  });
+
+  test("#3351: a duplicate close event after a not-planned one leaves the criterion, as the sweep does", async () => {
+    const created: unknown[] = [];
+    const api: SuccessorGitHub = {
+      specOnDefaultBranch: async () => SPEC,
+      issue: async () => ({ number: 20, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: "duplicate", closedAt: "2026-11-22T00:00:00Z", authorAssociation: "OWNER", authorIsBot: false }),
+      openIssues: async () => [],
+      milestones: async () => MILESTONES,
+      closedIssues: async () => [{ number: 12, title: "TST-1", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "not_planned", ...OWNER }],
+      createIssue: async (_r, i) => {
+        created.push(i);
+        return 400;
+      },
+    };
+    const r = await run(["--issue", "20", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([]);
+    expect(r.out).toMatch(/leave TST-1: #12 was closed as not planned/);
+  });
+
+  test("#3351: a duplicate close event after a completed one is skipped, so the completed close decides and a successor is filed", async () => {
+    const created: { body: string }[] = [];
+    const api: SuccessorGitHub = {
+      specOnDefaultBranch: async () => SPEC,
+      issue: async () => ({ number: 20, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: "duplicate", closedAt: "2026-11-22T00:00:00Z", authorAssociation: "OWNER", authorIsBot: false }),
+      openIssues: async () => [],
+      milestones: async () => MILESTONES,
+      closedIssues: async () => [{ number: 7, title: "TST-1", body: serves("TST-1"), closedAt: "2026-11-20T00:00:00Z", stateReason: "completed", ...OWNER }],
+      createIssue: async (_r, i) => {
+        created.push(i);
+        return 400;
+      },
+    };
+    const r = await run(["--issue", "20", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.length, r.out).toBe(1);
+    expect(created[0]!.body).toContain("#7");
+    expect(r.out).not.toMatch(/leave TST-1/);
+  });
+
+  test("#3351: two closes in the same second decide by issue number, not listing order", () => {
+    const mk = (number: number, stateReason: string) => ({ number, closedAt: "2026-11-20T00:00:00Z", stateReason, names: ["TST-1"] }) as never;
+    const a = decideCloses([mk(12, "not_planned"), mk(13, "completed")], ["TST-1"]);
+    const b = decideCloses([mk(13, "completed"), mk(12, "not_planned")], ["TST-1"]);
+    expect([...a.lastNamer], "higher number wins").toEqual([["TST-1", 13]]);
+    expect([...b.lastNamer]).toEqual([...a.lastNamer]);
+    expect([...a.deferred]).toEqual([]);
+  });
+
+  test("#3351: the close event of an issue closed as not planned files no successor", async () => {
+    for (const [reason, filed] of [["not_planned", 0], ["completed", 1], [null, 1], ["duplicate", 0]] as const) {
+      const created: { title: string; body: string; milestone: number }[] = [];
+      const api: SuccessorGitHub = {
+        specOnDefaultBranch: async () => SPEC,
+        issue: async () => ({ number: 5, state: "CLOSED", title: "TST-1", body: serves("TST-1"), stateReason: reason, authorAssociation: "OWNER", authorIsBot: false }),
+        openIssues: async () => [],
+        milestones: async () => MILESTONES,
+        closedIssues: async () => [],
+        createIssue: async (_r, i) => {
+          created.push(i);
+          return 300 + created.length;
+        },
+      };
+      const r = await run(["--issue", "5", "--repo", "o/n", "--write"], tree(), api);
+      expect(r.code, r.out).toBe(0);
+      expect(created.length, `state_reason ${reason}: ${r.out}`).toBe(filed);
+      if (reason === "not_planned") expect(r.out).toMatch(/leave TST-1: #5 was closed as not planned/);
+    }
+  });
+
   // #2546: forty owed criteria, more than the search API's ~30 a minute. One
   // read serves them all, so the sweep completes.
   test("#2546: a sweep over more owed criteria than the search limit allows completes, from one read", async () => {
@@ -602,7 +763,7 @@ describe("#3160: a merge that accepts an ADR planning a criterion and closes its
       specOnDefaultBranch: async () => readFileSync(join(root, "specs", "FIX.md"), "utf-8"),
       issue: async (_r, n) => {
         const i = issues.find(x => x.number === n)!;
-        return { number: i.number, state: i.open ? "OPEN" : "CLOSED", title: i.title, body: i.body };
+        return { number: i.number, state: i.open ? "OPEN" : "CLOSED", title: i.title, body: i.body, authorAssociation: "OWNER", authorIsBot: false };
       },
       openIssues: async () => open().map(i => ({ number: i.number, title: i.title, body: i.body })),
       milestones: async () => MILESTONES,

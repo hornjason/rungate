@@ -2650,10 +2650,39 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     try {
       const { code, out } = await run(fake, ["--top-up", "--write"]);
       expect(code, out).toBe(0);
-      expect(out, "the two held-out cards are counted, with the reason").toContain(
-        "2 eligible issue(s) are held out of Ready",
+      expect(out, "each held-out card is named with the label that holds it (SC-2831)").toContain(
+        `#101 (${STATUS_VIEW_LABEL}) #102 (${NEEDS_CRITERION_LABEL})`,
+      );
+      expect(out, "the unplaced card the scope lets in is named as unplaced (SC-2831)").toMatch(
+        /Unplaced issues eligible for Ready[^]*\n {4}#103\n/,
       );
       expect(fake.writes, out).toEqual([{ itemId: "PVTI_103", optionId: READY_OPT, fieldId: FIELD, projectId: PROJECT }]);
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
+  test("SC-2831 (#3409): a top-up names an unplaced card already in Ready, the way work-status does, though it moves nothing", async () => {
+    const fake = startFakeGitHub(
+      plan({
+        delivered: 0,
+        items: [
+          { itemId: "PVTI_505", number: 505, status: "Ready", blockedBy: 0, assignees: 0, milestone: null },
+          { itemId: "PVTI_606", number: 606, status: "Backlog", blockedBy: 0, assignees: 0, milestone: null },
+          { itemId: "PVTI_707", number: 707, status: "Ready", blockedBy: 0, assignees: 1, milestone: null },
+          { itemId: "PVTI_808", number: 808, status: "Ready", blockedBy: 1, assignees: 0, milestone: null },
+        ],
+        openIssues: [505, 606, 707, 808],
+      }),
+    );
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(0);
+      expect(out, "the incumbent is named as unplaced beside the card that moves").toMatch(
+        /Unplaced issues eligible for Ready[^]*\n {4}(#505 #606|#606 #505)\n/,
+      );
+      const named = /Unplaced issues eligible for Ready[^]*?\n {4}(#[\d #]+)\n/.exec(out)?.[1]?.split(" ").sort();
+      expect(named, "a claimed Ready card (#707) and a blocked one (#808) are not pickable, so work-status does not name them").toEqual(["#505", "#606"]);
     } finally {
       await fake.stop();
     }

@@ -149,7 +149,9 @@ describe("#1667: the reviewer is the PR reviewer, pointed at merged files instea
     const theirs = new Set(
       (Bun.YAML.parse(prReview()) as any).jobs["ai-review"].steps
         .filter((s: any) => String(s.uses ?? "").startsWith(`${CLAUDE_CODE_ACTION}@`))
-        .map((s: any) => s.with.claude_args),
+        .map((s: any) => s.with.claude_args)
+        // CRC-B4's verifier invocations are a different instrument with their own grant.
+        .filter((a: string) => !a.includes("ai-review-verifier-evidence")),
     );
     expect(theirs.size, "ai-review.yml's review runs disagree among themselves").toBe(1);
     expect(action.with.claude_args).toBe([...theirs][0]);

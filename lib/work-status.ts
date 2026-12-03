@@ -8,6 +8,8 @@
  * being wrong about 44 issues.
  */
 
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { dirname } from "path";
 import type { LaneReading } from "./board-lane-health";
 import type { NetGrowthBasis } from "./issue-filing-gate";
 import { NEEDS_CRITERION_LABEL, phaseOf } from "./board-mirror";
@@ -15,6 +17,7 @@ import {
   STATUS_VIEW_LABEL,
   placementOf,
   readyOccupancy,
+  rankableFromRestIssue,
   readyOrderFor,
   scopedCandidates,
   undispatchableRemedy,
@@ -667,6 +670,67 @@ function heldOutBy(labels: readonly string[]): string[] {
 }
 
 /**
+ * The two naming lines every reader of the Ready scope prints (SC-2831): the
+ * unplaced cards the scope lets in, in the order Ready would pull them, and the
+ * cards held out with their label. `work-status`, `board-ready`
+ * and `board-mirror` all print through this, so none can say a count where
+ * another names the cards. Each feeds it the pickable cards (open, unclaimed,
+ * unblocked) it can see — the movers and the cards already in Ready (#3409).
+ * `work-status` sees every open issue; the two writers see the board's cards,
+ * and `board-ready` on a fan-out run only the freed dependents and Ready.
+ * Either list empty prints nothing for it.
+ */
+export function namedScopeLines(
+  unplaced: readonly number[],
+  heldOut: readonly { number: number; labels: readonly string[] }[],
+): string[] {
+  const lines: string[] = [];
+  if (unplaced.length > 0) {
+    lines.push(
+      "  Unplaced issues eligible for Ready, in the order it would pull them (milestone due date, then what each\n" +
+        "  unblocks, then number; a dated milestone with no phase ranks its issues first):",
+      `    ${unplaced.map(n => `#${n}`).join(" ")}`,
+    );
+  }
+  if (heldOut.length > 0) {
+    lines.push(
+      "  Held out of Ready until the label is gone:",
+      `    ${heldOut.map(h => `#${h.number} (${h.labels.join(", ")})`).join(" ")}`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * `honoured` plus the Ready incumbents that carry the expedite label. The
+ * writer keeps such a card in Ready (`incumbentDecisions`), so the naming must
+ * not print it as held out; `honoured` alone is built from movers (#3409).
+ */
+export function honouredWithKeptExpedited(
+  honoured: ReadonlySet<number>,
+  readyIncumbents: readonly { number: number; labels: readonly string[] }[],
+  expediteLabel: string | null,
+): ReadonlySet<number> {
+  if (expediteLabel === null) return honoured;
+  return new Set([...honoured, ...readyIncumbents.filter(c => c.labels.includes(expediteLabel)).map(c => c.number)]);
+}
+
+/**
+ * `board-ready`'s reading of the same scope, from its own decisions: the
+ * candidates the scope lets in, sorted the way the writer picks them, so the
+ * unplaced ones are named in the order a run would pull them.
+ */
+export function scopeNamingLines(
+  scoped: { inScope: readonly Rankable[]; outOfScope: readonly Rankable[] },
+  enginePrefix: string | null,
+  honoured: ReadonlySet<number>,
+): string[] {
+  const drawn = [...scoped.inScope].sort(readyOrderFor(enginePrefix, honoured));
+  const unplaced = drawn.filter(r => placementOf(r, enginePrefix, honoured).tier === "UNPLACED").map(r => r.number);
+  return namedScopeLines(unplaced, scoped.outOfScope.map(r => ({ number: r.number, labels: heldOutBy(r.labels) })));
+}
+
+/**
  * ADR-035 row 1b: what Ready draws from the candidates, said the way
  * the writer decides it.
  *
@@ -701,32 +765,8 @@ export function readyScopeLines(
       `${drawn.length - unplaced.length - expedited.length} placed, ${unplaced.length} unplaced (no milestone, or a milestone with no phase in its title)); ` +
       "unplaced rank after every placed issue (ADR-035). A run moves only as many as the lane has free slots, skips one that names a file a Ready card names; one not yet on the board is counted here but waits until `board-init --write` adds it",
   ];
-  if (unplaced.length > 0) {
-    lines.push(
-      "  Unplaced issues eligible for Ready, in the order it would pull them (milestone due date, then what each\n" +
-        "  unblocks, then number; a dated milestone with no phase ranks its issues first):",
-      `    ${unplaced.map(r => `#${r.number}`).join(" ")}`,
-    );
-  }
-  if (heldOut.length > 0) {
-    lines.push(
-      "  Held out of Ready until the label is gone:",
-      `    ${heldOut.map(h => `#${h.number} (${h.labels.join(", ")})`).join(" ")}`,
-    );
-  }
+  lines.push(...namedScopeLines(unplaced.map(r => r.number), heldOut));
   return { drawn, heldOut, lines };
-}
-
-/**
- * The lines `board-mirror --ready` prints for cards the scope held out of this
- * run's promotions — each with the label that holds it, so the reader never
- * has to guess why an eligible card waits.
- */
-export function waitingLines(waiting: readonly { number: number; labels: readonly string[] }[]): string[] {
-  return waiting.map(
-    w =>
-      `    #${w.number} eligible but held out: it is unplaced and carries ${heldOutBy(w.labels).join(" and ")} (ADR-035)`,
-  );
 }
 
 /**
@@ -736,4 +776,275 @@ export function waitingLines(waiting: readonly { number: number; labels: readonl
 export function placementCell(milestone: string | null): string {
   if (milestone === null || milestone === "") return "unplaced, no milestone";
   return phaseOf(milestone) !== null ? milestone : `unplaced, milestone "${milestone}" has no phase`;
+}
+
+// ── conditional reads of the per-issue blocker list (#3447) ─────────────────
+//
+// `GET /issues/{n}/dependencies/blocked_by` has its own hourly bucket,
+// reported as `core`, and `work-status` read it once per issue per run from
+// two lanes: on 2026-12-02 the bucket hit 0 and neither lane could read
+// Ready for 20 minutes. A conditional request (`If-None-Match`) that comes
+// back 304 counts against no limit, so each page's ETag and body are kept on
+// disk and an unchanged issue costs nothing.
+
+/** One cached page of a list read: its validator and the body it validated. */
+export interface EtagEntry {
+  etag: string;
+  body: unknown[];
+  /** The `rel="next"` URL the 200 carried: a 304 need not repeat the Link header. */
+  next?: string | null;
+}
+export type EtagCache = Map<string, EtagEntry>;
+/** What a run spent: pages fetched in full, and pages a 304 confirmed. */
+export interface ConditionalStats {
+  fetched: number;
+  notModified: number;
+}
+
+/** A bucket the tracker says is spent: which one, where, and when it refills. */
+export class RateLimitSpent extends Error {
+  constructor(
+    readonly resource: string,
+    readonly url: string,
+    readonly resetAt: string | null,
+  ) {
+    super(
+      `UNMEASURED: rate limit spent: bucket "${resource}" is at 0 on ${url.replace(/^https:\/\/api\.github\.com/, "")}` +
+        (resetAt === null ? " (no reset time in the headers)" : `; resets ${resetAt}. Blockers were not read, so nothing after this is a reading of Ready`),
+    );
+    this.name = "RateLimitSpent";
+  }
+}
+
+/**
+ * Whether a response says a bucket is spent: a 403 or 429 whose
+ * `X-RateLimit-Remaining` is `0`. A 403 without that header (permissions,
+ * abuse detection) is not named a quota — null, so the caller reports it as
+ * the status it was.
+ */
+export function rateLimitReading(
+  status: number,
+  headers: Headers,
+): { resource: string; resetAt: string | null } | null {
+  if (status !== 403 && status !== 429) return null;
+  if (headers.get("x-ratelimit-remaining")?.trim() !== "0") return null;
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  return {
+    resource: headers.get("x-ratelimit-resource") ?? "unknown",
+    resetAt: Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : null,
+  };
+}
+
+/**
+ * The cache on disk. Absent, unparseable or the wrong shape is an EMPTY
+ * cache: every read is then unconditional, which is slower and never wrong.
+ * `null` is an in-memory cache.
+ */
+export function loadEtagCache(file: string | null): EtagCache {
+  const cache: EtagCache = new Map();
+  if (file === null) return cache;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf-8"));
+    for (const [k, v] of Object.entries(raw ?? {})) {
+      const e = v as EtagEntry;
+      if (
+        typeof e?.etag === "string" &&
+        Array.isArray(e.body) &&
+        (e.next === null || e.next === undefined || typeof e.next === "string")
+      ) cache.set(k, e);
+    }
+  } catch {
+    cache.clear();
+  }
+  return cache;
+}
+
+/** Write the cache beside its final name and rename, so a reader never sees half a file. Best effort: a failed write costs the next run its 304s, nothing else. */
+export function saveEtagCache(file: string, cache: EtagCache): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(cache)));
+    renameSync(tmp, file);
+  } catch {
+    /* see above */
+  }
+}
+
+/**
+ * A paginated list read where every page is conditional. `send` is the
+ * caller's credentialed request (it owns redirect and host checks) and
+ * `checkNext` validates a `Link: rel="next"` URL before it is followed.
+ * A 304 returns the cached body; a 200 replaces it; a spent bucket throws
+ * `RateLimitSpent`; any other non-2xx throws with its status and URL.
+ */
+export async function conditionalList(
+  firstUrl: string,
+  send: (url: string, headers: Record<string, string>) => Promise<Response>,
+  cache: EtagCache,
+  stats: ConditionalStats,
+  checkNext: (next: string, from: string) => string = n => n,
+): Promise<any[]> {
+  const out: any[] = [];
+  let url: string | null = firstUrl;
+  while (url) {
+    const cached: EtagEntry | undefined = cache.get(url);
+    const r: Response = await send(url, cached ? { "if-none-match": cached.etag } : {});
+    let body: unknown[];
+    let nextRaw: string | null;
+    if (r.status === 304 && cached) {
+      stats.notModified++;
+      await r.body?.cancel().catch(() => {});
+      body = cached.body;
+      // A 304's own Link header wins: the ETag covers the body, not the link,
+      // so a page that grew a successor still validates as unchanged.
+      const linked = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1];
+      nextRaw = linked ?? cached.next ?? null;
+      // Write a newly seen successor back, so a later 304 with no Link keeps it.
+      if (linked && linked !== cached.next) cache.set(url, { ...cached, next: linked });
+    } else if (r.ok) {
+      body = (await r.json()) as unknown[];
+      stats.fetched++;
+      nextRaw = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? null;
+      const etag = r.headers.get("etag");
+      if (etag) cache.set(url, { etag, body, next: nextRaw });
+      else cache.delete(url);
+    } else {
+      const spent = rateLimitReading(r.status, r.headers);
+      await r.body?.cancel().catch(() => {});
+      if (spent) throw new RateLimitSpent(spent.resource, url, spent.resetAt);
+      throw new Error(`${r.status} on ${url}`);
+    }
+    out.push(...body);
+    url = nextRaw ? checkNext(nextRaw, url) : null;
+  }
+  return out;
+}
+
+// ── the one data object both views render from — #3188 ──────────────────────
+//
+// `scripts/work-status.ts` printed as it read, so a coordinator that wanted the
+// Ready lane, the open pull requests or the milestone table had to parse
+// rendered text. The script now fills ONE `StatusView` as it reads, and the
+// text sections and `--json` both render from it. Two renderers over one
+// object cannot disagree about a row: drop a Ready row from the object and
+// both views lose it.
+
+export type StatusView = {
+  /** The Ready lane, in the order the text view lists it. */
+  ready: { number: number; title: string; files: string[] }[];
+  pullRequests: {
+    number: number;
+    title: string;
+    head: string;
+    autoMerge: boolean;
+    mergeState: string;
+    checks: string;
+  }[];
+  milestones: {
+    name: string;
+    open: number;
+    claimed: number;
+    blocked: number;
+    startable: number;
+    done: number;
+    dropped: number;
+  }[];
+  /**
+   * Ready cards that are not issues (drafts, pull requests) and so are absent
+   * from `ready`: a short `ready` list is not a short lane without this.
+   */
+  readyNotShown: number;
+  /**
+   * The Ready gate's verdict, the one the exit code carries: OK, REFUSE (exit
+   * 3) or UNMEASURED (exit 4). When it is not OK, `ready` may be partial.
+   */
+  readyGate: "OK" | "REFUSE" | "UNMEASURED" | null;
+  /**
+   * `goal` is null when the goal could not be read; `goalUnmeasured` then says
+   * why (null when the goal was read), whatever `status` is.
+   */
+  plan: {
+    status: "READ" | "UNWRITTEN" | "UNMEASURED";
+    goal: string | null;
+    goalUnmeasured: string | null;
+    next: string | null;
+  };
+};
+
+export function newStatusView(): StatusView {
+  return {
+    ready: [],
+    readyNotShown: 0,
+    readyGate: null,
+    pullRequests: [],
+    milestones: [],
+    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: null, next: null },
+  };
+}
+
+export function milestoneViewRows(rollup: readonly MilestoneRow[]): StatusView["milestones"] {
+  return rollup.map(r => ({
+    name: r.milestone,
+    open: r.open,
+    claimed: r.claimed,
+    blocked: r.blocked,
+    startable: r.pickable,
+    done: r.done,
+    dropped: r.dropped,
+  }));
+}
+
+export function planView(goal: GoalReading, ladder: LadderReport): StatusView["plan"] {
+  return {
+    status: ladder.kind,
+    goal: goal.kind === "READ" ? goal.statement : null,
+    goalUnmeasured: goal.kind === "UNMEASURED" ? goal.why : null,
+    next: ladder.kind === "READ" ? ladder.next : null,
+  };
+}
+
+/**
+ * #3204: the Ready lane in the order `board-ready` draws with — `readyOrderFor`,
+ * the one comparator — so the first line START HERE prints is the next issue by
+ * the plan. The REST list arrives newest first, and printing it as fetched
+ * handed a coordinator that takes the top line the wrong issue. Returns a new
+ * array of the same issue objects; the input is not reordered.
+ */
+export function readyLaneOrder<T>(
+  issues: readonly T[],
+  enginePrefix: string | null,
+  honoured: ReadonlySet<number>,
+): T[] {
+  const cmp = readyOrderFor(enginePrefix, honoured);
+  return [...issues].sort((a, b) => cmp(rankableFromRestIssue(a), rankableFromRestIssue(b)));
+}
+
+export function readyViewLines(view: StatusView): string[] {
+  if (view.ready.length === 0) return ["  NOTHING IS READY. Promote before starting — see the candidates below."];
+  return view.ready.map(i => `    #${i.number} ${i.title.slice(0, 62)}`);
+}
+
+export function pullRequestViewLines(view: StatusView): string[] {
+  return view.pullRequests.map(
+    p => `  PR #${p.number}  ${p.mergeState.padEnd(9)} checks=${p.checks.padEnd(8)} ${p.title.slice(0, 54)}`,
+  );
+}
+
+export function milestoneViewLines(view: StatusView): string[] {
+  const n = (v: number) => String(v).padStart(5);
+  return [
+    `  ${"milestone".padEnd(52)} ${"open".padStart(5)} ${"claim".padStart(5)} ` +
+      `${"block".padStart(5)} ${"pick".padStart(5)} ${"done".padStart(5)} ${"drop".padStart(5)}`,
+    ...view.milestones.map(
+      r =>
+        `  ${r.name.slice(0, 52).padEnd(52)} ${n(r.open)} ${n(r.claimed)} ${n(r.blocked)} ` +
+        `${n(r.startable)} ${n(r.done)} ${n(r.dropped)}`,
+    ),
+  ];
+}
+
+/** What `--json` prints: the object itself, nothing derived a second time. */
+export function statusJson(view: StatusView): string {
+  return JSON.stringify(view, null, 2);
 }

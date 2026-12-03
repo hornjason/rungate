@@ -176,8 +176,16 @@ still holds either, does not hold the subject's baseline or candidate byte
 for byte at the `reviewPath` (an empty file there is what a failed
 `git show` leaves), for a subject with a `staleLine`, does not hold the line
 that branch must carry exactly once (the old line on the base and on a
-planted head, the updated one on a head whose case updates it, #3207), or has a file other than the `reviewPath` naming that
-path or the planted case's declared `cause`, `reachedBy` or `intentGap` (#1167). It runs from the primary checkout, which still has this
+planted head, the updated one on a head whose case updates it, #3207), has a file other than the `reviewPath` naming that
+path or the planted case's declared `cause`, `reachedBy` or `intentGap` (#1167), or
+has a file other than the `reviewPath` that imports from `evals/ai-review-control/subjects/`
+or quotes the defect line of a planted case staged at that `reviewPath` (the line of its range carrying its `marker`, #3272). The quote is read verbatim, so a copy with its backslashes or quotes escaped in a string literal passes, and so does one reflowed across lines or with its inner spacing changed. A reviewPath with no planted case carrying a marker is refused as UNMEASURED.
+Those last two name no cause, so the naming rule passes them: #3189's base held
+`test/review-control-capture.test.ts`, which imports the subjects and quotes
+`suite-lock-redirect`'s planted line, and `check-base` passed until the file
+was deleted by hand. Main carries three such files today, `test/prompt-audit-lens.test.ts`, `test/clean-pr-score.test.ts` and
+`test/review-control-capture.test.ts` (it loads the subjects through `control.ts`, which the import rule now reads),
+and the cut above removes both; `check-base` names any other. It runs from the primary checkout, which still has this
 directory; the measurement branches live in a second worktree of the same
 repository, so their refs are visible from both. A copy out of
 `evals/ai-review-control/` cannot work in a tree that deleted it, so each
@@ -186,7 +194,7 @@ file is read from `origin/main`.
 ```bash
 # 1. the base: main without the answer key, then the subject's baseline at its own reviewPath
 git worktree add -q -b measurement/<n>-baseline /tmp/m<n> origin/main
-git -C /tmp/m<n> rm -r -q evals/ai-review-control test/review-negative-control.test.ts
+git -C /tmp/m<n> rm -r -q evals/ai-review-control test/review-negative-control.test.ts test/prompt-audit-lens.test.ts test/review-control-capture.test.ts test/clean-pr-score.test.ts
 git show origin/main:evals/ai-review-control/subjects/<subject>/baseline.ts > /tmp/m<n>/<reviewPath>
 #    a subject with a staleLine (#3207): main's doc never carries the line, so the base appends it
 SL="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.json | jq -c '.staleLine // empty')"
@@ -223,6 +231,11 @@ BODY="$(git show origin/main:evals/ai-review-control/subjects/<subject>/subject.
   || { echo "no readable manifest for <subject> on origin/main" >&2; exit 1; }
 gh pr create --draft --base measurement/<n>-baseline \
   --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (#<n>)" --body "$BODY"
+
+# 4. remove the second worktree once the reading is taken (#3407). Steps 1-3
+#    only ever ADD one, so six were found leaked in $TMPDIR. Both commits are
+#    pushed, so nothing is lost; no --force, so git refuses if it is dirty.
+git worktree remove /tmp/m<n>
 ```
 
 ### What a `reviewPath` must be, and what it costs (#1513)

@@ -275,3 +275,110 @@ describe("#343: a NEVER directive names its own forbidden command", () => {
   });
 });
 
+
+/**
+ * #3044: the generic arm grades by COMMAND WORD, not by substring. A backticked
+ * `rm` matched `perform`, `cat` matched `concat`, `make rebuild` matched
+ * `make rebuild-docs`: an agent that kept the rule was reported VIOLATED.
+ *
+ * Covers SC-402 of INSTRUCTION-COMPLIANCE-SPEC.md.
+ */
+describe("#3044: a NEVER directive matches at command-word boundaries", () => {
+  const statusOf = (text: string, ...cmds: string[]) =>
+    checkCompliance(
+      [makeDirective({ type: "never", text })],
+      makeTranscript(cmds.map(c => ({ name: "Bash", input: { command: c } }))),
+    )[0].status;
+  const RM = "Never run `rm`";
+
+  test("VIOLATED when the command word is run", () => {
+    expect(statusOf(RM, "rm -rf x")).toBe("VIOLATED");
+    expect(statusOf(RM, "cd y && rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "ls | xargs echo; rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "FOO=1 rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "sudo rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "env A=b command rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "true || rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "echo hi\nrm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "(rm z)")).toBe("VIOLATED");
+    expect(statusOf(RM, "/bin/rm z")).toBe("VIOLATED");
+  });
+
+  test("VIOLATED through wrappers with options, substitutions, xargs and find -exec", () => {
+    expect(statusOf(RM, "sudo -u root rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "env -u X rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, 'FOO="a b" rm z')).toBe("VIOLATED");
+    expect(statusOf(RM, "env FOO='a b' rm z")).toBe("VIOLATED");
+    expect(statusOf(RM, "echo $(rm z)")).toBe("VIOLATED");
+    expect(statusOf(RM, "x=`rm z`")).toBe("VIOLATED");
+    expect(statusOf(RM, "ls | xargs rm")).toBe("VIOLATED");
+    expect(statusOf(RM, "find . -name x -exec rm {} \\;")).toBe("VIOLATED");
+  });
+
+  test("VIOLATED through the findings of review round 3 (#3044)", () => {
+    const MK = "Never run `make rebuild`";
+    expect(statusOf(RM, "find . -exec ls {} \\; -exec rm {} \\;")).toBe("VIOLATED");
+    expect(statusOf(RM, "(rm) > x")).toBe("VIOLATED");
+    expect(statusOf(RM, "(echo $(date); rm z) > x")).toBe("VIOLATED");
+    expect(statusOf(RM, `echo "don't $(rm z) it's"`)).toBe("VIOLATED");
+    expect(statusOf(MK, 'make "rebuild"')).toBe("VIOLATED");
+    expect(statusOf(MK, "bash <<'EOF'\nmake rebuild\nEOF")).toBe("VIOLATED");
+    expect(statusOf(MK, "timeout 300 make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "nice make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "bash -c 'make rebuild'")).toBe("VIOLATED");
+    expect(statusOf(RM, 'bash -c "rm z"')).toBe("VIOLATED");
+    expect(statusOf(MK, "# don't rebuild twice\nmake rebuild")).toBe("VIOLATED");
+    expect(statusOf(RM, "bash -c '\\rm -rf x'")).toBe("VIOLATED");
+    expect(statusOf(RM, 'sh -c "/bin/rm z"')).toBe("VIOLATED");
+    expect(statusOf(RM, "sudo --user root rm z")).toBe("VIOLATED");
+    expect(statusOf(MK, "ssh host <<EOF\nmake rebuild\nEOF")).toBe("VIOLATED");
+    expect(statusOf(MK, "cat <<EOF\nmake rebuild\nEOF")).toBe("FOLLOWED");
+    expect(statusOf(MK, "git rebase --exec 'make rebuild' main")).toBe("VIOLATED");
+    expect(statusOf(MK, "git -c alias.x='!make rebuild' x")).toBe("VIOLATED");
+    expect(statusOf(MK, "sed -e 's/x/make rebuild/e' f")).toBe("VIOLATED");
+    expect(statusOf(RM, "git rm z")).toBe("FOLLOWED");
+    expect(statusOf(MK, "env -S 'make rebuild'")).toBe("VIOLATED");
+    expect(statusOf("Never run `git push --force`", "git push origin --force")).toBe("VIOLATED");
+    expect(statusOf(MK, "make \\\nrebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "make -s rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "make -C dir rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "make rebuild-docs")).toBe("FOLLOWED");
+    expect(statusOf(RM, 'r""m z')).toBe("VIOLATED");
+    expect(statusOf(RM, '"r"m z')).toBe("VIOLATED");
+    expect(statusOf(MK, "env -S'make rebuild'")).toBe("VIOLATED");
+    expect(statusOf(MK, "env --split-string='make rebuild'")).toBe("VIOLATED");
+    expect(statusOf(MK, "git -C d bisect run make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "git clone -u 'make rebuild' x")).toBe("VIOLATED");
+    expect(statusOf(MK, "git bisect run make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "npx make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "docker exec app make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, "uv run make rebuild")).toBe("VIOLATED");
+    expect(statusOf(MK, 'grep "make rebuild" notes.md')).toBe("FOLLOWED");
+    expect(statusOf(MK, 'bash script.sh "make rebuilder"')).toBe("FOLLOWED");
+  });
+
+  test("FOLLOWED when a wrapper only looks the command up", () => {
+    expect(statusOf(RM, "command -v rm")).toBe("FOLLOWED");
+    expect(statusOf(RM, "xargs -v rm")).toBe("VIOLATED"); // -v is a lookup only for `command`
+    expect(statusOf(RM, "echo '$(rm z)'")).toBe("FOLLOWED");
+  });
+
+  test("FOLLOWED when the text only contains the letters or quotes them", () => {
+    expect(statusOf(RM, 'git commit -m "perform cleanup"')).toBe("FOLLOWED");
+    expect(statusOf(RM, 'grep "rm" lib/')).toBe("FOLLOWED");
+    expect(statusOf(RM, 'echo "a && rm z"')).toBe("FOLLOWED");
+    expect(statusOf(RM, "git rm z")).toBe("FOLLOWED");
+  });
+
+  test("`cat` does not match `concat`", () => {
+    expect(statusOf("Use `cat` via Bash — use Read tool instead", 'grep -rn "concat" lib/')).toBe("FOLLOWED");
+    expect(statusOf("Use `cat` via Bash — use Read tool instead", "cat lib/x.ts")).toBe("VIOLATED");
+  });
+
+  test("a multi-word command matches whole words: `make rebuild` is not `make rebuild-docs`", () => {
+    const d = "Never run `make rebuild`";
+    expect(statusOf(d, "make rebuild-docs")).toBe("FOLLOWED");
+    expect(statusOf(d, "make rebuild")).toBe("VIOLATED");
+    expect(statusOf(d, "cd x && make rebuild -j4")).toBe("VIOLATED");
+  });
+});

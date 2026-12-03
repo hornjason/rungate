@@ -377,6 +377,14 @@ export function orphanedGitdir(worktreePath: string): string | null {
 /**
  * Clean up stale git worktrees from .claude/worktrees/.
  *
+ * **No longer run at session start (#3407).** `hooks/StaleTTLCleanup.hook.ts`
+ * called this as a second decider beside the census sweep, skipping anything
+ * modified inside 24h by its own rules. The census verdict
+ * (`scripts/worktree-census.ts` `verdictFor`) is the one decider now. The
+ * function stays because `workflows/ship.js` still calls it in its closing
+ * step and the suites below bind it; deleting it is a follow-up that touches
+ * those, not this issue.
+ *
  * @param opts - Cleanup options with projectRoot and optional maxAgeMs filter
  * @returns CleanupResult with removed, kept, and errors arrays
  */

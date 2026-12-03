@@ -66,6 +66,7 @@ import {
   markerLines,
   type IssueComment,
 } from "../lib/issue-file-overlap";
+import { honouredWithKeptExpedited, scopeNamingLines } from "../lib/work-status";
 import { measureClosedIssues } from "../lib/board-throughput";
 // #1935: the endpoint is resolved, not hard-coded, so this script can be RUN
 // by a test rather than only read. Loopback only — it carries a PAT.
@@ -92,7 +93,8 @@ const READY_COLUMN = "Ready";
 // `number` is selected so the occupancy pass can recognise the ONE card the
 // current event is moving out of Ready (#1905). A scalar, so it costs no
 // page and nothing for BR-19 or BR-46 to weigh.
-// `id` and `issueDependenciesSummary{blockedBy}` are both SCALAR selections —
+// `id`, `assignees{totalCount}` (SC-2831: a claimed card is not named as
+// unplaced) and `issueDependenciesSummary{blockedBy}` are all SCALAR selections —
 // neither takes a `first:`, so BR-46's product is unchanged at 100 × 50 =
 // 5,000, which is **a hundred times** under GitHub's 500,000 ceiling (#1929).
 //
@@ -112,7 +114,7 @@ const BOARD_PAGE_QUERY = `query($p:ID!,$c:String){node(id:$p){... on ProjectV2{i
          id
          fieldValues(first:50){pageInfo{hasNextPage} nodes{
            ... on ProjectV2ItemFieldSingleSelectValue{name field{... on ProjectV2FieldCommon{name}}}}}
-         content{__typename ... on Issue{number state milestone{title} issueDependenciesSummary{blockedBy}}}}}}}}`;
+         content{__typename ... on Issue{number state milestone{title} assignees{totalCount} issueDependenciesSummary{blockedBy}}}}}}}}`;
 
 function arg(name: string): string | null {
   const i = process.argv.indexOf(`--${name}`);
@@ -560,7 +562,7 @@ async function main(): Promise<number> {
   // nothing able to say which was current. `blockedByOpen` is `?? null`,
   // never `?? 0` — a token that cannot see `issueDependenciesSummary` has
   // not read zero blockers, it has not read.
-  const readyIncumbents: (Incumbent & { readonly itemId: string | null })[] = [];
+  const readyIncumbents: (Incumbent & { readonly itemId: string | null; readonly assignees: number | null })[] = [];
   for (;;) {
     for (const n of page.nodes) {
       // **Occupancy counts every card in Ready, issue or not.** The lane's
@@ -617,6 +619,7 @@ async function main(): Promise<number> {
           state: n.content.state ?? null,
           boardStatus: status,
           blockedByOpen: n.content.issueDependenciesSummary?.blockedBy ?? null,
+          assignees: typeof n.content.assignees?.totalCount === "number" ? (n.content.assignees.totalCount as number) : null,
           milestone: n.content.milestone?.title ?? null,
           // Filled from the label pass below, which runs after this walk.
           labels: [],
@@ -1029,17 +1032,34 @@ async function main(): Promise<number> {
   // Ready refills from every placed phase — any milestone `phaseOf` reads —
   // then from unplaced work, and the expedite lane enters from anywhere; which
   // comes first is `readyOrderFor`'s ranking, not a gate. What `inReadyScope`
-  // holds out is counted rather than listed, because a top-up holds every open
-  // issue and the count is what a reader needs. The focus is still printed, as
-  // the phase being worked.
+  // holds out is named, with the label that holds it, and so is each unplaced
+  // card the scope lets in, in the order a run would pull them (SC-2831): a
+  // bare count is a number nobody can act on. A top-up holds every open
+  // issue, so the list can be long, and that is the reading. The focus is
+  // still printed, as the phase being worked.
   const active = activeMilestone(openMilestones, engine.prefix);
   console.log(`  Focus: ${active.why}`);
   const scoped = scopedCandidates(eligible, active, workNext.honoured);
-  if (scoped.outOfScope.length > 0) {
-    console.log(
-      `  ${scoped.outOfScope.length} eligible issue(s) are held out of Ready: they are unplaced and carry ` +
-        "needs-criterion or the status-view label (ADR-035).",
-    );
+  // Named from the movers AND the unplaced cards already in Ready, which
+  // `work-status` names and a movers-only reading did not (SC-2831, #3409).
+  // Selection below still runs over `scoped` — this widens the report only.
+  const namedPool = [
+    ...eligible,
+    // Pickable, as `work-status` reads it: an open issue, unblocked and unclaimed. An
+    // unreadable count (`null`) is not zero, so it is left out rather than named.
+    ...readyIncumbents
+      .filter(c => c.typename === "Issue" && c.state === "OPEN" && c.blockedByOpen === 0 && c.assignees === 0)
+      .map(c => ({
+        number: c.number,
+        milestone: c.milestone,
+        labels: c.labels,
+        dueOn: dueOfNumber.get(c.number) ?? null,
+        unblocks: unblocksOfNumber.get(c.number) ?? null,
+      })),
+  ];
+  const namingHonoured = honouredWithKeptExpedited(workNext.honoured, readyIncumbents, readExpediteLabel(root));
+  for (const line of scopeNamingLines(scopedCandidates(namedPool, active, namingHonoured), engine.prefix, namingHonoured)) {
+    console.log(line);
   }
   // SC-2786: what each in-scope issue names, read from the same body pass —
   // or, where its body names none, from its marked comment (#3250).

@@ -663,7 +663,41 @@ const UNCLAIMED_RATCHET = 150;
 // template and of every review in docs/incidents/ against the spec's layer
 // headings, which no registered pattern expresses; the CRC-F4 describe in
 // test/incident-review.test.ts names it (2026-12-01).
-const CLAIMED_UNBINDABLE = 239;
+// 240: CRC-B1 (#3393) ticked by `sync-sc-status --only CRC-B1` — the reviewer
+// reads the diff against the PR's stated intent, a reading of a generated
+// workflow's step and of banked reviewer draws that no registered pattern
+// expresses; the AC-S8 describe in test/ai-review-rounds-step.test.ts names
+// it, and the ninth-readings describe in test/review-negative-control.test.ts
+// refuses the tick unless an answer-free reading clears #2586's floor
+// (2026-12-01).
+// 241: CRC-B17 (#3111) ticked by `sync-sc-status --only CRC-B17` — the
+// generated AI review tells the review action that the update bot, and no
+// other bot, is allowed, a reading of the generated workflow's `allowed_bots`
+// input that no registered pattern expresses; the CRC-B17 describe in
+// test/ai-review-update-bot.test.ts names it (2026-12-01).
+// 242: CRC-N5 (#3252) ticked by `sync-sc-status --only CRC-N5` — the first
+// scheduled nightly-review run, whose artifact is kept in evals/nightly-review/
+// and read by test/nightly-review-first-run.test.ts; a run is a reading of
+// GitHub's record, which no registered pattern expresses (2026-12-02).
+// 243: SC-2831 (#3409) ticked by `sync-sc-status --only SC-2831` — Ready's
+// three readers name each unplaced card the same way, a reading of what three
+// printed outputs name that no registered pattern expresses; the SC-2831
+// describe in test/board-mirror.test.ts names it (2026-12-02).
+// 244: CRC-B14 (#2923) ticked by `sync-sc-status --only CRC-B14` — a spare
+// reviewer run after one that failed before its first model call, proved by
+// running the generated decide and merge steps; a retry is a behaviour of the
+// generated job that no registered pattern expresses (2026-12-02).
+// 245: SC-2815 (#2892) — the feature-map page's own test claims it; what it
+// proves is a rendered page and a refusal, which no registered pattern
+// expresses (2026-12-02).
+// 246: SC-2816 (#2893) ticked by `sync-sc-status --only SC-2816` — the
+// generated conformity test refuses a stale feature manifest, a reading of what
+// an external adapter prints against the file, which no registered pattern
+// expresses; test/feature-manifest-conformity.test.ts names it (2026-12-02).
+// 247: SC-2825 (#3116) ticked by `sync-sc-status --only SC-2825` — a reading of
+// what each provider's own list says about each pinned id, over lists the
+// tests inject; no registered pattern expresses it (2026-12-02).
+const CLAIMED_UNBINDABLE = 247;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

@@ -66,7 +66,11 @@
  */
 
 import { SPECS_PATH_FILTER } from "../../scripts/specs-changed";
-import { ADR_ACCEPTED_WORKFLOW_FILE, buildMergeTriggerBlock } from "./adr-accepted-workflow";
+import { ADR_ACCEPTED_WORKFLOW_FILE, buildFamilyLoop, buildMergeTriggerBlock } from "./adr-accepted-workflow";
+
+// The loop moved to adr-accepted-workflow.ts (#2895): both generators write it, and
+// this module already imports that one, so the shared code lives there.
+export { buildFamilyLoop };
 import { boardProjectRun } from "./board-project-step";
 
 /** The file this module generates, under `.github/workflows/`. */
@@ -155,29 +159,6 @@ echo "::error::${ADR_ACCEPTED_WORKFLOW_FILE} run(s) $earlier are still unfinishe
 exit 1`;
 }
 
-/**
- * A loop over the families file, one command per family. It reads the file on
- * descriptor 3, so a command inside the loop that reads standard input cannot
- * swallow the families after it. One family's refusal does not stop the next;
- * the step exits red at the end, naming every family that refused.
- */
-export function buildFamilyLoop(version: string, command: (cli: string) => string, what: string): string {
-  const cli = `bunx rungate@${version}`;
-  return `set -uo pipefail
-refused=""
-while IFS=$'\\t' read -r prefix spec <&3; do
-  [ -n "$prefix" ] || continue
-  echo "== $prefix ($spec)"
-  if ! ${command(cli)}; then
-    refused="$refused [$prefix]"
-  fi
-done 3< families.tsv
-if [ -n "$refused" ]; then
-  echo "::error::${what} refused for$refused. Every other family was still run."
-  exit 1
-fi`;
-}
-
 /** The whole `specs-placed.yml` body. */
 export function buildSpecsPlacedWorkflow(opts: SpecsPlacedWorkflowOptions): string {
   const cli = `bunx rungate@${opts.version}`;
@@ -244,7 +225,8 @@ ${indent(SPECS_CHANGED_STEP(cli).join("\n"))}
 # placement table; nothing here names a spec.
 #
 # SC-2780 (ADR-018 Decision 1): a push to main that changes specs/ runs every
-# opted-in family through the engine, with no command typed by hand.
+# opted-in family through the engine, with no command typed by hand. A person
+# can also start it (#3211): a dispatched run does everything, skipping no gate.
 #
 #   plan-issues --families   which specs are on the board, read at run time
 #   plan-spec                each family's milestones
@@ -261,7 +243,13 @@ name: Specs changed — run every opted-in family through the engine
 on:
   push:
     branches: [main]
-    paths: [${JSON.stringify(SPECS_PATH_FILTER)}]${mergeTrigger}
+    paths: [${JSON.stringify(SPECS_PATH_FILTER)}]
+  # #3211: a person starts it from the Actions tab, or \`gh workflow run ${SPECS_PLACED_WORKFLOW_FILE}\`.
+  # When the board needs the engine and nothing can merge, no push touches
+  # specs/ and the engine never runs. A dispatch runs everything: where a merge
+  # gate and a did-specs-change question exist, they ask only a workflow_run.
+  # A dispatch from any ref but main goes red at its first step, as the push trigger is main-only.
+  workflow_dispatch:${mergeTrigger}
 
 permissions:
   contents: read
@@ -274,13 +262,22 @@ permissions:
 # behind the running one, and a cancelled adr-accepted run is a plan that is
 # never placed. The wait step below keeps the two from writing at once.
 concurrency:
-  group: ${SPECS_PLACED_GROUP}
+  # A refused off-main dispatch gets its own group, so it cannot cancel main's pending run.
+  group: ${SPECS_PLACED_GROUP}${'${{ github.event_name == \'workflow_dispatch\' && github.ref != \'refs/heads/main\' && format(\'-{0}\', github.ref) || \'\' }}'}
   cancel-in-progress: false
 
 jobs:
   ${SPECS_PLACED_JOB}:
     runs-on: ${opts.runsOn}
-    steps:${gateStep}${mergeName === null ? "" : `${earlyCheckout}\n${setupBun}\n`}${specsStep}
+    steps:
+      # Red, never skipped: a skipped job reads as success. Every later step needs
+      # an earlier one to have succeeded or reads steps.families.outputs, which a
+      # skipped step leaves empty, so nothing below runs after this fails.
+      - name: Refuse a hand start from any ref but main
+        if: \${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::specs-placed runs from main only; this was started from $GITHUB_REF"
+          exit 1${gateStep}${mergeName === null ? "" : `${earlyCheckout}\n${setupBun}\n`}${specsStep}
       - name: Wait for an earlier ADR placement to finish${stepIf}
         env:
           GH_TOKEN: \${{ github.token }}

@@ -65,11 +65,13 @@ import {
   vertexCiConfig,
   type VertexCiDecision,
   AI_REVIEW_RUNS,
+  AI_REVIEW_ACTION_INVOCATIONS,
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_MERGE_STEP_ID,
 } from "../lib/scaffold/ai-review-step";
 import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_SHA } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION, GOOGLE_AUTH_ACTION_SHA } from "../lib/google-auth-action";
+import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { actionRef } from "../lib/workflow-actions";
 import { declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-version";
 
@@ -108,6 +110,7 @@ function REFS(root: string) {
     checkout: actionRef("actions/checkout"),
     auth: actionRef(GOOGLE_AUTH_ACTION),
     review: actionRef(CLAUDE_CODE_ACTION),
+    updateBot: UPDATE_BOT_LOGIN,
     setupBun: actionRef("oven-sh/setup-bun"),
     uploadArtifact: actionRef("actions/upload-artifact"),
     setupBunWith: setupBunWith(declaredBunVersion(root), "    "),
@@ -252,13 +255,14 @@ describe("AC-1: the job authenticates vertex and runs the review, both SHA-pinne
     const hits = generated()
       .split("\n")
       .filter(l => marker.test(l));
-    // One auth step for the job; each run (#2667) carries its own pinned
-    // action line and use_vertex input. At one run that is the AC's three.
+    // One auth step for the job; each action invocation carries its own
+    // pinned action line and use_vertex input: each run (#2667) and, since
+    // #1481, each verifier. At one invocation that is the AC's three.
     expect(
       hits.length,
       `expected one pinned auth line, and one pinned action line and one use_vertex ` +
-        `input for each of ${AI_REVIEW_RUNS} run(s):\n${hits.join("\n")}`,
-    ).toBe(1 + 2 * AI_REVIEW_RUNS);
+        `input for each of ${AI_REVIEW_ACTION_INVOCATIONS} action invocation(s):\n${hits.join("\n")}`,
+    ).toBe(1 + 2 * AI_REVIEW_ACTION_INVOCATIONS);
   });
 });
 
@@ -309,11 +313,12 @@ describe("AC-2/AC-3: each resolved mode supplies its own repository secret", () 
       const lines = generated()
         .split("\n")
         .filter(l => l.includes(`secrets.${secret}`));
-      // One in the auth step's env:, and one in each run's with: (#2667).
-      // Vertex is not in this list any more — it resolves from ci.vertex, not
-      // from a secret, and the job holds no key at all (#677 AC-15).
+      // One in the auth step's env:, and one in each action invocation's
+      // with: each run (#2667) and each verifier (#1481). Vertex is not in
+      // this list any more — it resolves from ci.vertex, not from a secret,
+      // and the job holds no key at all (#677 AC-15).
       expect(lines.length, `${secret} is read on ${lines.length} lines:\n${lines.join("\n")}`).toBe(
-        1 + AI_REVIEW_RUNS,
+        1 + AI_REVIEW_ACTION_INVOCATIONS,
       );
     }
   });
@@ -371,9 +376,10 @@ describe("AC-6: exactly one pinned model identifier, declared once in the module
     expect(String(run.with?.claude_args ?? ""), "the model is not handed to the action").toContain(
       `--model ${AI_REVIEW_MODEL}`,
     );
-    // Once per run (#2667): each run is handed the model, and nothing else is.
+    // Once per action invocation: each run (#2667) and each verifier (#1481)
+    // is handed the model, and nothing else is.
     const hits = generated().split(AI_REVIEW_MODEL).length - 1;
-    expect(hits, `${AI_REVIEW_MODEL} appears ${hits} times in the generated workflow`).toBe(AI_REVIEW_RUNS);
+    expect(hits, `${AI_REVIEW_MODEL} appears ${hits} times in the generated workflow`).toBe(AI_REVIEW_ACTION_INVOCATIONS);
   });
 
   test("AC-6: the identifier is assigned exactly once in this module", () => {
@@ -595,6 +601,7 @@ describe("CRC-B12: the review action is handed the job's own token, so no Claude
     const doc = Bun.YAML.parse(generated()) as any;
     const perms = doc.jobs?.[AI_REVIEW_JOB]?.permissions ?? doc.permissions;
     expect(perms, "the workflow declares no permissions, so the token would get the repository default").toBeDefined();
-    expect(perms).toEqual({ contents: "read", "id-token": "write", actions: "read", "pull-requests": "write" });
+    // `issues: read` is #3228: the plan-evidence dry run lists the tracker, read-only.
+    expect(perms).toEqual({ contents: "read", "id-token": "write", actions: "read", "pull-requests": "write", issues: "read" });
   });
 });

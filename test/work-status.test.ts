@@ -27,7 +27,7 @@ import {
   readyRefusal,
   readyScopeLines,
   resolveFocus,
-  waitingLines,
+  scopeNamingLines,
 } from "../lib/work-status";
 import {
   NO_WORK_NEXT,
@@ -520,7 +520,9 @@ describe("SC-2822: with no plan written, the goal comes from SUCCESS.md and the 
 
   test("the report prints the goal through goalReading, with SUCCESS.md read from the project root", () => {
     const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
-    expect(script).toMatch(/goalLines\(goalReading\(planSource, "project-state\.json", readSuccessDoc\(ROOT\)\)\)/);
+    // #3188: read once into `goalRead`, which both the text and `--json` render from.
+    expect(script).toMatch(/goalRead = goalReading\(planSource, "project-state\.json", readSuccessDoc\(ROOT\)\)/);
+    expect(script).toMatch(/goalLines\(goalRead\)/);
   });
 });
 
@@ -757,7 +759,7 @@ describe("the script asks the dependencies endpoint, not a search qualifier", ()
         "silently returns a smaller answer that looks like a correct one",
     ).toEqual([]);
     // the per-issue dependency read, interpolated number and all
-    expect(src).toMatch(/restAll\(`repos\/\$\{REPO\}\/issues\/\$\{[^}]+\}\/dependencies\/blocked_by`\)/);
+    expect(src).toMatch(/conditionalList\(\s*`https:\/\/api\.github\.com\/repos\/\$\{REPO\}\/issues\/\$\{[^}]+\}\/dependencies\/blocked_by/);
     // and nothing is left taking a single page. The two single-object reads
     // that used to sit here served the hand-typed agreed order, deleted by
     // #1984; `rest()` stays as the guarded single-object reader.
@@ -1001,7 +1003,9 @@ describe("#1842: the report offers one startable list and it is Ready", () => {
   });
 
   test("an empty Ready lane says so instead of printing nothing", () => {
-    expect(code).toContain("NOTHING IS READY");
+    // #3188: the line moved with the Ready renderer into the shared view module.
+    expect(readFileSync(join(ROOT, "lib/work-status.ts"), "utf-8")).toContain("NOTHING IS READY");
+    expect(code).toContain("readyViewLines(view)");
   });
 });
 
@@ -1994,9 +1998,9 @@ describe("#2965: a board offering no pickable work while open issues are off it 
  * The fixture is row 1a's: every eligible shape of unplaced issue, two held
  * out, one expedited, one placed.
  */
-// Not a claim on the criterion: its text also has board-ready naming each
-// unplaced card, and board-ready prints a count of the held-out ones only
-// (row 1a's choice), so ticking from here would overstate it.
+// Not a claim on the criterion on its own: board-ready's naming is pinned by
+// the row 1c describe below and the row-1a case in board-ready-fanout, so
+// ticking from here would overstate it.
 describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards Ready holds", () => {
   const PREFIX = "Pipeline";
   const card = (
@@ -2056,11 +2060,7 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
     expect(r.drawn.map(x => x.number)).toEqual([1, 2]);
   });
 
-  test("board-mirror says why a card waits, and names an unplaced one it moves", () => {
-    expect(waitingLines([{ number: 12, labels: ["needs-criterion"] }, { number: 13, labels: [STATUS_VIEW_LABEL] }]).join("\n")).toMatch(
-      /#12 .*needs-criterion[\s\S]*#13 .*status-view/,
-    );
-    expect(waitingLines([])).toEqual([]);
+  test("placementCell says why a Ready card is unplaced", () => {
     expect(placementCell("Pipeline Phase 7 — x")).toBe("Pipeline Phase 7 — x");
     expect(placementCell(null)).toBe("unplaced, no milestone");
     expect(placementCell("Focus: hooks")).toBe('unplaced, milestone "Focus: hooks" has no phase');
@@ -2070,13 +2070,68 @@ describe("ADR-035 row 1b: work-status and board-mirror name the unplaced cards R
     const status = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
     const mirror = readFileSync(join(ROOT, "scripts", "board-mirror.ts"), "utf-8");
     expect(status).toContain("readyScopeLines(");
-    expect(mirror).toContain("waitingLines(");
-    expect(mirror).toContain("placementCell(");
+    expect(mirror).toContain("scopeNamingLines(");
+    expect(mirror, "main prints the naming, not only the helper that builds it (#3409)").toContain(
+      "of mirrorNamingLines(writable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(",
+    );
+    // Both print sites, each by its full template: a mutant that prints the raw
+    // milestone at either site no longer contains its own placementCell call.
+    expect(mirror).toContain("(${placementCell(c.item.milestone)}) eligible but held:");
+    expect(mirror).toContain("(${placementCell(c.item.milestone)}; ${c.item.blockedByOpen} open of");
     expect(status).not.toContain("Ready never draws them");
     expect(mirror).not.toContain("wait because no phase milestone places them");
     expect(mirror).not.toContain("and in a placed phase (SC-2741)");
     const guide = readFileSync(join(ROOT, "docs", "guides", "HOW-WORK-FLOWS.md"), "utf-8");
     expect(guide).not.toContain("An issue with no phase milestone is never Ready");
     expect(guide).toContain("ADR-035");
+  });
+});
+
+describe("ADR-035 row 1c: board-ready names each unplaced card Ready would pull, through the one builder", () => {
+  const PREFIX = "Pipeline";
+  const card = (number: number, milestone: string | null, labels: string[] = [], dueOn: string | null = null): Rankable => ({
+    number,
+    milestone,
+    labels,
+    dueOn,
+    unblocks: null,
+  });
+  const FIXTURE: Rankable[] = [
+    card(10, "Pipeline Phase 7 — nothing is hand-run"),
+    card(11, null),
+    card(12, null, ["needs-criterion"]),
+    card(13, null, [STATUS_VIEW_LABEL]),
+    card(14, "Focus: hooks", [], "2026-12-10T08:00:00Z"),
+    card(15, "Backlog tidy"),
+  ];
+  const NONE = new Set<number>();
+  const scoped = scopedCandidates(FIXTURE, activeMilestone(FIXTURE, PREFIX), NONE);
+  const text = scopeNamingLines(scoped, PREFIX, NONE).join("\n");
+
+  test("each unplaced card is named, dated milestone first, and the placed card is not", () => {
+    expect(text).toMatch(/#14 #11 #15\b/);
+    expect(text).not.toMatch(/#10\b/);
+  });
+
+  test("each held-out card is named with its label, not counted", () => {
+    expect(text).toContain("#12 (needs-criterion)");
+    expect(text).toContain(`#13 (${STATUS_VIEW_LABEL})`);
+  });
+
+  test("a board with nothing unplaced and nothing held out prints nothing", () => {
+    const placed = [card(1, "Pipeline Phase 7 — x")];
+    expect(scopeNamingLines(scopedCandidates(placed, activeMilestone(placed, PREFIX), NONE), PREFIX, NONE)).toEqual([]);
+  });
+
+  test("work-status prints the two naming lines in the shared format (one builder, one population)", () => {
+    const viaStatus = readyScopeLines(FIXTURE, activeMilestone(FIXTURE, PREFIX), PREFIX, NONE, FIXTURE.length).lines;
+    expect(viaStatus.join("\n")).toContain(text);
+  });
+
+  test("scripts/board-ready.ts prints through scopeNamingLines, and no longer only a count", () => {
+    const code = readFileSync(join(ROOT, "scripts", "board-ready.ts"), "utf-8");
+    expect(code).toContain("scopeNamingLines(scopedCandidates(namedPool,");
+    expect(code, "the movers AND the unplaced cards already in Ready are what it names (#3409)").toContain("...readyIncumbents");
+    expect(code).not.toMatch(/eligible issue\(s\) are held out of Ready/);
   });
 });

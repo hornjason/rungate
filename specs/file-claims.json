@@ -490,6 +490,15 @@
       "issue": 3257
     },
     {
+      "owner": "w/3334-rg-w59",
+      "paths": [
+        "docs/adr/ADR-032-codeql-is-the-separate-security-pass.md",
+        "lib/scaffold/security-review-workflow.ts",
+        "test/security-review-workflow.test.ts"
+      ],
+      "issue": 3334
+    },
+    {
       "owner": "w/3244-rg-w58",
       "paths": [
         "test/distribution-contents-refusal.test.ts",
@@ -739,6 +748,15 @@
       "issue": 3354
     },
     {
+      "owner": "w/3385-rg-w83",
+      "paths": [
+        ".github/workflows/status-issue.yml",
+        "test/status-issue-workflow.test.ts",
+        "scripts/status-view.ts"
+      ],
+      "issue": 3385
+    },
+    {
       "owner": "w/3367-rg-w82",
       "paths": [
         "lib/board-ready-fanout.ts",
@@ -746,6 +764,24 @@
         "scripts/board-ready.ts"
       ],
       "issue": 3367
+    },
+    {
+      "owner": "w/3351-rg-w86",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 3351
+    },
+    {
+      "owner": "w/3393-rg-w90",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ticked-sc-cover.test.ts",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3393
     },
     {
       "owner": "w/3392-rg-w91",
@@ -759,6 +795,29 @@
       "issue": 3392
     },
     {
+      "owner": "w/3366-rg-w88",
+      "paths": [
+        "scripts/board-ready.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+      ],
+      "issue": 3366
+    },
+    {
+      "owner": "w/3111-rg-w85",
+      "paths": [
+        "lib/github.ts",
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/steps.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-update-bot.test.ts"
+      ],
+      "issue": 3111
+    },
+    {
       "owner": "w/3365-rg-w87",
       "paths": [
         "lib/review-ledger-collect.ts",
@@ -767,6 +826,14 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3365
+    },
+    {
+      "owner": "w/3369-rg-w93",
+      "paths": [
+        ".github/CODEOWNERS",
+        "test/codeowners-adr.test.ts"
+      ],
+      "issue": 3369
     },
     {
       "owner": "w/3386-rg-w92",
@@ -790,6 +857,308 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3358
+    },
+    {
+      "owner": "w/3407-rg-w103",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "scripts/worktree-sweep.ts",
+        "lib/worktree-cleanup.ts",
+        "hooks/StaleTTLCleanup.hook.ts",
+        "evals/ai-review-control/README.md",
+        "test/worktree-census.test.ts",
+        "test/worktree-sweep.test.ts",
+        "lib/worktree-landed.ts",
+        "test/worktree-landed.test.ts",
+        "test/scratch-cleanup.test.ts"
+      ],
+      "issue": 3407
+    },
+    {
+      "owner": "w/3347-rg-w96",
+      "paths": [
+        "scripts/check-distribution-currency.ts",
+        ".github/workflows/release.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3347
+    },
+    {
+      "owner": "w/3142-rg-w107",
+      "paths": [
+        "lib/review-circuit-breaker.ts",
+        "test/review-circuit-breaker.test.ts"
+      ],
+      "issue": 3142
+    },
+    {
+      "owner": "w/3252-rg-w101",
+      "paths": [
+        "evals/nightly-review/first-scheduled-run.json",
+        "evals/nightly-review/first-scheduled-run-findings.json",
+        "evals/nightly-review/first-scheduled-run-files.txt",
+        "test/nightly-review-first-run.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3252
+    },
+    {
+      "owner": "w/3228-rg-w102",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-plan-evidence.test.ts"
+      ],
+      "issue": 3228
+    },
+    {
+      "owner": "w/2892-rg-w115",
+      "paths": [
+        "scripts/feature-map.ts",
+        "templates/feature-map.html",
+        "lib/cli-commands.ts",
+        "package.json",
+        "test/feature-map.test.ts"
+      ],
+      "issue": 2892
+    },
+    {
+      "owner": "w/3423-rg-w114",
+      "paths": [
+        "scripts/hand-edits.ts",
+        "test/hand-edits-script.test.ts",
+        "lib/hand-edits.ts",
+        "test/hand-edits.test.ts"
+      ],
+      "issue": 3423
+    },
+    {
+      "owner": "w/2923-rg-w110",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/ai-review-drafts.ts",
+        "test/ai-review-drafts-merge.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2923
+    },
+    {
+      "owner": "w/1481-rg-w111",
+      "paths": [
+        ".github/workflows/ai-review.yml",
+        "lib/scaffold/ai-review-step.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/action-pin-parity.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-model-alias.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/ai-review-verifier-group.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/crc-b4-ballot-wiring.test.ts",
+        "test/ai-review-workflow-size.test.ts"
+      ],
+      "issue": 1481
+    },
+    {
+      "owner": "w/3409-rg-w109",
+      "paths": [
+        "scripts/board-mirror.ts",
+        "scripts/board-ready.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/board-mirror.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3409
+    },
+    {
+      "owner": "w/2893-rg-w124",
+      "paths": [
+        "lib/conformity.ts",
+        "test/feature-manifest-conformity.test.ts",
+        "lib/route-scan.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-conformity.test.ts"
+      ],
+      "issue": 2893
+    },
+    {
+      "owner": "w/3044-rg-w119",
+      "paths": [
+        "lib/transcript-checker.ts",
+        "lib/top-level-cd.ts",
+        "test/transcript-checker.test.ts"
+      ],
+      "issue": 3044
+    },
+    {
+      "owner": "w/2942-rg-w117",
+      "paths": [
+        "workflows/ship.js",
+        "workflows/ship.run.js",
+        "lib/interpreters.ts",
+        "lib/bash-write-guard.ts",
+        "lib/test-case-bodies.ts",
+        "hooks/TopLevelCdGuard.hook.ts",
+        "test/retired-names.test.ts",
+        "test/compliance-report.test.ts",
+        "test/unit/hill-climb-receipt.test.ts"
+      ],
+      "issue": 2942
+    },
+    {
+      "owner": "w/3224-rg-w113",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        "test/criterion-label-workflow.test.ts",
+        ".github/workflows/criterion-label.yml"
+      ],
+      "issue": 3224
+    },
+    {
+      "owner": "w/3051-rg-w120",
+      "paths": [
+        "lib/top-level-cd.ts",
+        "test/top-level-cd.test.ts"
+      ],
+      "issue": 3051
+    },
+    {
+      "owner": "w/2990-rg-w118",
+      "paths": [
+        "lib/compliance.ts",
+        "test/instruction-compliance.test.ts"
+      ],
+      "issue": 2990
+    },
+    {
+      "owner": "w/2895-rg-w116",
+      "paths": [
+        "lib/scaffold/adr-accepted-workflow.ts",
+        "lib/scaffold/specs-placed-workflow.ts",
+        "test/adr-accepted-workflow.test.ts",
+        ".github/workflows/adr-accepted.yml",
+        "templates/process/adr-template.md",
+        "docs/adr/TEMPLATE.md"
+      ],
+      "issue": 2895
+    },
+    {
+      "owner": "w/3071-rg-w126",
+      "paths": [
+        "docs/adr/ADR-039-package-boundaries-from-evidence.md",
+        "docs/adr/ADR-039-flow.html",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "specs/sc-reservations.json",
+        "test/behavioral-cache.test.ts",
+        "test/create-sc-deferral-bank.test.ts",
+        ".claude/spec-deferral-ratchet.json"
+      ],
+      "issue": 3071
+    },
+    {
+      "owner": "w/3426-rg-w130",
+      "paths": [
+        "docs/adr/ADR-040-crc-f5-breaker-waits-on-an-approval-path.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3426
+    },
+    {
+      "owner": "w/3447-rg-w132",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3447
+    },
+    {
+      "owner": "w/3441-rg-w128",
+      "paths": [
+        "lib/finding-jury.ts",
+        "test/finding-jury.test.ts"
+      ],
+      "issue": 3441
+    },
+    {
+      "owner": "w/3446-rg-w136",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-identifier-precheck.test.ts"
+      ],
+      "issue": 3446
+    },
+    {
+      "owner": "w/3116-rg-w138",
+      "paths": [
+        "lib/model-pins.ts",
+        "lib/intake-sources.ts",
+        "test/model-pins.test.ts",
+        "scripts/intake.ts",
+        "test/intake-sources.test.ts"
+      ],
+      "issue": 3116
+    },
+    {
+      "owner": "w/3188-rg-w143",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-json.test.ts",
+        "test/work-status.test.ts"
+      ],
+      "issue": 3188
+    },
+    {
+      "owner": "w/3448-rg-w133",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-untrusted-restore.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3448
+    },
+    {
+      "owner": "w/3272-rg-w148",
+      "paths": [
+        "evals/ai-review-control/run.ts",
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/README.md"
+      ],
+      "issue": 3272
+    },
+    {
+      "owner": "w/3211-rg-w145",
+      "paths": [
+        "lib/scaffold/specs-placed-workflow.ts",
+        ".github/workflows/specs-placed.yml",
+        "test/specs-placed-workflow.test.ts"
+      ],
+      "issue": 3211
+    },
+    {
+      "owner": "w/3204-rg-w155",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-ready-order.test.ts"
+      ],
+      "issue": 3204
     }
   ]
 }

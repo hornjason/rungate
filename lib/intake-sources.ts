@@ -85,6 +85,7 @@ import { join } from "path";
 import { contentHash } from "./content-hash";
 import type { EvidenceCandidate, FailureIntakeReading } from "./failure-intake";
 import { mineFixCommits } from "./failure-intake";
+import { readModelPins, type ModelPinsReading, type Provider, type ProviderList } from "./model-pins";
 import { workStoreRoot } from "./paths";
 
 /**
@@ -107,6 +108,10 @@ export interface IntakeContext {
   projectRoot: string;
   /** The run store root — `lib/paths.ts` owns the default. */
   workStore: string;
+  /** Credentials a source may use. Defaults to `process.env`; a test sets `{}` so this machine's do not leak in. */
+  env?: Record<string, string | undefined>;
+  /** Provider model lists already read, for `model-pins`. A provider present here is not fetched. */
+  modelLists?: Partial<Record<Provider, ProviderList>>;
 }
 
 /**
@@ -310,6 +315,32 @@ export function mineGateRefusals(workStore: string): FailureIntakeReading {
   };
 }
 
+// ── The model-pins source (#3116, SC-2825) ───────────────────────────────
+
+const modelPinDetails = new WeakMap<object, ModelPinsReading>();
+
+/**
+ * The per-id reading behind a `model-pins` source reading, for the CLI to
+ * print. `FailureIntakeReading` has no place for it, and a second read would
+ * be a second round of provider calls.
+ */
+export function modelPinsDetail(reading: FailureIntakeReading): ModelPinsReading | undefined {
+  return modelPinDetails.get(reading);
+}
+
+function readModelPinsSource(ctx: IntakeContext): FailureIntakeReading {
+  const detail = readModelPins({ projectRoot: ctx.projectRoot, env: ctx.env, lists: ctx.modelLists });
+  const reading: FailureIntakeReading = {
+    reading: detail.reading,
+    unmeasuredReasons: detail.unmeasuredReasons,
+    // Units read: the sites found. Pins are not failures, so there are no candidates.
+    commitsScanned: detail.pins.reduce((n, p) => n + p.sites.length, 0),
+    candidates: [],
+  };
+  modelPinDetails.set(reading, detail);
+  return reading;
+}
+
 // ── The registry ─────────────────────────────────────────────────────────
 
 /**
@@ -332,6 +363,13 @@ export const INTAKE_SOURCES: readonly IntakeSource[] = [
     precondition: (ctx) =>
       existsSync(ctx.workStore) ? null : `no run store at ${ctx.workStore}`,
     read: (ctx) => mineGateRefusals(ctx.workStore),
+  },
+  {
+    id: "model-pins",
+    needs: "a git repository, and per provider with a pinned id, a credential to read its model list",
+    precondition: (ctx) =>
+      existsSync(join(ctx.projectRoot, ".git")) ? null : "no git repository at the project root",
+    read: readModelPinsSource,
   },
 ];
 
