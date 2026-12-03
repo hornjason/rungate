@@ -219,7 +219,7 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/intake.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Advisory — a reading never fails the run; add your own jobs alongside the generated `fix-commit-intake` and `dependency-read` jobs",
+    customize: "Add your own jobs alongside the generated `fix-commit-intake` and `dependency-read` jobs; a reading's UNMEASURED never fails the run, but the weekly job's last step reds it when the merged-update window could not be read",
     avoid: "Don't edit the generated `fix-commit-intake` or `dependency-read` jobs, and don't drop `fetch-depth: 0` — a shallow clone reads UNMEASURED",
   },
   {

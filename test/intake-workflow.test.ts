@@ -235,6 +235,14 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
       expect(r.out).toMatch(/::warning::UNMEASURED — the bun-audit reading/);
     });
 
+    test("an exit-0 reading that prints nothing is UNMEASURED, never an empty block read as clean", () => {
+      const r = exec(buildDependencyReadingsScript("9.9.9"), { bunx: "exit 0" });
+      expect(r.status).toBe(0);
+      expect(r.read("bun-audit.txt")).toContain("bun-audit: UNMEASURED — the command exited 0 and printed nothing");
+      expect(r.read("model-pins.txt")).toContain("model-pins: UNMEASURED");
+      expect(r.out).toMatch(/::warning::UNMEASURED — the bun-audit reading/);
+    });
+
     test("a MEASURED reading is printed and raises no warning — the control", () => {
       const r = exec(buildDependencyReadingsScript("9.9.9"), { bunx: `echo "reading: MEASURED — 0 advisories"` });
       expect(r.status).toBe(0);
@@ -266,10 +274,12 @@ esac`;
       expect(r.calls, "a run list with no --event would see push runs").not.toMatch(/run list --workflow intake.yml --status/);
     });
 
-    test("with no earlier run the window is seven days, and says so", () => {
+    test("with no earlier run the window is thirty days, and says so", () => {
       const r = exec(buildDependencyInputsScript("renovate[bot]"), { gh: `case "$*" in *"pr list"*|*"issue list"*) echo '[]';; esac` });
       expect(r.status).toBe(0);
-      expect(r.read("since.txt")).toMatch(/^since: \d{4}-\d\d-\d\dT/);
+      expect(r.read("since.txt")).toMatch(/^since: \d{4}-\d\d-\d\dT\S+ \(no earlier successful run: the window is the last 30 days\)/);
+      const days = (Date.now() - Date.parse(r.read("since.txt").split(" ")[1]!)) / 86_400_000;
+      expect(days, "a window of one cadence would skip a week a red run never read").toBeGreaterThan(29);
     });
 
     test("with a Dashboard the inputs step records its number and body", () => {

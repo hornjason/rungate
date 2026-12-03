@@ -1,4 +1,4 @@
-# generated-sha: a2e895ec688ed572
+# generated-sha: 76de63d243f42e64
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -86,6 +86,9 @@ jobs:
           if ! bunx rungate@0.8.51 intake --source model-pins > "$dir/model-pins.txt" 2>&1; then
             printf '%s\n' "model-pins: UNMEASURED — the command exited non-zero; its output is above" >> "$dir/model-pins.txt"
           fi
+          if [ ! -s "$dir/model-pins.txt" ]; then
+            printf '%s\n' "model-pins: UNMEASURED — the command exited 0 and printed nothing" >> "$dir/model-pins.txt"
+          fi
           cat "$dir/model-pins.txt"
           case "$(cat "$dir/model-pins.txt")" in
             *UNMEASURED*)
@@ -94,6 +97,9 @@ jobs:
           esac
           if ! bunx rungate@0.8.51 intake --source bun-audit > "$dir/bun-audit.txt" 2>&1; then
             printf '%s\n' "bun-audit: UNMEASURED — the command exited non-zero; its output is above" >> "$dir/bun-audit.txt"
+          fi
+          if [ ! -s "$dir/bun-audit.txt" ]; then
+            printf '%s\n' "bun-audit: UNMEASURED — the command exited 0 and printed nothing" >> "$dir/bun-audit.txt"
           fi
           cat "$dir/bun-audit.txt"
           case "$(cat "$dir/bun-audit.txt")" in
@@ -120,9 +126,13 @@ jobs:
           done
           since=$(printf '%s\n' $runs | sort | tail -1)
           if [ -z "$since" ]; then
-            since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)
+            # No successful scheduled or dispatched run has been seen: reach back past a
+            # few red weeks, not one cadence, and say so in the reading.
+            since=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-30d +%Y-%m-%dT%H:%M:%SZ)
+            echo "since: $since (no earlier successful run: the window is the last 30 days)" > "$dir/since.txt"
+          else
+            echo "since: $since" > "$dir/since.txt"
           fi
-          echo "since: $since" > "$dir/since.txt"
           if gh pr list --state merged --author "app/renovate" --search "merged:>=$since" --limit 1000 \
               --json number,title,body,mergedAt > "$dir/merged-updates.json"; then
             echo "merged update pull requests since $since: $(jq length "$dir/merged-updates.json")"

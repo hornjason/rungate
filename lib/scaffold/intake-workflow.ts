@@ -90,6 +90,9 @@ export function buildDependencyReadingsScript(version: string): string {
   const reading = (source: string, file: string) => `if ! bunx rungate@${version} ${INTAKE_COMMAND} --source ${source} > "$dir/${file}" 2>&1; then
   printf '%s\\n' "${UNMEASURED_LINE(source, "the command exited non-zero; its output is above")}" >> "$dir/${file}"
 fi
+if [ ! -s "$dir/${file}" ]; then
+  printf '%s\\n' "${UNMEASURED_LINE(source, "the command exited 0 and printed nothing")}" >> "$dir/${file}"
+fi
 cat "$dir/${file}"
 case "$(cat "$dir/${file}")" in
   *UNMEASURED*)
@@ -104,7 +107,7 @@ ${reading("model-pins", "model-pins.txt")}${reading("bun-audit", "bun-audit.txt"
 
 /**
  * Step 2 body: the release notes. Merged update pull requests since the last
- * successful scheduled or dispatched run of this workflow (seven days when there is none),
+ * successful scheduled or dispatched run of this workflow (thirty days when there is none),
  * and the Dependency Dashboard, whose number it records for the comment and whose
  * body it keeps in dashboard.md for the release-note reader that follows (#3550);
  * nothing in this job reads the majors list yet. Reads go through `gh` with the job's GITHUB_TOKEN; a read
@@ -127,9 +130,13 @@ for ev in schedule workflow_dispatch; do
 done
 since=$(printf '%s\\n' $runs | sort | tail -1)
 if [ -z "$since" ]; then
-  since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)
+  # No successful scheduled or dispatched run has been seen: reach back past a
+  # few red weeks, not one cadence, and say so in the reading.
+  since=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-30d +%Y-%m-%dT%H:%M:%SZ)
+  echo "since: $since (no earlier successful run: the window is the last 30 days)" > "$dir/since.txt"
+else
+  echo "since: $since" > "$dir/since.txt"
 fi
-echo "since: $since" > "$dir/since.txt"
 if gh pr list --state merged --author "${author}" --search "merged:>=$since" --limit 1000 \\
     --json number,title,body,mergedAt > "$dir/merged-updates.json"; then
   echo "merged update pull requests since $since: $(jq length "$dir/merged-updates.json")"
