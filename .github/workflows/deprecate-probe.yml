@@ -1,6 +1,7 @@
 # Not managed by rungate. One reading of whether the `deprecate` job in
-# release.yml can actually deprecate (CRC-M15, #3491): that job has never run
-# against the live registry, and `NPM_DEPRECATE_TOKEN`'s auth was never probed.
+# release.yml can actually deprecate (CRC-M15, #3491). Run 47112080257 (#3506)
+# probed `NPM_DEPRECATE_TOKEN`'s auth; the deprecate job itself has still not run
+# end to end against the live registry on a mismatched package.
 #
 # It makes the same call the release's deprecate job makes, re-sending the
 # message the version ALREADY carries (empty when it has none: npm reads an

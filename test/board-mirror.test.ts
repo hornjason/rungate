@@ -63,16 +63,20 @@ import {
   READY,
   REFUSAL_EXIT,
   main as boardMirrorMain,
+  isOurs,
+  mayWriteChange,
   parseRepo,
   queueLabelRepairs,
   queueLabelRun,
   queueFamilies,
+  readReadyFileClaims,
   readyPopulation,
   scopeDemotions,
   mirrorNamingLines,
   splitReadyChanges,
 } from "../scripts/board-mirror";
 import { NEEDS_CRITERION_LABEL } from "../lib/board-mirror";
+import { FILES_MARKER } from "../lib/issue-file-overlap";
 import { NO_WORK_NEXT, activeMilestone, readyOrderFor } from "../lib/board-ready-rule";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -944,13 +948,14 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(readyWritable.map(x => x.item.number)).toEqual([1, 3]);
     expect(heldByCap.map(x => x.item.number)).toEqual([5, 9]);
   });
 
   test("a full lane promotes nothing", () => {
-    const { readyWritable, heldByCap } = splitReadyChanges([promote(1), promote(2)], 2, 2, "Zqengine", null, FOCUS0);
+    const { readyWritable, heldByCap } = splitReadyChanges([promote(1), promote(2)], 2, 2, "Zqengine", null, FOCUS0, null);
     expect(readyWritable).toEqual([]);
     expect(heldByCap.map(x => x.item.number)).toEqual([1, 2]);
   });
@@ -967,6 +972,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(
       readyWritable.map(x => x.item.number).sort(),
@@ -986,6 +992,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(readyWritable.map(x => x.item.number)).toEqual([7]);
     expect(heldByCap.map(x => x.item.number)).toEqual([1, 2]);
@@ -1000,6 +1007,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       activeMilestone([{ milestone: "Zqengine Phase 2" }], "Zqengine"),
+      null,
     );
     expect(
       readyWritable.map(x => x.item.number),
@@ -1014,7 +1022,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
   // re-derived subset writes them backwards. (Both sit in the focus since
   // SC-2741, so age is the rank that differs.)
   test("the promotions are written in RANKED order, not in board order", () => {
-    const { readyWritable } = splitReadyChanges([c(2, 0, "Ready"), c(1, 0, "Ready")], 2, 0, "Zqengine", null, FOCUS0);
+    const { readyWritable } = splitReadyChanges([c(2, 0, "Ready"), c(1, 0, "Ready")], 2, 0, "Zqengine", null, FOCUS0, null);
     expect(
       readyWritable.map(x => x.item.number),
       "membership can be right while the sequence is wrong, and the log then " +
@@ -1032,6 +1040,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(readyWritable.map(x => x.item.number), "phase 7 is placed work, ranked after phase 0").toEqual([1, 2]);
     expect(heldByCap, "a waiting card reported as held by the cap is a lie about the lane").toEqual([]);
@@ -1049,6 +1058,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(
       readyWritable.map(x => x.item.number),
@@ -1070,6 +1080,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(
       readyWritable.map(x => x.item.number),
@@ -1586,5 +1597,240 @@ describe("SC-2831 (#3409): board-mirror --ready names an unplaced card already i
 
   test("a held-out card is named with its label", () => {
     expect(lines([item(9, "Ready", { labels: [NEEDS_CRITERION_LABEL] })])).toContain(`#9 (${NEEDS_CRITERION_LABEL})`);
+  });
+});
+
+// ── #3283: `board-mirror --ready` seats nobody onto a file somebody holds ────
+//
+// The writer called `selectReady` with no claims, so it could promote beside
+// an in-progress issue or an open pull request on the same file, which
+// `board-ready` refuses. Held fixed: one Backlog candidate #101 naming
+// lib/a.ts, a depth with room. What varies is who holds lib/a.ts.
+describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file claims", () => {
+  const body = (...files: string[]) => `## Files this will change\n\n${files.map(f => `- \`${f}\``).join("\n")}\n`;
+  const REPO = { owner: "o", name: "n" };
+  type FakeIssue = { number: number; body: string; assignees?: number | null; comments?: number };
+  const fakeRead = (opts: {
+    prs?: { number: number; files: string[]; truncated?: boolean }[];
+    issues: FakeIssue[];
+    comments?: Record<number, object[]>;
+    failIssues?: boolean;
+  }) => ({
+    graphql: async (q: string) => {
+      if (q.includes("pullRequests(")) {
+        return {
+          repository: {
+            pullRequests: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: (opts.prs ?? []).map(p => ({
+                number: p.number,
+                files: { pageInfo: { hasNextPage: p.truncated === true }, nodes: p.files.map(path => ({ path })) },
+              })),
+            },
+          },
+        };
+      }
+      if (opts.failIssues) throw new Error("HTTP 502");
+      return {
+        repository: {
+          issues: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: opts.issues.map(i => ({
+              number: i.number,
+              body: i.body,
+              assignees: { totalCount: i.assignees === undefined ? 0 : i.assignees },
+              comments: { totalCount: i.comments ?? 0 },
+            })),
+          },
+        },
+      };
+    },
+    comments: async (n: number) => (opts.comments?.[n] ?? []) as any[],
+  });
+  const candidate = {
+    item: { number: 101, milestone: "Zqengine Phase 6", labels: [] as string[], status: "Backlog" },
+    to: READY,
+  };
+  const active = activeMilestone([{ milestone: "Zqengine Phase 6" }], "Zqengine");
+  const split = (claims: Parameters<typeof splitReadyChanges>[6]) =>
+    splitReadyChanges([candidate], 2, 0, "Zqengine", null, active, claims);
+
+  async function claimsFor(opts: Parameters<typeof fakeRead>[0], incumbents: number[] = []) {
+    const r = await readReadyFileClaims(fakeRead(opts), REPO, { candidates: [101], readyIncumbents: incumbents });
+    if ("unmeasured" in r) throw new Error(`unexpected refusal: ${r.unmeasured}`);
+    return r.claims;
+  }
+
+  test("control: nobody holds lib/a.ts, so the candidate is promoted", async () => {
+    const claims = await claimsFor({ issues: [{ number: 101, body: body("lib/a.ts") }] });
+    expect(split(claims).readyWritable.map(c => c.item.number)).toEqual([101]);
+  });
+
+  test("an in-progress (assigned) issue naming the same file stops the promotion, and the skip names its holder", async () => {
+    const claims = await claimsFor({
+      issues: [
+        { number: 101, body: body("lib/a.ts") },
+        { number: 90, body: body("lib/a.ts"), assignees: 1 },
+      ],
+    });
+    const out = split(claims);
+    expect(out.readyWritable).toEqual([]);
+    expect(out.heldByCap).toEqual([]);
+    expect(out.selection.skipped).toEqual([{ number: 101, file: "lib/a.ts", holder: "#90 (in progress)" }]);
+  });
+
+  test("an open pull request changing the same file stops the promotion", async () => {
+    const claims = await claimsFor({
+      prs: [{ number: 300, files: ["lib/a.ts"] }],
+      issues: [{ number: 101, body: body("lib/a.ts") }],
+    });
+    expect(split(claims).selection.skipped[0]?.holder).toBe("PR #300");
+    expect(split(claims).readyWritable).toEqual([]);
+  });
+
+  test("a card that stays in Ready holds its files", async () => {
+    const claims = await claimsFor(
+      { issues: [{ number: 101, body: body("lib/a.ts") }, { number: 95, body: body("lib/a.ts") }] },
+      [95],
+    );
+    expect(split(claims).selection.skipped[0]?.holder).toBe("#95 (in Ready)");
+  });
+
+  test("an assignee count that could not be read holds the issue's files", async () => {
+    const claims = await claimsFor({
+      issues: [{ number: 101, body: body("lib/a.ts") }, { number: 90, body: body("lib/a.ts"), assignees: null }],
+    });
+    expect(split(claims).readyWritable).toEqual([]);
+  });
+
+  test("a trusted rungate:files comment names the files of an issue whose body names none", async () => {
+    const claims = await claimsFor({
+      issues: [
+        { number: 101, body: body("lib/a.ts") },
+        { number: 90, body: "## Files this will change\n\nNot named yet.\n", assignees: 1, comments: 1 },
+      ],
+      comments: {
+        90: [{ body: `${FILES_MARKER}\n- \`lib/a.ts\`\n`, author_association: "OWNER", user: { login: "x", type: "User" } }],
+      },
+    });
+    expect(split(claims).selection.skipped[0]?.holder).toBe("#90 (in progress)");
+  });
+
+  test("a failed read is UNMEASURED, never an empty claim set", async () => {
+    const r = await readReadyFileClaims(
+      fakeRead({ issues: [{ number: 101, body: body("lib/a.ts") }], failIssues: true }),
+      REPO,
+      { candidates: [101], readyIncumbents: [] },
+    );
+    expect(r).toEqual({ unmeasured: "HTTP 502" });
+    const noPrs = await readReadyFileClaims(
+      { graphql: async () => ({ repository: null }), comments: async () => [] },
+      REPO,
+      { candidates: [101], readyIncumbents: [] },
+    );
+    expect("unmeasured" in noPrs).toBe(true);
+  });
+
+  test("a pull request cut at 100 files, or a candidate absent from the --repo read, is UNMEASURED", async () => {
+    const cut = await readReadyFileClaims(
+      fakeRead({ prs: [{ number: 300, files: ["lib/z.ts"], truncated: true }], issues: [{ number: 101, body: body("lib/a.ts") }] }),
+      REPO,
+      { candidates: [101], readyIncumbents: [] },
+    );
+    expect(cut).toEqual({ unmeasured: expect.stringContaining("PR #300 changes more than 100 files") });
+    const absent = await readReadyFileClaims(
+      fakeRead({ issues: [{ number: 101, body: body("lib/a.ts") }] }),
+      REPO,
+      { candidates: [101], readyIncumbents: [77] },
+    );
+    expect(absent).toEqual({ unmeasured: expect.stringContaining("#77 not among o/n's open issues") });
+  });
+
+  test("mutant: passing null claims promotes beside the holder — what this feature removes", async () => {
+    const claims = await claimsFor({
+      issues: [{ number: 101, body: body("lib/a.ts") }, { number: 90, body: body("lib/a.ts"), assignees: 1 }],
+    });
+    expect(split(claims).readyWritable).toEqual([]);
+    expect(split(null).readyWritable.map(c => c.item.number)).toEqual([101]);
+  });
+
+  test("a card from another repository is never promoted or held by its bare number", () => {
+    const repo = { owner: "Hornjason", name: "Rungate" };
+    expect(isOurs({ repository: "hornjason/rungate" }, repo, true)).toBe(true);
+    expect(isOurs({ repository: "o/other" }, repo, true)).toBe(false);
+    expect(isOurs({ repository: null }, repo, true)).toBe(false);
+    expect(isOurs({}, repo, true)).toBe(false);
+    // Without --ready or --repo the guard stands down.
+    expect(isOurs({ repository: "o/other" }, repo, false)).toBe(true);
+    expect(isOurs({ repository: "o/other" }, null, true)).toBe(true);
+    // The write filter itself: a foreign Backlog card is not promoted by number.
+    const card = (repository: string) => ({ item: { status: BACKLOG, assignees: 0, repository }, to: READY });
+    expect(mayWriteChange(card("hornjason/rungate"), repo, true)).toBe(true);
+    expect(mayWriteChange(card("o/other"), repo, true)).toBe(false);
+    expect(mayWriteChange({ ...card("o/other"), to: BACKLOG }, repo, true)).toBe(true);
+    expect(mayWriteChange({ item: { ...card("hornjason/rungate").item, assignees: 1 }, to: READY }, repo, true)).toBe(false);
+    // main routes both the promotion and the incumbent filter through them.
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
+    expect(src).toContain("mayWriteChange(c, repo, values.ready === true)");
+    expect(src).toContain("isOurs(i, repo, values.ready === true)");
+    // eligible is the mayWrite-filtered set, and the skipped set is its complement.
+    expect(src).toMatch(/const eligible = readyChanges\.filter\(mayWrite\);/);
+    expect(src).toMatch(/const readySkipped = readyChanges\.filter\(c => !mayWrite\(c\)\);/);
+  });
+
+  test("the --json payload names a candidate passed over for a file collision, with its holder", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
+    expect(src).toMatch(/readyPassedOver: selection\.skipped\.map\(s => \(\{ number: s\.number, file: s\.file, holder: s\.holder \}\)\)/);
+  });
+
+  test("a pullRequests or issues connection whose nodes is null is UNMEASURED, not an empty list", async () => {
+    const who = { candidates: [], readyIncumbents: [] };
+    const repo = { owner: "o", name: "r" };
+    const page = { nodes: null, pageInfo: { hasNextPage: false, endCursor: null } };
+    const prs = { graphql: async () => ({ repository: { pullRequests: page } }), comments: async () => [] };
+    const r1 = await readReadyFileClaims(prs, repo, who);
+    expect("unmeasured" in r1 && r1.unmeasured).toContain("nodes");
+    const okPrs = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+    const iss = {
+      graphql: async (q: string) => ({ repository: q.includes("pullRequests") ? { pullRequests: okPrs } : { issues: page } }),
+      comments: async () => [],
+    };
+    const r2 = await readReadyFileClaims(iss, repo, who);
+    expect("unmeasured" in r2 && r2.unmeasured).toContain("nodes");
+  });
+
+  test("a PR whose files connection is null or lacks pageInfo is UNMEASURED, not an empty claim", async () => {
+    const mk = (pr: unknown) => ({
+      graphql: async () => ({ repository: { pullRequests: { nodes: [pr], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      comments: async () => [],
+    });
+    const who = { candidates: [], readyIncumbents: [] };
+    const repo = { owner: "o", name: "r" };
+    for (const pr of [
+      { number: 7, files: null },
+      { number: 7, files: { nodes: [{ path: "a.ts" }] } },
+      { number: 7, files: { pageInfo: { hasNextPage: false }, nodes: null } },
+    ]) {
+      const r = await readReadyFileClaims(mk(pr), repo, who);
+      expect("unmeasured" in r).toBe(true);
+    }
+  });
+
+  test("main reads the claims under --ready and hands splitReadyChanges that reading, not null", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
+    const call = src.slice(src.indexOf("= splitReadyChanges(\n"));
+    const args = call.slice(0, call.indexOf(");"));
+    expect(args).toContain("fileClaims");
+    expect(args).not.toMatch(/\bnull\b/);
+    // The read is awaited in main, and ABOVE every write: before the --write
+    // return that precedes the Criteria and Status mutations.
+    const read = src.indexOf("await readReadyFileClaims(");
+    const firstWrite = src.indexOf("if (!values.write) return 0;");
+    expect(read).toBeGreaterThan(0);
+    expect(firstWrite).toBeGreaterThan(0);
+    expect(read, "the claims read must come before any write").toBeLessThan(firstWrite);
+    // ...and a failed read leaves through the one refusal constant.
+    const refusal = src.slice(read, firstWrite);
+    expect(refusal).toMatch(/"unmeasured" in reading[^]*return REFUSAL_EXIT/);
   });
 });

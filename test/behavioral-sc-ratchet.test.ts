@@ -75,13 +75,15 @@ const SPECS = join(ROOT, "specs");
  * behavioural. Nothing about those four criteria changed. The measurement
  * did.
  *
- * 36 -> 37 on 2026-12-03 (#3517, #3539), a tick the criterion's own successor
+ * 37 -> 38 on 2026-12-03 (#3517, #3539), a tick the criterion's own successor
  * earned: SC-2833 is (behavioral) and its closure clause was waiting on a
  * parser reading imports and runtime reads, which `test/package-boundaries.test.ts`
  * and `test/package-closure.test.ts` now run against trees built to be wrong,
  * each with its mutant. Bound by tests that execute, not by a comment.
  */
-const BEHAVIORAL_TICKED_RATCHET = 37;
+// 36: SC-2837 (#3475) is ticked by test/package-core-closure.test.ts, which binds it to refusal fixtures; its mutation check is the PR's, not a test's.
+// 37: SC-2835 (#3477) is ticked by test/package-worktrees.test.ts, which builds the package and runs both commands in a repository with no other rungate package; the case that deletes a reached file and watches claim-files stop is its mutation check.
+const BEHAVIORAL_TICKED_RATCHET = 38;
 
 function allSCs(): { id: string; statement: string; checked: boolean; specFile: string }[] {
   const out: { id: string; statement: string; checked: boolean; specFile: string }[] = [];

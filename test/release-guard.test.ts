@@ -1538,3 +1538,235 @@ describe("#1563: the postflight's title cannot assert what its message withheld"
     expect(real.out, real.out).toContain("::error title=postflight — NO RECEIPT::");
   }, 180_000);
 });
+
+/**
+ * #3421: RELEASING.md step 4b is a dispatch of release-rehearsal.yml, not a
+ * laptop run. Two properties, both read from the files and not from a comment:
+ * every rehearsal step is byte-for-byte a release.yml step on the same runner,
+ * and the rehearsal has no way to tag, publish or write.
+ */
+const REHEARSAL = join(ROOT, ".github", "workflows", "release-rehearsal.yml");
+
+/** A workflow's steps, comments and blank lines gone, one string per step. */
+export function stepBlocks(src: string): string[] {
+  const out: string[] = [];
+  for (const line of workflowSteps(src).split("\n")) {
+    if (line.trim() === "") continue;
+    if (/^      - /.test(line)) out.push(line);
+    else if (out.length > 0 && /^        /.test(line)) out[out.length - 1] += `\n${line}`;
+  }
+  return out;
+}
+
+const runsOn = (src: string) => {
+  const all = [...workflowSteps(src).matchAll(/^\s*runs-on:\s*(\S+)/gm)].map(m => m[1]);
+  return all.length > 0 && new Set(all).size === 1 ? all[0] : null;
+};
+
+const WRITE_PATHS: [string, RegExp][] = [
+  ["npm publish", /(npm|bun|yarn|pnpm) publish|gh release (create|upload)|gh api\b.*(-X|--method)\s*(POST|PUT|PATCH|DELETE)/],
+  ["npm deprecate", /npm deprecate/],
+  ["an OIDC credential", /id-token/],
+  ["a tag or a push", /git (tag|push)/],
+  ["a release token", /NPM_TOKEN|NODE_AUTH_TOKEN|NPM_DEPRECATE_TOKEN/],
+  ["a write permission", /:\s*write\b/],
+  ["a swallowed failure", /continue-on-error/],
+  ["a trigger other than workflow_dispatch", /^\s*(push|pull_request\w*|schedule|release|workflow_run):/m],
+];
+
+/** The steps without which the rehearsal does not read what release.yml reads. */
+const REQUIRED_REHEARSAL_STEPS: RegExp[] = [
+  /actions\/checkout@/,
+  /name: Fetch the comparison base/,
+  /oven-sh\/setup-bun@/,
+  /actions\/setup-node@/,
+  /name: Install pinned global tools/,
+  /- run: bun install$/,
+];
+
+/** The release.yml steps that exist only to publish; the rehearsal leaves them out. */
+const PUBLISH_ONLY_STEP = /^      - (name: (Upgrade npm|Preflight|Record|Publish|Postflight|Contents|Deprecate)\b|run: bun scripts\/typecheck\.ts$)/;
+
+/** What is wrong with step 4b's text in RELEASING.md. Empty means nothing. */
+export function step4bViolations(step: string): string[] {
+  const out: string[] = [];
+  const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
+  if (/\bbun test\b/.test(code)) out.push("it runs the suite itself");
+  if (/^\s*git commit -am/m.test(code)) out.push("its commit is unconditional, so a re-run on a clean tree aborts before the dispatch");
+  if (!code.includes("gh workflow run release-rehearsal.yml")) out.push("it does not dispatch the rehearsal");
+  if (!/--json status,conclusion/.test(code)) out.push("it never prints the run's status and conclusion");
+  if (/\)\s*\|\|\s*true/.test(code)) out.push("a trailing `|| true` covers the whole subshell, so an abort before the run exists exits 0");
+  if (/gh run view[^\n]*--log[^\n]*\|/.test(code)) out.push("it pipes the log straight into grep, so a failed log read prints nothing and exits 0");
+  if (!/RUN=""\s*$/m.test(code.replace(/--jq[^\n]*\) \|\| RUN=""/, 'RUN=""')) || !/\) \|\| RUN=""/.test(code)) out.push("a failed poll aborts the step before the twelve tries run");
+  if (!/git diff --quiet origin\/main -- \.github\/workflows\/release-rehearsal\.yml/.test(code)) out.push("it dispatches the branch's rehearsal without checking it equals the one the guard read on main");
+  if (!/UNMEASURED: no rehearsal run/.test(code)) out.push("it has no UNMEASURED line for a run that never appeared");
+  if (!/UNMEASURED/.test(step)) out.push("it does not say a cancelled, timed-out or conclusion-less run reads UNMEASURED");
+  return out;
+}
+
+/** What is wrong with a rehearsal, given release.yml. Empty means nothing. */
+export function rehearsalViolations(rehearsal: string, release: string): string[] {
+  const out: string[] = [];
+  const have = new Set(stepBlocks(release));
+  const mine = stepBlocks(rehearsal);
+  for (const step of mine) {
+    if (!have.has(step)) out.push(`a step release.yml does not run, byte for byte:\n${step}`);
+  }
+  if (!mine.some(s => /^\s*- run: bun test$/m.test(s.split("\n")[0]))) out.push("it never runs `- run: bun test`");
+  if (runsOn(rehearsal) === null || runsOn(rehearsal) !== runsOn(release)) {
+    out.push(`it runs on ${runsOn(rehearsal)}, release.yml on ${runsOn(release)}`);
+  }
+  const mineSet = new Set(mine);
+  const order = mine.map(m => stepBlocks(release).indexOf(m)).filter(i => i >= 0);
+  if (order.some((v, i) => i > 0 && v < order[i - 1])) out.push("its steps run in a different order from release.yml's");
+  for (const step of stepBlocks(release)) {
+    if (!/^      - [a-z-]+:/.test(step) || PUBLISH_ONLY_STEP.test(step.split("\n")[0]) || mineSet.has(step)) continue;
+    out.push(`a release.yml step it does not run, byte for byte:\n${step}`);
+  }
+  const topKeys = [...workflowSteps(rehearsal).matchAll(/^([a-z-]+):/gm)].map(m => m[1]);
+  for (const k of topKeys) if (!["name", "on", "permissions", "jobs"].includes(k)) out.push(`it carries top-level \`${k}:\`, which changes how every step runs`);
+  const jobKeys = [...workflowSteps(rehearsal).matchAll(/^    ([a-z-]+):/gm)].map(m => m[1]);
+  for (const k of jobKeys) if (!["runs-on", "permissions", "steps"].includes(k)) out.push(`the job carries \`${k}:\`, which can skip or alter the run`);
+  for (const need of REQUIRED_REHEARSAL_STEPS) {
+    if (!mine.some(m => need.test(m.split("\n")[0]))) out.push(`it lacks the step ${need}`);
+  }
+  const body = workflowSteps(rehearsal);
+  const onBlock = /^on:\s*\n((?:[ \t]+.*\n|\s*\n)*)/m.exec(`${body}\n`)?.[1].split("\n").map(l => l.trim()).filter(Boolean) ?? [];
+  if (onBlock.length !== 1 || onBlock[0] !== "workflow_dispatch:") out.push(`its triggers are ${JSON.stringify(onBlock)}, not only workflow_dispatch`);
+  for (const [name, re] of WRITE_PATHS) if (re.test(body)) out.push(`it carries ${name}`);
+  return out;
+}
+
+describe("#3421: the release rehearsal reads what release.yml reads and cannot ship", () => {
+  const release = () => readFileSync(WORKFLOW, "utf-8");
+  const rehearsal = () => readFileSync(REHEARSAL, "utf-8");
+
+  test("the real rehearsal has no violation, and the reading saw its steps", () => {
+    // Positive control: a zero from a parser that found no steps proves nothing.
+    expect(stepBlocks(rehearsal()).length, "the step splitter found no rehearsal steps").toBeGreaterThanOrEqual(6);
+    expect(stepBlocks(release()).length).toBeGreaterThan(stepBlocks(rehearsal()).length);
+    expect(rehearsalViolations(rehearsal(), release())).toEqual([]);
+  });
+
+  test("a rehearsal test step that differs from release.yml's is refused", () => {
+    const mutant = rehearsal().replace("      - run: bun install\n", "      - run: bun install --frozen-lockfile\n");
+    expect(mutant).not.toBe(rehearsal());
+    expect(rehearsalViolations(mutant, release()).join("\n")).toContain("bun install --frozen-lockfile");
+    // The step the issue names: the suite's own environment.
+    const envMutant = rehearsal().replace("AILS_API_KEY: ${{ secrets.AILS_API_KEY }}", "AILS_API_KEY: nope");
+    expect(envMutant).not.toBe(rehearsal());
+    expect(rehearsalViolations(envMutant, release()).join("\n")).toContain("AILS_API_KEY: nope");
+    const argMutant = rehearsal().replace("- run: bun test\n", "- run: bun test --bail\n");
+    expect(argMutant).not.toBe(rehearsal());
+    expect(rehearsalViolations(argMutant, release()).join("\n")).toContain("bun test --bail");
+    const noTest = rehearsal().replace("- run: bun test", "- run: bun run typecheck");
+    expect(rehearsalViolations(noTest, release()).length).toBeGreaterThan(0);
+  });
+
+  test("a different runner is refused", () => {
+    const mutant = rehearsal().replace('runs-on: "ubuntu-24.04"', "runs-on: ubuntu-latest");
+    expect(rehearsalViolations(mutant, release()).join("\n")).toContain("ubuntu-latest");
+  });
+
+  for (const [name] of WRITE_PATHS) {
+    test(`the rehearsal gaining ${name} is refused`, () => {
+      const plant: Record<string, string> = {
+        "npm publish": "      - run: bun publish\n",
+        "npm deprecate": "      - run: npm deprecate rungate@1.0.0 x\n",
+        "an OIDC credential": "      - run: echo\n        permissions:\n          id-token: x\n",
+        "a tag or a push": "      - run: git tag v1\n",
+        "a release token": "      - run: echo $NPM_TOKEN\n",
+        "a write permission": "      - run: echo\n        permissions:\n          contents: write\n",
+        "a swallowed failure": "      - run: echo\n        continue-on-error: true\n",
+        "a trigger other than workflow_dispatch": "",
+      };
+      const mutant =
+        name === "a trigger other than workflow_dispatch"
+          ? rehearsal().replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n")
+          : `${rehearsal()}${plant[name]}`;
+      expect(mutant).not.toBe(rehearsal());
+      expect(rehearsalViolations(mutant, release()).join("\n"), name).toContain(`it carries ${name}`);
+    });
+  }
+
+  test("a rehearsal missing a required step, or gaining another trigger, is refused", () => {
+    const cut = rehearsal().replace(/      - name: Fetch the comparison base[\s\S]*?\n\n/, "");
+    expect(cut).not.toBe(rehearsal());
+    expect(rehearsalViolations(cut, release()).join("\n")).toContain("Fetch the comparison base");
+    const noBun = rehearsal().replace(/      - uses: oven-sh\/setup-bun@[^\n]*\n(        [^\n]*\n)*/, "");
+    expect(noBun).not.toBe(rehearsal());
+    expect(rehearsalViolations(noBun, release()).join("\n")).toContain("setup-bun");
+    const comment = rehearsal().replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  issue_comment:\n    types: [created]\n");
+    expect(comment).not.toBe(rehearsal());
+    expect(rehearsalViolations(comment, release()).join("\n")).toContain("not only workflow_dispatch");
+  });
+
+  test("a rehearsal that lacks a step release.yml runs, or carries a job-level if, is refused", () => {
+    const ifStep = release().replace("      - run: bun install\n", "      - if: always()\n        run: bun scripts/prepare-fixtures.ts\n      - run: bun install\n");
+    expect(ifStep).not.toBe(release());
+    expect(rehearsalViolations(rehearsal(), ifStep).join("\n")).toContain("prepare-fixtures");
+    const rel = release().replace("      - run: bun install\n", "      - run: bun scripts/prepare-fixtures.ts\n      - run: bun install\n");
+    expect(rel).not.toBe(release());
+    expect(rehearsalViolations(rehearsal(), rel).join("\n")).toContain("prepare-fixtures");
+    const top = rehearsal().replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: sh\n\njobs:\n");
+    expect(top).not.toBe(rehearsal());
+    expect(rehearsalViolations(top, release()).join("\n")).toContain("top-level `defaults:`");
+    const second = `${rehearsal()}\n  mirror:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n`;
+    expect(rehearsalViolations(second, release()).join("\n")).toContain("runs on");
+    const tc = release().replace("      - run: bun install\n", "      - name: Typecheck the generated workflows\n        run: bun scripts/typecheck.ts --generated\n      - run: bun install\n");
+    expect(tc).not.toBe(release());
+    expect(rehearsalViolations(rehearsal(), tc).join("\n")).toContain("Typecheck the generated workflows");
+    const blocks = stepBlocks(rehearsal());
+    const ti = blocks.findIndex(b => /^      - run: bun test$/m.test(b.split("\n")[0]));
+    const ii = blocks.findIndex(b => /^      - run: bun install$/m.test(b.split("\n")[0]));
+    expect(ti).toBeGreaterThan(ii);
+    const swapped = rehearsal().replace(blocks[ii], "@@I@@").replace(blocks[ti], blocks[ii]).replace("@@I@@", blocks[ti]);
+    expect(swapped).not.toBe(rehearsal());
+    expect(rehearsalViolations(swapped, release()).join("\n")).toContain("different order");
+    const skip = rehearsal().replace("    runs-on:", "    if: false\n    runs-on:");
+    expect(skip).not.toBe(rehearsal());
+    expect(rehearsalViolations(skip, release()).join("\n")).toContain("`if:`");
+  });
+
+  const step4b = () => {
+    const guide = readFileSync(join(ROOT, "docs", "guides", "RELEASING.md"), "utf-8");
+    const at = guide.indexOf("# 4b.");
+    expect(at, "step 4b is gone from RELEASING.md").toBeGreaterThan(-1);
+    return guide.slice(at, guide.indexOf("# 5. ", at));
+  };
+
+  test("RELEASING.md step 4b dispatches the rehearsal and prints its reading, and says UNMEASURED means no tag", () => {
+    expect(step4bViolations(step4b())).toEqual([]);
+  });
+
+  test("step 4b mutants are refused: a local bun test, no conclusion, no UNMEASURED line", () => {
+    const real = step4b();
+    const local = real.replace("\n  gh workflow run", "\n  (cd ~/Projects/rg-wt-rel-XYZ && bun test)\n  gh workflow run");
+    expect(local).not.toBe(real);
+    expect(step4bViolations(local).join("\n")).toContain("runs the suite itself");
+    const noConc = real.replace("--json status,conclusion,url", "--json url");
+    expect(noConc).not.toBe(real);
+    expect(step4bViolations(noConc).join("\n")).toContain("status and conclusion");
+    const undiffed = real.replace(/  git diff --quiet origin\/main[^\n]*\n[^\n]*UNMEASURED: the branch's[^\n]*\n/, "");
+    expect(undiffed).not.toBe(real);
+    expect(step4bViolations(undiffed).join("\n")).toContain("equals the one the guard read");
+    const pipedLog = real.replace(/  LOG=[^\n]*\n/, "").replace(/printf '%s\\n' "\$LOG"/, 'gh run view "$RUN" --log');
+    expect(pipedLog).not.toBe(real);
+    expect(step4bViolations(pipedLog).join("\n")).toContain("pipes the log");
+    const noRetry = real.replace(' || RUN=""\n', "\n");
+    expect(noRetry).not.toBe(real);
+    expect(step4bViolations(noRetry).join("\n")).toContain("failed poll");
+    const bareCommit = real.replace("git diff --quiet || git commit -am", "git commit -am");
+    expect(bareCommit).not.toBe(real);
+    expect(step4bViolations(bareCommit).join("\n")).toContain("unconditional");
+    const wide = real.replace("sort -u || true )", "sort -u ) || true");
+    expect(wide).not.toBe(real);
+    expect(step4bViolations(wide).join("\n")).toContain("covers the whole subshell");
+    const silent = real.replace(/  \[ -n "\$RUN" \] \|\| \{ echo "UNMEASURED[^\n]*\n/, '  test -n "$RUN"\n');
+    expect(silent).not.toBe(real);
+    expect(step4bViolations(silent).join("\n")).toContain("never appeared");
+    const noUnm = real.replace(/UNMEASURED/g, "unknown");
+    expect(noUnm).not.toBe(real);
+    expect(step4bViolations(noUnm).join("\n")).toContain("UNMEASURED");
+  });
+});

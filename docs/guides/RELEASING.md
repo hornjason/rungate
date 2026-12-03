@@ -66,32 +66,59 @@ npm view rungate version
 #    run for it in flight"). They clear once the tag's release.yml run starts
 #    (#1266). ANY OTHER red: stop and fix it before tagging.
 
-# 4b. release.yml's test command, once, in the worktree: plain `bun test`,
-#    not sharded, with HOME moved to an empty scratch dir. CI runs four
-#    shards, and each one runs its files in a different order and process
-#    from release.yml's single run. That difference alone stopped v0.8.50
-#    (#3130): CI was green, and in the unsharded run one file's `bun install`
-#    broke a later file's sandbox. It took 17 minutes on the release runner.
-#    Start it only when no other session on this machine is running a suite.
-#    The scratch HOME takes this Mac's user state away. It is not a copy of
-#    the runner's HOME: release.yml sets no HOME, so its run keeps the
-#    runner's own. With your own HOME, suites that read
-#    ~/.claude/settings.json or ~/.rungate went red on this Mac on a tree CI
-#    passed (#3153). Both `$(…)` run in your shell, so gh still reads its
-#    login from your HOME; only bun sees the scratch one.
-#    Those suites are a separate reading of this Mac, not a release gate: to
-#    take it, run test/hook-tree-divergence.test.ts,
-#    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts one at
-#    a time with your own HOME. Expected red: step 4's two
-#    distribution-standing cases. ANY OTHER red, including one that only the
-#    scratch HOME shows: stop and fix it before tagging.
-(cd ~/Projects/rg-wt-rel-XYZ && <T> HOME="$(mktemp -d)" bun test)
-
-# 5. Commit, push the branch, tag THAT commit, push the tag
+# 4b. release.yml's test command, once, on release.yml's own runner: plain
+#    `bun test`, not sharded. CI runs four shards, and each one runs its files
+#    in a different order and process from release.yml's single run. That
+#    difference alone stopped v0.8.50 (#3130): CI was green, and in the
+#    unsharded run one file's `bun install` broke a later file's sandbox.
+#    It runs on GitHub's runner, not on this Mac (#3421): under fleet load the
+#    local run of 0.8.54 took 3 hours with 250 timeouts, and that reading
+#    cannot tell an order-dependent failure from load. The workflow is
+#    .github/workflows/release-rehearsal.yml: release.yml's checkout, fetch,
+#    setup, install and test steps, byte for byte, with no tag, publish or
+#    write. Commit and push the branch first, so the run reads the commit you
+#    are on; it takes about 17 minutes. `gh workflow run` can only
+#    dispatch a workflow that is on the default branch, which it is once #3421
+#    has merged.
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
-  git commit -am "release: X.Y.Z"
+  git diff --quiet || git commit -am "release: X.Y.Z"   # a clean tree (a re-run of 4b) skips the commit
   git push -u origin rg/release-XYZ
+  git fetch -q origin main
+  git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \
+    || { echo "UNMEASURED: the branch's rehearsal differs from main's, which the guard checked: no tag"; exit 1; }
+  gh workflow run release-rehearsal.yml --ref rg/release-XYZ
+  HEAD_SHA=$(git rev-parse HEAD)
+  RUN=""
+  for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
+    RUN=$(gh run list --workflow release-rehearsal.yml --branch rg/release-XYZ \
+          --limit 5 --json databaseId,headSha \
+          --jq "map(select(.headSha == \"$HEAD_SHA\")) | .[0].databaseId // empty") || RUN=""
+    [ -n "$RUN" ] && break
+    sleep 10
+  done
+  [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
+  gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: read it below
+  gh run view "$RUN" --json status,conclusion,url --jq '"status: \(.status)  conclusion: \(.conclusion)  \(.url)"'
+  LOG=$(gh run view "$RUN" --log)   # a failed log read stops the step here, loudly
+  printf '%s\n' "$LOG" | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true )   # you read this, nothing here decides for you
+#    Record the run URL on the release issue: it is the step 4b reading.
+#    EXPECTED red: step 4's two distribution-standing cases, because no tag
+#    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
+#    line, or a run with no `(fail)` line that still failed, or one that took
+#    over 30 minutes: stop and fix it before tagging. A run that is cancelled,
+#    timed out, or has no conclusion reads UNMEASURED, and UNMEASURED means no
+#    tag. The reading is yours: nothing in this step accepts or refuses for you. Do not run this suite on
+#    the laptop to get the answer.
+#    The three suites that read this Mac's own state are a separate reading,
+#    not a release gate: test/hook-tree-divergence.test.ts,
+#    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts, one at a
+#    time with your own HOME (#3153). Any red there is this Mac's, not the tree's.
+
+# 5. Tag the HEAD you are on, push the tag. If you committed since 4b, run 4b
+#    again first: nothing here checks that HEAD is the commit 4b read (#3542).
+( set -euo pipefail
+  cd ~/Projects/rg-wt-rel-XYZ
   git tag -a vX.Y.Z -m "rungate X.Y.Z"
   git push origin vX.Y.Z )
 #    release.yml runs the full suite and a typecheck, then publishes
