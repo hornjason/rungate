@@ -41,8 +41,8 @@ function consumerRepo(): string {
   git(scratch, "init", "-q", "--bare", "-b", "main", origin);
   const work = join(scratch, "consumer");
   git(scratch, "clone", "-q", origin, work);
-  git(work, "config", "user.email", "t@example.com");
-  git(work, "config", "user.name", "t");
+  git(scratch, "-C", work, "config", "user.email", "t@example.com");
+  git(scratch, "-C", work, "config", "user.name", "t");
   mkdirSync(join(work, "specs"));
   writeFileSync(join(work, "specs/file-claims.json"), '{"claims":[]}\n');
   git(work, "add", ".");

@@ -132,13 +132,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *
  * **Why this is not `BEHAVIORAL_TICKED_RATCHET` wearing a second hat.** That
  * constant bounds how many ticked behavioral criteria EXIST; this one bounds
- * how many of them go unread. They are 36 and 36 today because the answer to
+ * how many of them go unread. They are 37 and 37 today because the answer to
  * the second question is currently "all of them", and two numbers that cannot
  * differ are one number. `AC-4c` is the case that holds them apart: it
  * asserts the relationship rather than the value, so the day a criterion
  * gains a reading the two diverge and the case says which one moved.
  */
-const UNMEASURED_RATCHET = 36;
+// 37: SC-2835 (#3477) is ticked by test/package-worktrees.test.ts, which has no reading in this census yet.
+const UNMEASURED_RATCHET = 37;
 
 const SPECS = join(import.meta.dir, "..", "specs");
 
