@@ -103,6 +103,10 @@ export function forwardCommand(name: string, args: string[], opts: ForwardOption
     if (existsSync(".npmrc")) copyFileSync(".npmrc", join(scratch, ".npmrc"));
     if (existsSync("bunfig.toml")) copyFileSync("bunfig.toml", join(scratch, "bunfig.toml"));
     fetched = run([process.execPath, "info", spec, "version"], scratch, true);
+  } catch (e) {
+    // An unreadable .npmrc is a fetch that could not be set up: same answer.
+    console.error(`rungate: could not prepare the fetch of ${spec}: ${(e as Error).message}`);
+    fetched = 1;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -113,5 +117,5 @@ export function forwardCommand(name: string, args: string[], opts: ForwardOption
     );
     return 1;
   }
-  return run([process.execPath, "x", spec, name, ...args]);
+  return run([process.execPath, "x", spec, commandOfScript(CLI_COMMANDS[name].script), ...args]);
 }

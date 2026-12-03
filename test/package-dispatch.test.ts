@@ -48,6 +48,37 @@ describe("#3476: a split-out package's command runs from that package at the sam
     expect(flags).toEqual([true, undefined]);
   });
 
+  test("#3476: an alias reaches the package under its script's name, the name the boundary table lists", () => {
+    const { calls, run } = capture();
+    const pkgOfBoard = Object.entries(TABLE.packages).find(([, c]) => c.includes("status-view"))![0];
+    forwardCommand("board", ["--markdown"], { version: "1", table: TABLE, splitOut: { [pkgOfBoard]: "p-board" }, run });
+    expect(calls[1]).toEqual(["x", "p-board@1", "status-view", "--markdown"]);
+  });
+
+  test("#3476: an unreadable .npmrc exits non-zero naming the package, with no throw", () => {
+    const dir = mkdtempSync(join(tmpdir(), "dispatch-npmrc-"));
+    const prior = process.cwd();
+    const errors: string[] = [];
+    const orig = console.error;
+    console.error = (m: string) => void errors.push(String(m));
+    try {
+      writeFileSync(join(dir, ".npmrc"), "x\n", { mode: 0 });
+      process.chdir(dir);
+      const { calls, run } = capture();
+      const code = forwardCommand("claim-files", [], { version: "1", table: TABLE, splitOut: SPLIT, run });
+      // root can read a mode-0 file; then the copy works and nothing is wrong to report.
+      if (process.getuid?.() !== 0) {
+        expect(code).toBe(1);
+        expect(errors.join("\n")).toContain("rungate-worktrees@1");
+        expect(calls.some(c => c[0] === "x")).toBe(false);
+      }
+    } finally {
+      process.chdir(prior);
+      console.error = orig;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("#3476: the package is fetched, then run, at the version rungate is, args untouched", () => {
     const { calls, run } = capture();
     const code = forwardCommand("claim-files", ["--claim", "a.ts", "--owner", "o"], {

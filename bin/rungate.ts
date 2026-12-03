@@ -77,15 +77,19 @@ if (rest.some(a => a === "--help" || a === "-h")) {
 // belongs to the install check below.
 if (Object.keys(SPLIT_OUT_PACKAGES).length > 0) {
   const pkg = await import(join(PACKAGE_ROOT, "package.json"), { with: { type: "json" } });
-  let table: ReturnType<typeof readBoundaryTable> | null = null;
+  let table: ReturnType<typeof readBoundaryTable>;
   try {
     table = readBoundaryTable(PACKAGE_ROOT);
   } catch {
-    // A damaged install: fall through to the install check below, which names it.
+    // A table that cannot be read is a damaged install, never "nothing forwards".
+    console.error(incompleteInstallMessage(PACKAGE_ROOT, ["config/package-boundaries.json"]));
+    process.exit(INCOMPLETE_INSTALL_EXIT);
   }
-  const forwarded = table
-    ? forwardCommand(name, rest, { version: (pkg.default ?? pkg).version, table })
-    : null;
+  // The package defaults its root to its own install directory (#363), so the
+  // caller's directory goes with the command exactly as for a local script.
+  const callerGaveRoot = rest.some(a => a === "--project-root" || a.startsWith("--project-root="));
+  const forwardArgs = command.projectRootFlag && !callerGaveRoot ? [...rest, "--project-root", process.cwd()] : rest;
+  const forwarded = forwardCommand(name, forwardArgs, { version: (pkg.default ?? pkg).version, table });
   if (forwarded !== null) process.exit(forwarded);
 }
 
