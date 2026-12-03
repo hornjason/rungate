@@ -41,7 +41,7 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { execFileSync } from "child_process";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
@@ -51,6 +51,7 @@ import {
   ageReading,
   census,
   cleanReading,
+  holdsIgnoredWork,
   couldNotRead,
   decidedWithoutReadings,
   evidenceFor,
@@ -406,6 +407,82 @@ function censusOf(records: WorktreeRecord[], repo: string, pulls?: PullRequest[]
 }
 
 /* ------------------------------------------------------------------ *
+ * #3471: rungate's own .rungate/ is scratch state, not a person's work
+ * ------------------------------------------------------------------ */
+
+describe("an ignored .rungate/ beside node_modules/ does not hold a finished worktree (#3471)", () => {
+  function worktreeIgnoring() {
+    const root = scratchDir("ignored-work");
+    git(root, "init", "-q", "-b", "main");
+    writeFileSync(join(root, ".gitignore"), "node_modules/\n.rungate/\n.env.local\n");
+    writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+    git(root, "add", "-A");
+    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base");
+    const wt = join(root, "..", `wt-ignored-${Date.now()}-${fixtureSeq++}`);
+    scratch.push(wt);
+    git(root, "worktree", "add", "-q", "-b", "feature/ignored", wt);
+    mkdirSync(join(wt, ".rungate"));
+    writeFileSync(join(wt, ".rungate", "conformity-findings.json"), "{}\n");
+    mkdirSync(join(wt, "node_modules"));
+    writeFileSync(join(wt, "node_modules", "pkg.json"), "x\n");
+    return wt;
+  }
+
+  test("only .rungate/ and node_modules/ ignored: reads clean, zero entries", () => {
+    const wt = worktreeIgnoring();
+    const reading = cleanReading(wt);
+    expect(reading.measured).toBe(true);
+    expect((reading as { value: { clean: boolean; entries: number } }).value).toEqual({ clean: true, entries: 0 });
+  });
+
+  test("the same worktree plus an ignored .env.local still holds work", () => {
+    const wt = worktreeIgnoring();
+    writeFileSync(join(wt, ".env.local"), "SECRET=1\n");
+    const reading = cleanReading(wt);
+    expect(reading.measured).toBe(true);
+    const value = (reading as { value: { clean: boolean; entries: number } }).value;
+    expect(value.clean).toBe(false);
+    expect(value.entries).toBe(1);
+  });
+
+  for (const rel of [
+    "fresh-eyes-transcripts/run-1.json",
+    "fresh-eyes-results.json",
+    "test-brief-transcripts/t1/a.json",
+    "rule-health-history/2026-12-01.json",
+    "compliance-iterations.json",
+    "audit-compliance.json",
+    "some-unlisted-record.json",
+  ]) {
+    test(`.rungate/${rel} still holds the worktree (#3471 round 3: allowlist)`, () => {
+      const wt = worktreeIgnoring();
+      mkdirSync(join(wt, ".rungate", ...rel.split("/").slice(0, -1)), { recursive: true });
+      writeFileSync(join(wt, ".rungate", rel), "{}\n");
+      expect(holdsIgnoredWork(wt)).toBe(true);
+    });
+  }
+
+  test("a node_modules SYMLINK beside .rungate/ does not hold the worktree (#3471 round 2)", () => {
+    const wt = worktreeIgnoring();
+    rmSync(join(wt, "node_modules"), { recursive: true });
+    symlinkSync(tmpdir(), join(wt, "node_modules"));
+    expect(holdsIgnoredWork(wt)).toBe(false);
+  });
+
+  test("an ignored FILE named .rungate still holds the worktree (#3471 round 1)", () => {
+    const wt = worktreeIgnoring();
+    rmSync(join(wt, ".rungate"), { recursive: true });
+    writeFileSync(join(wt, ".rungate"), "notes\n");
+    writeFileSync(join(wt, ".gitignore"), "node_modules/\n.rungate\n");
+    expect(holdsIgnoredWork(wt)).toBe(true);
+  });
+
+  test("a failed listing still reads as holding some", () => {
+    expect(holdsIgnoredWork(join(tmpdir(), `no-such-dir-${Date.now()}`))).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * Trap two: a squash merge destroys ancestry
  * ------------------------------------------------------------------ */
 
@@ -707,13 +784,13 @@ describe("a reading, not a reaper", () => {
   test("git is only ever asked read-only questions", () => {
     const src = codeOnly(readFileSync(SCRIPT, "utf-8"));
     const calls = [...src.matchAll(/censusGit\(\s*\[([^\]]*)\]/g)];
-    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(3);
+    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(4);
     const verbs = calls.map(m =>
       [...m[1].matchAll(/"([^"]+)"/g)]
         .map(x => x[1])
         .filter(x => !x.startsWith("-"))[0],
     );
-    expect(verbs.sort()).toEqual(["ls-files", "status", "worktree"]);
+    expect(verbs.sort()).toEqual(["ls-files", "ls-files", "status", "worktree"]);
     // `worktree` has destructive verbs; this one only ever lists.
     expect(src).toContain('"worktree", "list", "--porcelain"');
   });
