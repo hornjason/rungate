@@ -306,7 +306,8 @@ ${testRule}
 | Conformity | \`bun test test/scaffold-conformity.test.ts\` |
 | Create spec | \`${cli("create-spec", ' "title"')}\` |
 | Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
-| Re-scaffold | \`${cli("scaffold", " .")}\` |${convertSpecRow}${installSection}
+| Re-scaffold | \`${cli("scaffold", " .")}\` |
+| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}${installSection}
 ${consumerSection}
 
 ## Workflow
@@ -745,8 +746,10 @@ collided with a branch they could not see.
 When the work is done and CI is green: push, open a PR, merge it. Do not hold a
 finished branch pending approval, and do not ask whether to push.
 
-Wait on checks with \`gh pr checks <N> --watch --fail-fast\`: the first red
-ends the wait, not the whole suite.
+Wait on checks over REST, which costs no GraphQL quota (\`gh pr checks --watch\`
+spends it on every poll): \`gh api repos/{owner}/{repo}/pulls/<N> --jq .merged\`,
+and \`gh api repos/{owner}/{repo}/commits/<sha>/check-runs --jq '.check_runs[] | [.name,.conclusion] | @tsv'\`
+for what is red. The first red ends the wait, not the whole suite.
 
 **Why:** unpushed finished work is invisible. It makes the tracker lie, it
 makes other sessions duplicate effort, and it is lost entirely if the session

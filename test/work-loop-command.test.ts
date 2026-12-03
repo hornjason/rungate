@@ -80,7 +80,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
         "--match-head-commit",
         // Review of #2518: --auto only arms, so the check after the merge
         // needs a wait for CI between them, or it runs against an open PR.
-        "gh pr checks <PR> --watch --fail-fast",
+        "gh api repos/{owner}/{repo}/pulls/<PR> --jq .merged",
         "--after-merge",
       ];
       const at = marks.map(m => command.indexOf(m));
@@ -257,5 +257,13 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   test("after the renumbering, the wait step still sends a red check back to the pinned merge", () => {
     expect(command).toContain("\n7. **Merge pinned:**");
     expect(step("8. **Wait for it:**", 9)).toContain("pin again from step 7");
+  });
+
+  // #3408 item 1: 88 shepherds made 267 GraphQL calls waiting on CI.
+  test("#3408: the wait step is REST, and never tells the agent to run `gh pr checks --watch`", () => {
+    const wait = step("8. **Wait for it:**", 9);
+    expect(wait).toContain("--jq .merged");
+    expect(wait).toContain("check-runs");
+    expect(wait).not.toContain("gh pr checks <PR> --watch");
   });
 });

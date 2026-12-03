@@ -2,7 +2,7 @@
 doc-type: reference
 status: active
 owner: jason
-updated: 2026-11-04
+updated: 2026-12-02
 ---
 
 # rungate
@@ -92,6 +92,7 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
 | Create spec | `bun bin/rungate.ts create-spec "title"` |
 | Create SC | `bun bin/rungate.ts create-sc --pattern <name> --params '<json>'` |
 | Re-scaffold | `bun bin/rungate.ts scaffold .` |
+| Tick a criterion | `bun bin/rungate.ts sync-sc-status --dry-run`, then `bun bin/rungate.ts sync-sc-status --only SC-<N>` (the proving test carries the id) |
 | Convert spec | `bun scripts/convert-spec.ts <file> [--dry-run] [--title "..."] [--governs "..."]` |
 
 
