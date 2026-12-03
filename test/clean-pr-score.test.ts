@@ -1046,3 +1046,22 @@ describe("#3518: an uncounted draw leaves the tally only when it is QUIET, with 
     expect(reading.detail.join("\n")).toContain("1 of 3 draws UNMEASURED");
   });
 });
+
+// #3536. The ADR-044 flag is read once. `drawCounted` reads it off the draw; every later site asks the case's
+// tally through `uncountedDraws`, so an edit to how the flag counts is one edit. A site that reads the field
+// itself is the drift ai-review raised in rounds 4, 9 and 10 of #3518.
+describe("#3536: every site reads the uncounted tally through one function", () => {
+  const SOURCE = readFileSync(join(REPO, "evals/ai-review-control/clean-pr-score.ts"), "utf-8");
+  const code = SOURCE.split("\n").filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l));
+
+  test("`uncountedDraws` exists, and is the only place the tally's `uncounted` field is read", () => {
+    expect(code.some(l => /function uncountedDraws|const uncountedDraws/.test(l))).toBe(true);
+    const reads = code.filter(l => /\.uncounted\b/.test(l) && !/\.uncounted\+\+/.test(l));
+    expect(reads.length).toBe(1);
+    expect(reads[0]).toContain("uncountedDraws");
+  });
+
+  test("the sites that act on the flag call it: tallyCase, the same-subject refusal and unreadDraws", () => {
+    expect(code.filter(l => /uncountedDraws\(/.test(l)).length).toBeGreaterThanOrEqual(5);
+  });
+});
