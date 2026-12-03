@@ -55,9 +55,11 @@ on the Vertex federation the AI review uses. A brief that lost a line and has
 no `evals/<brief>-*` case fails the job by name, so a brief gains its first
 case before it can lose a line. Adding lines costs nothing: only a deleted or
 reworded line counts. The check is not required and does not run on a fork's
-pull request. Cases whose scaffold still carries the #84 "refuse any git
-repository" guard fail under `--scaffold`; the shared-guard successor to #2605
-fixes that.
+pull request. Every case's scaffold runs the one shared guard in
+`evals/scaffold-workspace.sh` (#3361), which accepts the empty repository
+`--scaffold` hands the case and refuses any repository with history or staged
+work. The ten marcus, quinn, rook and serena cases carry byte-identical copies
+of that file as `scaffold.sh`; aditi and discovery source it.
 
 ## Eval cases
 
@@ -78,7 +80,7 @@ evals/
 │   └── graders/
 │       ├── my-check.md    # type: tool_used|tool_order|regex|file_exists|llm
 │       └── quality.md     # type: llm with PASS/FAIL rubric
-└── scaffold-workspace.sh  # shared scaffold for all cases
+└── scaffold-workspace.sh  # the shared guard every scaffold.sh runs (copy it, or source it)
 ```
 
 Grader schema reference: see EVAL-FORMAT.md (restore from git: `git show 2300cef0:evals/EVAL-FORMAT.md`)

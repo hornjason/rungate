@@ -52,13 +52,11 @@ import {
 /** Peel the wrappers that do not change a field's name. */
 function unwrap(t: any): any {
   for (let i = 0; i < 20; i++) {
-    const name = t?._def?.typeName;
-    if (name === "ZodOptional" || name === "ZodNullable" || name === "ZodDefault") {
+    const name = t?._def?.type;
+    if (name === "optional" || name === "nullable" || name === "default" || name === "readonly") {
       t = t._def.innerType;
-    } else if (name === "ZodEffects") {
-      t = t._def.schema;
-    } else if (name === "ZodBranded" || name === "ZodReadonly") {
-      t = t._def.type ?? t._def.innerType;
+    } else if (name === "pipe") {
+      t = t._def.in;
     } else {
       return t;
     }
@@ -78,20 +76,20 @@ function resolveInSchema(root: any, path: string): string | null {
     const alternatives = seg.split("??");
 
     const def = unwrap(node)?._def;
-    if (def?.typeName !== "ZodObject") {
-      return `"${rawSeg}" is read off a ${def?.typeName ?? "non-schema"}, not an object`;
+    if (def?.type !== "object") {
+      return `"${rawSeg}" is read off a ${def?.type ?? "non-schema"}, not an object`;
     }
-    const shape = def.shape();
+    const shape = def.shape;
     const present = alternatives.filter(a => shape[a] !== undefined);
     if (present.length === 0) {
       return `none of [${alternatives.join(", ")}] is a field of this object`;
     }
     let next = unwrap(shape[present[0]]);
     if (isArray) {
-      if (unwrap(next)?._def?.typeName !== "ZodArray") {
-        return `"${seg}" is declared with [] but the schema says it is a ${unwrap(next)?._def?.typeName}`;
+      if (unwrap(next)?._def?.type !== "array") {
+        return `"${seg}" is declared with [] but the schema says it is a ${unwrap(next)?._def?.type}`;
       }
-      next = unwrap(unwrap(next)._def.type);
+      next = unwrap(unwrap(next)._def.element);
     }
     node = next;
   }
@@ -100,13 +98,13 @@ function resolveInSchema(root: any, path: string): string | null {
 
 describe("#523: every declared stable field exists in the schema that emits it", () => {
   /**
-   * `acs` holds `ACSchema`, which is a `ZodEffects` (it has a `superRefine`).
-   * Resolving through it is the reason `unwrap` handles that wrapper, and this
-   * assertion is what notices if the schema stops being reachable that way.
+   * `acs` holds `ACSchema`, which is a plain object under zod 4 (its `superRefine`
+   * adds a check, not a wrapper). This assertion notices if the schema stops
+   * being reachable as an object through the `acs` array.
    */
   test("ACSchema is reachable through the state schema's `acs` array", () => {
     expect(resolveInSchema(WorkflowStateSchema, "acs[].id")).toBeNull();
-    expect(unwrap(ACSchema)._def.typeName).toBe("ZodObject");
+    expect(unwrap(ACSchema)._def.type).toBe("object");
   });
 
   test("no declared path is unresolvable — an unresolvable path is stable because it is absent", () => {
