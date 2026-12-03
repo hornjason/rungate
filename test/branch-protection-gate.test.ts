@@ -1341,6 +1341,16 @@ describe("CRC-C2 (security half): PROTECT-3 goes red when CodeQL runs and is not
     expect(m, "a context that never reports blocks every merge").toContain("Confirm its exact name");
   });
 
+  test("the remedy names the state it works in: the POST only where checks are already required", () => {
+    const post = (sc: "unprotected" | "no-required-checks" | "required-checks") =>
+      readSecurityGate(dispositionFacts({ contexts: [], statusChecks: sc }), { present: true, unmeasured: null }).remedy;
+    expect(post("required-checks")).toContain("-X POST");
+    for (const sc of ["unprotected", "no-required-checks"] as const) {
+      expect(post(sc), sc).not.toContain("-X POST");
+      expect(post(sc), sc).toContain("404");
+    }
+  });
+
   test("CONTROL: the same missing context is NOT a finding in a tree with no security pass", () => {
     const root = project({ ".github/workflows/ci.yml": PUSH_CI });
     const r = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-3");
@@ -1364,6 +1374,15 @@ describe("CRC-C2 (security half): PROTECT-3 goes red when CodeQL runs and is not
       ".github/workflows/security-review.yml": SECURITY_REVIEW_YML.replace("analyze:", "other:"),
     });
     expect(readSecurityPass(notAnalyze)).toEqual({ present: false, unmeasured: null });
+    // The pass is the job that runs the analysis, whatever its key or name: is.
+    const analysis = SECURITY_REVIEW_YML.replace("- run: echo analyse", "- uses: github/codeql-action/analyze@abc123 # v3");
+    const renamed = project({ ".github/workflows/security-review.yml": analysis.replace("analyze:", "other:") });
+    expect(readSecurityPass(renamed)).toEqual({ present: true, unmeasured: null });
+    const named = project({ ".github/workflows/security-review.yml": analysis.replace("analyze:\n", "analyze:\n    name: Security scan\n") });
+    expect(readSecurityPass(named)).toEqual({ present: true, unmeasured: null });
+    // A readable file whose jobs this reader cannot see is a reading not taken.
+    const flow = project({ ".github/workflows/security-review.yml": "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n" });
+    expect(readSecurityPass(flow).unmeasured).toContain("no job this reader can read");
     // A directory where the file should be: a read error that is not ENOENT.
     const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
     const r = readSecurityPass(unreadable);

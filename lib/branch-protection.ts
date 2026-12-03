@@ -1211,7 +1211,13 @@ export function readSecurityPass(root: string): SecurityPassReading {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { present: false, unmeasured: null };
     return { present: false, unmeasured: `${p} could not be read — ${(e as Error).message}` };
   }
-  return { present: jobContextNames(text).includes(SECURITY_REVIEW_JOB), unmeasured: null };
+  const blocks = jobBlocks(text);
+  // A readable file in which this reader sees no job at all is a reading not
+  // taken (flow-style `jobs: {...}`), not an absent pass.
+  if (blocks.length === 0) return { present: false, unmeasured: `${p} has no job this reader can read` };
+  // The pass is the job that runs the analysis, whatever its key or `name:` is.
+  const runsAnalysis = blocks.some(j => j.body.some(line => usesAction(line, "github/codeql-action/analyze")));
+  return { present: runsAnalysis || blocks.some(j => j.context === SECURITY_REVIEW_JOB), unmeasured: null };
 }
 
 /**
@@ -1257,17 +1263,29 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
       remedy: "",
     };
   }
+  const confirm =
+    `Require \`${CODEQL_RESULT_CHECK}\` on this branch. Confirm its exact name from the first run's ` +
+    "checks list before requiring it (ADR-032 decision 3): a required context that never reports blocks every merge. ";
+  // The one-context POST 404s unless the branch already requires checks, so the
+  // remedy names the state it works in and the settings route for the others.
+  const state = facts.statusChecks ?? (facts.contexts.length > 0 ? "required-checks" : "no-required-checks");
+  const remedy =
+    state === "required-checks"
+      ? confirm +
+        "Adding one context needs no PUT of the whole rule: `gh api -X POST " +
+        "repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks/contexts -f " +
+        `'contexts[]=${CODEQL_RESULT_CHECK}'` + "` works because this branch already requires checks."
+      : confirm +
+        `This branch ${state === "unprotected" ? "is unprotected" : "has no required checks"}, so the ` +
+        "one-context POST to required_status_checks/contexts returns 404 here and a PUT would replace the rest of " +
+        "the rule: in Settings → Branches, edit (or add) the rule, turn on \"Require status checks to pass\" and " +
+        `add ${CODEQL_RESULT_CHECK}.`;
   return {
     verdict: "FAIL",
     reason:
       `${SECURITY_REVIEW_WORKFLOW_FILE} runs CodeQL on every pull request and ${CODEQL_RESULT_CHECK} is not a ` +
       `required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request merges with ` +
       "a critical or high security alert open, or before the analysis has reported.",
-    remedy:
-      `Require \`${CODEQL_RESULT_CHECK}\` on this branch. Confirm its exact name from the first run's ` +
-      "checks list before requiring it (ADR-032 decision 3): a required context that never reports blocks " +
-      "every merge. Adding one context needs no PUT of the whole rule: `gh api -X POST " +
-      "repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks/contexts -f " +
-      `'contexts[]=${CODEQL_RESULT_CHECK}'` + "` works where the branch already requires checks.",
+    remedy,
   };
 }
