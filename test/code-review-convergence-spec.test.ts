@@ -4,12 +4,13 @@
  * That spec is an alignment reference rather than a design: it reads an
  * external document and records, criterion by criterion, which mechanisms
  * this repo has already built and where they live. Its criteria are
- * deliberately unticked — the spec states a target, and nothing in it claims
- * coverage.
+ * unticked apart from CRC-A8 (ticked in #3400, proved by
+ * `test/review-repeats-landed.test.ts`) — the spec states a target, and
+ * nothing else in it claims coverage.
  *
  * So the usual spec checks have almost nothing to bite on here. `DRIFT-2`
  * asks that some test reference a testable spec; `ticked-sc-cover` and
- * `sc-binding-split` are satisfied vacuously while every box is `- [ ]`. The
+ * `sc-binding-split` are satisfied vacuously for every box still `- [ ]`. The
  * one part of the document that can go wrong on its own, with no edit to the
  * spec at all, is the set of paths it points at. `evals/ai-review-control/`
  * is cited as the clean-PR control that already exists; `REVIEW.md` is cited

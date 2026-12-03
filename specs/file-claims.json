@@ -846,6 +846,23 @@
       "issue": 3386
     },
     {
+      "owner": "w/3400-rg-w97",
+      "paths": [
+        ".claude/rules/review-repeats.md",
+        "test/review-repeats-landed.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "lib/finding-recurrence.ts",
+        "lib/review-ledger-collect.ts",
+        "lib/review-repeat-sink.ts",
+        "test/review-repeat-sink.test.ts",
+        "test/finding-recurrence.test.ts",
+        "test/review-ledger-collect.test.ts",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 3400
+    },
+    {
       "owner": "w/3407-rg-w103",
       "paths": [
         "scripts/worktree-census.ts",
@@ -1098,6 +1115,13 @@
       "issue": 3441
     },
     {
+      "owner": "w/3453-rg-w140",
+      "paths": [
+        "test/filing-workflows-board-membership.test.ts"
+      ],
+      "issue": 3453
+    },
+    {
       "owner": "w/3446-rg-w136",
       "paths": [
         "lib/scaffold/ai-review-findings.ts",
@@ -1147,6 +1171,26 @@
         "test/work-loop-command.test.ts"
       ],
       "issue": 3247
+    },
+    {
+      "owner": "w/3057-rg-w151",
+      "paths": [
+        "package.json",
+        "bun.lock",
+        "gates/schema.ts",
+        "gates/orchestrator.ts",
+        "lib/config-loader.ts",
+        "lib/config-readers.ts",
+        "lib/feature-manifest.ts",
+        "lib/rungate-schema.ts",
+        "specs/file-claims.json",
+        "test/zod-version.test.ts",
+        "test/discovery-stability.test.ts",
+        "test/suite-measurement-parity.test.ts",
+        "test/discovery-branch-coverage.test.ts",
+        "specs/HARNESS-GATES.md"
+      ],
+      "issue": 3057
     },
     {
       "owner": "w/3272-rg-w148",
