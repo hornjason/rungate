@@ -1954,7 +1954,8 @@
       "owner": "w/3525-rg-w289",
       "paths": [
         "lib/pre-pr-evidence-reading.ts",
-        "test/pre-pr-evidence-reading.test.ts"
+        "test/pre-pr-evidence-reading.test.ts",
+        "scripts/pre-pr-evidence-reading.ts"
       ],
       "issue": 3525
     }

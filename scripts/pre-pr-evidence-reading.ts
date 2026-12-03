@@ -149,6 +149,10 @@ function parseArgs(argv: readonly string[]): Args {
     }
     out[flag] = bound;
   }
+  if (out.record && RUN_PROOF_WINDOW_START !== null && out.since !== undefined && !(Date.parse(out.since) >= Date.parse(RUN_PROOF_WINDOW_START))) {
+    // Also before any fetch: a window that opens before the check reached CI cannot be recorded, whatever it reads.
+    refuse(`not recorded: the window starts ${out.since}, before the check reached CI at ${RUN_PROOF_WINDOW_START}`);
+  }
   if (out.from === undefined && out.since === undefined) {
     refuse("pass --since <ISO time> to name the window's start, or --from <file> to read a saved one");
   }

@@ -633,7 +633,7 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(evidenceViolations(bare, "2026-12-10").filter(v => v.id === A1).map(v => v.code)).toEqual(["TICKED_WITHOUT_EVIDENCE"]);
   });
 
-  test("the window start is null today: the pin that predates the check is still in closing-references.yml", () => {
+  test("the window start matches the release the pin in closing-references.yml names (null only before a release carries the check)", () => {
     const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "closing-references.yml"), "utf8");
     // Whoever moves the pin must also set the window start; this fails the moment either moves alone.
     const pinned = /rungate@(\d+\.\d+\.\d+)/.exec(wf)?.[1];
@@ -665,11 +665,13 @@ describe("the run proof recorder (ADR-046)", () => {
   });
 
   test("the script refuses --record for a window that starts before the check reached CI, before it fetches anything", () => {
-    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--record"], {
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--record"], {
       cwd: join(import.meta.dir, ".."),
-      env: { ...process.env, NO_COLOR: "1", PATH: "/nonexistent-so-gh-cannot-run:" + (process.env.PATH ?? "") },
+      // PATH holds no gh: a refusal after the fetch would read "gh pr list exited", so this one is before it.
+      env: { ...process.env, NO_COLOR: "1", PATH: "/nonexistent-so-gh-cannot-run" },
     });
     expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).not.toContain("gh pr list");
     expect(r.stderr.toString()).toContain("not recorded: the window starts");
     expect(r.stderr.toString()).toContain("before the check reached CI");
   });
