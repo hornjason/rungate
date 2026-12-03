@@ -6,7 +6,7 @@
  *   runScaffoldConformity(import.meta.dir + "/..");
  */
 import { beforeAll, describe, test, expect } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import type { Dirent } from "fs";
 import { collectSpecFiles } from "./spec-files";
@@ -72,6 +72,9 @@ import {
   unresolvableBriefReferenceMessage,
 } from "./brief-references";
 import { tsconfigVerdict, TS_SOURCE_DIRS } from "./typescript-project";
+import { featureFiles } from "./feature-files";
+import { treeReading, validateManifestText, type FeatureManifest } from "./feature-manifest";
+import { COMPUTED, COMPUTED_SEGMENT, scanRoutesAndPages, sourceFiles } from "./route-scan";
 import { readSuccessDoc, readSuccessTemplate, successViolations } from "./success-doc";
 import {
   AI_REVIEW_AUTH_PRECEDENCE,
@@ -5372,6 +5375,226 @@ export function runAbsenceValidation(root: string) {
           }
         }
       }
+    });
+  });
+}
+
+// ── Feature manifest (ADR-028, SC-2816, #2893) ───────────────
+
+/**
+ * Where a consumer keeps its feature manifest, from the repository root. A
+ * repository with no file here has not adopted the feature map, and nothing
+ * is asked of it. Decided by default (#2893): the issue named no path.
+ */
+export const FEATURE_MANIFEST_PATH = "feature-manifest.json";
+
+/** What the adapter may take to run, in milliseconds: well inside the conformity budget. */
+const FEATURE_ADAPTER_TIMEOUT_MS = 30_000;
+
+/** What no feature declares and no `shared` block holds. Routes are spelled `METHOD /path`. */
+export interface UndeclaredReading {
+  pages: string[];
+  routes: string[];
+  files: string[];
+}
+
+export type FeatureManifestReading =
+  | { state: "none" }
+  | { state: "refused"; refusals: string[]; unmeasured: string[] }
+  | { state: "stale"; why: string; undeclared: UndeclaredReading; notes: string[] }
+  | { state: "unmeasured"; unmeasured: string[]; undeclared: UndeclaredReading; notes: string[] }
+  | { state: "current"; undeclared: UndeclaredReading; notes: string[] };
+
+/** The same value with every object's keys in order, so two spellings of one manifest compare equal. */
+function canonicalJson(value: unknown): string {
+  const order = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(order)
+      : v !== null && typeof v === "object"
+        ? Object.fromEntries(Object.keys(v).sort().map(k => [k, order((v as Record<string, unknown>)[k])]))
+        : v;
+  return JSON.stringify(order(value));
+}
+
+/**
+ * Run the manifest's own `generatedBy` command from the repository root and
+ * compare what it prints with the manifest on disk. The command prints the
+ * manifest on stdout (decided by default, #2893). A command that cannot run,
+ * fails, or prints something that is not JSON leaves the manifest unproven
+ * fresh, which is UNMEASURED and never current.
+ */
+function adapterReading(root: string, manifest: FeatureManifest, onDisk: string): { kind: "same" } | { kind: "stale"; why: string } | { kind: "unmeasured"; why: string } {
+  const link = join(root, FEATURE_MANIFEST_PATH);
+  // A manifest that is a link is restored where the adapter's write lands: at what it points to.
+  const target = ((): string => { try { return realpathSync(link); } catch { return link; } })();
+  const run = spawnSync("sh", ["-c", manifest.generatedBy], { cwd: root, encoding: "utf-8", timeout: FEATURE_ADAPTER_TIMEOUT_MS });
+  const command = `'${manifest.generatedBy}'`;
+  // The contract is that the adapter prints the manifest and writes nothing
+  // (decided by default, #2893). One that changes or deletes the file anyway is
+  // reported this run and the committed bytes are put back, so the next run
+  // reads the same manifest against the same adapter and fails again. If they
+  // cannot be put back the verdict says so, and is never left to read current.
+  const putBack = (): string => {
+    try {
+      writeFileSync(target, onDisk);
+      return "";
+    } catch (e) {
+      return `; it could not be put back (${(e as Error).message}), so restore it from git`;
+    }
+  };
+  let after: string | null;
+  try {
+    after = readFileSync(link, "utf-8");
+  } catch {
+    after = null;
+  }
+  if (after === null) {
+    const note = putBack();
+    return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} deleted it (an adapter prints the manifest and writes nothing)${note}` };
+  }
+  // A rewrite that changes only spelling (whitespace, key order) is not a change of content.
+  let rewritten = after !== onDisk;
+  if (rewritten) {
+    try {
+      rewritten = canonicalJson(JSON.parse(after.replace(/^\uFEFF/, ""))) !== canonicalJson(JSON.parse(onDisk.replace(/^\uFEFF/, "")));
+    } catch { /* not JSON: the rewrite is a change */ }
+  }
+  if (after !== onDisk) {
+    const note = putBack();
+    // A spelling-only rewrite is not stale, but one that could not be put back is not shown current either.
+    if (!rewritten && note) return { kind: "unmeasured", why: `the adapter ${command} rewrote ${FEATURE_MANIFEST_PATH}${note}, so the manifest was not shown to be current` };
+    if (rewritten) return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} rewrote it (an adapter prints the manifest and writes nothing). Run it, commit its output, and change it to print${note}` };
+  }
+  if (run.error) return { kind: "unmeasured", why: `the adapter ${command} could not run (${run.error.message}), so the manifest was not shown to be current` };
+  if (run.status !== 0) {
+    const tail = (run.stderr ?? "").trim().split("\n").slice(-1)[0] ?? "";
+    return { kind: "unmeasured", why: `the adapter ${command} exited ${run.status ?? run.signal}${tail ? `: ${tail}` : ""}, so the manifest was not shown to be current` };
+  }
+  let printed: unknown;
+  try {
+    printed = JSON.parse(run.stdout.replace(/^\uFEFF/, ""));
+  } catch {
+    return { kind: "unmeasured", why: `the adapter ${command} did not print a JSON manifest on stdout, so the manifest was not shown to be current` };
+  }
+  if (canonicalJson(printed) === canonicalJson(JSON.parse(onDisk.replace(/^\uFEFF/, "")))) return { kind: "same" };
+  return { kind: "stale", why: `${FEATURE_MANIFEST_PATH} is stale: the adapter ${command} now prints a different manifest. Run it and commit its output` };
+}
+
+/**
+ * Hold the repository's feature manifest to its adapter and to the tree
+ * (SC-2816): refuse one that names what the tree does not hold, refuse a
+ * stale one, and list every page, route and source file that no feature
+ * declares or marks shared. The listing is a report (ADR-028, decision 5).
+ */
+/** Components a feature can reach that no route is declared in: listed as undeclared files too. */
+const COMPONENT_EXT: ReadonlySet<string> = new Set([".vue", ".svelte"]);
+
+export function featureManifestReading(root: string): FeatureManifestReading {
+  const path = join(root, FEATURE_MANIFEST_PATH);
+  // lstat, not exists: a dangling symlink is a manifest that cannot be read, not an absent one.
+  try {
+    lstatSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "none" };
+    return { state: "refused", refusals: [`${FEATURE_MANIFEST_PATH} could not be examined: ${(e as Error).message}`], unmeasured: [] };
+  }
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (e) {
+    return { state: "refused", refusals: [`${FEATURE_MANIFEST_PATH} could not be read: ${(e as Error).message}`], unmeasured: [] };
+  }
+
+  const scan = scanRoutesAndPages(root);
+  const notes: string[] = [];
+  if (scan.unparsed.length) notes.push(`${scan.unparsed.length} file(s) could not be parsed for routes and pages: ${scan.unparsed.join(", ")}`);
+  if (scan.pageRoutersUnread.length) notes.push(`${scan.pageRoutersUnread.length} page router(s) could not be read, so their pages are not listed`);
+  // `app.all(...)` reads as `ALL /x`, a method the manifest schema has no spelling for, so it could never be declared.
+  const isComputed = (p: string) => p === COMPUTED || p.includes(COMPUTED_SEGMENT);
+  const declarable = (r: { method: string; path: string }) => r.method !== "ALL" && r.path.startsWith("/") && !isComputed(r.path);
+  const routeName = (r: { method: string; path: string }) => `${r.method} ${r.path}`;
+  // An all-methods route holds every method the manifest can name.
+  const heldRoutes = scan.routes.flatMap(r => (r.method === "ALL" ? ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(m => `${m} ${r.path}`) : [routeName(r)]));
+  // A reading with gaps cannot show a name absent: a page its unread router
+  // holds would be refused for a reason that is the scan's, so no reading of
+  // that kind is supplied and the validator reports it UNMEASURED instead.
+  const pagesComplete = scan.unparsed.length === 0 && scan.pageRoutersUnread.length === 0;
+  const routesComplete = scan.unparsed.length === 0;
+  const tree = treeReading(root, {
+    pages: pagesComplete ? scan.pages.map(p => p.path) : undefined,
+    routes: routesComplete ? heldRoutes : undefined,
+  });
+
+  const verdict = validateManifestText(text, tree);
+  if (verdict.verdict === "refused") return { state: "refused", refusals: [...verdict.refusals], unmeasured: [...verdict.unmeasured, ...notes] };
+  const manifest = verdict.manifest;
+
+  const declaredFiles = new Set<string>(manifest.shared.files);
+  for (const f of featureFiles(root, manifest.features)) {
+    for (const file of f.files) declaredFiles.add(file.path);
+    for (const u of f.unmeasured) notes.push(`${f.feature}: ${u.from}${u.specifier === null ? "" : ` imports '${u.specifier}'`}: ${u.why}`);
+  }
+  const declaredPages = new Set<string>([...manifest.shared.pages, ...manifest.features.flatMap(f => f.pages)]);
+  const declaredRoutes = new Set<string>([...manifest.shared.routes, ...manifest.features.flatMap(f => f.routes)]);
+  const skipped = scan.pages.filter(p => isComputed(p.path)).length + scan.routes.filter(r => !declarable(r)).length;
+  if (skipped) notes.push(`${skipped} page or route(s) cannot be declared (a path not written literally, or an all-methods route), so they are not listed`);
+  const unreadable: string[] = [];
+  const undeclared: UndeclaredReading = {
+    pages: [...new Set(scan.pages.map(p => p.path))].filter(p => !isComputed(p) && !declaredPages.has(p)).sort(),
+    routes: [...new Set(scan.routes.filter(declarable).map(routeName))].filter(r => !declaredRoutes.has(r)).sort(),
+    files: sourceFiles(root, root, [], { extraExt: COMPONENT_EXT, unreadable }).filter(f => !declaredFiles.has(f)).sort(),
+  };
+
+  if (unreadable.length) notes.push(`${unreadable.length} director(ies) could not be read, so their source files are not listed: ${unreadable.join(", ")}`);
+  const adapter = adapterReading(root, manifest, text);
+  if (adapter.kind === "stale") return { state: "stale", why: adapter.why, undeclared, notes };
+  const unmeasured = [...(adapter.kind === "unmeasured" ? [adapter.why] : []), ...(verdict.verdict === "unmeasured" ? verdict.unmeasured : [])];
+  if (unmeasured.length) return { state: "unmeasured", unmeasured, undeclared, notes };
+  return { state: "current", undeclared, notes };
+}
+
+/**
+ * FEATURE-MANIFEST-1 fails on a manifest that is refused, stale, or not shown
+ * to be current; FEATURE-MANIFEST-2 reports what no feature declares. A
+ * repository with no manifest has nothing to refuse.
+ */
+export function runFeatureManifestValidation(root: string) {
+  describe("Feature manifest (ADR-028, SC-2816)", () => {
+    const read = (): FeatureManifestReading => featureManifestReading(root);
+    let cached: FeatureManifestReading | undefined;
+    const reading = () => (cached ??= read());
+
+    test("FEATURE-MANIFEST-1: the manifest is current and names only what the tree holds", () => {
+      const r = reading();
+      const problems =
+        r.state === "refused" ? [...r.refusals, ...r.unmeasured]
+        : r.state === "stale" ? [r.why]
+        : r.state === "unmeasured" ? r.unmeasured
+        : [];
+      for (const message of problems) {
+        addFinding({ ruleId: "FEATURE-MANIFEST-1", severity: "FAIL", file: FEATURE_MANIFEST_PATH, message });
+      }
+      expect(problems, problems.join("\n")).toEqual([]);
+    });
+
+    test("FEATURE-MANIFEST-2: every page, route and source file no feature declares is reported", () => {
+      const r = reading();
+      if (r.state === "none" || r.state === "refused") return;
+      const lines = [
+        ...r.undeclared.pages.map(p => `page ${p}`),
+        ...r.undeclared.routes.map(p => `route ${p}`),
+        ...r.undeclared.files.map(p => `file ${p}`),
+      ];
+      for (const n of r.notes) addFinding({ ruleId: "FEATURE-MANIFEST-2", severity: "WARN", file: FEATURE_MANIFEST_PATH, message: `UNMEASURED: ${n}` });
+      for (const l of lines) {
+        addFinding({
+          ruleId: "FEATURE-MANIFEST-2",
+          severity: "WARN",
+          file: FEATURE_MANIFEST_PATH,
+          message: `${l} is declared by no feature and is not marked shared`,
+        });
+      }
+      if (lines.length) console.warn(`FEATURE-MANIFEST-2: ${lines.length} undeclared:\n  ${lines.join("\n  ")}`);
     });
   });
 }
