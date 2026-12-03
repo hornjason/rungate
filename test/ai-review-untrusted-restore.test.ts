@@ -770,8 +770,8 @@ describe("AC-7: the committed workflow came out of the generator", () => {
  * whether the reviewer ran is unmeasured too (review of #2963).
  */
 describe("#2950: a run that failed and left no execution file is UNMEASURED, never a reviewer write", () => {
-  // #2994: what the drift step is told is the keep step's verdict, and the
-  // consumer's switch decides whether the UNMEASURED case is fatal.
+  // #2994: what the drift step is told is the keep step's verdict. The case is fatal
+  // for every switch value; the switch is set here only to show it makes no difference.
   const FAILED_FIRST = { [AI_REVIEW_DRIFT_FAILED_FIRST_VAR]: "true", [AI_REVIEW_REQUIRE_VAR]: "true" };
 
   /** A restored tree with its restored file gone after the baseline: the half-done restore. */
