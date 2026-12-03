@@ -55,23 +55,20 @@ describe("#3476: a split-out package's command runs from that package at the sam
     expect(calls[1]).toEqual(["x", "p-board@1", "status-view", "--markdown"]);
   });
 
-  test("#3476: an unreadable .npmrc exits non-zero naming the package, with no throw", () => {
+  test("#3476: an .npmrc that cannot be copied exits non-zero naming the package, with no throw", () => {
     const dir = mkdtempSync(join(tmpdir(), "dispatch-npmrc-"));
     const prior = process.cwd();
     const errors: string[] = [];
     const orig = console.error;
     console.error = (m: string) => void errors.push(String(m));
     try {
-      writeFileSync(join(dir, ".npmrc"), "x\n", { mode: 0 });
+      mkdirSync(join(dir, ".npmrc")); // copyFileSync of a directory throws for any uid, root included
       process.chdir(dir);
       const { calls, run } = capture();
       const code = forwardCommand("claim-files", [], { version: "1", table: TABLE, splitOut: SPLIT, run });
-      // root can read a mode-0 file; then the copy works and nothing is wrong to report.
-      if (process.getuid?.() !== 0) {
-        expect(code).toBe(1);
-        expect(errors.join("\n")).toContain("rungate-worktrees@1");
-        expect(calls.some(c => c[0] === "x")).toBe(false);
-      }
+      expect(code).toBe(1);
+      expect(errors.join("\n")).toContain("rungate-worktrees@1");
+      expect(calls.some(c => c[0] === "x")).toBe(false);
     } finally {
       process.chdir(prior);
       console.error = orig;

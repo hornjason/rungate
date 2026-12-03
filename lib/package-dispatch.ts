@@ -94,9 +94,10 @@ export function forwardCommand(name: string, args: string[], opts: ForwardOption
   if (pkg === null) return null;
   const run = opts.run ?? spawnRunner;
   const spec = `${pkg}@${opts.version}`;
-  const scratch = mkdtempSync(join(tmpdir(), "rungate-fetch-"));
+  let scratch = "";
   let fetched: number;
   try {
+    scratch = mkdtempSync(join(tmpdir(), "rungate-fetch-"));
     writeFileSync(join(scratch, "package.json"), "{}\n");
     // The registry and its credentials come from the consumer's own config; a
     // scratch directory without it would fail a package `bun x` can fetch.
@@ -108,7 +109,7 @@ export function forwardCommand(name: string, args: string[], opts: ForwardOption
     console.error(`rungate: could not prepare the fetch of ${spec}: ${(e as Error).message}`);
     fetched = 1;
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
   if (fetched !== 0) {
     console.error(

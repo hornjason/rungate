@@ -75,21 +75,23 @@ if (rest.some(a => a === "--help" || a === "-h")) {
 // Nothing forwards until a package is published (`SPLIT_OUT_PACKAGES`), and the
 // table is read only then: the read throws on a damaged install, and that case
 // belongs to the install check below.
+let boundaryTable: ReturnType<typeof readBoundaryTable> | null = null;
+let boundaryTableUnreadable = false;
 if (Object.keys(SPLIT_OUT_PACKAGES).length > 0) {
   const pkg = await import(join(PACKAGE_ROOT, "package.json"), { with: { type: "json" } });
-  let table: ReturnType<typeof readBoundaryTable>;
   try {
-    table = readBoundaryTable(PACKAGE_ROOT);
+    boundaryTable = readBoundaryTable(PACKAGE_ROOT);
   } catch {
-    // A table that cannot be read is a damaged install, never "nothing forwards".
-    console.error(incompleteInstallMessage(PACKAGE_ROOT, ["config/package-boundaries.json"]));
-    process.exit(INCOMPLETE_INSTALL_EXIT);
+    // Not "nothing forwards": the install check below reports it as damage.
+    boundaryTableUnreadable = true;
   }
   // The package defaults its root to its own install directory (#363), so the
   // caller's directory goes with the command exactly as for a local script.
   const callerGaveRoot = rest.some(a => a === "--project-root" || a.startsWith("--project-root="));
   const forwardArgs = command.projectRootFlag && !callerGaveRoot ? [...rest, "--project-root", process.cwd()] : rest;
-  const forwarded = forwardCommand(name, forwardArgs, { version: (pkg.default ?? pkg).version, table });
+  const forwarded = boundaryTable
+    ? forwardCommand(name, forwardArgs, { version: (pkg.default ?? pkg).version, table: boundaryTable })
+    : null;
   if (forwarded !== null) process.exit(forwarded);
 }
 
@@ -107,6 +109,7 @@ const script = join(PACKAGE_ROOT, command.script);
 const missing = missingDependencies(PACKAGE_ROOT);
 const scriptMissing = !existsSync(script);
 if (scriptMissing) missing.push(command.script);
+if (boundaryTableUnreadable) missing.push("config/package-boundaries.json");
 if (missing.length > 0) {
   console.error(incompleteInstallMessage(PACKAGE_ROOT, missing));
   if (scriptMissing) {
