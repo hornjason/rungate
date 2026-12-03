@@ -49,10 +49,11 @@
  */
 import { describe, test, expect, afterAll } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 
+import { buildSecurityReviewWorkflow } from "../lib/scaffold/security-review-workflow";
 import {
   branchPatternMatches,
   jobContextNames,
@@ -62,6 +63,7 @@ import {
   readMergeSerialisation,
   readSecurityGate,
   readSecurityPass,
+  unrecognisedSecurityWorkflow,
   readPushCi,
   readThreadProducer,
   runsOnPushTo,
@@ -1300,6 +1302,13 @@ describe("#1858: the protection endpoint is read once per run, or not at all", (
  * | no pass | test, gates | absent | **0 red**, 1 WARN (the reading does not cover other workflows) |
  * | pass present, unreadable protection | unread | `analyze` job | **0 red**, 1 WARN `UNMEASURED:` |
  */
+const GENERATED_SECURITY_REVIEW = buildSecurityReviewWorkflow({
+  runsOn: JSON.stringify("ubuntu-latest"),
+  branches: ["main"],
+  checkout: "actions/checkout@" + "a".repeat(40),
+  init: "github/codeql-action/init@" + "b".repeat(40),
+  analyze: "github/codeql-action/analyze@" + "c".repeat(40),
+});
 const CODEQL_ON_CONFIG = JSON.stringify({ ci: { codeql: true } });
 
 describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not required", () => {
@@ -1371,14 +1380,14 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
       const r = project({ ".claude/rungate/config.json": JSON.stringify({ ci: { codeql } }) });
       expect(readSecurityPass(r), String(codeql)).toEqual({ present: false, unmeasured: null });
     }
-    // A workflow file with the switch off or absent IS a pass: a stale file still runs CodeQL.
-    const fileOnly = project({ ".github/workflows/security-review.yml": "jobs:\n  analyze:\n    steps:\n      - uses: github/codeql-action/analyze@abc\n" });
+    // A workflow file in the generated shape IS a pass, with the switch off or absent: a stale file still runs CodeQL.
+    const fileOnly = project({ ".github/workflows/security-review.yml": GENERATED_SECURITY_REVIEW });
     expect(readSecurityPass(fileOnly)).toEqual({ present: true, unmeasured: null });
-    const staleOff = project({ ".github/workflows/security-review.yml": "x: 1\n", ".claude/rungate/config.json": JSON.stringify({ ci: { codeql: false } }) });
+    const staleOff = project({ ".github/workflows/security-review.yml": GENERATED_SECURITY_REVIEW, ".claude/rungate/config.json": JSON.stringify({ ci: { codeql: false } }) });
     expect(readSecurityPass(staleOff)).toEqual({ present: true, unmeasured: null });
-    // The file's contents are never read: any file by that name counts.
+    // A file that cannot be read is UNMEASURED, not a pass and not an absent pass.
     const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
-    expect(readSecurityPass(unreadable).present).toBe(true);
+    expect(readSecurityPass(unreadable).unmeasured).toContain("could not be read");
     // A config that cannot be parsed is UNMEASURED, never an absent pass.
     const broken = project({ ".claude/rungate/config.json": "{ not json" });
     const r = readSecurityPass(broken);
@@ -1386,5 +1395,68 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     expect(r.unmeasured).toContain("could not be resolved");
     const gate = readSecurityGate(dispositionFacts({ contexts: [] }), r);
     expect(gate.verdict, "an unresolvable config is never a PASS or a FAIL").toBe("UNMEASURED");
+  });
+
+  // #3563: a hand-edited security-review.yml spelling the reader does not know is UNMEASURED, never PASS.
+  const HAND_EDITS: Record<string, string> = {
+    "a stub with no CodeQL steps": "x: 1\n",
+    "the managed header removed": GENERATED_SECURITY_REVIEW.split("\n").slice(1).join("\n"),
+    "the analyze step removed": GENERATED_SECURITY_REVIEW.replace(/^\s*- uses: github\/codeql-action\/analyze@.*$/m, ""),
+    "the pull_request trigger removed": GENERATED_SECURITY_REVIEW.replace(/^ {2}pull_request:$/m, "  pull_request_target:"),
+    "a paths filter added": GENERATED_SECURITY_REVIEW.replace("  pull_request:\n", "  pull_request:\n    paths: [\"src/**\"]\n"),
+    "a job condition added": GENERATED_SECURITY_REVIEW.replace("    runs-on:", "    if: github.actor != 'bot'\n    runs-on:"),
+    "a pull_request branch filter added": GENERATED_SECURITY_REVIEW.replace("  pull_request:\n", "  pull_request:\n    branches: [main]\n"),
+    "the pull_request types narrowed": GENERATED_SECURITY_REVIEW.replace("types: [opened, synchronize, reopened, edited]", "types: [labeled]"),
+    "continue-on-error added": GENERATED_SECURITY_REVIEW.replace("    runs-on:", "    continue-on-error: true\n    runs-on:"),
+    "a step condition added": GENERATED_SECURITY_REVIEW.replace("      - uses: github/codeql-action/analyze", "      - if: false\n        uses: github/codeql-action/analyze"),
+    "the merge_group trigger removed": GENERATED_SECURITY_REVIEW.replace(/^ {2}merge_group:\n/m, ""),
+    "a quoted job condition added": GENERATED_SECURITY_REVIEW.replace("    runs-on:", "    'if': false\n    runs-on:"),
+    "a multi-space step condition added": GENERATED_SECURITY_REVIEW.replace("      - uses: github/codeql-action/analyze", "      -   if: false\n        uses: github/codeql-action/analyze"),
+    "a merge_group branch filter added": GENERATED_SECURITY_REVIEW.replace(/^ {2}merge_group:\n/m, "  merge_group:\n    branches: [main]\n"),
+    "the CodeQL language matrix changed": GENERATED_SECURITY_REVIEW.replace("- language: javascript-typescript", "- language: python"),
+    "the language matrix row moved out of the strategy block": GENERATED_SECURITY_REVIEW.replace(/^ {10}- language: actions\n {12}build-mode: none\n/m, "").replace("    steps:\n", "    steps:\n      # - language: actions\n").replace(/^permissions:\n/m, "permissions:\n  # - language: actions\n  # - language: actions\n"),
+    "the strategy block lost fail-fast": GENERATED_SECURITY_REVIEW.replace("      fail-fast: false\n", ""),
+    "an init step with: input hand-edited": GENERATED_SECURITY_REVIEW.replace("languages: ${{ matrix.language }}", "languages: javascript-typescript"),
+    "an analyze step with: upload added": GENERATED_SECURITY_REVIEW.replace("          category:", "          upload: never\n          category:"),
+    "security-events: write dropped": GENERATED_SECURITY_REVIEW.replace("      security-events: write\n", ""),
+    "the job renamed": GENERATED_SECURITY_REVIEW.replace(/^ {2}analyze:$/m, "  scan:"),
+  };
+  for (const [name, text] of Object.entries(HAND_EDITS)) {
+    test(`a hand-edited security-review.yml (${name}) reads UNMEASURED, never PASS, even with CodeQL required`, () => {
+      expect(unrecognisedSecurityWorkflow(text), "the edit must actually change the shape").not.toBeNull();
+      const root = project({ ".github/workflows/security-review.yml": text, ".claude/rungate/config.json": CODEQL_ON_CONFIG });
+      const pass = readSecurityPass(root);
+      expect(pass.unmeasured).toContain("not a spelling this reader knows");
+      for (const contexts of [["test"], ["test", "CodeQL"]]) {
+        const g = readSecurityGate(dispositionFacts({ contexts }), pass);
+        expect(g.verdict, contexts.join(",")).toBe("UNMEASURED");
+      }
+    });
+  }
+
+  test("a dangling security-review.yml symlink is UNMEASURED, not an absent pass", () => {
+    const root = project({ ".github/workflows/keep": "x" });
+    symlinkSync(join(root, "nowhere"), join(root, ".github", "workflows", "security-review.yml"));
+    expect(readSecurityPass(root).unmeasured).toContain("could not be read");
+  });
+
+  test("CONTROL: the file as the scaffold writes it (stamped, custom runner and branches) is recognised, and so is this repo's own", () => {
+    const stamped = "# generated-sha: df8dfeb9ed518ead\n" + buildSecurityReviewWorkflow({
+      runsOn: JSON.stringify(["self-hosted", "linux"]),
+      branches: ["main", "release/*"],
+      checkout: "actions/checkout@" + "a".repeat(40),
+      init: "github/codeql-action/init@" + "b".repeat(40),
+      analyze: "github/codeql-action/analyze@" + "c".repeat(40),
+    });
+    expect(unrecognisedSecurityWorkflow(stamped)).toBeNull();
+    const own = join(import.meta.dir, "..", ".github", "workflows", "security-review.yml");
+    expect(unrecognisedSecurityWorkflow(readFileSync(own, "utf-8"))).toBeNull();
+  });
+
+  test("CONTROL: the generated file itself is recognised, so the refusals above are about the edit", () => {
+    expect(unrecognisedSecurityWorkflow(GENERATED_SECURITY_REVIEW)).toBeNull();
+    const pass = readSecurityPass(project({ ".github/workflows/security-review.yml": GENERATED_SECURITY_REVIEW }));
+    expect(readSecurityGate(dispositionFacts({ contexts: ["test", "CodeQL"] }), pass).verdict).toBe("PASS");
+    expect(readSecurityGate(dispositionFacts({ contexts: ["test"] }), pass).verdict).toBe("FAIL");
   });
 });

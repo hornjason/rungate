@@ -366,6 +366,8 @@ describe("#2995: a workflow emitter is read by what it writes, in every export f
     const dir = mkdtempSync(join(tmpdir(), "rg-emitter-2995-all-"));
     try {
       cpSync(join(REPO, "lib", "scaffold"), join(dir, "lib", "scaffold"), { recursive: true });
+      // lib/scaffold/human-steps.ts reaches the security-review generator through lib/branch-protection.ts, so that file must be readable too.
+      for (const f of ["branch-protection.ts", "github.ts", "config-loader.ts", "verified-push.ts"]) cpSync(join(REPO, "lib", f), join(dir, "lib", f));
       mkdirSync(join(dir, "test"));
       for (const n of emitters) writeFileSync(join(dir, `test/${n}.test.ts`), `const out = ${n}(x);\n`);
       const routed = generatedWorkflowCensusSuites(dir);

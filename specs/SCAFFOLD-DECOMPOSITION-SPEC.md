@@ -1433,8 +1433,9 @@ moves both numbers together, which is the same argument that produced
 - [x] SC-2818: Rungate reports what is typed by hand: quoted lists that name registered features, documents nothing generates or checks, and hand-typed totals that disagree with the registry
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/hand-typed-scan.test.ts "SC-2818: rungate reports what is typed by hand"
-- [ ] SC-2823: `rungate scaffold` writes a Renovate config in which the Dependency Dashboard lists every pending update, patch and minor updates open on a weekly schedule, every major update waits for approval on the Dashboard, `.bun-version`, `engines.bun`, Dockerfile `oven/bun` tags and Bun's type packages move in one pull request, the rungate pin moves in a pull request of its own that is never auto-merged, `bun.lock` is refreshed weekly, security updates come from OSV and never from GitHub's alerts, and no action that `lib/workflow-actions.ts` declares is ever updated (ADR-031)
+- [x] SC-2823: `rungate scaffold` writes a Renovate config in which the Dependency Dashboard lists every pending update, patch and minor updates open on a weekly schedule, every major update waits for approval on the Dashboard, `.bun-version`, `engines.bun`, Dockerfile `oven/bun` tags and Bun's type packages move in one pull request, the rungate pin moves in a pull request of its own that is never auto-merged, `bun.lock` is refreshed weekly, security updates come from OSV; Dependabot alerts are off per repository, and no action that `lib/workflow-actions.ts` declares is ever updated (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/scaffold-renovate-config.test.ts
 - [x] SC-2824: In a consumer, a pull request that changes the rungate pin runs `rungate scaffold --fix` at the new version and pushes the result to its branch with the token the consumer stores, so the bump and its generated files merge together; a run with no token warns UNMEASURED and pushes nothing (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rungate-upgrade-workflow.test.ts "SC-2824: the scaffold writes rungate-upgrade.yml only where package.json pins rungate"
@@ -1454,7 +1455,8 @@ moves both numbers together, which is the same argument that produced
 - [ ] SC-2834: Running a command that a split-out package owns through `bunx rungate@<version>` in an empty directory runs it from that package at the same version, and when the package cannot be fetched it exits non-zero naming the package (behavioral)
 - [x] SC-2835: The worktrees package builds from the boundary table and runs claim-files and verify-merge-ref in a directory where no other rungate package is installed (behavioral)
       proved-by: test/package-worktrees.test.ts
-- [ ] SC-2836: The review package builds from the boundary table and runs ai-review-findings, ai-review-threads and ai-review-merge-drafts in a repository that has no other rungate package installed (behavioral)
+- [x] SC-2836: The review package builds from the boundary table and runs ai-review-findings, ai-review-threads and ai-review-merge-drafts in a repository that has no other rungate package installed (behavioral)
+      proved-by: test/package-review.test.ts
 - [x] SC-2837: The `rungate` package is held to the same closure rule as the others: a command or hook that stays in it, such as the stale-worktree sweep a hook imports, reaches no file the boundary table gives to another package (behavioral)
       proved-by: test/package-core-closure.test.ts "SC-2837: the rungate package reaches nothing the table gave away"
 - [ ] SC-2838: The board package builds from the boundary table and runs the board and planning commands a consumer workflow calls in a repository that has no other rungate package installed (behavioral)

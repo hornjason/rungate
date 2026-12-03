@@ -510,6 +510,8 @@ export interface LiveTracker {
   milestones: Set<string>;
   /** Every criterion id a spec under `specs/` states. A row naming any other is refused (SC-2738). */
   statedCriteria: ReadonlySet<string>;
+  /** Criterion id → its `needs:` kind, so a `needs: run` row asks for a run proof, not a test claim (#3557). Absent reads as no kind. */
+  needs?: ReadonlyMap<string, string | null>;
   /**
    * #2339: the state of each `#<n>` the plan names, as the tracker holds it.
    * A number absent here is not an issue in the repository (or is a pull
@@ -635,7 +637,7 @@ export function planDecomposition(
       kind: "create",
       row: r,
       title: r.outcome,
-      body: decomposedBody(r, criteriaHeading, planPath),
+      body: decomposedBody(r, criteriaHeading, planPath, live.needs?.get(r.criterion) ?? null),
     });
   }
 
@@ -751,6 +753,41 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
 }
 
 /**
+ * How an issue body says the criterion will be known, one sentence for both
+ * writers of it (#3557). A `needs: run` criterion is
+ * known by a dated reading anyone can re-take, written by a tool (ADR-046); a
+ * test claim must not be asked for, because `sync-sc-status` would tick it from
+ * a comment (ADR-033 decision 5). Every other criterion keeps the test claim.
+ */
+const NON_TEST_KINDS: Readonly<Record<string, (id: string) => string>> = {
+  run: id =>
+    [
+      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder (\`bun scripts/pre-pr-evidence-reading.ts --record\`), which records only while its window is open (\`RUN_PROOF_WINDOW_START\`, ADR-046), so never hand-write that line: leave the criterion unticked and say what is left.`,
+      "Name the command that takes the reading, and what it must print for the criterion to be met.",
+    ].join(" "),
+  measurement: id =>
+    `${id} is \`needs: measurement\`, so no test claims it and none should be written for it (ADR-034). It is known by a reading someone takes and records against it: name what is measured, by whom, and what the reading must show for the criterion to be met. Leave the criterion unticked until then.`,
+  review: id =>
+    `${id} is \`needs: review\`, so no test claims it and none should be written for it. It is known by a person's review: name who reviews, what they are shown, and what they must conclude for the criterion to be met. Leave the criterion unticked until then.`,
+};
+
+/** True when the kind is known by a test claim, so the tick line applies to it. */
+export function claimsATest(needs: string | null): boolean {
+  return nonTestSentence(needs) === undefined;
+}
+
+/** Own keys only: `__proto__` and `constructor` are not kinds. */
+function nonTestSentence(needs: string | null): ((id: string) => string) | undefined {
+  const k = needs?.trim() ?? "";
+  return Object.hasOwn(NON_TEST_KINDS, k) ? NON_TEST_KINDS[k] : undefined;
+}
+
+export function howWeWillKnow(id: string, needs: string | null): string {
+  const write = nonTestSentence(needs);
+  return write !== undefined ? write(id) : `A test names ${id} in a declaring position, and \`sync-sc-status\` ticks it from that claim.`;
+}
+
+/**
  * The body a created issue carries.
  *
  * It names the criterion in the section `lib/issue-repair.ts` already owns the
@@ -769,8 +806,10 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
  * generator cannot drift from the form and the form cannot drift from it.
  *
  * **The proof section is derived, not a placeholder.** Every decomposed row
- * has exactly one honest answer to *how we will know* — a test naming the
- * criterion id, which is AGENTS.md rule 6 — and it names `row.criterion`, so
+ * has exactly one honest answer to *how we will know*, chosen by the
+ * criterion's `needs:` kind in {@link howWeWillKnow}: a test naming the
+ * criterion id (AGENTS.md rule 6), or for `needs: run` a run proof (ADR-046).
+ * It names `row.criterion`, so
  * a row that lost its criterion produces a body that says so rather than a
  * body carrying a sentence true of anything.
  */
@@ -778,6 +817,7 @@ export function decomposedBody(
   row: DecompositionRow,
   criteriaHeading: string,
   planPath: string,
+  needs: string | null = null,
 ): string {
   return [
     `## What must become true`,
@@ -800,11 +840,14 @@ export function decomposedBody(
     ``,
     PLANNED_TEMPLATE_HEADING,
     ``,
-    `A test names \`${row.criterion}\` in a declaring position, and`,
-    `\`bun scripts/sync-sc-status.ts\` ticks the criterion from that claim.`,
-    `The tick comes from the test, never from closing this issue — AGENTS.md`,
-    `rule 6, and \`.claude/rules/claiming-sc-coverage.md\` for what counts as`,
-    `a claim rather than a citation.`,
+    howWeWillKnow(row.criterion, needs),
+    ...(!claimsATest(needs)
+      ? []
+      : [
+          `The tick comes from the test, never from closing this issue — AGENTS.md`,
+          `rule 6, and \`.claude/rules/claiming-sc-coverage.md\` for what counts as`,
+          `a claim rather than a citation.`,
+        ]),
     ``,
     `---`,
     ``,
