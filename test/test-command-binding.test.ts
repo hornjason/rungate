@@ -208,11 +208,10 @@ describe("#3154: rungate's own config sets dev.agentTestCmd, and AGENTS.md follo
     expect(agentCmd, "dev.agentTestCmd is unset in .claude/rungate/config.json").not.toBeNull();
     const agentsMd = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
     expect(agentsMd).not.toContain("Run full test suite");
-    expect(agentCmd).toStartWith("prose:");
+    expect(agentCmd, "#3486: a script runs it, no longer prose").toBe("bun scripts/agent-test.ts");
     const line = agentsMd.split("\n").find((l) => l.includes("run the tests your change touches"));
     expect(line, "the targeted Rules line is missing").toBeDefined();
-    expect(line, "the guidance is prose; a code span would be pasted into a shell").toContain("scripts/census-routing.ts prints");
-    expect(line!.split("CI's")[0], "no code span before the CI sentence").not.toContain("`");
+    expect(line, "the Rules line names the script").toContain("`bun scripts/agent-test.ts`");
     expect(agentsMd, "a Dev header with nothing under it").not.toMatch(/\*\*Dev:\*\*\n\n##/);
   });
 
