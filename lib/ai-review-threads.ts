@@ -489,6 +489,11 @@ export async function postReviewThreads(
   // because a finding that reaches no thread is held to no answer (CRC-B8).
   const { requests, unplaced } = reviewThreadPlan(reading, keyFor);
   for (const line of unplaced) detail.push(`not posted: ${line}`);
+  if (requests.length === 0 && unplaced.length > 0) {
+    // CRC-B8: every finding is left out, so none is held to an answer; that is a refusal, not a clean round.
+    detail.push(`${unplaced.length} ${unplaced.length === 1 ? "finding" : "findings"} could not be placed on any changed file, so no finding is held to an answer — refusing the round (CRC-B8)`);
+    return { outcome: "FAILED", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
+  }
   if (requests.length === 0) {
     detail.push("the reading located no finding that could be anchored to a path in this diff");
     return { outcome: "NOTHING_TO_POST", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
@@ -516,7 +521,8 @@ export async function postReviewThreads(
   const postedThisRound = new Set<string>();
   let forbidden = 0;
   let pending = 0;
-  let failed = 0;
+  // CRC-B8: a finding left out of every thread is held to no answer, alongside any that posted.
+  let failed = unplaced.length;
 
   // #3078: a finding refused at its file is tried on the other changed files.
   const otherFiles = (path: string): string[] => {

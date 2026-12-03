@@ -115,6 +115,15 @@ describe("postReviewThreads", () => {
     expect(aiReviewThreadsExitCode(r)).toBe(0);
   });
 
+  test("CRC-B8: a round whose every finding is unplaced is refused, not a clean round", async () => {
+    const { sent, post } = recorder(() => ({ ok: true }));
+    const r = await postReviewThreads(reading([{ ...finding, file: undefined }]), post);
+    expect(sent).toHaveLength(0);
+    expect(r.outcome).toBe("FAILED");
+    expect(aiReviewThreadsExitCode(r)).toBe(AI_REVIEW_THREADS_REFUSAL);
+    expect(r.detail.join("\n")).toContain("could not be placed");
+  });
+
   test("a 422 on a line demotes to a file-level comment rather than losing the finding", async () => {
     // The documented refusal for a line outside a diff hunk. Being in the
     // changed set proves a FILE, never a hunk, so this is an expected
