@@ -1056,12 +1056,18 @@ describe("#3536: every site reads the uncounted tally through one function", () 
 
   test("`uncountedDraws` exists, and is the only place the tally's `uncounted` field is read", () => {
     expect(code.some(l => /function uncountedDraws|const uncountedDraws/.test(l))).toBe(true);
-    const reads = code.filter(l => /\.uncounted\b/.test(l) && !/\.uncounted\+\+/.test(l));
+    // Writes (`t.uncounted++`) and the initialiser are not reads; a destructure or a bracket read is.
+    const reads = code.filter(l => /\.uncounted\b(?!\s*\+\+)/.test(l) || /\{[^}]*\buncounted\b[^}]*\}\s*=[^=]/.test(l) || /\["uncounted"\]/.test(l));
     expect(reads.length).toBe(1);
-    expect(reads[0]).toContain("uncountedDraws");
+    expect(reads[0]).toMatch(/const uncountedDraws/);
   });
 
-  test("the sites that act on the flag call it: tallyCase, the same-subject refusal and unreadDraws", () => {
-    expect(code.filter(l => /uncountedDraws\(/.test(l)).length).toBeGreaterThanOrEqual(5);
+  test("the sites that act on the flag each call it: tallyCase, the same-subject refusal, both unreadDraws branches", () => {
+    for (const site of [
+      /t\.fired > 0 && uncountedDraws\(t\) > 0/,
+      /uncountedDraws\(c\) > 0 && same\.length > 1/,
+      /c\.draws === 0 && uncountedDraws\(c\) > 0/,
+      /e\.draws === 0 && !\(uncountedDraws\(e\) > 0\)/,
+    ]) expect(code.some(l => site.test(l))).toBe(true);
   });
 });
