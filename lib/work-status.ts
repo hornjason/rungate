@@ -17,6 +17,7 @@ import {
   STATUS_VIEW_LABEL,
   placementOf,
   readyOccupancy,
+  rankableFromRestIssue,
   readyOrderFor,
   scopedCandidates,
   undispatchableRemedy,
@@ -1001,6 +1002,22 @@ export function planView(goal: GoalReading, ladder: LadderReport): StatusView["p
     goalUnmeasured: goal.kind === "UNMEASURED" ? goal.why : null,
     next: ladder.kind === "READ" ? ladder.next : null,
   };
+}
+
+/**
+ * #3204: the Ready lane in the order `board-ready` draws with — `readyOrderFor`,
+ * the one comparator — so the first line START HERE prints is the next issue by
+ * the plan. The REST list arrives newest first, and printing it as fetched
+ * handed a coordinator that takes the top line the wrong issue. Returns a new
+ * array of the same issue objects; the input is not reordered.
+ */
+export function readyLaneOrder<T>(
+  issues: readonly T[],
+  enginePrefix: string | null,
+  honoured: ReadonlySet<number>,
+): T[] {
+  const cmp = readyOrderFor(enginePrefix, honoured);
+  return [...issues].sort((a, b) => cmp(rankableFromRestIssue(a), rankableFromRestIssue(b)));
 }
 
 export function readyViewLines(view: StatusView): string[] {
