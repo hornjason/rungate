@@ -161,6 +161,20 @@ describe("SC-2825: each id is read against its provider's own list", () => {
     expect(r.unmeasuredReasons.join(" ")).toContain("vendor/x");
   });
 
+  test("SC-2825: an undated pin reads the active snapshot whatever the list order, and a provider read that throws is UNMEASURED", () => {
+    const root = repoWith({ "src/g.ts": '"claude-sonnet-4-5"' });
+    const models = [
+      { id: "claude-sonnet-4-5-20250929", lifecycle: "retired" as const },
+      { id: "claude-sonnet-4-5-20251001", lifecycle: "active" as const },
+    ];
+    const r = readModelPins({ projectRoot: root, env: {}, lists: { claude: { reading: "MEASURED", path: "p", models } } });
+    expect(r.pins[0].status).toBe("LISTED");
+    const boom = { get ANTHROPIC_API_KEY(): string { throw new Error("boom"); } } as Record<string, string | undefined>;
+    const t = readModelPins({ projectRoot: root, env: boom });
+    expect(t.reading).toBe("UNMEASURED");
+    expect(t.unmeasuredReasons.join(" ")).toContain("boom");
+  });
+
   test("SC-2825: a tree whose files cannot be listed is UNMEASURED, not a crash", () => {
     const r = readModelPins({ projectRoot: join(tmpdir(), "rungate-no-such-dir-3116"), env: {} });
     expect(r.reading).toBe("UNMEASURED");
