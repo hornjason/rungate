@@ -826,7 +826,7 @@ describe("#364 SC-832: the pipeline cannot report a release it did not make", ()
       expect(src, `${file} checks out a shallow clone`)
         .toMatch(/uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+fetch-depth: 0\n/);
       expect(src, `${file} deepens or shortens the clone after checkout`)
-        .not.toMatch(/git fetch[^\n]*--depth/);
+        .not.toMatch(/git fetch(?:[^\n]|\\\n)*--(?:depth|shallow-since|shallow-exclude)\b/);
     }
   });
 

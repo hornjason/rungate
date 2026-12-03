@@ -1674,15 +1674,6 @@
       "issue": 3512
     },
     {
-      "owner": "w/3368-rg-w259-fix",
-      "paths": [
-        ".github/workflows/release.yml",
-        ".github/workflows/release-rehearsal.yml",
-        "test/release-guard.test.ts"
-      ],
-      "issue": 3368
-    },
-    {
       "owner": "w/3548-rg-w258",
       "paths": [
         "hooks/IssueCloseGuard.hook.ts",
@@ -1699,6 +1690,15 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3536
+    },
+    {
+      "owner": "w/3368-rg-w259-fix",
+      "paths": [
+        ".github/workflows/release.yml",
+        ".github/workflows/release-rehearsal.yml",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3568
     }
   ]
 }
