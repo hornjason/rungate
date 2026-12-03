@@ -8,8 +8,13 @@
  * files nothing today: `plan-spec` makes milestones, `plan-issues --place`
  * only moves issues) is refused until it has one too.
  *
- * Measured: the committed `.github/workflows/*.yml`, parsed, never read as
- * text.
+ * What this pins, and what it does not: a text census of the committed
+ * workflows' `run:` text. It sees the named filers (`plan-issues --decompose`,
+ * `criterion-successor`, `gh issue create`) and a membership step by its
+ * command and token. It does not see a filer that creates issues from a script,
+ * a variable write flag or `gh api`; and it pins that a membership step exists,
+ * not that it ran (adr-accepted.yml warns and exits 0 when board.id is absent).
+ * The fix at the producer is recorded as a follow-up on PR #3456.
  */
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "fs";
