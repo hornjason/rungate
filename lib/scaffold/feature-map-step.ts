@@ -1,0 +1,87 @@
+/**
+ * The feature map's adapter contract, as an owned rules file — ADR-028,
+ * SC-2817, #2894.
+ *
+ * `rungate feature-map` (SC-2815) and the conformity check (SC-2816) both read
+ * a manifest that only the consumer's own adapter can write: rungate never
+ * guesses a feature's files, consumers or sources by name (ADR-028, decision
+ * 1). A consumer that was never told what the adapter owes could not write
+ * one, so the scaffold writes `.claude/rules/feature-map.md` from the one
+ * source below, and a test holds the clauses in {@link FEATURE_MAP_CONTRACT_PHRASES}
+ * to the text.
+ *
+ * Scoped to the manifest on purpose: the contract matters to whoever edits
+ * `feature-manifest.json` or its adapter, and a launch-loaded copy would cost
+ * every agent bytes the instruction-surface budget does not have. The command
+ * itself reaches every agent through `commands-routing.md`, which lists every
+ * registered command.
+ *
+ * `FEATURE_MAP_MANIFEST_PATH` repeats `FEATURE_MANIFEST_PATH` from
+ * `lib/conformity.ts`, which this module cannot import without loading the
+ * whole suite; `test/scaffold-feature-map.test.ts` asserts the two agree.
+ */
+
+import { FEATURE_MANIFEST_VERSION } from "../feature-manifest";
+
+/** The file this module generates, under `.claude/rules/`. */
+export const FEATURE_MAP_RULE_FILE = "feature-map.md";
+
+/** Where a consumer keeps its manifest, from the repository root. */
+export const FEATURE_MAP_MANIFEST_PATH = "feature-manifest.json";
+
+/**
+ * One phrase per clause of the contract. The test asks that each appears in
+ * the rule, so a rewording is free and a clause that is dropped is not.
+ */
+export const FEATURE_MAP_CONTRACT_PHRASES: readonly string[] = [
+  "generatedBy",
+  "prints the manifest to standard output and writes nothing",
+  "byte for byte",
+  "entryFiles",
+  "declared by no feature",
+  "never guesses",
+  "bunx rungate feature-map",
+];
+
+/** The rules file: what a consumer's adapter must do, and what rungate does with the result. */
+export function featureMapRule(): string {
+  return `---
+description: The feature map — what a consumer's adapter writes, and what rungate derives from it
+paths:
+  - "${FEATURE_MAP_MANIFEST_PATH}"
+---
+
+## The adapter writes the manifest; rungate never guesses
+
+\`${FEATURE_MAP_MANIFEST_PATH}\` is in the schema \`${FEATURE_MANIFEST_VERSION}\`. Rungate
+never guesses a feature's files, pages, routes, sources or consumers by name
+(ADR-028, decision 1): they come from this project's own adapter, which reads
+what the code declares.
+
+**The adapter contract**
+
+1. The manifest's \`generatedBy\` field is the shell command that produces it,
+   run from the repository root.
+2. That command prints the manifest to standard output and writes nothing: a
+   command that rewrites or deletes the file is reported stale.
+3. Its output equals \`${FEATURE_MAP_MANIFEST_PATH}\` byte for byte. The conformity
+   suite runs it, so a manifest nobody regenerated is refused.
+4. Each feature names its \`entryFiles\`; its other files are derived from their
+   imports. Every file, page and route a feature names must exist in the tree.
+5. A page, route or source file declared by no feature must be listed under
+   \`shared\`. The conformity suite reports each one it finds declared by no
+   feature or marked shared. Today that is a report, and it becomes a refusal
+   once a project's report is empty (ADR-028, decision 4).
+
+A project with no \`${FEATURE_MAP_MANIFEST_PATH}\` has not adopted the map, and nothing
+is asked of it.
+
+## Render it
+
+\`bunx rungate feature-map > feature-map.html\` renders one self-contained page,
+an overview of sources, features and consumers with a drill-down card each. It
+exits 1 and prints no page when the manifest is refused or a card's count
+disagrees with the rows it lists. \`--manifest <path>\` and \`--project-root <dir>\`
+override the defaults.
+`;
+}

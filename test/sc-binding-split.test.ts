@@ -705,7 +705,11 @@ const UNCLAIMED_RATCHET = 150;
 // lands in an instruction file, a reading of .claude/rules/review-repeats.md's
 // scope and block that no registered pattern expresses; the describe in
 // test/review-repeats-landed.test.ts names it (2026-12-02).
-const CLAIMED_UNBINDABLE = 249;
+// 250: SC-2817 (#2894) ticked by `sync-sc-status --only SC-2817` — the scaffold
+// ships a rule that states the feature-map adapter contract, a reading of what
+// a generated rules file says that no registered pattern expresses; the
+// describe in test/scaffold-feature-map.test.ts names it (2026-12-03).
+const CLAIMED_UNBINDABLE = 250;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

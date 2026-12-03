@@ -12,6 +12,7 @@ import { join } from "path";
 import type { ProjectScan } from "./types";
 import { OWNED_FILES, ownedFilesTable } from "../scaffold/owned-files";
 import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/process-rules";
+import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
 import { commandRoutingTable } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
 import { typecheckDecision } from "../typescript-project";
@@ -493,6 +494,10 @@ ${commandRoutingTable()}
     filename: ALIGNMENT_PROCESS_RULE_FILE,
     content: alignmentProcessRule({ scoped: isHarnessItself(scan.root) }),
   });
+
+  // #2894, ADR-028, SC-2817: what a consumer's adapter owes the feature map.
+  // Scoped to the manifest — `lib/scaffold/feature-map-step.ts`.
+  rules.push({ filename: FEATURE_MAP_RULE_FILE, content: featureMapRule() });
 
   rules.push({
     filename: "harness-managed.md",
