@@ -1,4 +1,4 @@
-# generated-sha: 1e01db6440cc81c1
+# generated-sha: 5c38d08a61f7b7c4
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -6,7 +6,8 @@
 # trigger, never on scaffold. Advisory: a reading never fails the run, and an
 # UNMEASURED one is raised as a warning rather than read as zero. The one
 # exception is the weekly job's last step, which reds the run when its merged
-# update window could not be read, so that window is read again next time.
+# update window could not be read, the reader failed with a credential present,
+# or the filing did not complete, so that window is read again next time.
 #
 # Weekly, and on demand, the dependency-read job reads what the week's dependency
 # updates added (ADR-031 decision 7, SC-2826) and the dependency-file job files and
@@ -248,6 +249,8 @@ jobs:
             exit 1
           fi
       - name: Take the model-pins and bun-audit readings
+        env:
+          ANTHROPIC_API_KEY: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
         run: |
           dir="$RUNNER_TEMP/dependency-read"
           mkdir -p "$dir"
@@ -353,7 +356,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ github.token }}
-          claude_args: --model claude-haiku-5-5 --max-turns 40 --allowedTools Read,Grep,Glob,WebFetch(domain:github.com) --setting-sources user --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Write,Edit,MultiEdit,NotebookEdit,WebSearch${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          claude_args: --model claude-haiku-5-5 --max-turns 40 --allowedTools Read,Grep,Glob,WebFetch(domain:github.com) --setting-sources user --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Write,Edit,MultiEdit,NotebookEdit,WebSearch,Read(//proc/**),Read(//sys/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |
             You are the weekly dependency reader for this repository (ADR-031).
 
@@ -390,7 +393,7 @@ jobs:
             fail "the reply was not a JSON object with a summary and a candidates list"
           fi
           printf '%s' "$payload" | jq -r '.summary' | head -c 8000 > "$dir/summary.md"
-          printf '%s' "$payload" | jq '{candidates: .candidates[:3]}' > "$dir/candidates.json"
+          printf '%s' "$payload" | jq '{candidates: .candidates[:12]}' > "$dir/candidates.json"
           echo "ok" > "$dir/reader-status.txt"
           echo "reader: ok — $(jq '.candidates | length' "$dir/candidates.json") candidate(s)"
       - name: Hand the week's files to the filing job
@@ -450,6 +453,14 @@ jobs:
           # lag the two readings report as UNMEASURED, so it is UNMEASURED here too, and
           # never the "filing failed" that reds the run.
           if ! bunx rungate@0.8.54 adoption-issues --help > /dev/null 2>&1; then
+            # A failed bunx (registry outage, fetch error) is not a version that predates
+            # the command: the bare --help of the same version tells the two apart.
+            if ! bunx rungate@0.8.54 --help > /dev/null 2>&1; then
+              echo "adoption-issues: rungate@0.8.54 could not be run at all, so nothing was filed" | tee "$dir/filed.txt"
+              echo "filing" > "$dir/filing-failed"
+              echo "::warning::rungate@0.8.54 could not be fetched or run; the candidates were not filed. The run will fail so the week is read again."
+              exit 0
+            fi
             echo "adoption-issues: UNMEASURED — rungate@0.8.54 has no adoption-issues command, so nothing was filed or ruled out" | tee "$dir/filed.txt"
             echo "::warning::UNMEASURED — rungate@0.8.54 does not carry adoption-issues yet (a release has to); the candidates were not filed. This is not zero candidates."
             exit 0

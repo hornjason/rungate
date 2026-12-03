@@ -477,12 +477,12 @@ esac`;
       rmSync(f.dir, { recursive: true, force: true });
     });
 
-    test("SC-2826: a fenced reply is read, and at most three candidates survive", () => {
-      const many = { summary: "s", candidates: Array.from({ length: 5 }, (_, i) => ({ ...payload.candidates[0], title: `t${i}` })) };
+    test("SC-2826: a fenced reply is read, and at most twelve candidates survive (adoption-issues does the cap of three after de-duplicating)", () => {
+      const many = { summary: "s", candidates: Array.from({ length: 15 }, (_, i) => ({ ...payload.candidates[0], title: `t${i}` })) };
       const f = execFile(result("```json\n" + JSON.stringify(many) + "\n```"));
       const r = exec(buildReaderExtractScript(), {}, f.env);
       expect(r.read("reader-status.txt").trim()).toBe("ok");
-      expect(JSON.parse(r.read("candidates.json")).candidates.map((c: any) => c.title)).toEqual(["t0", "t1", "t2"]);
+      expect(JSON.parse(r.read("candidates.json")).candidates.map((c: any) => c.title)).toEqual(Array.from({ length: 12 }, (_, i) => `t${i}`));
       rmSync(f.dir, { recursive: true, force: true });
     });
 
@@ -552,12 +552,16 @@ esac`;
       expect(ok.calls).toContain("rungate@9.9.9 adoption-issues --repo o/r --candidates ");
       expect(ok.calls).toContain("candidates.json --write");
       expect(existsSync(join(ok.dir, "filing-failed"))).toBe(false);
-      const old = both(buildAdoptionFilingScript("9.9.9"), `case "$*" in *--help*) exit 1;; *) echo filed;; esac`);
+      const old = both(buildAdoptionFilingScript("9.9.9"), `case "$*" in *adoption-issues*--help*) exit 1;; *) echo filed;; esac`);
       expect(old.status).toBe(0);
       expect(old.calls, "no filing is attempted against a version that lacks the command").not.toContain("--write");
       expect(existsSync(join(old.dir, "filing-failed")), "a release lag is UNMEASURED, not a red week").toBe(false);
       expect(readFileSync(join(old.dir, "filed.txt"), "utf-8")).toContain("has no adoption-issues command");
       rmSync(old.t, { recursive: true, force: true });
+      const outage = both(buildAdoptionFilingScript("9.9.9"), "exit 1");
+      expect(outage.status).toBe(0);
+      expect(existsSync(join(outage.dir, "filing-failed")), "a bunx that cannot run at all is a failed filing, not a release lag").toBe(true);
+      rmSync(outage.t, { recursive: true, force: true });
       const bad = both(buildAdoptionFilingScript("9.9.9"), `case "$*" in *--help*) exit 0;; *) echo refused; exit 2;; esac`);
       expect(bad.status, "the step exits 0 so the Dashboard comment still goes out").toBe(0);
       expect(existsSync(join(bad.dir, "filing-failed")), "and the refusal reads the marker").toBe(true);
@@ -634,5 +638,14 @@ esac`;
     const merged = Bun.YAML.parse(mergeManagedWorkflow(older, yml)) as any;
     expect(Object.keys(merged.jobs)).toEqual([INTAKE_JOB, DEPENDENCY_READ_JOB, DEPENDENCY_FILE_JOB]);
     expect(Object.keys(merged.on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
+  });
+});
+
+describe("#3550 review round: reader containment and the api-key reading", () => {
+  const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "intake.yml"), "utf-8");
+  test("SC-2826: the reader is denied the process environment, and the model-pins reading gets the api key", () => {
+    expect(wf).toContain("Read(//proc/**)");
+    const step = wf.split("- name: Take the model-pins and bun-audit readings")[1]!.split("- name:")[0]!;
+    expect(step).toContain("ANTHROPIC_API_KEY:");
   });
 });

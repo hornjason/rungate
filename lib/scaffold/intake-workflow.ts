@@ -126,7 +126,7 @@ ${reading("model-pins", "model-pins.txt")}${reading("bun-audit", "bun-audit.txt"
  * successful scheduled or dispatched run of this workflow (thirty days when there is none),
  * and the Dependency Dashboard, whose number it records for the comment and whose
  * body it keeps in dashboard.md for the release-note reader that follows (#3550);
- * nothing in this job reads the majors list yet. Reads go through `gh` with the job's GITHUB_TOKEN; a read
+ * the reader that follows reads its Pending Approval section for the majors. Reads go through `gh` with the job's GITHUB_TOKEN; a read
  * that fails is an UNMEASURED line in the file, never an empty list.
  */
 export function buildDependencyInputsScript(updateBot: string): string {
@@ -286,7 +286,7 @@ if ! printf '%s' "$payload" | jq -e '(.summary | type == "string" and length > 0
   fail "the reply was not a JSON object with a summary and a candidates list"
 fi
 printf '%s' "$payload" | jq -r '.summary' | head -c 8000 > "$dir/${DEPENDENCY_READ_SUMMARY}"
-printf '%s' "$payload" | jq '{candidates: .candidates[:3]}' > "$dir/${DEPENDENCY_READ_CANDIDATES}"
+printf '%s' "$payload" | jq '{candidates: .candidates[:12]}' > "$dir/${DEPENDENCY_READ_CANDIDATES}"
 echo "ok" > "$dir/${DEPENDENCY_READER_STATUS}"
 echo "reader: ok — $(jq '.candidates | length' "$dir/${DEPENDENCY_READ_CANDIDATES}") candidate(s)"
 `;
@@ -312,6 +312,14 @@ fi
 # lag the two readings report as UNMEASURED, so it is UNMEASURED here too, and
 # never the "filing failed" that reds the run.
 if ! bunx rungate@${version} adoption-issues --help > /dev/null 2>&1; then
+  # A failed bunx (registry outage, fetch error) is not a version that predates
+  # the command: the bare --help of the same version tells the two apart.
+  if ! bunx rungate@${version} --help > /dev/null 2>&1; then
+    echo "adoption-issues: rungate@${version} could not be run at all, so nothing was filed" | tee "$dir/filed.txt"
+    echo "filing" > "$dir/filing-failed"
+    echo "::warning::rungate@${version} could not be fetched or run; the candidates were not filed. The run will fail so the week is read again."
+    exit 0
+  fi
   echo "adoption-issues: UNMEASURED — rungate@${version} has no adoption-issues command, so nothing was filed or ruled out" | tee "$dir/filed.txt"
   echo "::warning::UNMEASURED — rungate@${version} does not carry adoption-issues yet (a release has to); the candidates were not filed. This is not zero candidates."
   exit 0
@@ -432,7 +440,7 @@ export function buildIntakeWorkflow(opts: IntakeWorkflowOptions): string {
   const readerArgs =
     `--model ${dr.model} --max-turns 40 --allowedTools ${DEPENDENCY_READER_TOOLS} ` +
     `--setting-sources user ` +
-    `--disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Write,Edit,MultiEdit,NotebookEdit,WebSearch${dr.denyReadExpression}`;
+    `--disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Write,Edit,MultiEdit,NotebookEdit,WebSearch,Read(//proc/**),Read(//sys/**)${dr.denyReadExpression}`;
   const reader = [
     `- name: Read the release notes and the two readings`,
     `  id: dependency-reader`,
@@ -456,6 +464,8 @@ export function buildIntakeWorkflow(opts: IntakeWorkflowOptions): string {
     (env.length ? `        env:\n${env.map(e => `          ${e}`).join("\n")}\n` : "") +
     `        run: |\n${indent(script, "          ")}\n`;
   const ghEnv = ["GH_TOKEN: ${{ github.token }}"];
+  // The model-pins reading lists Anthropic's models with the key an api-key consumer holds.
+  const modelPinsEnv = [`ANTHROPIC_API_KEY: ${credential("api-key", "ANTHROPIC_API_KEY")}`];
   // `adoption-issues` strips GH_TOKEN before it calls gh (lib/live-issues.ts), so
   // its token goes in as GITHUB_TOKEN, which gh reads next.
   const fileEnv = ["GH_TOKEN: ${{ github.token }}", "GITHUB_TOKEN: ${{ github.token }}"];
@@ -472,7 +482,8 @@ export function buildIntakeWorkflow(opts: IntakeWorkflowOptions): string {
 # trigger, never on scaffold. Advisory: a reading never fails the run, and an
 # UNMEASURED one is raised as a warning rather than read as zero. The one
 # exception is the weekly job's last step, which reds the run when its merged
-# update window could not be read, so that window is read again next time.
+# update window could not be read, the reader failed with a credential present,
+# or the filing did not complete, so that window is read again next time.
 #
 # Weekly, and on demand, the ${DEPENDENCY_READ_JOB} job reads what the week's dependency
 # updates added (ADR-031 decision 7, SC-2826) and the ${DEPENDENCY_FILE_JOB} job files and
@@ -531,7 +542,7 @@ ${opts.setupBunWith}
 ${opts.setupBunEnv}
 ${dr.authDetectStep.trimEnd()}
 ${dr.vertexSteps.trimEnd()}
-${run("Take the model-pins and bun-audit readings", buildDependencyReadingsScript(opts.version))}${run("Gather the release notes and the Dependency Dashboard", buildDependencyInputsScript(dr.updateBot), ghEnv)}${reader}
+${run("Take the model-pins and bun-audit readings", buildDependencyReadingsScript(opts.version), modelPinsEnv)}${run("Gather the release notes and the Dependency Dashboard", buildDependencyInputsScript(dr.updateBot), ghEnv)}${reader}
 ${run("Lift the reader's reply into files", buildReaderExtractScript(), extractEnv)}      - name: Hand the week's files to the filing job
         if: always()
         uses: ${dr.uploadArtifact}
