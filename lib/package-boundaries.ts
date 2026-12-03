@@ -225,10 +225,10 @@ export function tableViolations(root: string): string[] {
   return out;
 }
 
-/** Every hook the `rungate` package ships: `hooks/` is published whole, and each `*.hook.ts` is an entry point. */
+/** Every hook the `rungate` package ships: `hooks/` is published whole, so every top-level `.ts` file there is read, not only `*.hook.ts`. */
 export function coreHooks(root: string): string[] {
   return readdirSync(join(root, "hooks"))
-    .filter(f => f.endsWith(".hook.ts"))
+    .filter(f => f.endsWith(".ts"))
     .sort()
     .map(f => `hooks/${f}`);
 }
@@ -268,10 +268,12 @@ export function coreClosureViolations(
   hooks: string[] = coreHooks(root),
 ): string[] {
   const given = givenAwayFiles(root, table, scripts);
+  const coreRow = table.packages[CORE_PACKAGE];
+  if (!coreRow) return [`${CORE_PACKAGE}: the boundary table has no row for the core package, so no command was walked`];
   const entries: Array<[string, string]> = [
-    ...(table.packages[CORE_PACKAGE] ?? []).flatMap((c): Array<[string, string]> => {
+    ...coreRow.flatMap((c): Array<[string, string]> => {
       const script = scripts.get(c);
-      return script ? [[`command ${c}`, script]] : [];
+      return script && existsSync(join(root, script)) ? [[`command ${c}`, script]] : [];
     }),
     ...hooks.map((h): [string, string] => [`hook ${h}`, h]),
   ];

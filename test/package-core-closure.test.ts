@@ -117,4 +117,24 @@ describe("SC-2837: the rungate package reaches nothing the table gave away", () 
     expect(given.get("scripts/claim-files.ts")).toBe("worktrees");
     expect(given.has("scripts/worktree-sweep.ts")).toBe(false);
   });
+
+  test("SC-2837: a missing core row is refused, not read as empty", () => {
+    withFixture(base, root => {
+      const noCore: BoundaryTable = { packages: { worktrees: ["claim"], board: ["mirror"] } };
+      expect(coreClosureViolations(root, noCore, scripts, [])[0]).toContain("no row for the core package");
+    });
+  });
+
+  test("SC-2837: a core command whose script is not on disk is skipped, not thrown on", () => {
+    withFixture(base, root => {
+      const gone = new Map(scripts).set("keep", "scripts/gone.ts");
+      expect(coreClosureViolations(root, table, gone, [])).toEqual([]);
+    });
+  });
+
+  test("SC-2837: coreHooks reads every top-level .ts in hooks/, not only *.hook.ts", () => {
+    withFixture({ ...base, "hooks/Sweep.ts": "export {};\n", "hooks/B.hook.ts": "export {};\n" }, root => {
+      expect(coreHooks(root)).toEqual(["hooks/B.hook.ts", "hooks/Sweep.ts"]);
+    });
+  });
 });

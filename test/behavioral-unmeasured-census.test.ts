@@ -348,7 +348,7 @@ describe("#758 AC-4: the unmeasured population is bounded both ways", () => {
   });
 
   test("AC-4c: this ratchet and the ticked-population ratchet are held apart", () => {
-    // Both are 35 today, and two numbers that cannot differ are one number.
+    // Both are 36 today, and two numbers that cannot differ are one number.
     // The relationship is what is asserted, so the day a criterion gains a
     // reading they diverge and this case names which one moved.
     const c = shippedCensus();
