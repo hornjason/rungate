@@ -54,7 +54,7 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, loadBaseKeeps, measurementBaseViolations, readBaseTree, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, loadBaseKeeps, measurementBaseViolations, parseBaseKeeps, readBaseTree, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 import {
   BEHAVIOUR_TABLES,
@@ -2274,7 +2274,7 @@ const DD_CRITERION = "CRC-N6";
 /** #3272. The one file besides the answer-key paths that main carries and imports a subject: the README's route deletes it too. */
 const ROUTE_ALSO_CUTS = "test/prompt-audit-lens.test.ts test/review-control-capture.test.ts test/clean-pr-score.test.ts";
 const ROUTE_CUT_PATHS = ROUTE_ALSO_CUTS.split(" ");
-/** An allowlist for the throwaway repos below: the directories `leakRepo` fixtures put files in. The real one is `base-keeps.json`, exercised on its own further down (#3472). */
+/** An allowlist for the throwaway repos below: the directories `leakRepo` fixtures put files in. The real one is `base-keeps.txt`, exercised on its own further down (#3472). */
 const FIXTURE_KEEPS = ["lib/", "docs/", "test/"];
 
 /** A scratch repository holding `files`, committed. The caller removes it. */
@@ -2527,10 +2527,10 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     expect(unlistedPaths(["a/b.ts", "a/c.ts", "ab/c.ts", "d.md"], ["a/", "d.md"])).toEqual(["ab/c.ts"]);
   }, 60_000);
 
-  test("#3472: base-keeps.json names an allowlist for every subject, none of it the answer key, and one that cannot be read refuses", () => {
-    const doc = JSON.parse(readFileSync(BASE_KEEPS_PATH, "utf-8"));
+  test("#3472: base-keeps.txt names an allowlist for every subject, none of it the answer key, and one that cannot be read refuses", () => {
+    const doc = { subjects: Object.fromEntries(Object.entries(parseBaseKeeps(readFileSync(BASE_KEEPS_PATH, "utf-8"))).filter(([k]) => k !== "common")) };
     const dirs = [...new Set(SUBJECTS.map(s => s.id.split("/")[0]!))].sort();
-    expect(Object.keys(doc.subjects).sort(), "base-keeps.json lists exactly the subject directories").toEqual(dirs);
+    expect(Object.keys(doc.subjects).sort(), "base-keeps.txt lists exactly the subject directories").toEqual(dirs);
     for (const s of SUBJECTS) {
       const keeps = loadBaseKeeps(BASE_KEEPS_PATH, s);
       expect(keeps.length, `${s.id}: an empty allowlist admits nothing`).toBeGreaterThan(0);
@@ -2546,15 +2546,16 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const dir = mkdtempSync(join(tmpdir(), "rg-3472-keeps-"));
     try {
       const at = (text: string) => {
-        writeFileSync(join(dir, "keeps.json"), text);
-        return () => loadBaseKeeps(join(dir, "keeps.json"), SUBJECTS[0]!);
+        writeFileSync(join(dir, "keeps.txt"), text);
+        return () => loadBaseKeeps(join(dir, "keeps.txt"), SUBJECTS[0]!);
       };
       const dir0 = SUBJECTS[0]!.id.split("/")[0]!;
-      expect(at(JSON.stringify({ common: ["lib/"], subjects: { [dir0]: ["x.md"] } }))()).toEqual(["lib/", "x.md"]);
-      expect(at("not json")).toThrow();
-      expect(at(JSON.stringify({ common: ["lib/"], subjects: {} }))).toThrow("UNMEASURED");
-      expect(at(JSON.stringify({ common: "lib/", subjects: { [dir0]: [] } }))).toThrow("not a list");
-      expect(at(JSON.stringify({ common: [""], subjects: { [dir0]: [] } }))).toThrow("not a list");
+      expect(at(`# note\n[common]\nlib/\n\n[${dir0}]\nx.md\n`)()).toEqual(["lib/", "x.md"]);
+      expect(at(`[common]\nlib/\n`)).toThrow("UNMEASURED");
+      expect(at(`[${dir0}]\n`)).toThrow("[common]");
+      expect(at(`lib/\n[common]\n[${dir0}]\n`)).toThrow("before any [section]");
+      expect(at(`[common]\n[common]\n[${dir0}]\n`)).toThrow("twice");
+      expect(() => loadBaseKeeps(join(dir, "absent.txt"), SUBJECTS[0]!)).toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1341,7 +1341,7 @@
       "paths": [
         "evals/ai-review-control/run.ts",
         "evals/ai-review-control/README.md",
-        "evals/ai-review-control/base-keeps.json",
+        "evals/ai-review-control/base-keeps.txt",
         "test/review-negative-control.test.ts"
       ],
       "issue": 3472

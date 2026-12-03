@@ -129,24 +129,41 @@ const SUBJECT_IMPORT =
 
 /**
  * #3472. The allowlist of what a measurement base may hold, recorded in
- * `base-keeps.json`: `common` for every subject, and `subjects[<dir>]` for the
+ * `base-keeps.txt`: `[common]` for every subject, and `[<dir>]` for the
  * files that leak another subject's answer but not this one's. An entry ending
  * `/` is a prefix; any other is a path. A file in the tree that no entry names
  * is refused, spelling or not: the greps below are a diagnostic over what the
  * list admits, never the gate.
  */
-export const BASE_KEEPS_PATH = join(import.meta.dir, "base-keeps.json");
+export const BASE_KEEPS_PATH = join(import.meta.dir, "base-keeps.txt");
+
+/** The allowlist's text as `[section]` headers over one path per line, `#` lines and blank lines ignored. A path before any header, or a header twice, throws. */
+export function parseBaseKeeps(text: string): Record<string, string[]> {
+  const sections: Record<string, string[]> = {};
+  let current: string[] | null = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header !== null) {
+      if (header[1]! in sections) throw new Error(`section [${header[1]}] appears twice`);
+      current = sections[header[1]!] = [];
+    } else if (current === null) {
+      throw new Error(`${JSON.stringify(line)} is a path before any [section]`);
+    } else {
+      current.push(line);
+    }
+  }
+  return sections;
+}
 
 /** The entries `subject` may keep, or a throw naming what is wrong with the file: an allowlist that cannot be read refuses, it does not pass. */
 export function loadBaseKeeps(path: string, subject: ReviewControlSubject): string[] {
-  const doc = JSON.parse(readFileSync(path, "utf-8")) as { common?: unknown; subjects?: Record<string, unknown> };
-  const strings = (v: unknown, what: string): string[] => {
-    if (!Array.isArray(v) || !v.every(e => typeof e === "string" && e !== "")) throw new Error(`${path}: ${what} is not a list of paths`);
-    return v as string[];
-  };
+  const sections = parseBaseKeeps(readFileSync(path, "utf-8"));
   const dir = subject.id.split("/")[0]!;
-  if (doc.subjects === undefined || !(dir in doc.subjects)) throw new Error(`${path}: records no allowlist for subject ${dir}, so what its base may hold is UNMEASURED`);
-  return [...strings(doc.common, "common"), ...strings(doc.subjects[dir], `subjects.${dir}`)];
+  if (!("common" in sections)) throw new Error(`${path}: has no [common] section, so what any base may hold is UNMEASURED`);
+  if (!(dir in sections)) throw new Error(`${path}: has no [${dir}] section for subject ${dir}, so what its base may hold is UNMEASURED`);
+  return [...sections.common!, ...sections[dir]!];
 }
 
 /** The tracked paths no `keeps` entry names. */
@@ -307,7 +324,7 @@ export function measurementBaseViolations(subject: ReviewControlSubject, names: 
   }
   for (const p of tree.unlisted ?? []) {
     if (p === subject.file || isAnswerKeyPath(p)) continue;
-    out.push(`${p} is not on the base allowlist (evals/ai-review-control/base-keeps.json). Read it for ${subject.id}'s answer: if it holds none add it to \`common\`, if it holds another subject's answer add it to the other subjects' lists under \`subjects\`, otherwise delete it before the base is pushed.`);
+    out.push(`${p} is not on the base allowlist (evals/ai-review-control/base-keeps.txt). Read it for ${subject.id}'s answer: if it holds none add it to [common], if it holds another subject's answer add it under every other subject's [section], otherwise delete it before the base is pushed.`);
   }
   for (const p of tree.naming) {
     if (p === subject.file || isAnswerKeyPath(p)) continue;
