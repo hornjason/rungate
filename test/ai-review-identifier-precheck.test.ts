@@ -259,6 +259,7 @@ describe("CRC-B4 deciding half: the base is read from a ref, not from the checko
     const dir = mkdtempSync(join(tmpdir(), "crc-b4-base-"));
     try {
       const git = (...a: string[]) => {
+        // late-env-ok: git reads no CLAUDE_CODE_SESSION_ID, and its config comes entirely from the -c flags below.
         const r = spawnSync("git", ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...a], { encoding: "utf-8" });
         if (r.status !== 0) throw new Error(r.stderr);
         return r.stdout.trim();
@@ -358,6 +359,7 @@ describe("CRC-B4 deciding half: what the base and head readers refuse", () => {
     const { spawnSync } = await import("node:child_process");
     const dir = mkdtempSync(join(tmpdir(), "crc-b4-refs-"));
     const git = (...a: string[]) => {
+      // late-env-ok: git reads no CLAUDE_CODE_SESSION_ID, and its config comes entirely from the -c flags below.
       const r = spawnSync("git", ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...a], { encoding: "utf-8" });
       if (r.status !== 0) throw new Error(r.stderr);
       return r.stdout.trim();
