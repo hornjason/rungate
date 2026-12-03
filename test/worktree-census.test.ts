@@ -40,7 +40,9 @@
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { execFileSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "fs";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 
@@ -58,6 +60,7 @@ import {
   mergeReading,
   parseArgs,
   parseDuration,
+  readPullRequests,
   parseWorktreeList,
   pruneWarnings,
   readLsof,
@@ -521,6 +524,19 @@ describe("who holds this directory", () => {
     }
   });
 
+  test("an lsof killed by a signal mid-listing is UNMEASURED, not a shorter listing", () => {
+    const bin = scratchDir("lsof");
+    writeFileSync(join(bin, "lsof"), "#!/bin/sh\nprintf 'p1\\ncsh\\nn/x\\n'\nkill -9 $$\n");
+    chmodSync(join(bin, "lsof"), 0o755);
+    const out = JSON.parse(execFileSync(
+      "bun",
+      ["-e", `import { readLsof } from ${JSON.stringify(SCRIPT)}; console.log(JSON.stringify(readLsof()))`],
+      { encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+    ));
+    expect(out.measured).toBe(false);
+    expect(out.why).toContain("killed by SIGKILL");
+  });
+
   test("empty lsof output is UNMEASURED — no running system has no open files", () => {
     const reading = holdersByRoot("", ["/w/one"]);
     expect(reading.size).toBe(0);
@@ -691,13 +707,13 @@ describe("a reading, not a reaper", () => {
   test("git is only ever asked read-only questions", () => {
     const src = codeOnly(readFileSync(SCRIPT, "utf-8"));
     const calls = [...src.matchAll(/censusGit\(\s*\[([^\]]*)\]/g)];
-    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(2);
+    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(3);
     const verbs = calls.map(m =>
       [...m[1].matchAll(/"([^"]+)"/g)]
         .map(x => x[1])
         .filter(x => !x.startsWith("-"))[0],
     );
-    expect(verbs.sort()).toEqual(["status", "worktree"]);
+    expect(verbs.sort()).toEqual(["ls-files", "status", "worktree"]);
     // `worktree` has destructive verbs; this one only ever lists.
     expect(src).toContain('"worktree", "list", "--porcelain"');
   });
@@ -1034,5 +1050,108 @@ describe("end to end", () => {
       .toBe("MERGED");
     expect((row as { verdict: string }).verdict).not.toBe("ABANDONED");
     expect((row as { evidence: string[] }).evidence.join(" ")).toContain("uncommitted change");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * #3407: the pull requests are read through REST, paginated
+ * ------------------------------------------------------------------ */
+
+describe("#3407: readPullRequests uses `gh api --paginate`, not a limited GraphQL list", () => {
+  /**
+   * A `gh` first on PATH that records its argv and runs `body`, then
+   * `readPullRequests` in a child that started with that PATH (a bun process
+   * resolves `gh` from the PATH it started with, not from later edits to
+   * `process.env`).
+   */
+  function withGh(body: string, run: (argvFile: string, read: (repo: string | null, cwd?: string) => ReturnType<typeof readPullRequests>) => void) {
+    const bin = scratchDir("gh");
+    const argvFile = join(bin, "argv.txt");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" > "${argvFile}"\npwd >> "${argvFile}"\n${body}\n`);
+    chmodSync(join(bin, "gh"), 0o755);
+    const read = (repo: string | null, cwd?: string) =>
+      JSON.parse(
+        execFileSync(
+          "bun",
+          ["-e", `import { readPullRequests } from ${JSON.stringify(SCRIPT)};` +
+            `console.log(JSON.stringify(readPullRequests(${JSON.stringify(repo)}, ${JSON.stringify(cwd)})))`],
+          { encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+        ),
+      );
+    run(argvFile, read);
+  }
+
+  test("it asks the REST pulls endpoint with --paginate and state=all, never `pr list`", () => {
+    withGh("exit 0", (argvFile, read) => {
+      read("hornjason/rungate");
+      const argv = readFileSync(argvFile, "utf-8");
+      expect(argv).toContain("api --paginate repos/hornjason/rungate/pulls?state=all");
+      expect(argv).not.toContain("pr list");
+      // Same-repository branches only: a fork's head.ref can collide with ours.
+      expect(argv).toContain(".head.repo.full_name == .base.repo.full_name");
+      expect(argv).not.toContain("--limit");
+    });
+  });
+
+  test("with no repo flag it leaves the {owner}/{repo} placeholder for gh to fill from the checkout", () => {
+    withGh("exit 0", (argvFile, read) => {
+      read(null);
+      expect(readFileSync(argvFile, "utf-8")).toContain("repos/{owner}/{repo}/pulls?state=all");
+    });
+  });
+
+  test("the placeholder is resolved from the census's own checkout, not the caller's directory", () => {
+    withGh("exit 0", (argvFile, read) => {
+      const other = realpathSync(scratchDir("other-checkout"));
+      read(null, other);
+      expect(readFileSync(argvFile, "utf-8").split("\n")[1]).toBe(other);
+    });
+  });
+
+  test("a merged row is MERGED with its time, an open one OPEN, a closed unmerged one CLOSED", () => {
+    const rows = [
+      '[1,"feature/a","aaa","closed","2026-12-01T10:00:00Z"]',
+      '[2,"feature/b","bbb","open",null]',
+      '[3,"feature/c","ccc","closed",null]',
+    ];
+    withGh(`printf '%s\\n' '${rows.join("' '")}'`, (_a, read) => {
+      const r = read("o/r");
+      expect(r.measured).toBe(true);
+      // REST lists newest first and the index keeps the last row per state, so
+      // the reader hands them over oldest first.
+      expect((r as { value: unknown }).value).toEqual([
+        { number: 3, headRefName: "feature/c", headRefOid: "ccc", state: "CLOSED", mergedAt: null },
+        { number: 2, headRefName: "feature/b", headRefOid: "bbb", state: "OPEN", mergedAt: null },
+        { number: 1, headRefName: "feature/a", headRefOid: "aaa", state: "MERGED", mergedAt: "2026-12-01T10:00:00Z" },
+      ]);
+    });
+  });
+
+  test("a failing gh is UNMEASURED and the reason is gh's own first stderr line", () => {
+    withGh(`echo 'HTTP 403: API rate limit exceeded' >&2\nexit 1`, (_a, read) => {
+      const r = read("o/r");
+      expect(r.measured).toBe(false);
+      expect((r as { why: string }).why).toContain("HTTP 403: API rate limit exceeded");
+    });
+  });
+
+  test("a row of the wrong shape is UNMEASURED, not skipped", () => {
+    withGh(`echo '{"number":1}'`, (_a, read) => {
+      expect(read("o/r").measured).toBe(false);
+    });
+  });
+});
+
+describe("#3407: ON_MAIN finishes a row exactly as MERGED does, and no other state does", () => {
+  test("a clean, unheld, stale ON_MAIN row is ABANDONED", () => {
+    const r = allAbandonedWard();
+    r.merge = took({ state: "ON_MAIN" as const, pr: null });
+    expect(verdictFor(RECORD, r)).toBe("ABANDONED");
+  });
+
+  test.each(["NO_PR", "DETACHED", "OPEN", "CLOSED", "MERGED_BUT_MOVED"] as const)("%s is never ABANDONED", state => {
+    const r = allAbandonedWard();
+    r.merge = took({ state, pr: null });
+    expect(verdictFor(RECORD, r)).toBe("IN_USE");
   });
 });

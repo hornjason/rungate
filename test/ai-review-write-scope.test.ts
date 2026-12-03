@@ -66,6 +66,7 @@ import {
   vertexCiConfig,
   type VertexCiDecision,
   AI_REVIEW_RUNS,
+  AI_REVIEW_ACTION_INVOCATIONS,
 } from "../lib/scaffold/ai-review-step";
 
 /**
@@ -232,8 +233,9 @@ describe("AC-2: the rule survives generation", () => {
     const args = (doc.jobs[AI_REVIEW_JOB].steps as any[])
       .map(s => String(s?.with?.claude_args ?? ""))
       .filter(a => a.includes("--disallowedTools"));
-    // One per run (#2667), and every one carries the rule.
-    expect(args.length, "the steps handing the action a denial list are not one per run").toBe(AI_REVIEW_RUNS);
+    // One per action invocation, each run (#2667) and each verifier (#1481),
+    // and every one carries the rule.
+    expect(args.length, "the steps handing the action a denial list are not one per action invocation").toBe(AI_REVIEW_ACTION_INVOCATIONS);
     for (const a of args) expect(a).toContain(AI_REVIEW_WORKSPACE_WRITE_DENY);
   });
 
@@ -804,10 +806,11 @@ describe("#824 AC-2: the reviewer's settings come from the runner, not from the 
     expect(
       [..."--setting-sources user --x --setting-sources local".matchAll(/--setting-sources/g)].length,
     ).toBe(2);
-    // Per run in the file (#2667); the args above are one run's, so once.
+    // Per action invocation in the file, each run (#2667) and each verifier
+    // (#1481); the args above are one run's, so once.
     expect(
       [...generated().matchAll(/--setting-sources/g)].length,
-      "the generated workflow carries a setting-source declaration other than one per run",
-    ).toBe(AI_REVIEW_RUNS);
+      "the generated workflow carries a setting-source declaration other than one per action invocation",
+    ).toBe(AI_REVIEW_ACTION_INVOCATIONS);
   });
 });

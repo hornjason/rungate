@@ -921,6 +921,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
       // finding as one whose reviewer gave none rather than as not recorded.
       // `remedy` too (#1528): written, and empty, is "no remedy offered".
       // `defectClass` too (#3176): written, and empty, is "no class named".
+      // `citedIdentifiers` too (CRC-B4, #3446): written, and empty, is "none cited".
       {
         severity: "high",
         file: "lib/a.ts",
@@ -931,6 +932,7 @@ describe("AC-L1 (#1168): a round is written, and the ledger is cumulative", () =
         populationSearch: null,
         remedy: null,
         defectClass: null,
+        citedIdentifiers: null,
       },
     ]);
     expect(r.rounds![0].round).toBe(2);

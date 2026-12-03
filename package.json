@@ -51,6 +51,7 @@
     "scripts/unaccounted-work.ts",
     "scripts/intake.ts",
     "scripts/revert-rate.ts",
+    "scripts/feature-map.ts",
     "scripts/guardrail-rates.ts",
     "scripts/board-intake-move.ts",
     "scripts/audit-closing-references.ts",

@@ -277,3 +277,35 @@ jobs:
       # log body.
       - name: Postflight — what the registry says about this version
         run: bun scripts/release-guard.ts --phase postflight --publish-log "$RUNNER_TEMP/publish.log"
+
+      # CRC-M15 (#3347): the criterion asks that a package whose version is
+      # acceptable and whose CONTENTS differ from the tree is refused by a check
+      # a release depends on. This step does NOT meet it: it runs after the
+      # publish (successor #3427). It reads contents, not a version string: the
+      # tarball npm serves for this version must hold exactly these bytes.
+      #
+      # It cannot run on a merge: the tree is meant to differ from `latest`
+      # between releases (`lib/distribution-currency.ts`), so there it would be
+      # red every day. It reads THIS version's tarball by URL, not the packument,
+      # which lags the publish; a not-yet-served tarball is UNMEASURED and also
+      # refuses, so the loop retries and then fails rather than passing unread.
+      # The budget is 20 minutes because v0.8.1's packument took about 16; how
+      # far the tarball lags it is unmeasured. A genuinely STALE tarball (the
+      # version is immutable) waits the same 20 minutes before it fails.
+      #
+      # WHAT THIS CATCHES, said plainly: it runs AFTER the publish, so it cannot
+      # stop a bad package; it fails the job when the bytes npm serves for this
+      # version are not the bytes of the tagged tree. Before the publish there is
+      # nothing to compare: the tree's version is absent from the registry by
+      # `preflightRefusal`, and `latest` always differs.
+      # No `continue-on-error`, as for every step in this file.
+      - name: Contents — the published tarball is this tree
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          for attempt in $(seq 1 20); do
+            if bun scripts/check-distribution-currency.ts --version "$VERSION"; then exit 0; fi
+            echo "attempt $attempt of 20 refused; waiting for the registry" >&2
+            sleep 60
+          done
+          exit 1

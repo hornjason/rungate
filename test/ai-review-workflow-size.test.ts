@@ -44,7 +44,6 @@ import { join } from "node:path";
 import {
   AI_REVIEW_DEPTHS,
   AI_REVIEW_JOB,
-  AI_REVIEW_RUNS,
   AI_REVIEW_WORKFLOW_FILE,
   type AiReviewActionRefs,
   type ReviewDepthDecision,
@@ -58,6 +57,8 @@ import {
   buildCredsRelocateScript,
   buildDisarmScript,
   buildDriftScript,
+  buildRetryDecideScript,
+  AI_REVIEW_RETRY_SLOT,
   buildExecutionStageScript,
   buildKeepExecutionScript,
   buildMergeDraftsScript,
@@ -70,6 +71,7 @@ import {
   buildReviewRunStep,
   buildRoundsScript,
   buildSealInputsScript,
+  buildVerifierEvidenceScript,
   buildThreadsScript,
   reviewDepthConfig,
   reviewPinConfig,
@@ -331,7 +333,7 @@ type NamedScript = { name: string; script: string };
  * Every script the two step emitters write into a `run:` body, by builder,
  * for one reading of the config. `buildKeepExecutionScript` is emitted once
  * per run and `buildDriftScript` after every run, so both appear
- * `AI_REVIEW_RUNS` times.
+ * `AI_REVIEW_RUNS` times (the keep step once more, for the spare).
  */
 function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, version: string): NamedScript[] {
   return [
@@ -345,15 +347,21 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildCarryScript", script: buildCarryScript() },
     { name: "buildBaselineScript", script: buildBaselineScript() },
     { name: "buildSealInputsScript", script: buildSealInputsScript() },
-    ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => ({
+    // CRC-B14: the spare is a fourth slot, with its own keep step and a
+    // decide step before it. A drift check follows every run, spare excluded:
+    // the one after the merge checks the spare.
+    ...Array.from({ length: AI_REVIEW_RETRY_SLOT }, (_, i) => ({
       name: `buildKeepExecutionScript(${i + 1})`,
       script: buildKeepExecutionScript(i + 1),
     })),
-    ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => ({
+    { name: "buildRetryDecideScript", script: buildRetryDecideScript() },
+    ...Array.from({ length: AI_REVIEW_RETRY_SLOT }, (_, i) => ({
       name: `buildDriftScript (after run ${i + 1})`,
-      script: buildDriftScript(),
+      // #3448: the check after the spare (the last slot) says another thing.
+      script: buildDriftScript({ spareDecided: i + 1 === AI_REVIEW_RETRY_SLOT }),
     })),
     { name: "buildMergeDraftsScript", script: buildMergeDraftsScript(version) },
+    { name: "buildVerifierEvidenceScript", script: buildVerifierEvidenceScript() },
     { name: "buildPersistScript", script: buildPersistScript() },
     { name: "buildThreadsScript", script: buildThreadsScript(version) },
     { name: "buildExecutionStageScript", script: buildExecutionStageScript() },

@@ -37,6 +37,7 @@
     "lib/compliance.ts::join(outDir, \"compliance-generated.json\") | root: parameter (nested)",
     "lib/compliance.ts::join(outDir, \"compliance-report.json\") | root: parameter (nested)",
     "lib/config-loader.ts::join(dirPath, name) | name: destructured, projectRoot: parameter (nested)",
+    "lib/conformity.ts::target | root: parameter (nested)",
     "lib/config-loader.ts::configPath | projectRoot: parameter (nested)",
     "lib/config-loader.ts::target | projectRoot: parameter (nested)",
     "lib/config-trackable.ts::gitignorePath | root: parameter (nested)",
@@ -117,6 +118,8 @@
     "scripts/verify-merge-content.ts::out | args: no-initialiser (nested)",
     "scripts/worktree-census.ts::args.out | argv: parameter (nested)",
     "scripts/nightly-review.ts::join(outDir, NIGHTLY_REVIEW_FILES_BASENAME) | args: parameter (nested)",
-    "scripts/nightly-review.ts::path | args: parameter (nested)"
+    "scripts/nightly-review.ts::path | args: parameter (nested)",
+    "lib/work-status.ts::file | file: parameter",
+    "lib/work-status.ts::tmp | file: parameter (nested)"
   ]
 }

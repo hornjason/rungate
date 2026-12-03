@@ -129,6 +129,8 @@ import {
   AI_REVIEW_DRIFT_STEP_ID,
   AI_REVIEW_JOB,
   AI_REVIEW_RUNS,
+  AI_REVIEW_RETRY_SLOT,
+  AI_REVIEW_RETRY_STEP_ID,
   aiReviewRunDriftStepId,
   AI_REVIEW_RESTORE_STEP_ID,
   AI_REVIEW_SETUP_BUN_STEP_ID,
@@ -787,6 +789,27 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
     expect(drift.stderr, "a reviewer that never ran was blamed").not.toContain("The reviewer modified the tree it was reviewing");
   });
 
+  test("#3448: the refusal says the spare run did not run, and why, so a stop before CRC-B14's spare is not a silent one", () => {
+    const { work, path } = halfRestored();
+    const drift = runDrift(work, path, undefined, FAILED_FIRST);
+    expect(drift.code).not.toBe(0);
+    expect(drift.stderr).toContain("so the spare run (CRC-B14) is not run");
+    expect(drift.stderr).toContain("it would review a tree nobody sealed");
+  });
+
+  test("#3448: only the checks before the spare's decision say the spare is not run; the one after the spare does not", () => {
+    for (const [label, yaml] of [["generated", generatedJob()], ["committed", COMMITTED]] as const) {
+      const steps = (Bun.YAML.parse(yaml) as any).jobs[AI_REVIEW_JOB].steps as any[];
+      const body = (id: string) => String(steps.find(s => s?.id === id)?.run ?? "");
+      for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
+        expect(body(aiReviewRunDriftStepId(k)), `${label} after run ${k}`).toContain("so the spare run (CRC-B14) is not run");
+      }
+      const last = body(AI_REVIEW_DRIFT_STEP_ID);
+      expect(last, `${label}: the step that checks the spare`).toContain("the check after the spare run");
+      expect(last, `${label}: the step that checks the spare claims the spare was skipped`).not.toContain("is not run");
+    }
+  });
+
   test("the same absence after a run that reached the reviewer is still the reviewer's write", () => {
     const runs: Record<string, string>[] = [
       { [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: "failure", [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: "/tmp/claude-execution-output.json" },
@@ -814,10 +837,11 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
     for (const [label, yaml] of [["generated", generatedJob()], ["committed", COMMITTED]] as const) {
       const steps = (Bun.YAML.parse(yaml) as any).jobs[AI_REVIEW_JOB].steps as any[];
       const checks = [
-        ...Array.from({ length: AI_REVIEW_RUNS - 1 }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as const),
-        [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_ACTION_STEP_IDS[AI_REVIEW_RUNS - 1]!] as const,
+        ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as const),
+        // CRC-B14: the step after the merge checks the spare.
+        [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_RETRY_STEP_ID] as const,
       ];
-      expect(checks.length, `${label}: one drift step per run`).toBe(AI_REVIEW_RUNS);
+      expect(checks.length, `${label}: one drift step per run`).toBe(AI_REVIEW_RETRY_SLOT);
       for (const [drift, run] of checks) {
         const env = steps.find(s => s?.id === drift)?.env ?? {};
         expect(env[AI_REVIEW_DRIFT_RUN_OUTCOME_VAR], `${label} ${drift}`).toBe(`\${{ steps.${run}.outcome }}`);

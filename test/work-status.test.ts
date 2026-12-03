@@ -520,7 +520,9 @@ describe("SC-2822: with no plan written, the goal comes from SUCCESS.md and the 
 
   test("the report prints the goal through goalReading, with SUCCESS.md read from the project root", () => {
     const script = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
-    expect(script).toMatch(/goalLines\(goalReading\(planSource, "project-state\.json", readSuccessDoc\(ROOT\)\)\)/);
+    // #3188: read once into `goalRead`, which both the text and `--json` render from.
+    expect(script).toMatch(/goalRead = goalReading\(planSource, "project-state\.json", readSuccessDoc\(ROOT\)\)/);
+    expect(script).toMatch(/goalLines\(goalRead\)/);
   });
 });
 
@@ -757,7 +759,7 @@ describe("the script asks the dependencies endpoint, not a search qualifier", ()
         "silently returns a smaller answer that looks like a correct one",
     ).toEqual([]);
     // the per-issue dependency read, interpolated number and all
-    expect(src).toMatch(/restAll\(`repos\/\$\{REPO\}\/issues\/\$\{[^}]+\}\/dependencies\/blocked_by`\)/);
+    expect(src).toMatch(/conditionalList\(\s*`https:\/\/api\.github\.com\/repos\/\$\{REPO\}\/issues\/\$\{[^}]+\}\/dependencies\/blocked_by/);
     // and nothing is left taking a single page. The two single-object reads
     // that used to sit here served the hand-typed agreed order, deleted by
     // #1984; `rest()` stays as the guarded single-object reader.
@@ -1001,7 +1003,9 @@ describe("#1842: the report offers one startable list and it is Ready", () => {
   });
 
   test("an empty Ready lane says so instead of printing nothing", () => {
-    expect(code).toContain("NOTHING IS READY");
+    // #3188: the line moved with the Ready renderer into the shared view module.
+    expect(readFileSync(join(ROOT, "lib/work-status.ts"), "utf-8")).toContain("NOTHING IS READY");
+    expect(code).toContain("readyViewLines(view)");
   });
 });
 
