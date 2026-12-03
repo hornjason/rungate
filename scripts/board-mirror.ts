@@ -969,8 +969,10 @@ export async function main(argv: string[]): Promise<number> {
   const cap = closedReadings === null ? null : readyCap(closedReadings.throughput);
   // SC-2786 (#3283): the file claims, read before anything is written. A
   // failed read refuses the run — `null` would fill without the check.
+  // Skipped when nothing is up for promotion: `selectReady` has nothing to seat,
+  // and a transient read failure should not refuse a run that only demotes.
   let fileClaims: ReadyFileClaims | null = null;
-  if (values.ready && repo) {
+  if (values.ready && repo && eligible.some(c => c.to === READY)) {
     const slug = `${repo.owner}/${repo.name}`;
     const leaving = new Set(eligible.filter(c => c.to !== READY).map(c => c.item.number));
     const reading = await readReadyFileClaims(

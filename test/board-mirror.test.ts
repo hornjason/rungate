@@ -946,13 +946,14 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(readyWritable.map(x => x.item.number)).toEqual([1, 3]);
     expect(heldByCap.map(x => x.item.number)).toEqual([5, 9]);
   });
 
   test("a full lane promotes nothing", () => {
-    const { readyWritable, heldByCap } = splitReadyChanges([promote(1), promote(2)], 2, 2, "Zqengine", null, FOCUS0);
+    const { readyWritable, heldByCap } = splitReadyChanges([promote(1), promote(2)], 2, 2, "Zqengine", null, FOCUS0, null);
     expect(readyWritable).toEqual([]);
     expect(heldByCap.map(x => x.item.number)).toEqual([1, 2]);
   });
@@ -969,6 +970,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(
       readyWritable.map(x => x.item.number).sort(),
@@ -988,6 +990,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(readyWritable.map(x => x.item.number)).toEqual([7]);
     expect(heldByCap.map(x => x.item.number)).toEqual([1, 2]);
@@ -1002,6 +1005,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       activeMilestone([{ milestone: "Zqengine Phase 2" }], "Zqengine"),
+      null,
     );
     expect(
       readyWritable.map(x => x.item.number),
@@ -1016,7 +1020,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
   // re-derived subset writes them backwards. (Both sit in the focus since
   // SC-2741, so age is the rank that differs.)
   test("the promotions are written in RANKED order, not in board order", () => {
-    const { readyWritable } = splitReadyChanges([c(2, 0, "Ready"), c(1, 0, "Ready")], 2, 0, "Zqengine", null, FOCUS0);
+    const { readyWritable } = splitReadyChanges([c(2, 0, "Ready"), c(1, 0, "Ready")], 2, 0, "Zqengine", null, FOCUS0, null);
     expect(
       readyWritable.map(x => x.item.number),
       "membership can be right while the sequence is wrong, and the log then " +
@@ -1034,6 +1038,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(readyWritable.map(x => x.item.number), "phase 7 is placed work, ranked after phase 0").toEqual([1, 2]);
     expect(heldByCap, "a waiting card reported as held by the cap is a lie about the lane").toEqual([]);
@@ -1051,6 +1056,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(
       readyWritable.map(x => x.item.number),
@@ -1072,6 +1078,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       "Zqengine",
       null,
       FOCUS0,
+      null,
     );
     expect(
       readyWritable.map(x => x.item.number),
@@ -1736,8 +1743,15 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
     const args = call.slice(0, call.indexOf(");"));
     expect(args).toContain("fileClaims");
     expect(args).not.toMatch(/\bnull\b/);
-    expect(src).toContain("readReadyFileClaims(");
-    // The refusal sits before any write: it is above the --write branch.
-    expect(src.indexOf("Nothing written.`,\n      );\n      return REFUSAL_EXIT")).toBeGreaterThan(0);
+    // The read is awaited in main, and ABOVE every write: before the --write
+    // return that precedes the Criteria and Status mutations.
+    const read = src.indexOf("await readReadyFileClaims(");
+    const firstWrite = src.indexOf("if (!values.write) return 0;");
+    expect(read).toBeGreaterThan(0);
+    expect(firstWrite).toBeGreaterThan(0);
+    expect(read, "the claims read must come before any write").toBeLessThan(firstWrite);
+    // ...and a failed read leaves through the one refusal constant.
+    const refusal = src.slice(read, firstWrite);
+    expect(refusal).toMatch(/"unmeasured" in reading[^]*return REFUSAL_EXIT/);
   });
 });
