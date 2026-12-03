@@ -169,6 +169,13 @@ describe("#2707: the Rules line follows dev.agentTestCmd, and CI keeps the full 
     expect(md).not.toContain("prose:");
   });
 
+  test("a bare prose: value is unset, not an empty guide or a code span (#3154)", () => {
+    for (const bare of ["prose:", "prose:   "]) {
+      const md = generateAgentsMdContent(project({ testCmd: "bun test", agentTestCmd: bare }), "code", []);
+      expect(md, JSON.stringify(bare)).toContain(FULL_RULE("bun test"));
+    }
+  });
+
   test("unset: the Rules line is today's, word for word", () => {
     const root = project({ testCmd: "bun test --bail" });
     expect(agentTestCommand(root)).toBeNull();
