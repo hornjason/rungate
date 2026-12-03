@@ -633,7 +633,7 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(evidenceViolations(bare, "2026-12-10").filter(v => v.id === A1).map(v => v.code)).toEqual(["TICKED_WITHOUT_EVIDENCE"]);
   });
 
-  test("the window start is null today: the pin that predates the check is still in closing-references.yml", () => {
+  test("the window start matches the release the pin in closing-references.yml names (null only before a release carries the check)", () => {
     const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "closing-references.yml"), "utf8");
     // Whoever moves the pin must also set the window start; this fails the moment either moves alone.
     const pinned = /rungate@(\d+\.\d+\.\d+)/.exec(wf)?.[1];
@@ -643,12 +643,13 @@ describe("the run proof recorder (ADR-046)", () => {
     // publishes), and release.yml runs this suite on that commit. So the release that moves the pin names itself
     // here with the start still null, and the first pull request after its merge sets the start and moves the
     // version to RELEASE_REACHED_CI below, in one edit. A pin in neither place fails.
-    const AWAITING_START = new Set(["0.8.54"]);
+    const AWAITING_START = new Set<string>();
     const awaiting = AWAITING_START.has(pinned!);
     expect(RUN_PROOF_WINDOW_START === null).toBe(predates || awaiting);
     // A released pin is a deliberate pair: the version and the instant that release reached CI, written here by
     // the release that moves the pin. A pin with no row, or a start that is not that row's, fails.
-    const RELEASE_REACHED_CI: Record<string, string> = {};
+    // 0.8.54: #3589 merged 2026-12-03T21:38:15Z (`gh pr view 3589 --json mergedAt`), and the pin in closing-references.yml moved with it.
+    const RELEASE_REACHED_CI: Record<string, string> = { "0.8.54": "2026-12-03T21:38:15Z" };
     if (!predates && !awaiting) {
       expect(RELEASE_REACHED_CI[pinned!], `pin ${pinned} has no row in RELEASE_REACHED_CI`).toBeDefined();
       expect(RUN_PROOF_WINDOW_START).toBe(RELEASE_REACHED_CI[pinned!]!);
@@ -663,13 +664,16 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(src).not.toMatch(/\bstreak:\s/);
   });
 
-  test("the script refuses --record while the check is not in CI, before it fetches anything", () => {
-    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--record"], {
+  test("the script refuses --record for a window that starts before the check reached CI, before it fetches anything", () => {
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--record"], {
       cwd: join(import.meta.dir, ".."),
-      env: { ...process.env, NO_COLOR: "1", PATH: "/nonexistent-so-gh-cannot-run:" + (process.env.PATH ?? "") },
+      // PATH holds no gh: a refusal after the fetch would read "gh pr list exited", so this one is before it.
+      env: { ...process.env, NO_COLOR: "1", PATH: "/nonexistent-so-gh-cannot-run" },
     });
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain("not recorded: the check is not in CI yet");
+    expect(r.stderr.toString()).not.toContain("gh pr list");
+    expect(r.stderr.toString()).toContain("not recorded: the window starts");
+    expect(r.stderr.toString()).toContain("before the check reached CI");
   });
 
   test("--record beside --from is refused: a saved page is not a reading that can be taken again", () => {

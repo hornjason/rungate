@@ -54,14 +54,13 @@
       "issue": 3368
     },
     {
-      "owner": "w/3596-rg-w285",
+      "owner": "w/3525-rg-w289",
       "paths": [
-        "lib/file-claims-resolve.ts",
-        "test/file-claims-resolve.test.ts",
-        "scripts/claim-files.ts",
-        "specs/file-claims.json"
+        "lib/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts",
+        "scripts/pre-pr-evidence-reading.ts"
       ],
-      "issue": 3596
+      "issue": 3525
     }
   ]
 }
