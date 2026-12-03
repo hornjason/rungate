@@ -107,6 +107,11 @@ describe("buildPackage", () => {
     expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
   });
 
+  test("an interpolated template-literal import is a refusal too", () => {
+    const root = miniRepo({ yBody: 'const m = await import(`zod/${sub}`);\nexport const y = m;\n' });
+    expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
   test("an import no root dependency covers is a refusal, not a package that fails at run time", () => {
     const root = miniRepo({ yBody: 'import { z } from "zod";\nexport const y = z;\n' });
     expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/imports "zod", which is not in the root package.json/);

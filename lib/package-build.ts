@@ -80,7 +80,7 @@ export function neededDependencies(root: string, files: Iterable<string>): Recor
     if (!SOURCE.test(file) || !existsSync(join(root, file))) continue;
     const text = readFileSync(join(root, file), "utf-8");
     // A specifier the build cannot read is a dependency it cannot declare: refuse, never ship a package that fails at run time.
-    if (/\b(?:import|require)\s*\(\s*(?!["'`])[^\s)]/.test(stripJsComments(text))) {
+    if (/\b(?:import|require)\s*\(\s*(?!["'`])[^\s)]|\b(?:import|require)\s*\(\s*`[^`]*\$\{/.test(stripJsComments(text))) {
       unknown.push(`${file} has an import() or require() with a non-literal specifier, which the build cannot read`);
     }
     for (const spec of bareSpecifiers(text)) {
