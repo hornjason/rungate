@@ -88,11 +88,13 @@
  * check certifying the exact thing it exists to find.
  */
 
-import { readFileSync, readdirSync, statSync } from "fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
 
 import { createGitHubClient, parseOwnerRepo, type GitHubClient } from "./github";
 import { AI_REVIEW_THREADS_STEP_ID } from "./scaffold/ai-review-step";
+import { resolveConfig } from "./config-loader";
+import { CODEQL_LANGUAGES, CODEQL_RESULT_CHECK, SECURITY_REVIEW_JOB, SECURITY_REVIEW_WORKFLOW_FILE, codeqlEnabled, maskSecurityReview, GENERATED_SECURITY_REVIEW_SHAPE } from "./scaffold/security-review-workflow";
 import { originSlug } from "./verified-push";
 
 // ── Facts ───────────────────────────────────────────────
@@ -946,7 +948,7 @@ export function jobBlocks(text: string): JobBlock[] {
   const out: JobBlock[] = [];
   for (let i = 0; i < jobs.body.length; i++) {
     if (indentOf(jobs.body[i]) !== base) continue;
-    const key = jobs.body[i].trim().match(/^(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1\s*:\s*$/);
+    const key = jobs.body[i].trim().match(/^(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1\s*:\s*(?:#.*)?$/);
     if (!key) continue;
     const block: string[] = [];
     for (let j = i + 1; j < jobs.body.length; j++) {
@@ -1184,5 +1186,180 @@ export function readFindingDisposition(
       "want to keep. An update that omits a field silently disables it, which is how this regressed " +
       "once already. Clearing a false positive is a documented step, not a judgement call — " +
       "reference/clearing-a-false-positive.md.",
+  };
+}
+
+/** Whether this tree is expected to run the CodeQL pass: ci.codeql set, or a security-review.yml present. */
+export interface SecurityPassReading {
+  present: boolean;
+  /** Why the workflow could not be read or recognised, or null. A read failure is not an absent pass. */
+  unmeasured: string | null;
+}
+
+/**
+ * The spellings of `security-review.yml` this reader knows: the generated file
+ * (lib/scaffold/security-review-workflow.ts). It is a line-level recognition,
+ * not a YAML parse, so it can only answer "this is the generated shape" or
+ * "I do not know this one": an unknown spelling is UNMEASURED, never "owes
+ * nothing" (ADR-002, #3563). Returns why the text is not recognised, or null.
+ */
+export function unrecognisedSecurityWorkflow(text: string): string | null {
+  const lines = text.split(/\r?\n/);
+  const has = (re: RegExp) => lines.some(l => re.test(l));
+  const missing: string[] = [];
+  // The scaffold stamps `# generated-sha: <hex>` above the header, so the header is the first line after it.
+  const first = lines.find(l => !/^# generated-sha: [0-9a-f]+\s*$/.test(l)) ?? "";
+  if (!first.startsWith("# Managed by rungate")) missing.push("the managed-file header on its first line");
+  // The whole `pull_request:` block must be the generated one: types only, no branch filter,
+  // and the generated event list, or the required result never reports on some pull requests.
+  const pr = lines.findIndex(l => /^ {2}pull_request:\s*$/.test(l));
+  if (pr < 0) missing.push("a `pull_request:` trigger");
+  else {
+    const block: string[] = [];
+    for (let i = pr + 1; i < lines.length && /^( {3,}\S|\s*#|\s*$)/.test(lines[i]); i++) if (!/^\s*(#|$)/.test(lines[i])) block.push(lines[i].trim());
+    if (block.length !== 1 || block[0] !== "types: [opened, synchronize, reopened, edited]") missing.push("the generated `pull_request:` block (types: [opened, synchronize, reopened, edited] and nothing else)");
+  }
+  const mg = lines.findIndex(l => /^ {2}merge_group:\s*$/.test(l));
+  if (mg < 0) missing.push("a `merge_group:` trigger");
+  else if (lines.slice(mg + 1).find(l => !/^\s*(#|$)/.test(l))?.match(/^ {3,}\S/)) missing.push("a `merge_group:` trigger with no filter (the generated file has none)");
+  if (!has(new RegExp(`^ {2}${SECURITY_REVIEW_JOB}:\\s*$`))) missing.push(`the \`${SECURITY_REVIEW_JOB}:\` job`);
+  if (!has(/^\s*- uses: github\/codeql-action\/init@\S+/)) missing.push("the codeql-action/init step");
+  if (!has(/^\s*- uses: github\/codeql-action\/analyze@\S+/)) missing.push("the codeql-action/analyze step");
+  // The strategy block (fail-fast and the whole matrix) must be the generated one, in place: a row
+  // counted anywhere in the file would let the real matrix lose a language and read as recognised.
+  const strat = lines.findIndex(l => /^ {4}strategy:\s*$/.test(l));
+  const stratBlock: string[] = [];
+  if (strat >= 0) for (let i = strat + 1; i < lines.length && /^( {5,}\S|\s*#|\s*$)/.test(lines[i]); i++) if (!/^\s*(#|$)/.test(lines[i])) stratBlock.push(lines[i].trimEnd());
+  const generatedStrat = ["      fail-fast: false", "      matrix:", "        include:", ...CODEQL_LANGUAGES.flatMap(l => [`          - language: ${l}`, "            build-mode: none"])];
+  if (stratBlock.join("\n") !== generatedStrat.join("\n")) missing.push("the generated `strategy:` block (fail-fast and the CodeQL language matrix, in the analyze job)");
+  // A filter or a condition can make the check skip a pull request, so the
+  // required `CodeQL` result would never report there.
+  const forbidden = lines.filter(l => /^\s*(-\s+)?["']?(paths|paths-ignore|branches-ignore|if|continue-on-error)["']?\s*:/.test(l)).map(l => l.trim().replace(/^-\s+/, "").split(":")[0].replace(/["']/g, ""));
+  // The line-level checks above name WHY; this one is the backstop for every fact they do not
+  // enumerate (a `with:` input, a permissions line): the file must equal the generator's output
+  // once the three consumer-chosen values (runner, push branches, pinned action refs) are masked.
+  if (!missing.length && !forbidden.length && maskSecurityReview(text) !== GENERATED_SECURITY_REVIEW_SHAPE) {
+    missing.push("the generated file's exact text apart from the runner, push branches and pinned action versions (an input, permission or step was edited)");
+  }
+  const problems = [
+    ...missing.map(m => `lacks ${m}`),
+    ...[...new Set(forbidden)].map(k => `carries a \`${k}:\` key the generated file never has`),
+  ];
+  return problems.length ? problems.join("; ") : null;
+}
+
+/**
+ * Is there a security pass in this tree? `ci.codeql` in the RESOLVED config OR
+ * a `security-review.yml` that exists (a stale file after ci.codeql was turned
+ * off still runs CodeQL). When the file exists it is READ, and only the shape
+ * rungate generates is recognised: a hand-edited spelling this reader does not
+ * know is UNMEASURED, because answering either way would be a guess (#3563).
+ * Absent config is a tree that has not opted in; a config that cannot be
+ * resolved is UNMEASURED, never an absent pass.
+ */
+export function readSecurityPass(root: string): SecurityPassReading {
+  const wf = join(root, ".github", "workflows", SECURITY_REVIEW_WORKFLOW_FILE);
+  let fileExists = false;
+  try {
+    lstatSync(wf); // lstat: a dangling symlink exists, and is then unreadable, not absent
+    fileExists = true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { present: false, unmeasured: `${wf} could not be examined — ${(e as Error).message}` };
+  }
+  if (fileExists) {
+    let text: string;
+    try {
+      text = readFileSync(wf, "utf-8");
+    } catch (e) {
+      return { present: true, unmeasured: `${wf} could not be read — ${(e as Error).message}` };
+    }
+    const why = unrecognisedSecurityWorkflow(text);
+    if (why) {
+      return {
+        present: true,
+        unmeasured: `${wf} is not a spelling this reader knows (${why}); restore the generated file with the rungate scaffold, or this reading stays unmeasured`,
+      };
+    }
+  }
+  try {
+    const r = resolveConfig(root);
+    const on = r.status !== "absent" && codeqlEnabled((r.config as { ci?: unknown }).ci);
+    return { present: on || fileExists, unmeasured: null };
+  } catch (e) {
+    if (fileExists) return { present: true, unmeasured: null };
+    return { present: false, unmeasured: `the rungate config of ${root} could not be resolved — ${(e as Error).message}` };
+  }
+}
+
+/**
+ * CRC-C2, security half — is the CodeQL result check a required context?
+ *
+ * The `analyze` job passes whatever it finds; the check code scanning creates
+ * from the uploaded results (`CodeQL`) is what goes red on a `critical` or
+ * `high` alert and what stays pending until the analysis reports. So a tree
+ * that runs the pass and does not require that check holds no security
+ * finding at all (ADR-032 decision 3). Like PROTECT-2, a tree with no such
+ * pass PASSES and says why, and everything unread is UNMEASURED.
+ */
+export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReading): DispositionReading {
+  if (pass.unmeasured) {
+    return {
+      verdict: "UNMEASURED",
+      reason: `UNMEASURED: ${pass.unmeasured}. Whether this tree owes a ${CODEQL_RESULT_CHECK} check is unestablished.`,
+      remedy: "",
+    };
+  }
+  if (!pass.present) {
+    return {
+      verdict: "PASS",
+      reason:
+        `this tree's config does not set ci.codeql and has no ${SECURITY_REVIEW_WORKFLOW_FILE}, so the gate has no ` +
+        `${CODEQL_RESULT_CHECK} check to require (it does not read other workflows, so a hand-written CodeQL workflow is outside this reading) ` +
+        "and requiring it here could block every merge.",
+      remedy: "",
+    };
+  }
+  if (facts.unreadable) {
+    return {
+      verdict: "UNMEASURED",
+      reason:
+        `UNMEASURED: this repo's protection could not be read — ${facts.unreadable}. Whether ` +
+        `${CODEQL_RESULT_CHECK} is required is unestablished, which is not the same as fine.`,
+      remedy: "",
+    };
+  }
+  if (facts.contexts.includes(CODEQL_RESULT_CHECK)) {
+    return {
+      verdict: "PASS",
+      reason: `${CODEQL_RESULT_CHECK} is a required context, so a critical or high security alert blocks the merge (lower severities are held by nothing, ADR-032 decision 3).`,
+      remedy: "",
+    };
+  }
+  const existsNote = `If ${SECURITY_REVIEW_WORKFLOW_FILE} is not in the tree yet, re-run the rungate scaffold first so the check exists. `;
+  const confirm =
+    (existsNote) +
+    `Require \`${CODEQL_RESULT_CHECK}\` on this branch. Confirm its exact name from the first run's ` +
+    "checks list before requiring it (ADR-032 decision 3): a required context that never reports blocks every merge. ";
+  // The one-context POST 404s unless the branch already requires checks, so the
+  // remedy names the state it works in and the settings route for the others.
+  const state = facts.statusChecks ?? (facts.contexts.length > 0 ? "required-checks" : "no-required-checks");
+  const remedy =
+    state === "required-checks"
+      ? confirm +
+        "Adding one context needs no PUT of the whole rule: `gh api -X POST " +
+        "repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks/contexts -f " +
+        `'contexts[]=${CODEQL_RESULT_CHECK}'` + "` works because this branch already requires checks."
+      : confirm +
+        `This branch ${state === "unprotected" ? "is unprotected" : "has no required checks"}, so the ` +
+        "one-context POST to required_status_checks/contexts returns 404 here and a PUT would replace the rest of " +
+        "the rule: in Settings → Branches, edit (or add) the rule, turn on \"Require status checks to pass\" and " +
+        `add ${CODEQL_RESULT_CHECK}.`;
+  return {
+    verdict: "FAIL",
+    reason:
+      `ci.codeql is set or ${SECURITY_REVIEW_WORKFLOW_FILE} exists, so CodeQL is expected to run (the gate reads that and the workflow's recognised shape), and ${CODEQL_RESULT_CHECK} is not a ` +
+      `required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request merges with ` +
+      "a critical or high security alert open, or before the analysis has reported.",
+    remedy,
   };
 }

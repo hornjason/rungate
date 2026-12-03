@@ -32,7 +32,6 @@
  * an observed run, not this module's tests, is what ticks them (decision 5).
  */
 import { owesNoClosingReference, type PullRequestAuthor } from "./closing-reference-audit";
-import { readFences } from "./markdown-fence";
 
 /** The fixed start of every warning this check prints (decision 2). */
 export const PRE_PR_EVIDENCE_PREFIX = "PRE-PR EVIDENCE:";
@@ -60,112 +59,175 @@ export interface PrePrEvidenceInput {
 interface PrePrEvidenceRule {
   readonly criterion: string;
   /** What the body is missing, or `null` when it shows the artefact. */
-  readonly missing: (pr: PrePrEvidenceInput) => string | null;
-}
-
-/**
- * An HTML comment as CommonMark reads it. One that opens a line is an HTML
- * block: it runs to the next `-->` across blank lines, or to the end of the
- * body when nothing closes it. One opened inside a line is inline HTML: it
- * must close before a blank line, or it is literal text.
- */
-const COMMENT = /^ {0,3}<!--[\s\S]*?(?:-->|(?![\s\S]))|<!--(?:(?!\n[ \t]*\n)[\s\S])*?-->/gm;
-
-/**
- * The body with each HTML comment that starts outside a fence blanked, its
- * line breaks kept, so both rules read what GitHub renders: a comment hides a
- * fenced block inside it, and a `<!--` inside a fenced block is code that
- * hides nothing. Where a comment starts is read from the raw lines, so a fence
- * opened inside one comment can still shelter a later comment from this pass.
- */
-function withoutComments(body: string): string {
-  const { roles } = readFences(body.split("\n"));
-  const comment = new RegExp(COMMENT.source, COMMENT.flags);
-  let out = "";
-  let copied = 0;
-  let line = 0;
-  let scanned = 0;
-  for (let m = comment.exec(body); m !== null; m = comment.exec(body)) {
-    for (; scanned < m.index; scanned++) if (body[scanned] === "\n") line++;
-    if (roles[line] !== "prose") {
-      comment.lastIndex = m.index + 1;
-      continue;
-    }
-    out += body.slice(copied, m.index) + m[0].replace(/[^\n]/g, "");
-    copied = comment.lastIndex;
-  }
-  return out + body.slice(copied);
-}
-
-/** Each fenced block's content lines, in order. An unclosed fence runs to the end, as a renderer shows it. */
-function fencedContents(body: string): string[][] {
-  const lines = body.split("\n");
-  const { roles } = readFences(lines);
-  const blocks: string[][] = [];
-  let open = false;
-  for (let i = 0; i < lines.length; i++) {
-    if (roles[i] === "fence") {
-      if (!open) blocks.push([]);
-      open = !open;
-    } else if (roles[i] === "code") {
-      blocks[blocks.length - 1]!.push(lines[i]!);
-    }
-  }
-  return blocks;
-}
-
-/** One block holding a line with the command and another non-empty line beside it. */
-function showsTestOutput(body: string, command: string): boolean {
-  return fencedContents(body).some(block => {
-    const at = block.findIndex(line => line.includes(command));
-    return at !== -1 && block.some((line, i) => i !== at && line.trim() !== "");
-  });
+  readonly missing: (pr: PrePrEvidenceInput & { readonly lines: readonly Reading[] }) => string | null;
 }
 
 /** The heading texts a review section may start with: ADR-033's name, and the work loop's. */
 const REVIEW_HEADING = /^(?:pre[- ]?pr|fresh[- ]context) review\b/i;
 
-/** An ATX heading's level and text, or `null` for any other line. */
-function atxHeading(line: string): { level: number; text: string } | null {
-  const m = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/.exec(line);
-  if (m === null) return null;
-  return { level: m[1]!.length, text: (m[2] ?? "").replace(/[ \t]+#+[ \t]*$/, "").trim() };
+/**
+ * ## The body is read by a CommonMark parser, not by this file (#3267)
+ *
+ * Four review rounds on #3265 and #3267 each found one more corner of a
+ * block reader written here by hand: a comment's tail read as a heading, a
+ * fence cut short by its quote, a blank quoted line, `<details>` before a
+ * fence. A hand-written subset of CommonMark disagrees with GitHub at the next
+ * corner by construction, so the reading is `Bun.markdown` (md4c, CommonMark
+ * with GitHub's extensions), built into the Bun this repository pins in
+ * `.bun-version`. No dependency is added.
+ *
+ * `Bun.markdown.render` calls back once per block in document order, so what
+ * this file asks of it is only the sequence of what a reader sees: headings
+ * (level and text), code blocks, HTML blocks, paragraphs and list items. A
+ * fence inside an HTML block, a comment in a quote, a link reference
+ * definition, a rule or an empty list marker are the parser's to decide, and
+ * the ones that render nothing never reach the sequence.
+ *
+ * Two things stay ours, because the parser hands raw HTML through unread:
+ * a comment's text is dropped (`withoutInlineComments`), and an HTML block
+ * shows what is left once its tags are gone. What follows a comment's closing
+ * marker in an HTML block is raw HTML text: visible, never a heading or a fence.
+ *
+ * Not told apart: `Bun.markdown`'s callbacks give an indented code block and a
+ * fenced one the same `code` reading, so an indented block holding the command
+ * and its output counts as well. The check only warns, so that costs a missed
+ * warning, never a refusal.
+ * A table is read through its body cells.
+ */
+type Reading =
+  | { readonly kind: "heading"; readonly level: number; readonly text: string }
+  | { readonly kind: "code"; readonly text: string }
+  | { readonly kind: "text"; readonly text: string };
+
+/** The part of `Bun.markdown` read here, declared locally so it does not depend on the installed Bun types. */
+interface MarkdownRenderer {
+  render(markdown: string, callbacks: Record<string, (children: string, meta?: { level?: number }) => string>): string;
 }
 
-/** A line of three or more `-`, `*` or `_`, which renders as a rule. */
-const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+/** Where a comment that opened before `from` closes: `-->` or `--!>`, or `null`. */
+function commentEnd(text: string, from: number): { at: number; length: number } | null {
+  const a = text.indexOf("-->", from);
+  const b = text.indexOf("--!>", from);
+  if (a === -1 && b === -1) return null;
+  if (b === -1 || (a !== -1 && a < b)) return { at: a, length: 3 };
+  return { at: b, length: 4 };
+}
 
-/** A list or quote marker with nothing after it, which renders as an empty item or quote. */
-const EMPTY_MARKER = /^ {0,3}(?:[-*+]|\d{1,9}[.)]|>)[ \t]*$/;
+/** The text without its complete comments; an unclosed `<!--` stays. Read, never emitted as HTML. */
+function withoutInlineComments(text: string): string {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", from);
+    if (open === -1) return out + text.slice(from);
+    // `<!-->` and `<!--->` are complete comments in CommonMark 0.31.
+    const short = text.startsWith("<!-->", open) ? 5 : text.startsWith("<!--->", open) ? 6 : 0;
+    const end = short > 0 ? { at: open, length: short } : commentEnd(text, open + 4);
+    if (end === null) return out + text.slice(from);
+    out += text.slice(from, open);
+    from = end.at + end.length;
+  }
+}
 
-/** A link reference definition, such as a template's `[//]: # (paste here)`, which renders as nothing. */
-const LINK_DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
+/** Where the tag opened at `open` ends: its `>`, outside any quoted attribute value, or -1. */
+function tagEnd(text: string, open: number): number {
+  let quote = "";
+  for (let i = open + 1; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote !== "") {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return -1;
+}
 
-/** A prose line that renders as text: not a rule, an empty marker or a link definition. */
-const rendersText = (line: string) =>
-  !THEMATIC_BREAK.test(line) && !EMPTY_MARKER.test(line) && !LINK_DEFINITION.test(line);
+/** The text without its comments and its tags, for what an HTML block still shows. Read, never emitted as HTML. */
+function withoutTags(text: string): string {
+  const bare = withoutInlineComments(text);
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = bare.indexOf("<", from);
+    const close = open === -1 ? -1 : tagEnd(bare, open);
+    if (open === -1 || close === -1) return out + bare.slice(from);
+    if (/^<\/?[A-Za-z]/.test(bare.slice(open, open + 3))) {
+      out += bare.slice(from, open);
+      from = close + 1;
+    } else {
+      out += bare.slice(from, open + 1);
+      from = open + 1;
+    }
+  }
+}
+
+/** The body as the sequence of what a reader sees, in document order. */
+function readBody(body: string): Reading[] {
+  const seen: Reading[] = [];
+  const markdown = (Bun as unknown as { markdown: MarkdownRenderer }).markdown;
+  const text = (children: string) => {
+    // Raw inline tags show nothing: `<span></span>` is an empty paragraph.
+    seen.push({ kind: "text", text: withoutTags(children) });
+    return children;
+  };
+  markdown.render(body, {
+    heading: (children, meta) => {
+      seen.push({ kind: "heading", level: meta?.level ?? 1, text: withoutTags(children).trim() });
+      return children;
+    },
+    code: children => {
+      seen.push({ kind: "code", text: children });
+      return children;
+    },
+    html: children => {
+      // In raw HTML an unclosed `<!--` is a comment to the end of the block.
+      const bare = withoutTags(children);
+      const open = bare.indexOf("<!--");
+      seen.push({ kind: "text", text: open === -1 ? bare : bare.slice(0, open) });
+      return children;
+    },
+    paragraph: text,
+    listItem: text,
+    // A review written as a table is read through its body cells.
+    td: text,
+  });
+  return seen;
+}
+
+/** Each code block's lines, in order. */
+function fencedContents(seen: readonly Reading[]): string[][] {
+  return seen.flatMap(r => (r.kind === "code" ? [r.text.split("\n")] : []));
+}
+
+/** One block holding a line with the command and another non-empty line beside it. */
+function showsTestOutput(seen: readonly Reading[], command: string): boolean {
+  return fencedContents(seen).some(block => {
+    const at = block.findIndex(line => line.includes(command));
+    return at !== -1 && block.some((line, i) => i !== at && line.trim() !== "");
+  });
+}
 
 /**
- * A review heading outside any fence, with a line under it that renders as
- * text, before the next heading of the same or a higher level. A subheading
- * stays inside the section. A heading, a fence marker, a rule, an HTML
- * comment, an empty list or quote marker and a link reference definition
- * render as no text, so a section holding only a template's
+ * A review heading with something a reader sees under it, before the next
+ * heading of the same or a higher level. A subheading stays inside the
+ * section. A comment, a rule, an empty list or quote marker and a link
+ * reference definition show nothing, so a section holding only a template's
  * `<!-- paste the findings here -->` says nothing about what the review found.
  */
-function showsReview(body: string): boolean {
-  const lines = body.split("\n");
-  const { roles } = readFences(lines);
-  const heading = (i: number) => (roles[i] === "prose" ? atxHeading(lines[i]!) : null);
-  for (let i = 0; i < lines.length; i++) {
-    const h = heading(i);
-    if (h === null || !REVIEW_HEADING.test(h.text)) continue;
-    for (let j = i + 1; j < lines.length; j++) {
-      const next = heading(j);
-      if (next !== null && next.level <= h.level) break;
-      const text = lines[j]!;
-      if (next !== null || text.trim() === "") continue;
-      if (roles[j] === "code" || (roles[j] === "prose" && rendersText(text))) return true;
+function showsReview(seen: readonly Reading[]): boolean {
+  for (let i = 0; i < seen.length; i++) {
+    const h = seen[i]!;
+    if (h.kind !== "heading" || !REVIEW_HEADING.test(h.text)) continue;
+    for (let j = i + 1; j < seen.length; j++) {
+      const next = seen[j]!;
+      if (next.kind === "heading") {
+        if (next.level <= h.level) break;
+        continue;
+      }
+      if (next.text.trim() !== "") return true;
     }
   }
   return false;
@@ -175,7 +237,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
   {
     criterion: "CRC-A1",
     missing: pr =>
-      pr.testCommand === null || showsTestOutput(pr.body, pr.testCommand)
+      pr.testCommand === null || showsTestOutput(pr.lines, pr.testCommand)
         ? null
         : `no fenced block holds the test command \`${pr.testCommand}\` and its output. Paste the command ` +
           `you ran and what it printed into one fenced block (ADR-033 decision 3).`,
@@ -183,7 +245,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
   {
     criterion: "CRC-A2",
     missing: pr =>
-      showsReview(pr.body)
+      showsReview(pr.lines)
         ? null
         : "no section headed `Pre-PR review` (or `Fresh-context review`) says what the review found. Before " +
           "the pull request opens, have a subagent that did not write the change review the diff, given only " +
@@ -205,8 +267,8 @@ export function prePrEvidenceViolations(pr: PrePrEvidenceInput): string[] {
   if (everyFileRead && pr.changedPaths.length > 0 && pr.changedPaths.every(p => p.startsWith("docs/adr/"))) return [];
   // A body edited in GitHub's web form is stored with CRLF line ends, and a
   // fence marker or a heading followed by `\r` matches neither reader.
-  // Both rules then read the body as rendered, with its comments blanked.
-  const read = { ...pr, body: withoutComments(pr.body.replace(/\r\n?/g, "\n")) };
+  // Both rules then read the one tokenization of the body, as rendered.
+  const read = { ...pr, lines: readBody(pr.body.replace(/\r\n?/g, "\n")) };
   return RULES.flatMap(rule => {
     const missing = rule.missing(read);
     return missing === null ? [] : [`${PRE_PR_EVIDENCE_PREFIX} ${rule.criterion} not shown: ${missing}`];

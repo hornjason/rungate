@@ -1,0 +1,152 @@
+/**
+ * `.github/renovate.json`, generated — #3115, SC-2823, ADR-031 decision 2.
+ *
+ * One config for every consumer, so a re-scaffold restates the policy instead
+ * of reverting it. What it sets, and the ADR line each key answers:
+ *
+ * - the Dependency Dashboard on, so every pending update is listed, majors
+ *   waiting for approval included. Its footer spells NAMES_NONE (the
+ *   declaration `criterion-label` reads, written once in lib/board-mirror.ts);
+ * - patch and minor updates of every kind on a weekly schedule, and all
+ *   non-major npm updates in one group that merges itself (decision 5);
+ * - the rungate pin outside that group, in a pull request of its own labelled
+ *   `rungate-upgrade` and never auto-merged, so `rungate-upgrade.yml`
+ *   (SC-2824) completes it before anyone can merge it;
+ * - one `bun` group: `.bun-version` (the `bun-version` manager's `bun`),
+ *   `engines.bun`, the `oven/bun` image in both its spellings, and Bun's type
+ *   packages, so they move in one pull request. Its patch and minor updates
+ *   merge themselves; a major waits like any other;
+ * - every major waits for approval on the Dashboard and carries `major-update`;
+ * - `minimumReleaseAge` for npm, so a release withdrawn within days of
+ *   publishing never reaches a branch;
+ * - `osvVulnerabilityAlerts: true` and NO `vulnerabilityAlerts` key, on purpose
+ *   (ADR-031 decision 2, as amended by #3521): Renovate copies
+ *   `vulnerabilityAlerts` into the OSV rules, so `{ enabled: false }` beside
+ *   OSV opens no security PR at all (a dry run on 45.12.1 returned 0 branches).
+ *   Security updates for direct dependencies therefore come from OSV (it
+ *   covers no transitive package; `bun audit` and the weekly lockfile refresh
+ *   do, ADR-031 decision 8). GitHub's alerts feed Renovate
+ *   until Dependabot alerts are turned off per repository (ADR-031 step 7,
+ *   Jason's to take): a setting this file cannot carry and no test reads;
+ * - `lockFileMaintenance` weekly, within the declared ranges, self-merging;
+ * - every action `lib/workflow-actions.ts` declares disabled for the
+ *   `github-actions` manager, rendered from that declaration, so a consumer's
+ *   pins move with the rungate pin and an action it adds itself is tracked.
+ *
+ * `packageRules` apply in order and a later rule wins, so the order is part of
+ * the policy: grouping first, then the self-merge rules, then the rules that
+ * take a merge away (the rungate pin, every major).
+ */
+import { NAMES_NONE } from "../board-mirror";
+import { PINNING, actionRepo } from "../workflow-actions";
+import { RUNGATE_UPGRADE_AUTHOR_EMAIL } from "./rungate-upgrade-workflow";
+
+/** The file this module generates, from the repository root. */
+export const RENOVATE_CONFIG_PATH = ".github/renovate.json";
+
+/** Renovate's own wording: Monday, before 06:00 UTC. */
+export const RENOVATE_WEEKLY_SCHEDULE = ["before 6am on monday"];
+
+/** The label on the rungate pin's pull request; `rungate-upgrade.yml` and a reader both look for it. */
+export const RUNGATE_UPGRADE_LABEL = "rungate-upgrade";
+
+/** The label every major update carries. */
+export const MAJOR_UPDATE_LABEL = "major-update";
+
+/** The package whose pin a rungate bump changes. */
+export const RUNGATE_PACKAGE = "rungate";
+
+/** Every name Bun's pins go by, across the managers that read them. `oven/bun` is spelled with and without its registry. */
+export const BUN_GROUP_PACKAGES: readonly string[] = ["bun", "oven/bun", "docker.io/oven/bun", "bun-types", "@types/bun"];
+
+export const BUN_GROUP_NAME = "bun";
+export const WEEKLY_GROUP_NAME = "weekly patch and minor updates";
+
+/** The Dashboard footer. It carries the declaration `criterion-label` reads, spelled once as NAMES_NONE. */
+export const DASHBOARD_FOOTER = `This issue ${NAMES_NONE}: it is Renovate's view of its own work (ADR-031). Update pull requests come from \`renovate[bot]\`.`;
+
+/** The distinct repositories of the actions `lib/workflow-actions.ts` declares, in declaration order. */
+export function declaredActionRepos(): string[] {
+  return [...new Set(PINNING.map(p => actionRepo(p.action)))];
+}
+
+export type RenovateRule = Record<string, unknown>;
+export type RenovateConfig = Record<string, unknown>;
+
+/** The config as an object, so a test reads the policy rather than a rendering of it. */
+export function buildRenovateConfig(): RenovateConfig {
+  const everythingButBunAndRungate = ["*", `!${RUNGATE_PACKAGE}`, ...BUN_GROUP_PACKAGES.map(n => `!${n}`)];
+  const packageRules: RenovateRule[] = [
+    {
+      description: "Patch and minor updates of every kind open once a week",
+      matchUpdateTypes: ["minor", "patch"],
+      schedule: RENOVATE_WEEKLY_SCHEDULE,
+    },
+    {
+      description: "Every non-major npm update, in one pull request a week",
+      matchDatasources: ["npm"],
+      matchPackageNames: everythingButBunAndRungate,
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: WEEKLY_GROUP_NAME,
+      automerge: true,
+    },
+    {
+      description: "Bun, in one pull request: .bun-version, engines.bun, the oven/bun image and Bun's type packages",
+      matchPackageNames: [...BUN_GROUP_PACKAGES],
+      groupName: BUN_GROUP_NAME,
+    },
+    {
+      description: "The Bun group's patch and minor updates merge themselves, weekly",
+      matchPackageNames: [...BUN_GROUP_PACKAGES],
+      matchUpdateTypes: ["minor", "patch"],
+      automerge: true,
+    },
+    {
+      description: "A release is not taken until it has stood for three days",
+      matchDatasources: ["npm"],
+      minimumReleaseAge: "3 days",
+    },
+    {
+      description: "The rungate pin moves in a pull request of its own, completed by rungate-upgrade.yml and never auto-merged",
+      matchPackageNames: [RUNGATE_PACKAGE],
+      groupName: RUNGATE_PACKAGE,
+      addLabels: [RUNGATE_UPGRADE_LABEL],
+      automerge: false,
+    },
+    {
+      description: "A major update waits for approval on the Dependency Dashboard, and never merges itself",
+      matchUpdateTypes: ["major"],
+      dependencyDashboardApproval: true,
+      addLabels: [MAJOR_UPDATE_LABEL],
+      automerge: false,
+    },
+    {
+      description: "The actions rungate declares move with the rungate pin (lib/workflow-actions.ts), not on their own",
+      matchManagers: ["github-actions"],
+      matchPackageNames: declaredActionRepos(),
+      enabled: false,
+    },
+  ];
+  return {
+    $schema: "https://docs.renovatebot.com/renovate-schema.json",
+    description: "Generated by `rungate scaffold` (ADR-031). Do not edit: a re-scaffold rewrites it.",
+    dependencyDashboard: true,
+    dependencyDashboardFooter: DASHBOARD_FOOTER,
+    osvVulnerabilityAlerts: true,
+    platformAutomerge: true,
+    automergeType: "pr",
+    major: { dependencyDashboardApproval: true },
+    lockFileMaintenance: {
+      enabled: true,
+      schedule: RENOVATE_WEEKLY_SCHEDULE,
+      automerge: true,
+    },
+    gitIgnoredAuthors: [RUNGATE_UPGRADE_AUTHOR_EMAIL],
+    packageRules,
+  };
+}
+
+/** The file's text: two-space JSON and a final newline. */
+export function renovateConfigJson(): string {
+  return `${JSON.stringify(buildRenovateConfig(), null, 2)}\n`;
+}

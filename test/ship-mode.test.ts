@@ -595,7 +595,7 @@ describe("#1656: the direct rule shows the test output and has the diff reviewed
 describe("#3259: both pre-PR review instructions name the heading closing-references reads", () => {
   const fold = (text: string) => text.replace(/\s+/g, " ");
   const directSteps = structuralCut(ruleFor(DIRECT), "## What to do instead", { endAnchor: "\n## " });
-  const loop = processFiles(false, undefined, "bun test").find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+  const loop = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
   const instructions: [string, string][] = [
     ["the direct ship rule's step 5", fold(structuralCut(directSteps, "\n5. ", { endAnchor: "\n6. " }))],
     ["the work loop's step 5", fold(structuralCut(loop, "5. **Fresh-context review:**", { endAnchor: "\n6. " }))],

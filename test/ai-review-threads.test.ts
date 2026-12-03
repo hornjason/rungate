@@ -18,6 +18,8 @@ import {
   AI_REVIEW_PR_IS_FORK_VAR,
   AI_REVIEW_THREADS_REFUSAL,
   aiReviewThreadsExitCode,
+  clearPendingReviews,
+  pendingReviewIds,
   postReviewThreads,
   refusalFrom,
   THREAD_BODY_BUDGET,
@@ -26,6 +28,7 @@ import {
   threadsDetailLines,
   threadsLandedPhrase,
   type AiReviewThreadPoster,
+  type AiReviewPendingClearer,
   UNREASONED_MARKER,
   unreasonedReport,
   unreasonedResolutions,
@@ -113,6 +116,15 @@ describe("postReviewThreads", () => {
     const r = await postReviewThreads(reading([], "CLEAN"), ok);
     expect(r.outcome).toBe("NOTHING_TO_POST");
     expect(aiReviewThreadsExitCode(r)).toBe(0);
+  });
+
+  test("a round whose every finding is unplaced is refused, not a clean round", async () => {
+    const { sent, post } = recorder(() => ({ ok: true }));
+    const r = await postReviewThreads(reading([{ ...finding, file: undefined }]), post);
+    expect(sent).toHaveLength(0);
+    expect(r.outcome).toBe("FAILED");
+    expect(aiReviewThreadsExitCode(r)).toBe(AI_REVIEW_THREADS_REFUSAL);
+    expect(r.detail.join("\n")).toContain("could not be placed");
   });
 
   test("a 422 on a line demotes to a file-level comment rather than losing the finding", async () => {
@@ -301,6 +313,51 @@ describe("postReviewThreads", () => {
     expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
   });
 
+  // #3078, CRC-B8: a finding the round could not put in a review thread is
+  // posted where the answered reading sees it, or refused with a name.
+
+  test("#3078 conversation fallback: with the conversation unreadable, another changed file still takes the finding", async () => {
+    const post: AiReviewThreadPoster = async req => (req.path === "src/a.ts" ? refused() : { ok: true });
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post);
+    expect(r.outcome).toBe("POSTED");
+  });
+
+  test("#3078 fork token: stays non-refusing and declares the findings are not held to an answer", async () => {
+    const { post } = recorder(() => ({ ok: false, status: 403, message: "Resource not accessible" }));
+    const r = await postReviewThreads(reading([finding]), post, undefined, true);
+    expect(r.outcome).toBe("DEGRADED_NO_WRITE");
+    expect(aiReviewThreadsExitCode(r)).toBe(0);
+    expect(r.detail.join("\n")).toContain("not held to an answer (CRC-B8 residual: fork)");
+  });
+
+  test("#3078 conversation fallback: a refused path is placed as a file-level thread on another changed file", async () => {
+    const reqs: { path: string; line: number | null; body: string }[] = [];
+    const post: AiReviewThreadPoster = async req => {
+      reqs.push({ path: req.path, line: req.line, body: req.body });
+      return req.path === "src/a.ts" ? refused() : { ok: true };
+    };
+    const { bodies, comment } = pullCommenter();
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post, undefined, undefined, comment);
+    expect(r.outcome).toBe("POSTED");
+    expect(bodies).toEqual([]);
+    const last = reqs[reqs.length - 1]!;
+    expect(last.path).toBe("src/other.ts");
+    expect(last.line).toBeNull();
+    expect(last.body).toContain("off-by-one");
+    expect(last.body).toContain("src/a.ts:12");
+    expect(last.body).toContain(REPLY_CONVENTION);
+  });
+
+  test("#3078 conversation fallback: with no other file taking it, the conversation is still the last resort", async () => {
+    const { post } = recorder(refused);
+    const { bodies, comment } = pullCommenter();
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post, undefined, undefined, comment);
+    expect(r.outcome).toBe("POSTED");
+    expect(r.pullComments).toBe(1);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain(REPLY_CONVENTION);
+  });
+
   test("#2338: with no pull-request commenter the old behaviour holds: FAILED", async () => {
     const { post } = recorder(refused);
     const r = await postReviewThreads(reading([finding]), post);
@@ -435,6 +492,137 @@ describe("postReviewThreads", () => {
     // shape in `.claude/rules/checks-must-be-able-to-fail.md`. Retrying at
     // file level here cannot work: the lock is on the review, not the anchor.
     expect(sent).toEqual([{ path: "src/a.ts", line: 12 }]);
+  });
+
+  // #3534, CRC-B8: the clear. MEASURED live (issue comment on #3534): a round's
+  // own posts are COMMENTED reviews, GitHub refuses to delete one, and the lock
+  // is a review something else opened with no event.
+  describe("pending-review clear (#3534)", () => {
+    test("pendingReviewIds keeps exactly the PENDING reviews, never this round's COMMENTED posts", () => {
+      const rows = [
+        { id: 1, state: "COMMENTED" },
+        { id: 2, state: "PENDING" },
+        { id: 3, state: "APPROVED" },
+        { id: 4 },
+        null,
+        { id: "5", state: "PENDING" },
+        { id: 6, state: "pending" },
+      ];
+      expect(pendingReviewIds(rows)).toEqual([2]);
+    });
+
+    test("a lock cleared by the job lets the same thread post, once, and says so", async () => {
+      let locked = true;
+      const sent: number[] = [];
+      const post: AiReviewThreadPoster = async () => {
+        sent.push(sent.length + 1);
+        return locked ? { ok: false, status: 422, message: PENDING_422 } : { ok: true };
+      };
+      let clears = 0;
+      const clearPending: AiReviewPendingClearer = async () => {
+        clears += 1;
+        locked = false;
+        return { cleared: 1 };
+      };
+      const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, clearPending);
+      expect(r.outcome).toBe("POSTED");
+      expect(r.posted).toBe(1);
+      expect(clears).toBe(1);
+      expect(sent).toHaveLength(2); // refused, cleared, retried
+      expect(r.detail.join(" ")).toContain("cleared 1 pending review");
+    });
+
+    test("a lock that answers only the file-level retry after a demotion is cleared and retried (#3534)", async () => {
+      let locked = false;
+      const sent: Array<number | null> = [];
+      const post: AiReviewThreadPoster = async req => {
+        sent.push(req.line);
+        if (req.line !== null) return { ok: false, status: 422, message: "line must be part of the diff" };
+        return locked ? { ok: false, status: 422, message: PENDING_422 } : { ok: true };
+      };
+      locked = true;
+      let clears = 0;
+      const clearPending: AiReviewPendingClearer = async () => {
+        clears += 1;
+        locked = false;
+        return { cleared: 1 };
+      };
+      const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, clearPending);
+      expect(r.outcome).toBe("POSTED");
+      expect(clears).toBe(1);
+      expect(sent).toEqual([12, null, null]);
+    });
+
+    test("a clear that finds nothing leaves the round BLOCKED, tries once per round, and does not retry", async () => {
+      const { sent, post } = recorder(() => ({ ok: false, status: 422, message: PENDING_422 }));
+      let clears = 0;
+      const clearPending: AiReviewPendingClearer = async () => {
+        clears += 1;
+        return { cleared: 0, message: "none is listed for this identity" };
+      };
+      const two = { ...finding, line: 30 };
+      const r = await postReviewThreads(reading([finding, two]), post, undefined, undefined, undefined, clearPending);
+      expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
+      expect(clears).toBe(1);
+      expect(sent).toHaveLength(2); // one per thread, no retry after an empty clear
+      expect(r.detail.join(" ")).toContain("no pending review could be cleared (none is listed for this identity)");
+    });
+
+    test("a clearer that throws is a blocked round, not a crash", async () => {
+      const { post } = recorder(() => ({ ok: false, status: 422, message: PENDING_422 }));
+      const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, async () => {
+        throw new Error("boom");
+      });
+      expect(r.outcome).toBe("BLOCKED_BY_PENDING_REVIEW");
+      expect(r.detail.join(" ")).toContain("boom");
+    });
+
+    test("a round with no refusal never calls the clear", async () => {
+      let clears = 0;
+      const r = await postReviewThreads(reading([finding]), async () => ({ ok: true }), undefined, undefined, undefined, async () => {
+        clears += 1;
+        return { cleared: 0 };
+      });
+      expect(r.outcome).toBe("POSTED");
+      expect(clears).toBe(0);
+    });
+
+    test("clearPendingReviews pages to the end, deletes only PENDING ids, and survives a failed delete", async () => {
+      const page1 = Array.from({ length: 100 }, (_, i) => ({ id: 1000 + i, state: "COMMENTED" }));
+      const pages = [[...page1.slice(0, 99), { id: 7, state: "PENDING" }], [{ id: 8, state: "PENDING" }, { id: 9, state: "COMMENTED" }, { id: 10, state: "PENDING" }]];
+      const deleted: number[] = [];
+      const asked: number[] = [];
+      const api = {
+        listReviews: async (p: { page: number }) => {
+          asked.push(p.page);
+          return { data: pages[p.page - 1] ?? [] };
+        },
+        deletePendingReview: async (p: { review_id: number }) => {
+          if (p.review_id === 8) throw new Error("422 not pending any more");
+          deleted.push(p.review_id);
+          return {};
+        },
+      };
+      const r = await clearPendingReviews(api, { owner: "o", repo: "r", pr: 5 });
+      expect(asked).toEqual([1, 2]);
+      expect(deleted).toEqual([7, 10]); // never a COMMENTED id (this round's posts)
+      expect(r.cleared).toBe(2);
+      expect(r.message).toContain("review 8");
+    });
+
+    test("clearPendingReviews with nothing pending, or an unlistable PR, clears 0 and says why", async () => {
+      const none = await clearPendingReviews(
+        { listReviews: async () => ({ data: [{ id: 1, state: "COMMENTED" }] }), deletePendingReview: async () => { throw new Error("must not be called"); } },
+        { owner: "o", repo: "r", pr: 5 },
+      );
+      expect(none.cleared).toBe(0);
+      expect(none.message).toContain("another identity");
+      const broken = await clearPendingReviews(
+        { listReviews: async () => { throw new Error("403"); }, deletePendingReview: async () => ({}) },
+        { owner: "o", repo: "r", pr: 5 },
+      );
+      expect(broken).toEqual({ cleared: 0, message: "the reviews could not be listed: 403" });
+    });
   });
 
   test("CONTROL: a 422 that is NOT the pending review still demotes, then fails", async () => {

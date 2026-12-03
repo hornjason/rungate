@@ -75,8 +75,8 @@ import { decideRuleWrite, declaredSha, generatedVersionSteps, stampCovers } from
 import { scanProject } from "./scanner";
 import { PROJECT_OWNED_SECTION } from "./scaffold/marked-section";
 import { processFiles } from "./scaffold/process-files";
+import { agentTestCommand, testCommandDecision } from "./test-command";
 import { isRuleIncluded, parseProfileRecord, PROFILE_RECORD_PATH, SCAFFOLD_PROFILES, type ProfileReading } from "./scaffold/profiles";
-import { testCommandDecision } from "./test-command";
 import {
   PACKAGE_ROOT,
   SURFACE_LINTS,
@@ -157,10 +157,8 @@ const ruleOrCommand = (file: string): boolean => file.startsWith(".claude/rules/
  */
 export function projectGeneratedSet(root: string, profile: ProfileReading): GeneratedSet {
   let scan: ProjectScan;
-  let testCommand: string;
   try {
     scan = scanProject(root);
-    testCommand = testCommandDecision(root).command;
   } catch (e) {
     if (!(e instanceof ConfigUnreadable)) throw e;
     return { files: new Map(), undecided: ruleOrCommand, why: `the rungate config cannot be read (${e.code}), and the scaffold writes nothing until it can` };
@@ -175,7 +173,11 @@ export function projectGeneratedSet(root: string, profile: ProfileReading): Gene
     else if (profile.status !== "recorded" && writers.length > 0) undecided.add(path);
   }
   // Every profile writes the process files (`writeProcessFiles`), so no profile decides these.
-  for (const f of processFiles(isHarnessItself(root), undefined, testCommand)) {
+  // scanProject above reads the same config and throws on an unreadable one,
+  // so these reads are never reached with a config the loader refuses.
+  const testCmd = testCommandDecision(root).command;
+  const agentTestCmd = agentTestCommand(root);
+  for (const f of processFiles(isHarnessItself(root), undefined, testCmd, agentTestCmd)) {
     if (f.path.startsWith(".claude/commands/") && f.content !== null) files.set(f.path, f.content);
   }
   const cause =
