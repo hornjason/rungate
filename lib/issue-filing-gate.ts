@@ -145,7 +145,7 @@ import {
   labelValues,
   unreadableFiling,
 } from "./issue-create-override";
-import { headingFor, missingSections, requiredSections } from "./issue-shape";
+import { headingFor, ISSUE_SECTIONS, missingSections, requiredSections } from "./issue-shape";
 import { readSuccessDoc, successClaimNumbers, UNREADABLE as SUCCESS_UNREADABLE } from "./success-doc";
 import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, needsCommentRead, overlapNote } from "./issue-file-overlap";
 import { gitSource, plannedFiling, type PlanSource } from "./filing-plan";
@@ -186,11 +186,13 @@ import { queueLabelIn, readFilingOverrideLabel } from "./config-readers";
  * before the template sections every successor shares, line endings read as
  * `readPlannedIssue` reads them (review of #3503).
  */
+const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
+
 function successorRow(body: string): string {
   const text = body.replace(/\r\n?/g, "\n");
   const afterMarker = text.slice(text.indexOf("\n\n") + 2);
   const lines = afterMarker.split("\n");
-  const at = lines.findIndex((l) => l.trim() === "## Files this will change");
+  const at = lines.findIndex((l) => l.trim() === FILES_HEADING);
   return at < 0 ? afterMarker : lines.slice(0, at).join("\n");
 }
 
