@@ -23,9 +23,9 @@
  *   (ADR-031 decision 2, as amended by #3521): Renovate copies
  *   `vulnerabilityAlerts` into the OSV rules, so `{ enabled: false }` beside
  *   OSV opens no security PR at all (a dry run on 45.12.1 returned 0 branches).
- *   Security updates therefore come from OSV, and GitHub's alerts feed nothing
- *   because Dependabot alerts are turned off per repository, a setting this
- *   file cannot carry;
+ *   Security updates therefore come from OSV. GitHub's alerts feed Renovate
+ *   until Dependabot alerts are turned off per repository (ADR-031 step 7,
+ *   Jason's to take): a setting this file cannot carry and no test reads;
  * - `lockFileMaintenance` weekly, within the declared ranges, self-merging;
  * - every action `lib/workflow-actions.ts` declares disabled for the
  *   `github-actions` manager, rendered from that declaration, so a consumer's
