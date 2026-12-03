@@ -43,6 +43,8 @@ if (!PROJECT_ROOT) log('cleanup skipped: cwd is not inside a git repository');
 // `cleanupWorktrees` used to run here as a second one: it read only `.claude/worktrees/`, skipped anything modified
 // in the last 24h, and decided by its own rules, so a finished worktree could be kept by one and removed by the other.
 // Sibling worktrees (#2022): the census's ABANDONED rows anywhere; detached, and not gated on PROJECT_ROOT.
+// SC-2837: `worktree-sweep` stays in the `rungate` package (config/package-boundaries.json); `test/package-core-closure.test.ts`
+// refuses this hook, and every other one, the day it imports a script the table gives to another package.
 try { (await import('../scripts/worktree-sweep.ts')).spawnSweep(STALE_LOG); } catch (e) { log(`WORKTREE sweep error: ${e}`); }
 
 // Scratch cleanup — test fixtures the suite leaked into the repo root (#437):
