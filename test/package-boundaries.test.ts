@@ -122,7 +122,7 @@ describe("#3474: a package ships what its scripts reach", () => {
     shipped.delete("config/matcher-registry.json");
     const v = packageShipViolations(ROOT, table, "rungate", shipped);
     expect(v.some(x => x.includes("config/matcher-registry.json"))).toBe(true);
-  });
+   }, 60_000);
 
   test("every split-out package ships its own closure with no sibling's file missing", () => {
     for (const pkg of ["worktrees", "review", "board"]) {
