@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 93628c9cf34e162d
+generated-sha: 1f817b630e776a5e
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -33,11 +33,9 @@ remote.
    inside that worktree. If `origin/HEAD` is not set,
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
-   run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file, plus the census tests `bun scripts/census-routing.ts` names for your diff, and see it fail for the
+   run `bun scripts/agent-test.ts`, plus the census tests `bun scripts/census-routing.ts` names for your diff, and see it fail for the
    right reason. Commit it. Then make the change and run the same tests (run `bun scripts/census-routing.ts` again now and run the census tests it names too: they follow the diff, and the change adds rows the test-first run did not see) until
-   it passes, and commit it. Run the tests your change touches, not the whole
-   suite: CI runs the whole suite, and several agents each running it at once
-   overload the machine. If the Rules line names the full suite, give that command the test file's path instead: a runner takes paths, so this runs the file, not the suite. (A project whose suite is small may run it all.)
+   it passes, and commit it. CI's `test` job runs the full suite (`bun test`) on every pull request.
    Keep that command and its verbatim output for the pull request body: "the
    tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
