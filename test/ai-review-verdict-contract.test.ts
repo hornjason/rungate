@@ -114,6 +114,8 @@ import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_JOB,
   AI_REVIEW_PASS_VERDICT,
+  AI_REVIEW_PROMPT_INPUT,
+  AI_REVIEW_PROMPT_STEP_ID,
   AI_REVIEW_REQUIRED_EXIT,
   AI_REVIEW_RUN_STEP_ID,
   AI_REVIEW_SEVERITIES,
@@ -122,6 +124,7 @@ import {
   AI_REVIEW_VERDICT_KEY,
   AI_REVIEW_WORKFLOW_FILE,
   buildReviewRunScript,
+  promptTextOfScript,
   reviewDepthConfig,
   stripScriptComments,
   type ReviewDepthDecision,
@@ -167,8 +170,13 @@ export function shippedPrompt(workflowText: string): string | null {
   }
   const steps = doc?.jobs?.[AI_REVIEW_JOB]?.steps;
   if (!Array.isArray(steps)) return null;
+  // #3273: the prompt text is the prompt step's script, and the action's own
+  // `prompt:` input is one expression reading it. Refuse a workflow where the
+  // action reads some other step, or the text would be measured but not shipped.
   const action = steps.find((s: any) => s?.id === AI_REVIEW_ACTION_STEP_ID);
-  const prompt = action?.with?.prompt;
+  if (action?.with?.prompt !== AI_REVIEW_PROMPT_INPUT) return null;
+  const writer = steps.find((s: any) => s?.id === AI_REVIEW_PROMPT_STEP_ID);
+  const prompt = typeof writer?.run === "string" ? promptTextOfScript(writer.run) : null;
   return typeof prompt === "string" && prompt.length > 0 ? prompt : null;
 }
 
