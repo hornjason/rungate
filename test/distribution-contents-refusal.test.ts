@@ -492,6 +492,8 @@ esac
     expect(plain.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
     // The rollback writes the tag the next run reads.
     expect(plain.calls).toContain("npm dist-tag add rungate@0.8.54 refused-0-8-54");
+    // The record is written BEFORE latest moves, so a failure between the two cannot leave a refusal unrecorded.
+    expect(plain.calls.indexOf("refused-0-8-54"), "refusal written after latest moved").toBeLessThan(plain.calls.indexOf("rungate@0.8.53 latest"));
     // Every earlier version refused: nothing to roll back to, no write.
     const none = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.53", "0.8.54"], refused: ["0.8.53"] });
     expect(none.status).toBe(1);

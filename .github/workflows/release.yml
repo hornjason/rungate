@@ -428,9 +428,12 @@ jobs:
             console.log(lower[lower.length - 1]);
           ')"
           echo "rolling latest back from ${LATEST} to ${PREVIOUS}; ${VERSION} stays installable by exact version"
-          npm dist-tag add "rungate@${PREVIOUS}" latest
+          # Record the refusal FIRST, where the next run reads it (one tag per refused
+          # version): a failure after the move would otherwise leave latest rolled back
+          # and the version unrecorded, so a later rollback could land on it.
           # Record the refusal where the next run reads it: one tag per refused version.
           npm dist-tag add "rungate@${VERSION}" "refused-$(printf '%s' "$VERSION" | tr . -)"
+          npm dist-tag add "rungate@${PREVIOUS}" latest
           # The packument is eventually consistent (v0.8.1 took about 16 minutes): read it
           # back until it agrees, and say UNMEASURED, never done, when it does not.
           for attempt in $(seq 1 20); do
