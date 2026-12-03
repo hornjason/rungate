@@ -38,6 +38,7 @@ import {
   newStatusView,
   planView,
   pullRequestViewLines,
+  readyLaneOrder,
   readyViewLines,
   statusJson,
 } from "../lib/work-status";
@@ -800,11 +801,56 @@ const pickable = open.filter((i: any) =>
   isPickable({ state: i.state, assignees: i.assignees ?? [], blockers: i.blockers }),
 );
 
+// SC-2741 (#2434): the same two ranking keys the writer reads, so this list
+// is the order `board-ready` would pull in. One mapping, tested against a
+// recorded REST issue in test/work-status.test.ts.
+const candidateRankables = pickable.map(rankableFromRestIssue);
+// The ENGINE milestone family, from this project's own config (#1943).
+// Without it `Convergence Phase 3` outranked `Pipeline Phase 6` and the
+// report printed the payload above the engine that ships it.
+//
+// **And it SAYS when it could not read one** — round 2 of #1965's review. A
+// `null` prefix is the pre-#1943 ordering, so a run from a directory with no
+// config turns the fix off and prints the payload above the engine again.
+// `enginePrefixReading` separates *this tree declares one family* from *I
+// could not find a config here*, which are the same `null` to
+// `readBoardInputs` and different facts to a reader.
+const engine = enginePrefixReading(ROOT);
+if (engine.unmeasured !== null) console.error(`  ${engine.unmeasured}`);
+const enginePrefix = engine.prefix;
+
+// **The `work-this-next` bound is Ready's depth, so the depth is read here**
+// (#1962). It used to be read a hundred lines further down, for the lane
+// health block alone. Reading it twice would be two deciders of one number
+// — `.claude/rules/checks-must-be-able-to-fail.md` — so the one read moved
+// up and the lane block below consumes the same value.
+const [tOwner, tName] = REPO.split("/");
+const closedReadings = await measureClosedIssues(gql, tOwner!, tName!);
+const throughput: Throughput | null = closedReadings?.throughput ?? null;
+
+// Whether anybody has asked for a card to go next, and whether the ask is
+// inside its bound. `null` throughput makes the cap `null`, which is
+// UNMEASURED rather than a bound of zero — and UNMEASURED promotes nothing,
+// which is the same direction OVER_BOUND fails in.
+// `COMPLETE`: `candidateRankables` is every pickable issue, which is the
+// whole of what this report orders — a denominator somebody chose, not a
+// slice handed to this invocation (#1971 round 2).
+const workNext = workNextReading(
+  candidateRankables,
+  throughput === null ? null : readyCap(throughput),
+  "COMPLETE",
+  readExpediteLabel(ROOT),
+);
+
 // The lane, read from the board — not re-derived from the candidate set.
 // Deriving it would make this list and the lane-health row below two
 // deciders about one question, and a board whose Ready column disagreed
 // with the rule would print as agreeing.
-const readyNow = open.filter((i: any) => status.get(i.number) === "Ready");
+const readyNow = readyLaneOrder(
+  open.filter((i: any) => status.get(i.number) === "Ready"),
+  enginePrefix,
+  workNext.honoured,
+);
 // #3192: an issue whose body names no files may name them in a marked comment
 // from a trusted author — the only way to name a criterion-successor issue's
 // files without a hand edit to its body. Read for the two lists the collision
@@ -861,46 +907,6 @@ for (const line of markerLines(pickable)) console.log(line);
 // UNPLACED is its own count rather than part of `(no milestone)`: an issue
 // nothing can rank reads identically to one ranked last, which is the
 // distinction every row in the lane-health report below exists to keep.
-// SC-2741 (#2434): the same two ranking keys the writer reads, so this list
-// is the order `board-ready` would pull in. One mapping, tested against a
-// recorded REST issue in test/work-status.test.ts.
-const candidateRankables = pickable.map(rankableFromRestIssue);
-// The ENGINE milestone family, from this project's own config (#1943).
-// Without it `Convergence Phase 3` outranked `Pipeline Phase 6` and the
-// report printed the payload above the engine that ships it.
-//
-// **And it SAYS when it could not read one** — round 2 of #1965's review. A
-// `null` prefix is the pre-#1943 ordering, so a run from a directory with no
-// config turns the fix off and prints the payload above the engine again.
-// `enginePrefixReading` separates *this tree declares one family* from *I
-// could not find a config here*, which are the same `null` to
-// `readBoardInputs` and different facts to a reader.
-const engine = enginePrefixReading(ROOT);
-if (engine.unmeasured !== null) console.error(`  ${engine.unmeasured}`);
-const enginePrefix = engine.prefix;
-
-// **The `work-this-next` bound is Ready's depth, so the depth is read here**
-// (#1962). It used to be read a hundred lines further down, for the lane
-// health block alone. Reading it twice would be two deciders of one number
-// — `.claude/rules/checks-must-be-able-to-fail.md` — so the one read moved
-// up and the lane block below consumes the same value.
-const [tOwner, tName] = REPO.split("/");
-const closedReadings = await measureClosedIssues(gql, tOwner!, tName!);
-const throughput: Throughput | null = closedReadings?.throughput ?? null;
-
-// Whether anybody has asked for a card to go next, and whether the ask is
-// inside its bound. `null` throughput makes the cap `null`, which is
-// UNMEASURED rather than a bound of zero — and UNMEASURED promotes nothing,
-// which is the same direction OVER_BOUND fails in.
-// `COMPLETE`: `candidateRankables` is every pickable issue, which is the
-// whole of what this report orders — a denominator somebody chose, not a
-// slice handed to this invocation (#1971 round 2).
-const workNext = workNextReading(
-  candidateRankables,
-  throughput === null ? null : readyCap(throughput),
-  "COMPLETE",
-  readExpediteLabel(ROOT),
-);
 if (workNext.status !== "NONE") console.log(`\n  ${workNext.why}`);
 // SC-2762: open issues that have not answered the criterion question, and the
 // oldest — none of them can be expedited, and the count is printed rather
