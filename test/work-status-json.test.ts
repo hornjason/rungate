@@ -20,7 +20,6 @@ import {
   newStatusView,
   planSection,
   gateExitCode,
-  newStatusView,
   planView,
   pullRequestViewLines,
   readySection,

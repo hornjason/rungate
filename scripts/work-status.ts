@@ -1182,8 +1182,10 @@ if (JSON_MODE && !jsonWritten) {
   // Awaited: the gate below may `process.exit`, and Bun truncates piped
   // stdout at 64 KB when it exits right after an unawaited large write.
   await Bun.write(Bun.stdout, statusJson(view) + "\n");
-  console.log = console.error;
 }
+// Whether this run or an earlier handled error wrote the object, the gate's own
+// message belongs on stderr from here, not in the silenced console.log.
+if (JSON_MODE) console.log = console.error;
 if (refusal?.verdict === "REFUSE") {
   console.log(
     `\n  REFUSING: Ready is ${refusal.count} of ${refusal.against} — ${refusal.why}\n` +
