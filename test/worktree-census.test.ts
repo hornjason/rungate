@@ -51,6 +51,7 @@ import {
   ageReading,
   census,
   cleanReading,
+  holdsIgnoredWork,
   couldNotRead,
   decidedWithoutReadings,
   evidenceFor,
@@ -404,6 +405,50 @@ function censusOf(records: WorktreeRecord[], repo: string, pulls?: PullRequest[]
     lsof: took("p1\ncbun\nn/nowhere/at/all\n"),
   });
 }
+
+/* ------------------------------------------------------------------ *
+ * #3471: rungate's own .rungate/ is scratch state, not a person's work
+ * ------------------------------------------------------------------ */
+
+describe("an ignored .rungate/ beside node_modules/ does not hold a finished worktree (#3471)", () => {
+  function worktreeIgnoring() {
+    const root = scratchDir("ignored-work");
+    git(root, "init", "-q", "-b", "main");
+    writeFileSync(join(root, ".gitignore"), "node_modules/\n.rungate/\n.env.local\n");
+    writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+    git(root, "add", "-A");
+    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base");
+    const wt = join(root, "..", `wt-ignored-${Date.now()}-${fixtureSeq++}`);
+    scratch.push(wt);
+    git(root, "worktree", "add", "-q", "-b", "feature/ignored", wt);
+    mkdirSync(join(wt, ".rungate"));
+    writeFileSync(join(wt, ".rungate", "state.json"), "{}\n");
+    mkdirSync(join(wt, "node_modules"));
+    writeFileSync(join(wt, "node_modules", "pkg.json"), "x\n");
+    return wt;
+  }
+
+  test("only .rungate/ and node_modules/ ignored: reads clean, zero entries", () => {
+    const wt = worktreeIgnoring();
+    const reading = cleanReading(wt);
+    expect(reading.measured).toBe(true);
+    expect((reading as { value: { clean: boolean; entries: number } }).value).toEqual({ clean: true, entries: 0 });
+  });
+
+  test("the same worktree plus an ignored .env.local still holds work", () => {
+    const wt = worktreeIgnoring();
+    writeFileSync(join(wt, ".env.local"), "SECRET=1\n");
+    const reading = cleanReading(wt);
+    expect(reading.measured).toBe(true);
+    const value = (reading as { value: { clean: boolean; entries: number } }).value;
+    expect(value.clean).toBe(false);
+    expect(value.entries).toBe(1);
+  });
+
+  test("a failed listing still reads as holding some", () => {
+    expect(holdsIgnoredWork(join(tmpdir(), `no-such-dir-${Date.now()}`))).toBe(true);
+  });
+});
 
 /* ------------------------------------------------------------------ *
  * Trap two: a squash merge destroys ancestry
