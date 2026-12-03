@@ -1250,6 +1250,14 @@
       "issue": 3204
     },
     {
+      "owner": "w/3471-rg-w159",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 3471
+    },
+    {
       "owner": "w/3449-rg-w162",
       "paths": [
         "lib/issue-filing-gate.ts",
@@ -1299,6 +1307,18 @@
       "issue": 3427
     },
     {
+      "owner": "w/2894-rg-w166",
+      "paths": [
+        "lib/scaffold/feature-map-step.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/scaffold-feature-map.test.ts",
+        "lib/generators/agents-md.ts",
+        ".claude/rules/feature-map.md",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 2894
+    },
+    {
       "owner": "w/3361-rg-w153",
       "paths": [
         "evals/scaffold-workspace.sh",
@@ -1335,36 +1355,6 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
-    },
-    {
-      "owner": "w/3472-rg-w176",
-      "paths": [
-        "evals/ai-review-control/run.ts",
-        "evals/ai-review-control/README.md",
-        "evals/ai-review-control/base-keeps.txt",
-        "test/review-negative-control.test.ts"
-      ],
-      "issue": 3472
-    },
-    {
-      "owner": "w/3471-rg-w159",
-      "paths": [
-        "scripts/worktree-census.ts",
-        "test/worktree-census.test.ts"
-      ],
-      "issue": 3471
-    },
-    {
-      "owner": "w/2894-rg-w166",
-      "paths": [
-        "lib/scaffold/feature-map-step.ts",
-        "lib/scaffold/owned-files.ts",
-        "test/scaffold-feature-map.test.ts",
-        "lib/generators/agents-md.ts",
-        ".claude/rules/feature-map.md",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
-      ],
-      "issue": 2894
     },
     {
       "owner": "w/3408-rg-w154",
@@ -1409,6 +1399,25 @@
         "test/adoption-issues.test.ts"
       ],
       "issue": 3117
+    },
+    {
+      "owner": "w/3472-rg-w176",
+      "paths": [
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/base-keeps.txt",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 3472
+    },
+    {
+      "owner": "w/2934-rg-w160",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-restored-diff.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2934
     }
   ]
 }
