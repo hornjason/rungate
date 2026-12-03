@@ -1135,6 +1135,15 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     const s = rootCauseSection();
     expect(s).toMatch(/does the diff reach that line, or only the place where it surfaced\?/i);
     expect(s).toMatch(/guard added at the point of observation/i);
+    // The earlier paragraph's own severity must agree with the severity rule.
+    expect(s).toMatch(/a `high` one when another caller still reaches the\s+producer/i);
+  });
+
+  test("R-7: the severity rule needs the defect to reach the other caller, and a caller of a correct part does not count (#3102)", () => {
+    const s = rootCauseSection();
+    expect(s).toMatch(/the part of the producer the defect gets wrong reaches that caller/i);
+    expect(s).toMatch(/name the input that breaks it/i);
+    expect(s).toMatch(/a caller that reads a different, correct part of the producer does not count/i);
   });
 
   test("R-4: a fix that is silent about its own cause is a finding", () => {

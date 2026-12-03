@@ -2636,8 +2636,11 @@ So answer two questions, and say which one you could not:
     producer.
 
 THE SEVERITY RULE, which you apply and do not skip: when the diff guards one
-caller, the producer is untouched, and another caller still reads it, the
-finding is \`high\`, never \`medium\`. It is not "the other caller lacks a
+caller, the producer is untouched, and another caller still reads it, and the
+part of the producer the defect gets wrong reaches that caller, so you can
+name the input that breaks it, the finding is \`high\`, never \`medium\`. A
+caller that reads a different, correct part of the producer does not count.
+It is not "the other caller lacks a
 fallback" — that frames the defect as the second caller's. Anchor it at the
 producer's line, not at a caller's, and name the producer and the caller that
 still reads it.
