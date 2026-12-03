@@ -1525,6 +1525,7 @@
       "issue": 3476
     },
     {
+<<<<<<< HEAD
       "owner": "w/3526-rg-w215",
       "paths": [
         "evals/ai-review-control/clean-pr-score.ts",
@@ -1550,6 +1551,16 @@
         "test/ai-review-threads.test.ts"
       ],
       "issue": 3078
+=======
+      "owner": "w/3525-rg-w219",
+      "paths": [
+        "evals/pre-pr-review/run.json",
+        "test/pre-pr-review-run.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3525
+>>>>>>> origin/main
     },
     {
       "owner": "w/3240-rg-w223",
@@ -1692,6 +1703,7 @@
       "issue": 3536
     },
     {
+<<<<<<< HEAD
       "owner": "w/3478-rg-w268",
       "paths": [
         "config/package-boundaries.json",
@@ -1744,6 +1756,31 @@
         "test/behavioral-unmeasured-census.test.ts"
       ],
       "issue": 3539
+=======
+      "owner": "w/3557-rg-w262",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "test/criterion-successor.test.ts",
+        "lib/issue-decomposition.ts",
+        "test/issue-decomposition.test.ts",
+        "scripts/plan-issues.ts"
+      ],
+      "issue": 3557
+    },
+    {
+      "owner": "w/3546-rg-w241",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "lib/ai-review-jury.ts",
+        "lib/issue-filing-gate.ts",
+        "scripts/ai-review-findings.ts",
+        "scripts/ai-review-threads.ts",
+        "test/ai-review-identifier-precheck.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3546
+>>>>>>> origin/main
     },
     {
       "owner": "w/3542-rg-w265",
