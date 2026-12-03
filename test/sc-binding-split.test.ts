@@ -701,7 +701,11 @@ const UNCLAIMED_RATCHET = 150;
 // request that changes the rungate pin is completed with its re-scaffold, a
 // behaviour of a generated workflow's shell steps that no registered pattern
 // expresses; test/rungate-upgrade-workflow.test.ts executes them (2026-12-02).
-const CLAIMED_UNBINDABLE = 248;
+// 249: CRC-A8 (#3400) ticked by `sync-sc-status --only CRC-A8` — the repair
+// lands in an instruction file, a reading of .claude/rules/review-repeats.md's
+// scope and block that no registered pattern expresses; the describe in
+// test/review-repeats-landed.test.ts names it (2026-12-02).
+const CLAIMED_UNBINDABLE = 249;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
