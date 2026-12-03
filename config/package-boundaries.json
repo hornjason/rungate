@@ -21,7 +21,7 @@
       "board-flow", "board-id", "board-init", "board-intake-move", "status-view", "work-status",
       "consumer-triage", "intake", "unaccounted-work", "criterion-successor",
       "close-merged-references", "audit-closing-references", "plan-spec", "plan-issues",
-      "plan-deps", "criterion-label", "criterion-inventory"
+      "plan-deps", "criterion-label", "criterion-inventory", "adoption-issues"
     ]
   }
 }
