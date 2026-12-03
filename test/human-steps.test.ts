@@ -387,6 +387,19 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
     }
   });
 
+  test("CRC-C2: an unreadable security-review.yml is UNMEASURED, never read as an absent pass", () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-human-steps-c2u-"));
+    try {
+      // A directory where the file should be: a read error that is not ENOENT.
+      mkdirSync(join(root, ".github", "workflows", "security-review.yml"), { recursive: true });
+      const { checks, unreadable } = processChecksIn(root);
+      expect(checks).toEqual([]);
+      expect(unreadable.join("\n")).toMatch(/security-review\.yml could not be read/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("#2361: a workflow without the named job owes nothing for it, and a matrix job is never owed", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-human-steps-2361b-"));
     try {
