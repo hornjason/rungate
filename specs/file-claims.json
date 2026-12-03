@@ -1322,6 +1322,19 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/2905-rg-w172",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "lib/issue-filing-gate.ts",
+        "lib/criterion-successor.ts",
+        "scripts/plan-issues.ts",
+        "test/adr-accepted-workflow.test.ts",
+        "test/issue-decomposition.test.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 2905
     }
   ]
 }
