@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 90b7504f38b31318
+generated-sha: 98981e84df69d6da
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
