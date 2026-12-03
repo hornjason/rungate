@@ -946,7 +946,7 @@ export const JSON_SECTION_OF_BAR: Readonly<Record<string, SectionName>> = {
   "START HERE": "ready",
 };
 export const JSON_OMITTED_BARS: Readonly<Record<string, string>> = {
-  "WHAT IS ACTUALLY BEING WORKED": "local branches and worktrees: a coordinator reads claims off the tracker",
+  "WHAT IS ACTUALLY BEING WORKED": "not yet a JSON field: unpushed and uncommitted local work is invisible to GitHub, so a coordinator reading only --json cannot see it",
   "PROMOTION CANDIDATES": "input to the Ready lane, not work to start",
   "FILING CAP": "a filing-side budget, read by the filing gate",
   "MILESTONE": "the per-issue detail of one `--milestone`; `milestones` carries its rollup row",
@@ -1005,6 +1005,11 @@ export type StatusView = {
     /** Where a READ goal came from (project-state.json or SUCCESS.md); null when no goal was read. */
     goalSource: string | null;
     next: string | null;
+    /** `nextStage`'s precondition, verbatim: why the stage named in `next` may not be started. Null when nothing blocks it. */
+    blocked: string | null;
+    /** Stages' open items and retros owed, as the text prints them. */
+    open: readonly LadderRow[];
+    retrosOwed: readonly string[];
   };
 };
 
@@ -1018,7 +1023,7 @@ export function newStatusView(): StatusView {
     readyGate: null,
     pullRequests: [],
     milestones: [],
-    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: null, goalSource: null, next: null },
+    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: null, goalSource: null, next: null, blocked: null, open: [], retrosOwed: [] },
   };
 }
 
@@ -1041,6 +1046,9 @@ export function planView(goal: GoalReading, ladder: LadderReport): StatusView["p
     goalUnmeasured: goal.kind === "UNMEASURED" ? goal.why : null,
     goalSource: goal.kind === "READ" ? goal.from : null,
     next: ladder.kind === "READ" ? ladder.next : null,
+    blocked: ladder.kind === "READ" ? ladder.blocked : null,
+    open: ladder.kind === "READ" ? ladder.open : [],
+    retrosOwed: ladder.kind === "READ" ? ladder.retrosOwed : [],
   };
 }
 

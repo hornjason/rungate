@@ -899,7 +899,6 @@ view.ready = readyNow.map((i: any) => ({
   files: [...issueFilesReading(i.body ?? "", i.fileComments).files],
 }));
 for (const line of readyViewLines(view)) console.log(line);
-view.sections.ready = { status: "MEASURED", reason: null };
 // #1976, SC-2761: which of these collide on a file, so two sessions do not
 // start two issues that rewrite the same one.
 for (const line of overlapLines(fileOverlapGroups(readyNow), readyNow.length)) console.log(line);
@@ -1175,7 +1174,7 @@ view.sections.ready = readySection(refusal);
 const gateExit =
   refusal?.verdict === "REFUSE" ? EXIT_READY_SHORT : refusal?.verdict === "UNMEASURED" ? EXIT_READY_UNMEASURED : 0;
 view.run = { exit: gateExit, reason: refusal?.why ?? null };
-if (JSON_MODE) {
+if (JSON_MODE && !jsonWritten) {
   jsonWritten = true;
   // Awaited: the gate below may `process.exit`, and Bun truncates piped
   // stdout at 64 KB when it exits right after an unawaited large write.

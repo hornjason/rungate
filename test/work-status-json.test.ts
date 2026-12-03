@@ -68,7 +68,7 @@ describe("#3188: --json and the text view render from one object", () => {
       { name: "Phase 1", open: 4, claimed: 1, blocked: 2, startable: 1, done: 2, dropped: 1 },
     ]);
     expect(milestoneViewLines(v).length).toBe(1 + json.milestones.length);
-    expect(json.plan).toEqual({ status: "READ", goal: "ship it", goalUnmeasured: null, goalSource: "project-state.json", next: "B" });
+    expect(json.plan).toEqual({ status: "READ", goal: "ship it", goalUnmeasured: null, goalSource: "project-state.json", next: "B", blocked: null, open: [], retrosOwed: [] });
   });
 
   test("dropping a Ready row from the shared object changes both views", () => {
@@ -90,7 +90,7 @@ describe("#3188: --json and the text view render from one object", () => {
 
   test("a plan that could not be read says so, never an empty plan", () => {
     const p = planView({ kind: "UNMEASURED", why: "absent" }, { kind: "UNMEASURED", why: "absent" });
-    expect(p).toEqual({ status: "UNMEASURED", goal: null, goalUnmeasured: "absent", goalSource: null, next: null });
+    expect(p).toEqual({ status: "UNMEASURED", goal: null, goalUnmeasured: "absent", goalSource: null, next: null, blocked: null, open: [], retrosOwed: [] });
   });
 
   test("a READ plan with an unmeasured goal keeps the reason (round 1)", () => {
@@ -98,7 +98,7 @@ describe("#3188: --json and the text view render from one object", () => {
       { kind: "UNMEASURED", why: "goal has no statement" },
       { kind: "READ", next: "B", blocked: null, open: [], retrosOwed: [] },
     );
-    expect(p).toEqual({ status: "READ", goal: null, goalUnmeasured: "goal has no statement", goalSource: null, next: "B" });
+    expect(p).toEqual({ status: "READ", goal: null, goalUnmeasured: "goal has no statement", goalSource: null, next: "B", blocked: null, open: [], retrosOwed: [] });
   });
 
   test("the JSON carries the Ready cards it omits and the gate verdict (round 1)", () => {
@@ -237,5 +237,16 @@ describe("#3464: every section carries a status, and every exit prints the objec
     expect(j.run.exit).toBe(1);
     expect(j.run.reason).toContain("UNMEASURED: the run threw");
     expect(j.sections.milestones.status).toBe("UNMEASURED");
+  });
+});
+
+describe("#3464 round 1: plan carries the blocked reason", () => {
+  test("a blocked next stage keeps its reason in the plan object", () => {
+    const p = planView(
+      { kind: "READ", statement: "ship it", from: "project-state.json" } as any,
+      { kind: "READ", next: "B", blocked: "stage B has agreed: null", open: [], retrosOwed: ["A"] } as any,
+    );
+    expect(p.blocked).toBe("stage B has agreed: null");
+    expect(p.retrosOwed).toEqual(["A"]);
   });
 });
