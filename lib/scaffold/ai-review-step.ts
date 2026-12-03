@@ -7129,9 +7129,11 @@ esac
 }
 
 /**
- * The five paths the reviewer needs, as the workflow expressions that resolve
- * them. ONE record, read by both the `env:` block and the prompt, because the
- * two have to name the same file and nothing else was making them.
+ * The six paths the reviewer needs, as the workflow expressions that resolve
+ * them. ONE record, read by the `env:` blocks and by the prompt step (#3273),
+ * which writes the prompt with a placeholder for each and has the shell fill
+ * them from its `env:`, because they have to name the same file and nothing
+ * else was making them.
  *
  * ## Why the prompt carries the path and not the variable's NAME
  *

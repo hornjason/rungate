@@ -278,8 +278,9 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
   // template reader rewrites such a string as `format('<literal>', <expr>…)`,
   // doubling every `'`, `{` and `}` in the literal (actions/runner,
   // TemplateReader.cs), and `ExpressionConstants.MaxLength` is 21000. The
-  // review prompt carries six path expressions, so the whole prompt is one
-  // expression. #3176's first push took it to 21,484 by the measure above:
+  // review prompt carried six path expressions, so the whole prompt was one
+  // expression (#3273 took them out, and FP-24 below asserts it stays out).
+  // #3176's first push took it to 21,484 by the measure above:
   // ai-review.yml was rejected, no job ran, and the pull request waited on a
   // required check that could never report.
   test("FP-24: the expression size is GitHub's: the literal escaped, each expression an argument, in bytes", () => {

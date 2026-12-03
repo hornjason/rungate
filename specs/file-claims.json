@@ -1209,6 +1209,24 @@
         "test/work-status-ready-order.test.ts"
       ],
       "issue": 3204
+    },
+    {
+      "owner": "w/3273-rg-w165",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/finding-population.test.ts",
+        "test/ai-review-prompt-paths.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-verdict-contract.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-diff-scope.test.ts",
+        "test/ai-review-restored-paths-prompt.test.ts",
+        "test/ai-review-workflow-size.test.ts",
+        "test/ai-review-changed-files-step.test.ts",
+        "test/prompt-audit-lens.test.ts"
+      ],
+      "issue": 3273
     }
   ]
 }

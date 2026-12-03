@@ -205,7 +205,7 @@ describe("the prompt step writes the prompt the reviewer is given", () => {
     scratch.push(dir);
     writeFileSync(join(dir, "script.sh"), step.buildPromptStepScript());
     writeFileSync(join(dir, "out"), "");
-    const r = spawnSync("bash", [join(dir, "script.sh")], {
+    const r = spawnSync("bash", ["-e", join(dir, "script.sh")], {
       env: { PATH: process.env.PATH ?? "", ...env, GITHUB_OUTPUT: join(dir, "out") },
     });
     return { code: r.status ?? -1, output: readFileSync(join(dir, "out"), "utf-8") };
