@@ -400,7 +400,7 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     expect(unpinned.out).toContain("--recorded needs --version");
   }, 60_000);
 
-  // CRC-M15 (#3562): Jason chose rollback over `npm deprecate` on 2026-12-03, so the refusal needs no token.
+  // The criterion (#3562): Jason chose rollback over `npm deprecate` on 2026-12-03, so the refusal needs no token.
   test("the rollback job: own job, only on a mismatch, OIDC and no token, no repository code, pinned npm", () => {
     const yml = readYml();
     const job = jobText(yml, "rollback");

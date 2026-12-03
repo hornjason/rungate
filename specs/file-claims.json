@@ -1349,7 +1349,6 @@
     {
       "owner": "w/3491-rg-w171",
       "paths": [
-        ".github/workflows/deprecate-probe.yml",
         "test/distribution-contents-refusal.test.ts",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
@@ -1667,8 +1666,7 @@
       "owner": "w/3506-rg-w233",
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "test/distribution-contents-refusal.test.ts",
-        ".github/workflows/deprecate-probe.yml"
+        "test/distribution-contents-refusal.test.ts"
       ],
       "issue": 3506
     },
@@ -1946,7 +1944,6 @@
       "owner": "w/3562-rg-w279",
       "paths": [
         ".github/workflows/release.yml",
-        ".github/workflows/deprecate-probe.yml",
         "test/distribution-contents-refusal.test.ts",
         "test/release-guard.test.ts",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
