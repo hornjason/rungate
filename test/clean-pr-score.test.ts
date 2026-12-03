@@ -1056,8 +1056,8 @@ describe("#3536: every site reads the uncounted tally through one function", () 
 
   test("`uncountedDraws` exists, and is the only place the tally's `uncounted` field is read", () => {
     expect(code.some(l => /function uncountedDraws|const uncountedDraws/.test(l))).toBe(true);
-    // Writes (`t.uncounted++`) and the initialiser are not reads; a destructure or a bracket read is.
-    const reads = code.filter(l => /\.uncounted\b(?!\s*\+\+)/.test(l) || /\{[^}]*\buncounted\b[^}]*\}\s*=[^=]/.test(l) || /\["uncounted"\]/.test(l));
+    // Writes (`t.uncounted++`) and the initialiser are not reads; a destructure (assignment or parameter) or a bracket read is.
+    const reads = code.filter(l => /\.uncounted\b(?!\s*\+\+)/.test(l) || /\{[^}]*\buncounted\b[^}]*\}\s*=[^=]/.test(l) || /\(\s*\{[^}]*\buncounted\b[^}]*\}\s*[:)]/.test(l) || /\["uncounted"\]/.test(l));
     expect(reads.length).toBe(1);
     expect(reads[0]).toMatch(/const uncountedDraws/);
   });
