@@ -95,6 +95,9 @@ export function neededDependencies(root: string, files: Iterable<string>): Recor
     if (readImports(text).unread > 0) {
       unknown.push(`${file} has an import() or require() with a non-literal specifier, which the build cannot read`);
     }
+    for (const abs of readImports(text).specifiers.filter(i => i.startsWith("/"))) {
+      unknown.push(`${file} imports the absolute path "${abs}", which the published package cannot carry`);
+    }
     for (const spec of bareSpecifiers(text)) {
       if (Object.hasOwn(rootDeps, spec)) needed[spec] = rootDeps[spec];
       else unknown.push(`${file} imports "${spec}", which is not in the root package.json dependencies`);

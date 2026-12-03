@@ -134,6 +134,11 @@ describe("buildPackage", () => {
     expect(() => buildPackage(root, TABLE, "p", o)).toThrow(/which is outside the checkout/);
   });
 
+  test("an absolute-path import is a refusal, since the published package cannot carry it", () => {
+    const root = miniRepo({ yBody: 'import { q } from "/etc/hosts";\nexport const y = q;\n' });
+    expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/absolute path "\/etc\/hosts"/);
+  });
+
   test("an interpolated template-literal import is a refusal too", () => {
     const root = miniRepo({ yBody: 'const m = await import(`zod/${sub}`);\nexport const y = m;\n' });
     expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
