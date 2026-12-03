@@ -93,5 +93,18 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
     rmSync(join(dir, "test/gone.test.ts"));
     const r = run(dir, "HEAD~1");
     expect(r.out.split(/\s+/)).not.toContain("test/gone.test.ts");
+    // The command was still built (not a crash): the census routes the deletion.
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/^bun test /);
+  });
+
+  // Review of #3486: `bun test` also runs gates/*.test.ts, so a test outside test/ counts.
+  test("a changed test file outside test/ is named", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "gates"));
+    writeFileSync(join(dir, "gates/chain.test.ts"), 'import { test } from "bun:test";\ntest("x", () => {});\n');
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/)).toContain("gates/chain.test.ts");
   });
 });

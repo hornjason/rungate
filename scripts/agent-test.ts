@@ -34,7 +34,7 @@ let testFiles: string[];
 try {
   testFiles = changesFor(root, base)
     .map(c => c.path)
-    .filter(p => /^test\/.*\.test\.tsx?$/.test(p) && existsSync(join(root, p)));
+    .filter(p => /\.test\.tsx?$/.test(p) && !p.startsWith("node_modules/") && existsSync(join(root, p)));
 } catch (e) {
   console.error(`agent-test: could not read the diff — ${(e as Error).message.split("\n")[0]}`);
   process.exit(REFUSED);
