@@ -128,12 +128,21 @@ function addTree(root: string, rel: string, into: Set<string>): void {
  */
 export function closureOf(root: string, scripts: string[]): Set<string> {
   const seen = new Set<string>();
+  const missing = new Set<string>();
   const queue = [...scripts];
   while (queue.length > 0) {
     const file = queue.pop() as string;
-    if (seen.has(file)) continue;
+    if (seen.has(file) || missing.has(file)) continue;
     seen.add(file);
     if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
+    // A file that is not on disk has no imports to follow; `tableViolations`
+    // names a published command whose script is missing (#3475).
+    // It is left out of the result, so no caller reads a path that is not there.
+    if (!existsSync(join(root, file))) {
+      seen.delete(file);
+      missing.add(file);
+      continue;
+    }
     const source = readFileSync(join(root, file), "utf-8");
     const enqueue = (rel: string) => {
       if (!seen.has(rel)) queue.push(rel);
@@ -197,7 +206,7 @@ export function packageShipViolations(
     if (!script) continue; // `boundaryViolations` names a row with no command
     for (const file of closureOf(root, [script])) {
       if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
-      if (/\.(ts|tsx|mts|js|mjs)$/.test(file)) {
+      if (/\.(ts|tsx|mts|js|mjs)$/.test(file) && existsSync(join(root, file))) {
         for (const expr of unresolvedModuleRelativeJoins(readFileSync(join(root, file), "utf-8"))) {
           out.push(`${pkg}: ${file} builds ${expr} from its own directory with a non-literal segment — UNMEASURED`);
         }
@@ -218,9 +227,93 @@ export function shippedSet(root: string, table: BoundaryTable, pkg: string): Set
 /** Every violation in the table as it stands, for the one test that binds the SC. */
 export function tableViolations(root: string): string[] {
   const table = readBoundaryTable(root);
-  const out = boundaryViolations(publishedCommandScripts(root).keys(), table);
+  const scripts = publishedCommandScripts(root);
+  const out = boundaryViolations(scripts.keys(), table);
+  for (const [command, script] of scripts) {
+    if (!existsSync(join(root, script))) out.push(`${command} names ${script}, which is not on disk`);
+  }
   for (const pkg of Object.keys(table.packages)) {
     out.push(...packageShipViolations(root, table, pkg, shippedSet(root, table, pkg)));
   }
   return out;
+}
+
+/** Every hook the `rungate` package ships: `hooks/` is published whole, so every `.ts` file under it, `hooks/lib/` included, is read as an entry. */
+export function coreHooks(root: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string) => {
+    for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+      const child = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(child);
+      else if (e.name.endsWith(".ts")) out.push(child);
+    }
+  };
+  walk("hooks");
+  return out.sort();
+}
+
+/**
+ * Files the table gives to a package other than `rungate` (SC-2837): the
+ * scripts of its commands. A library file is not given away: a split-out
+ * package vendors the lib files its scripts reach, and `rungate` publishes
+ * `lib/` whole, so a hook reaching one needs nothing the table removed
+ * (measured at #3475: 16 hook-to-lib reaches of files only review commands
+ * also reach, all shipped by core). That holds while `package.json` `files[]`
+ * lists `lib/` and `hooks/` whole; `test/package-core-closure.test.ts` asserts it.
+ */
+export function givenAwayFiles(root: string, table: BoundaryTable, scripts: Map<string, string>): Map<string, string> {
+  const given = new Map<string, string>();
+  for (const [pkg, commands] of Object.entries(table.packages)) {
+    if (pkg === CORE_PACKAGE) continue;
+    for (const c of commands) {
+      const script = scripts.get(c);
+      if (script && existsSync(join(root, script))) given.set(script, pkg);
+    }
+  }
+  return given;
+}
+
+/**
+ * The closure rule `rungate` is held to like the others (SC-2837): no command
+ * it keeps, and no hook it ships, reaches a file the table gave to another
+ * package. A script that is in no row is not read here;
+ * `boundaryViolations` names it. A core command whose script file is missing is
+ * named here as a violation, since no other check names it. It reads imports the way
+ * `closureOf` does, so a spelling those readers miss is missed here too (#3517).
+ */
+export function coreClosureViolations(
+  root: string,
+  table: BoundaryTable,
+  scripts: Map<string, string> = publishedCommandScripts(root),
+  hooks: string[] = coreHooks(root),
+): string[] {
+  const given = givenAwayFiles(root, table, scripts);
+  const coreRow = table.packages[CORE_PACKAGE];
+  if (!coreRow) return [`${CORE_PACKAGE}: the boundary table has no row for the core package, so no command was walked`];
+  const missing: string[] = [];
+  const entries: Array<[string, string]> = [
+    ...coreRow.flatMap((c): Array<[string, string]> => {
+      const script = scripts.get(c);
+      if (!script) return [];
+      if (!existsSync(join(root, script))) {
+        missing.push(`${CORE_PACKAGE}: command ${c} names ${script}, which is not on disk, so its closure was not walked`);
+        return [];
+      }
+      return [[`command ${c}`, script]];
+    }),
+    ...hooks.map((h): [string, string] => [`hook ${h}`, h]),
+  ];
+  const out: string[] = [...missing];
+  for (const [label, entry] of entries) {
+    for (const file of closureOf(root, [entry])) {
+      const pkg = given.get(file);
+      if (pkg) out.push(`${CORE_PACKAGE}: ${label} reaches ${file}, which the table gives to ${pkg}`);
+      if (/\.(ts|tsx|mts|js|mjs)$/.test(file)) {
+        for (const expr of unresolvedModuleRelativeJoins(readFileSync(join(root, file), "utf-8"))) {
+          out.push(`${CORE_PACKAGE}: ${file} builds ${expr} from its own directory with a non-literal segment — UNMEASURED`);
+        }
+      }
+    }
+  }
+  return [...new Set(out)].sort();
 }
