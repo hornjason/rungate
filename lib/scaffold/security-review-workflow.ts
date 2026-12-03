@@ -176,3 +176,18 @@ ${matrix}
           category: "/language:\${{ matrix.language }}"
 `;
 }
+
+/** security-review.yml with the three consumer-chosen values (runner, push branches, pinned action refs) masked, for comparison by equality. */
+export function maskSecurityReview(body: string): string {
+  return body
+    .split(/\r?\n/)
+    .filter(l => !/^# generated-sha: [0-9a-f]+\s*$/.test(l) && !/^ {6}- "/.test(l))
+    .map(l => l.trimEnd().replace(/^( {4}runs-on:).*$/, "$1 X").replace(/^(\s*- uses: [^@\s]+)@\S+(\s+#.*)?$/, "$1@X"))
+    .join("\n")
+    .replace(/\n+$/, "");
+}
+
+/** The generator's own output, masked the same way. */
+export const GENERATED_SECURITY_REVIEW_SHAPE: string = maskSecurityReview(
+  buildSecurityReviewWorkflow({ runsOn: '"x"', branches: ["x"], checkout: "actions/checkout@x", init: "github/codeql-action/init@x", analyze: "github/codeql-action/analyze@x" }),
+);

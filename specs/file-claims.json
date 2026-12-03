@@ -1830,13 +1830,6 @@
       "issue": 3536
     },
     {
-      "owner": "w/3077-rg-w213",
-      "paths": [
-        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
-      ],
-      "issue": 3077
-    },
-    {
       "owner": "w/3547-rg-w257",
       "paths": [
         "scripts/work-status.ts",
@@ -1871,6 +1864,21 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3546
+    },
+    {
+      "owner": "w/3563-rg-w272",
+      "paths": [
+        "lib/branch-protection.ts",
+        "test/branch-protection-gate.test.ts"
+      ],
+      "issue": 3563
+    },
+    {
+      "owner": "w/3077-rg-w213",
+      "paths": [
+        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
+      ],
+      "issue": 3077
     },
     {
       "owner": "w/3556-rg-w260",
@@ -1912,6 +1920,19 @@
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
       ],
       "issue": 3478
+    },
+    {
+      "owner": "w/3521-rg-w242",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        "test/scaffold-renovate-config.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        ".github/renovate.json",
+        "docs/adr/ADR-031-dependencies-are-found-bumped-and-read-for-features.md",
+        "docs/adr/ADR-032-codeql-is-the-separate-security-pass.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3521
     }
   ]
 }
