@@ -88,7 +88,9 @@ function balanced(src: string, open: number): string {
  * call (as `path.join(` too) or one quoted string, and nothing else.
  */
 function pathExpression(src: string, at: number): string {
-  const call = /^(?:[\w$]+\.)?(?:join|resolve)\s*\(/.exec(src.slice(at, at + 40));
+  const callAt = /(?:[\w$]+\.)?(?:join|resolve)\s*\(/y; // sticky: matches at `at` only, no fixed window
+  callAt.lastIndex = at;
+  const call = callAt.exec(src);
   if (call !== null) return balanced(src, at + call[0].length - 1);
   const q = src[at];
   if (q === '"' || q === "'" || q === "`") {
