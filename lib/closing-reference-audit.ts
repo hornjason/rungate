@@ -496,14 +496,33 @@ export function commitClosingMessage(refs: readonly CommitClosingReference[], pr
   );
 }
 
-export function inertClosingMessage(refs: InertClosingReference[], prNumber: number): string {
+/**
+ * #3227: the refusal states the linked set it was judged against. It once said
+ * "has no closingIssuesReferences" whatever the set held, and on PR #3223, which
+ * linked #3222, that sentence sent two sessions after a registration race and a
+ * token that cannot see links. The cause was two backticked `fix(#N` in the body.
+ */
+export function inertClosingMessage(
+  refs: InertClosingReference[],
+  prNumber: number,
+  linkedIssues: ReadonlySet<number>,
+): string {
   const rows = refs
     .map(r => `  ${r.text}  — inside a ${r.reason}, so GitHub never linked it (issue #${r.issue})`)
     .join("\n");
+  const linked = [...linkedIssues].sort((a, b) => a - b).map(n => `#${n}`);
+  const opening =
+    linked.length === 0
+      ? `PR #${prNumber} has no closingIssuesReferences, and its body names `
+      : `PR #${prNumber} links ${linked.join(", ")}, and its body also names `;
+  const closing =
+    linked.length === 0
+      ? "with a closing keyword that the markdown parser cannot see"
+      : "with a closing keyword that the markdown parser cannot see, so the issue " +
+        `${refs.length === 1 ? "issue is" : "issues are"} not among them`;
   return (
-    `PR #${prNumber} has no closingIssuesReferences, and its body names ` +
-    `${refs.length === 1 ? "an issue" : "issues"} with a closing keyword that the markdown ` +
-    `parser cannot see:\n${rows}\n\n` +
+    opening +
+    `${refs.length === 1 ? "an issue" : "issues"} ${closing}:\n${rows}\n\n` +
     `GitHub does not read a reference inside backticks or a fenced block, so this ` +
     `pull request records no link to them and the merge will not close them. ` +
     `Something else still might — PR #1208 carried two inert references and its squash ` +

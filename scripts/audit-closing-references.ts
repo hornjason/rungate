@@ -220,7 +220,7 @@ async function main(): Promise<void> {
   // this one asks whether a written
   // reference LANDED, so when both could speak the written one is the
   // better remedy and the other is reported by the next run if it survives.
-  if (inert.length > 0) refuse(inertClosingMessage(inert, prNumber));
+  if (inert.length > 0) refuse(inertClosingMessage(inert, prNumber, linkedIssues));
 
   // A list GitHub cut short is not a list of every issue this closes. The
   // workflow passes the total beside the nodes; when it exceeds them, an
