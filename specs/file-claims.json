@@ -969,6 +969,17 @@
       "issue": 3409
     },
     {
+      "owner": "w/2893-rg-w124",
+      "paths": [
+        "lib/conformity.ts",
+        "test/feature-manifest-conformity.test.ts",
+        "lib/route-scan.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-conformity.test.ts"
+      ],
+      "issue": 2893
+    },
+    {
       "owner": "w/3044-rg-w119",
       "paths": [
         "lib/transcript-checker.ts",

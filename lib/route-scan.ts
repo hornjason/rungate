@@ -54,11 +54,19 @@ export interface RouteScan {
 }
 
 /** Every source file under `root` a route or page could be declared in: no tests, no build output, no declarations. */
-function sourceFiles(root: string, dir = root, out: string[] = []): string[] {
+export interface SourceFileOptions {
+  /** Extensions listed in addition to the scripts a route could be declared in (a component a feature can reach). */
+  extraExt?: ReadonlySet<string>;
+  /** Receives each directory that could not be read, so a caller can say the listing is incomplete. */
+  unreadable?: string[];
+}
+
+export function sourceFiles(root: string, dir = root, out: string[] = [], opts: SourceFileOptions = {}): string[] {
   let entries: string[];
   try {
     entries = readdirSync(dir);
   } catch {
+    opts.unreadable?.push(relative(root, dir).split("\\").join("/") || ".");
     return out;
   }
   for (const name of entries.sort()) {
@@ -69,12 +77,13 @@ function sourceFiles(root: string, dir = root, out: string[] = []): string[] {
     try {
       st = lstatSync(full);
     } catch {
+      opts.unreadable?.push(relative(root, full).split("\\").join("/"));
       continue;
     }
     if (st.isSymbolicLink()) continue;
     if (st.isDirectory()) {
-      if (!SKIP_ANY_DEPTH.has(name) && !(dir === root && SKIP_AT_ROOT.has(name))) sourceFiles(root, full, out);
-    } else if (SOURCE_EXT.has(extname(name)) && !/\.d\.[mc]?ts$|\.(test|spec)\.[^.]+$/.test(name)) {
+      if (!SKIP_ANY_DEPTH.has(name) && !(dir === root && SKIP_AT_ROOT.has(name))) sourceFiles(root, full, out, opts);
+    } else if ((SOURCE_EXT.has(extname(name)) || opts.extraExt?.has(extname(name)))  && !/\.d\.[mc]?ts$|\.(test|spec)\.[^.]+$/.test(name)) {
       out.push(relative(root, full).split("\\").join("/"));
     }
   }
@@ -460,7 +469,11 @@ const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
  */
 export function scanRoutesAndPages(root: string): RouteScan {
   const scan: RouteScan = { routes: [], pages: [], unattributed: 0, computed: 0, files: 0, unparsed: [], pageRoutersUnread: [], pageTreesSelfContaining: [] };
-  for (const file of sourceFiles(root)) {
+  const unreadable: string[] = [];
+  const files = sourceFiles(root, root, [], { unreadable });
+  // A directory the walk could not read is a gap in the scan, so it is named like a file that did not parse.
+  scan.unparsed.push(...unreadable.map(d => `${d} (unreadable)`));
+  for (const file of files) {
     let text: string;
     let js: string;
     let ast: Node;
