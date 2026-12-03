@@ -228,7 +228,8 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
     test("SC-2826: the job with the model has no `issues: write`, and the job with `issues: write` has no model", () => {
       for (const [name, j] of Object.entries<any>(doc.jobs)) {
         const hasModel = modelSteps(j).length > 0;
-        const canFile = (j.permissions ?? doc.permissions)?.issues === "write";
+        const grants = j.permissions ?? doc.permissions;
+        const canFile = typeof grants === "string" ? grants === "write-all" : grants?.issues === "write";
         expect(hasModel && canFile, `${name} pairs a model with an issues: write token`).toBe(false);
       }
       expect(fileJob.permissions).toEqual({ contents: "read", issues: "write" });
@@ -255,6 +256,18 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
     test("SC-2826: the filing job hands adoption-issues its token as GITHUB_TOKEN, which it does not strip", () => {
       const filing = fileSteps().find(s => String(s.run ?? "").includes("adoption-issues"))!;
       expect(filing.env.GITHUB_TOKEN).toBe("${{ github.token }}");
+    });
+
+    test("SC-2826: the filing job checks out for .bun-version, with no token left behind, and is skipped on a cancel", () => {
+      const co = fileSteps().find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
+      expect(co?.with?.["persist-credentials"]).toBe(false);
+      expect(fileJob.if).toContain("!cancelled()");
+      expect(fileJob.if, "always() would file after a cancel").not.toContain("always()");
+    });
+
+    test("SC-2826: a re-run of a red week overwrites the artifact instead of failing the upload", () => {
+      const up = job.steps.find((s: any) => String(s.uses ?? "").startsWith("actions/upload-artifact@"));
+      expect(up.with.overwrite).toBe(true);
     });
 
     test("SC-2826: the read job's directory reaches the filing job through one artifact, by name", () => {
@@ -349,7 +362,7 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
-    });
+    }, 30_000);
 
     test("a failed run lookup does not say there was no earlier successful run", () => {
       const r = exec(buildDependencyInputsScript("renovate[bot]"), { gh: "exit 1" });
@@ -496,6 +509,7 @@ esac`;
         ["no execution file", { EXECUTION_FILE: "/nonexistent" }, result(JSON.stringify(payload))],
         ["prose, not the object", {}, result("Here is what I found: nothing much.")],
         ["an object with no candidates list", {}, result(JSON.stringify({ summary: "s" }))],
+        ["an empty summary", {}, result(JSON.stringify({ summary: "", candidates: [] }))],
         ["an error result", {}, result(JSON.stringify(payload), { is_error: true })],
         ["no result message", {}, [{ type: "assistant" }]],
         ["the execution file is not JSON", {}, "not json"],
@@ -538,12 +552,41 @@ esac`;
       expect(ok.calls).toContain("rungate@9.9.9 adoption-issues --repo o/r --candidates ");
       expect(ok.calls).toContain("candidates.json --write");
       expect(existsSync(join(ok.dir, "filing-failed"))).toBe(false);
-      const bad = both(buildAdoptionFilingScript("9.9.9"), "echo refused; exit 2");
+      const old = both(buildAdoptionFilingScript("9.9.9"), `case "$*" in *--help*) exit 1;; *) echo filed;; esac`);
+      expect(old.status).toBe(0);
+      expect(old.calls, "no filing is attempted against a version that lacks the command").not.toContain("--write");
+      expect(existsSync(join(old.dir, "filing-failed")), "a release lag is UNMEASURED, not a red week").toBe(false);
+      expect(readFileSync(join(old.dir, "filed.txt"), "utf-8")).toContain("has no adoption-issues command");
+      rmSync(old.t, { recursive: true, force: true });
+      const bad = both(buildAdoptionFilingScript("9.9.9"), `case "$*" in *--help*) exit 0;; *) echo refused; exit 2;; esac`);
       expect(bad.status, "the step exits 0 so the Dashboard comment still goes out").toBe(0);
       expect(existsSync(join(bad.dir, "filing-failed")), "and the refusal reads the marker").toBe(true);
       rmSync(f.dir, { recursive: true, force: true });
       rmSync(ok.t, { recursive: true, force: true });
       rmSync(bad.t, { recursive: true, force: true });
+    }, 30_000);
+
+    test("SC-2826: model text in the Dashboard comment cannot ping a user or close its fenced block", () => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-dep-san-"));
+      try {
+        mkdirSync(join(dir, "dependency-read"));
+        writeFileSync(join(dir, "dependency-read", "summary.md"), "ping @octocat and @org/team now\n");
+        writeFileSync(join(dir, "dependency-read", "filed.txt"), "filed: x\n```\n[click](http://evil)\n");
+        const r = spawnSync("bash", ["-e", "-c", buildDependencyCommentScript()], {
+          env: { PATH: process.env.PATH!, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, "s.md") },
+          encoding: "utf-8",
+        });
+        expect(r.status).toBe(0);
+        const body = readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8");
+        expect(body).not.toMatch(/@[A-Za-z0-9]/);
+        expect(body).toContain("@ octocat");
+        const fences = body.split("\n").filter(l => l.startsWith("```"));
+        expect(fences.length % 2, "every fence the script opened is the script's own").toBe(0);
+        expect(fences.every(l => l === "```")).toBe(true);
+        expect(body.split("```filed").length).toBe(1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     test("SC-2826: the refusal reds on a failed reader, a failed filing, a failed read job or a missing directory — and not on no-credential", () => {

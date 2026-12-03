@@ -1,4 +1,4 @@
-# generated-sha: 41320e02415a1209
+# generated-sha: 30339ab4a8931cd7
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -386,7 +386,7 @@ jobs:
           reply=$(jq -r '[.[] | select(.type == "result" and (.is_error | not))] | last | .result // empty' "$EXECUTION_FILE" 2>/dev/null) || reply=""
           [ -n "$reply" ] || fail "the execution file holds no result message"
           payload=$(printf '%s\n' "$reply" | grep -v '^```' || true)
-          if ! printf '%s' "$payload" | jq -e '(.summary | type == "string") and (.candidates | type == "array")' > /dev/null 2>&1; then
+          if ! printf '%s' "$payload" | jq -e '(.summary | type == "string" and length > 0) and (.candidates | type == "array")' > /dev/null 2>&1; then
             fail "the reply was not a JSON object with a summary and a candidates list"
           fi
           printf '%s' "$payload" | jq -r '.summary' | head -c 8000 > "$dir/summary.md"
@@ -400,11 +400,12 @@ jobs:
           name: dependency-read
           path: ${{ runner.temp }}/dependency-read
           retention-days: 7
+          overwrite: true
           if-no-files-found: warn
 
   dependency-file:
     needs: dependency-read
-    if: always() && github.event_name != 'push' && needs.dependency-read.result != 'skipped'
+    if: "!cancelled() && github.event_name != 'push' && needs.dependency-read.result != 'skipped'"
     runs-on: "ubuntu-24.04"
     # The only job with `issues: write`, and no model in it. What it reads from
     # the first job is data: `adoption-issues` validates every candidate.
@@ -412,6 +413,11 @@ jobs:
       contents: read
       issues: write
     steps:
+      # Checked out for `.bun-version`, which setup-bun reads; with no model in
+      # this job, nothing can Read the workspace it leaves.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Pinned by .bun-version — the project's single declaration (#622).
@@ -438,6 +444,14 @@ jobs:
           if [ ! -s "$dir/candidates.json" ]; then
             echo "adoption-issues: UNMEASURED — no candidates.json (reader: $(cat "$dir/reader-status.txt" 2>/dev/null || echo "no status")), so nothing was filed or ruled out" | tee "$dir/filed.txt"
             echo "::warning::UNMEASURED — the weekly reader produced no candidates file. This is not zero candidates."
+            exit 0
+          fi
+          # The published version this job pins may predate the command. That is the same
+          # lag the two readings report as UNMEASURED, so it is UNMEASURED here too, and
+          # never the "filing failed" that reds the run.
+          if ! bunx rungate@0.8.51 adoption-issues --help > /dev/null 2>&1; then
+            echo "adoption-issues: UNMEASURED — rungate@0.8.51 has no adoption-issues command, so nothing was filed or ruled out" | tee "$dir/filed.txt"
+            echo "::warning::UNMEASURED — rungate@0.8.51 does not carry adoption-issues yet (a release has to); the candidates were not filed. This is not zero candidates."
             exit 0
           fi
           if ! bunx rungate@0.8.51 adoption-issues --repo "$GITHUB_REPOSITORY" --candidates "$dir/candidates.json" --write > "$dir/filed.txt" 2>&1; then
@@ -480,10 +494,10 @@ jobs:
             jq -r 'if length > 100 then "- … and \(length - 100) more, not listed here"  else empty end' "$dir/merged-updates.json" 2>/dev/null || true
             echo
             echo "### Reader's summary"
-            if [ -s "$dir/summary.md" ]; then head -c 8000 "$dir/summary.md"; else echo "reader: UNMEASURED — $(cat "$dir/reader-status.txt" 2>/dev/null || echo "the extract step did not run"); no summary.md was written"; fi
+            if [ -s "$dir/summary.md" ]; then head -c 8000 "$dir/summary.md" | sed 's/@\([A-Za-z0-9]\)/@ \1/g'; else echo "reader: UNMEASURED — $(cat "$dir/reader-status.txt" 2>/dev/null || echo "the extract step did not run"); no summary.md was written"; fi
             echo
             echo "### Issues filed"
-            echo '```'; head -c 4000 "$dir/filed.txt" 2>/dev/null || echo "adoption-issues: UNMEASURED — the filing step did not run"; echo '```'
+            echo '```'; if [ -f "$dir/filed.txt" ]; then head -c 4000 "$dir/filed.txt" | tr -d '`'; else echo "adoption-issues: UNMEASURED — the filing step did not run"; fi; echo '```'
             echo
             echo "### model-pins"
             echo '```'; show_reading "model-pins" "$dir/model-pins.txt"; echo '```'

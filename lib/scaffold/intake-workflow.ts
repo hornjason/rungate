@@ -231,10 +231,10 @@ show_reading() {
   jq -r 'if length > 100 then "- … and \\(length - 100) more, not listed here"  else empty end' "$dir/merged-updates.json" 2>/dev/null || true
   echo
   echo "### Reader's summary"
-  if [ -s "$dir/${DEPENDENCY_READ_SUMMARY}" ]; then head -c 8000 "$dir/${DEPENDENCY_READ_SUMMARY}"; else echo "reader: UNMEASURED — $(cat "$dir/${DEPENDENCY_READER_STATUS}" 2>/dev/null || echo "the extract step did not run"); no ${DEPENDENCY_READ_SUMMARY} was written"; fi
+  if [ -s "$dir/${DEPENDENCY_READ_SUMMARY}" ]; then head -c 8000 "$dir/${DEPENDENCY_READ_SUMMARY}" | sed 's/@\\([A-Za-z0-9]\\)/@ \\1/g'; else echo "reader: UNMEASURED — $(cat "$dir/${DEPENDENCY_READER_STATUS}" 2>/dev/null || echo "the extract step did not run"); no ${DEPENDENCY_READ_SUMMARY} was written"; fi
   echo
   echo "### Issues filed"
-  echo '\`\`\`'; head -c 4000 "$dir/filed.txt" 2>/dev/null || echo "adoption-issues: UNMEASURED — the filing step did not run"; echo '\`\`\`'
+  echo '\`\`\`'; if [ -f "$dir/filed.txt" ]; then head -c 4000 "$dir/filed.txt" | tr -d '\`'; else echo "adoption-issues: UNMEASURED — the filing step did not run"; fi; echo '\`\`\`'
   echo
   echo "### model-pins"
   echo '\`\`\`'; show_reading "model-pins" "$dir/model-pins.txt"; echo '\`\`\`'
@@ -282,7 +282,7 @@ fi
 reply=$(jq -r '[.[] | select(.type == "result" and (.is_error | not))] | last | .result // empty' "$EXECUTION_FILE" 2>/dev/null) || reply=""
 [ -n "$reply" ] || fail "the execution file holds no result message"
 payload=$(printf '%s\\n' "$reply" | grep -v '^\`\`\`' || true)
-if ! printf '%s' "$payload" | jq -e '(.summary | type == "string") and (.candidates | type == "array")' > /dev/null 2>&1; then
+if ! printf '%s' "$payload" | jq -e '(.summary | type == "string" and length > 0) and (.candidates | type == "array")' > /dev/null 2>&1; then
   fail "the reply was not a JSON object with a summary and a candidates list"
 fi
 printf '%s' "$payload" | jq -r '.summary' | head -c 8000 > "$dir/${DEPENDENCY_READ_SUMMARY}"
@@ -306,6 +306,14 @@ mkdir -p "$dir"
 if [ ! -s "$dir/${DEPENDENCY_READ_CANDIDATES}" ]; then
   echo "adoption-issues: UNMEASURED — no ${DEPENDENCY_READ_CANDIDATES} (reader: $(cat "$dir/${DEPENDENCY_READER_STATUS}" 2>/dev/null || echo "no status")), so nothing was filed or ruled out" | tee "$dir/filed.txt"
   echo "::warning::UNMEASURED — the weekly reader produced no candidates file. This is not zero candidates."
+  exit 0
+fi
+# The published version this job pins may predate the command. That is the same
+# lag the two readings report as UNMEASURED, so it is UNMEASURED here too, and
+# never the "filing failed" that reds the run.
+if ! bunx rungate@${version} adoption-issues --help > /dev/null 2>&1; then
+  echo "adoption-issues: UNMEASURED — rungate@${version} has no adoption-issues command, so nothing was filed or ruled out" | tee "$dir/filed.txt"
+  echo "::warning::UNMEASURED — rungate@${version} does not carry adoption-issues yet (a release has to); the candidates were not filed. This is not zero candidates."
   exit 0
 fi
 if ! bunx rungate@${version} adoption-issues --repo "$GITHUB_REPOSITORY" --candidates "$dir/${DEPENDENCY_READ_CANDIDATES}" --write > "$dir/filed.txt" 2>&1; then
@@ -531,11 +539,12 @@ ${run("Lift the reader's reply into files", buildReaderExtractScript(), extractE
           name: ${DEPENDENCY_READ_ARTIFACT}
           path: ${dir}
           retention-days: 7
+          overwrite: true
           if-no-files-found: warn
 
   ${DEPENDENCY_FILE_JOB}:
     needs: ${DEPENDENCY_READ_JOB}
-    if: always() && github.event_name != 'push' && needs.${DEPENDENCY_READ_JOB}.result != 'skipped'
+    if: "!cancelled() && github.event_name != 'push' && needs.${DEPENDENCY_READ_JOB}.result != 'skipped'"
     runs-on: ${opts.runsOn}
     # The only job with \`issues: write\`, and no model in it. What it reads from
     # the first job is data: \`adoption-issues\` validates every candidate.
@@ -543,6 +552,11 @@ ${run("Lift the reader's reply into files", buildReaderExtractScript(), extractE
       contents: read
       issues: write
     steps:
+      # Checked out for \`.bun-version\`, which setup-bun reads; with no model in
+      # this job, nothing can Read the workspace it leaves.
+      - uses: ${opts.checkout}
+        with:
+          persist-credentials: false
       - uses: ${opts.setupBun}
         with:
 ${opts.setupBunWith}
