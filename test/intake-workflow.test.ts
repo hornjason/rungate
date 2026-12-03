@@ -198,9 +198,22 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
     expect(reader).toBeGreaterThan(-1);
     expect(filing).toBeGreaterThan(reader);
     expect(comment).toBeGreaterThan(filing);
-    expect(comment).toBe(steps().length - 1);
+    expect(comment).toBe(steps().length - 2);
+    const last = steps()[steps().length - 1]!;
+    expect(last.if, "the window refusal runs even after a failed step").toBe("always()");
     expect(runs().match(/gh issue comment/g)).toHaveLength(1);
     expect(runs()).toContain(`--candidates "$dir/${DEPENDENCY_READ_CANDIDATES}" --write`);
+  });
+
+  test("SC-2826: an unread merged-update window is UNMEASURED and reds the run, never a zero", () => {
+    const inputs = runs();
+    expect(inputs, "a failed list must not be replaced by an empty JSON list").not.toContain("echo '[]'");
+    expect(inputs).toContain("merged-updates.unmeasured");
+    expect(inputs).toContain('-ge 50');
+    expect(inputs).toContain("since: UNMEASURED");
+    const last = steps()[steps().length - 1]!;
+    expect(String(last.run)).toContain("merged-updates.unmeasured");
+    expect(String(last.run)).toContain("exit 1");
   });
 
   test("SC-2826: checkout leaves no token in .git/config for a reader that can Read the workspace", () => {
