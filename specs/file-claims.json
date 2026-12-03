@@ -1418,6 +1418,20 @@
         ".claude/rules/parallel-sessions.md"
       ],
       "issue": 3408
+    },
+    {
+      "owner": "w/3512-rg-w190",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        "lib/test-command.ts",
+        "lib/scaffold/write-steps.ts",
+        "lib/prompt-audit.ts",
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 3512
     }
   ]
 }
