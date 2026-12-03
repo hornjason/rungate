@@ -244,6 +244,31 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
       expect(r.out).toMatch(/::warning::UNMEASURED — the bun-audit reading/);
     });
 
+    test("the Dashboard comment names at most 100 merged titles and counts the rest", () => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-dep-cap-"));
+      try {
+        mkdirSync(join(dir, "dependency-read"));
+        const list = Array.from({ length: 130 }, (_, i) => ({ number: i + 1, title: `bump pkg-${i}`, body: "", mergedAt: "2026-12-01T00:00:00Z" }));
+        writeFileSync(join(dir, "dependency-read", "merged-updates.json"), JSON.stringify(list));
+        const r = spawnSync("bash", ["-e", "-c", buildDependencyCommentScript()], {
+          env: { PATH: process.env.PATH!, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, "s.md") },
+          encoding: "utf-8",
+        });
+        expect(r.status).toBe(0);
+        const body = readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8");
+        expect(body.match(/^- #\d+ /gm)).toHaveLength(100);
+        expect(body).toContain("… and 30 more");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("a failed run lookup does not say there was no earlier successful run", () => {
+      const r = exec(buildDependencyInputsScript("renovate[bot]"), { gh: "exit 1" });
+      expect(r.read("since.txt")).toContain("the run lookup failed");
+      expect(r.read("since.txt")).not.toContain("no earlier successful run");
+    });
+
     test("a MEASURED reading is printed and raises no warning — the control", () => {
       const r = exec(buildDependencyReadingsScript("9.9.9"), { bunx: `echo "reading: MEASURED — 0 advisories"` });
       expect(r.status).toBe(0);

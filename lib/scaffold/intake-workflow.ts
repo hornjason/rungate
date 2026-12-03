@@ -121,10 +121,12 @@ mkdir -p "$dir"
 # job of the same workflow and every merge makes one, so they are not asked for:
 # under a shared limit they would crowd the weekly run out of the list.
 runs=""
+lookup_failed=0
 for ev in schedule workflow_dispatch; do
   if t=$(gh run list --workflow intake.yml --event "$ev" --status success --limit 1 --json createdAt --jq '.[0].createdAt // empty' 2>/dev/null); then
     runs="$runs $t"
   else
+    lookup_failed=1
     echo "since: UNMEASURED — gh could not list the last successful $ev run, so the window may start later than the last read" | tee -a "$dir/merged-updates.unmeasured"
   fi
 done
@@ -133,7 +135,11 @@ if [ -z "$since" ]; then
   # No successful scheduled or dispatched run has been seen: reach back past a
   # few red weeks, not one cadence, and say so in the reading.
   since=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-30d +%Y-%m-%dT%H:%M:%SZ)
-  echo "since: $since (no earlier successful run: the window is the last 30 days)" > "$dir/since.txt"
+  if [ "$lookup_failed" = 1 ]; then
+    echo "since: $since (the run lookup failed: the window is the last 30 days)" > "$dir/since.txt"
+  else
+    echo "since: $since (no earlier successful run: the window is the last 30 days)" > "$dir/since.txt"
+  fi
 else
   echo "since: $since" > "$dir/since.txt"
 fi
@@ -190,7 +196,10 @@ body="$dir/comment.md"
   if [ -s "$dir/merged-updates.capped" ]; then echo; cat "$dir/merged-updates.capped"; fi
   echo
   echo "### Merged update pull requests"
-  jq -r '.[] | "- #\\(.number) \\(.title)"' "$dir/merged-updates.json" 2>/dev/null || echo "merged-updates: UNMEASURED — no readable list"
+  # At most 100 titles: a comment over GitHub's 65536 characters is refused, and a
+  # refused post reds the run, which would repeat with a larger window every week.
+  jq -r '.[:100][] | "- #\\(.number) \\(.title)"' "$dir/merged-updates.json" 2>/dev/null || echo "merged-updates: UNMEASURED — no readable list"
+  jq -r 'if length > 100 then "- … and \\(length - 100) more, in the merged-updates list of this run"  else empty end' "$dir/merged-updates.json" 2>/dev/null || true
   echo
   echo "### model-pins"
   echo '\`\`\`'; cat "$dir/model-pins.txt" 2>/dev/null || echo "model-pins: UNMEASURED — the readings step did not run"; echo '\`\`\`'
