@@ -949,6 +949,7 @@ export const JSON_OMITTED_BARS: Readonly<Record<string, string>> = {
   "WHAT IS ACTUALLY BEING WORKED": "local branches and worktrees: a coordinator reads claims off the tracker",
   "PROMOTION CANDIDATES": "input to the Ready lane, not work to start",
   "FILING CAP": "a filing-side budget, read by the filing gate",
+  "MILESTONE": "the per-issue detail of one `--milestone`; `milestones` carries its rollup row",
   "BOARD LANE HEALTH": "a human diagnosis of the lanes; its gate verdict is `readyGate`",
 };
 

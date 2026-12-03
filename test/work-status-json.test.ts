@@ -198,8 +198,9 @@ describe("#3464: every section carries a status, and every exit prints the objec
 
   test("every text section is a JSON section or a stated omission", () => {
     const src = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
-    const bars = [...src.matchAll(/^bar\("([^"—]+?)\s*(?:—|")/gm)].map(m => m[1].trim());
-    expect(bars.length).toBeGreaterThanOrEqual(8);
+    const bars = [...src.matchAll(/^\s*bar\(["`]([^"`—]+?)\s*(?:—|"|`)/gm)].map(m => m[1].trim());
+    expect(src.match(/\bbar\(["`]/g)?.length, "every bar( call is read by the pattern").toBe(bars.length);
+    expect(bars.length).toBe(9);
     for (const b of bars) {
       expect(b in JSON_SECTION_OF_BAR || b in JSON_OMITTED_BARS, `section "${b}" has no JSON field and no stated omission`).toBe(true);
     }

@@ -100,15 +100,13 @@ import { homedir } from "os";
 import { join, resolve } from "path";
 
 // **`--json` (#3188)**: stdout is ONE JSON object, rendered from `view`, the
-// same object the text sections below render from, once the run reaches the
-// write before the Ready gate. A run that exits earlier (exit 2, a thrown
-// error) prints nothing to stdout; its exit code is the reading. The text is silenced for
+// same object the text sections below render from. The text is silenced for
 // the run; the refusal messages are written to stderr (see before the gate).
 const JSON_MODE = Bun.argv.includes("--json");
 if (JSON_MODE) console.log = () => {};
 const view = newStatusView();
 // **Every exit prints the object (#3464).** A run that ends before the write
-// before the Ready gate — an argument or credential refusal (2), a thrown
+// ahead of the Ready gate — an argument or credential refusal (2), a thrown
 // error (1) — prints the object with `run.exit`, `run.reason` and the sections
 // it never reached UNMEASURED, so a coordinator never reads empty stdout as a
 // lane. Written synchronously: the process is about to exit.
