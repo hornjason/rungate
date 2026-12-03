@@ -122,6 +122,9 @@ describe("buildPackage", () => {
     // The type query is what is excused, not the call: a non-literal require in the same file still refuses.
     const bad = miniRepo({ yBody: 'const m = require(modulePath) as typeof import("path");\nexport const y = m;\n' });
     expect(() => buildPackage(bad, TABLE, "p", out())).toThrow(/non-literal specifier/);
+    // Nor is a `typeof import(...)` in value position excused: it loads the module, so a non-literal import beside it still refuses.
+    const value = miniRepo({ yBody: 'export const t = typeof import("path");\nconst m = import(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(value, TABLE, "p", out())).toThrow(/non-literal specifier/);
   });
 
   test("a relative output directory builds, as an absolute one does", () => {

@@ -67,8 +67,10 @@ const TRANSPILER = new Bun.Transpiler({ loader: "ts" });
  */
 export function readImports(source: string): { specifiers: string[]; unread: number } {
   const reported = TRANSPILER.scanImports(source.replace(/^#!.*/, ""));
-  // `typeof import("x")` is a type query: the transpiler erases it, so it loads nothing and needs no dependency.
-  const calls = (stripJsComments(source).replace(/\btypeof\s+import\s*\(/g, "").match(/\b(?:import|require)\s*\(/g) ?? []).length;
+  // Count calls in the type-erased output: `typeof import("x")` in a type position is erased by the transpiler and loads nothing,
+  // while the same text in value position survives it, is reported by `scanImports`, and is counted here.
+  const erased = stripJsComments(TRANSPILER.transformSync(source.replace(/^#!.*/, "")));
+  const calls = (erased.match(/\b(?:import|require)\s*\(/g) ?? []).length;
   const read = reported.filter(i => i.kind === "dynamic-import" || i.kind === "require-call").length;
   return { specifiers: reported.map(i => i.path), unread: Math.max(0, calls - read) };
 }
