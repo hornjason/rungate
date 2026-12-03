@@ -257,9 +257,10 @@ export function givenAwayFiles(root: string, table: BoundaryTable, scripts: Map<
 /**
  * The closure rule `rungate` is held to like the others (SC-2837): no command
  * it keeps, and no hook it ships, reaches a file the table gave to another
- * package. A script that is in no row or whose file is missing is not read
- * here; `boundaryViolations` names it. It reads imports the way `closureOf`
- * does, so a spelling those readers miss is missed here too (#3517).
+ * package. A script that is in no row is not read here;
+ * `boundaryViolations` names it. A core command whose script file is missing is
+ * named here as a violation, since no other check names it. It reads imports the way
+ * `closureOf` does, so a spelling those readers miss is missed here too (#3517).
  */
 export function coreClosureViolations(
   root: string,
@@ -270,14 +271,20 @@ export function coreClosureViolations(
   const given = givenAwayFiles(root, table, scripts);
   const coreRow = table.packages[CORE_PACKAGE];
   if (!coreRow) return [`${CORE_PACKAGE}: the boundary table has no row for the core package, so no command was walked`];
+  const missing: string[] = [];
   const entries: Array<[string, string]> = [
     ...coreRow.flatMap((c): Array<[string, string]> => {
       const script = scripts.get(c);
-      return script && existsSync(join(root, script)) ? [[`command ${c}`, script]] : [];
+      if (!script) return [];
+      if (!existsSync(join(root, script))) {
+        missing.push(`${CORE_PACKAGE}: command ${c} names ${script}, which is not on disk, so its closure was not walked`);
+        return [];
+      }
+      return [[`command ${c}`, script]];
     }),
     ...hooks.map((h): [string, string] => [`hook ${h}`, h]),
   ];
-  const out: string[] = [];
+  const out: string[] = [...missing];
   for (const [label, entry] of entries) {
     for (const file of closureOf(root, [entry])) {
       const pkg = given.get(file);

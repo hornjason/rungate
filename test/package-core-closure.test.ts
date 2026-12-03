@@ -125,10 +125,12 @@ describe("SC-2837: the rungate package reaches nothing the table gave away", () 
     });
   });
 
-  test("SC-2837: a core command whose script is not on disk is skipped, not thrown on", () => {
+  test("SC-2837: a core command whose script is not on disk is named, not thrown on", () => {
     withFixture(base, root => {
       const gone = new Map(scripts).set("keep", "scripts/gone.ts");
-      expect(coreClosureViolations(root, table, gone, [])).toEqual([]);
+      expect(coreClosureViolations(root, table, gone, [])).toEqual([
+        "rungate: command keep names scripts/gone.ts, which is not on disk, so its closure was not walked",
+      ]);
     });
   });
 
