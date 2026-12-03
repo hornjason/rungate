@@ -1,0 +1,213 @@
+/**
+ * Package boundaries (ADR-039, SC-2833) — which package owns each published
+ * command, and whether each package carries everything its commands reach.
+ *
+ * `config/package-boundaries.json` names the commands each package owns. A
+ * command is named by its script's basename (`scripts/status-view.ts` is
+ * `status-view`, whichever `rungate <name>` spellings dispatch to it), so the
+ * table and `package.json`'s `files[]` talk about the same thing.
+ *
+ * Two questions, answered by two exports:
+ *
+ * - `boundaryViolations` — is every published command in exactly one package,
+ *   and does every row name a command that is published?
+ * - `packageShipViolations` — does a package's shipped file set contain every
+ *   file its scripts reach? "Reach" is read the way `lib/package-closure.ts`
+ *   reads it: relative imports, module-relative runtime reads and
+ *   instruction paths. The walk below calls those readers; it does not
+ *   re-implement them, so there is one decider for what a file reaches.
+ *
+ * `assembledFiles` is what the build step (SC-2835) will copy into a split-out
+ * package's tarball. It is the closure itself, so on its own it can only be
+ * short through a file the readers cannot see; `packageShipViolations` takes
+ * the shipped set as an argument for exactly that reason, so a test can hand
+ * it a set with a file missing and watch it refuse.
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
+import { dirname, join, relative, resolve } from "path";
+import { CLI_COMMANDS } from "./cli-commands";
+import {
+  CANDIDATE_SUFFIXES,
+  instructionPaths,
+  packageClosureViolations,
+  publishedFiles,
+  readPackageFiles,
+  relativeImports,
+  runtimeReads,
+  unresolvedModuleRelativeJoins,
+} from "./package-closure";
+
+export const BOUNDARY_TABLE_PATH = "config/package-boundaries.json";
+
+/** The package that keeps the name `rungate` and everything not given away. */
+export const CORE_PACKAGE = "rungate";
+
+export interface BoundaryTable {
+  packages: Record<string, string[]>;
+}
+
+const commandOfScript = (script: string): string => script.replace(/^.*\//, "").replace(/\.ts$/, "");
+
+/**
+ * Parse the table. Throws on a missing file, bad JSON or a wrong shape: a
+ * table that cannot be read is not an empty table, and an empty one would
+ * report every command as unowned only by accident of the other check.
+ */
+export function readBoundaryTable(root: string): BoundaryTable {
+  const raw = JSON.parse(readFileSync(join(root, BOUNDARY_TABLE_PATH), "utf-8"));
+  const packages = raw?.packages;
+  if (!packages || typeof packages !== "object" || Array.isArray(packages)) {
+    throw new Error(`${BOUNDARY_TABLE_PATH} has no "packages" object`);
+  }
+  for (const [name, commands] of Object.entries(packages)) {
+    if (!Array.isArray(commands) || commands.some(c => typeof c !== "string")) {
+      throw new Error(`${BOUNDARY_TABLE_PATH}: package "${name}" must be an array of command names`);
+    }
+  }
+  return { packages: packages as Record<string, string[]> };
+}
+
+/** Every command a consumer can run: each published script, and each `rungate <name>` target. */
+export function publishedCommandScripts(root: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const file of readPackageFiles(root)) {
+    if (/^scripts\/[^/]+\.ts$/.test(file)) out.set(commandOfScript(file), file);
+  }
+  for (const cmd of Object.values(CLI_COMMANDS)) {
+    out.set(commandOfScript(cmd.script), cmd.script);
+  }
+  return out;
+}
+
+/** Commands in no package, in two, or named by a row but published nowhere. */
+export function boundaryViolations(published: Iterable<string>, table: BoundaryTable): string[] {
+  const owners = new Map<string, string[]>();
+  for (const [pkg, commands] of Object.entries(table.packages)) {
+    for (const command of commands) owners.set(command, [...(owners.get(command) ?? []), pkg]);
+  }
+  const known = new Set(published);
+  const out: string[] = [];
+  for (const command of known) {
+    const own = owners.get(command) ?? [];
+    if (own.length === 0) out.push(`${command} is published and in no package`);
+  }
+  for (const [command, own] of owners) {
+    // A name repeated inside one package is two rows for one owner, which is
+    // as wrong as two owners: the table is meant to be one line per command.
+    if (own.length > 1) out.push(`${command} is in ${own.length} packages: ${own.join(", ")}`);
+    if (!known.has(command)) out.push(`${command} is in the table (${own.join(", ")}) but is not a published command`);
+  }
+  return out.sort();
+}
+
+function addTree(root: string, rel: string, into: Set<string>): void {
+  for (const entry of readdirSync(join(root, rel))) {
+    const child = `${rel}/${entry}`;
+    if (statSync(join(root, child)).isDirectory()) addTree(root, child, into);
+    else into.add(child);
+  }
+}
+
+/**
+ * The files the given scripts reach: themselves, every relative import that
+ * resolves in the tree, every module-relative runtime read, every instruction
+ * path. A directory read brings in the whole directory.
+ */
+export function closureOf(root: string, scripts: string[]): Set<string> {
+  const seen = new Set<string>();
+  const queue = [...scripts];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
+    const source = readFileSync(join(root, file), "utf-8");
+    const enqueue = (rel: string) => {
+      if (!seen.has(rel)) queue.push(rel);
+    };
+
+    for (const specifier of relativeImports(source)) {
+      const target = resolve(dirname(join(root, file)), specifier);
+      const hit = CANDIDATE_SUFFIXES.map(s => target + s).find(p => existsSync(p) && statSync(p).isFile());
+      if (hit) enqueue(relative(root, hit));
+    }
+    for (const read of runtimeReads(source)) {
+      let dir = dirname(join(root, file));
+      for (let n = 0; n < read.up; n++) dir = dirname(dir);
+      const target = join(dir, ...read.segments);
+      const rel = relative(root, target);
+      if (rel.startsWith("..") || !existsSync(target)) continue;
+      if (statSync(target).isDirectory()) {
+        const files = new Set<string>();
+        addTree(root, rel, files);
+        for (const f of files) enqueue(f);
+      } else enqueue(rel);
+    }
+    for (const { path } of instructionPaths(source)) {
+      if (!existsSync(join(root, path))) continue;
+      if (statSync(join(root, path)).isDirectory()) {
+        const files = new Set<string>();
+        addTree(root, path, files);
+        for (const f of files) enqueue(f);
+      } else enqueue(path);
+    }
+  }
+  return seen;
+}
+
+/** What the build step copies into a split-out package: its scripts and everything they reach. */
+export function assembledFiles(root: string, table: BoundaryTable, pkg: string): Set<string> {
+  const commands = table.packages[pkg];
+  if (!commands) throw new Error(`no package "${pkg}" in ${BOUNDARY_TABLE_PATH}`);
+  const scripts = publishedCommandScripts(root);
+  const owned = commands.map(c => scripts.get(c)).filter((s): s is string => typeof s === "string");
+  return closureOf(root, owned);
+}
+
+/**
+ * Files a package's commands reach that its shipped set lacks, as
+ * `lib/package-closure.ts` reads reach. Unresolvable module-relative paths
+ * are reported too: whether they ship is UNMEASURED, and unmeasured is not
+ * clean.
+ */
+export function packageShipViolations(
+  root: string,
+  table: BoundaryTable,
+  pkg: string,
+  shipped: Set<string>,
+): string[] {
+  const commands = table.packages[pkg] ?? [];
+  const scripts = publishedCommandScripts(root);
+  const out: string[] = [];
+  for (const command of commands) {
+    const script = scripts.get(command);
+    if (!script) continue; // `boundaryViolations` names a row with no command
+    for (const file of closureOf(root, [script])) {
+      if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
+      if (/\.(ts|tsx|mts|js|mjs)$/.test(file)) {
+        for (const expr of unresolvedModuleRelativeJoins(readFileSync(join(root, file), "utf-8"))) {
+          out.push(`${pkg}: ${file} builds ${expr} from its own directory with a non-literal segment — UNMEASURED`);
+        }
+      }
+    }
+  }
+  // The same rule `package.json` is held to, applied to this package's set.
+  if (shipped.size > 0) out.push(...packageClosureViolations(root, shipped).map(v => `${pkg}: ${v}`));
+  return [...new Set(out)].sort();
+}
+
+/** The set each package ships today: core by `files[]`, the others as assembled from the table. */
+export function shippedSet(root: string, table: BoundaryTable, pkg: string): Set<string> {
+  if (pkg === CORE_PACKAGE) return publishedFiles(root, readPackageFiles(root));
+  return assembledFiles(root, table, pkg);
+}
+
+/** Every violation in the table as it stands, for the one test that binds the SC. */
+export function tableViolations(root: string): string[] {
+  const table = readBoundaryTable(root);
+  const out = boundaryViolations(publishedCommandScripts(root).keys(), table);
+  for (const pkg of Object.keys(table.packages)) {
+    out.push(...packageShipViolations(root, table, pkg, shippedSet(root, table, pkg)));
+  }
+  return out;
+}

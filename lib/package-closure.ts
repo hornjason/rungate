@@ -51,7 +51,7 @@ import { join, dirname, relative, resolve } from "path";
 import { stripStringsAndComments } from "./js-top-level-code";
 
 /** Extensions a bare specifier may acquire, in the order a resolver tries. */
-const CANDIDATE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".mjs", ".json", "/index.ts", "/index.js"];
+export const CANDIDATE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".mjs", ".json", "/index.ts", "/index.js"];
 
 const SOURCE_EXT = /\.(ts|tsx|mts|js|mjs)$/;
 

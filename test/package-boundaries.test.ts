@@ -1,0 +1,111 @@
+/**
+ * Covers SC-2833 (SCAFFOLD-DECOMPOSITION-SPEC.md): the boundary table gives
+ * every published command to exactly one package, and a package ships what
+ * its scripts reach.
+ *
+ * What was broken to make each case fail: delete a row (no package), repeat a
+ * row (two packages), remove a reached file from the shipped set (an import
+ * for `worktrees`, a runtime read for `rungate`). The same four are asserted
+ * below as cases, so they are re-run, not described.
+ */
+import { describe, expect, test } from "bun:test";
+import { join } from "path";
+import {
+  assembledFiles,
+  boundaryViolations,
+  closureOf,
+  packageShipViolations,
+  publishedCommandScripts,
+  readBoundaryTable,
+  shippedSet,
+  tableViolations,
+  type BoundaryTable,
+} from "../lib/package-boundaries";
+
+const ROOT = join(import.meta.dir, "..");
+const table = readBoundaryTable(ROOT);
+const published = [...publishedCommandScripts(ROOT).keys()];
+
+const without = (t: BoundaryTable, command: string): BoundaryTable => ({
+  packages: Object.fromEntries(
+    Object.entries(t.packages).map(([p, cs]) => [p, cs.filter(c => c !== command)]),
+  ),
+});
+
+describe("SC-2833: the boundary table", () => {
+  test("SC-2833: the table as committed has no violation", () => {
+    expect(tableViolations(ROOT)).toEqual([]);
+  });
+
+  test("the published commands were read (not an empty set)", () => {
+    expect(published.length).toBeGreaterThan(40);
+    expect(published).toContain("claim-files");
+    expect(published).toContain("status-view"); // `rungate board` dispatches here
+    expect(published).toContain("fleet-view"); // a command whose script is in lib/
+  });
+
+  test("a command in no package is refused, by name", () => {
+    const v = boundaryViolations(published, without(table, "claim-files"));
+    expect(v).toEqual(["claim-files is published and in no package"]);
+  });
+
+  test("a command in two packages is refused, naming both", () => {
+    const two: BoundaryTable = {
+      packages: { ...table.packages, review: [...table.packages.review, "claim-files"] },
+    };
+    expect(boundaryViolations(published, two)).toEqual([
+      "claim-files is in 2 packages: worktrees, review",
+    ]);
+  });
+
+  test("a command repeated inside one package is refused", () => {
+    const dup: BoundaryTable = {
+      packages: { ...table.packages, worktrees: [...table.packages.worktrees, "claim-files"] },
+    };
+    expect(boundaryViolations(published, dup)[0]).toContain("claim-files is in 2 packages");
+  });
+
+  test("a row naming a command nobody publishes is refused", () => {
+    const ghost: BoundaryTable = { packages: { ...table.packages, board: [...table.packages.board, "no-such"] } };
+    expect(boundaryViolations(published, ghost)).toEqual([
+      "no-such is in the table (board) but is not a published command",
+    ]);
+  });
+
+  test("an unreadable or misshapen table throws instead of reading as empty", () => {
+    expect(() => readBoundaryTable(join(ROOT, "test"))).toThrow();
+  });
+});
+
+describe("SC-2833: a package ships what its scripts reach", () => {
+  test("the walk is not vacuous: worktrees reaches its two scripts plus lib files", () => {
+    const files = assembledFiles(ROOT, table, "worktrees");
+    expect(files.has("scripts/claim-files.ts")).toBe(true);
+    expect(files.has("scripts/verify-merge-ref.ts")).toBe(true);
+    expect(files.size).toBeGreaterThan(2);
+  });
+
+  test("a file an import reaches, missing from the shipped set, is refused", () => {
+    const shipped = new Set(assembledFiles(ROOT, table, "worktrees"));
+    const imported = [...shipped].find(f => f.startsWith("lib/")) as string;
+    shipped.delete(imported);
+    const v = packageShipViolations(ROOT, table, "worktrees", shipped);
+    expect(v.some(x => x.includes(`reaches ${imported}, which the package does not ship`))).toBe(true);
+  });
+
+  test("a file a runtime read reaches, missing from the shipped set, is refused", () => {
+    // `create-sc` reads config/matcher-registry.json from its own location.
+    const reached = closureOf(ROOT, ["scripts/create-sc.ts"]);
+    expect(reached.has("config/matcher-registry.json")).toBe(true);
+    const shipped = new Set(shippedSet(ROOT, table, "rungate"));
+    shipped.delete("config/matcher-registry.json");
+    const v = packageShipViolations(ROOT, table, "rungate", shipped);
+    expect(v.some(x => x.includes("config/matcher-registry.json"))).toBe(true);
+  });
+
+  test("every split-out package ships its own closure with no sibling's file missing", () => {
+    for (const pkg of ["worktrees", "review", "board"]) {
+      expect(packageShipViolations(ROOT, table, pkg, assembledFiles(ROOT, table, pkg))).toEqual([]);
+    }
+  });
+});
