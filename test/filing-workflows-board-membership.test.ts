@@ -24,7 +24,7 @@ function stripComment(line: string): string {
   let quote = "";
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (quote) { if (c === quote) quote = ""; continue; }
+    if (quote) { if (c === "\\" && quote === '"') i++; else if (c === quote) quote = ""; continue; }
     if (c === '"' || c === "'") { quote = c; continue; }
     if (c === "#" && line.slice(0, i).trim() === "") return line.slice(0, i); // a line opening with # is all comment
     if (c === "#" && /\s/.test(line[i - 1] ?? "") && (i + 1 === line.length || /\s/.test(line[i + 1]))) return line.slice(0, i);
@@ -117,6 +117,9 @@ describe("#3453: every workflow step this census recognises as a filer (named ru
     // a line opening with '#bunx ...' is a comment too
     const bare: Step = { ...member, run: "#bunx rungate@1 board-init --repo r --write" };
     expect(unmemberedFilings({ j: { steps: [filing, bare] } }, "w.yml")).toEqual(["w.yml: file"]);
+    // an escaped quote inside a double-quoted argument does not close it
+    const escaped: Step = { name: "esc", run: 'bunx rungate@1 plan-issues --decompose "x\\" # y" --repo r --write' };
+    expect(unmemberedFilings({ j: { steps: [escaped] } }, "w.yml")).toEqual(["w.yml: esc"]);
     // the job's own token cannot write a project
     expect(unmemberedFilings({ j: { steps: [filing, { ...member, env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" } }] } }, "w.yml")).toEqual(["w.yml: file"]);
   });
