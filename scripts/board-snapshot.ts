@@ -464,7 +464,7 @@ export function unreadPlanNamesOpenIssue(
 ): boolean {
   const titles = issues.filter(i => i.state === "OPEN" && i.title.trim() !== "").map(i => i.title.trim());
   return unreadable.some(
-    u => u.statusUnmeasured !== undefined || titles.some(t => u.text.replaceAll("`", "").includes(t)),
+    u => u.statusUnmeasured !== undefined || titles.some(t => u.text.replaceAll("\\|", "|").replaceAll("`", "").includes(t)),
   );
 }
 
