@@ -1326,7 +1326,9 @@ describe.skipIf(process.env[MUTANT_GUARD] === "1")(
         const mutantLib = join(dir, "issue-decomposition.ts");
         writeFileSync(
           mutantLib,
-          lib.replace(BINDING, "    const reject = (_why: string): void => {};"),
+          lib
+            .replace(BINDING, "    const reject = (_why: string): void => {};")
+            .replace(/from "\.\/markdown-fence"/g, `from ${JSON.stringify(join(root, "lib", "markdown-fence.ts"))}`),
         );
 
         // ── the mutant suite ───────────────────────────────────────────────

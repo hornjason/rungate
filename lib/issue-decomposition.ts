@@ -33,6 +33,8 @@
 const CRITERION = /\b[A-Z]+(?:-[A-Z]?\d+)+\b/g;
 
 /** AGENTS.md rule 3. Google's distribution: ~90% of changes touch fewer than ten files. */
+import { readFences } from "./markdown-fence";
+
 export const MAX_FILES = 9;
 
 /**
@@ -817,25 +819,19 @@ export function decomposedBody(
  * the heading's index and the index of the next heading (or the end). `null`
  * when there is no such section, or a fence opened and never closed, so the
  * section's extent cannot be told. Import-free like the rest of this module:
- * a test copies it into a scratch directory.
+ * the fence reader is the one shared import (`lib/markdown-fence.ts`).
  */
 function findFilesSection(body: string): { lines: string[]; start: number; end: number } | null {
   const lines = body.split("\n");
-  let fence: string | null = null;
+  // The shared fence reader (#2130); a CR is stripped for the read only.
+  const { roles, unclosedAt } = readFences(lines.map(l => l.replace(/\r$/, "")));
+  // An unclosed fence leaves the section's extent unknown and would swallow every later section.
+  if (unclosedAt !== null) return null;
   let start = -1;
   let end = lines.length;
   for (let i = 0; i < lines.length; i++) {
+    if (roles[i] !== "prose") continue;
     const line = lines[i]!.replace(/\r$/, "");
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence !== null) {
-      // A closing fence is the marker alone: an info string (```ts) opens, never closes.
-      if (m !== null && m[1]![0] === fence[0] && m[1]!.length >= fence.length && line.slice(m[0].length).trim() === "") fence = null;
-      continue;
-    }
-    if (m !== null) {
-      fence = m[1]!;
-      continue;
-    }
     if (start < 0) {
       if (/^#{1,6}\s+Files this will change\s*$/.test(line)) start = i;
     } else if (/^#{1,6}\s+\S/.test(line)) {
@@ -843,8 +839,7 @@ function findFilesSection(body: string): { lines: string[]; start: number; end: 
       break;
     }
   }
-  // An unclosed fence leaves `end` unset and would swallow every later section.
-  if (start < 0 || fence !== null) return null;
+  if (start < 0) return null;
   return { lines, start, end };
 }
 
