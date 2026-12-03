@@ -289,6 +289,11 @@ export function coreClosureViolations(
     for (const file of closureOf(root, [entry])) {
       const pkg = given.get(file);
       if (pkg) out.push(`${CORE_PACKAGE}: ${label} reaches ${file}, which the table gives to ${pkg}`);
+      if (/\.(ts|tsx|mts|js|mjs)$/.test(file)) {
+        for (const expr of unresolvedModuleRelativeJoins(readFileSync(join(root, file), "utf-8"))) {
+          out.push(`${CORE_PACKAGE}: ${file} builds ${expr} from its own directory with a non-literal segment — UNMEASURED`);
+        }
+      }
     }
   }
   return [...new Set(out)].sort();

@@ -139,4 +139,14 @@ describe("SC-2837: the rungate package reaches nothing the table gave away", () 
       expect(coreHooks(root)).toEqual(["hooks/B.hook.ts", "hooks/Sweep.ts"]);
     });
   });
+
+  test("SC-2837: a core script with a non-literal module-relative join is UNMEASURED, as in the other packages", () => {
+    const src = "import { join } from 'node:path';\nexport const p = (n: string) => join(import.meta.dir, '..', n);\n";
+    withFixture({ ...base, "scripts/keep.ts": src }, root => {
+      const out = coreClosureViolations(root, table, scripts, []);
+      expect(out.length).toBe(1);
+      expect(out[0]).toContain("scripts/keep.ts builds");
+      expect(out[0]).toContain("UNMEASURED");
+    });
+  });
 });
