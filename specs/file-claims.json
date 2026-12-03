@@ -1558,6 +1558,18 @@
         "test/package-core-closure.test.ts"
       ],
       "issue": 3475
+    },
+    {
+      "owner": "w/3157-rg-w230",
+      "paths": [
+        "lib/branch-protection.ts",
+        "lib/conformity.ts",
+        "lib/scaffold/human-steps.ts",
+        "test/branch-protection-gate.test.ts",
+        "test/human-steps.test.ts",
+        "test/ai-review-workflow.test.ts"
+      ],
+      "issue": 3157
     }
   ]
 }
