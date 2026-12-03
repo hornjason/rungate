@@ -14,13 +14,14 @@
  *
  * SC-2835: The worktrees package builds from the boundary table and runs claim-files and verify-merge-ref in a directory where no other rungate package is installed (behavioral)
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import { assembledFiles, readBoundaryTable } from "../lib/package-boundaries";
 import { buildPackageFromTable } from "../lib/package-build";
 
+setDefaultTimeout(60_000); // each case shells out to git several times; a loaded machine outruns the 5s default
 const ROOT = resolve(import.meta.dir, "..");
 const scratch = mkdtempSync(join(tmpdir(), "pkg-worktrees-"));
 const OUT = join(scratch, "pkg");

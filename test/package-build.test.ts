@@ -138,6 +138,7 @@ describe("the output directory is emptied, so it is checked first", () => {
       expect(() => refuseUnsafeOutDir(root, bad)).toThrow(/refusing to empty/);
     }
     expect(() => refuseUnsafeOutDir(root, join(root, "dist/p"))).not.toThrow();
+    expect(() => refuseUnsafeOutDir(root, join(dirname(root), "..sibling"))).not.toThrow();
     expect(() => buildPackage(root, TABLE, "p", root)).toThrow(/refusing to empty/);
     expect(existsSync(join(root, "scripts/x.ts"))).toBe(true);
   });
@@ -176,5 +177,11 @@ describe("dispatcherSource", () => {
     const text = dispatcherSource("p", ["b", "a"]);
     expect(text).toContain('["a","b"]');
     expect(text).toContain("GENERATED");
+  });
+
+  test("runs the script path the table resolved, not scripts/<command>.ts", () => {
+    const text = dispatcherSource("p", ["fleet-view"], new Map([["fleet-view", "lib/fleet-view.ts"]]));
+    expect(text).toContain('"fleet-view":"lib/fleet-view.ts"');
+    expect(text).not.toContain("scripts/fleet-view.ts");
   });
 });
