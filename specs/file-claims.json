@@ -1765,16 +1765,6 @@
       "issue": 3542
     },
     {
-      "owner": "w/3548-rg-w258",
-      "paths": [
-        "hooks/IssueCloseGuard.hook.ts",
-        "hooks/lib/close-account.ts",
-        "test/issue-close-guard-fail-closed.test.ts",
-        "test/issue-close-guard-account.test.ts"
-      ],
-      "issue": 3548
-    },
-    {
       "owner": "w/3119-rg-w224",
       "paths": [
         "lib/scaffold/intake-workflow.ts",
