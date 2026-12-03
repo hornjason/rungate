@@ -71,6 +71,8 @@ describe("#3498: pr-wait prints one named terminal state", () => {
     // lint is the only required check and it passed: the red check is not the merge's business
     const b = run({ runs: failing, required: ["lint"], mergeable_state: "clean" });
     expect(b.printed[0]).not.toMatch(/^STATE red/);
+    const c = classify({ pr: { state: "open", merged: false, mergeable_state: "clean", head_sha: "abcdef1", base_ref: "main" }, checks: { test: "failure", lint: "success" }, required: ["lint"], changesRequested: [] }, false);
+    expect(c.state, "a failing check that is not required is not red").toBeNull();
   });
 
   test("closed: closed unmerged is its own state, not a timeout", () => {
@@ -87,7 +89,7 @@ describe("#3498: pr-wait prints one named terminal state", () => {
 
   test("blocked: a timeout with checks pending says so, and a failing read says UNMEASURED", () => {
     const pending = run({ runs: [["test", "in_progress", ""]] }, { maxMin: 5 });
-    expect(pending.printed).toEqual(["STATE blocked: timeout after 5 min with checks still pending"]);
+    expect(pending.printed).toEqual(["STATE blocked: timeout after 5 min: mergeable_state unstable, test pending"]);
     expect(pending.code).toBe(EXIT_BLOCKED);
     const unread = run({ fail: "/check-runs" }, { maxMin: 5 });
     expect(unread.printed).toHaveLength(1);
@@ -112,14 +114,25 @@ describe("#3498: pr-wait prints one named terminal state", () => {
     expect(code).toBe(EXIT_HELD);
   });
 
-  test("a later approval from the same reviewer clears the requested change", () => {
-    const r = run({ runs: green, mergeable_state: "clean", reviews: [["alice", "CHANGES_REQUESTED"], ["alice", "APPROVED"]], state: "closed", merged: true });
-    expect(r.printed[0]).toMatch(/^STATE merged/);
-    const c = classify(
-      { pr: { state: "open", merged: false, mergeable_state: "clean", head_sha: "abcdef1", base_ref: "main" }, checks: { test: "success" }, required: ["test"], changesRequested: [] },
-      false,
-    );
-    expect(c.state).toBeNull();
+  test("reviews reduce oldest-first per reviewer: an approval after a request clears it, a request after an approval holds, a dismissal clears", () => {
+    const hold = (reviews: [string, string][]) => run({ runs: green, mergeable_state: "clean", reviews }, { maxMin: 1 }).printed[0];
+    expect(hold([["alice", "CHANGES_REQUESTED"], ["alice", "APPROVED"]])).toMatch(/^STATE blocked: timeout/);
+    expect(hold([["alice", "CHANGES_REQUESTED"], ["alice", "DISMISSED"]])).toMatch(/^STATE blocked: timeout/);
+    expect(hold([["alice", "APPROVED"], ["alice", "CHANGES_REQUESTED"]])).toBe("STATE held-by-review: changes requested by alice");
+    expect(hold([["alice", "CHANGES_REQUESTED"], ["bob", "APPROVED"]])).toBe("STATE held-by-review: changes requested by alice");
+  });
+
+  test("a draft, or a branch behind its base, is blocked at once and says what to do", () => {
+    expect(run({ runs: green, mergeable_state: "draft" }).printed).toEqual(["STATE blocked: the pull request is a draft: mark it ready"]);
+    expect(run({ runs: green, mergeable_state: "behind" }).printed[0]).toMatch(/^STATE blocked: behind main/);
+  });
+
+  test("when the required checks cannot be read, a blocked mergeable_state is not read as a hold", () => {
+    const base = fakeGh({ runs: green, mergeable_state: "blocked" });
+    const gh: Gh = args => (/\/(rules\/)?branches\//.test(args.find(a => a.startsWith("repos/")) ?? "") ? { status: 1, out: "", err: "403" } : base(args));
+    const { printed } = run({}, { gh, maxMin: 1 });
+    expect(printed[0]).toContain("required checks unreadable so a hold could not be read");
+    expect(printed[0]).toMatch(/^STATE blocked: timeout/);
   });
 
   test("100+ check runs are read through every page, not the first", () => {

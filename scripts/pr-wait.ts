@@ -15,13 +15,15 @@
  * Output: one line, `STATE <state>: <reason>`, where the state is one of
  *
  *   merged           exit 0   the pull request merged
- *   red              exit 1   a required check failed (named): fix, push, pin again
+ *   red              exit 1   a required check failed (named; any check when none is
+ *                             required): fix, push, pin again
  *   closed           exit 2   closed without merging
  *   blocked          exit 3   cannot merge until you act (a conflict), or the wait
- *                             could not be measured (timeout, unreadable): the
- *                             reason says which
+ *                             could not be measured (draft, behind its base, timeout,
+ *                             unreadable): the reason says which
  *   held-by-review   exit 4   every check passed and the merge still waits: an
- *                             unresolved review thread, or a requested change
+ *                             unresolved review thread, a missing approval, or a
+ *                             requested change
  *
  * REST only (the GraphQL bucket is shared across sessions), paginated, so 100+
  * check runs are read in full. REST cannot list review threads, so a thread
@@ -54,6 +56,8 @@ export interface Reading {
   checks: Record<string, string>;
   /** Required check names; empty when none are set or they were unreadable. */
   required: string[];
+  /** True when both required-check reads failed: `required` then says nothing, and a hold read from `mergeable_state` cannot be trusted. */
+  requiredUnreadable?: boolean;
   /** Login of every reviewer whose latest review requests changes. */
   changesRequested: string[];
 }
@@ -70,7 +74,9 @@ export function classify(r: Reading, heldBefore: boolean): { state: State; reaso
   if (green && r.changesRequested.length) {
     return { state: "held-by-review", reason: `changes requested by ${r.changesRequested.join(", ")}`, held: true };
   }
-  const blockedNow = green && r.pr.mergeable_state === "blocked";
+  if (r.pr.mergeable_state === "draft") return { state: "blocked", reason: "the pull request is a draft: mark it ready", held: false };
+  if (green && r.pr.mergeable_state === "behind") return { state: "blocked", reason: `behind ${r.pr.base_ref} and the branch must be up to date: update it`, held: false };
+  const blockedNow = green && r.pr.mergeable_state === "blocked" && !r.requiredUnreadable;
   if (blockedNow && heldBefore) {
     return { state: "held-by-review", reason: "every check passed, mergeable_state blocked: an unresolved review thread or a missing approval", held: true };
   }
@@ -105,13 +111,14 @@ export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: 
   const rules = get([`repos/${repo}/rules/branches/${j.base.ref}`, "--jq", `[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context][]`]);
   const names = (r: { status: number; out: string }) => (r.status === 0 ? r.out.split("\n").filter(Boolean) : []);
   const required = [...new Set([...names(classic), ...names(rules)])];
+  const requiredUnreadable = classic.status !== 0 && rules.status !== 0;
 
   const rv = lines([`repos/${repo}/pulls/${pr}/reviews?per_page=100`], `.[] | [.user.login, .state] | @tsv`);
   if ("err" in rv) return { unreadable: `reviews: ${rv.err}` };
   const latest = new Map<string, string>();
   for (const [u, s] of rv.rows) if (s !== "COMMENTED" && s !== "PENDING") latest.set(u, s); // the API lists oldest first
   const changesRequested = [...latest].filter(([, s]) => s === "CHANGES_REQUESTED").map(([u]) => u);
-  return { pr: { state: j.state, merged: j.merged, mergeable_state: j.mergeable_state, head_sha: head, base_ref: j.base.ref }, checks, required, changesRequested };
+  return { pr: { state: j.state, merged: j.merged, mergeable_state: j.mergeable_state, head_sha: head, base_ref: j.base.ref }, checks, required, requiredUnreadable, changesRequested };
 }
 
 export interface Io { gh: Gh; now: () => number; sleep: (ms: number) => void; print: (line: string) => void }
@@ -126,17 +133,19 @@ export function wait(o: { repo: string; pr: number; maxMin: number }, io: Io): n
   let held = false;
   let interval = 30_000;
   let lastErr = "";
+  let last: Reading | null = null;
   for (;;) {
     const r = read(o.repo, o.pr, io.gh);
     if ("unreadable" in r) lastErr = r.unreadable;
     else {
       lastErr = "";
+      last = r;
       const v = classify(r, held);
       held = v.held;
       if (v.state) return say(v.state, v.reason);
     }
     if (io.now() >= deadline) {
-      return say("blocked", lastErr ? `UNMEASURED at the ${o.maxMin} min deadline, last read failed: ${lastErr}` : `timeout after ${o.maxMin} min with checks still pending`);
+      return say("blocked", lastErr ? `UNMEASURED at the ${o.maxMin} min deadline, last read failed: ${lastErr}` : `timeout after ${o.maxMin} min: ${last ? `mergeable_state ${last.pr.mergeable_state}, ${Object.entries(last.checks).filter(([, v]) => !PASS.includes(v)).map(([n, v]) => `${n} ${v}`).join(", ") || "no check pending"}${last.requiredUnreadable ? ", required checks unreadable so a hold could not be read" : ""}` : "nothing read"}`);
     }
     io.sleep(Math.min(interval, deadline - io.now()));
     interval = Math.min(interval * 2, 120_000);
@@ -163,7 +172,7 @@ if (import.meta.main) {
     process.exit(64);
   }
   const gh: Gh = args => {
-    const r = Bun.spawnSync(["gh", ...args]);
+    const r = Bun.spawnSync(["gh", ...args], { timeout: 120_000 }); // one hung call must not outlive --max-min
     return { status: r.exitCode ?? 1, out: r.stdout.toString(), err: r.stderr.toString() };
   };
   process.exit(wait(o, { gh, now: Date.now, sleep: ms => Bun.sleepSync(Math.max(0, ms)), print: l => console.log(l) }));
