@@ -400,7 +400,9 @@ export function reachOf(source: string): Reach {
     } else if ((n.type === "ForOfStatement" || n.type === "ForInStatement") && node(n.right)) {
       const left = node(n.left);
       if (left?.type === "VariableDeclaration") {
-        for (const name of patternNames(((left.declarations ?? []) as AstNode[])[0]?.id)) push(carriedDerived, keyIn(n, name), node(n.right) as AstNode);
+        // A `var` binds in the enclosing function, a `let`/`const` under the loop.
+        const home = left.kind === "var" ? functionScope(n) : n;
+        for (const name of patternNames(((left.declarations ?? []) as AstNode[])[0]?.id)) push(carriedDerived, keyIn(home, name), node(n.right) as AstNode);
       } else {
         for (const id of identifiersOf(left)) push(carriedDerived, keyOfRef(id), node(n.right) as AstNode);
       }
@@ -495,6 +497,8 @@ export function reachOf(source: string): Reach {
           if (base.kind !== "url") return UNKNOWN;
           const rel = evaluate(args[0]);
           if (rel.kind !== "str") return { kind: "unknown" };
+          // A root-relative or scheme-absolute string leaves the module's directory: not a location this reader models.
+          if (rel.value.startsWith("/") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rel.value)) return { kind: "unknown" };
           return { kind: "dir", ...fold({ up: 0, segments: [] }, [rel.value]) };
         }
         return UNKNOWN;
@@ -629,7 +633,32 @@ export function reachOf(source: string): Reach {
 
   const kindMemo = new Map<AstNode, Kind>();
   const nameKindMemo = new Map<string, Kind>();
-  const inProgress = new Set<string>();
+  // Names and nodes being computed, innermost last. A cycle cut at an OUTER frame makes every frame inside it
+  // provisional: its "none" was computed without the outer frame's answer, so it must not be remembered (#3554 review).
+  const frames: unknown[] = [];
+  const frameAt = new Map<unknown, number>();
+  let lowestCut = Infinity;
+  const enter = (id: unknown): boolean => {
+    const at = frameAt.get(id);
+    if (at !== undefined) {
+      lowestCut = Math.min(lowestCut, at);
+      return false;
+    }
+    frameAt.set(id, frames.length);
+    frames.push(id);
+    return true;
+  };
+  /** Leave the frame; true when what it computed is final, false when it leaned on an outer frame's cut. */
+  const leave = (id: unknown): boolean => {
+    const at = frames.length - 1;
+    frames.pop();
+    frameAt.delete(id);
+    if (lowestCut >= at) {
+      lowestCut = Infinity;
+      return true;
+    }
+    return false;
+  };
 
   /** What a name holds: any initialiser, default or reassignment it carries, in any scope (over-approximated on purpose). */
   function nameKind(ref: AstNode): Kind {
@@ -637,8 +666,7 @@ export function reachOf(source: string): Reach {
     const key = keyOfRef(ref);
     const memo = nameKindMemo.get(key);
     if (memo !== undefined) return memo;
-    if (inProgress.has(key)) return "none";
-    inProgress.add(key);
+    if (!enter(key)) return "none";
     let k: Kind = "none";
     const sole = !bindings.has(name) ? soleConst(key) : undefined;
     const evaluated = sole ? evaluate(ref) : UNKNOWN;
@@ -653,8 +681,7 @@ export function reachOf(source: string): Reach {
       // Destructured or iterated: derived from whatever it came from, never a location this reader evaluated.
       for (const init of carriedDerived.get(key) ?? []) if (kind(init) !== "none") k = "open";
     }
-    inProgress.delete(key);
-    nameKindMemo.set(key, k);
+    if (leave(key)) nameKindMemo.set(key, k);
     return k;
   }
 
@@ -662,9 +689,9 @@ export function reachOf(source: string): Reach {
     if (!n) return "none";
     const memo = kindMemo.get(n);
     if (memo !== undefined) return memo;
-    kindMemo.set(n, "none"); // a cycle through a name ends here
+    if (!enter(n)) return "none"; // a cycle through a name ends here
     const k = computeKind(n);
-    kindMemo.set(n, k);
+    if (leave(n)) kindMemo.set(n, k);
     return k;
   }
 
@@ -860,7 +887,8 @@ export function reachOf(source: string): Reach {
       const fn = recognised(n);
       if (v.kind === "dir") {
         // `join(<module dir>, "..")` with nothing below is the find-the-root idiom, not a read of a file.
-        if ((fn === "join" || fn === "resolve") && v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
+        // A `dirname` of an anchored join names the directory above it, and that directory is read from.
+        if ((fn === "join" || fn === "resolve" || fn === "dirname") && v.segments.length > 0) out.reads.push({ expression: text(n), up: v.up, segments: v.segments });
       } else if (v.kind !== "file" && v.kind !== "url" && !args.some(containsReported)) {
         report(n, "has an argument derived from this module's directory that is not a proven literal");
       }

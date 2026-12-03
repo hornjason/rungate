@@ -263,7 +263,7 @@ function unacknowledged(root: string, unproven: { file: string; what: string }[]
   const seen = new Map<string, number>();
   const out: { file: string; what: string }[] = [];
   for (const { u, v } of lines) {
-    // The acknowledged ones come first in `lines`, so the unacknowledged are the last `remaining` of each text.
+    // `withoutAcknowledged` consumes the first occurrences of each text in `lines` order, so the unacknowledged ones are the last `remaining` of that text.
     const nth = (seen.get(v) ?? 0) + 1;
     seen.set(v, nth);
     if (nth > (total.get(v) ?? 0) - (remaining.get(v) ?? 0)) out.push(u);

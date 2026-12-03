@@ -1162,6 +1162,12 @@ describe("#3539: an anchor-derived value is unproven unless it ends in a proven 
     ["a local console", "const console = { log: readFileSync }; console.log(import.meta.dir);"],
     ["a proven location returned to callers", 'export function p() { return join(import.meta.dir, "x"); }'],
     ["a conditional branch", 'readFileSync(ok ? import.meta.dir + "/a" : "b");'],
+    // Found by ai-review round 2 on #3554.
+    ["a name read through a cycle cut earlier (x = y; y = x + ...)", 'let x = ""; let y = ""; readFileSync(y + "/z"); x = y; y = x + "/a"; x = import.meta.dir; readFileSync(x + "/q");'],
+    ["a cycle between two names, the read seen last", 'let y = import.meta.dir; let x = y; y = x; readFileSync(x + "/secret.json"); readFileSync(y);'],
+    ["a root-relative new URL", 'readFileSync(new URL("/config/matcher-registry.json", import.meta.url));'],
+    ["a scheme-absolute new URL", 'readFileSync(new URL("file:///etc/x", import.meta.url));'],
+    ["a var loop binding over an anchored array", 'for (var f of [join(import.meta.dir, "a")]) { readFileSync(join(f, "x.json")); }'],
   ];
 
   test.each(UNPROVEN)("%s is unproven", (_label, src) => {
@@ -1233,5 +1239,20 @@ describe("#3539: an anchor-derived value is unproven unless it ends in a proven 
     const r = reachOf(HEAD + src);
     expect(r.unproven).toEqual([]);
     expect(r.reads).toHaveLength(reads);
+  });
+
+  test("the directory of an anchored join is a read of that directory (#3554)", () => {
+    const r = reachOf(HEAD + 'readdirSync(dirname(join(import.meta.dir, "scripts", "x.ts")));');
+    expect(r.unproven).toEqual([]);
+    expect(r.reads.map(x => x.segments.join("/"))).toContain("scripts");
+  });
+
+  test("a cycle cut at an outer name is not remembered: each read is judged on its own (#3554)", () => {
+    const one = reachOf(HEAD + 'let x = ""; let y = ""; readFileSync(y + "/z"); x = y; y = x + "/a"; x = import.meta.dir; readFileSync(x + "/q");').unproven;
+    expect(one.some(u => u.includes('y + "/z"')), one.join("\n")).toBe(true);
+    const two = reachOf(HEAD + 'let y = import.meta.dir; let x = y; y = x; readFileSync(x + "/secret.json"); readFileSync(y);').unproven;
+    expect(two.some(u => u.includes("readFileSync(y)")), two.join("\n")).toBe(true);
+    const loop = reachOf(HEAD + 'for (var f of [join(import.meta.dir, "a")]) { readFileSync(join(f, "x.json")); }').unproven;
+    expect(loop.some(u => u.includes("join(f")), loop.join("\n")).toBe(true);
   });
 });
