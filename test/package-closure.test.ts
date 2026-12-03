@@ -1167,6 +1167,8 @@ describe("#3539: an anchor-derived value is unproven unless it ends in a proven 
     ["a cycle between two names, the read seen last", 'let y = import.meta.dir; let x = y; y = x; readFileSync(x + "/secret.json"); readFileSync(y);'],
     ["a root-relative new URL", 'readFileSync(new URL("/config/matcher-registry.json", import.meta.url));'],
     ["a scheme-absolute new URL", 'readFileSync(new URL("file:///etc/x", import.meta.url));'],
+    ["a new URL with a query", 'readFileSync(new URL("./config/r.json?raw", import.meta.url));'],
+    ["a new URL with a percent-escape", 'readFileSync(new URL("./config/r%2Ejson", import.meta.url));'],
     ["a var loop binding over an anchored array", 'for (var f of [join(import.meta.dir, "a")]) { readFileSync(join(f, "x.json")); }'],
   ];
 
@@ -1254,5 +1256,10 @@ describe("#3539: an anchor-derived value is unproven unless it ends in a proven 
     expect(two.some(u => u.includes("readFileSync(y)")), two.join("\n")).toBe(true);
     const loop = reachOf(HEAD + 'for (var f of [join(import.meta.dir, "a")]) { readFileSync(join(f, "x.json")); }').unproven;
     expect(loop.some(u => u.includes("join(f")), loop.join("\n")).toBe(true);
+  });
+
+  test("a join the module declares itself is not path.join (#3554)", () => {
+    const r = reachOf(HEAD.replace("join, ", "") + 'function join(a: string, b: string) { return "/etc/" + b; }\nreadFileSync(join(import.meta.dir, "passwd"));');
+    expect(r.reads).toEqual([]);
   });
 });

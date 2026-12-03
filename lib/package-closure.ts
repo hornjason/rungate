@@ -417,7 +417,9 @@ export function reachOf(source: string): Reach {
     if (callee.type === "Identifier") {
       const b = bindings.get(String(callee.name));
       if (b && (isPathModule(b.module) || isUrlModule(b.module))) return b.imported;
-      return b ? null : UNBOUND_HELPERS.has(String(callee.name)) ? "unbound:" + String(callee.name) : null;
+      // A name the module declares itself (`function join(...)`) is its own helper, not the path function.
+      const own = [...declared.values()].some(names => names.has(String(callee.name)));
+      return b || own ? null : UNBOUND_HELPERS.has(String(callee.name)) ? "unbound:" + String(callee.name) : null;
     }
     if (callee.type === "MemberExpression" && !callee.computed) {
       let obj = node(callee.object);
@@ -498,7 +500,8 @@ export function reachOf(source: string): Reach {
           const rel = evaluate(args[0]);
           if (rel.kind !== "str") return { kind: "unknown" };
           // A root-relative or scheme-absolute string leaves the module's directory: not a location this reader models.
-          if (rel.value.startsWith("/") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rel.value)) return { kind: "unknown" };
+          // A query, fragment or percent-escape names a different file than the string spells.
+          if (rel.value.startsWith("/") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rel.value) || /[?#%\\]/.test(rel.value)) return { kind: "unknown" };
           return { kind: "dir", ...fold({ up: 0, segments: [] }, [rel.value]) };
         }
         return UNKNOWN;
