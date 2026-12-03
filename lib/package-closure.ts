@@ -219,6 +219,8 @@ function fold(base: { up: number; segments: string[] }, parts: string[]): { up: 
   return { up, segments };
 }
 
+const PLAIN_RELATIVE = /^(\.{1,2}|[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*)(\/(\.{1,2}|[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*))*$/;
+
 export function reachOf(source: string): Reach {
   const parsed = parseForReach(source);
   if (!parsed) return { imports: [], reads: [], unproven: ["the source does not parse, so what it reaches is unknown"] };
@@ -499,9 +501,9 @@ export function reachOf(source: string): Reach {
           if (base.kind !== "url") return UNKNOWN;
           const rel = evaluate(args[0]);
           if (rel.kind !== "str") return { kind: "unknown" };
-          // A root-relative or scheme-absolute string leaves the module's directory: not a location this reader models.
-          // A query, fragment or percent-escape names a different file than the string spells.
-          if (rel.value.startsWith("/") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rel.value) || /[?#%\\]/.test(rel.value)) return { kind: "unknown" };
+          // Only a relative path made of plain segment characters is a location this reader evaluates; anything else
+          // (root-relative, a scheme, a query, a fragment, an escape) is not modelled and so is unproven.
+          if (!PLAIN_RELATIVE.test(rel.value)) return { kind: "unknown" };
           return { kind: "dir", ...fold({ up: 0, segments: [] }, [rel.value]) };
         }
         return UNKNOWN;
@@ -679,6 +681,10 @@ export function reachOf(source: string): Reach {
       const held = carried.get(key) ?? [];
       const compound = (x: AstNode) => x.type === "AssignmentExpression" && x.operator !== "=";
       for (const init of held.filter(x => !compound(x))) k = worse(k, kind(init));
+      // `p = p + "/x"`: the right side reads the name it assigns, and the cycle cut at its own frame reads as "none".
+      // Extending what the name already held is derived, exactly as `p += "/x"` is.
+      const mentions = (x: unknown): boolean => isNode(x) && ((x.type === "Identifier" && keyOfRef(x) === key) || Object.values(x).some(v => (Array.isArray(v) ? v.some(mentions) : mentions(v))));
+      if (k !== "none" && held.some(x => !compound(x) && x.type !== "Literal" && mentions(x) && x !== node(ref))) k = "open";
       // `p += "/x"` extends whatever p holds: derived if p held anything of ours, or the right side is.
       for (const init of held.filter(compound)) if (k !== "none" || kind(node(init.right)) !== "none") k = "open";
       // Destructured or iterated: derived from whatever it came from, never a location this reader evaluated.
