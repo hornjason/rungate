@@ -1542,6 +1542,16 @@
       "issue": 3476
     },
     {
+      "owner": "w/3525-rg-w219",
+      "paths": [
+        "evals/pre-pr-review/run.json",
+        "test/pre-pr-review-run.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "specs/file-claims.json"
+      ],
+      "issue": 3525
+    },
+    {
       "owner": "w/3240-rg-w223",
       "paths": [
         "lib/scaffold/ai-review-step.ts",
