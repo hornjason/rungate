@@ -112,7 +112,7 @@ const rendersText = (line: string) =>
  * Departures from CommonMark, inherited and unchanged: setext headings, indented
  * code, list-item containers and lazy-continuation corner cases are not modelled.
  */
-type BlockRole = "blank" | "prose" | "fence" | "code" | "comment" | "html";
+type BlockRole = "blank" | "prose" | "fence" | "fenceEnd" | "code" | "comment" | "html";
 
 interface ReadLine {
   readonly role: BlockRole;
@@ -140,7 +140,7 @@ function htmlStart(line: string, interrupting: boolean): HtmlStart | null {
   const m = /^ {0,3}(<.*)$/.exec(line);
   if (m === null) return null;
   const s = m[1]!;
-  if (s.startsWith("<!--")) return { kind: "comment", end: /-->/ };
+  if (s.startsWith("<!--")) return { kind: "comment", end: /--!?>/ };
   if (/^<(?:script|pre|style|textarea)(?:[ \t>]|$)/i.test(s)) return { kind: "html", end: /<\/(?:script|pre|style|textarea)>/i };
   if (s.startsWith("<?")) return { kind: "html", end: /\?>/ };
   if (s.startsWith("<![CDATA[")) return { kind: "html", end: /\]\]>/ };
@@ -150,9 +150,46 @@ function htmlStart(line: string, interrupting: boolean): HtmlStart | null {
   return null;
 }
 
-/** A line's text without its comments (a complete one is removed; an unclosed `<!--` stays) and tags. */
-const withoutInlineComments = (text: string): string => text.replace(/<!--[\s\S]*?-->/g, "");
-const withoutTags = (text: string): string => withoutInlineComments(text).replace(/<\/?[A-Za-z][^>]*>/g, "");
+/** Where a comment that opened before `from` closes: `-->` or `--!>`, or `null`. */
+function commentEnd(text: string, from: number): { at: number; length: number } | null {
+  const a = text.indexOf("-->", from);
+  const b = text.indexOf("--!>", from);
+  if (a === -1 && b === -1) return null;
+  if (b === -1 || (a !== -1 && a < b)) return { at: a, length: 3 };
+  return { at: b, length: 4 };
+}
+
+/** A line's text without its complete comments; an unclosed `<!--` stays. Read, never emitted as HTML. */
+function withoutInlineComments(text: string): string {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", from);
+    const end = open === -1 ? null : commentEnd(text, open + 4);
+    if (open === -1 || end === null) return out + text.slice(from);
+    out += text.slice(from, open);
+    from = end.at + end.length;
+  }
+}
+
+/** The line without its comments and its tags, for what an HTML block still shows. Read, never emitted as HTML. */
+function withoutTags(text: string): string {
+  const bare = withoutInlineComments(text);
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = bare.indexOf("<", from);
+    const close = open === -1 ? -1 : bare.indexOf(">", open);
+    if (open === -1 || close === -1) return out + bare.slice(from);
+    if (/^<\/?[A-Za-z]/.test(bare.slice(open, open + 3))) {
+      out += bare.slice(from, open);
+      from = close + 1;
+    } else {
+      out += bare.slice(from, open + 1);
+      from = open + 1;
+    }
+  }
+}
 
 /**
  * What ends a paragraph before an inline comment closes: a blank line, an ATX
@@ -197,7 +234,7 @@ function readBlocks(lines: readonly string[]): ReadLine[] {
     if (mode.kind === "fence") {
       if (closesFence(c, mode.open)) {
         mode = { kind: "none" };
-        out.push({ role: "fence", text: "", heading: null });
+        out.push({ role: "fenceEnd", text: "", heading: null });
       } else {
         out.push({ role: "code", text: c, heading: null });
       }
@@ -279,10 +316,10 @@ function readBlocks(lines: readonly string[]): ReadLine[] {
         text += rest;
         break;
       }
-      const close = rest.indexOf("-->", open + 4);
-      if (close !== -1) {
+      const close = commentEnd(rest, open + 4);
+      if (close !== null) {
         text += rest.slice(0, open);
-        rest = rest.slice(close + 3);
+        rest = rest.slice(close.at + close.length);
         continue;
       }
       let found = -1;
@@ -290,10 +327,10 @@ function readBlocks(lines: readonly string[]): ReadLine[] {
       for (let j = at + 1; j < lines.length; j++) {
         const probe = quoted ? unquote(lines[j]!) : lines[j]!;
         if (endsParagraph(probe)) break;
-        const k = probe.indexOf("-->");
-        if (k !== -1) {
+        const k = commentEnd(probe, 0);
+        if (k !== null) {
           found = j;
-          tail = probe.slice(k + 3);
+          tail = probe.slice(k.at + k.length);
           break;
         }
       }
@@ -318,14 +355,10 @@ function readBlocks(lines: readonly string[]): ReadLine[] {
 /** Each fenced block's content lines, in order. An unclosed fence runs to the end, as a renderer shows it. */
 function fencedContents(lines: readonly ReadLine[]): string[][] {
   const blocks: string[][] = [];
-  let open = false;
   for (const line of lines) {
-    if (line.role === "fence") {
-      if (!open) blocks.push([]);
-      open = !open;
-    } else if (line.role === "code") {
-      blocks[blocks.length - 1]!.push(line.text);
-    }
+    // `fence` always opens a block, so a fence a quote's end cut short cannot flip a later one's parity.
+    if (line.role === "fence") blocks.push([]);
+    else if (line.role === "code") blocks[blocks.length - 1]!.push(line.text);
   }
   return blocks;
 }
@@ -356,7 +389,7 @@ function showsReview(lines: readonly ReadLine[]): boolean {
       if (next.heading !== null) continue;
       if (next.role === "code") {
         if (next.text.trim() !== "") return true;
-      } else if (next.role !== "blank" && next.role !== "fence" && next.text.trim() !== "" && rendersText(next.text)) {
+      } else if (next.role !== "blank" && next.role !== "fence" && next.role !== "fenceEnd" && next.text.trim() !== "" && rendersText(next.text)) {
         return true;
       }
     }

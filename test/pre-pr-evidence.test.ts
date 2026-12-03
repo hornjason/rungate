@@ -212,6 +212,13 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: `Fixes #9\n\n<details>\n\n${BLOCK}</details>\n${REVIEWED}` })).toEqual([]);
   });
 
+  test("a fence the end of its quote cut short does not flip the next block's open and close (#3267)", () => {
+    const body = `Fixes #9\n\n> ${FENCE}\n> x\n\n${FENCE}\n$ bun test test/pre-pr-evidence.test.ts\n${FENCE}\n${REVIEWED}`;
+    expect(named({ body })).toEqual([A1]);
+    // a comment closed by `--!>` is a comment, as CommonMark reads it
+    expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here --!>\n") })).toEqual([A2]);
+  });
+
   test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n[//]: # (paste the findings here)\n") })).toEqual([A2]);
     expect(named({ body: withReview("## Pre-PR review\n\n-\n\n>\n\n1.\n") })).toEqual([A2]);
