@@ -157,7 +157,7 @@ if (!parsed.ok) {
 // generated step is moving out of the checkout (#2664), and from any other
 // directory the working directory holds no cited line, so a restated finding
 // would be posted again.
-const { gate: suppress, lineTextFor } = productionSuppression(
+const { gate: suppress, lineTextFor, linesOf } = productionSuppression(
   process.env[AI_REVIEW_THREADS_PATH_VAR],
   suppressionCheckoutRoot(),
 );
@@ -166,6 +166,10 @@ const reading = readAiReviewFindingsFile(
   parsed.findings,
   readAiReviewChangedFiles(parsed.changed),
   suppress,
+  // CRC-B4 (#3546): the same cited lines the adjudicator reads, so a finding it
+  // demotes opens no thread here. This step runs first, so it forms the decision
+  // itself from the same inputs.
+  linesOf,
 );
 
 const client = createGitHubClient();

@@ -64,7 +64,7 @@ describe("CRC-B4 pre-check: a finding whose cited identifier is absent at the he
     expect(r.identifierAbsentReported).toEqual([]);
   });
 
-  test("removed, renamed or omitted code cites its absent name by design: it blocks whatever the wording", () => {
+  test("without a base reader, removed, renamed or omitted code cites its absent name by design: it blocks whatever the wording", () => {
     for (const summary of [
       "the export route no longer enforces the admin role check",
       "verifyToken compares nothing against the clock, so expired tokens authenticate",
@@ -138,6 +138,321 @@ describe("CRC-B4 pre-check: the scope line counts the reading", () => {
   test("the line names how many findings the pre-check recorded", async () => {
     const { aiReviewScopeLine } = await import("../lib/scaffold/ai-review-findings");
     const r = readAiReviewFindings(payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]), undefined as never, null, head);
-    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head (recorded, still blocking): 1");
+    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head: 1, of which absent at the base too and demoted: 0");
+  });
+});
+
+/**
+ * CRC-B4's deciding half (#3546): a finding whose cited identifiers are absent
+ * at the reviewed head AND at the base ref is demoted. Two mechanical readings
+ * that agree, which is the `VERIFIER_DEMOTE_QUORUM` floor met by readings and
+ * not by model votes. The base is read from a ref the branch cannot write, so
+ * "this pull request removed it" stays blocking.
+ */
+const BASE_TEXT = ["export const TRIGGER_NAME = \"ai-review\";", "export const WORKFLOW_NAME = \"ai-review\";"];
+const baseWith = (lines: readonly string[] | null): CitedLines => {
+  const reader = ((file: string) => head(file)) as CitedLines;
+  reader.atBase = file => (file === FILE ? lines : null);
+  reader.revisions = { head: "aaaa111", base: "bbbb222" };
+  return reader;
+};
+
+describe("CRC-B4 deciding half: absent at head and at base demotes", () => {
+  test("witness: TRIGGER_NAME is in neither tree, so the finding is ledgered as a would-be demotion and STILL blocks", () => {
+    const r = readAiReviewFindings(
+      payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
+      undefined as never,
+      null,
+      baseWith(["export const WORKFLOW_NAME = \"ai-review\";"]),
+    );
+    expect(r.blockingReported).toHaveLength(1);
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.reported).toHaveLength(1);
+    expect(r.identifierDemotedReported).toEqual([]);
+    expect(r.identifierDemotions).toHaveLength(1);
+    const d = r.identifierDemotions![0];
+    expect(d.file).toBe(FILE);
+    expect(d.head).toBe("aaaa111");
+    expect(d.base).toBe("bbbb222");
+    expect(d.headCounts).toEqual({ TRIGGER_NAME: 0 });
+    expect(d.baseCounts).toEqual({ TRIGGER_NAME: 0 });
+  });
+
+  test("the name was in the base: this pull request removed it, so the finding still blocks", () => {
+    const r = readAiReviewFindings(
+      payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
+      undefined as never,
+      null,
+      baseWith(BASE_TEXT),
+    );
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.blockingReported).toHaveLength(1);
+    expect(r.identifierDemotedReported).toEqual([]);
+  });
+
+  test("a base that could not be read keeps the finding blocking and says UNMEASURED", () => {
+    for (const unreadable of [null, undefined]) {
+      const reader = ((file: string) => head(file)) as CitedLines;
+      if (unreadable === null) reader.atBase = () => null;
+      const r = readAiReviewFindings(
+        payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
+        undefined as never,
+        null,
+        reader,
+      );
+      expect(r.outcome).toBe("BLOCKED");
+      expect(r.identifierDemotedReported).toEqual([]);
+      expect(r.detail.join("\n")).toContain("base");
+    }
+  });
+
+  test("one name present at the base is enough to keep it blocking", () => {
+    const r = readAiReviewFindings(
+      payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME", "NEVER_EXISTED"] })]),
+      undefined as never,
+      null,
+      baseWith(BASE_TEXT),
+    );
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.identifierDemotedReported).toEqual([]);
+  });
+
+  test("the floor is the jury's demotion floor: two readings, both unanimous", async () => {
+    const { IDENTIFIER_DEMOTE_READINGS } = await import("../lib/scaffold/ai-review-findings");
+    const { VERIFIER_DEMOTE_QUORUM } = await import("../lib/finding-jury");
+    expect(IDENTIFIER_DEMOTE_READINGS).toBe(VERIFIER_DEMOTE_QUORUM);
+  });
+});
+
+describe("CRC-B4 deciding half: a would-be demotion still gets its thread", () => {
+  test("reviewThreadPlan posts a thread whether or not the name is at base", async () => {
+    const { reviewThreadPlan } = await import("../lib/scaffold/ai-review-findings");
+    const demoted = readAiReviewFindings(
+      payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
+      undefined as never,
+      null,
+      baseWith(["x"]),
+    );
+    expect(reviewThreadPlan(demoted).requests).toHaveLength(1);
+    const kept = readAiReviewFindings(
+      payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
+      undefined as never,
+      null,
+      baseWith(BASE_TEXT),
+    );
+    expect(reviewThreadPlan(kept).requests).toHaveLength(1);
+  });
+
+  test("the poster command hands the reader the same cited lines the adjudicator gets", async () => {
+    const src = await Bun.file(new URL("../scripts/ai-review-threads.ts", import.meta.url)).text();
+    expect(/readAiReviewFindingsFile\([\s\S]{0,700}?linesOf/.test(src)).toBe(true);
+  });
+});
+
+describe("CRC-B4 deciding half: the base is read from a ref, not from the checkout", () => {
+  test("a name the branch deleted is found at the base ref; a file the branch added has no base", async () => {
+    const { baseRefLineReader } = await import("../lib/ai-review-suppression");
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { spawnSync } = await import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "crc-b4-base-"));
+    try {
+      const git = (...a: string[]) => {
+        // late-env-ok: git reads no CLAUDE_CODE_SESSION_ID, and its config comes entirely from the -c flags below.
+        const r = spawnSync("git", ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...a], { encoding: "utf-8" });
+        if (r.status !== 0) throw new Error(r.stderr);
+        return r.stdout.trim();
+      };
+      git("init", "-q", "-b", "main");
+      mkdirSync(join(dir, "lib"));
+      writeFileSync(join(dir, FILE), BASE_TEXT.join("\n"));
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      const baseSha = git("rev-parse", "HEAD");
+      git("update-ref", "refs/remotes/origin/main", baseSha);
+      git("checkout", "-qb", "branch");
+      writeFileSync(join(dir, FILE), "export const WORKFLOW_NAME = 1;\n");
+      writeFileSync(join(dir, "lib/added.ts"), "export const ADDED = 1;\n");
+      git("add", "-A");
+      git("commit", "-qm", "branch");
+      const reader = baseRefLineReader(dir, "main");
+      expect(reader.revisions.base).toBe(baseSha);
+      expect(reader.revisions.head).toBe(git("rev-parse", "HEAD"));
+      expect(reader.linesOf(FILE)!.join("\n")).toContain("TRIGGER_NAME");
+      expect(reader.linesOf("lib/added.ts")).toBeNull();
+      expect(reader.linesOf("../etc/passwd")).toBeNull();
+      expect(baseRefLineReader(dir, "no-such-branch").linesOf(FILE)).toBeNull();
+      expect(baseRefLineReader(dir, "").linesOf(FILE)).toBeNull();
+      expect(baseRefLineReader(dir, "--upload-pack=x").linesOf(FILE)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+});
+
+describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time", () => {
+  test("the row names the identifier, head, base and counts, and carries two votes at the floor", async () => {
+    const { identifierDemotionLedgerRow } = await import("../lib/ai-review-jury");
+    const { demotionReading } = await import("../lib/finding-jury");
+    const r = readAiReviewFindings(
+      payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
+      undefined as never,
+      null,
+      baseWith(["x"]),
+    );
+    const prior = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = "crc-b4-test-session";
+    let row: ReturnType<typeof identifierDemotionLedgerRow>;
+    try {
+      row = identifierDemotionLedgerRow(r.identifierDemotions![0], "2026-12-03T14:00:00.000Z", 0);
+    } finally {
+      if (prior === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = prior;
+    }
+    expect(row.identifierDemotion).toEqual({
+      file: FILE,
+      head: "aaaa111",
+      base: "bbbb222",
+      headCounts: { TRIGGER_NAME: 0 },
+      baseCounts: { TRIGGER_NAME: 0 },
+    });
+    expect(row.withheldBy).toBeNull(); // it reached a reader
+    expect(row.key).toContain("/d0");
+    expect(row.emitted).toBe(true);
+    expect(row.disposition).toBe("COMMENT"); // the finding still blocks, so no DROP
+    expect(row.jury!.ballot.map(v => v.real)).toEqual([false, false]);
+    expect(demotionReading(row.jury!.ballot, { groupSize: 2 }).demote).toBe(true);
+  });
+
+  test("main hands each would-be demotion to the recorder before it returns, and the finding still blocks", async () => {
+    const { main } = await import("../lib/scaffold/ai-review-findings");
+    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "crc-b4-main-"));
+    const seen: string[] = [];
+    const log = console.log;
+    console.log = () => {};
+    try {
+      const path = join(dir, "findings.json");
+      writeFileSync(path, payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]));
+      const code = main([path], null, null, baseWith(["x"]), undefined, null, null, null, ds => {
+        seen.push(...ds.map(d => d.file));
+        return [];
+      });
+      expect(code).not.toBe(0); // the finding still blocks
+      expect(seen).toEqual([FILE]);
+    } finally {
+      console.log = log;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+
+describe("CRC-B4 deciding half: what the base and head readers refuse", () => {
+  const mk = async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { spawnSync } = await import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "crc-b4-refs-"));
+    const git = (...a: string[]) => {
+      // late-env-ok: git reads no CLAUDE_CODE_SESSION_ID, and its config comes entirely from the -c flags below.
+      const r = spawnSync("git", ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(r.stderr);
+      return r.stdout.trim();
+    };
+    return { dir, git, mkdirSync, writeFileSync, symlinkSync, join };
+  };
+
+  test("a symlink at the base is not a file: its target's name is not the file's text", async () => {
+    const { baseRefLineReader } = await import("../lib/ai-review-suppression");
+    const { rmSync } = await import("node:fs");
+    const { dir, git, mkdirSync, writeFileSync, symlinkSync, join } = await mk();
+    try {
+      git("init", "-q", "-b", "main");
+      mkdirSync(join(dir, "lib"));
+      writeFileSync(join(dir, "lib/b.ts"), "export const legacyFoo = 1;\n");
+      symlinkSync("b.ts", join(dir, "lib/a.ts"));
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      const reader = baseRefLineReader(dir, "main");
+      expect(reader.linesOf("lib/b.ts")!.join("\n")).toContain("legacyFoo");
+      expect(reader.linesOf("lib/a.ts")).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("the head is read from the commit, so a rewrite of the working tree changes nothing; the base is the merge's first parent", async () => {
+    const { baseRefLineReader } = await import("../lib/ai-review-suppression");
+    const { rmSync } = await import("node:fs");
+    const { dir, git, mkdirSync, writeFileSync, join } = await mk();
+    try {
+      git("init", "-q", "-b", "main");
+      mkdirSync(join(dir, "lib"));
+      writeFileSync(join(dir, FILE), "export const TRIGGER_NAME = 1;\n");
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      const built = git("rev-parse", "HEAD");
+      git("checkout", "-qb", "feature");
+      writeFileSync(join(dir, FILE), "export const OTHER = 1;\n");
+      git("commit", "-qam", "feature");
+      // the merge ref GitHub builds: first parent the base, second the pull request
+      git("checkout", "-q", "main");
+      git("merge", "-q", "--no-ff", "-m", "merge ref", "feature");
+      // the base branch moves on AFTER the merge was built, and also drops the name
+      git("checkout", "-qb", "moved", built);
+      writeFileSync(join(dir, FILE), "export const MOVED = 1;\n");
+      git("commit", "-qam", "moved");
+      git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      git("checkout", "-q", "main");
+      const reader = baseRefLineReader(dir, "main");
+      writeFileSync(join(dir, FILE), "export const TRIGGER_NAME = 'written after the commit';\n");
+      expect(reader.revisions.base).toBe(built);
+      expect(reader.linesOf(FILE)!.join("\n")).toContain("TRIGGER_NAME");
+      expect(reader.headLinesOf(FILE)!.join("\n")).not.toContain("TRIGGER_NAME");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("productionSuppression binds the base reader from GITHUB_BASE_REF and from nothing else", async () => {
+    const { productionSuppression } = await import("../lib/ai-review-suppression");
+    const { rmSync } = await import("node:fs");
+    const { dir, git, mkdirSync, writeFileSync, join } = await mk();
+    try {
+      git("init", "-q", "-b", "main");
+      mkdirSync(join(dir, "lib"));
+      writeFileSync(join(dir, FILE), "export const TRIGGER_NAME = 1;\n");
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      const named = productionSuppression(undefined, dir, { GITHUB_BASE_REF: "main" }).linesOf;
+      expect(named.atBase!(FILE)!.join("\n")).toContain("TRIGGER_NAME");
+      expect(named.revisions!.base).toBe(git("rev-parse", "HEAD"));
+      const none = productionSuppression(undefined, dir, {}).linesOf;
+      expect(none.atBase!(FILE)).toBeNull();
+      expect(none.revisions!.base).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+});
+
+describe("CRC-B4 deciding half: an UNMEASURED round records no demotion", () => {
+  test("a demotable finding beside an unreadable one reaches no ledger row", () => {
+    const r = readAiReviewFindings(
+      payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] }), "not a finding object" as never]),
+      undefined as never,
+      null,
+      baseWith(["x"]),
+    );
+    expect(r.outcome).toBe("UNMEASURED");
+    expect(r.identifierDemotions).toEqual([]);
+    expect(r.identifierDemotedReported).toEqual([]);
   });
 });
