@@ -1575,6 +1575,25 @@
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
       ],
       "issue": 3517
+    },
+    {
+      "owner": "w/3539-rg-w232",
+      "paths": [
+        "lib/package-closure.ts",
+        "lib/text-path-scan.ts",
+        "lib/text-dependents.ts",
+        "lib/affected-tests.ts",
+        "lib/package-boundaries.ts",
+        "test/package-closure.test.ts",
+        "test/package-boundaries.test.ts",
+        "test/package-dispatch.test.ts",
+        "test/publish-window.test.ts",
+        "config/package-closure-acknowledged.json",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/behavioral-unmeasured-census.test.ts"
+      ],
+      "issue": 3539
     }
   ]
 }
