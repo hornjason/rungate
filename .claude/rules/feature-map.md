@@ -2,7 +2,7 @@
 description: The feature map — what a consumer's adapter writes, and what rungate derives from it
 paths:
   - "feature-manifest.json"
-generated-sha: 7fbd9f427ed52d5a
+generated-sha: f1ea581ce03d0f9d
 ---
 
 ## The adapter writes the manifest; rungate never guesses
@@ -29,8 +29,8 @@ what the code declares.
    imports. Every file, page and route a feature or the `shared` block names
    must exist in the tree.
 5. A page, route or source file (code, not a data source) declared by no feature must be listed under
-   `shared`. The conformity suite reports each one it finds declared by no
-   feature and not marked shared. Today that is a report, and it becomes a refusal
+   `shared`. The conformity suite reports each one it finds
+   declared by no feature and not marked shared. Today that is a report, and it becomes a refusal
    once a project's report is empty (ADR-028, decision 4).
 
 A project with no `feature-manifest.json` has not adopted the map, and nothing

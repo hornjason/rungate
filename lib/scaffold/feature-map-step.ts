@@ -39,7 +39,7 @@ export const FEATURE_MAP_CONTRACT_PHRASES: readonly string[] = [
   "spelling and key order do not matter",
   "within 30 seconds",
   "entryFiles",
-  "declared by no feature",
+  "declared by no feature and not marked shared",
   "never guesses",
   "bunx rungate feature-map",
 ];
@@ -76,8 +76,8 @@ what the code declares.
    imports. Every file, page and route a feature or the \`shared\` block names
    must exist in the tree.
 5. A page, route or source file (code, not a data source) declared by no feature must be listed under
-   \`shared\`. The conformity suite reports each one it finds declared by no
-   feature and not marked shared. Today that is a report, and it becomes a refusal
+   \`shared\`. The conformity suite reports each one it finds
+   declared by no feature and not marked shared. Today that is a report, and it becomes a refusal
    once a project's report is empty (ADR-028, decision 4).
 
 A project with no \`${FEATURE_MAP_MANIFEST_PATH}\` has not adopted the map, and nothing

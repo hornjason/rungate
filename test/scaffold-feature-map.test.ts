@@ -30,6 +30,15 @@ describe("SC-2817: the scaffold ships the feature-map command and a rule that st
     expect(rule!.content).toContain(FEATURE_MAP_MANIFEST_PATH);
   });
 
+  test("clause 5 states the condition the conformity check applies, and not its inverse", () => {
+    const conformity = readFileSync(join(ROOT, "lib", "conformity.ts"), "utf-8");
+    expect(conformity, "FEATURE-MANIFEST-2 no longer says what the rule restates").toContain(
+      "is declared by no feature and is not marked shared",
+    );
+    expect(featureMapRule()).toContain("declared by no feature and not marked shared");
+    expect(featureMapRule()).not.toContain("or marked shared");
+  });
+
   test("the path and schema the rule names are the ones the conformity check reads", () => {
     expect(FEATURE_MAP_MANIFEST_PATH).toBe(FEATURE_MANIFEST_PATH);
   });
