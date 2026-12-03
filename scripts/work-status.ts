@@ -269,8 +269,9 @@ const etagFile = join(
 const etagCache = loadEtagCache(etagFile);
 const listReads = { fetched: 0, notModified: 0 };
 const blockerReads = { fetched: 0, notModified: 0 };
-// The cache is written and the spend printed on EVERY exit, including the
-// `process.exit` calls of the Ready gate, so the last line is always the count
+// The cache is written and the spend printed on every exit after the credential
+// check (which spent nothing), including the `process.exit` calls of the Ready
+// gate, so the last line of a run that made calls is the count
 // (stderr under --json, whose stdout is one object). Synchronous: the process is leaving.
 process.on("exit", () => {
   // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
@@ -659,7 +660,12 @@ for (const i of issues) {
   console.log(`\n  #${i.number}  ${i.state.toUpperCase()}  board=${status.get(i.number) ?? "NOT ON BOARD"}`);
   console.log(`        ${i.title.slice(0, 72)}`);
   console.log(`        claimed by: ${who}`);
-  console.log(`        blocked by: ${openB.length ? openB.join(", ") : "nothing — pickable"}`);
+  // #3547: a closed issue's blockers are not read, so "nothing" would be a guess.
+  console.log(
+    `        blocked by: ${
+      !blockersByIssue.has(i.number) ? "not read (closed)" : openB.length ? openB.join(", ") : "nothing — pickable"
+    }`,
+  );
   console.log(`        pull requests: ${prs.length ? prs.join(", ") : "none yet"}`);
 }
 
