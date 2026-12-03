@@ -13,9 +13,11 @@
  *   and does every row name a command that is published?
  * - `packageShipViolations` — does a package's shipped file set contain every
  *   file its scripts reach? "Reach" is read the way `lib/package-closure.ts`
- *   reads it: relative imports, module-relative runtime reads and
- *   instruction paths. The walk below calls those readers; it does not
- *   re-implement them, so there is one decider for what a file reaches.
+ *   reads it: the same readers (`relativeImports`, `runtimeReads`,
+ *   `instructionPaths`, `CANDIDATE_SUFFIXES`) feed the walk below. The walk
+ *   itself (`closureOf`) is this module's, and `packageClosureViolations` is
+ *   run over every shipped set as the second, independent walk: a file
+ *   `closureOf` misses is reported there, so neither walk alone is trusted.
  *
  * `assembledFiles` is what the build step (SC-2835) will copy into a split-out
  * package's tarball. It is the closure itself, so on its own it can only be
@@ -74,7 +76,14 @@ export function publishedCommandScripts(root: string): Map<string, string> {
     if (/^scripts\/[^/]+\.ts$/.test(file)) out.set(commandOfScript(file), file);
   }
   for (const cmd of Object.values(CLI_COMMANDS)) {
-    out.set(commandOfScript(cmd.script), cmd.script);
+    const name = commandOfScript(cmd.script);
+    const prior = out.get(name);
+    // Two scripts sharing a basename would overwrite each other here and one
+    // would drop out of the table check unseen.
+    if (prior !== undefined && prior !== cmd.script) {
+      throw new Error(`commands are named by script basename, and ${prior} and ${cmd.script} share "${name}"`);
+    }
+    out.set(name, cmd.script);
   }
   return out;
 }

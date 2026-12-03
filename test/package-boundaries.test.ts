@@ -9,6 +9,8 @@
  * below as cases, so they are re-run, not described.
  */
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import {
   assembledFiles,
@@ -73,7 +75,22 @@ describe("SC-2833: the boundary table", () => {
   });
 
   test("an unreadable or misshapen table throws instead of reading as empty", () => {
-    expect(() => readBoundaryTable(join(ROOT, "test"))).toThrow();
+    expect(() => readBoundaryTable(join(ROOT, "test"))).toThrow(); // no such file
+    const dir = mkdtempSync(join(tmpdir(), "pkg-boundaries-"));
+    try {
+      mkdirSync(join(dir, "config"));
+      const write = (v: unknown) => writeFileSync(join(dir, "config/package-boundaries.json"), JSON.stringify(v));
+      write({});
+      expect(() => readBoundaryTable(dir)).toThrow('no "packages" object');
+      write({ packages: [] });
+      expect(() => readBoundaryTable(dir)).toThrow('no "packages" object');
+      write({ packages: { board: "plan-spec" } });
+      expect(() => readBoundaryTable(dir)).toThrow("must be an array");
+      write({ packages: { board: [1] } });
+      expect(() => readBoundaryTable(dir)).toThrow("must be an array");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
