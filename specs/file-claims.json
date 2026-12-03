@@ -1121,6 +1121,15 @@
       "issue": 3448
     },
     {
+      "owner": "w/3211-rg-w145",
+      "paths": [
+        "lib/scaffold/specs-placed-workflow.ts",
+        ".github/workflows/specs-placed.yml",
+        "test/specs-placed-workflow.test.ts"
+      ],
+      "issue": 3211
+    },
+    {
       "owner": "w/3204-rg-w155",
       "paths": [
         "scripts/work-status.ts",

@@ -53,7 +53,8 @@ function generated(board?: Record<string, unknown>, actions: string[] = []): str
 const YML = generated();
 // biome-ignore lint: the parsed workflow is untyped YAML.
 const DOC = Bun.YAML.parse(YML) as any;
-const STEPS: any[] = DOC?.jobs?.[SPECS_PLACED_JOB]?.steps ?? [];
+// Step 0 is the refusal of an off-main hand start (#3211); the rest is the placement.
+const STEPS: any[] = (DOC?.jobs?.[SPECS_PLACED_JOB]?.steps ?? []).slice(1);
 const runOf = (s: any) => String(s?.run ?? "");
 const stepIndex = (pattern: RegExp) => STEPS.findIndex(s => pattern.test(runOf(s)));
 
@@ -94,9 +95,40 @@ describe("SC-2780: scaffold writes specs-placed.yml, and it runs on a push that 
     expect(Object.keys(DOC.jobs)).toEqual([SPECS_PLACED_JOB]);
   });
 
-  test("SC-2780: it fires on a push to main that touches specs/, and on nothing else", () => {
+  test("SC-2780: it fires on a push to main that touches specs/, and on a hand start (#3211), and on nothing else", () => {
     // Bun.YAML reads the bare `on:` key as the string "on".
-    expect(DOC.on).toEqual({ push: { branches: ["main"], paths: ["specs/**"] } });
+    expect(DOC.on).toEqual({ push: { branches: ["main"], paths: ["specs/**"] }, workflow_dispatch: null });
+  });
+
+  test("#3211: a dispatched run is not skipped by any gate, so it runs the placement", () => {
+    // biome-ignore lint: the parsed workflow is untyped YAML.
+    const steps: any[] = STEPS;
+    expect(YML).toContain("workflow_dispatch:");
+    // Push-only file: the only `if:` any step carries is the families check, and none names an event.
+    const conditions = steps.filter(x => x.if !== undefined);
+    expect(conditions.length, "the families-gated steps carry an if: — zero means the reading saw nothing").toBeGreaterThan(0);
+    for (const s of conditions) {
+      expect(String(s.if), String(s.name ?? s.uses)).toMatch(/steps\.families\.outputs\.any == 'true'/);
+      expect(String(s.if), String(s.name ?? s.uses)).not.toContain("github.event_name");
+    }
+    expect(YML).toContain("plan-issues --place");
+  });
+
+  test("#3211 review: a dispatch from any ref but main goes red at the first step, and is not skipped", () => {
+    // biome-ignore lint: the parsed workflow is untyped YAML.
+    const job: any = DOC.jobs[SPECS_PLACED_JOB];
+    expect(job.if, "a job-level if: skips the job, and a skipped job reads green").toBeUndefined();
+    const first = job.steps[0];
+    expect(String(first.if)).toContain("github.event_name == 'workflow_dispatch'");
+    expect(String(first.if)).toContain("github.ref != 'refs/heads/main'");
+    expect(String(first.run)).toContain("exit 1");
+  });
+
+  test("#3211 review: an off-main dispatch has its own concurrency group, a main run keeps the shared one", () => {
+    const group = String(DOC.concurrency.group);
+    expect(group).toContain(SPECS_PLACED_GROUP);
+    expect(group).toContain("github.ref != 'refs/heads/main'");
+    expect(group).toContain("format('-{0}', github.ref)");
   });
 
   test("SC-2780: it calls the published CLI, and every command it calls is registered", () => {
@@ -336,7 +368,8 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
   });
 
   test("its own concurrency group, never adr-accepted's, and permission to list runs", () => {
-    expect(DOC.concurrency).toEqual({ group: SPECS_PLACED_GROUP, "cancel-in-progress": false });
+    expect(DOC.concurrency["cancel-in-progress"]).toBe(false);
+    expect(String(DOC.concurrency.group).startsWith(SPECS_PLACED_GROUP)).toBe(true);
     expect(SPECS_PLACED_GROUP).not.toBe("adr-accepted");
     expect(DOC.permissions).toEqual({ contents: "read", issues: "write", actions: "read" });
   });
@@ -395,7 +428,7 @@ describe("#2862: a merge made by automation runs specs-placed.yml too", () => {
   // biome-ignore lint: the parsed workflow is untyped YAML.
   const doc = Bun.YAML.parse(MERGED) as any;
   // biome-ignore lint: the parsed workflow is untyped YAML.
-  const steps: any[] = doc?.jobs?.[SPECS_PLACED_JOB]?.steps ?? [];
+  const steps: any[] = (doc?.jobs?.[SPECS_PLACED_JOB]?.steps ?? []).slice(1);
 
   /**
    * Run the gate step's own script with a stub `gh`; hand back what it wrote
@@ -428,6 +461,21 @@ describe("#2862: a merge made by automation runs specs-placed.yml too", () => {
   test("unset: the file is today's push-only one, byte for byte", () => {
     expect(generated({ mergeWorkflow: null })).toBe(YML);
     expect(YML).not.toContain("workflow_run:");
+  });
+
+  test("#3211: with the merge trigger set, a dispatch skips the merge gate and the specs question, and runs everything", () => {
+    expect(doc.on).toHaveProperty("workflow_dispatch");
+    // Both questions are asked only of a workflow_run, and every later step runs unless one answered `false`,
+    // so on a dispatch neither step runs and neither writes `go=false`.
+    expect(String(steps.find(s => s.id === "merged").if)).toBe("${{ github.event_name == 'workflow_run' }}");
+    expect(String(steps.find(s => s.id === "specs").if)).toContain("github.event_name == 'workflow_run'");
+    for (const s of steps.filter(x => /Wait for an earlier|Which specs are on the board/.test(`${x.name}`))) {
+      expect(String(s.if)).toContain("!= 'false'");
+    }
+    // No step but the two questions may name an event at all, in any position.
+    for (const s of steps.filter(x => x.id !== "merged" && x.id !== "specs" && x.if !== undefined)) {
+      expect(String(s.if), String(s.name ?? s.uses)).not.toContain("event_name");
+    }
   });
 
   test("set: a workflow_run trigger on that workflow's completion, beside the unchanged push trigger", () => {
