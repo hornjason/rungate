@@ -10,8 +10,9 @@
  * source below, and a test holds the clauses in {@link FEATURE_MAP_CONTRACT_PHRASES}
  * to the text.
  *
- * Scoped to the manifest on purpose: the contract matters to whoever edits
- * `feature-manifest.json` or its adapter, and a launch-loaded copy would cost
+ * Scoped to the manifest on purpose: the rule loads when an agent opens
+ * `feature-manifest.json`, not when it edits the adapter script (`paths:` names
+ * only the manifest), and a launch-loaded copy would cost
  * every agent bytes the instruction-surface budget does not have. The command
  * itself reaches every agent through `commands-routing.md`, which lists every
  * registered command.
