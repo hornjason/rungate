@@ -288,7 +288,7 @@ function staleLineViolations(subject: ReviewControlSubject, isBase: boolean, tre
  *
  * - No file may be off the allowlist (#3472, `loadBaseKeeps`): every file of the
  *   tree is named by an entry or refused, so a leak in a spelling nobody wrote a
- *   rule for is still refused. The rules below it only read what the list admits.
+ *   rule for is still refused. The rules below it still run over every tracked path, listed or not.
  *
  * - No file but the reviewPath may import from the subjects directory, or
  *   quote a planted case's defect line (#3272, `defectLines`): neither names a
