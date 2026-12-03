@@ -181,7 +181,7 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
     const args = String(reader?.with?.claude_args);
     expect(args).toMatch(/--allowedTools Read,Grep,Glob,Write,WebFetch\(domain:github\.com\)/);
     // The spelling #836 measured (ai-review-step.ts): bare Write, the payload dir via --add-dir, the checkout denied by Edit(./**). A Write(<path>) rule is not consulted.
-    expect(args).toMatch(/--add-dir \S+\/dependency-read /);
+    expect(args).toMatch(/--add-dir .+\/dependency-read --disallowedTools/);
     expect(args.split("--disallowedTools ")[1]!.split(",")).toContain("Edit(./**)");
     expect(args).toMatch(/--disallowedTools Bash,/);
     expect(args.split("--allowedTools ")[1]!.split(" ")[0]).not.toContain("Bash");
