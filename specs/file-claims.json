@@ -1420,6 +1420,15 @@
       "issue": 3408
     },
     {
+      "owner": "w/3464-rg-w174",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-json.test.ts"
+      ],
+      "issue": 3464
+    },
+    {
       "owner": "w/3494-rg-w180",
       "paths": [
         "test/ai-review-workflow-size.test.ts",
@@ -1439,6 +1448,19 @@
         ".claude/commands/work-loop.md"
       ],
       "issue": 3285
+    },
+    {
+      "owner": "w/2905-rg-w172",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "lib/issue-filing-gate.ts",
+        "lib/criterion-successor.ts",
+        "scripts/plan-issues.ts",
+        "test/adr-accepted-workflow.test.ts",
+        "test/issue-decomposition.test.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 2905
     },
     {
       "owner": "w/3474-rg-w177",
@@ -1574,26 +1596,13 @@
       "issue": 3512
     },
     {
-      "owner": "w/3464-rg-w174",
+      "owner": "w/3517-second-walk",
       "paths": [
-        "lib/work-status.ts",
-        "scripts/work-status.ts",
-        "test/work-status-json.test.ts"
+        "lib/package-boundaries.ts",
+        "test/package-boundaries.test.ts",
+        "lib/package-closure.ts"
       ],
-      "issue": 3464
-    },
-    {
-      "owner": "w/2905-rg-w172",
-      "paths": [
-        "lib/issue-decomposition.ts",
-        "lib/issue-filing-gate.ts",
-        "lib/criterion-successor.ts",
-        "scripts/plan-issues.ts",
-        "test/adr-accepted-workflow.test.ts",
-        "test/issue-decomposition.test.ts",
-        "test/criterion-successor.test.ts"
-      ],
-      "issue": 2905
+      "issue": 3517
     }
   ]
 }
