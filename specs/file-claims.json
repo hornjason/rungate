@@ -1164,15 +1164,6 @@
       "issue": 3448
     },
     {
-      "owner": "w/3227-rg-w146",
-      "paths": [
-        "lib/closing-reference-audit.ts",
-        "scripts/audit-closing-references.ts",
-        "test/closing-reference-audit.test.ts"
-      ],
-      "issue": 3227
-    },
-    {
       "owner": "w/3118-rg-w156",
       "paths": [
         "lib/bun-audit.ts",
@@ -1325,6 +1316,18 @@
       "issue": 3427
     },
     {
+      "owner": "w/2894-rg-w166",
+      "paths": [
+        "lib/scaffold/feature-map-step.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/scaffold-feature-map.test.ts",
+        "lib/generators/agents-md.ts",
+        ".claude/rules/feature-map.md",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 2894
+    },
+    {
       "owner": "w/3361-rg-w153",
       "paths": [
         "evals/scaffold-workspace.sh",
@@ -1345,6 +1348,45 @@
         ".github/workflows/brief-evals.yml"
       ],
       "issue": 3361
+    },
+    {
+      "owner": "w/2951-rg-w141",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "scripts/board-conformance.ts",
+        "scripts/board-snapshot.ts",
+        "scripts/check-state-claims.ts",
+        "scripts/status-view.ts",
+        "test/issue-decomposition.test.ts",
+        "test/board-conformance.test.ts",
+        "test/board-snapshot.test.ts",
+        "test/check-state-claims.test.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 2951
+    },
+    {
+      "owner": "w/3408-rg-w154",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/generators/agents-md.ts",
+        "AGENTS.md",
+        ".claude/commands/work-loop.md",
+        "scripts/claim-files.ts",
+        "lib/file-claims.ts",
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md"
+      ],
+      "issue": 3408
+    },
+    {
+      "owner": "w/3227-rg-w146",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "scripts/audit-closing-references.ts",
+        "test/closing-reference-audit.test.ts"
+      ],
+      "issue": 3227
     },
     {
       "owner": "w/3491-rg-w171",
@@ -1368,20 +1410,14 @@
       "issue": 3117
     },
     {
-      "owner": "w/2951-rg-w141",
+      "owner": "w/3285-rg-w152",
       "paths": [
-        "lib/issue-decomposition.ts",
-        "scripts/board-conformance.ts",
-        "scripts/board-snapshot.ts",
-        "scripts/check-state-claims.ts",
-        "scripts/status-view.ts",
-        "test/issue-decomposition.test.ts",
-        "test/board-conformance.test.ts",
-        "test/board-snapshot.test.ts",
-        "test/check-state-claims.test.ts",
-        "test/status-view.test.ts"
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        ".claude/commands/work-loop.md"
       ],
-      "issue": 2951
+      "issue": 3285
     },
     {
       "owner": "w/3486-rg-w179",
@@ -1394,30 +1430,12 @@
       "issue": 3486
     },
     {
-      "owner": "w/2894-rg-w166",
+      "owner": "w/3515-rg-w189",
       "paths": [
-        "lib/scaffold/feature-map-step.ts",
-        "lib/scaffold/owned-files.ts",
-        "test/scaffold-feature-map.test.ts",
-        "lib/generators/agents-md.ts",
-        ".claude/rules/feature-map.md",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+        "lib/config-readers.ts",
+        "test/board-id-reading.test.ts"
       ],
-      "issue": 2894
-    },
-    {
-      "owner": "w/3408-rg-w154",
-      "paths": [
-        "templates/process/work-loop.md",
-        "lib/generators/agents-md.ts",
-        "AGENTS.md",
-        ".claude/commands/work-loop.md",
-        "scripts/claim-files.ts",
-        "lib/file-claims.ts",
-        "test/file-claims.test.ts",
-        ".claude/rules/parallel-sessions.md"
-      ],
-      "issue": 3408
+      "issue": 3515
     },
     {
       "owner": "w/3494-rg-w180",
@@ -1431,14 +1449,14 @@
       "issue": 3494
     },
     {
-      "owner": "w/3285-rg-w152",
+      "owner": "w/3472-rg-w176",
       "paths": [
-        "templates/process/work-loop.md",
-        "lib/scaffold/process-files.ts",
-        "test/work-loop-command.test.ts",
-        ".claude/commands/work-loop.md"
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/base-keeps.txt",
+        "test/review-negative-control.test.ts"
       ],
-      "issue": 3285
+      "issue": 3472
     },
     {
       "owner": "w/3474-rg-w177",
@@ -1449,41 +1467,6 @@
         "lib/package-closure.ts"
       ],
       "issue": 3474
-    },
-    {
-      "owner": "w/3515-rg-w189",
-      "paths": [
-        "lib/config-readers.ts",
-        "test/board-id-reading.test.ts"
-      ],
-      "issue": 3515
-    },
-    {
-      "owner": "w/3115-rg-w182",
-      "paths": [
-        "lib/scaffold/renovate-config.ts",
-        "lib/scaffold/owned-files.ts",
-        ".claude/rules/harness-managed.md",
-        "lib/scaffold/steps.ts",
-        "lib/scaffold/human-steps.ts",
-        ".github/renovate.json",
-        "test/scaffold-renovate-config.test.ts",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
-        "test/sc-binding-split.test.ts",
-        "test/conformity-sc-binding.test.ts",
-        "test/scaffold-ownership.test.ts"
-      ],
-      "issue": 3115
-    },
-    {
-      "owner": "w/3472-rg-w176",
-      "paths": [
-        "evals/ai-review-control/run.ts",
-        "evals/ai-review-control/README.md",
-        "evals/ai-review-control/base-keeps.txt",
-        "test/review-negative-control.test.ts"
-      ],
-      "issue": 3472
     },
     {
       "owner": "w/3267-rg-w187",
@@ -1505,16 +1488,6 @@
       "issue": 3485
     },
     {
-      "owner": "w/3421-rg-w214",
-      "paths": [
-        ".github/workflows/release-rehearsal.yml",
-        "docs/guides/RELEASING.md",
-        "test/release-guard.test.ts",
-        "test/bun-version-agreement.test.ts"
-      ],
-      "issue": 3421
-    },
-    {
       "owner": "w/2994-rg-w183",
       "paths": [
         "lib/scaffold/ai-review-step.ts",
@@ -1523,6 +1496,23 @@
         "test/ai-review-untrusted-restore.test.ts"
       ],
       "issue": 2994
+    },
+    {
+      "owner": "w/3115-rg-w182",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/human-steps.ts",
+        ".github/renovate.json",
+        "test/scaffold-renovate-config.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "test/conformity-sc-binding.test.ts",
+        "test/scaffold-ownership.test.ts"
+      ],
+      "issue": 3115
     },
     {
       "owner": "w/3476-rg-w194",
@@ -1541,6 +1531,25 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3526
+    },
+    {
+      "owner": "w/3421-rg-w214",
+      "paths": [
+        ".github/workflows/release-rehearsal.yml",
+        "docs/guides/RELEASING.md",
+        "test/release-guard.test.ts",
+        "test/bun-version-agreement.test.ts"
+      ],
+      "issue": 3421
+    },
+    {
+      "owner": "w/3078-rg-w221",
+      "paths": [
+        "lib/ai-review-threads.ts",
+        "scripts/ai-review-threads.ts",
+        "test/ai-review-threads.test.ts"
+      ],
+      "issue": 3078
     }
   ]
 }
