@@ -64,7 +64,7 @@ describe("CRC-B4 pre-check: a finding whose cited identifier is absent at the he
     expect(r.identifierAbsentReported).toEqual([]);
   });
 
-  test("removed, renamed or omitted code cites its absent name by design: it blocks whatever the wording", () => {
+  test("without a base reader, removed, renamed or omitted code cites its absent name by design: it blocks whatever the wording", () => {
     for (const summary of [
       "the export route no longer enforces the admin role check",
       "verifyToken compares nothing against the clock, so expired tokens authenticate",
@@ -309,6 +309,8 @@ describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time
       headCounts: { TRIGGER_NAME: 0 },
       baseCounts: { TRIGGER_NAME: 0 },
     });
+    expect(row.withheldBy).toBe("IDENTIFIER_ABSENT");
+    expect(row.key).toContain("/d0");
     expect(row.emitted).toBe(false);
     expect(row.disposition).toBe("DROP");
     expect(row.jury!.ballot.map(v => v.real)).toEqual([false, false]);
@@ -338,4 +340,96 @@ describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+
+describe("CRC-B4 deciding half: what the base and head readers refuse", () => {
+  const mk = async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { spawnSync } = await import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "crc-b4-refs-"));
+    const git = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(r.stderr);
+      return r.stdout.trim();
+    };
+    return { dir, git, mkdirSync, writeFileSync, symlinkSync, join };
+  };
+
+  test("a symlink at the base is not a file: its target's name is not the file's text", async () => {
+    const { baseRefLineReader } = await import("../lib/ai-review-suppression");
+    const { rmSync } = await import("node:fs");
+    const { dir, git, mkdirSync, writeFileSync, symlinkSync, join } = await mk();
+    try {
+      git("init", "-q", "-b", "main");
+      mkdirSync(join(dir, "lib"));
+      writeFileSync(join(dir, "lib/b.ts"), "export const legacyFoo = 1;\n");
+      symlinkSync("b.ts", join(dir, "lib/a.ts"));
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      const reader = baseRefLineReader(dir, "main");
+      expect(reader.linesOf("lib/b.ts")!.join("\n")).toContain("legacyFoo");
+      expect(reader.linesOf("lib/a.ts")).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("the head is read from the commit, so a rewrite of the working tree changes nothing; the base is the merge's first parent", async () => {
+    const { baseRefLineReader } = await import("../lib/ai-review-suppression");
+    const { rmSync } = await import("node:fs");
+    const { dir, git, mkdirSync, writeFileSync, join } = await mk();
+    try {
+      git("init", "-q", "-b", "main");
+      mkdirSync(join(dir, "lib"));
+      writeFileSync(join(dir, FILE), "export const TRIGGER_NAME = 1;\n");
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      const built = git("rev-parse", "HEAD");
+      git("checkout", "-qb", "feature");
+      writeFileSync(join(dir, FILE), "export const OTHER = 1;\n");
+      git("commit", "-qam", "feature");
+      // the merge ref GitHub builds: first parent the base, second the pull request
+      git("checkout", "-q", "main");
+      git("merge", "-q", "--no-ff", "-m", "merge ref", "feature");
+      // the base branch moves on AFTER the merge was built, and also drops the name
+      git("checkout", "-qb", "moved", built);
+      writeFileSync(join(dir, FILE), "export const MOVED = 1;\n");
+      git("commit", "-qam", "moved");
+      git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      git("checkout", "-q", "main");
+      const reader = baseRefLineReader(dir, "main");
+      writeFileSync(join(dir, FILE), "export const TRIGGER_NAME = 'written after the commit';\n");
+      expect(reader.revisions.base).toBe(built);
+      expect(reader.linesOf(FILE)!.join("\n")).toContain("TRIGGER_NAME");
+      expect(reader.headLinesOf(FILE)!.join("\n")).not.toContain("TRIGGER_NAME");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("productionSuppression binds the base reader from GITHUB_BASE_REF and from nothing else", async () => {
+    const { productionSuppression } = await import("../lib/ai-review-suppression");
+    const { rmSync } = await import("node:fs");
+    const { dir, git, mkdirSync, writeFileSync, join } = await mk();
+    try {
+      git("init", "-q", "-b", "main");
+      mkdirSync(join(dir, "lib"));
+      writeFileSync(join(dir, FILE), "export const TRIGGER_NAME = 1;\n");
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      const named = productionSuppression(undefined, dir, { GITHUB_BASE_REF: "main" }).linesOf;
+      expect(named.atBase!(FILE)!.join("\n")).toContain("TRIGGER_NAME");
+      expect(named.revisions!.base).toBe(git("rev-parse", "HEAD"));
+      const none = productionSuppression(undefined, dir, {}).linesOf;
+      expect(none.atBase!(FILE)).toBeNull();
+      expect(none.revisions!.base).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
 });

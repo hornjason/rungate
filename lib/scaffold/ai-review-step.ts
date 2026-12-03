@@ -7607,8 +7607,10 @@ and found nothing else, and a maintainer who believes it stops looking. The non-
 \`${f.population}\`, so never split one or hold instances back.
 
 \`${f.citedIdentifiers}\`, optional: one to five names the finding is about, as
-spelled in the cited file at the head. A finding none of whose names is there
-is recorded as such and still blocks, so list the names you SAW.
+spelled in the cited file at the head. A finding none of whose names is in the
+cited file at the head or at the base is demoted: it does not block and opens no
+thread. So list only names you SAW in that file, and leave this field off when the
+finding is about code that is missing or should have been added.
 
 \`${f.remedy}\` is optional too: the exact text that should replace the cited
 line, as the fixed code reads (several lines if the fix needs them). Code

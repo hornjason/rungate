@@ -578,7 +578,9 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
   const batch = filingBatch(at);
   return {
     at,
-    key: batch === null ? null : `${batch}/${index}`,
+    // `d` keeps this key apart from `juryLedgerRow`'s `${batch}/${index}`, which
+    // the same process may write in the same millisecond.
+    key: batch === null ? null : `${batch}/d${index}`,
     id: UNFILED_ID,
     title: finding.title,
     symptomHash: symptomHash(finding),
@@ -587,7 +589,7 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
     disposition: "DROP",
     refusal: null,
     emitted: false,
-    withheldBy: "STALE_CITATION",
+    withheldBy: "IDENTIFIER_ABSENT",
     jury: {
       reading: "MEASURED",
       passed: false,

@@ -399,6 +399,7 @@ export function productionSuppression(
   const baseReader = baseRefLineReader(root, env.GITHUB_BASE_REF ?? "");
   const citedLines: CitedLines = Object.assign((file: string) => reader.linesOf(file), {
     atBase: baseReader.linesOf,
+    atHead: baseReader.headLinesOf,
     revisions: baseReader.revisions,
   });
   const owed = threadsPath === undefined || threadsPath === "" ? null : populationOwedFromThreads(readOrNull(threadsPath));
@@ -544,7 +545,12 @@ export const CITED_FILE_MAX_BYTES = 2 * 1024 * 1024;
 export function baseRefLineReader(
   root: string,
   baseRef: string,
-): { linesOf: (file: string) => readonly string[] | null; revisions: { head: string | null; base: string | null } } {
+): {
+  linesOf: (file: string) => readonly string[] | null;
+  /** The same file at the head commit, from the object database. */
+  headLinesOf: (file: string) => readonly string[] | null;
+  revisions: { head: string | null; base: string | null };
+} {
   const git = (...args: string[]): string | null => {
     const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", maxBuffer: CITED_FILE_MAX_BYTES + 1024 });
     return r.status === 0 && typeof r.stdout === "string" ? r.stdout : null;
@@ -556,21 +562,36 @@ export function baseRefLineReader(
     const sha = out?.trim() ?? "";
     return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
   };
-  const baseSha = nameOk ? rev(`refs/remotes/origin/${name}`) : null;
+  // The base is the first parent of the merge commit under review when the
+  // clone holds it: that is the base the merge was built on, and it cannot move
+  // while the job runs. A shallow checkout has no such parent, and then the
+  // fetched tip is read (it may have moved; an identical removal landing on the
+  // base meanwhile is the residual).
   const headSha = rev("HEAD");
-  const cache = new Map<string, string[] | null>();
-  const linesOf = (file: string): string[] | null => {
-    if (baseSha === null || typeof file !== "string" || file === "" || file.includes("\0") || isAbsolute(file)) return null;
-    const path = normalize(file).split(sep).join("/");
-    if (path === ".." || path.startsWith("../") || path.startsWith("-") || path === ".") return null;
-    if (!cache.has(path)) {
-      const size = Number((git("cat-file", "-s", `${baseSha}:${path}`) ?? "").trim());
-      const text = Number.isInteger(size) && size <= CITED_FILE_MAX_BYTES ? git("cat-file", "blob", `${baseSha}:${path}`) : null;
-      cache.set(path, text === null ? null : text.split("\n"));
-    }
-    return cache.get(path) ?? null;
+  const parents = (git("rev-list", "--parents", "-n", "1", "HEAD") ?? "").trim().split(/\s+/);
+  const builtOn = parents.length === 3 ? rev(`${parents[1]}`) : null;
+  const baseSha = nameOk ? (builtOn ?? rev(`refs/remotes/origin/${name}`)) : null;
+  const readerAt = (sha: string | null) => {
+    const cache = new Map<string, string[] | null>();
+    return (file: string): string[] | null => {
+      if (sha === null || typeof file !== "string" || file === "" || file.includes("\0") || isAbsolute(file)) return null;
+      const path = normalize(file).split(sep).join("/");
+      if (path === ".." || path.startsWith("../") || path.startsWith("-") || path === ".") return null;
+      if (!cache.has(path)) {
+        // A regular file only: a symlink's blob is its target's NAME, and a
+        // gitlink is no file. Either read as text would count the wrong thing.
+        const entry = git("ls-tree", "-z", sha, "--", path) ?? "";
+        const regular = /^100[0-9]{3} blob /.test(entry);
+        const size = regular ? Number((git("cat-file", "-s", `${sha}:${path}`) ?? "").trim()) : NaN;
+        const text = Number.isInteger(size) && size <= CITED_FILE_MAX_BYTES ? git("cat-file", "blob", `${sha}:${path}`) : null;
+        cache.set(path, text === null ? null : text.split("\n"));
+      }
+      return cache.get(path) ?? null;
+    };
   };
-  return { linesOf, revisions: { head: headSha, base: baseSha } };
+  const linesOf = readerAt(baseSha);
+  const headLinesOf = readerAt(headSha);
+  return { linesOf, headLinesOf, revisions: { head: headSha, base: baseSha } };
 }
 
 

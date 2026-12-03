@@ -338,6 +338,12 @@ export type CitedLines = ((file: string) => readonly string[] | null) & {
    * cannot write. Absent is "no base reader", which keeps a finding blocking.
    */
   atBase?: (file: string) => readonly string[] | null;
+  /**
+   * The same file at the HEAD COMMIT, read from the object database. The
+   * identifier pre-check prefers it to the working tree, which the reviewer can
+   * write, so the head counts describe the commit the ledger names.
+   */
+  atHead?: (file: string) => readonly string[] | null;
   /** The head and base commits those two readers read, for the ledger row. */
   revisions?: { head: string | null; base: string | null };
 };
@@ -1377,7 +1383,7 @@ export function absentCitedIdentifiers(
   const file = finding[AI_REVIEW_FINDING_FIELDS.file];
   if (typeof file !== "string" || file === "") return { kind: "unmeasured", why: "the finding names no cited file" };
   if (citedLines === null) return { kind: "unmeasured", why: "no checkout was given, so the head could not be read" };
-  const lines = citedLines(file);
+  const lines = citedLines.atHead !== undefined ? citedLines.atHead(file) : citedLines(file);
   if (lines === null) return { kind: "unmeasured", why: `${JSON.stringify(file)} could not be read at the reviewed head` };
   const counts: Record<string, number> = {};
   for (const name of names) counts[name] = occurrences(lines, name);
@@ -2814,7 +2820,11 @@ function readPayload(
         const named = Object.entries(identifiers.counts)
           .map(([name, count]) => `${JSON.stringify(name)}: ${count} occurrence(s)`)
           .join(", ");
-        if (identifiers.base.kind === "absent") {
+        // Count the concurring readings and compare with the floor, so the constant
+        // decides. The head reading is "absent" by construction here.
+        const baseReading = identifiers.base;
+        const agreeing = 1 + (baseReading.kind === "absent" ? 1 : 0);
+        if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
           demoted += 1;
           identifierDemotions.push({
             item,
@@ -2822,7 +2832,7 @@ function readPayload(
             head: citedLines?.revisions?.head ?? null,
             base: citedLines?.revisions?.base ?? null,
             headCounts: identifiers.counts,
-            baseCounts: identifiers.base.counts,
+            baseCounts: baseReading.counts,
           });
           detail.push(
             `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
@@ -2834,13 +2844,13 @@ function readPayload(
           return;
         }
         detail.push(
-          identifiers.base.kind === "present"
+          baseReading.kind === "present"
             ? `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
                 `reviewer read, and at the base ref some of them occur: this pull request removed ` +
                 `them, so the finding is about the diff and still blocks`
             : `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
                 `reviewer read, and none of them is there; the base could not be read ` +
-                `(${identifiers.base.why}), so it is UNMEASURED whether this pull request removed them ` +
+                `(${baseReading.kind === "unmeasured" ? baseReading.why : "fewer readings than the demotion floor"}), so it is UNMEASURED whether this pull request removed them ` +
                 `and the finding still blocks`,
         );
       }
