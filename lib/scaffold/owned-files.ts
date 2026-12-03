@@ -292,6 +292,14 @@ export const OWNED_FILES: OwnedFile[] = [
     avoid: "Don't edit `complete-the-bump`, or push with `GITHUB_TOKEN` — a push it makes may not change workflows and starts no checks",
   },
   {
+    // #3115, SC-2823, ADR-031 decision 2: one Renovate policy for every
+    // consumer. Regenerated, so an upgrade restates it.
+    path: ".github/renovate.json",
+    strategy: "regenerate",
+    customize: "Nothing here: the policy is rungate's (ADR-031), and a consumer that needs another gets a config key when it asks",
+    avoid: "Don't edit — a re-scaffold rewrites it, and each rule's place in `packageRules` is part of the policy",
+  },
+  {
     // `regenerate` until #655, and the declaration was never consulted:
     // `generateAgentBriefsStep` called `writeFileSync` directly, so the row
     // described behaviour that a bare overwrite happened to coincide with.

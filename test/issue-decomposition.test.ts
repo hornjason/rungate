@@ -15,7 +15,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "os";
 import { join, relative } from "path";
 import { importBindings, parseTsModule, type AstNode } from "../lib/ts-ast";
+import type { BoardMembershipApi } from "../lib/board-membership";
 import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
+
+/** A board that takes every card: these suites read the repo's own board.id, and must never reach the live one (#3485). */
+const NO_BOARD: BoardMembershipApi = { nodeId: async () => "node", addItem: async () => "item" };
 import type { DecomposeGitHub } from "../scripts/plan-issues";
 import {
   ADR_STATUSES,
@@ -781,7 +785,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       const code = await planIssuesMain(
         ["--decompose", p, "--repo", "o/r", ...extra],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       );
       return code;
     } finally {
@@ -814,7 +818,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       return await planIssuesMain(
         ["--decompose", p, "--repo", "o/r", "--project-root", dir, ...extra],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -946,7 +950,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       const code = await planIssuesMain(
         ["--decompose", join(dir, rel), "--repo", "o/r", "--project-root", dir, "--write"],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       );
       expect(code).toBe(0);
       expect(bodies, "nothing was created, so the assertion below is vacuous").toHaveLength(1);
@@ -997,7 +1001,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
         await planIssuesMain(
           ["--decompose", join(dir, rel), "--repo", "o/r", "--project-root", dir, "--write"],
           undefined as never,
-          api,
+          api, undefined as never, undefined as never, NO_BOARD,
         ),
       ).toBe(0);
       expect(bodies, "nothing was created, so the assertion below is vacuous").toHaveLength(1);
@@ -1039,7 +1043,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       const code = await planIssuesMain(
         ["--decompose", p, "--repo", "o/r", "--json"],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       );
       expect(code).toBe(REFUSAL_EXIT);
       expect(said.length, "nothing reached stdout, so there is nothing to parse").toBeGreaterThan(0);
@@ -1228,7 +1232,7 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
       await planIssuesMain(
         ["--repair", "a.md", "--decompose", "b.md", "--repo", "o/r"],
         undefined as never,
-        api,
+        api, undefined as never, undefined as never, NO_BOARD,
       ),
     ).toBe(REFUSAL_EXIT);
   });
@@ -1527,7 +1531,7 @@ describe("SC-2738: --decompose files nothing twice and nothing no spec states", 
       const code = await planIssuesMain(
         ["--decompose", "plan.md", "--repo", "o/r", "--project-root", dir, "--write"],
         undefined as never,
-        gh,
+        gh, undefined as never, undefined as never, NO_BOARD,
       );
       return { code, said: said.join("\n") };
     } finally {
@@ -1713,7 +1717,7 @@ describe("#2339: a plan links rows to existing issues, both directions", () => {
     try {
       const p = join(dir, "plan.md");
       writeFileSync(p, text);
-      const code = await planIssuesMain(["--decompose", p, "--repo", "o/r", ...extra], undefined as never, api);
+      const code = await planIssuesMain(["--decompose", p, "--repo", "o/r", ...extra], undefined as never, api, undefined as never, undefined as never, NO_BOARD);
       return { code, said: said.join("\n") };
     } finally {
       console.log = real.log;
