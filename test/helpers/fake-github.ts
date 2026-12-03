@@ -50,6 +50,8 @@ export interface FakeComment {
 export interface FakePullRequest {
   readonly number: number;
   readonly files: readonly string[];
+  /** The files connection reports a further page (the PR changes more than 100 files). */
+  readonly truncated?: boolean;
 }
 
 export interface FakePlan {
@@ -267,7 +269,7 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
                 nodes: (plan.openPullRequests ?? []).map(pr => ({
                   number: pr.number,
                   files: {
-                    pageInfo: { hasNextPage: false, endCursor: null },
+                    pageInfo: { hasNextPage: pr.truncated === true, endCursor: null },
                     nodes: pr.files.map(path => ({ path })),
                   },
                 })),
