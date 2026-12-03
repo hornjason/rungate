@@ -1350,7 +1350,8 @@
         "test/ai-review-workflow-size.test.ts",
         "test/incident-drive.test.ts",
         "test/ai-review-changed-files-step.test.ts",
-        "test/ai-review-step-reads.test.ts"
+        "test/ai-review-step-reads.test.ts",
+        "test/helpers/git-fixture-budget.ts"
       ],
       "issue": 3494
     }
