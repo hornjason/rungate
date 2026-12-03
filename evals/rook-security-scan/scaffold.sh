@@ -18,6 +18,7 @@ set -euo pipefail
 
 # Set to 1 by scaffold_guard when it made the repository itself.
 SCAFFOLD_MADE_REPO=0
+SCAFFOLD_DIR="$(pwd)"
 
 scaffold_guard() {
   local listing out refs staged top
@@ -151,8 +152,8 @@ JSONEOF
 # identity. The harness's own repository gets none (#84): the commit below
 # takes its identity from the command line.
 if [ "$SCAFFOLD_MADE_REPO" = 1 ]; then
-  git config user.email "eval@test.com"
-  git config user.name "Eval"
+  git -C "$SCAFFOLD_DIR" config user.email "eval@test.com"
+  git -C "$SCAFFOLD_DIR" config user.name "Eval"
 fi
 git add -A .
 git -c user.email="eval@test.com" -c user.name="Eval" -c commit.gpgsign=false commit -q -m "init eval workspace"
