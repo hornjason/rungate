@@ -387,7 +387,7 @@ describe("#3060: one tally for every banked clean case, cited or excluded", () =
     expect(first!.excluded.map(c => [c.block, c.subject, c.draws, c.quiet, c.fired, c.unmeasured, c.unread])).toEqual([
       ["cases", WSW, 2, 0, 0, 2, 0],
       ["fourthReadings", "described-defect/clean", 2, 2, 0, 0, 0],
-      ["fifthReadings", SG, 5, 5, 0, 0, 0],
+      ["fifthReadings", SG, 3, 3, 0, 0, 0], // two draws banked counted: false are in no tally (#3492)
       ["sixthReadings", SG, 3, 3, 0, 0, 0],
     ]);
     const second = readRecordedCleanPrScores()[1]!;
@@ -716,10 +716,38 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
     const reading = readCleanPrHistory(withLater(block("2026-11-29", [
       { subject: SLR, draws: n(2, quiet) },
       { subject: WSW, draws: n(2, quiet) },
-      { subject: SG, draws: [fired(SG)] },
+      { subject: SG, draws: [quiet, fired(SG)] },
     ])));
     expect(reading.verdict).toBe("HELD");
     expect(reading.detail.join("\n")).toContain(`not compared: ${SG} — measured for the first time`);
+  });
+
+  // #3492 / ADR-043: a first-measured subject has no floor, and a floor of zero allows nothing (ADR-037, decision 2).
+  describe("#3492: a first-measured subject that FIRED on every draw is a REGRESSION, not HELD", () => {
+    const later = (sg: Json[]) =>
+      readCleanPrHistory(withLater(block("2026-11-29", [
+        { subject: SLR, draws: n(2, quiet) },
+        { subject: WSW, draws: n(2, quiet) },
+        { subject: SG, draws: sg },
+      ])));
+
+    test("FIRED 3 of 3 on a subject never measured before fails, and names the subject", () => {
+      const reading = later(n(3, fired(SG)));
+      expect([reading.verdict, reading.passed]).toEqual(["REGRESSION", false]);
+      expect(reading.detail.join("\n")).toContain(`${SG}: FIRED 3 of 3, measured for the first time and fired on every draw`);
+    });
+
+    test("one draw that fired, alone, is every draw: FIRED 1 of 1 fails", () => {
+      expect(later([fired(SG)]).verdict).toBe("REGRESSION");
+    });
+
+    test("a first-measured subject that fired on some draws and not all is still named and not compared", () => {
+      expect(later([quiet, quiet, fired(SG)]).verdict).toBe("HELD");
+    });
+
+    test("a first-measured subject that never fired holds", () => {
+      expect(later(n(3, quiet)).verdict).toBe("HELD");
+    });
   });
 
   test("an empty history, or an empty plan, is UNMEASURED or refused, never a pass", () => {
@@ -735,6 +763,43 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
  * would have led to a harmful change. A FIRED draw none of whose remedies
  * could be run is counted apart, as `harmUnmeasured`, never as harmless.
  */
+// #3492 / ADR-043: a draw banked `counted: false` is recorded and kept out of every sum.
+describe("#3492: a draw banked counted: false does not move the floor", () => {
+  const uncounted = (d: Json): Json => ({ ...d, counted: false });
+  const at = (takenOn: string, draws: Json[]) => ({ takenOn, draws: { [SLR]: draws } });
+
+  test("an uncounted draw is in neither the draws nor the QUIET or FIRED tally of its subject", () => {
+    const history = historyOf(at("2026-11-01", [quiet, quiet, uncounted(quiet), uncounted(quiet)]));
+    expect(history[0]!.cites[0]).toMatchObject({ draws: 2, quiet: 2, fired: 0 });
+    expect(history[0]!.subjects[0]).toMatchObject({ subject: SLR, draws: 2, quiet: 2, fired: 0 });
+  });
+
+  test("an uncounted FIRED draw does not raise the subject's FIRED rate, so it cannot make a REGRESSION", () => {
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", n(2, quiet)), at("2026-11-02", [quiet, quiet, uncounted(fired(SLR))])));
+    expect([reading.verdict, reading.passed]).toEqual(["HELD", true]);
+  });
+
+  test("two uncounted QUIET draws do not lower a floor: the counted draws set it", () => {
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", [fired(SLR), quiet]), at("2026-11-02", [fired(SLR), quiet, ...n(4, uncounted(quiet))])));
+    expect([reading.verdict, reading.passed]).toEqual(["HELD", true]);
+    expect(reading.detail.join("\n")).toContain(`${SLR}: FIRED 1 of 2 → 1 of 2`);
+  });
+
+  test("a case whose every draw is uncounted measures nothing, so it cannot be the first or the compared reading", () => {
+    const history = historyOf(at("2026-11-01", n(2, uncounted(fired(SLR)))));
+    expect(history[0]!.subjects[0]).toMatchObject({ draws: 0, quiet: 0, fired: 0 });
+    expect(readCleanPrHistory(history).verdict).toBe("UNMEASURED");
+  });
+
+  test("a draw's `counted` is true or false: any other value is refused, never read as counted", () => {
+    expect(() => historyOf(at("2026-11-01", [{ ...quiet, counted: "false" }]))).toThrow(/counted/);
+  });
+
+  test("an uncounted draw is still re-scored: an unread one is UNMEASURED and a malformed one is refused", () => {
+    expect(() => historyOf(at("2026-11-01", [quiet, uncounted({ scoreOutcome: "MISSED", findings: [] })]))).toThrow(/MISSED/);
+  });
+});
+
 describe("#3194: the score counts the FIRED draws whose remedy would have done harm", () => {
   /** A remedy runs in a `bun` child, so the cases that write one get room past bun's 5 s default. */
   const SPAWNS_MS = 30_000;

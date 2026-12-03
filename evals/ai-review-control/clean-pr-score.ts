@@ -238,11 +238,13 @@ const CLEAN_PR_SCORES_WHAT =
   `\`${CLEAN_PR_REGENERATE}\` writes this file from baselines/review-control-readings.json and the score plan in ` +
   "evals/ai-review-control/clean-pr-score.ts, and test/clean-pr-score.test.ts regenerates it in CI and fails when " +
   "this file differs by a byte, so never edit it by hand. Each entry is dated and named by the blocks it cites. " +
-  "Each cited and excluded case carries its tally: draws, and how many scored QUIET, FIRED or UNMEASURED under the " +
+  "Each cited and excluded case carries its tally: its draws, a draw banked counted: false being in no tally " +
+  "(ADR-043), and how many scored QUIET, FIRED or UNMEASURED under the " +
   "control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited " +
   "tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above " +
   "the lowest rate an earlier compared entry measured for it by more than one draw at the larger of the two Ns, and " +
-  "always when that lowest rate is zero and the latest is not (ADR-037), or when any entry cites an UNMEASURED draw or excludes an " +
+  "always when that lowest rate is zero and the latest is not (ADR-037), and when a subject measured for the first time " +
+  "fired on every draw (ADR-043), or when any entry cites an UNMEASURED draw or excludes an " +
   "unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
   "clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or " +
   "nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest " +
@@ -359,7 +361,15 @@ function drawHarm(subject: ReviewControlSubject, firing: Json[], remediesDropped
 function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
   const t: CaseTally = { draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] };
   for (const [i, draw] of c.draws.entries()) {
-    const { outcome: o, firing, remediesDropped, remediesNotRecorded } = scoreDraw(subject, draw, `${c.block}/${c.subject} draw ${i + 1}`);
+    const where = `${c.block}/${c.subject} draw ${i + 1}`;
+    // Read first, so a malformed or unread draw is refused whether or not it counts.
+    const { outcome: o, firing, remediesDropped, remediesNotRecorded } = scoreDraw(subject, draw, where);
+    // #3492 / ADR-043: a draw banked `counted: false` is recorded in the readings and is in no sum. Only the
+    // two literals are read: a string "false" would otherwise count, which is how a draw is kept in by accident.
+    if (draw.counted !== undefined && typeof draw.counted !== "boolean") {
+      refuse(`${where} has counted ${JSON.stringify(draw.counted)}; it is true or false.`);
+    }
+    if (draw.counted === false) continue;
     t.draws++;
     if (o === "QUIET") t.quiet++;
     else if (o === "FIRED") {
@@ -591,8 +601,17 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
         `(against the lowest rate before it, ${takenOn})`,
     );
   }
-  if (firstTime.length > 0) {
-    detail.push(`not compared: ${firstTime.join(", ")} — measured for the first time.`);
+  // #3492 / ADR-043: a subject measured for the first time has no floor, and a floor of zero allows nothing
+  // (ADR-037, decision 2). One that fired on every draw it was measured on is the reviewer blocking a clean
+  // diff every time, so it is not "not compared".
+  const firedFirst = now.filter(s => firstTime.includes(s.subject) && s.fired === measured(s));
+  for (const s of firedFirst) {
+    detail.push(`${s.subject}: ${rate(s)}, measured for the first time and fired on every draw — ROSE (a floor of zero allows nothing).`);
+    rose = true;
+  }
+  const notCompared = firstTime.filter(id => !firedFirst.some(s => s.subject === id));
+  if (notCompared.length > 0) {
+    detail.push(`not compared: ${notCompared.join(", ")} — measured for the first time.`);
   }
   if (rose) {
     detail.push(
