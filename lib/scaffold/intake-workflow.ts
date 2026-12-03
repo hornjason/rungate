@@ -440,7 +440,7 @@ export function buildIntakeWorkflow(opts: IntakeWorkflowOptions): string {
   const readerArgs =
     `--model ${dr.model} --max-turns 40 --allowedTools ${DEPENDENCY_READER_TOOLS} ` +
     `--setting-sources user ` +
-    `--disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Write,Edit,MultiEdit,NotebookEdit,WebSearch,Read(//proc/**),Read(//sys/**)${dr.denyReadExpression}`;
+    `--disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Write,Edit,MultiEdit,NotebookEdit,WebSearch,Read(//proc/**),Read(//sys/**),Grep(//proc/**),Grep(//sys/**)${dr.denyReadExpression}`;
   const reader = [
     `- name: Read the release notes and the two readings`,
     `  id: dependency-reader`,

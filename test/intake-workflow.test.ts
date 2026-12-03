@@ -645,6 +645,7 @@ describe("#3550 review round: reader containment and the api-key reading", () =>
   const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "intake.yml"), "utf-8");
   test("SC-2826: the reader is denied the process environment, and the model-pins reading gets the api key", () => {
     expect(wf).toContain("Read(//proc/**)");
+    expect(wf).toContain("Grep(//proc/**)");
     const step = wf.split("- name: Take the model-pins and bun-audit readings")[1]!.split("- name:")[0]!;
     expect(step).toContain("ANTHROPIC_API_KEY:");
   });
