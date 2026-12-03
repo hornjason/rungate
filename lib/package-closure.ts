@@ -636,42 +636,25 @@ export function reachOf(source: string): Reach {
   const isRequireCall = (call: AstNode): boolean => node(call.callee)?.type === "Identifier" && node(call.callee)?.name === "require" && !bindings.has("require");
   const isUrlNew = (n: AstNode): boolean => n.type === "NewExpression" && node(n.callee)?.type === "Identifier" && node(n.callee)?.name === "URL";
 
+  // What each name holds is a fixed point, not a recursion: a name's kind is read from `nameTable` (a read in a cycle
+  // sees the table's current value, "none" to begin with), and the passes below repeat until no entry rises. Kinds only
+  // rise (none < closed < open) and every rule is monotone, so the result is the least fixed point whatever order the
+  // names are visited in: no answer depends on a stack, a cut or an evaluation order (#3554 round 6).
   const kindMemo = new Map<AstNode, Kind>();
-  const nameKindMemo = new Map<string, Kind>();
-  // Names and nodes being computed, innermost last. A cycle cut at an OUTER frame makes every frame inside it
-  // provisional: its "none" was computed without the outer frame's answer, so it must not be remembered (#3554 review).
-  const frames: unknown[] = [];
-  const frameAt = new Map<unknown, number>();
-  let lowestCut = Infinity;
-  const enter = (id: unknown): boolean => {
-    const at = frameAt.get(id);
-    if (at !== undefined) {
-      lowestCut = Math.min(lowestCut, at);
-      return false;
-    }
-    frameAt.set(id, frames.length);
-    frames.push(id);
-    return true;
-  };
-  /** Leave the frame; true when what it computed is final, false when it leaned on an outer frame's cut. */
-  const leave = (id: unknown): boolean => {
-    const at = frames.length - 1;
-    frames.pop();
-    frameAt.delete(id);
-    if (lowestCut >= at) {
-      lowestCut = Infinity;
-      return true;
-    }
-    return false;
-  };
+  const nameTable = new Map<string, Kind>();
+  const refOfName = new Map<string, AstNode>();
+  const seenThisPass = new Set<string>();
+  let tableChanged = false;
+  let kindDepth = 0;
+  let tableVersion = 0;
 
   /** What a name holds: any initialiser, default or reassignment it carries, in any scope (over-approximated on purpose). */
   function nameKind(ref: AstNode): Kind {
     const name = String(ref.name);
     const key = keyOfRef(ref);
-    const memo = nameKindMemo.get(key);
-    if (memo !== undefined) return memo;
-    if (!enter(key)) return "none";
+    if (seenThisPass.has(key)) return nameTable.get(key) ?? "none";
+    seenThisPass.add(key);
+    refOfName.set(key, ref);
     let k: Kind = "none";
     const sole = !bindings.has(name) ? soleConst(key) : undefined;
     const evaluated = sole ? evaluate(ref) : UNKNOWN;
@@ -690,17 +673,41 @@ export function reachOf(source: string): Reach {
       // Destructured or iterated: derived from whatever it came from, never a location this reader evaluated.
       for (const init of carriedDerived.get(key) ?? []) if (kind(init) !== "none") k = "open";
     }
-    if (leave(key)) nameKindMemo.set(key, k);
-    return k;
+    const old = nameTable.get(key) ?? "none";
+    const next = worse(old, k);
+    if (!nameTable.has(key) || next !== old) {
+      nameTable.set(key, next);
+      if (next !== old) {
+        tableChanged = true;
+        tableVersion++;
+        kindMemo.clear();
+      }
+    }
+    return next;
   }
 
   function kind(n: AstNode | undefined): Kind {
     if (!n) return "none";
     const memo = kindMemo.get(n);
     if (memo !== undefined) return memo;
-    if (!enter(n)) return "none"; // a cycle through a name ends here
-    const k = computeKind(n);
-    if (leave(n)) kindMemo.set(n, k);
+    const version = tableVersion;
+    kindDepth++;
+    let k: Kind;
+    try {
+      k = computeKind(n);
+    } finally {
+      kindDepth--;
+    }
+    if (kindDepth === 0) {
+      // Outermost read: settle every name met so far, then read again from the fixed point.
+      while (tableChanged) {
+        tableChanged = false;
+        seenThisPass.clear();
+        for (const key of [...nameTable.keys()]) nameKind(refOfName.get(key)!);
+        k = computeKind(n);
+      }
+    }
+    if (version === tableVersion) kindMemo.set(n, k);
     return k;
   }
 

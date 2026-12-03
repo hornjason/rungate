@@ -1260,6 +1260,22 @@ describe("#3539: an anchor-derived value is unproven unless it ends in a proven 
     expect(loop.some(u => u.includes("join(f")), loop.join("\n")).toBe(true);
   });
 
+  test("the answer for a name does not depend on the order its uses are read in (#3554 fixed point)", () => {
+    const lines = [
+      'let x = ""; let y = "";',
+      'x = y;',
+      'y = x + "/a";',
+      'x = import.meta.dir;',
+      'readFileSync(y + "/z");',
+      'readFileSync(x + "/q");',
+    ];
+    const perms = [lines, [...lines].reverse(), [lines[0], lines[4], lines[5], lines[1], lines[2], lines[3]], [lines[0], lines[3], lines[2], lines[1], lines[5], lines[4]]];
+    // The reads are the same four statements however they are ordered, so the set of unproven reads must match.
+    const sets = perms.map(l => reachOf(HEAD + l.join("\n")).unproven.map(u => u.replace(/^.*?(readFileSync\([^)]*\)).*$/s, "$1")).sort().join("|"));
+    for (const x of sets) expect(x, sets.join("\n")).toBe(sets[0]);
+    expect(sets[0]).toContain('y + "/z"');
+  });
+
   test("a join the module declares itself is not path.join (#3554)", () => {
     const r = reachOf(HEAD.replace("join, ", "") + 'function join(a: string, b: string) { return "/etc/" + b; }\nreadFileSync(join(import.meta.dir, "passwd"));');
     expect(r.reads).toEqual([]);
