@@ -1561,7 +1561,7 @@ export function stepBlocks(src: string): string[] {
 const runsOn = (src: string) => /^\s*runs-on:\s*(\S+)/m.exec(workflowSteps(src))?.[1] ?? null;
 
 const WRITE_PATHS: [string, RegExp][] = [
-  ["npm publish", /npm publish/],
+  ["npm publish", /(npm|bun|yarn|pnpm) publish|gh release (create|upload)|gh api\b.*(-X|--method)\s*(POST|PUT|PATCH|DELETE)/],
   ["npm deprecate", /npm deprecate/],
   ["an OIDC credential", /id-token/],
   ["a tag or a push", /git (tag|push)/],
@@ -1604,6 +1604,13 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const mutant = rehearsal().replace("      - run: bun install\n", "      - run: bun install --frozen-lockfile\n");
     expect(mutant).not.toBe(rehearsal());
     expect(rehearsalViolations(mutant, release()).join("\n")).toContain("bun install --frozen-lockfile");
+    // The step the issue names: the suite's own environment.
+    const envMutant = rehearsal().replace("AILS_API_KEY: ${{ secrets.AILS_API_KEY }}", "AILS_API_KEY: nope");
+    expect(envMutant).not.toBe(rehearsal());
+    expect(rehearsalViolations(envMutant, release()).join("\n")).toContain("AILS_API_KEY: nope");
+    const argMutant = rehearsal().replace("- run: bun test\n", "- run: bun test --bail\n");
+    expect(argMutant).not.toBe(rehearsal());
+    expect(rehearsalViolations(argMutant, release()).join("\n")).toContain("bun test --bail");
     const noTest = rehearsal().replace("- run: bun test", "- run: bun run typecheck");
     expect(rehearsalViolations(noTest, release()).length).toBeGreaterThan(0);
   });
@@ -1616,7 +1623,7 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
   for (const [name] of WRITE_PATHS) {
     test(`the rehearsal gaining ${name} is refused`, () => {
       const plant: Record<string, string> = {
-        "npm publish": "      - run: npm publish --access public\n",
+        "npm publish": "      - run: bun publish\n",
         "npm deprecate": "      - run: npm deprecate rungate@1.0.0 x\n",
         "an OIDC credential": "      - run: echo\n        permissions:\n          id-token: x\n",
         "a tag or a push": "      - run: git tag v1\n",

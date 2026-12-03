@@ -1509,7 +1509,8 @@
       "paths": [
         ".github/workflows/release-rehearsal.yml",
         "docs/guides/RELEASING.md",
-        "test/release-guard.test.ts"
+        "test/release-guard.test.ts",
+        "test/bun-version-agreement.test.ts"
       ],
       "issue": 3421
     }

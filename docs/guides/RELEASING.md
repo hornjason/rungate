@@ -77,18 +77,26 @@ npm view rungate version
 #    .github/workflows/release-rehearsal.yml: release.yml's checkout, fetch,
 #    setup, install and test steps, byte for byte, with no tag, publish or
 #    write. Commit and push the branch first, so the run reads the commit
-#    step 5 will tag; it takes about 17 minutes.
+#    step 5 will tag; it takes about 17 minutes. `gh workflow run` can only
+#    dispatch a workflow that is on the default branch, which it is once #3421
+#    has merged.
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
   git commit -am "release: X.Y.Z"
   git push -u origin rg/release-XYZ
   gh workflow run release-rehearsal.yml --ref rg/release-XYZ
-  sleep 15   # the run needs a moment to exist
-  RUN=$(gh run list --workflow release-rehearsal.yml --branch rg/release-XYZ \
-        --limit 1 --json databaseId,headSha --jq '.[0] | select(.headSha == "'"$(git rev-parse HEAD)"'") | .databaseId')
-  test -n "$RUN"                 # empty: the run is for another head; wait and list again
+  HEAD_SHA=$(git rev-parse HEAD)
+  RUN=""
+  for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
+    RUN=$(gh run list --workflow release-rehearsal.yml --branch rg/release-XYZ \
+          --limit 5 --json databaseId,headSha \
+          --jq "map(select(.headSha == \"$HEAD_SHA\")) | .[0].databaseId // empty")
+    [ -n "$RUN" ] && break
+    sleep 10
+  done
+  test -n "$RUN"                 # still empty: no run exists for this head
   gh run watch "$RUN" --exit-status || true   # red is expected, see below
-  gh run view "$RUN" --log | grep -a '(fail)' | sort -u )
+  gh run view "$RUN" --log | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u )
 #    Record the run URL on the release issue: it is the step 4b reading.
 #    EXPECTED red: step 4's two distribution-standing cases, because no tag
 #    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
