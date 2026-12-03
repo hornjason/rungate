@@ -117,8 +117,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * How many ticked `(behavioral)` criteria this repository cannot measure.
  *
- * **35, measured 2026-10-19 on `main` at `824f0cae` (#758).** Every one of
- * the 35 ticked behavioral criteria in `specs/` is in the `absent` state:
+ * **36, raised from 35 on 2026-12-03 by #3475: SC-2837 is ticked by
+ * `test/package-core-closure.test.ts` and, like the other 35 measured on
+ * 2026-10-19 at `824f0cae` (#758), has no committed reading.** Every one of
+ * the 36 ticked behavioral criteria in `specs/` is in the `absent` state:
  * `.rungate/behavioral-results.json` is not committed and is not written by
  * `bun test`, so the number is a property of the repository and reads the
  * same on every machine and in CI.
@@ -130,13 +132,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *
  * **Why this is not `BEHAVIORAL_TICKED_RATCHET` wearing a second hat.** That
  * constant bounds how many ticked behavioral criteria EXIST; this one bounds
- * how many of them go unread. They are 35 and 35 today because the answer to
+ * how many of them go unread. They are 36 and 36 today because the answer to
  * the second question is currently "all of them", and two numbers that cannot
  * differ are one number. `AC-4c` is the case that holds them apart: it
  * asserts the relationship rather than the value, so the day a criterion
  * gains a reading the two diverge and the case says which one moved.
  */
-const UNMEASURED_RATCHET = 35;
+const UNMEASURED_RATCHET = 36;
 
 const SPECS = join(import.meta.dir, "..", "specs");
 
@@ -346,7 +348,7 @@ describe("#758 AC-4: the unmeasured population is bounded both ways", () => {
   });
 
   test("AC-4c: this ratchet and the ticked-population ratchet are held apart", () => {
-    // Both are 35 today, and two numbers that cannot differ are one number.
+    // Both are 36 today, and two numbers that cannot differ are one number.
     // The relationship is what is asserted, so the day a criterion gains a
     // reading they diverge and this case names which one moved.
     const c = shippedCensus();

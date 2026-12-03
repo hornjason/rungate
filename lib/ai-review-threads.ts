@@ -26,7 +26,7 @@
 import type { ThreadReading } from "./ai-review-rounds";
 import { REPLY_CONVENTION } from "./finding-reply-disposition";
 import { nextCursor } from "./graphql-cursor";
-import { escapeAnnotation, reviewThreadPlan, threadKeyFrom } from "./scaffold/ai-review-findings";
+import { escapeAnnotation, repoPathSpelling, reviewThreadPlan, threadKeyFrom } from "./scaffold/ai-review-findings";
 import type { AiReviewFindingsReading, AiReviewThreadRequest } from "./scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "./scaffold/ai-review-step";
 
@@ -348,6 +348,9 @@ export interface AiReviewPullCommenter {
   existing: readonly string[];
 }
 
+/** How many other changed files a refused finding is tried on before the conversation (#3078). */
+const FILE_LEVEL_RETRY_LIMIT = 3;
+
 /** Sends one comment. The only thing in this module that touches a network. */
 export type AiReviewThreadPoster = (
   request: AiReviewThreadRequest,
@@ -486,6 +489,11 @@ export async function postReviewThreads(
   // because a finding that reaches no thread is held to no answer (CRC-B8).
   const { requests, unplaced } = reviewThreadPlan(reading, keyFor);
   for (const line of unplaced) detail.push(`not posted: ${line}`);
+  if (requests.length === 0 && unplaced.length > 0) {
+    // CRC-B8: every finding is left out, so none is held to an answer; that is a refusal, not a clean round.
+    detail.push(`${unplaced.length} ${unplaced.length === 1 ? "finding" : "findings"} could not be placed on any changed file, so no finding is held to an answer — refusing the round (CRC-B8)`);
+    return { outcome: "FAILED", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
+  }
   if (requests.length === 0) {
     detail.push("the reading located no finding that could be anchored to a path in this diff");
     return { outcome: "NOTHING_TO_POST", attempted: 0, posted: 0, demoted: 0, pullComments: 0, together: 0, detail };
@@ -513,7 +521,19 @@ export async function postReviewThreads(
   const postedThisRound = new Set<string>();
   let forbidden = 0;
   let pending = 0;
-  let failed = 0;
+  // CRC-B8: a finding left out of every thread is held to no answer, alongside any that posted.
+  let failed = unplaced.length;
+
+  // #3078: a finding refused at its file is tried on the other changed files.
+  const otherFiles = (path: string): string[] => {
+    const files = reading.scope?.status === "MEASURED" ? reading.scope.files : [];
+    const out: string[] = [];
+    for (const entry of files) {
+      const spelt = repoPathSpelling(entry);
+      if (spelt !== null && spelt !== path && !out.includes(spelt)) out.push(spelt);
+    }
+    return out.slice(0, FILE_LEVEL_RETRY_LIMIT);
+  };
 
   for (const { request, sections } of threads) {
     const where = request.line === null ? request.path : `${request.path}:${request.line}`;
@@ -546,7 +566,7 @@ export async function postReviewThreads(
     if (
       !answer.ok &&
       answer.status === UNPROCESSABLE &&
-      comment !== undefined &&
+      (comment !== undefined || otherFiles(request.path).length > 0) &&
       !isPendingReviewRefusal(answer) &&
       isOffDiffRefusal(answer)
     ) {
@@ -567,11 +587,43 @@ export async function postReviewThreads(
         detail.push(`${where}: not in this pull request's diff, and already on its conversation ${when}, so not posted again`);
         continue;
       }
+      // #3078: another changed file takes it at file level first, because a
+      // review thread is what the answered reading holds; the conversation is
+      // read by nothing. The thread says whose finding it is and why it is here.
+      const relocatedBody =
+        `**\`${where}\` is not in this pull request's diff, so ${fresh.length === 1 ? "this finding" : `these ${fresh.length} findings`} is placed here instead.**\n\n` +
+        fresh.join(THREAD_SECTION_RULE) +
+        `\n\n${REPLY_CONVENTION}`;
+      let relocatedTo: string | null = null;
+      for (const path of otherFiles(request.path)) {
+        const tried = await post({ path, line: null, body: relocatedBody });
+        if (tried.ok) {
+          relocatedTo = path;
+          break;
+        }
+        if (tried.status === FORBIDDEN || isPendingReviewRefusal(tried)) break;
+      }
+      if (relocatedTo !== null) {
+        for (const key of fresh.flatMap(threadKeysFrom)) {
+          alreadyOnConversation.add(key);
+          postedThisRound.add(key);
+        }
+        posted += 1;
+        detail.push(`${where}: not in this pull request's diff, so it was placed on ${relocatedTo} as a file-level thread`);
+        continue;
+      }
+      if (comment === undefined) {
+        // The conversation could not be read, so it is not offered; no other file took it.
+        failed += 1;
+        detail.push(`${where}: not in this pull request's diff, and no other changed file took it as a file-level thread`);
+        continue;
+      }
       const viaConversation = await comment.post(
         `**\`${where}\` is not in this pull request's diff, so ${fresh.length === 1 ? "this finding" : `these ${fresh.length} findings`} could not go on it.** ` +
           `GitHub refused it ${request.line === null ? "at the file" : "at the line and at the file"}. ` +
           `The branch may be behind its base; rebasing usually puts the file back in the diff.\n\n` +
-          fresh.join(THREAD_SECTION_RULE),
+          fresh.join(THREAD_SECTION_RULE) +
+          `\n\n${REPLY_CONVENTION}`,
       );
       if (viaConversation.ok) {
         // Within the round too: a second finding with this key is the same finding (review of #2358).
@@ -633,9 +685,17 @@ export async function postReviewThreads(
   // -review lock, and all three outrank a partial success — a round that
   // posted three of four comments has lost a finding and must say so.
   if (failed > 0) {
+    if (forbidden > 0) detail.push(`${forbidden} further review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, so not held to an answer (CRC-B8 residual: fork)`);
     return { outcome: "FAILED", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
   if (forbidden > 0) {
+    // #3078, the declared residual: a fork's read-only token cannot post
+    // anywhere, so these findings are held to no answer. Said, not hidden.
+    detail.push(
+      `${forbidden} review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, ` +
+        `so ${forbidden === 1 ? "its finding is" : "their findings are"} not held to an answer (CRC-B8 residual: fork). ` +
+        `The adjudicator's annotation still carries them.`,
+    );
     return { outcome: "DEGRADED_NO_WRITE", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
   if (pending > 0) {
