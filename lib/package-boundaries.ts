@@ -16,12 +16,14 @@
  *   reads it: the same readers (`relativeImports`, `runtimeReads`,
  *   `instructionPaths`, `candidatePaths`) feed the walk below. The walk
  *   itself (`closureOf`) is this module's, and `packageClosureViolations` is
- *   run over every shipped set as a second walk. It is NOT independent in
- *   what it can see: both walks take their reads from the same readers, so a
- *   spelling those readers miss (a template-literal `import(...)`, a join
- *   through `path.join` or a named constant, an interpolated segment) is
- *   missed by both. The second walk checks the shipped set against the same
- *   reading; #3517 replaces the readers with a parser that fails closed.
+ *   run over every shipped set. The IMPORT graph is read twice by readers
+ *   that share no parser: `closureOf` and Bun's own scanner
+ *   (`bunImportClosure`); a file only Bun reaches is reported UNMEASURED
+ *   (`secondWalkViolations`). Runtime reads are NOT read twice: both walks
+ *   take them from the same readers, so a spelling those readers miss (a
+ *   join through `path.join` or a named constant, an interpolated segment)
+ *   is missed by both. #3539 replaces those readers with one that fails
+ *   closed.
  *
  * `assembledFiles` is what the build step (SC-2835) will copy into a split-out
  * package's tarball. It is the closure itself, so on its own it can only be
@@ -177,6 +179,35 @@ export function closureOf(root: string, scripts: string[]): Set<string> {
   return seen;
 }
 
+/**
+ * The import graph again, read by a different instrument.
+ *
+ * `closureOf` reads imports with this repository's own readers. This reads
+ * them from Bun's scanner (`Transpiler.scanImports`), which is the parser that
+ * decides what the code actually loads. The two share no parsing code, so an
+ * import spelling one misses is a disagreement here rather than a shared blind
+ * spot. Imports only: a runtime file read has no second reader to ask.
+ */
+export function bunImportClosure(root: string, scripts: string[]): Set<string> {
+  const seen = new Set<string>();
+  const queue = [...scripts];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file) || !existsSync(join(root, file))) continue;
+    seen.add(file);
+    if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
+    const loader = file.endsWith(".tsx") ? "tsx" : /\.(ts|mts)$/.test(file) ? "ts" : "js";
+    const scanned = new Bun.Transpiler({ loader }).scanImports(readFileSync(join(root, file), "utf-8").replace(/^#!.*/, ""));
+    for (const imp of scanned) {
+      if (!imp.path.startsWith(".")) continue;
+      const found = candidatePaths(resolve(dirname(join(root, file)), imp.path)).find(c => existsSync(c) && statSync(c).isFile());
+      const hit = found ? relative(root, found) : null;
+      if (hit !== null && !hit.startsWith("..") && !seen.has(hit)) queue.push(hit);
+    }
+  }
+  return seen;
+}
+
 /** What the build step copies into a split-out package: its scripts and everything they reach. */
 export function assembledFiles(root: string, table: BoundaryTable, pkg: string): Set<string> {
   const commands = table.packages[pkg];
@@ -184,6 +215,28 @@ export function assembledFiles(root: string, table: BoundaryTable, pkg: string):
   const scripts = publishedCommandScripts(root);
   const owned = commands.map(c => scripts.get(c)).filter((s): s is string => typeof s === "string");
   return closureOf(root, owned);
+}
+
+/**
+ * A file Bun loads that the first reader did not see is a reader defect,
+ * reported as one rather than as a clean package; one the package does not
+ * ship is a missing file. A script that is not on disk reads as nothing here:
+ * `tableViolations` names it.
+ */
+export function secondWalkViolations(
+  root: string,
+  pkg: string,
+  command: string,
+  script: string,
+  first: Set<string>,
+  shipped: Set<string>,
+): string[] {
+  const out: string[] = [];
+  for (const file of bunImportClosure(root, [script])) {
+    if (!first.has(file)) out.push(`${pkg}: ${command} reaches ${file} by an import the first reader did not see — UNMEASURED`);
+    if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
+  }
+  return out;
 }
 
 /**
@@ -197,14 +250,16 @@ export function packageShipViolations(
   table: BoundaryTable,
   pkg: string,
   shipped: Set<string>,
+  scripts: Map<string, string> = publishedCommandScripts(root),
 ): string[] {
   const commands = table.packages[pkg] ?? [];
-  const scripts = publishedCommandScripts(root);
   const out: string[] = [];
   for (const command of commands) {
     const script = scripts.get(command);
     if (!script) continue; // `boundaryViolations` names a row with no command
-    for (const file of closureOf(root, [script])) {
+    const first = closureOf(root, [script]);
+    out.push(...secondWalkViolations(root, pkg, command, script, first, shipped));
+    for (const file of first) {
       if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
       if (/\.(ts|tsx|mts|js|mjs)$/.test(file) && existsSync(join(root, file))) {
         for (const expr of unresolvedModuleRelativeJoins(readFileSync(join(root, file), "utf-8"))) {
