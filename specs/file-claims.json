@@ -1237,7 +1237,6 @@
       "issue": 3204
     },
     {
-<<<<<<< HEAD
       "owner": "w/3449-rg-w162",
       "paths": [
         "lib/issue-filing-gate.ts",
@@ -1249,7 +1248,8 @@
         "specs/sc-reservations.json"
       ],
       "issue": 3449
-=======
+    },
+    {
       "owner": "w/3273-rg-w165",
       "paths": [
         "lib/scaffold/ai-review-step.ts",
@@ -1266,7 +1266,6 @@
         "test/prompt-audit-lens.test.ts"
       ],
       "issue": 3273
->>>>>>> origin/main
     },
     {
       "owner": "w/3436-rg-w161",
