@@ -89,6 +89,7 @@ const REVIEW_HEADING = /^(?:pre[- ]?pr|fresh[- ]context) review\b/i;
  * marker in an HTML block is raw HTML text: visible, never a heading or a fence.
  *
  * Not told apart: an indented code block and a fenced one are both `code`.
+ * A table is read through its body cells.
  */
 type Reading =
   | { readonly kind: "heading"; readonly level: number; readonly text: string }
@@ -170,6 +171,8 @@ function readBody(body: string): Reading[] {
     },
     paragraph: text,
     listItem: text,
+    // A review written as a table is read through its body cells.
+    td: text,
     // The default drops the markers, so a bold heading would read as plain words.
     strong: children => `**${children}**`,
     emphasis: children => `*${children}*`,
