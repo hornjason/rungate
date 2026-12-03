@@ -112,7 +112,7 @@
 // SPEC-REF: HARNESS-STANDARD.md § Success Criteria
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -830,6 +830,20 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
       expect(drift.stderr, `${label}: a warning must not be an error annotation`).not.toContain("::error");
       expect(drift.stderr, label).not.toContain("The reviewer modified the tree it was reviewing");
     }
+  });
+
+  test("#2994: a warning is not a pass for the outside reading: a failed-first tree with an escaped write and the switch unset still refuses", () => {
+    const { work, path } = halfRestored();
+    const home = mkdtempSync(join(tmpdir(), "rg-2994-home-"));
+    const escaped = join(home, "escaped.sh");
+    writeFileSync(escaped, "#!/bin/sh\necho owned\n");
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(escaped, later, later);
+    const drift = runDrift(work, path, undefined, { [AI_REVIEW_DRIFT_FAILED_FIRST_VAR]: "true", HOME: home });
+    rmSync(home, { recursive: true, force: true });
+    expect(drift.code, `the warning's exit 0 swallowed the outside refusal:\n${drift.stderr}`).not.toBe(0);
+    expect(drift.stderr).toContain("::error title=AI review wrote outside the checkout");
+    expect(drift.stderr, "the tree's UNMEASURED reading did not run").toContain("::warning title=AI review UNMEASURED::");
   });
 
   test("#2994: the refusal and the warning are the same reading under the same title, told apart only by the switch", () => {

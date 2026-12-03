@@ -4146,6 +4146,12 @@ export function buildSealInputsScript(): string {
  * taken is empty, and the merge reads a kept file with no digest as not
  * written — the direction this is allowed to be wrong in.
  *
+ * A third output, `failed_first` (#2994), is `true` when the run's outcome was
+ * `failure` and it set no `execution_file`. This is the one step that reads a
+ * run's outcome for its drift check: the drift step after it reads this
+ * output, not the run, because a run whose action failed before writing its
+ * record cannot say who changed the tree (#2950).
+ *
  * What it cannot keep is a warning, and the run then reads as having written
  * nothing, a route the merge and the report already name. It fails the job in
  * one case only (#2674): run `k` changed an input sealed before run 1, or the
@@ -11634,14 +11640,13 @@ export function buildDriftScript(opts: { spareDecided?: boolean } = {}): string 
     `still differs from the baseline, and the action's own restore of the ` +
     `untrusted paths can stop halfway, as it did on a lost network (#2950). ` +
     `So these paths are not counted as a reviewer write; who changed them is ` +
-    `UNMEASURED. ` +
-    // #3448. The drift steps after runs 1-3 come before the spare's decision;
-    // the one after the merge checks the spare itself, so the same words
-    // would be false there.
-    `Paths`;
+    `UNMEASURED. `;
   // #2994: ${AI_REVIEW_REQUIRE_VAR} decides whether UNMEASURED is fatal, as it
   // does everywhere else in this job. Only the refusal carries the sentences
   // about stopping and about the spare: a warning does not stop the job.
+  // #3448. The drift steps after runs 1-3 come before the spare's decision;
+  // the one after the merge checks the spare itself, so the same words
+  // would be false there.
   const failedFirst =
     failedFirstHead +
     `The job stops here rather than review a tree nobody can attribute, ` +

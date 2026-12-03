@@ -131,6 +131,15 @@ const step = (id: string): Record<string, any> => {
 const dirExpr = `\${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.dir }}`;
 const canonicalExpr = `\${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.path }}`;
 
+/** Each (step, read) where a step's env reads a run's outcome or execution file. */
+const outcomeReads = (steps: Record<string, any>[]): string[] =>
+  steps.flatMap(s => {
+    const env = JSON.stringify(s.env ?? {});
+    return [...AI_REVIEW_ACTION_STEP_IDS, AI_REVIEW_RETRY_STEP_ID].flatMap(run =>
+      [`steps.${run}.outcome`, `steps.${run}.outputs.execution_file`].filter(read => env.includes(read)).map(read => `${s.id}: ${read}`),
+    );
+  });
+
 describe("CRC-B11: three reviewer invocations, then one merge, in the generated job", () => {
   test("the round is three runs, each followed by keeping its execution file, then the merge, then the drift check", () => {
     expect(AI_REVIEW_RUNS).toBe(3);
@@ -204,12 +213,13 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     // because deciding on them is its whole job; it describes no round.
     const owners = new Set([AI_REVIEW_MERGE_STEP_ID, AI_REVIEW_RETRY_DECIDE_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID, ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS]);
     const readers = STEPS.filter(s => !owners.has(String(s?.id)));
-    for (const s of readers) {
-      const env = JSON.stringify(s.env ?? {});
-      for (const run of AI_REVIEW_ACTION_STEP_IDS) {
-        expect(env, `${s.id} reads ${run}'s outcome`).not.toContain(`steps.${run}.outcome`);
-        expect(env, `${s.id} reads ${run}'s execution file`).not.toContain(`steps.${run}.outputs.execution_file`);
-      }
+    expect(outcomeReads(readers), "a step that is not an owner reads a run's outcome or execution file").toEqual([]);
+    // The invariant can fail (#2994): a drift step handed a run's outcome, or
+    // the spare's, is named, and so is one handed an execution file.
+    for (const read of [`\${{ steps.${AI_REVIEW_ACTION_STEP_IDS[0]}.outcome }}`, `\${{ steps.${AI_REVIEW_RETRY_STEP_ID}.outcome }}`, `\${{ steps.${AI_REVIEW_ACTION_STEP_IDS[1]}.outputs.execution_file }}`]) {
+      const drift = step(aiReviewRunDriftStepId(1));
+      const mutant = { ...drift, env: { ...drift.env, X: read } };
+      expect(outcomeReads([mutant]), read).toEqual([`${drift.id}: ${read.slice(3, -3).trim()}`]);
     }
     const readsMerge = readers.filter(s => JSON.stringify(s.env ?? {}).includes(`${merge}.execution_file`));
     expect(readsMerge.length, "no step reads the round's execution file").toBeGreaterThan(0);
