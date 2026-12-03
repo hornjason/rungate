@@ -246,7 +246,11 @@ describe("behavioral-cache: lookup table structure", () => {
     // test. The first one's tests already exist, and each of the seven gets
     // its test from its own issue. The ceiling is what is left, so a new
     // unmapped behavioural criterion turns it red.
-    expect(untestable).toBeLessThanOrEqual(19);
+    // 19 → 25 with ADR-039 (#3071, #3444): SC-2833..SC-2838 are the package
+    // split's behavioural claims, each proved from the issue the ADR's plan
+    // places, and the ceiling stays what is left. Decided by default; reply
+    // on #3071 to reverse (drop the tag instead, as #2898 did).
+    expect(untestable).toBeLessThanOrEqual(25);
   });
 });
 

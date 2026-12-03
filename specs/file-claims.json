@@ -1041,6 +1041,19 @@
       "issue": 2895
     },
     {
+      "owner": "w/3071-rg-w126",
+      "paths": [
+        "docs/adr/ADR-039-package-boundaries-from-evidence.md",
+        "docs/adr/ADR-039-flow.html",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "specs/sc-reservations.json",
+        "test/behavioral-cache.test.ts",
+        "test/create-sc-deferral-bank.test.ts",
+        ".claude/spec-deferral-ratchet.json"
+      ],
+      "issue": 3071
+    },
+    {
       "owner": "w/3426-rg-w130",
       "paths": [
         "docs/adr/ADR-040-crc-f5-breaker-waits-on-an-approval-path.md",
