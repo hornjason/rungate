@@ -298,6 +298,13 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Label open issues that name no criterion",
     usage: "rungate criterion-label --repo <owner/name> [--issue <n>] [--comment] [--write]",
   },
+  // #3117, ADR-031 decision 7: the filing half of the weekly dependency read.
+  // Reads the tracker and a candidates file; takes no root flag.
+  "adoption-issues": {
+    script: "scripts/adoption-issues.ts",
+    summary: "File at most three issues a run from a dependency reader's candidates",
+    usage: "rungate adoption-issues --repo <owner/name> --candidates <file> [--write]",
+  },
   // #2275, onboarding existing specs. Read-only: what each spec holds, its
   // `board:` setting, and a looks-done hint per unticked criterion. It never
   // ticks. Reads the working directory, so it takes no root flag.
