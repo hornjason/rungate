@@ -152,7 +152,8 @@ describe("CRC-B4 pre-check: the scope line counts the reading", () => {
 
 /**
  * CRC-B4's deciding half (#3546): a finding whose cited identifiers are absent
- * at the reviewed head AND at the base ref is demoted. Two mechanical readings
+ * at the reviewed head AND at the base ref is recorded, and still blocks (#3567: nothing
+ * is demoted until a verifier ballot decides). Two mechanical readings
  * that agree, which is the `VERIFIER_DEMOTE_QUORUM` floor met by readings and
  * not by model votes. The base is read from a ref the branch cannot write, so
  * "this pull request removed it" stays blocking.

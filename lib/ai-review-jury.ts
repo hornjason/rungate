@@ -558,6 +558,9 @@ export function juryLedgerRow(
  * The two mechanical readings are written as the two votes of a group of two,
  * both `real: false`, so the row reads under the same `demotionReading` the
  * model ballot will use and a later threshold needs no second vocabulary. The
+ * ballot here is the two mechanical readings, so `real: false` twice is what a
+ * demotion WOULD read; `identifierDemotion.demoted` is the decision, false until
+ * the verifier ballot is built (#3567). The
  * identifier, head, base and both counts are first-class on the row
  * (`identifierDemotion`), written now: a re-run would read a different tree.
  */

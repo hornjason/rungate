@@ -1344,7 +1344,7 @@ export type CitedIdentifierReading =
  */
 export const IDENTIFIER_DEMOTE_READINGS = 2;
 
-/** A finding demoted because its cited identifiers occur at neither head nor base (CRC-B4, #3546). */
+/** A finding whose cited identifiers occur at neither head nor base (CRC-B4, #3546). It is recorded and still blocks (#3567). */
 export interface IdentifierDemotion {
   /** The finding as read. */
   item: unknown;
@@ -1730,8 +1730,9 @@ export function reviewThreadPlan(
   const f = AI_REVIEW_FINDING_FIELDS;
   if (reading.reported === null) return { requests: [], unplaced: [] };
   const unlocatable = new Set(reading.unlocatableReported ?? []);
-  // CRC-B4 (#3546): a finding demoted for an identifier absent at head and base
-  // opens no thread. The poster reads `reported`, so the skip is here.
+  // CRC-B4 (#3546, #3567): nothing is demoted for an identifier absent at head
+  // and base today, so this set is always empty and every such finding opens its
+  // thread. The skip stays for the verifier-ballot successor, which may demote.
   const identifierDemoted = new Set(reading.identifierDemotedReported ?? []);
 
   // Only a scope that was TAKEN can retire anything. `NOT_SUPPLIED` and
@@ -2525,7 +2526,7 @@ export function readAiReviewFindings(
  * because the findings it collects belong to the reading its caller composes
  * and every early return here is a state in which none were collected.
  *
- * It holds the findings CRC-B7 demoted. A COUNT would not do: "three were
+ * `preExisting` holds the findings CRC-B7 demoted (never an identifier-absent one, #3567). A COUNT would not do: "three were
  * demoted" and "these three were demoted" differ exactly when somebody wants
  * to know whether the demotion was right, which is the only question anybody
  * asks of a demotion.
