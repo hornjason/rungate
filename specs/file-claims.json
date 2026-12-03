@@ -1329,20 +1329,6 @@
       "issue": 3361
     },
     {
-      "owner": "w/3408-rg-w154",
-      "paths": [
-        "templates/process/work-loop.md",
-        "lib/generators/agents-md.ts",
-        "AGENTS.md",
-        ".claude/commands/work-loop.md",
-        "scripts/claim-files.ts",
-        "lib/file-claims.ts",
-        "test/file-claims.test.ts",
-        ".claude/rules/parallel-sessions.md"
-      ],
-      "issue": 3408
-    },
-    {
       "owner": "w/2951-rg-w141",
       "paths": [
         "lib/issue-decomposition.ts",
@@ -1357,6 +1343,50 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/3408-rg-w154",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/generators/agents-md.ts",
+        "AGENTS.md",
+        ".claude/commands/work-loop.md",
+        "scripts/claim-files.ts",
+        "lib/file-claims.ts",
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md"
+      ],
+      "issue": 3408
+    },
+    {
+      "owner": "w/3227-rg-w146",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "scripts/audit-closing-references.ts",
+        "test/closing-reference-audit.test.ts"
+      ],
+      "issue": 3227
+    },
+    {
+      "owner": "w/3491-rg-w171",
+      "paths": [
+        ".github/workflows/deprecate-probe.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3491
+    },
+    {
+      "owner": "w/3117-rg-w168",
+      "paths": [
+        "lib/adoption-issues.ts",
+        "scripts/adoption-issues.ts",
+        "lib/cli-commands.ts",
+        ".claude/rules/commands-routing.md",
+        "package.json",
+        "test/adoption-issues.test.ts"
+      ],
+      "issue": 3117
     }
   ]
 }
