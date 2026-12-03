@@ -33,6 +33,8 @@
 const CRITERION = /\b[A-Z]+(?:-[A-Z]?\d+)+\b/g;
 
 /** AGENTS.md rule 3. Google's distribution: ~90% of changes touch fewer than ten files. */
+import { readFences } from "./markdown-fence";
+
 export const MAX_FILES = 9;
 
 /**
@@ -811,6 +813,76 @@ export function decomposedBody(
   ].join("\n");
 }
 
+/**
+ * #3488: where the "Files this will change" section sits in `body`, outside
+ * any fenced block: its lines (split on LF only, so a CR stays on its line),
+ * the heading's index and the index of the next heading (or the end). `null`
+ * when there is no such section, or a fence opened and never closed, so the
+ * section's extent cannot be told. Import-free like the rest of this module:
+ * the fence reader is the one shared import (`lib/markdown-fence.ts`).
+ */
+function findFilesSection(body: string): { lines: string[]; roles: string[]; start: number; end: number } | null {
+  const lines = body.split("\n");
+  // The shared fence reader (#2130); a CR is stripped for the read only.
+  const { roles, unclosedAt } = readFences(lines.map(l => l.replace(/\r$/, "")));
+  // An unclosed fence leaves the section's extent unknown and would swallow every later section.
+  if (unclosedAt !== null) return null;
+  let start = -1;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    if (roles[i] !== "prose") continue;
+    const line = lines[i]!.replace(/\r$/, "");
+    if (start < 0) {
+      if (/^#{1,6}\s+Files this will change\s*$/.test(line)) start = i;
+    } else if (/^#{1,6}\s+\S/.test(line)) {
+      end = i;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  return { lines, roles: roles.map(String), start, end };
+}
+
+const FILES_ITEM = /^\s*[-*]\s+`([^`]+)`\s*$/;
+
+/**
+ * #3488: the paths listed in a body's "Files this will change" section, root
+ * files included (`declaredFiles` reads only paths with a `/`), or `null` when
+ * there is no such section to read. Only the section is read: a path named in
+ * another section does not count.
+ */
+export function filesSectionItems(body: string): string[] | null {
+  const sec = findFilesSection(body);
+  if (sec === null) return null;
+  const out: string[] = [];
+  for (let i = sec.start + 1; i < sec.end; i++) {
+    // A line inside a fenced block is an example, not a declared file.
+    if (sec.roles[i] !== "prose") continue;
+    const m = FILES_ITEM.exec(sec.lines[i]!.replace(/\r$/, ""));
+    if (m !== null) out.push(m[1]!);
+  }
+  return out;
+}
+
+/**
+ * #3488: `body` with its "Files this will change" list replaced by `files`,
+ * or `null` when {@link findFilesSection} finds no section (the caller names
+ * that, it never writes a guess). Only the list items are replaced: a prose
+ * line a person wrote inside the section stays, after the new list. Every
+ * other section is untouched.
+ */
+export function rewriteFilesSection(body: string, files: readonly string[]): string | null {
+  const sec = findFilesSection(body);
+  if (sec === null) return null;
+  const eol = body.includes("\r\n") ? "\r" : "";
+  // Fenced lines (the fence markers too) are kept verbatim, whatever they look like.
+  const kept = sec.lines.slice(sec.start + 1, sec.end).filter((l, j) =>
+    sec.roles[sec.start + 1 + j] !== "prose" || (l.trim() !== "" && !FILES_ITEM.test(l.replace(/\r$/, ""))));
+  const list = files.map(f => `- \`${f}\`${eol}`);
+  const prose = kept.length === 0 ? [] : [...kept, eol];
+  return [...sec.lines.slice(0, sec.start + 1), eol, ...list, eol, ...prose, ...sec.lines.slice(sec.end)].join("\n");
+}
+
 /** Every status an ADR may declare (#2955). */
 export const ADR_STATUSES = ["proposed", "accepted", "superseded", "deprecated", "rejected"] as const;
 export type AdrStatusName = (typeof ADR_STATUSES)[number];
@@ -1052,9 +1124,9 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   // #2951: a row the earlier text had under the same outcome, with a different
   // set of files. Its title is filed already, so `decompose` skips it and the
   // issue keeps the old list: the row-level list is exposed here for a caller to print;
-  // today the report that stops it being silent is `files-drift` in
-  // board-conformance, which reads the issue against the row. Nothing in
-  // plan-issues or decompose prints `amended` yet.
+  // `decompose` (alignFiles in scripts/plan-issues.ts, #3488) rewrites a
+  // same-plan issue's list from the row, and `files-drift` in board-conformance
+  // reports the issue against the row for any other issue.
   const wasByOutcome = new Map(was.map(r => [r.outcome, r]));
   const amended: AmendedRow[] = [];
   const amendedLines: string[] = [];
