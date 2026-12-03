@@ -1356,7 +1356,8 @@ export interface IdentifierDemotion {
   /**
    * #3567: the reviewer marked the finding a pure existence claim (`existenceClaim`
    * is exactly `true`). The two mechanical readings alone record a would-be
-   * demotion; with this they demote. A finding about missing code keeps blocking.
+   * demotion; this mark is recorded beside them. Nothing is demoted: every
+   * finding still blocks (ledger-only, #3567).
    */
   existenceClaim: boolean;
 }
@@ -2830,7 +2831,7 @@ function readPayload(
         // head is this pull request's removal, so the finding keeps blocking.
         // Absent at both, with the file read at both, is two concurring
         // mechanical readings (`IDENTIFIER_DEMOTE_READINGS`): the finding is
-        // about text that exists in neither tree, and it is demoted. An
+        // about text that exists in neither tree, and it is recorded. An
         // unreadable base is not an absent one.
         identifierAbsent.push(item);
         const named = Object.entries(identifiers.counts)
