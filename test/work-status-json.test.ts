@@ -124,4 +124,10 @@ describe("#3188: the script renders each section from the object, and prints JSO
     expect(json).toBeLessThan(gate);
     expect(src.split("export const EXIT_READY_SHORT = 3;").length - 1).toBe(1);
   });
+
+  test("the script fills readyNotShown and readyGate on the object it prints (round 2)", () => {
+    expect(src.split("view.readyNotShown = readyUnseen;").length - 1).toBe(1);
+    expect(src.split('view.readyGate = refusal?.verdict ?? "OK";').length - 1).toBe(1);
+    expect(src.indexOf('view.readyGate = refusal?.verdict ?? "OK";')).toBeLessThan(src.indexOf("statusJson(view)"));
+  });
 });
