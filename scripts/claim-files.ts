@@ -7,6 +7,7 @@
  * bun scripts/claim-files.ts --claim lib/scaffold/ai-review-step.ts --owner rg/my-branch --issue 1405
  * bun scripts/claim-files.ts --release --owner rg/my-branch
  * bun scripts/claim-files.ts --list
+ * bun scripts/claim-files.ts --resolve   # after a merge conflicts in specs/file-claims.json
  * ```
  *
  * **Exit 0 from `--check` means nobody live holds those paths.** Any other
@@ -77,6 +78,7 @@ import {
   type FileClaim,
   type PullState,
 } from "../lib/file-claims.ts";
+import { resolveConflict } from "../lib/file-claims-resolve.ts";
 import { normaliseRepoPath } from "../lib/repo-path.ts";
 
 /** The one exit code every refusal travels through. */
@@ -87,6 +89,7 @@ const FLAGS = new Set([
   "claim",
   "release",
   "list",
+  "resolve",
   "owner",
   "issue",
   "note",
@@ -105,6 +108,7 @@ export interface Args {
   claim: string[];
   release: boolean;
   list: boolean;
+  resolve: boolean;
   owner?: string;
   issue?: number;
   note?: string;
@@ -115,13 +119,14 @@ export interface Args {
 }
 
 export function parseArgs(argv: string[]): Args {
-  const out: Args = { check: [], claim: [], release: false, list: false, project: ".", fetch: true };
+  const out: Args = { check: [], claim: [], release: false, list: false, resolve: false, project: ".", fetch: true };
   for (let i = 0; i < argv.length; i++) {
     const m = /^--([a-z][a-z-]*)$/.exec(argv[i]);
     if (!m || !FLAGS.has(m[1])) throw new Error(`unexpected argument "${String(argv[i]).slice(0, 80)}"`);
     const flag = m[1];
     if (flag === "release") { out.release = true; continue; }
     if (flag === "list") { out.list = true; continue; }
+    if (flag === "resolve") { out.resolve = true; continue; }
     if (flag === "no-fetch") { out.fetch = false; continue; }
     // A repeated `--check a --check b` and a run of values after one flag are
     // the same claim; both are accepted because a caller assembling paths in
@@ -542,6 +547,11 @@ if (import.meta.main) {
       const kept = reading.claims.filter(c => c.owner !== args.owner);
       writeStore(args.project, kept);
       console.log(`released ${reading.claims.length - kept.length} claim(s) for ${args.owner}.`);
+    } else if (args.resolve) {
+      // #3408: the merge is by owner; `lib/file-claims-resolve.ts` holds it, so this file adds no lookup.
+      const r = resolveConflict(args.project);
+      if (r.status === "refused") throw new Error(r.reason);
+      console.log(`resolved ${FILE_CLAIMS_PATH}: ${r.owners} claim(s), merged by owner. Read the diff, then git add it and commit.`);
     } else if (args.list) {
       const base = baseRef();
       const reading = readFromRemote(args.project, base);
@@ -568,7 +578,7 @@ if (import.meta.main) {
         if (unmeasured.has(c.owner)) console.log(`        ${unmeasured.get(c.owner)}`);
       }
     } else {
-      throw new Error("one of --check, --claim, --release or --list is required");
+      throw new Error("one of --check, --claim, --release, --list or --resolve is required");
     }
   } catch (e) {
     console.log(`claim-files: ${e instanceof Error ? e.message : String(e)}`);
