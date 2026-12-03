@@ -32,7 +32,7 @@
  * an observed run, not this module's tests, is what ticks them (decision 5).
  */
 import { owesNoClosingReference, type PullRequestAuthor } from "./closing-reference-audit";
-import { readFences } from "./markdown-fence";
+import { closesFence, type FenceOpening, fenceOpening, readFences } from "./markdown-fence";
 
 /** The fixed start of every warning this check prints (decision 2). */
 export const PRE_PR_EVIDENCE_PREFIX = "PRE-PR EVIDENCE:";
@@ -64,37 +64,98 @@ interface PrePrEvidenceRule {
 }
 
 /**
- * An HTML comment as CommonMark reads it. One that opens a line is an HTML
- * block: it runs to the next `-->` across blank lines, or to the end of the
- * body when nothing closes it. One opened inside a line is inline HTML: it
- * must close before a blank line, or it is literal text.
+ * What ends an inline comment's paragraph before the comment closes: a blank
+ * line, an ATX heading or a fence line. CommonMark ends a paragraph at each
+ * (#3267).
  */
-const COMMENT = /^ {0,3}<!--[\s\S]*?(?:-->|(?![\s\S]))|<!--(?:(?!\n[ \t]*\n)[\s\S])*?-->/gm;
+const endsParagraph = (line: string): boolean =>
+  /^[ \t]*$/.test(line) || atxHeading(line) !== null || fenceOpening(line) !== null;
+
+/**
+ * Reads the prose at `lines[from]`, blanking each comment, and pushes one
+ * output line per input line it consumed. A comment that opens a line is an
+ * HTML block: it runs to the next `-->` across any lines, a fence line
+ * included, or to the end of the body when nothing closes it. One opened
+ * inside a line is inline HTML: it must close before its paragraph ends, or
+ * it is literal text. Returns the index of the next line to read.
+ */
+function readProse(lines: readonly string[], from: number, out: string[]): number {
+  let li = from;
+  let line = lines[li]!;
+  let pos = 0;
+  let kept = "";
+  for (;;) {
+    const at = line.indexOf("<!--", pos);
+    if (at === -1) {
+      kept += line.slice(pos);
+      break;
+    }
+    const block = pos === 0 && /^ {0,3}$/.test(line.slice(0, at));
+    let endLine = -1;
+    let endCol = 0;
+    for (let j = li, searchFrom = at + 4; j < lines.length; j++, searchFrom = 0) {
+      if (j > li && !block && endsParagraph(lines[j]!)) break;
+      const k = lines[j]!.indexOf("-->", searchFrom);
+      if (k !== -1) {
+        endLine = j;
+        endCol = k + 3;
+        break;
+      }
+    }
+    if (endLine === -1 && block) {
+      out.push(kept + line.slice(pos, at));
+      for (let j = li + 1; j < lines.length; j++) out.push("");
+      return lines.length;
+    }
+    if (endLine === -1) {
+      kept += line.slice(pos, at + 4);
+      pos = at + 4;
+      continue;
+    }
+    kept += line.slice(pos, at);
+    if (endLine > li) {
+      out.push(kept);
+      for (let j = li + 1; j < endLine; j++) out.push("");
+      li = endLine;
+      line = lines[li]!;
+      kept = "";
+    }
+    pos = endCol;
+  }
+  out.push(kept);
+  return li + 1;
+}
 
 /**
  * The body with each HTML comment that starts outside a fence blanked, its
  * line breaks kept, so both rules read what GitHub renders: a comment hides a
  * fenced block inside it, and a `<!--` inside a fenced block is code that
- * hides nothing. Where a comment starts is read from the raw lines, so a fence
- * opened inside one comment can still shelter a later comment from this pass.
+ * hides nothing. Comments and fences are read in ONE pass, each in the order
+ * it appears (#3267): a fence line inside a comment is comment text, so it
+ * opens nothing, and a comment's start is judged by the fences that actually
+ * render, never by a first reading of the raw lines.
  */
 function withoutComments(body: string): string {
-  const { roles } = readFences(body.split("\n"));
-  const comment = new RegExp(COMMENT.source, COMMENT.flags);
-  let out = "";
-  let copied = 0;
-  let line = 0;
-  let scanned = 0;
-  for (let m = comment.exec(body); m !== null; m = comment.exec(body)) {
-    for (; scanned < m.index; scanned++) if (body[scanned] === "\n") line++;
-    if (roles[line] !== "prose") {
-      comment.lastIndex = m.index + 1;
+  const lines = body.split("\n");
+  const out: string[] = [];
+  let open: FenceOpening | null = null;
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i]!;
+    if (open !== null) {
+      if (closesFence(line, open)) open = null;
+      out.push(line);
+      i++;
       continue;
     }
-    out += body.slice(copied, m.index) + m[0].replace(/[^\n]/g, "");
-    copied = comment.lastIndex;
+    open = fenceOpening(line);
+    if (open !== null) {
+      out.push(line);
+      i++;
+      continue;
+    }
+    i = readProse(lines, i, out);
   }
-  return out + body.slice(copied);
+  return out.join("\n");
 }
 
 /** Each fenced block's content lines, in order. An unclosed fence runs to the end, as a renderer shows it. */
