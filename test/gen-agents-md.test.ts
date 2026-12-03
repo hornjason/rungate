@@ -564,3 +564,12 @@ describe("#3062: the template files with the label that holds a report as awaiti
     });
   });
 });
+
+describe("#3408: the Commands table says how to tick a criterion", () => {
+  test("a generated AGENTS.md carries a sync-sc-status row with both its modes", () => {
+    const md = generateAgentsMd(mockProjectScan({ name: "consumer" }));
+    const row = md.split("\n").find(l => l.startsWith("| Tick a criterion |")) ?? "";
+    expect(row).toContain("sync-sc-status --dry-run");
+    expect(row).toContain("sync-sc-status --only SC-<N>");
+  });
+});

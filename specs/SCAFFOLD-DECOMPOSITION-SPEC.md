@@ -1427,8 +1427,9 @@ moves both numbers together, which is the same argument that produced
 - [x] SC-2816: The generated conformity test refuses a stale feature manifest, and reports every page, route and source file that no feature declares or marks shared
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/feature-manifest-conformity.test.ts "SC-2816: the feature manifest is held to what its adapter writes now, and to the tree"
-- [ ] SC-2817: The scaffold ships the feature-map command and a rule that states the adapter contract
+- [x] SC-2817: The scaffold ships the feature-map command and a rule that states the adapter contract
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/scaffold-feature-map.test.ts "SC-2817: the scaffold ships the feature-map command and a rule that states the adapter contract"
 - [x] SC-2818: Rungate reports what is typed by hand: quoted lists that name registered features, documents nothing generates or checks, and hand-typed totals that disagree with the registry
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/hand-typed-scan.test.ts "SC-2818: rungate reports what is typed by hand"
