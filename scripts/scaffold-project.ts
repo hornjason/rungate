@@ -12,7 +12,7 @@ import { basename } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
-import { humanSteps, readHumanSteps } from "../lib/scaffold/human-steps";
+import { humanSteps, readHumanSteps, renovateAppStep } from "../lib/scaffold/human-steps";
 import { reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { cloneForRehearsal, discardRehearsal, rehearsalNotice } from "../lib/scaffold/rehearsal";
@@ -170,6 +170,9 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 // one command, or UNMEASURED with why — never "done". It ends with the project
 // board's row: board.id, and whether the project token can write it (#2485).
 console.log("\nHuman steps owed on GitHub:");
-for (const line of humanSteps(await readHumanSteps(projectPath))) console.log(`  ${line}`);
+// #3115, SC-2823: the Renovate App first, so the board's row stays the last line.
+const humanReadings = await readHumanSteps(projectPath);
+console.log(`  ${renovateAppStep(humanReadings.slug)}`);
+for (const line of humanSteps(humanReadings)) console.log(`  ${line}`);
 
 if (refusals > 0) process.exit(1);
