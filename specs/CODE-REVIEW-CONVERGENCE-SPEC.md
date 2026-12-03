@@ -1492,9 +1492,10 @@ blocks until a person's reply states the population, so the gap this section
 records is closed; the text below is kept as the record of why it was opened,
 and its present tense is the tense of 2026-11-12.
 
-CRC-N3 puts the duty on the **reviewer**: flag the class. CRC-A8 *would*
-cover **cross-PR** recurrence — a repeated finding becoming a rule or a
-lint — but **it is unticked and nothing runs it**: since #3318,
+CRC-N3 puts the duty on the **reviewer**: flag the class. CRC-A8
+covers **cross-PR** recurrence — a repeated finding becoming a rule or a
+lint — and is **ticked on the instruction-file route only (#3400); nothing
+re-runs it**: since #3318,
 `lib/review-repeat-sink.ts` routes ledger findings through
 `lib/rule-promotion.ts` into an instruction file, but nothing runs the collector
 (`scripts/collect-review-ledgers.ts`, #3365) or the script on a schedule. So the cross-PR half is built, not operating. Between
