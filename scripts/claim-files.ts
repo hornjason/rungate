@@ -45,6 +45,7 @@
  * | `refreshRefs` fetch           | `fetched: false`, an input | 2 (critical) |
  * | `rev-parse origin/<owner>`    | UNMEASURED unless fetched | 2 (critical) |
  * | `pullsForBranch` via gh       | null -> UNMEASURED  | —           |
+ * | `headsIn` open/merged listing | null -> nothing dropped | #3596   |
  * | `readFromRemote` ref resolve  | UNMEASURED          | 5 (high)    |
  * | `readFromRemote` path read    | absent only on a resolved ref | 5 (high) |
  * | `readLocal`                   | ENOENT absent, else throws | —    |
@@ -244,6 +245,45 @@ function pullsForBranch(slug: string, branch: string): PullState[] | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Heads of the pull requests in `state`, or `null` when the tracker was not read in full. A listing
+ * that fills its `limit` may have more behind it, so it is `null` too: the caller only ever drops on
+ * a complete reading.
+ */
+function headsIn(slug: string, state: "open" | "merged"): Set<string> | null {
+  const limit = 2000;
+  const r = spawnSync(
+    "gh",
+    ["pr", "list", "--repo", slug, "--state", state, "--limit", String(limit), "--json", "headRefName"],
+    { encoding: "utf-8" },
+  );
+  if (r.status !== 0) return null;
+  try {
+    const parsed = JSON.parse(r.stdout) as unknown;
+    if (!Array.isArray(parsed) || parsed.length >= limit) return null;
+    return new Set(parsed.map(p => (p as { headRefName?: string }).headRefName ?? ""));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Which of `owners` have a MERGED pull request and no open one (#3596): their claim protects
+ * nothing, so `--resolve` drops it. Two listings, not one `gh` call per owner: the registry holds
+ * ~170 owners and a lookup is about a second. Only a complete reading drops anything: no resolvable
+ * repository, a failed or truncated listing, leaves every owner in the file. CLOSED-unmerged does
+ * not count, because that branch may still be revived.
+ */
+function mergedOwners(project: string, owners: readonly string[]): Set<string> {
+  const origin = git(project, "remote", "get-url", "origin");
+  const slug = origin.ok ? repoSlug(origin.out) : null;
+  if (slug === null) return new Set();
+  const open = headsIn(slug, "open");
+  const merged = open === null ? null : headsIn(slug, "merged");
+  if (open === null || merged === null) return new Set();
+  return new Set(owners.filter(o => merged.has(o) && !open.has(o)));
 }
 
 /**
@@ -553,9 +593,9 @@ if (import.meta.main) {
       console.log(`released ${reading.claims.length - kept.length} claim(s) for ${args.owner}.`);
     } else if (args.resolve) {
       // #3408: the merge is by owner; `lib/file-claims-resolve.ts` holds it, so this file adds no lookup.
-      const r = resolveConflict(args.project);
+      const r = resolveConflict(args.project, owners => mergedOwners(args.project, owners));
       if (r.status === "refused") throw new Error(r.reason);
-      console.log(`resolved ${FILE_CLAIMS_PATH}: ${r.owners} claim(s), merged by owner. Read the diff, then git add it and commit.`);
+      console.log(`resolved ${FILE_CLAIMS_PATH}: ${r.owners} claim(s), merged by owner, merged branches' claims dropped. Read the diff, then git add it and commit.`);
     } else if (args.list) {
       const base = baseRef();
       const reading = readFromRemote(args.project, base);
