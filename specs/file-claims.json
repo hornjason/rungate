@@ -1608,20 +1608,6 @@
       "issue": 3517
     },
     {
-      "owner": "w/3512-rg-w190",
-      "paths": [
-        "lib/generators/agents-md.ts",
-        "templates/process/work-loop.md",
-        "lib/scaffold/process-files.ts",
-        "test/work-loop-command.test.ts",
-        "lib/test-command.ts",
-        "lib/scaffold/write-steps.ts",
-        "lib/prompt-audit.ts",
-        ".claude/commands/work-loop.md"
-      ],
-      "issue": 3512
-    },
-    {
       "owner": "w/3421-rg-w214",
       "paths": [
         ".github/workflows/release-rehearsal.yml",
@@ -1649,6 +1635,31 @@
         ".github/workflows/deprecate-probe.yml"
       ],
       "issue": 3506
+    },
+    {
+      "owner": "w/3512-rg-w190",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        "lib/test-command.ts",
+        "lib/scaffold/write-steps.ts",
+        "lib/prompt-audit.ts",
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 3512
+    },
+    {
+      "owner": "w/3283-rg-w150",
+      "paths": [
+        "scripts/board-mirror.ts",
+        "scripts/board-ready.ts",
+        "test/board-mirror.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/helpers/fake-github.ts"
+      ],
+      "issue": 3283
     }
   ]
 }
