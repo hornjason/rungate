@@ -2110,32 +2110,7 @@ export function findingsUnansweredRefusal(unanswered: readonly string[]): string
   );
 }
 
-/**
- * ADR-045 row 1 (#3574): the commit status that holds the LAST round's finding
- * threads to an answer.
- *
- * `findingsUnanswered` and `populationOwed` run inside a review round, so they
- * refuse the next round and never run after the last one. This is the same two
- * readers, called again from `ai-review-answered.yml` on every review and every
- * reply, and the result written as a status on the head SHA. The readers are
- * not restated: a second decider over the same threads could disagree with the
- * next round's, which is the case this exists to close.
- *
- * Three states, and no precedence between them produces `success` unless every
- * thread was read, every finding thread has its reply, and the head was
- * covered by a review that actually ran:
- *
- *  - `failure`: a thread is KNOWN unanswered. It wins over `error`, because a
- *    named thread is more readable than an unreadable one.
- *  - `error`: the replies, or the review, could not be read.
- *  - `success`: nothing above.
- *
- * Nothing is written (`write: false`) only on a reply event for a head whose
- * review has not finished, and only when no thread is known unanswered and the
- * thread list was read: the head stays pending until the review's own
- * `workflow_run` event sets it, so a reply cannot write `success` before the
- * review covered the head.
- */
+/** The context name of the commit status `ai-review-answered.yml` sets (ADR-045). */
 export const AI_REVIEW_ANSWERED_CONTEXT = "ai-review-answered";
 
 /** GitHub refuses a commit status description past this with a 422. */
@@ -2176,6 +2151,32 @@ function cutDescription(text: string): string {
     : `${text.slice(0, AI_REVIEW_ANSWERED_DESCRIPTION_MAX - 1)}…`;
 }
 
+/**
+ * ADR-045 row 1 (#3574): the commit status that holds the LAST round's finding
+ * threads to an answer.
+ *
+ * `findingsUnanswered` and `populationOwed` run inside a review round, so they
+ * refuse the next round and never run after the last one. This is the same two
+ * readers, called again from `ai-review-answered.yml` on every review and every
+ * reply, and the result written as a status on the head SHA. The readers are
+ * not restated: a second decider over the same threads could disagree with the
+ * next round's, which is the case this exists to close.
+ *
+ * Three states, and no precedence between them produces `success` unless every
+ * thread was read, every finding thread has its reply, and the head was
+ * covered by a review that actually ran:
+ *
+ *  - `failure`: a thread is KNOWN unanswered. It wins over `error`, because a
+ *    named thread is more readable than an unreadable one.
+ *  - `error`: the replies, or the review, could not be read.
+ *  - `success`: nothing above.
+ *
+ * Nothing is written (`write: false`) only on a reply event for a head whose
+ * review has not finished, and only when no thread is known unanswered and the
+ * thread list was read: the head stays pending until the review's own
+ * `workflow_run` event sets it, so a reply cannot write `success` before the
+ * review covered the head.
+ */
 export function answeredStatus(input: AnsweredInput): AnsweredDecision {
   const err = (what: string): AnsweredDecision => ({ write: true, state: "error", description: cutDescription(what) });
   if (input.threads === null) {

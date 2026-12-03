@@ -289,7 +289,7 @@ describe("ai-review-answered: the generated workflow", () => {
     expect(yml).not.toContain("github.event.comment");
   });
 
-  test("the committed copy in this repository is what the generator writes for it", () => {
+  test("the committed copy in this repository is the generated workflow (the scaffold conformity suite holds the bytes)", () => {
     const committed = readFileSync(join(ROOT, ".github/workflows", AI_REVIEW_ANSWERED_WORKFLOW_FILE), "utf8");
     expect(committed).toContain(`bunx rungate@`);
     expect(committed).toContain(`name: AI Review Answered`);
@@ -307,6 +307,8 @@ function runScript(opts: {
   comments: unknown;
   trigger: "reply" | "review";
   graphqlFails?: boolean;
+  runsFail?: boolean;
+  postFails?: boolean;
   noPr?: boolean;
 }): { code: number | null; status: Record<string, string> | null; out: string } {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-answered-"));
@@ -318,9 +320,9 @@ function runScript(opts: {
 D="${dir}"
 case "$*" in
   *graphql*) ${opts.graphqlFails ? 'echo "boom" >&2; exit 1' : 'cat "$D/threads.json"'} ;;
-  *actions/runs*) cat "$D/runs.json" ;;
+  *actions/workflows/ai-review.yml/runs*) ${opts.runsFail ? 'echo boom >&2; exit 1' : 'cat "$D/runs.json"'} ;;
   *issues/*/comments*) cat "$D/comments.json" ;;
-  *statuses/*) printf '%s\\n' "$@" >> "$D/status.log" ;;
+  *statuses/*) ${opts.postFails ? 'echo denied >&2; exit 1' : 'printf \'%s\\n\' "$@" >> "$D/status.log"'} ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 `;
@@ -438,6 +440,30 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(r.status).toBeNull();
     expect(r.code).toBe(0);
     expect(r.out).toContain("writes nothing");
+  });
+
+  test("an unreadable run list sets error on a reply too, and does not leave the head silently pending", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered", { replies: [person("ok")] })]),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "reply",
+      runsFail: true,
+    });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("not read");
+  });
+
+  test("a status that cannot be written exits non-zero, so the job is red", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Open")]),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+      postFails: true,
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("could not set the status");
   });
 
   test("an event with no pull request sets nothing, and says so", () => {

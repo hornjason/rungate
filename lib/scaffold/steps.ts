@@ -4902,8 +4902,10 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // ADR-045 row 1, #3574: the `ai-review-answered` commit status. Outside the
   // tuple above for the reason security-review is: that set is pinned as a
   // literal by test/release-guard.test.ts. Unconditional: it reads threads and
-  // sets a status, and costs a consumer with no review nothing but an `error`
-  // that names why (nothing requires the context until the probe row lands).
+  // sets a status. A tree with no AI Review workflow never gets a `workflow_run`
+  // event, and a reply there finds no finished run and writes nothing, so its
+  // context stays absent: nothing requires it until the probe row lands, and a
+  // consumer must not require it before it has the review (ADR-045 decision 8).
   const aiReviewAnsweredYml = buildAiReviewAnsweredWorkflow({
     runsOn,
     setupBun: actionRef("oven-sh/setup-bun"),

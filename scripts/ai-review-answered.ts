@@ -43,6 +43,13 @@ export const ANSWERED_NOT_WRITTEN = 1;
 
 const MAX_THREAD_PAGES = 30;
 
+/**
+ * The producing workflow's file. Listing ITS runs, and not every run on the
+ * head, keeps this workflow's own run per reply from crowding the review's out
+ * of the page.
+ */
+const AI_REVIEW_WORKFLOW_FILE = "ai-review.yml";
+
 interface Args {
   repo: string;
   pr: number | null;
@@ -90,7 +97,7 @@ function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | 
   const threads: AnsweredThread[] = [];
   let cursor = "";
   for (let page = 1; page <= MAX_THREAD_PAGES; page++) {
-    const args = ["api", "graphql", "-f", `query=${THREADS_QUERY}`, "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `number=${pr}`];
+    const args = ["api", "graphql", "-f", `query=${THREADS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`];
     if (cursor !== "") args.push("-f", `cursor=${cursor}`);
     const r = gh(args);
     if (r.status !== 0) return { reason: `the GraphQL query failed on page ${page}` };
@@ -125,7 +132,7 @@ function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | 
 
 /** What the head's `AI Review` runs and the ledger say about whether it was reviewed. */
 function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
-  const runs = gh(["api", `repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`]);
+  const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
   if (runs.status !== 0) return { reason: "the head's AI Review runs could not be listed" };
   let completedConclusions: string[];
   try {
@@ -177,7 +184,7 @@ export function main(argv: string[]): number {
 
   const read = readThreads(args.repo, args.pr);
   const head = readHead(args.repo, args.pr, args.sha);
-  const decision = answeredStatus({
+  let decision = answeredStatus({
     trigger: args.trigger,
     threads: "threads" in read ? read.threads : null,
     threadsReason: "reason" in read ? read.reason : undefined,
@@ -185,13 +192,18 @@ export function main(argv: string[]): number {
     head: "reason" in head ? { completedConclusions: [], roundMeasured: false } : head,
     headSha: args.sha,
   });
+  // An unreadable run list is not "no review has finished": say so, and never
+  // let it read as success or as a head left pending with no reason given.
+  if ("reason" in head && (!decision.write || decision.state === "success")) {
+    decision = { write: true, state: "error", description: `AI Review not read: ${head.reason}. Re-run to clear.` };
+  }
 
   if (!decision.write) {
     console.log(`ai-review-answered: ${decision.reason}; writes nothing on ${args.sha}.`);
     return 0;
   }
-  const detail = "reason" in head && decision.state !== "failure" ? `${decision.description} (${head.reason})` : decision.description;
-  const description = detail.length > 140 ? `${detail.slice(0, 139)}…` : detail;
+  const description =
+    decision.description.length > 140 ? `${decision.description.slice(0, 139)}…` : decision.description;
   const set = gh([
     "api", "-X", "POST", `repos/${args.repo}/statuses/${args.sha}`,
     "-f", `state=${decision.state}`,
