@@ -1041,6 +1041,14 @@
       "issue": 2895
     },
     {
+      "owner": "w/3426-rg-w130",
+      "paths": [
+        "docs/adr/ADR-040-crc-f5-breaker-waits-on-an-approval-path.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3426
+    },
+    {
       "owner": "w/3447-rg-w132",
       "paths": [
         "lib/work-status.ts",
