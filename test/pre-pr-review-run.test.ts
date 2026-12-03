@@ -1,6 +1,8 @@
 /**
- * #3525: CRC-A2, "A fresh-context subagent reviews the diff before the PR
- * opens", is `needs: run`. ADR-033 decision 5 says an observed run ticks it,
+ * #3578: a saved reading that supports the box for "A fresh-context subagent
+ * reviews the diff before the PR opens" (the code-review spec's A2). That box is
+ * `needs: run`, and ADR-046 reserves its tick for the run-proof recorder, so
+ * this file claims nothing. ADR-033 decision 5 says an observed run ticks it,
  * never the tests of the check that annotates a missing section; and it leaves
  * open "what a run proof is, and what writes it".
  *
@@ -82,7 +84,7 @@ function section(body: string): string | null {
   return rest.trim();
 }
 
-describe("CRC-A2: a fresh-context subagent reviews the diff before the PR opens", () => {
+describe("saved pre-PR review window: a supporting reading, not a run proof", () => {
   test("the page names its window and reads MEASURED, with every owing merged pull request showing the section", () => {
     const { page, prs } = load();
     expect(page.since).toBe("2026-12-03T02:00:00Z");

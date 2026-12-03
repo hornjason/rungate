@@ -722,11 +722,7 @@ const UNCLAIMED_RATCHET = 150;
 // ships a rule that states the feature-map adapter contract, a reading of what
 // a generated rules file says that no registered pattern expresses; the
 // describe in test/scaffold-feature-map.test.ts names it (2026-12-03).
-// 254: CRC-A2 (#3525) ticked by `sync-sc-status --only CRC-A2` — an observed
-// run, a saved window of merged pull requests read back through
-// `readPrePrEvidence`, which no registered pattern expresses; the describe in
-// test/pre-pr-review-run.test.ts names it (2026-12-03).
-const CLAIMED_UNBINDABLE = 254;
+const CLAIMED_UNBINDABLE = 253;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
