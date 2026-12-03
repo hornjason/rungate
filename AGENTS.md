@@ -76,7 +76,7 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
 - Verify before asserting — try it first, report what actually happened
 - Never fake results or hide failures — if it fails, report it honestly
 - Fix all test failures before reporting done — a green suite is the minimum bar
-- Run full test suite (`bun test`) and show real output — no summaries, no skipped files
+- Before you commit, run the tests your change touches: your own changed test files, then the census tests, whose bun test line scripts/census-routing.ts prints (it prints nothing when no census row fires). Show real output — no summaries. CI's `test` job runs the full suite (`bun test`) on every pull request
 - Fix the source, not the output — fix generator, not generated files
 - Commit all changes before reporting done — uncommitted work is lost work
 - Read PROJECT-STATE.md first on session start — it's the session bridge

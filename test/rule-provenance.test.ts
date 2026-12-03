@@ -564,9 +564,8 @@ describe("#2043: the operational finds of 2026-11-12 reach a consumer's generate
   // whose rules lack it relearns it.
   const rules = generateScopedRules(mockProjectScan({ name: "consumer" }));
   const text = (f: string) => rules.find(r => r.filename === f)?.content ?? "";
-  test("parallel-sessions.md waits on checks over REST, not `gh pr checks --watch` (#3408)", () => {
-    expect(text("parallel-sessions.md")).toContain("--jq .merged");
-    expect(text("parallel-sessions.md")).not.toContain("gh pr checks <N> --watch");
+  test("parallel-sessions.md watches checks with --fail-fast", () => {
+    expect(text("parallel-sessions.md")).toContain("gh pr checks <N> --watch --fail-fast");
   });
   // Review of #2155: the filing gate runs from this repo's own hooks and is
   // not in any consumer's defaults, so the line names machinery a consumer

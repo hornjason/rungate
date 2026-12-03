@@ -163,7 +163,18 @@ export function generateAgentsMd(scan: ProjectScan, today: string = localCalenda
   // #2707. With `dev.agentTestCmd` set, agents run the tests their change
   // touches and CI's `test` job runs the full suite; unset, the line is the
   // one every project has always had.
-  const testRule = agentTestCmd
+  //
+  // #3154: a value starting `prose:` is guidance, not a command, and is
+  // rendered with no code span so an agent is never handed a line to paste
+  // that cannot run as written.
+  // A bare `prose:` names nothing, so it is unset, like a blank value (#2707).
+  const bareProse = agentTestCmd?.startsWith("prose:") && agentTestCmd.slice("prose:".length).trim() === "";
+  const proseGuide = agentTestCmd?.startsWith("prose:") ? agentTestCmd.slice("prose:".length).trim() : null;
+  const testRule = bareProse
+    ? `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`
+    : proseGuide
+    ? `- Before you commit, run the tests your change touches: ${proseGuide}. Show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
+    : agentTestCmd
     ? `- Before you commit, run the tests your change touches (\`${agentTestCmd}\`) and show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
     : `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`;
 
@@ -745,10 +756,8 @@ collided with a branch they could not see.
 When the work is done and CI is green: push, open a PR, merge it. Do not hold a
 finished branch pending approval, and do not ask whether to push.
 
-Wait on checks over REST, which costs no GraphQL quota (\`gh pr checks --watch\`
-spends it on every poll): \`gh api repos/{owner}/{repo}/pulls/<N> --jq .merged\`,
-and \`gh api --paginate repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100 --jq '.check_runs[] | [.name,.conclusion] | @tsv'\`
-for what is red. The first red ends the wait, not the whole suite.
+Wait on checks with \`gh pr checks <N> --watch --fail-fast\`: the first red
+ends the wait, not the whole suite.
 
 **Why:** unpushed finished work is invisible. It makes the tracker lie, it
 makes other sessions duplicate effort, and it is lost entirely if the session

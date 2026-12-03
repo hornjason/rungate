@@ -1164,6 +1164,32 @@
       "issue": 3448
     },
     {
+      "owner": "w/3191-rg-w144",
+      "paths": [
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/ai-review-untrusted-restore.test.ts",
+        "test/ai-review-rounds-step.test.ts",
+        "test/ai-review-changed-files-step.test.ts",
+        "test/ai-review-carry-forward.test.ts",
+        "test/ai-review-scaffold.test.ts",
+        "test/ai-review-findings.test.ts",
+        ".claude/ai-review-surface-ratchet.json",
+        "test/helpers/ai-review-scaffold-modules.ts"
+      ],
+      "issue": 3191
+    },
+    {
+      "owner": "w/3247-rg-w147",
+      "paths": [
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "test/work-loop-command.test.ts"
+      ],
+      "issue": 3247
+    },
+    {
       "owner": "w/3057-rg-w151",
       "paths": [
         "package.json",
@@ -1211,57 +1237,6 @@
       "issue": 3204
     },
     {
-      "owner": "w/3427-rg-w157",
-      "paths": [
-        ".github/workflows/release.yml",
-        "scripts/check-distribution-currency.ts",
-        "test/distribution-contents-refusal.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "lib/published-artifact.ts"
-      ],
-      "issue": 3427
-    },
-    {
-      "owner": "w/3408-rg-w154",
-      "paths": [
-        "templates/process/work-loop.md",
-        "lib/generators/agents-md.ts",
-        "AGENTS.md",
-        ".claude/commands/work-loop.md",
-        "scripts/claim-files.ts",
-        "lib/file-claims.ts",
-        "test/file-claims.test.ts",
-        ".claude/rules/parallel-sessions.md"
-      ],
-      "issue": 3408
-    },
-    {
-      "owner": "w/3191-rg-w144",
-      "paths": [
-        "test/ai-review-credentialed-job.test.ts",
-        "test/ai-review-turn-budget.test.ts",
-        "test/ai-review-write-scope.test.ts",
-        "test/ai-review-untrusted-restore.test.ts",
-        "test/ai-review-rounds-step.test.ts",
-        "test/ai-review-changed-files-step.test.ts",
-        "test/ai-review-carry-forward.test.ts",
-        "test/ai-review-scaffold.test.ts",
-        "test/ai-review-findings.test.ts",
-        ".claude/ai-review-surface-ratchet.json",
-        "test/helpers/ai-review-scaffold-modules.ts"
-      ],
-      "issue": 3191
-    },
-    {
-      "owner": "w/3247-rg-w147",
-      "paths": [
-        "templates/process/work-loop.md",
-        ".claude/commands/work-loop.md",
-        "test/work-loop-command.test.ts"
-      ],
-      "issue": 3247
-    },
-    {
       "owner": "w/3273-rg-w165",
       "paths": [
         "lib/scaffold/ai-review-step.ts",
@@ -1287,6 +1262,17 @@
       "issue": 3436
     },
     {
+      "owner": "w/3427-rg-w157",
+      "paths": [
+        ".github/workflows/release.yml",
+        "scripts/check-distribution-currency.ts",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/published-artifact.ts"
+      ],
+      "issue": 3427
+    },
+    {
       "owner": "w/3361-rg-w153",
       "paths": [
         "evals/scaffold-workspace.sh",
@@ -1307,6 +1293,33 @@
         ".github/workflows/brief-evals.yml"
       ],
       "issue": 3361
+    },
+    {
+      "owner": "w/3408-rg-w154",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/generators/agents-md.ts",
+        "AGENTS.md",
+        ".claude/commands/work-loop.md",
+        "scripts/claim-files.ts",
+        "lib/file-claims.ts",
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md"
+      ],
+      "issue": 3408
+    },
+    {
+      "owner": "w/3449-rg-w162",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "lib/github.ts",
+        "scripts/github-op.ts",
+        "test/issue-filing-gate.test.ts",
+        "test/github-op.test.ts",
+        "test/github-create-gated.test.ts",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3449
     }
   ]
 }

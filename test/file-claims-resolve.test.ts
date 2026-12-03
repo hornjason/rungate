@@ -21,6 +21,11 @@ describe("#3408: mergeClaims is a three-way merge by owner", () => {
     expect(out.conflicts).toEqual(["a"]);
     expect(out.claims).toEqual([]);
   });
+  test("an owner released on one side and modified on the other is a named conflict, not a silent win", () => {
+    const base = [c("a", "x")];
+    expect(mergeClaims(base, [], [c("a", "y")]).conflicts).toEqual(["a"]);
+    expect(mergeClaims(base, [c("a", "y")], []).conflicts).toEqual(["a"]);
+  });
   test("two branches that each appended an entry keep both", () => {
     const base = [c("a", "x")];
     expect(mergeClaims(base, [...base, c("me", "m")], [...base, c("you", "y")]).claims.map(e => e.owner)).toEqual(["a", "me", "you"]);

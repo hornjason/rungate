@@ -28,6 +28,7 @@ const same = (a: FileClaim | undefined, b: FileClaim | undefined): boolean => ca
  * Three-way merge of two claim lists by owner.
  *
  * - removed on one side (in base, absent there) and not changed on the other → removed;
+ * - removed on one side and changed on the other → a CONFLICT (delete vs modify);
  * - changed on one side only → that side's entry;
  * - changed on both sides to different entries → a CONFLICT, named in `conflicts`. Git swaps
  *   stages 2 and 3 during a rebase, so "ours" is not the same side in every command and no
@@ -59,8 +60,9 @@ export function mergeClaims(
     const [cb, co, ct] = [b.get(owner), o.get(owner), t.get(owner)];
     if (cb !== undefined && (co === undefined || ct === undefined)) {
       const survivor = co ?? ct;
-      // A side that dropped the entry wins unless the other side changed it.
-      if (survivor !== undefined && !same(survivor, cb)) out.push(survivor);
+      // One side released the owner. If the other side left the entry alone, the release stands;
+      // if it changed the entry, that is delete-vs-modify and a person decides, not this merge.
+      if (survivor !== undefined && !same(survivor, cb)) conflicts.push(owner);
       continue;
     }
     if (same(co, cb)) { if (ct) out.push(ct); continue; }
