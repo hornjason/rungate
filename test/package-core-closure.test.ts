@@ -57,7 +57,8 @@ describe("SC-2837: the rungate package reaches nothing the table gave away", () 
     expect(coreHooks(ROOT)).toContain("hooks/StaleTTLCleanup.hook.ts");
     expect(closureOf(ROOT, ["hooks/StaleTTLCleanup.hook.ts"]).has("scripts/worktree-sweep.ts")).toBe(true);
     expect(coreClosureViolations(ROOT, readBoundaryTable(ROOT))).toEqual([]);
-  });
+    // Parses every file the hooks reach with acorn: 3.7s on a laptop, over the 5s default on a CI shard (shard 4, run 47129204396).
+  }, 60_000);
 
   test("SC-2837: core ships lib/ and hooks/ whole, which is why a lib file is vendored and not given away", () => {
     const files: string[] = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")).files;
