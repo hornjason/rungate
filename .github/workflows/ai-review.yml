@@ -1,4 +1,4 @@
-# generated-sha: a5a841f424098f0b
+# generated-sha: 23695eaf1cf7ca38
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1767,9 +1767,10 @@ jobs:
             For every one of them the checkout holds the BASE branch's copy, not this
             pull request's. So if the diff edits one and the file on disk does not show
             the edit, that is this job reverting it and NOT the author failing to make
-            the change. THE DIFF IS AUTHORITATIVE for these paths: review the change as
-            the diff states it, and do not raise a finding whose evidence is that the
-            working tree disagrees with the diff about one of them. Reading one of these
+            the change. THE DIFF IS AUTHORITATIVE about what changed in these paths, not
+            about which rules apply: hold the code to the BASE copy of each rule, and do
+            not raise a finding whose evidence is that the working tree disagrees with
+            the diff about one of them. Reading one of these
             files to judge a change to it tells you about the base, not about this pull
             request.
 
@@ -2532,9 +2533,10 @@ jobs:
             For every one of them the checkout holds the BASE branch's copy, not this
             pull request's. So if the diff edits one and the file on disk does not show
             the edit, that is this job reverting it and NOT the author failing to make
-            the change. THE DIFF IS AUTHORITATIVE for these paths: review the change as
-            the diff states it, and do not raise a finding whose evidence is that the
-            working tree disagrees with the diff about one of them. Reading one of these
+            the change. THE DIFF IS AUTHORITATIVE about what changed in these paths, not
+            about which rules apply: hold the code to the BASE copy of each rule, and do
+            not raise a finding whose evidence is that the working tree disagrees with
+            the diff about one of them. Reading one of these
             files to judge a change to it tells you about the base, not about this pull
             request.
 
@@ -3297,9 +3299,10 @@ jobs:
             For every one of them the checkout holds the BASE branch's copy, not this
             pull request's. So if the diff edits one and the file on disk does not show
             the edit, that is this job reverting it and NOT the author failing to make
-            the change. THE DIFF IS AUTHORITATIVE for these paths: review the change as
-            the diff states it, and do not raise a finding whose evidence is that the
-            working tree disagrees with the diff about one of them. Reading one of these
+            the change. THE DIFF IS AUTHORITATIVE about what changed in these paths, not
+            about which rules apply: hold the code to the BASE copy of each rule, and do
+            not raise a finding whose evidence is that the working tree disagrees with
+            the diff about one of them. Reading one of these
             files to judge a change to it tells you about the base, not about this pull
             request.
 
@@ -4086,9 +4089,10 @@ jobs:
           For every one of them the checkout holds the BASE branch's copy, not this
           pull request's. So if the diff edits one and the file on disk does not show
           the edit, that is this job reverting it and NOT the author failing to make
-          the change. THE DIFF IS AUTHORITATIVE for these paths: review the change as
-          the diff states it, and do not raise a finding whose evidence is that the
-          working tree disagrees with the diff about one of them. Reading one of these
+          the change. THE DIFF IS AUTHORITATIVE about what changed in these paths, not
+          about which rules apply: hold the code to the BASE copy of each rule, and do
+          not raise a finding whose evidence is that the working tree disagrees with
+          the diff about one of them. Reading one of these
           files to judge a change to it tells you about the base, not about this pull
           request.
 
