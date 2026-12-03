@@ -266,6 +266,15 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
           encoding: "utf-8",
         });
         expect(r2.status).toBe(0);
+        writeFileSync(join(dir, "dependency-read", "bun-audit.txt"), `${"x".repeat(15_000)}\nbun-audit: UNMEASURED — the command exited non-zero; its output is above\n`);
+        const r3 = spawnSync("bash", ["-e", "-c", buildDependencyCommentScript()], {
+          env: { PATH: process.env.PATH!, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, "s.md") },
+          encoding: "utf-8",
+        });
+        expect(r3.status).toBe(0);
+        const cut = readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8");
+        expect(cut, "a cut reading says it was cut").toContain("[truncated at 12000 bytes");
+        expect(cut, "the UNMEASURED line a cut would lose is kept").toContain("bun-audit: UNMEASURED — the command exited non-zero");
         expect(readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8").length, "under GitHub's 65536-character comment limit").toBeLessThan(45_000);
       } finally {
         rmSync(dir, { recursive: true, force: true });

@@ -149,7 +149,7 @@ if gh pr list --state merged --author "${author}" --search "merged:>=$since" --l
   if [ "$(jq length "$dir/merged-updates.json")" -ge 1000 ]; then
     # Not the refusal's file: a window past the cap never shrinks by itself, so
     # reddening it would keep the job red every week with no way back to green.
-    echo "merged-updates: UNMEASURED — the list reached its limit of 1000, so later merges may be missing" | tee -a "$dir/merged-updates.capped"
+    echo "merged-updates: UNMEASURED — the list reached its limit of 1000, so the oldest merges in the window are missing" | tee -a "$dir/merged-updates.capped"
     echo "::warning::UNMEASURED — the merged update list reached its limit of 1000; the comment names the first 100 only."
   fi
 else
@@ -188,6 +188,18 @@ export function buildDependencyCommentScript(): string {
   return `dir="$RUNNER_TEMP/${DEPENDENCY_READ_DIR}"
 mkdir -p "$dir"
 body="$dir/comment.md"
+# A reading is cut at 12000 bytes so the comment stays under GitHub's limit. A
+# cut is said, and any UNMEASURED line the readings step appended is kept: it is
+# the last thing in the file and the first thing a plain cut would lose.
+show_reading() {
+  if [ ! -f "$2" ]; then echo "$1: UNMEASURED — the readings step did not run"; return; fi
+  head -c 12000 "$2"
+  if [ "$(wc -c < "$2")" -gt 12000 ]; then
+    echo
+    echo "[truncated at 12000 bytes: the full reading is in the readings step's log]"
+    grep UNMEASURED "$2" | tail -n 3 || true
+  fi
+}
 {
   echo "## Weekly dependency read"
   echo
@@ -203,10 +215,10 @@ body="$dir/comment.md"
   jq -r 'if length > 100 then "- … and \\(length - 100) more, not listed here"  else empty end' "$dir/merged-updates.json" 2>/dev/null || true
   echo
   echo "### model-pins"
-  echo '\`\`\`'; head -c 12000 "$dir/model-pins.txt" 2>/dev/null || echo "model-pins: UNMEASURED — the readings step did not run"; echo '\`\`\`'
+  echo '\`\`\`'; show_reading "model-pins" "$dir/model-pins.txt"; echo '\`\`\`'
   echo
   echo "### bun-audit"
-  echo '\`\`\`'; head -c 12000 "$dir/bun-audit.txt" 2>/dev/null || echo "bun-audit: UNMEASURED — the readings step did not run"; echo '\`\`\`'
+  echo '\`\`\`'; show_reading "bun-audit" "$dir/bun-audit.txt"; echo '\`\`\`'
 } > "$body"
 cat "$body" >> "$GITHUB_STEP_SUMMARY"
 if [ ! -s "$dir/dashboard-number.txt" ]; then
