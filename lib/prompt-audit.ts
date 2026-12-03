@@ -75,6 +75,7 @@ import { decideRuleWrite, declaredSha, generatedVersionSteps, stampCovers } from
 import { scanProject } from "./scanner";
 import { PROJECT_OWNED_SECTION } from "./scaffold/marked-section";
 import { processFiles } from "./scaffold/process-files";
+import { agentTestCommand, testCommandDecision } from "./test-command";
 import { isRuleIncluded, parseProfileRecord, PROFILE_RECORD_PATH, SCAFFOLD_PROFILES, type ProfileReading } from "./scaffold/profiles";
 import {
   PACKAGE_ROOT,
@@ -172,7 +173,11 @@ export function projectGeneratedSet(root: string, profile: ProfileReading): Gene
     else if (profile.status !== "recorded" && writers.length > 0) undecided.add(path);
   }
   // Every profile writes the process files (`writeProcessFiles`), so no profile decides these.
-  for (const f of processFiles(isHarnessItself(root))) {
+  // scanProject above reads the same config and throws on an unreadable one,
+  // so these reads are never reached with a config the loader refuses.
+  const testCmd = testCommandDecision(root).command;
+  const agentTestCmd = agentTestCommand(root);
+  for (const f of processFiles(isHarnessItself(root), undefined, testCmd, agentTestCmd)) {
     if (f.path.startsWith(".claude/commands/") && f.content !== null) files.set(f.path, f.content);
   }
   const cause =

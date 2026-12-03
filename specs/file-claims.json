@@ -1627,18 +1627,6 @@
       "issue": 3524
     },
     {
-      "owner": "w/3157-rg-w230",
-      "paths": [
-        "lib/branch-protection.ts",
-        "lib/conformity.ts",
-        "lib/scaffold/human-steps.ts",
-        "test/branch-protection-gate.test.ts",
-        "test/human-steps.test.ts",
-        "test/ai-review-workflow.test.ts"
-      ],
-      "issue": 3157
-    },
-    {
       "owner": "w/3283-rg-w150",
       "paths": [
         "scripts/board-mirror.ts",
@@ -1658,6 +1646,54 @@
         "test/bun-version-agreement.test.ts"
       ],
       "issue": 3421
+    },
+    {
+      "owner": "w/3157-rg-w230",
+      "paths": [
+        "lib/branch-protection.ts",
+        "lib/conformity.ts",
+        "lib/scaffold/human-steps.ts",
+        "test/branch-protection-gate.test.ts",
+        "test/human-steps.test.ts",
+        "test/ai-review-workflow.test.ts"
+      ],
+      "issue": 3157
+    },
+    {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
+    },
+    {
+      "owner": "w/3477-rg-w228",
+      "paths": [
+        "scripts/build-packages.ts",
+        "lib/package-build.ts",
+        "config/package-boundaries.json",
+        "package.json",
+        "test/package-build.test.ts",
+        "test/package-worktrees.test.ts"
+      ],
+      "issue": 3477
+    },
+    {
+      "owner": "w/3512-rg-w190",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        "lib/test-command.ts",
+        "lib/scaffold/write-steps.ts",
+        "lib/prompt-audit.ts",
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 3512
     }
   ]
 }
