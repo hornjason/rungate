@@ -1297,7 +1297,7 @@ describe("#1858: the protection endpoint is read once per run, or not at all", (
  * |---|---|---|---|
  * | pass present | test, gates | `analyze` job | **1 red** — PROTECT-3 FAIL |
  * | pass present | + CodeQL | `analyze` job | **0 red**, 0 findings |
- * | no pass | test, gates | absent | **0 red**, 0 findings |
+ * | no pass | test, gates | absent | **0 red**, 1 WARN (the reading does not cover other workflows) |
  * | pass present, unreadable protection | unread | `analyze` job | **0 red**, 1 WARN `UNMEASURED:` |
  */
 const CODEQL_ON_CONFIG = JSON.stringify({ ci: { codeql: true } });
@@ -1341,11 +1341,17 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     }
   });
 
-  test("CONTROL: the same missing context is NOT a finding in a tree with no security pass", () => {
+  test("CONTROL: the same missing context is NOT a failure in a tree with no security pass, and the operator is told the limit", () => {
     const root = project({ ".github/workflows/ci.yml": PUSH_CI });
     const r = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-3");
     expect(r.red, r.fails.join("\n")).toBe(false);
     expect(r.fails).toHaveLength(0);
+    expect(r.warns).toHaveLength(1);
+    expect(r.warns[0]).toContain("does not read other workflows");
+  });
+
+  test("the no-pass WARN is absent when ci.codeql is set and CodeQL is required", () => {
+    const r = protect1(withPass(), dispositionFacts({ contexts: ["test", "gates", "CodeQL"] }), "PROTECT-3");
     expect(r.warns).toHaveLength(0);
   });
 

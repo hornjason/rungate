@@ -5260,7 +5260,13 @@ export function runBranchProtectionValidation(
         addFinding({ ruleId: "PROTECT-3", severity: "WARN", file: "", message: gate.reason });
         return;
       }
-      if (gate.verdict === "PASS") return;
+      if (gate.verdict === "PASS") {
+        // No ci.codeql and no generated file: a PASS the operator must be told the limit of,
+        // since a hand-written CodeQL workflow is outside this reading (#3563).
+        const pass = readSecurityPass(root);
+        if (!pass.present) addFinding({ ruleId: "PROTECT-3", severity: "WARN", file: "", message: `${gate.reason} See #3563.` });
+        return;
+      }
 
       addFinding({
         ruleId: "PROTECT-3",
