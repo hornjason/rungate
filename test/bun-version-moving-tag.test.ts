@@ -176,7 +176,9 @@ describe("#932: a declared moving tag is emitted as UNPINNED at every rung", () 
     // generated workflows, and all of them pass against a generator that
     // emitted no bun step whatsoever.
     const steps = setupBunStepsUnder(join(fixture({ configVersion: "1.2.0" }), ".github", "workflows"));
-    expect(steps.length, "the generated workflows that install bun").toBe(GENERATED.length);
+    // One step per file, plus the second in `intake.yml`: its `dependency-read`
+    // job installs bun for `bunx rungate` apart from `fix-commit-intake` (#3119).
+    expect(steps.length, "the generated workflows that install bun").toBe(GENERATED.length + 1);
     expect([...new Set(steps.map(s => s.file))].sort()).toEqual([...GENERATED].sort());
   });
 

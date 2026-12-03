@@ -11,7 +11,7 @@
       "ci-reading", "specs-changed", "revert-rate", "guardrail-rates",
       "feature-map", "fleet-view"
     ],
-    "worktrees": ["claim-files", "verify-merge-ref"],
+    "worktrees": ["claim-files", "verify-merge-ref", "pr-wait"],
     "review": [
       "ai-review-findings", "ai-review-threads", "ai-review-merge-drafts",
       "record-ai-review-unmeasured", "read-review-execution", "arbitrate-finding"
