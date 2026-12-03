@@ -130,4 +130,11 @@ describe("#3188: the script renders each section from the object, and prints JSO
     expect(src.split('view.readyGate = refusal?.verdict ?? "OK";').length - 1).toBe(1);
     expect(src.indexOf('view.readyGate = refusal?.verdict ?? "OK";')).toBeLessThan(src.indexOf("statusJson(view)"));
   });
+
+  test("the script fills view.ready from the lane it prints, before the JSON is written (round 5)", () => {
+    const fill = src.indexOf("view.ready = readyNow.map(");
+    expect(src.split("view.ready = readyNow.map(").length - 1).toBe(1);
+    expect(fill).toBeGreaterThan(0);
+    expect(fill).toBeLessThan(src.indexOf("statusJson(view)"));
+  });
 });
