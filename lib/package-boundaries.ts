@@ -224,3 +224,61 @@ export function tableViolations(root: string): string[] {
   }
   return out;
 }
+
+/** Every hook the `rungate` package ships: `hooks/` is published whole, and each `*.hook.ts` is an entry point. */
+export function coreHooks(root: string): string[] {
+  return readdirSync(join(root, "hooks"))
+    .filter(f => f.endsWith(".hook.ts"))
+    .sort()
+    .map(f => `hooks/${f}`);
+}
+
+/**
+ * Files the table gives to a package other than `rungate` (SC-2837): the
+ * scripts of its commands. A library file is not given away: a split-out
+ * package vendors the lib files its scripts reach, and `rungate` publishes
+ * `lib/` whole, so a hook reaching one needs nothing the table removed
+ * (measured at #3475: 16 hook-to-lib reaches of files only review commands
+ * also reach, all shipped by core).
+ */
+export function givenAwayFiles(root: string, table: BoundaryTable, scripts: Map<string, string>): Map<string, string> {
+  const given = new Map<string, string>();
+  for (const [pkg, commands] of Object.entries(table.packages)) {
+    if (pkg === CORE_PACKAGE) continue;
+    for (const c of commands) {
+      const script = scripts.get(c);
+      if (script && existsSync(join(root, script))) given.set(script, pkg);
+    }
+  }
+  return given;
+}
+
+/**
+ * The closure rule `rungate` is held to like the others (SC-2837): no command
+ * it keeps, and no hook it ships, reaches a file the table gave to another
+ * package. A script that is in no row or whose file is missing is not read
+ * here; `boundaryViolations` names it.
+ */
+export function coreClosureViolations(
+  root: string,
+  table: BoundaryTable,
+  scripts: Map<string, string> = publishedCommandScripts(root),
+  hooks: string[] = coreHooks(root),
+): string[] {
+  const given = givenAwayFiles(root, table, scripts);
+  const entries: Array<[string, string]> = [
+    ...(table.packages[CORE_PACKAGE] ?? []).flatMap((c): Array<[string, string]> => {
+      const script = scripts.get(c);
+      return script ? [[`command ${c}`, script]] : [];
+    }),
+    ...hooks.map((h): [string, string] => [`hook ${h}`, h]),
+  ];
+  const out: string[] = [];
+  for (const [label, entry] of entries) {
+    for (const file of closureOf(root, [entry])) {
+      const pkg = given.get(file);
+      if (pkg) out.push(`${CORE_PACKAGE}: ${label} reaches ${file}, which the table gives to ${pkg}`);
+    }
+  }
+  return [...new Set(out)].sort();
+}
