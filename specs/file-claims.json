@@ -904,6 +904,17 @@
       "issue": 3228
     },
     {
+      "owner": "w/2892-rg-w115",
+      "paths": [
+        "scripts/feature-map.ts",
+        "templates/feature-map.html",
+        "lib/cli-commands.ts",
+        "package.json",
+        "test/feature-map.test.ts"
+      ],
+      "issue": 2892
+    },
+    {
       "owner": "w/3423-rg-w114",
       "paths": [
         "scripts/hand-edits.ts",
@@ -956,6 +967,17 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/2893-rg-w124",
+      "paths": [
+        "lib/conformity.ts",
+        "test/feature-manifest-conformity.test.ts",
+        "lib/route-scan.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-conformity.test.ts"
+      ],
+      "issue": 2893
     },
     {
       "owner": "w/3044-rg-w119",
@@ -1019,6 +1041,27 @@
       "issue": 2895
     },
     {
+      "owner": "w/3071-rg-w126",
+      "paths": [
+        "docs/adr/ADR-039-package-boundaries-from-evidence.md",
+        "docs/adr/ADR-039-flow.html",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "specs/sc-reservations.json",
+        "test/behavioral-cache.test.ts",
+        "test/create-sc-deferral-bank.test.ts",
+        ".claude/spec-deferral-ratchet.json"
+      ],
+      "issue": 3071
+    },
+    {
+      "owner": "w/3426-rg-w130",
+      "paths": [
+        "docs/adr/ADR-040-crc-f5-breaker-waits-on-an-approval-path.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3426
+    },
+    {
       "owner": "w/3447-rg-w132",
       "paths": [
         "lib/work-status.ts",
@@ -1034,6 +1077,27 @@
         "test/finding-jury.test.ts"
       ],
       "issue": 3441
+    },
+    {
+      "owner": "w/3116-rg-w138",
+      "paths": [
+        "lib/model-pins.ts",
+        "lib/intake-sources.ts",
+        "test/model-pins.test.ts",
+        "scripts/intake.ts",
+        "test/intake-sources.test.ts"
+      ],
+      "issue": 3116
+    },
+    {
+      "owner": "w/3188-rg-w143",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-json.test.ts",
+        "test/work-status.test.ts"
+      ],
+      "issue": 3188
     },
     {
       "owner": "w/3448-rg-w133",
@@ -1054,6 +1118,15 @@
         "test/specs-placed-workflow.test.ts"
       ],
       "issue": 3211
+    },
+    {
+      "owner": "w/3204-rg-w155",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-ready-order.test.ts"
+      ],
+      "issue": 3204
     }
   ]
 }
