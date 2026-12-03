@@ -37,6 +37,8 @@ import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_OPTIONAL_FINDING_FIELDS,
   AI_REVIEW_DEFECT_CLASS_MAX_LENGTH,
+  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_PROMPT_STEP_ID,
   buildReviewPrompt,
 } from "../lib/scaffold/ai-review-step";
 import {
@@ -288,9 +290,24 @@ describe("FP-9..FP-11: the contract and the conventions agree", () => {
   });
 
   test("FP-24: no prompt or workflow string is longer than GitHub's expression limit", () => {
-    const prompt = githubExpressionLength(buildReviewPrompt());
-    expect(prompt, "the prompt carries no expression, so this case measures nothing").not.toBeNull();
-    expect(prompt!, "buildReviewPrompt() is past GitHub's expression limit").toBeLessThanOrEqual(GITHUB_MAX_EXPRESSION_LENGTH);
+    // The prompt is no longer a string with expressions in it (#3273): the
+    // prompt step writes it from the shell, the paths arriving through `env:`,
+    // and the action reads one short expression. So the limit does not apply to
+    // the prompt however long it grows, and the walk below must still reach a
+    // string that is an expression, or an empty `over` says nothing.
+    const doc: any = Bun.YAML.parse(readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf-8"));
+    const steps: any[] = doc.jobs["ai-review"].steps;
+    const promptInput = steps.find(s => s?.id === AI_REVIEW_ACTION_STEP_ID)?.with?.prompt;
+    expect(typeof promptInput, "the review step carries no prompt input").toBe("string");
+    expect(
+      promptInput,
+      "the review step's prompt must be the one short expression reading the prompt step's output, not the prompt text",
+    ).toBe(`\${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt }}`);
+    const promptStep = steps.find(s => s?.id === AI_REVIEW_PROMPT_STEP_ID);
+    expect(promptStep, "no step writes the prompt").toBeTruthy();
+    expect(String(promptStep.run), "the prompt step's script carries an expression, so the limit applies to it again").not.toContain("${{");
+    const prompt = githubExpressionLength(String(promptInput));
+    expect(prompt, "the prompt input is not an expression").not.toBeNull();
 
     const workflowsDir = join(ROOT, ".github", "workflows");
     const over: string[] = [];

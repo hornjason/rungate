@@ -368,10 +368,12 @@ export const AI_REVIEW_CONVENTIONS_FILE = "REVIEW.md";
  * `AI_REVIEW_CONVENTIONS_FILE`. The lens is in that file and not in this
  * prompt for two reasons. The file is restored from the base before the
  * reviewer runs, so a branch cannot edit the lens it is reviewed under. And
- * the prompt has no room: it is one GitHub expression, 20,913 of 21,000
- * bytes when this was written (FP-24), and the paragraph that routed the
- * lens from here took it to 21,595 and the workflow was refused. The prompt
- * already tells the reviewer to read the file first and apply it.
+ * the prompt had no room when this was written: it was one GitHub expression,
+ * 20,913 of 21,000 bytes (FP-24), and the paragraph that routed the lens from
+ * here took it to 21,595 and the workflow was refused. It is no longer an
+ * expression (#3273, `AI_REVIEW_PROMPT_STEP_ID`), so that limit no longer
+ * applies, but the prompt still tells the reviewer to read the file first and
+ * apply it, and a lens stays out of the prompt for the first reason.
  *
  * So this is the declaration and not the router: `test/prompt-audit-lens.test.ts`
  * reads these two constants and requires the section to exist and to name
@@ -1282,6 +1284,25 @@ fi
 export const AI_REVIEW_ACTION_STEP_ID = "ai-review-action";
 
 export const AI_REVIEW_ACTION_STEP_NAME = "Run the AI review";
+
+/**
+ * #3273: the step that writes the reviewer's prompt, and why the prompt is not
+ * written into `prompt:` itself.
+ *
+ * A workflow string carrying a `${{ }}` becomes ONE expression, and GitHub
+ * refuses the whole workflow file when an expression is over 21,000 characters
+ * (`ExpressionConstants.MaxLength`). The prompt carries six path expressions,
+ * so it was one such expression and sat 87 bytes under the limit: #3270 added
+ * a paragraph, `ai-review.yml` was refused, no job ran, and the required check
+ * never reported. So the prompt text lives in this step's `run:` script, which
+ * carries no expression, the paths reach it through `env:`, and the reviewer's
+ * `prompt:` input is the 40-character expression below, whose VALUE can be any
+ * length.
+ */
+export const AI_REVIEW_PROMPT_STEP_ID = "ai-review-prompt";
+export const AI_REVIEW_PROMPT_STEP_NAME = "Write the reviewer's prompt";
+/** What the review action's `prompt:` input reads: the one short expression. */
+export const AI_REVIEW_PROMPT_INPUT = `\${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt }}`;
 
 /**
  * CRC-B11 (#2648, ADR-025 decision 2): one round is this many separate
@@ -4220,6 +4241,61 @@ export function buildRetryDecideScript(): string {
     `{ printf 'prompt<<AI_REVIEW_RETRY_PROMPT_OUTPUT\\n'; printf '%s\\n' "$prompt"; printf 'AI_REVIEW_RETRY_PROMPT_OUTPUT\\n'; } >> "\${GITHUB_OUTPUT}"`,
     `exit 0`,
   ].join("\n");
+}
+
+/** The line that ends the prompt heredoc in the prompt step's script. */
+export const AI_REVIEW_PROMPT_DELIMITER = "AI_REVIEW_PROMPT_BODY";
+/** The line that ends the multi-line `prompt` output in `$GITHUB_OUTPUT`. */
+export const AI_REVIEW_PROMPT_OUTPUT_DELIMITER = "AI_REVIEW_PROMPT_OUTPUT";
+
+/**
+ * The prompt step's script (#3273): `buildReviewPrompt` with each path spelled
+ * `@@NAME@@`, a heredoc, and the shell replacing each placeholder with the
+ * value `env:` hands it. One prompt text, so the runs, the spare and this step
+ * cannot drift. A path that is empty gives an empty prompt and a warning, and
+ * the action skips on an empty prompt, so the round is UNMEASURED and says why
+ * instead of the reviewer being told to write to a blank path.
+ */
+export function buildPromptStepScript(): string {
+  const names = Object.keys(AI_REVIEW_PROMPT_PATH_EXPRESSIONS);
+  const placeholders = Object.fromEntries(names.map(n => [n, `@@${n}@@`]));
+  const text = buildReviewPrompt(placeholders).trimEnd();
+  for (const delimiter of [AI_REVIEW_PROMPT_DELIMITER, AI_REVIEW_PROMPT_OUTPUT_DELIMITER]) {
+    if (text.split("\n").includes(delimiter)) {
+      throw new Error(`the reviewer's prompt has a line that ends the prompt step's heredoc: ${delimiter}`);
+    }
+  }
+  return [
+    `set -uo pipefail`,
+    `prompt=""`,
+    ...names.map(n => `if [ -z "\${${n}:-}" ]; then echo "::warning title=AI review prompt::no path for ${n}, so the reviewer is given no prompt and the round is UNMEASURED"; printf 'prompt=\\n' >> "\${GITHUB_OUTPUT}"; exit 0; fi`),
+    `shopt -u patsub_replacement 2>/dev/null || true`,
+    `IFS= read -r -d '' prompt <<'${AI_REVIEW_PROMPT_DELIMITER}' || true`,
+    text,
+    AI_REVIEW_PROMPT_DELIMITER,
+    ...names.map(n => `prompt="\${prompt//@@${n}@@/\${${n}}}"`),
+    `prompt="\${prompt%$'\\n'}"`,
+    `{ printf 'prompt<<${AI_REVIEW_PROMPT_OUTPUT_DELIMITER}\\n'; printf '%s\\n' "$prompt"; printf '${AI_REVIEW_PROMPT_OUTPUT_DELIMITER}\\n'; } >> "\${GITHUB_OUTPUT}"`,
+    `exit 0`,
+  ].join("\n");
+}
+
+/**
+ * The prompt text a prompt step's script carries, with each `@@NAME@@` spelled
+ * as the workflow expression it stands for: what `buildReviewPrompt()` returns,
+ * read back out of the shipped script. A test's way to look at the text the
+ * reviewer is given without running a shell.
+ */
+export function promptTextOfScript(script: string): string | null {
+  const lines = script.split("\n");
+  const open = lines.findIndex(l => l.startsWith("IFS= read -r -d '' prompt <<'"));
+  const close = lines.indexOf(AI_REVIEW_PROMPT_DELIMITER, open + 1);
+  if (open < 0 || close < 0) return null;
+  let text = lines.slice(open + 1, close).join("\n");
+  for (const [name, expression] of Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS)) {
+    text = text.split(`@@${name}@@`).join(expression);
+  }
+  return text;
 }
 
 /**
@@ -13794,6 +13870,18 @@ export function buildReviewRunStep(
     ...runBody(buildSealInputsScript()),
   ];
 
+  // #3273: writes the prompt every run reads, from `env:` and not from an
+  // expression in the prompt itself. Writes only `$GITHUB_OUTPUT`, so it
+  // touches nothing the baseline or the drift checks measure.
+  const writePrompt = [
+    `- name: ${AI_REVIEW_PROMPT_STEP_NAME}`,
+    `  id: ${AI_REVIEW_PROMPT_STEP_ID}`,
+    `  env:`,
+    ...Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(([name, expression]) => `    ${name}: ${expression}`),
+    `  run: |`,
+    ...runBody(buildPromptStepScript()),
+  ];
+
   const merge = [
     `- name: ${AI_REVIEW_MERGE_STEP_NAME}`,
     `  id: ${AI_REVIEW_MERGE_STEP_ID}`,
@@ -13865,8 +13953,7 @@ export function buildReviewRunStep(
     // #1655: the configured depth's turn budget, and why when no depth is set.
     ...(depth.declared ? [] : [`    # ${depth.reason}`]),
     `    claude_args: ${aiReviewClaudeArgs(vertex, depth)}`,
-    `    prompt: |`,
-    ...buildReviewPrompt().trimEnd().split("\n").map(l => (l ? `      ${l}` : "")),
+    `    prompt: ${AI_REVIEW_PROMPT_INPUT}`,
   ];
 
   // #1481. The verifiers' evidence: after the merge, so the round's payload
@@ -14050,7 +14137,7 @@ export function buildReviewRunStep(
     `  run: |`,
     ...runBody(buildRetryDecideScript()),
   ];
-  const promptAt = review.indexOf("    prompt: |");
+  const promptAt = review.indexOf(`    prompt: ${AI_REVIEW_PROMPT_INPUT}`);
   if (promptAt < 0) throw new Error("the reviewer step has no prompt block for the spare run to replace");
   const retryRun = review
     .slice(0, promptAt)
@@ -14365,6 +14452,9 @@ export function buildReviewRunStep(
     indented(changedFiles, indent) +
     indented(planEvidence, indent) +
     indented(carry, indent) +
+    // #3273: before the baseline, though it writes nothing to the workspace:
+    // the prompt is the reviewer's input and belongs with the other inputs.
+    indented(writePrompt, indent) +
     indented(baseline, indent) +
     indented(sealInputs, indent) +
     // CRC-B11 (#2648): run, keep its execution file, three times; then the

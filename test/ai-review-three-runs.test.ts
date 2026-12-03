@@ -55,6 +55,9 @@ import {
   AI_REVIEW_PERSIST_STEP_ID,
   aiReviewRunDriftStepId,
   AI_REVIEW_SEAL_INPUTS_STEP_ID,
+  AI_REVIEW_PROMPT_INPUT,
+  AI_REVIEW_PROMPT_STEP_ID,
+  promptTextOfScript,
   AI_REVIEW_INPUTS_MANIFEST_BASENAME,
   buildSealInputsScript,
   AI_REVIEW_RUNS,
@@ -165,7 +168,11 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     const first = step(AI_REVIEW_ACTION_STEP_IDS[0]);
     expect(first["continue-on-error"], "a failed run must not end the round").toBe(true);
     expect(first.env?.AI_REVIEW_FINDINGS_PATH).toBe(canonicalExpr);
-    expect(String(first.with?.prompt ?? ""), "the prompt names the round's payload path").toContain(canonicalExpr);
+    expect(first.with?.prompt, "the run reads the prompt step's output").toBe(AI_REVIEW_PROMPT_INPUT);
+    expect(
+      promptTextOfScript(String(step(AI_REVIEW_PROMPT_STEP_ID).run)) ?? "",
+      "the prompt names the round's payload path",
+    ).toContain(canonicalExpr);
     expect(new Set(STEPS.map(st => st?.name)).size, "two steps share a name").toBe(STEPS.length);
   });
 

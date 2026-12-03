@@ -51,6 +51,9 @@ import {
   AI_REVIEW_AUTH_STEP_ID,
   AI_REVIEW_PREPARE_STEP_ID,
   AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
+  AI_REVIEW_PROMPT_INPUT,
+  AI_REVIEW_PROMPT_STEP_ID,
+  promptTextOfScript,
   AI_REVIEW_FINDINGS_KEY,
   AI_REVIEW_FINDINGS_PATH_VAR,
   AI_REVIEW_JOB,
@@ -443,7 +446,8 @@ describe("AC-6b: the review prompt interpolates the findings path and key", () =
   });
 
   test("AC-6b: the prompt the action receives names both", () => {
-    const prompt = String(step(AI_REVIEW_ACTION_STEP_ID).with?.prompt ?? "");
+    expect(step(AI_REVIEW_ACTION_STEP_ID).with?.prompt, "the action does not read the prompt step").toBe(AI_REVIEW_PROMPT_INPUT);
+    const prompt = promptTextOfScript(String(step(AI_REVIEW_PROMPT_STEP_ID).run)) ?? "";
     expect(prompt.length, "the action is handed no prompt").toBeGreaterThan(100);
     // The PATH, not the variable's name. The reviewer holds
     // `--allowedTools Read,Grep,Glob,Write` and none of those four reads an
@@ -494,7 +498,8 @@ describe("AC-6b: the review prompt interpolates the findings path and key", () =
 
   test("AC-6b: the prompt reaches the generated file through the builder, verbatim", () => {
     expect(generated()).toContain(buildReviewRunStep(VERTEX, REFS(PROJECT), harnessVersion()));
-    const prompt = String(step(AI_REVIEW_ACTION_STEP_ID).with?.prompt ?? "");
+    expect(step(AI_REVIEW_ACTION_STEP_ID).with?.prompt).toBe(AI_REVIEW_PROMPT_INPUT);
+    const prompt = promptTextOfScript(String(step(AI_REVIEW_PROMPT_STEP_ID).run)) ?? "";
     expect(
       prompt.trimEnd(),
       "the block scalar mangled the prompt on the way into the file",

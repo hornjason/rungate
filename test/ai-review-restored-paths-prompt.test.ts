@@ -50,6 +50,10 @@ import { join } from "path";
 import { describe, expect, test } from "bun:test";
 
 import {
+  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_PROMPT_INPUT,
+  AI_REVIEW_PROMPT_STEP_ID,
+  promptTextOfScript,
   AI_REVIEW_CONVENTIONS_FILE,
   AI_REVIEW_UNTRUSTED_PATHS,
   buildReviewPrompt,
@@ -78,11 +82,12 @@ function promptAsReceived(workflowText: string): string | null {
   }
   const steps = doc?.jobs?.["ai-review"]?.steps;
   if (!Array.isArray(steps)) return null;
-  for (const step of steps) {
-    const prompt = step?.with?.prompt;
-    if (typeof prompt === "string" && prompt.length > 0) return prompt;
-  }
-  return null;
+  // #3273: the text is the prompt step's script; the action reads it by one expression.
+  const action = steps.find((s: any) => s?.id === AI_REVIEW_ACTION_STEP_ID);
+  if (action?.with?.prompt !== AI_REVIEW_PROMPT_INPUT) return null;
+  const writer = steps.find((s: any) => s?.id === AI_REVIEW_PROMPT_STEP_ID);
+  const prompt = typeof writer?.run === "string" ? promptTextOfScript(writer.run) : null;
+  return typeof prompt === "string" && prompt.length > 0 ? prompt : null;
 }
 
 /**
