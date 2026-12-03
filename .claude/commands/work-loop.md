@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: ffe9a773abd9bbce
+generated-sha: 8e365189d241f22b
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -52,8 +52,8 @@ remote.
    the heading `## Pre-PR review`, or a line under that heading saying it
    found none. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
    `closing-references` also needs, for each one, either this PR ticks it
-   (run bun bin/rungate.ts sync-sc-status --only <ID>, from the test that proves it, and commit the tick before you push) or the body says
-   `does not complete <ID>`, once per criterion, with the ID straight after
+   (run bun bin/rungate.ts sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run `bun test` again and paste that output into the body) or the body says
+   `does not complete <ID>`, with the ID straight after
    the words, in lowercase: "does not complete it" and "Does not complete SC-12" are refused. The check matches that phrase exactly.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:

@@ -266,10 +266,9 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   test("the pull request step states closing-references' criterion rule, in the audit's own phrase", () => {
     const pr = step("6. **Pull request:**", 7);
     expect(pr).toContain("`" + DOES_NOT_COMPLETE + " <ID>`");
-    expect(pr).toContain("once per");
     expect(pr).toContain("ID straight after");
     expect(pr).toContain("sync-sc-status");
-    expect(pr).toContain("commit the tick");
+    expect(pr).toContain("commit the tick, then run");
     expect(pr).toContain("in lowercase");
     expect(pr).not.toContain("closing-reference-audit");
   });
