@@ -5,8 +5,8 @@
  * of reverting it. What it sets, and the ADR line each key answers:
  *
  * - the Dependency Dashboard on, so every pending update is listed, majors
- *   waiting for approval included. Its footer says the issue `serves no
- *   criterion`, which `criterion-label` reads and leaves it alone;
+ *   waiting for approval included. Its footer spells NAMES_NONE (the
+ *   declaration `criterion-label` reads, written once in lib/board-mirror.ts);
  * - patch and minor updates of every kind on a weekly schedule, and all
  *   non-major npm updates in one group that merges itself (decision 5);
  * - the rungate pin outside that group, in a pull request of its own labelled
@@ -19,8 +19,11 @@
  * - every major waits for approval on the Dashboard and carries `major-update`;
  * - `minimumReleaseAge` for npm, so a release withdrawn within days of
  *   publishing never reaches a branch;
- * - `osvVulnerabilityAlerts` on and GitHub's `vulnerabilityAlerts` off: on a
- *   Bun consumer GitHub computes alerts from `package-lock.json`, not `bun.lock`;
+ * - no `osvVulnerabilityAlerts` and no `vulnerabilityAlerts` key, on purpose:
+ *   ADR-031 decision 2 wants OSV on and GitHub's alerts off, but Renovate copies
+ *   `vulnerabilityAlerts` into the OSV rules, so that pair may open no security
+ *   PR at all. The successor to #3115 measures it with a Renovate dry run and
+ *   brings the amendment to Jason; until then this file says nothing either way;
  * - `lockFileMaintenance` weekly, within the declared ranges, self-merging;
  * - every action `lib/workflow-actions.ts` declares disabled for the
  *   `github-actions` manager, rendered from that declaration, so a consumer's
@@ -128,8 +131,6 @@ export function buildRenovateConfig(): RenovateConfig {
     platformAutomerge: true,
     automergeType: "pr",
     major: { dependencyDashboardApproval: true },
-    osvVulnerabilityAlerts: true,
-    vulnerabilityAlerts: { enabled: false },
     lockFileMaintenance: {
       enabled: true,
       schedule: RENOVATE_WEEKLY_SCHEDULE,

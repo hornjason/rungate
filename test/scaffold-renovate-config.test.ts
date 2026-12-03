@@ -86,7 +86,7 @@ const text = written();
 const config: RenovateConfig = text ? JSON.parse(text) : { packageRules: [] };
 const npm = (dep: string, type: Update["type"]): Update => ({ dep, type, manager: "bun", datasource: "npm" });
 
-describe("SC-2823: `rungate scaffold` writes a Renovate config in which every pending update is listed and each class of update behaves as ADR-031 says", () => {
+describe("#3115, cites SC-2823 (OSV clause is the successor's): `rungate scaffold` writes a Renovate config in which every pending update is listed and each class of update behaves as ADR-031 says", () => {
   test("the scaffold writes .github/renovate.json, and it is exactly what the builder renders", () => {
     expect(text).not.toBeNull();
     expect(text).toBe(renovateConfigJson());
@@ -170,9 +170,11 @@ describe("SC-2823: `rungate scaffold` writes a Renovate config in which every pe
     expect(config.lockFileMaintenance).toMatchObject({ enabled: true, schedule: ["before 6am on monday"], automerge: true });
   });
 
-  test("security updates come from OSV and never from GitHub's alerts", () => {
-    expect(config.osvVulnerabilityAlerts).toBe(true);
-    expect(config.vulnerabilityAlerts).toEqual({ enabled: false });
+  test("the security-alert keys are left out until a dry run shows what the OSV pair does (successor to #3115)", () => {
+    // `vulnerabilityAlerts: { enabled: false }` is copied into the OSV rules, so
+    // ADR-031's OSV-on, alerts-off pair may open no security PR. Not written here.
+    expect("osvVulnerabilityAlerts" in config).toBe(false);
+    expect("vulnerabilityAlerts" in config).toBe(false);
   });
 
   test("no action lib/workflow-actions.ts declares is ever updated, in any file", () => {
@@ -197,7 +199,7 @@ describe("SC-2823: `rungate scaffold` writes a Renovate config in which every pe
   });
 });
 
-describe("SC-2823: the evaluator and the config can fail", () => {
+describe("#3115, cites SC-2823 (OSV clause is the successor's): the evaluator and the config can fail", () => {
   test("a config that lets one action through is caught", () => {
     const mutant = structuredClone(buildRenovateConfig());
     const rules = mutant.packageRules as Record<string, unknown>[];
@@ -227,7 +229,7 @@ describe("SC-2823: the evaluator and the config can fail", () => {
   });
 });
 
-describe("SC-2823: the file is owned, regenerated, and this repository holds the generated copy", () => {
+describe("#3115, cites SC-2823 (OSV clause is the successor's): the file is owned, regenerated, and this repository holds the generated copy", () => {
   test("OWNED_FILES declares it as regenerate", () => {
     expect(OWNED_FILES.find(f => f.path === RENOVATE_CONFIG_PATH)?.strategy).toBe("regenerate");
   });

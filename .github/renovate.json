@@ -8,10 +8,6 @@
   "major": {
     "dependencyDashboardApproval": true
   },
-  "osvVulnerabilityAlerts": true,
-  "vulnerabilityAlerts": {
-    "enabled": false
-  },
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": [

@@ -722,7 +722,7 @@ const UNCLAIMED_RATCHET = 150;
 // ships a rule that states the feature-map adapter contract, a reading of what
 // a generated rules file says that no registered pattern expresses; the
 // describe in test/scaffold-feature-map.test.ts names it (2026-12-03).
-const CLAIMED_UNBINDABLE = 254;
+const CLAIMED_UNBINDABLE = 253;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
