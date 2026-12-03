@@ -1585,6 +1585,60 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3546
+    },
+    {
+      "owner": "w/3518-rg-w192",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "docs/adr/ADR-044-clean-pr-score-uncounted-draws.md"
+      ],
+      "issue": 3518
+    },
+    {
+      "owner": "w/3534-rg-w231",
+      "paths": [
+        "lib/ai-review-threads.ts",
+        "scripts/ai-review-threads.ts",
+        "lib/github.ts",
+        "test/ai-review-threads.test.ts"
+      ],
+      "issue": 3534
+    },
+    {
+      "owner": "w/3464-rg-w174",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-json.test.ts"
+      ],
+      "issue": 3464
+    },
+    {
+      "owner": "w/3517-second-walk",
+      "paths": [
+        "lib/package-boundaries.ts",
+        "test/package-boundaries.test.ts",
+        "lib/package-closure.ts"
+      ],
+      "issue": 3517
+    },
+    {
+      "owner": "w/3506-rg-w233",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/distribution-contents-refusal.test.ts",
+        ".github/workflows/deprecate-probe.yml"
+      ],
+      "issue": 3506
+    },
+    {
+      "owner": "w/3524-rg-w220",
+      "paths": [
+        "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
+      ],
+      "issue": 3524
     }
   ]
 }
