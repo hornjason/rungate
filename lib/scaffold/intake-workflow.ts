@@ -337,7 +337,7 @@ export function buildWindowRefusalScript(): string {
 why=""
 if [ "$READ_JOB_RESULT" != "success" ]; then why="$why the read job ended $READ_JOB_RESULT;"; fi
 if [ ! -f "$dir/merged-updates.json" ]; then why="$why the read job's directory did not arrive;"; fi
-if [ -s "$dir/merged-updates.unmeasured" ]; then why="$why the merged update window was not fully read ($(tr '\n' ' ' < "$dir/merged-updates.unmeasured"));"; fi
+if [ -s "$dir/merged-updates.unmeasured" ]; then why="$why the merged update window was not fully read ($(tr '\\n' ' ' < "$dir/merged-updates.unmeasured"));"; fi
 case "$(cat "$dir/${DEPENDENCY_READER_STATUS}" 2>/dev/null)" in
   failed:*) why="$why the reader failed ($(cat "$dir/${DEPENDENCY_READER_STATUS}"));";;
 esac
