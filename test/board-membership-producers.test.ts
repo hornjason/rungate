@@ -8,11 +8,11 @@
  * stubbed tracker and a stubbed board, and the add call is observed.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
+import { liveBoardMembership, putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
 import { successorTitle } from "../lib/criterion-successor";
 import { main as successorMain, type SuccessorGitHub } from "../scripts/criterion-successor";
 import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
@@ -199,5 +199,45 @@ describe("#3485: plan-issues --decompose --write adds each issue it creates", ()
     const r = await decompose(tree(), [], b.api, []);
     expect(r.code, r.out).toBe(0);
     expect(b.added).toEqual([]);
+  });
+});
+
+describe("#3485: the live board API, through a stub gh on PATH", () => {
+  const savedPath = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = savedPath;
+  });
+  /** A `gh` that prints the token it was run with, or fails when told to. */
+  const stubGh = (fail: boolean) => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-board-membership-gh-"));
+    made.push(dir);
+    const gh = join(dir, "gh");
+    writeFileSync(gh, fail ? '#!/bin/sh\necho "missing project scope" >&2\nexit 1\n' : '#!/bin/sh\necho "item-with-${GH_TOKEN:-none}"\n');
+    chmodSync(gh, 0o755);
+    process.env.PATH = `${dir}:${savedPath}`;
+  };
+
+  test("the card is added under RUNGATE_PROJECT_TOKEN, not the job's own token", async () => {
+    stubGh(false);
+    const item = await liveBoardMembership({ RUNGATE_PROJECT_TOKEN: "board-pat" }).addItem("P", "C");
+    expect(item).toBe("item-with-board-pat");
+  });
+
+  test("with no board token the ambient credential is left in place", async () => {
+    stubGh(false);
+    const saved = process.env.GH_TOKEN;
+    process.env.GH_TOKEN = "ambient";
+    try {
+      expect(await liveBoardMembership({}).addItem("P", "C")).toBe("item-with-ambient");
+    } finally {
+      if (saved === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = saved;
+    }
+  });
+
+  test("a refusal from GitHub reaches the report as its cause", async () => {
+    stubGh(true);
+    const r = await putOnBoard({ repo: "o/n", numbers: [9], projectId: "P", api: { nodeId: async () => "n", addItem: liveBoardMembership({}).addItem, sleep: async () => {} } });
+    expect(r.failed[0]!.why).toContain("missing project scope");
   });
 });

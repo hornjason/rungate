@@ -23,7 +23,7 @@
 import { readBoardProjectId } from "./config-readers";
 
 export interface BoardMembershipApi {
-  /** The GraphQL node id of an issue, or `null` when it cannot be read. */
+  /** The GraphQL node id of an issue, or `null` when it cannot be read. May throw; the message becomes the reported cause. */
   nodeId: (repo: string, number: number) => Promise<string | null>;
   /** The id of the card the board made for it, or `null` when it made none. */
   addItem: (projectId: string, contentId: string) => Promise<string | null>;
@@ -31,10 +31,16 @@ export interface BoardMembershipApi {
   sleep?: (ms: number) => Promise<void>;
 }
 
-function run(args: readonly string[], token: string | undefined): string {
+/**
+ * `token` replaces the ambient credential. `undefined` leaves the environment
+ * as it is, so whatever `gh` already authenticates with is what runs; the
+ * issue read passes `dropGhToken` to match the producers, which read with
+ * GITHUB_TOKEN and never GH_TOKEN.
+ */
+function run(args: readonly string[], token: string | undefined, dropGhToken = false): string {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-  delete env.GH_TOKEN;
+  if (dropGhToken) delete env.GH_TOKEN;
   if (token !== undefined && token !== "") env.GH_TOKEN = token;
   const proc = Bun.spawnSync(["gh", ...args], { env });
   if (proc.exitCode !== 0) throw new Error(new TextDecoder().decode(proc.stderr).trim().slice(0, 300));
@@ -45,16 +51,11 @@ export function liveBoardMembership(env: Record<string, string | undefined> = pr
   const boardToken = env.RUNGATE_PROJECT_TOKEN;
   return {
     nodeId: async (repo, number) => {
-      try {
-        const id = run(["api", `repos/${repo}/issues/${number}`, "--jq", ".node_id"], undefined).trim();
-        return id === "" ? null : id;
-      } catch {
-        return null;
-      }
+      const id = run(["api", `repos/${repo}/issues/${number}`, "--jq", ".node_id"], undefined, true).trim();
+      return id === "" ? null : id;
     },
     addItem: async (projectId, contentId) => {
-      try {
-        const id = run(
+      const id = run(
           [
             "api",
             "graphql",
@@ -67,12 +68,9 @@ export function liveBoardMembership(env: Record<string, string | undefined> = pr
             "--jq",
             ".data.addProjectV2ItemById.item.id",
           ],
-          boardToken,
-        ).trim();
-        return id === "" || id === "null" ? null : id;
-      } catch {
-        return null;
-      }
+        boardToken,
+      ).trim();
+      return id === "" || id === "null" ? null : id;
     },
   };
 }
@@ -115,18 +113,30 @@ export async function putOnBoard(opts: {
   const added: number[] = [];
   const failed: { number: number; why: string }[] = [];
   for (const n of numbers) {
-    const content = await api.nodeId(repo, n);
+    let content: string | null = null;
+    let cause = "";
+    try {
+      content = await api.nodeId(repo, n);
+    } catch (e) {
+      cause = ` (${(e as Error).message})`;
+    }
     if (content === null) {
-      failed.push({ number: n, why: `could not read the node id of #${n}` });
+      failed.push({ number: n, why: `could not read the node id of #${n}${cause}` });
       continue;
     }
     let item: string | null = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
-      item = await api.addItem(projectId, content);
+      try {
+        item = await api.addItem(projectId, content);
+        cause = "";
+      } catch (e) {
+        item = null;
+        cause = ` (${(e as Error).message})`;
+      }
       if (item !== null) break;
       if (attempt < 3) await sleep(attempt * 2000);
     }
-    if (item === null) failed.push({ number: n, why: `addProjectV2ItemById gave no item for #${n} after 3 attempts` });
+    if (item === null) failed.push({ number: n, why: `addProjectV2ItemById gave no item for #${n} after 3 attempts${cause}` });
     else added.push(n);
   }
   return { added, failed, unmeasured: null };
