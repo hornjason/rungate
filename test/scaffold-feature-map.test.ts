@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { generateScopedRules } from "../lib/generators/agents-md";
 import { mockProjectScan } from "../lib/generators/types";
-import { FEATURE_MANIFEST_PATH } from "../lib/conformity";
+import { FEATURE_ADAPTER_TIMEOUT_MS, FEATURE_MANIFEST_PATH } from "../lib/conformity";
 import { FEATURE_MANIFEST_VERSION } from "../lib/feature-manifest";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import {
@@ -32,6 +32,11 @@ describe("SC-2817: the scaffold ships the feature-map command and a rule that st
 
   test("the path and schema the rule names are the ones the conformity check reads", () => {
     expect(FEATURE_MAP_MANIFEST_PATH).toBe(FEATURE_MANIFEST_PATH);
+  });
+
+  test("the time limit the rule states is the one the conformity check applies", () => {
+    expect(FEATURE_ADAPTER_TIMEOUT_MS).toBe(30_000);
+    expect(featureMapRule()).toContain(`within ${FEATURE_ADAPTER_TIMEOUT_MS / 1000} seconds`);
   });
 
   test("a consumer's scaffold routes the feature-map command, as `bunx rungate feature-map`", () => {

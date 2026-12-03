@@ -2,7 +2,7 @@
 description: The feature map — what a consumer's adapter writes, and what rungate derives from it
 paths:
   - "feature-manifest.json"
-generated-sha: 926bdd8374f3de61
+generated-sha: 932d243f939b91ff
 ---
 
 ## The adapter writes the manifest; rungate never guesses
@@ -16,13 +16,18 @@ what the code declares.
 
 1. The manifest's `generatedBy` field is the shell command that produces it,
    run from the repository root.
-2. That command prints the manifest to standard output and writes nothing: a
-   command that rewrites or deletes the file is reported stale.
-3. Its output equals `feature-manifest.json` byte for byte. The conformity
-   suite runs it, so a manifest nobody regenerated is refused.
+2. That command exits 0 and prints the manifest to standard output
+   within 30 seconds, and writes nothing: a command that rewrites or deletes the file is
+   reported stale.
+3. The JSON it prints equals the content of `feature-manifest.json`;
+   spelling and key order do not matter. The conformity suite runs it, so a
+   manifest nobody regenerated is refused as stale. An adapter that cannot run,
+   exits non-zero, times out or prints something that is not JSON is not shown
+   to be current, and fails the suite as well.
 4. Each feature names its `entryFiles`; its other files are derived from their
-   imports. Every file, page and route a feature names must exist in the tree.
-5. A page, route or source file declared by no feature must be listed under
+   imports. Every file, page and route a feature or the `shared` block names
+   must exist in the tree.
+5. A page, route or source file (code, not a data source) declared by no feature must be listed under
    `shared`. The conformity suite reports each one it finds declared by no
    feature or marked shared. Today that is a report, and it becomes a refusal
    once a project's report is empty (ADR-028, decision 4).
