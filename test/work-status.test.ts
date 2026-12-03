@@ -1556,6 +1556,8 @@ describe("#1944: the report names local work every run, from the one decider", (
     "if (PROJECT === null)",
     'if ("why" in repoReading)',
     "if (!token)",
+    // #3464: the uncaught-error handler's reentrancy guard; it ends the whole report with exit 1.
+    "if (!exiting)",
     'if (focus.kind === "unknown")',
     'if (dir === undefined || dir.trim() === "" || dir.startsWith("--"))',
   ];
