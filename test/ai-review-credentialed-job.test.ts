@@ -69,6 +69,7 @@ import {
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_MERGE_STEP_ID,
 } from "../lib/scaffold/ai-review-step";
+import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_SHA } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION, GOOGLE_AUTH_ACTION_SHA } from "../lib/google-auth-action";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
@@ -129,8 +130,8 @@ function harnessVersion(): string {
   return String(pkg.version);
 }
 
-const SOURCE_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
-const source = readFileSync(SOURCE_PATH, "utf-8");
+// The closure, not the one file: code that moves into a sibling stays in view (#3191).
+const source = closureText();
 
 const SHA40 = /^[0-9a-f]{40}$/;
 
@@ -208,11 +209,11 @@ async function mutate(name: string, from: string, to: string): Promise<Mutant> {
         `lib/scaffold/ai-review-step.ts`,
     );
   }
-  const mutated = source.replace(needle, `export const ${name} = ${JSON.stringify(to)}`);
-  const dir = scratchDir("ai-review-mutant-");
-  const path = join(dir, `ai-review-step-${mutantSeq++}.ts`);
-  writeFileSync(path, mutated);
-  return (await import(path)) as Mutant;
+  const copy = writeMutantClosure({
+    mutate: s => s.replace(needle, `export const ${name} = ${JSON.stringify(to)}`),
+    dir: scratchDir(`ai-review-mutant-${mutantSeq++}-`),
+  });
+  return (await import(copy.entry)) as Mutant;
 }
 
 // ── AC-1: vertex, authenticated by a pinned action and used by a pinned one ──
