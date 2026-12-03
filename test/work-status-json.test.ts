@@ -100,7 +100,7 @@ describe("#3188: --json and the text view render from one object", () => {
       { kind: "UNMEASURED", why: "goal has no statement" },
       { kind: "READ", next: "B", blocked: null, open: [], retrosOwed: [] },
     );
-    expect(p).toEqual({ status: "READ", goal: null, goalUnmeasured: "goal has no statement", goalSource: null, next: "B", blocked: null, open: [], retrosOwed: [] });
+    expect(p).toEqual({ status: "UNMEASURED", goal: null, goalUnmeasured: "goal has no statement", goalSource: null, next: "B", blocked: null, open: [], retrosOwed: [] });
   });
 
   test("the JSON carries the Ready cards it omits and the gate verdict (round 1)", () => {

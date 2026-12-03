@@ -1042,7 +1042,7 @@ export function milestoneViewRows(rollup: readonly MilestoneRow[]): StatusView["
 
 export function planView(goal: GoalReading, ladder: LadderReport): StatusView["plan"] {
   return {
-    status: ladder.kind,
+    status: ladder.kind === "READ" && goal.kind === "UNMEASURED" ? "UNMEASURED" : ladder.kind,
     goal: goal.kind === "READ" ? goal.statement : null,
     goalUnmeasured: goal.kind === "UNMEASURED" ? goal.why : null,
     goalSource: goal.kind === "READ" ? goal.from : null,
