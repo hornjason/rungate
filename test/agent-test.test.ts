@@ -144,9 +144,11 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
     writeFileSync(join(dir, "test/a.test.ts"), "// a2\n");
     writeFileSync(join(dir, "test/caf\u00e9.test.ts"), "// c\n");
     writeFileSync(join(dir, "test/my widget.test.ts"), "// w\n");
+    writeFileSync(join(dir, "-x.test.ts"), "// x\n");
     const r = run(dir, "HEAD");
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("test/caf\u00e9.test.ts");
     expect(r.out).toContain("'test/my widget.test.ts'");
+    expect(r.out.split(/\s+/), "a leading - is not an option").toContain("./-x.test.ts");
   });
 });

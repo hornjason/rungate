@@ -72,6 +72,7 @@ const censusTests = census.stdout
   .filter(Boolean);
 
 const tests = [...new Set([...testFiles, ...censusTests])];
+const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
   console.error("agent-test: ran nothing — the diff changes no test file and the census routes none");
@@ -79,8 +80,8 @@ if (tests.length === 0) {
 }
 
 if (argv.includes("--print")) {
-  console.log(`bun test ${tests.map(quote).join(" ")}`);
+  console.log(`bun test ${tests.map(arg).map(quote).join(" ")}`);
   process.exit(0);
 }
-const run = Bun.spawnSync(["bun", "test", ...tests], { cwd: root, stdout: "inherit", stderr: "inherit" });
+const run = Bun.spawnSync(["bun", "test", ...tests.map(arg)], { cwd: root, stdout: "inherit", stderr: "inherit" });
 process.exit(run.exitCode ?? REFUSED);
