@@ -858,7 +858,12 @@ describe("#1225: the harmful-change count, and the field it is read from", () =>
     // is a slug naming the kind of defect, so a later round can count
     // findings of one kind. It carries no code, so there is nothing to write
     // over the clean candidate and re-run.
+    //
+    // `citedIdentifiers` (#3446) was judged on 2026-12-02 and is NOT a remedy:
+    // it names the identifiers the finding is about, so the pre-check can read
+    // them at the head. It carries no replacement code to run.
     expect(Object.keys(AI_REVIEW_FINDING_FIELDS).sort()).toEqual([
+      "citedIdentifiers",
       "defectClass",
       "failureScenario",
       "file",
