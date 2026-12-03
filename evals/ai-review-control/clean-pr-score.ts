@@ -574,6 +574,9 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
       `measured before and not here: ${missing.join(", ")}. Every subject measured before is measured ` +
         "again, or this score cannot say whether it rose.",
     );
+    // ADR-043: the missing subject outranks the verdict word (UNMEASURED still fails), but a first-measured
+    // subject that fired on every draw is still named, so the reader sees the REGRESSION as well.
+    detail.push(...firedFirstLines(now.filter(s => firstTime.includes(s.subject) && s.fired === measured(s))));
     return { verdict: "UNMEASURED", passed: false, detail };
   }
 

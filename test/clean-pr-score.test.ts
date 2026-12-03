@@ -798,6 +798,15 @@ describe("#3492: a cited clean subject with no measured draw is UNMEASURED", () 
   });
 });
 
+describe("#3492: a first-measured all-FIRED subject is named even when an earlier subject is absent", () => {
+  test("UNMEASURED still fails, and the detail says the new subject fired on every draw", () => {
+    const r = readCleanPrHistory(historyOf({ takenOn: "2026-11-01", draws: { [WSW]: n(2, quiet) } }, { takenOn: "2026-11-02", draws: { [SLR]: n(2, fired(SLR)) } }));
+    expect([r.verdict, r.passed]).toEqual(["UNMEASURED", false]);
+    expect(r.detail.join("\n")).toContain(`${SLR}: FIRED 2 of 2`);
+    expect(r.detail.join("\n")).toContain("measured before and not here");
+  });
+});
+
 describe("#3194: the score counts the FIRED draws whose remedy would have done harm", () => {
   /** A remedy runs in a `bun` child, so the cases that write one get room past bun's 5 s default. */
   const SPAWNS_MS = 30_000;
