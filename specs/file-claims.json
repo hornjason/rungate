@@ -1679,7 +1679,8 @@
         "scripts/release-rehearsal-read.ts",
         "test/release-rehearsal-read.test.ts",
         "docs/guides/RELEASING.md",
-        ".claude/spec-write-opaque-ratchet.json"
+        ".claude/spec-write-opaque-ratchet.json",
+        "test/release-guard.test.ts"
       ],
       "issue": 3542
     }
