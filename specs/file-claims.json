@@ -1743,8 +1743,6 @@
       "issue": 3546
     },
     {
-    },
-    {
       "owner": "w/3542-rg-w265",
       "paths": [
         "scripts/release-rehearsal-read.ts",

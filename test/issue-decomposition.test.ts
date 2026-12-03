@@ -2449,6 +2449,7 @@ describe("#3557: decomposedBody asks a needs: run row for the run proof, never a
     const body = decomposedBody(r, H, "docs/adr/ADR-009.md", "run");
     expect(body).toContain("proved-by: run <date> <command>");
     expect(body).not.toContain("in a declaring position");
+    expect(body).not.toContain("The tick comes from the test");
   });
   test("no kind keeps the test claim", () => {
     const body = decomposedBody(r, H, "docs/adr/ADR-009.md");

@@ -819,9 +819,13 @@ export function decomposedBody(
     PLANNED_TEMPLATE_HEADING,
     ``,
     howWeWillKnow(row.criterion, needs),
-    `The tick comes from the test, never from closing this issue — AGENTS.md`,
-    `rule 6, and \`.claude/rules/claiming-sc-coverage.md\` for what counts as`,
-    `a claim rather than a citation.`,
+    ...(needs?.trim() === "run"
+      ? []
+      : [
+          `The tick comes from the test, never from closing this issue — AGENTS.md`,
+          `rule 6, and \`.claude/rules/claiming-sc-coverage.md\` for what counts as`,
+          `a claim rather than a citation.`,
+        ]),
     ``,
     `---`,
     ``,
