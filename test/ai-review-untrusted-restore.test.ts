@@ -296,7 +296,7 @@ describe("AC-1: the restore is a harness-owned step, strictly before the baselin
   });
 
   test("#1013 review: the bun declaration is restored, and under the name bun-version.ts declares", () => {
-    // `lib/scaffold/ai-review-step.ts` has no relative imports — 27 suites
+    // `lib/scaffold/ai-review-step.ts` imports only siblings — 27 suites
     // copy it into an `mkdtemp` — so it spells this filename as a literal
     // and cannot read `BUN_VERSION_FILE`. That is a second declaring
     // position for one name, and this is the repair: the literal is compared

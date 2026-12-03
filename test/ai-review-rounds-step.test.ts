@@ -81,7 +81,7 @@ import {
   buildCarryScript,
   buildRoundsScript,
 } from "../lib/scaffold/ai-review-step.ts";
-import { closureText } from "./helpers/ai-review-scaffold-modules";
+import { closureText, siblingClosure } from "./helpers/ai-review-scaffold-modules";
 import { structuralCut } from "../lib/source-slice.ts";
 import { gitFixtureTestTimeout } from "./helpers/git-fixture-budget";
 import { stubBunx } from "./helpers/stub-bunx";
@@ -116,9 +116,8 @@ describe("AC-S1: the literals are bound to the library", () => {
   });
 
   test("AC-S1: ai-review-step.ts still has no relative import of the library", () => {
-    // The property the agreement assertion exists to preserve. If somebody
-    // "fixes" the duplication with an import, the mutation batteries that
-    // copy this file into an mkdtemp stop loading it.
+    // The property the agreement assertion exists to preserve: the library is not in the step
+    // module's closure. Siblings are carried by the mutant copier (#3191); the library is not.
     //
     // Matched on the IMPORT and not on the name: the file names
     // `lib/ai-review-rounds.ts` in prose, deliberately, and a `toContain`
@@ -789,9 +788,13 @@ describe("AC-S6 (#1241): the cap bounds re-litigation, never the gate", () => {
     // The control: the census read the tree, so an empty list below is a
     // reading and not a glob that matched nothing.
     expect(read).toBeGreaterThan(50);
-    expect(spelling, "the at-cap instruction must have exactly one spelling, the prompt's").toEqual([
-      "scaffold/ai-review-step.ts",
-    ]);
+    // One file, and it is in the closure of the step module: the prompt may move into a sibling
+    // (#3191) but the instruction still has one spelling.
+    expect(spelling.length, "the at-cap instruction must have exactly one spelling, the prompt's").toBe(1);
+    expect(
+      siblingClosure().map(name => `scaffold/${name}`),
+      "the one spelling is outside the step module's closure",
+    ).toContain(spelling[0]!);
     expect(forbidden, "#1241's sentence is back in lib/").toEqual([]);
   });
 
