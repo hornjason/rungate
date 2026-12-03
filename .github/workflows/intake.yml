@@ -1,4 +1,4 @@
-# generated-sha: 76de63d243f42e64
+# generated-sha: 1dd30fac25551250
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -184,6 +184,7 @@ jobs:
           fi
           if ! gh issue comment "$(cat "$dir/dashboard-number.txt")" --body-file "$body"; then
             echo "::warning::UNMEASURED — the comment on the Dependency Dashboard could not be posted; the reading is in this run's job summary."
+            echo "dashboard-comment: UNMEASURED — the comment could not be posted, so this window's merged updates were not reported" >> "$dir/merged-updates.unmeasured"
           fi
       - name: Refuse a window that was not fully read
         if: always()

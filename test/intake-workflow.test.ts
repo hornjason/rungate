@@ -334,6 +334,7 @@ esac`;
       });
       expect(r.status).toBe(0);
       expect(r.stdout + r.stderr).toMatch(/::warning::UNMEASURED — the comment on the Dependency Dashboard could not be posted/);
+      expect(readFileSync(join(dir, "dependency-read", "merged-updates.unmeasured"), "utf-8"), "an unposted week must red the run so the window is read again").toContain("dashboard-comment: UNMEASURED");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

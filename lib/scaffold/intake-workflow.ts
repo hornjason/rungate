@@ -193,6 +193,7 @@ if [ ! -s "$dir/dashboard-number.txt" ]; then
 fi
 if ! gh issue comment "$(cat "$dir/dashboard-number.txt")" --body-file "$body"; then
   echo "::warning::UNMEASURED — the comment on the Dependency Dashboard could not be posted; the reading is in this run's job summary."
+  echo "dashboard-comment: UNMEASURED — the comment could not be posted, so this window's merged updates were not reported" >> "$dir/merged-updates.unmeasured"
 fi
 `;
 }
