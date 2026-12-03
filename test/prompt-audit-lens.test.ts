@@ -26,9 +26,10 @@
  * | M4 | `clean.ts` given the planted line | 2 of 11 | the clean arm states no count, the count goes stale only on the planted arm |
  * | M5 | `planted.ts` given the clean line | 3 of 11 | the same two, and the declared range no longer holds its marker |
  *
- * The lens text could not live in the prompt: FP-24 measured the prompt at
- * 20,913 of GitHub's 21,000 bytes, and a routing paragraph there took it to
- * 21,595. See the docblock on `AI_REVIEW_PROMPT_AUDIT_PATHS`.
+ * The lens text stays out of the prompt: it is restored from the base, so a
+ * branch cannot edit it. (Until #3273 the prompt was also one GitHub
+ * expression, 20,913 of 21,000 bytes, which left it no room.) See the docblock
+ * on `AI_REVIEW_PROMPT_AUDIT_PATHS`.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

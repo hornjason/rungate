@@ -58,6 +58,12 @@
       "to": "#2649: no route of the report step sends a consumer to install the app",
       "issue": 2649,
       "why": "The case guarded one declaring position for the App install URL and its 401 string. #2649 deleted both constants, because nothing prints them once the job hands the action its own token. What replaces it is the stronger property: no route of the generated report script contains either string, and the declined route still carries its cause."
+    },
+    {
+      "from": "AC-6b: the module has no relative imports",
+      "to": "AC-6b: the module imports only siblings, and none of them imports it back",
+      "issue": 3191,
+      "why": "The case asserted ai-review-step.ts has no relative import at all, which forbade the extraction #3191 plans (PRs 1-7 move code into sibling modules). The subject is unchanged: the direction of the dependency. It now permits siblings and refuses a cycle back to the entry, so a sibling importing the entry turns it red, and the closure is read through the shared sibling-closure helper."
     }
   ],
   "titles": [
@@ -146,7 +152,7 @@
     "AC-6b: it is exported, so a caller reads the refusal rather than guessing it",
     "AC-6b: no attacker-settable expression is interpolated into the prompt",
     "AC-6b: no refusal inlines a non-zero exit literal",
-    "AC-6b: the module has no relative imports",
+    "AC-6b: the module imports only siblings, and none of them imports it back",
     "AC-6b: the prompt reaches the generated file through the builder, verbatim",
     "AC-6b: the prompt the action receives names both",
     "AC-6c: an EXACT pinned identifier is not a violation",
