@@ -1562,7 +1562,9 @@
     {
       "owner": "w/3506-rg-w233",
       "paths": [
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/distribution-contents-refusal.test.ts",
+        ".github/workflows/deprecate-probe.yml"
       ],
       "issue": 3506
     }
