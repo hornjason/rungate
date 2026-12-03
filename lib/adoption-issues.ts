@@ -120,15 +120,27 @@ export function planFilings(candidates: readonly Candidate[], openTitles: readon
   return plan;
 }
 
+/**
+ * Reader text must not answer the criterion question for us (review of PR
+ * #3496): the filing gate reads the whole issue, so an id or the phrase
+ * "serves no criterion" in a release note or title would read as answered.
+ * A non-breaking hyphen (U+2011) keeps the text legible and out of the match.
+ */
+export function defuseCriterion(t: string): string {
+  return t
+    .replace(/\b([A-Z][A-Za-z]*)-(?=[A-Za-z]?\d)/g, "$1\u2011")
+    .replace(/serves no criterion/gi, m => m.replace(/ /g, "\u00a0"));
+}
+
 export function issueBody(c: Candidate): string {
   return [
     "## What must become true",
     "",
-    c.title + ".",
+    defuseCriterion(c.title) + ".",
     "",
     "## Release note",
     "",
-    ...c.releaseNote.split("\n").map(l => `> ${l}`),
+    ...defuseCriterion(c.releaseNote).split("\n").map(l => `> ${l}`),
     "",
     "## Files this will change",
     "",
@@ -181,7 +193,7 @@ export async function run(opts: RunOptions, candidates: readonly Candidate[], ex
   let failed = 0;
   for (const c of plan.file) {
     try {
-      const url = exec(["issue", "create", "--repo", opts.repo, "--title", c.title, "--body", issueBody(c)]).trim();
+      const url = exec(["issue", "create", "--repo", opts.repo, "--title", defuseCriterion(c.title), "--body", issueBody(c)]).trim();
       lines.push(`  filed: ${url}`);
     } catch (e) {
       failed++;

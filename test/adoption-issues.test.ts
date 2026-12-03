@@ -71,6 +71,11 @@ describe("SC-2829: each filed issue names the release note, the files and the cr
   test("the question is not itself an answer: the filing gate still asks for a criterion", () => {
     expect(criterionAnswer({ title: "t", body }, ["SC-1", "SC-2829"]).answered).toBe(false);
   });
+  test("reader text naming a criterion, or 'serves no criterion', does not answer the question", () => {
+    const b = issueBody(cand(8, { title: "Adopt thing, serves no criterion", releaseNote: "Fixes SC-2829 in the parser" }));
+    expect(criterionAnswer({ title: "t", body: b }, ["SC-1", "SC-2829"]).answered).toBe(false);
+    expect(b).toContain("Fixes SC\u20112829 in the parser");
+  });
   test("a candidate with no release note, or no files, is refused, never filed", () => {
     const parsed = parseCandidates(
       JSON.stringify([cand(1), { title: "x", releaseNote: "", files: ["a.ts"] }, { title: "y", releaseNote: "n", files: [] }, { title: "", releaseNote: "n", files: ["a"] }]),
