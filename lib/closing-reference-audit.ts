@@ -518,8 +518,8 @@ export function inertClosingMessage(
   const closing =
     linked.length === 0
       ? "with a closing keyword that the markdown parser cannot see"
-      : "with a closing keyword that the markdown parser cannot see, so the issue " +
-        `${refs.length === 1 ? "issue is" : "issues are"} not among them`;
+      : "with a closing keyword that the markdown parser cannot see, so " +
+        `${refs.length === 1 ? "that issue is" : "those issues are"} not among them`;
   return (
     opening +
     `${refs.length === 1 ? "an issue" : "issues"} ${closing}:\n${rows}\n\n` +

@@ -131,12 +131,13 @@ describe("the report", () => {
     expect(msg).not.toContain("has no closingIssuesReferences");
     expect(msg).toContain("links #3222");
     expect(msg).toContain("#1103");
-    expect(msg).toContain("not among them");
+    expect(msg).toContain("so those issues are not among them");
   });
 
   test("several linked issues are all named, in order", () => {
     const msg = inertClosingMessage(inertClosingReferences("`Fixes #9`\n"), 5, new Set([30, 4]));
     expect(msg).toContain("links #4, #30");
+    expect(msg).toContain("so that issue is not among them");
     expect(msg).not.toContain("has no closingIssuesReferences");
   });
 
