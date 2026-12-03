@@ -145,4 +145,18 @@ describe("#3188: the script renders each section from the object, and prints JSO
       expect(src.indexOf(fill), fill).toBeLessThan(out);
     }
   });
+
+  test("every fill sits at the top level of the script, never under a condition (round 7)", () => {
+    for (const fill of [
+      "view.readyNotShown = readyUnseen;",
+      'view.readyGate = refusal?.verdict ?? "OK";',
+      "view.ready = readyNow.map(",
+      "view.plan = planView(",
+      "view.milestones = milestoneViewRows(",
+    ]) {
+      const lines = src.split("\n").filter(l => l.includes(fill));
+      expect(lines.length, fill).toBe(1);
+      expect(lines[0].startsWith(fill), `${fill} must start its line, unindented and unguarded`).toBe(true);
+    }
+  });
 });
