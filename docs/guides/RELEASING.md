@@ -84,6 +84,9 @@ npm view rungate version
   cd ~/Projects/rg-wt-rel-XYZ
   git commit -am "release: X.Y.Z"
   git push -u origin rg/release-XYZ
+  git fetch -q origin main
+  git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \
+    || { echo "UNMEASURED: the branch's rehearsal differs from main's, which the guard checked: no tag"; exit 1; }
   gh workflow run release-rehearsal.yml --ref rg/release-XYZ
   HEAD_SHA=$(git rev-parse HEAD)
   RUN=""

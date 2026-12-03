@@ -1595,6 +1595,7 @@ export function step4bViolations(step: string): string[] {
   if (!code.includes("gh workflow run release-rehearsal.yml")) out.push("it does not dispatch the rehearsal");
   if (!/--json status,conclusion/.test(code)) out.push("it never prints the run's status and conclusion");
   if (/\)\s*\|\|\s*true/.test(code)) out.push("a trailing `|| true` covers the whole subshell, so an abort before the run exists exits 0");
+  if (!/git diff --quiet origin\/main -- \.github\/workflows\/release-rehearsal\.yml/.test(code)) out.push("it dispatches the branch's rehearsal without checking it equals the one the guard read on main");
   if (!/UNMEASURED: no rehearsal run/.test(code)) out.push("it has no UNMEASURED line for a run that never appeared");
   if (!/UNMEASURED/.test(step)) out.push("it does not say a cancelled, timed-out or conclusion-less run reads UNMEASURED");
   return out;
@@ -1613,6 +1614,8 @@ export function rehearsalViolations(rehearsal: string, release: string): string[
     out.push(`it runs on ${runsOn(rehearsal)}, release.yml on ${runsOn(release)}`);
   }
   const mineSet = new Set(mine);
+  const order = mine.map(m => stepBlocks(release).indexOf(m)).filter(i => i >= 0);
+  if (order.some((v, i) => i > 0 && v < order[i - 1])) out.push("its steps run in a different order from release.yml's");
   for (const step of stepBlocks(release)) {
     if (!/^      - (uses|name|run):/.test(step) || PUBLISH_ONLY_STEP.test(step.split("\n")[0]) || mineSet.has(step)) continue;
     out.push(`a release.yml step it does not run, byte for byte:\n${step}`);
@@ -1707,6 +1710,13 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const tc = release().replace("      - run: bun install\n", "      - name: Typecheck the generated workflows\n        run: bun scripts/typecheck.ts --generated\n      - run: bun install\n");
     expect(tc).not.toBe(release());
     expect(rehearsalViolations(rehearsal(), tc).join("\n")).toContain("Typecheck the generated workflows");
+    const blocks = stepBlocks(rehearsal());
+    const ti = blocks.findIndex(b => /^      - run: bun test$/m.test(b.split("\n")[0]));
+    const ii = blocks.findIndex(b => /^      - run: bun install$/m.test(b.split("\n")[0]));
+    expect(ti).toBeGreaterThan(ii);
+    const swapped = rehearsal().replace(blocks[ii], "@@I@@").replace(blocks[ti], blocks[ii]).replace("@@I@@", blocks[ti]);
+    expect(swapped).not.toBe(rehearsal());
+    expect(rehearsalViolations(swapped, release()).join("\n")).toContain("different order");
     const skip = rehearsal().replace("    runs-on:", "    if: false\n    runs-on:");
     expect(skip).not.toBe(rehearsal());
     expect(rehearsalViolations(skip, release()).join("\n")).toContain("`if:`");
@@ -1731,6 +1741,9 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const noConc = real.replace("--json status,conclusion,url", "--json url");
     expect(noConc).not.toBe(real);
     expect(step4bViolations(noConc).join("\n")).toContain("status and conclusion");
+    const undiffed = real.replace(/  git diff --quiet origin\/main[^\n]*\n[^\n]*UNMEASURED: the branch's[^\n]*\n/, "");
+    expect(undiffed).not.toBe(real);
+    expect(step4bViolations(undiffed).join("\n")).toContain("equals the one the guard read");
     const wide = real.replace("sort -u || true )", "sort -u ) || true");
     expect(wide).not.toBe(real);
     expect(step4bViolations(wide).join("\n")).toContain("covers the whole subshell");
