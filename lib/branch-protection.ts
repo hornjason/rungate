@@ -1212,13 +1212,11 @@ export function readSecurityPass(root: string): SecurityPassReading {
     return { present: false, unmeasured: `${p} could not be read — ${(e as Error).message}` };
   }
   // ONE decider, over the file's significant text (comments dropped, whole-line
-  // and trailing), so no job shape — block, flow, quoted key, a comment on the
-  // key line — can split it from a second reader: the pass is present when the
-  // text names the analysis action or declares the `analyze` job key.
+  // and trailing), so no job shape — block, flow, quoted key, a renamed job —
+  // can split it from a second reader: the pass is present when the text names
+  // the analysis action. A job key proves nothing; the action is what reports.
   const code = significantLines(text).map(l => l.replace(/\s+#.*$/, "")).join("\n");
-  const names = /github\/codeql-action\/analyze(?![\w-])/.test(code);
-  const key = new RegExp(`(^|[\\s{,])["']?${SECURITY_REVIEW_JOB}["']?\\s*:`, "m").test(code);
-  return { present: names || key, unmeasured: null };
+  return { present: /github\/codeql-action\/analyze(?![\w-])/.test(code), unmeasured: null };
 }
 
 /**
@@ -1260,7 +1258,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
   if (facts.contexts.includes(CODEQL_RESULT_CHECK)) {
     return {
       verdict: "PASS",
-      reason: `${CODEQL_RESULT_CHECK} is a required context and ${SECURITY_REVIEW_WORKFLOW_FILE} runs the analysis, so an open security finding blocks the merge.`,
+      reason: `${CODEQL_RESULT_CHECK} is a required context and ${SECURITY_REVIEW_WORKFLOW_FILE} runs the analysis, so a critical or high security alert blocks the merge (lower severities are held by nothing, ADR-032 decision 3).`,
       remedy: "",
     };
   }
@@ -1284,7 +1282,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
   return {
     verdict: "FAIL",
     reason:
-      `${SECURITY_REVIEW_WORKFLOW_FILE} runs CodeQL on every pull request and ${CODEQL_RESULT_CHECK} is not a ` +
+      `${SECURITY_REVIEW_WORKFLOW_FILE} runs CodeQL and ${CODEQL_RESULT_CHECK} is not a ` +
       `required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request merges with ` +
       "a critical or high security alert open, or before the analysis has reported.",
     remedy,

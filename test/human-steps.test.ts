@@ -366,13 +366,13 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
     try {
       const dir = join(root, ".github", "workflows");
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "security-review.yml"), "jobs:\n  analyze:\n    runs-on: x\n");
+      writeFileSync(join(dir, "security-review.yml"), "jobs:\n  analyze:\n    steps:\n      - uses: github/codeql-action/analyze@abc # v3\n");
       const { checks, unreadable } = processChecksIn(root);
       expect(checks).toEqual(["CodeQL"]);
       expect(unreadable).toEqual([]);
 
-      // Control: a security-review.yml without the analyze job owes nothing.
-      writeFileSync(join(dir, "security-review.yml"), "jobs:\n  other:\n    runs-on: x\n");
+      // Control: a security-review.yml that does not run the analysis owes nothing.
+      writeFileSync(join(dir, "security-review.yml"), "jobs:\n  analyze:\n    runs-on: x\n");
       expect(processChecksIn(root).checks).toEqual([]);
 
       // And the step names it as owed, with the one-context POST.

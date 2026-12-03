@@ -1309,7 +1309,7 @@ jobs:
   analyze:
     runs-on: ubuntu-latest
     steps:
-      - run: echo analyse
+      - uses: github/codeql-action/analyze@abc123 # v3
 `;
 
 describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not required", () => {
@@ -1367,32 +1367,29 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     expect(r.warns[0]).toStartWith("UNMEASURED:");
   });
 
-  test("readSecurityPass: the analyze job is the pass; another job, an absent file and an unreadable one are three readings", () => {
+  test("readSecurityPass: the analysis action is the pass; another job, an absent file and an unreadable one are three readings", () => {
     expect(readSecurityPass(withPass())).toEqual({ present: true, unmeasured: null });
     expect(readSecurityPass(project({ ".github/workflows/ci.yml": PUSH_CI }))).toEqual({ present: false, unmeasured: null });
-    const notAnalyze = project({
-      ".github/workflows/security-review.yml": SECURITY_REVIEW_YML.replace("analyze:", "other:"),
-    });
-    expect(readSecurityPass(notAnalyze)).toEqual({ present: false, unmeasured: null });
-    // The pass is the job that runs the analysis, whatever its key or name: is.
-    const analysis = SECURITY_REVIEW_YML.replace("- run: echo analyse", "- uses: github/codeql-action/analyze@abc123 # v3");
-    const renamed = project({ ".github/workflows/security-review.yml": analysis.replace("analyze:", "other:") });
-    expect(readSecurityPass(renamed)).toEqual({ present: true, unmeasured: null });
-    const named = project({ ".github/workflows/security-review.yml": analysis.replace("analyze:\n", "analyze:\n    name: Security scan\n") });
-    expect(readSecurityPass(named)).toEqual({ present: true, unmeasured: null });
-    // One decider: flow style, a quoted `uses` key and a comment on the key line all read as the pass...
+    // The pass is the analysis action, whatever the job's key or name: is, and in any YAML shape.
     for (const yml of [
-      "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n",
+      SECURITY_REVIEW_YML.replace("analyze:", "other:"),
+      SECURITY_REVIEW_YML.replace("analyze:\n", "analyze:\n    name: Security scan\n"),
+      SECURITY_REVIEW_YML.replace("analyze:", "analyze: # the CodeQL pass"),
       "on: pull_request\njobs: {other: {steps: [{uses: github/codeql-action/analyze@abc}]}}\n",
       'on: pull_request\njobs:\n  x: {"uses": "github/codeql-action/analyze@v3"}\n',
-      SECURITY_REVIEW_YML.replace("analyze:", "analyze: # the CodeQL pass"),
     ]) {
       const r = project({ ".github/workflows/security-review.yml": yml });
       expect(readSecurityPass(r), yml).toEqual({ present: true, unmeasured: null });
     }
-    // ...and a commented-out mention is not one.
-    const gone = project({ ".github/workflows/security-review.yml": "on: pull_request\njobs:\n  other:\n    steps:\n      # uses: github/codeql-action/analyze@v3\n      - run: echo # analyze: nope\n" });
-    expect(readSecurityPass(gone)).toEqual({ present: false, unmeasured: null });
+    // Not the pass: an `analyze` key that runs something else (nested or not), and commented-out mentions.
+    for (const yml of [
+      "on: pull_request\njobs:\n  scan:\n    env:\n      analyze: \"1\"\n    steps:\n      - run: echo\n",
+      "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n",
+      "on: pull_request\njobs:\n  other:\n    steps:\n      # uses: github/codeql-action/analyze@v3\n      - run: echo # uses: github/codeql-action/analyze@v3\n",
+    ]) {
+      const r = project({ ".github/workflows/security-review.yml": yml });
+      expect(readSecurityPass(r), yml).toEqual({ present: false, unmeasured: null });
+    }
     // A directory where the file should be: a read error that is not ENOENT.
     const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
     const r = readSecurityPass(unreadable);
