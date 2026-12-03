@@ -96,8 +96,14 @@ npm view rungate version
     sleep 10
   done
   test -n "$RUN"                 # still empty: no run exists for this head
-  gh run watch "$RUN" --exit-status || true   # red is expected, see below
-  gh run view "$RUN" --log | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true )  # a green run prints nothing: grep exits 1
+  git rev-parse HEAD > "$(git rev-parse --git-dir)/REHEARSED_SHA"   # step 5 reads it
+  gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: read the conclusion next
+  CONCLUSION=$(gh run view "$RUN" --json conclusion --jq .conclusion)
+  LOG=$(gh run view "$RUN" --log)          # a failed log read stops the step (set -e)
+  FAILS=$(printf '%s\n' "$LOG" | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true)
+  echo "conclusion: $CONCLUSION"; echo "$FAILS"
+  # red with no (fail) line: it broke before the tests ran, so it read nothing
+  { [ "$CONCLUSION" = success ] || [ -n "$FAILS" ]; } || { echo "NO READING: $CONCLUSION, no (fail) line"; exit 1; } )
 #    Record the run URL on the release issue: it is the step 4b reading.
 #    EXPECTED red: step 4's two distribution-standing cases, because no tag
 #    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
@@ -112,7 +118,7 @@ npm view rungate version
 # 5. Tag THAT commit (the one 4b read), push the tag
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
-  test "$(git rev-parse HEAD)" = "<the HEAD_SHA step 4b printed>"   # a fix since 4b means 4b again
+  test "$(git rev-parse HEAD)" = "$(cat "$(git rev-parse --git-dir)/REHEARSED_SHA")"   # a fix since 4b means 4b again
   git tag -a vX.Y.Z -m "rungate X.Y.Z"
   git push origin vX.Y.Z )
 #    release.yml runs the full suite and a typecheck, then publishes

@@ -1581,6 +1581,22 @@ const REQUIRED_REHEARSAL_STEPS: RegExp[] = [
   /- run: bun install$/,
 ];
 
+/** The release.yml steps that exist only to publish; the rehearsal leaves them out. */
+const PUBLISH_ONLY_STEP = /name: (Upgrade npm|Preflight|Record|Publish|Postflight|Contents|Deprecate)|bun scripts\/typecheck\.ts/;
+
+/** What is wrong with step 4b's text in RELEASING.md. Empty means nothing. */
+export function step4bViolations(step: string): string[] {
+  const out: string[] = [];
+  const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
+  if (/\bbun test\b/.test(code)) out.push("it runs the suite itself");
+  if (!code.includes("gh workflow run release-rehearsal.yml")) out.push("it does not dispatch the rehearsal");
+  if (!/gh run view "\$RUN" --json conclusion/.test(code)) out.push("it never reads the run's conclusion");
+  if (!/NO READING/.test(code)) out.push("it has no refusal for a red run with no (fail) line");
+  if (/--log[^\n]*\|\s*grep/.test(code)) out.push("it pipes the log straight into grep, swallowing a failed read");
+  if (!/REHEARSED_SHA/.test(code)) out.push("it does not record the SHA it read");
+  return out;
+}
+
 /** What is wrong with a rehearsal, given release.yml. Empty means nothing. */
 export function rehearsalViolations(rehearsal: string, release: string): string[] {
   const out: string[] = [];
@@ -1593,6 +1609,13 @@ export function rehearsalViolations(rehearsal: string, release: string): string[
   if (runsOn(rehearsal) === null || runsOn(rehearsal) !== runsOn(release)) {
     out.push(`it runs on ${runsOn(rehearsal)}, release.yml on ${runsOn(release)}`);
   }
+  const mineSet = new Set(mine);
+  for (const step of stepBlocks(release)) {
+    if (!/^      - (uses|name|run):/.test(step) || PUBLISH_ONLY_STEP.test(step) || mineSet.has(step)) continue;
+    out.push(`a release.yml step it does not run, byte for byte:\n${step}`);
+  }
+  const jobKeys = [...workflowSteps(rehearsal).matchAll(/^    ([a-z-]+):/gm)].map(m => m[1]);
+  for (const k of jobKeys) if (!["runs-on", "permissions", "steps"].includes(k)) out.push(`the job carries \`${k}:\`, which can skip or alter the run`);
   for (const need of REQUIRED_REHEARSAL_STEPS) {
     if (!mine.some(m => need.test(m.split("\n")[0]))) out.push(`it lacks the step ${need}`);
   }
@@ -1667,22 +1690,39 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     expect(rehearsalViolations(comment, release()).join("\n")).toContain("not only workflow_dispatch");
   });
 
-  test("a step 4b that runs a plain local bun test is refused", () => {
-    const guide = readFileSync(join(ROOT, "docs", "guides", "RELEASING.md"), "utf-8");
-    const at = guide.indexOf("# 4b.");
-    const step = guide.slice(at, guide.indexOf("# 5. ", at)).replace("\n  gh workflow run", "\n  (cd ~/Projects/rg-wt-rel-XYZ && bun test)\n  gh workflow run");
-    const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
-    expect(code).toMatch(/\bbun test\b/);
+  test("a rehearsal that lacks a step release.yml runs, or carries a job-level if, is refused", () => {
+    const rel = release().replace("      - run: bun install\n", "      - run: bun scripts/prepare-fixtures.ts\n      - run: bun install\n");
+    expect(rel).not.toBe(release());
+    expect(rehearsalViolations(rehearsal(), rel).join("\n")).toContain("prepare-fixtures");
+    const skip = rehearsal().replace("    runs-on:", "    if: false\n    runs-on:");
+    expect(skip).not.toBe(rehearsal());
+    expect(rehearsalViolations(skip, release()).join("\n")).toContain("`if:`");
   });
 
-  test("RELEASING.md step 4b dispatches the rehearsal and no longer runs the suite on the laptop", () => {
+  const step4b = () => {
     const guide = readFileSync(join(ROOT, "docs", "guides", "RELEASING.md"), "utf-8");
     const at = guide.indexOf("# 4b.");
-    const end = guide.indexOf("# 5. ", at);
-    const step = guide.slice(at, end);
     expect(at, "step 4b is gone from RELEASING.md").toBeGreaterThan(-1);
-    expect(step).toContain("gh workflow run release-rehearsal.yml");
-    const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
-    expect(code, "step 4b runs the suite itself").not.toMatch(/\bbun test\b/);
+    return guide.slice(at, guide.indexOf("# 5. ", at));
+  };
+
+  test("RELEASING.md step 4b dispatches the rehearsal, reads its conclusion, and tags what it read", () => {
+    expect(step4bViolations(step4b())).toEqual([]);
+    const guide = readFileSync(join(ROOT, "docs", "guides", "RELEASING.md"), "utf-8");
+    const five = guide.slice(guide.indexOf("# 5. "), guide.indexOf("# 6. "));
+    expect(five).toContain("REHEARSED_SHA");
+  });
+
+  test("step 4b mutants are refused: a local bun test, a swallowed conclusion, a swallowed log", () => {
+    const real = step4b();
+    const local = real.replace("\n  gh workflow run", "\n  (cd ~/Projects/rg-wt-rel-XYZ && bun test)\n  gh workflow run");
+    expect(local).not.toBe(real);
+    expect(step4bViolations(local).join("\n")).toContain("runs the suite itself");
+    const noConc = real.replace(/  CONCLUSION=[^\n]*\n/, "");
+    expect(noConc).not.toBe(real);
+    expect(step4bViolations(noConc).join("\n")).toContain("conclusion");
+    const piped = real.replace(/  LOG=[^\n]*\n/, "").replace(/printf '%s\\n' "\$LOG"/, 'gh run view "$RUN" --log');
+    expect(piped).not.toBe(real);
+    expect(step4bViolations(piped).join("\n")).toContain("swallowing");
   });
 });
