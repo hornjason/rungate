@@ -2,7 +2,7 @@
  * The boundary table of #3474 gives every published command to exactly one
  * package, and a package ships what its scripts reach. This is the first half
  * of SC-2833 (SCAFFOLD-DECOMPOSITION-SPEC.md); its closure clause stays open
- * until #3517 reads imports with a parser, so this file cites the criterion
+ * until #3539 reads runtime paths with a parser that fails closed, so this file cites the criterion
  * and does not claim it.
  *
  * What was broken to make each case fail: delete a row (no package), repeat a
@@ -20,6 +20,7 @@ import {
   boundaryViolations,
   closureOf,
   packageShipViolations,
+  secondWalkViolations,
   publishedCommandScripts,
   readBoundaryTable,
   shippedSet,
@@ -185,11 +186,28 @@ describe("#3517: the import graph is read twice, by readers that share no parser
     }
   };
 
-  test("Bun's scanner reaches a file the repository's own reader misses", () => {
-    // `import"../lib/util"` (no space) is a spelling closureOf does not read.
+  test("`import\"../lib/util\";` (no space) is read by both walks", () => {
     withTree({ "scripts/a.ts": 'import"../lib/util";\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
-      expect(closureOf(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(false);
+      expect(closureOf(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(true);
       expect(bunImportClosure(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(true);
+    });
+  });
+
+  test("a file only Bun reaches is UNMEASURED, and missing from a package that does not ship it", () => {
+    withTree({ "scripts/a.ts": 'import"../lib/util";\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
+      // The first reader is handed an empty reading, as a spelling it misses would leave it.
+      const v = secondWalkViolations(dir, "worktrees", "a", "scripts/a.ts", new Set(), new Set(["scripts/a.ts"]));
+      expect(v).toContain("worktrees: a reaches lib/util.ts by an import the first reader did not see — UNMEASURED");
+      expect(v).toContain("worktrees: a reaches lib/util.ts, which the package does not ship");
+      // Agreeing readers and a shipped file: nothing to say.
+      const both = new Set(["scripts/a.ts", "lib/util.ts"]);
+      expect(secondWalkViolations(dir, "worktrees", "a", "scripts/a.ts", both, both)).toEqual([]);
+    });
+  });
+
+  test("a script that is not on disk is not read, rather than throwing", () => {
+    withTree({ "package.json": "{}" }, dir => {
+      expect([...bunImportClosure(dir, ["scripts/gone.ts"])]).toEqual(["scripts/gone.ts"]);
     });
   });
 

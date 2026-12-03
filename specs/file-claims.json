@@ -1554,7 +1554,8 @@
       "owner": "w/3517-second-walk",
       "paths": [
         "lib/package-boundaries.ts",
-        "test/package-boundaries.test.ts"
+        "test/package-boundaries.test.ts",
+        "lib/package-closure.ts"
       ],
       "issue": 3517
     }

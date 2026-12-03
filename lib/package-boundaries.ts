@@ -16,12 +16,14 @@
  *   reads it: the same readers (`relativeImports`, `runtimeReads`,
  *   `instructionPaths`, `candidatePaths`) feed the walk below. The walk
  *   itself (`closureOf`) is this module's, and `packageClosureViolations` is
- *   run over every shipped set as a second walk. It is NOT independent in
- *   what it can see: both walks take their reads from the same readers, so a
- *   spelling those readers miss (a template-literal `import(...)`, a join
- *   through `path.join` or a named constant, an interpolated segment) is
- *   missed by both. The second walk checks the shipped set against the same
- *   reading; #3517 replaces the readers with a parser that fails closed.
+ *   run over every shipped set. The IMPORT graph is read twice by readers
+ *   that share no parser: `closureOf` and Bun's own scanner
+ *   (`bunImportClosure`); a file only Bun reaches is reported UNMEASURED
+ *   (`secondWalkViolations`). Runtime reads are NOT read twice: both walks
+ *   take them from the same readers, so a spelling those readers miss (a
+ *   join through `path.join` or a named constant, an interpolated segment)
+ *   is missed by both. #3539 replaces those readers with one that fails
+ *   closed.
  *
  * `assembledFiles` is what the build step (SC-2835) will copy into a split-out
  * package's tarball. It is the closure itself, so on its own it can only be
@@ -193,7 +195,7 @@ export function bunImportClosure(root: string, scripts: string[]): Set<string> {
     const file = queue.pop() as string;
     if (seen.has(file)) continue;
     seen.add(file);
-    if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
+    if (!/\.(ts|tsx|mts|js|mjs)$/.test(file) || !existsSync(join(root, file))) continue;
     const loader = file.endsWith(".tsx") ? "tsx" : /\.(ts|mts)$/.test(file) ? "ts" : "js";
     const scanned = new Bun.Transpiler({ loader }).scanImports(readFileSync(join(root, file), "utf-8").replace(/^#!.*/, ""));
     for (const imp of scanned) {
@@ -216,6 +218,28 @@ export function assembledFiles(root: string, table: BoundaryTable, pkg: string):
 }
 
 /**
+ * A file Bun loads that the first reader did not see is a reader defect,
+ * reported as one rather than as a clean package; one the package does not
+ * ship is a missing file. A script that is not on disk reads as nothing here:
+ * `tableViolations` names it.
+ */
+export function secondWalkViolations(
+  root: string,
+  pkg: string,
+  command: string,
+  script: string,
+  first: Set<string>,
+  shipped: Set<string>,
+): string[] {
+  const out: string[] = [];
+  for (const file of bunImportClosure(root, [script])) {
+    if (!first.has(file)) out.push(`${pkg}: ${command} reaches ${file} by an import the first reader did not see — UNMEASURED`);
+    if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
+  }
+  return out;
+}
+
+/**
  * Files a package's commands reach that its shipped set lacks, as
  * `lib/package-closure.ts` reads reach. Unresolvable module-relative paths
  * are reported too: whether they ship is UNMEASURED, and unmeasured is not
@@ -234,12 +258,7 @@ export function packageShipViolations(
     const script = scripts.get(command);
     if (!script) continue; // `boundaryViolations` names a row with no command
     const first = closureOf(root, [script]);
-    // A file Bun loads that the first reader did not see is a reader defect,
-    // reported as one rather than as a clean package.
-    for (const file of bunImportClosure(root, [script])) {
-      if (!first.has(file)) out.push(`${pkg}: ${command} reaches ${file} by an import the first reader did not see — UNMEASURED`);
-      if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
-    }
+    out.push(...secondWalkViolations(root, pkg, command, script, first, shipped));
     for (const file of first) {
       if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
       if (/\.(ts|tsx|mts|js|mjs)$/.test(file) && existsSync(join(root, file))) {
