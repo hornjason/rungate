@@ -1531,6 +1531,14 @@
         "test/clean-pr-score.test.ts"
       ],
       "issue": 3526
+    },
+    {
+      "owner": "w/3517-rg-w193",
+      "paths": [
+        "lib/package-boundaries.ts",
+        "test/package-boundaries.test.ts"
+      ],
+      "issue": 3517
     }
   ]
 }
