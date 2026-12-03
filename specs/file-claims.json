@@ -1672,6 +1672,15 @@
         ".claude/commands/work-loop.md"
       ],
       "issue": 3512
+    },
+    {
+      "owner": "w/3368-rg-w259-fix",
+      "paths": [
+        ".github/workflows/release.yml",
+        ".github/workflows/release-rehearsal.yml",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3368
     }
   ]
 }

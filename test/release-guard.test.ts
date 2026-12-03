@@ -813,6 +813,21 @@ describe("#364 SC-832: the pipeline cannot report a release it did not make", ()
       .toBeLessThan(stepIndex(src, "\n      - run: bun test"));
   });
 
+  test("the checkout carries full history, in the release and in its rehearsal", () => {
+    /**
+     * 2026-12-03, step 4b of the 0.8.54 release: CRC-M3's IO-16 reads
+     * UNMEASURED ("the clone is shallow") on a depth-1 checkout, and the
+     * `git fetch` that follows does not deepen it. release.yml checks out
+     * the tag the same way, so it would have spent the version at `bun test`.
+     * Removing `fetch-depth: 0` from either file makes this fail.
+     */
+    for (const file of [WORKFLOW, REHEARSAL]) {
+      const src = workflowSteps(readFileSync(file, "utf-8"));
+      expect(src, `${file} checks out a shallow clone`)
+        .toMatch(/uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+fetch-depth: 0\n/);
+    }
+  });
+
   test("the release does not tolerate a failed fetch the way CI does", () => {
     // ci.yml appends `|| echo WARN` to the same fetch, and that is right
     // there: a PR that cannot reach main should report UNMEASURED and move
