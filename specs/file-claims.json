@@ -1408,6 +1408,14 @@
         "test/adoption-issues.test.ts"
       ],
       "issue": 3117
+    },
+    {
+      "owner": "w/3515-rg-w189",
+      "paths": [
+        "lib/config-readers.ts",
+        "test/board-id-reading.test.ts"
+      ],
+      "issue": 3515
     }
   ]
 }

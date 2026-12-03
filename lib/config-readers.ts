@@ -119,6 +119,48 @@ export function readBoardProjectId(projectRoot: string): string | null {
   return row === null ? null : projectIdIn(row);
 }
 
+/**
+ * What the board id read found — three things, not `string | null` (#3515).
+ *
+ * `readBoardProjectId` folds "no board configured" and "a config that cannot
+ * be read as one" into the same `null`, so a producer that tests for `null`
+ * exits 0 with its issues off the board. A corrupt config is never a missing
+ * one (`.claude/rules/config-access.md`), so this says which it was:
+ *
+ *  - `present`: `board.id` is a non-blank string, returned trimmed.
+ *  - `absent`: no config, no `board` key, or a `board` block with no `id` key.
+ *  - `unreadable`: the config is corrupt JSON, or `board` is not an object, or
+ *    `board.id` is not a string or is blank. `why` names which.
+ *
+ * `readBoardProjectId` is unchanged: it stays the reader for callers that
+ * have not moved to this one.
+ */
+export type BoardIdReading =
+  | { status: "present"; id: string }
+  | { status: "absent" }
+  | { status: "unreadable"; why: string };
+
+export function readBoardIdReading(projectRoot: string): BoardIdReading {
+  let config: unknown;
+  try {
+    config = tryLoadRungateConfig(projectRoot);
+  } catch (e) {
+    return { status: "unreadable", why: `the rungate config could not be read (${(e as Error).message})` };
+  }
+  if (config === null || typeof config !== "object") return { status: "absent" };
+  const board = (config as Record<string, unknown>).board;
+  if (board === undefined) return { status: "absent" };
+  if (board === null || typeof board !== "object" || Array.isArray(board)) {
+    return { status: "unreadable", why: "board is not an object" };
+  }
+  const id = (board as Record<string, unknown>).id;
+  if (id === undefined) return { status: "absent" };
+  if (typeof id !== "string") return { status: "unreadable", why: `board.id is ${id === null ? "null" : typeof id}, not a string` };
+  const trimmed = id.trim();
+  if (trimmed === "") return { status: "unreadable", why: "board.id is blank" };
+  return { status: "present", id: trimmed };
+}
+
 /** The resolved config's `board` block, or `null` when there is none to read. */
 function boardBlock(projectRoot: string): Record<string, unknown> | null {
   const config = tryLoadRungateConfig(projectRoot);
