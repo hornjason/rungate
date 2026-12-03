@@ -41,6 +41,9 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
    sentence says ROUNDS.
 6. **The proof is a test, not a tick.** `proved-by:` names what ran, and a
    tick with it blank fails the build.
+   For a `needs: run` criterion the proof is a command that ran and a dated
+   reading anyone can re-take (`proved-by: run <date> <command>`), written by
+   a tool and never by hand (ADR-046).
 7. **A review finding is a PR comment by default** — an issue only when it is
    out of that PR's scope *and* somebody will act on it. Watch issues opened
    against issues closed: above 1 the backlog diverges however fast the work

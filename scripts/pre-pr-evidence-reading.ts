@@ -9,6 +9,7 @@
  * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30 --repo owner/name --limit 300
  * bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30 --limit 300 --save saved.json
  * bun scripts/pre-pr-evidence-reading.ts --from saved.json   # the page --save wrote, read again
+ * bun scripts/pre-pr-evidence-reading.ts --since <check-in-CI time> --record   # write the run proof
  * ```
  *
  * `--criterion` names the artefact's criterion (default `CRC-A1`), `--project`
@@ -42,14 +43,25 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
+import { join } from "node:path";
+
 import {
   GITHUB_SEARCH_CAP,
   parseGhPrList,
   readPrePrEvidence,
   renderPrePrEvidenceReading,
+  RUN_PROOF_STREAK,
+  RUN_PROOF_WINDOW_START,
+  runProofRefusal,
+  runProofText,
   windowBound,
+  windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
 import { testCommandDecision } from "../lib/test-command.ts";
+import { flipCheckboxes } from "./sync-sc-status.ts";
+
+/** The spec whose criteria this records a run proof for (ADR-046). */
+const RUN_PROOF_SPEC = "CODE-REVIEW-CONVERGENCE-SPEC.md";
 
 /** The one exit code every refusal routes through. */
 export const UNMEASURED_EXIT = 1;
@@ -71,12 +83,17 @@ interface Args {
   limit?: number;
   criterion: string;
   project: string;
+  record: boolean;
 }
 
 function parseArgs(argv: readonly string[]): Args {
-  const out: Args = { criterion: "CRC-A1", project: process.cwd() };
+  const out: Args = { criterion: "CRC-A1", project: process.cwd(), record: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]!;
+    if (flag === "--record") {
+      out.record = true;
+      continue;
+    }
     const value = argv[i + 1];
     if (value === undefined || value.startsWith("--")) refuse(`${flag} needs a value`);
     i++;
@@ -104,6 +121,15 @@ function parseArgs(argv: readonly string[]): Args {
         refuse(`--${flag} cannot be passed with --from: the file --save wrote carries its limit and window, and reads them`);
       }
     }
+  }
+  if (out.record) {
+    // Before any fetch: with the check not in CI there is nothing a reading could prove.
+    const notLive = windowStartRefusal(RUN_PROOF_WINDOW_START);
+    if (notLive !== null) refuse(`not recorded: ${notLive}`);
+  }
+  if (out.record && out.from !== undefined) {
+    // A saved file is a page somebody could have edited; the proof's command re-takes a live fetch.
+    refuse("--record cannot be passed with --from: a run proof is a reading taken live, so its command can be run again");
   }
   for (const flag of ["since", "until"] as const) {
     const value = out[flag];
@@ -217,3 +243,18 @@ const reading = readPrePrEvidence(parsed.prs, args.criterion, testCommand, {
 });
 process.stdout.write(renderPrePrEvidenceReading(reading));
 if (reading.reading === "UNMEASURED") refuse(reading.reason ?? "the reading could not be taken");
+
+if (args.record) {
+  const refusal = runProofRefusal(reading, { since: page.since, start: RUN_PROOF_WINDOW_START, streak: RUN_PROOF_STREAK });
+  if (refusal !== null) refuse(`not recorded: ${refusal}`);
+  const proof = runProofText(reading, {
+    // A reading is a dated observation; the day is the day it was taken.
+    date: new Date().toISOString().slice(0, 10),
+    since: page.since,
+    until: reading.rows[reading.rows.length - 1]!.mergedAt,
+    limit: page.limit,
+  });
+  const ticked = flipCheckboxes(RUN_PROOF_SPEC, [args.criterion], join(args.project, "specs"), false, new Map([[args.criterion, proof]]));
+  if (ticked === 0) refuse(`not recorded: ${args.criterion} is not an unticked criterion of specs/${RUN_PROOF_SPEC}`);
+  process.stdout.write(`recorded ${args.criterion}: proved-by: ${proof}\n`);
+}

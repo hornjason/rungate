@@ -333,3 +333,67 @@ export function parseGhPrList(raw: unknown): { prs: MergedPullRequest[]; malform
   }
   return { prs, malformed };
 }
+
+/**
+ * N, the run proof's streak (ADR-046 decision 2, proposed; Jason sets the
+ * number): how many owing pull requests in a row, merged after the check
+ * reached CI, must have shown the artefact before `--record` writes
+ * `proved-by:`. ADR-046 names this number on its decision-2 line and
+ * the recorder's test pins the two together, so a change is an edit to both.
+ */
+export const RUN_PROOF_STREAK = 20;
+
+/**
+ * When the check reached CI: only pull requests merged at or after this ISO
+ * time count towards a run proof, because before it a shown body measures an
+ * agent following step 4, not the check (ADR-046 decision 1). `null` is "it
+ * has not": `closing-references.yml` pins a release that predates the check
+ * (ADR-046, "CI does not annotate yet"), so no proof can be recorded. The
+ * release that moves the pin sets this to the merge time of the pull request
+ * that did — a stated fact about CI, never a number chosen from a reading.
+ */
+export const RUN_PROOF_WINDOW_START: string | null = null;
+
+/** Why nothing can be recorded while the check is not in CI, or `null` once it is. */
+export function windowStartRefusal(start: string | null): string | null {
+  return start === null
+    ? `the check is not in CI yet (RUN_PROOF_WINDOW_START is null): before it is, a shown body measures an agent ` +
+        `following the instruction, not the check. The release that moves closing-references.yml's pin sets it.`
+    : null;
+}
+
+/**
+ * Why a reading cannot be recorded as a run proof, or `null` when it can.
+ * Pure so a test can hand it any window start and N; the script passes the two
+ * constants above.
+ */
+export function runProofRefusal(
+  reading: PrePrEvidenceReading,
+  window: { readonly since: string | undefined; readonly start: string | null; readonly streak: number },
+): string | null {
+  const notLive = windowStartRefusal(window.start);
+  if (notLive !== null) return notLive;
+  if (reading.reading !== "MEASURED") return `the reading is UNMEASURED: ${reading.reason ?? "no reason given"}`;
+  if (window.since === undefined || Date.parse(window.since) < Date.parse(window.start!)) {
+    return `the window starts ${window.since ?? "nowhere"}, before the check reached CI at ${window.start}`;
+  }
+  if (reading.streak < window.streak) {
+    return `the streak is ${reading.streak}, and a run proof needs ${window.streak} owing pull requests in a row that showed it`;
+  }
+  return null;
+}
+
+/**
+ * The `proved-by:` value for a recorded run: `run <date> <command>`, where the
+ * command re-takes the same cohort. It names both ends of the window and the
+ * page size, so a later reader gets the same rows, not today's.
+ */
+export function runProofText(
+  reading: PrePrEvidenceReading,
+  taken: { readonly date: string; readonly since: string; readonly until: string; readonly limit: number },
+): string {
+  return (
+    `run ${taken.date} bun scripts/pre-pr-evidence-reading.ts --criterion ${reading.criterion} ` +
+    `--since ${taken.since} --until ${taken.until} --limit ${taken.limit}`
+  );
+}
