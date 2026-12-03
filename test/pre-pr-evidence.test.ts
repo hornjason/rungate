@@ -196,6 +196,22 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: `${BLOCK}\nFixes #9\n## Pre-PR review <!-- see\nNothing to fix. -->\n` })).toEqual([]);
   });
 
+  test("one tokenizer reads every corner the review found in rounds 1 to 3 the way CommonMark does (#3267)", () => {
+    const review = (b: string) => `${BLOCK}\nFixes #9\n${b}`;
+    // an indented block comment's tail is HTML, not a heading or a fence
+    expect(named({ body: review("  <!-- x -->## Pre-PR review\n\nNothing to fix.\n") })).toEqual([A2]);
+    expect(named({ body: `Fixes #9\n  <!-- note --> ${FENCE}console\n$ bun test\n 3 pass\n${FENCE}\n${REVIEWED}` })).toEqual([A1, A2]);
+    // a comment's tail inside a paragraph is text, so it opens no fence
+    expect(named({ body: `Fixes #9 <!-- note\nx --> ${FENCE}\n$ bun test\n 12 pass\n${FENCE}\n${REVIEWED}` })).toEqual([A1, A2]);
+    // a blank quoted line keeps a quoted comment open
+    expect(named({ body: review("## Pre-PR review\n> <!--\n>\n> paste the findings here\n> -->\n") })).toEqual([A2]);
+    expect(named({ body: review("## Pre-PR review\n\n> <!-- paste the findings here\n>\n> -->\n") })).toEqual([A2]);
+    // a fence line inside an HTML block is raw HTML: it opens no block, so the output is not shown
+    expect(named({ body: `Fixes #9\n<details>\n${FENCE}\n$ bun test\n 3 pass\n${FENCE}\n${REVIEWED}` })).toEqual([A1]);
+    // the same <details> block after a blank line is text, and a fence after it is a real fence
+    expect(named({ body: `Fixes #9\n\n<details>\n\n${BLOCK}</details>\n${REVIEWED}` })).toEqual([]);
+  });
+
   test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n[//]: # (paste the findings here)\n") })).toEqual([A2]);
     expect(named({ body: withReview("## Pre-PR review\n\n-\n\n>\n\n1.\n") })).toEqual([A2]);

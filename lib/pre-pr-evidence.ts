@@ -32,7 +32,7 @@
  * an observed run, not this module's tests, is what ticks them (decision 5).
  */
 import { owesNoClosingReference, type PullRequestAuthor } from "./closing-reference-audit";
-import { closesFence, type FenceOpening, fenceOpening, readFences } from "./markdown-fence";
+import { closesFence, type FenceOpening, fenceOpening } from "./markdown-fence";
 
 /** The fixed start of every warning this check prints (decision 2). */
 export const PRE_PR_EVIDENCE_PREFIX = "PRE-PR EVIDENCE:";
@@ -60,141 +60,7 @@ export interface PrePrEvidenceInput {
 interface PrePrEvidenceRule {
   readonly criterion: string;
   /** What the body is missing, or `null` when it shows the artefact. */
-  readonly missing: (pr: PrePrEvidenceInput) => string | null;
-}
-
-/**
- * What ends an inline comment's paragraph before the comment closes: a blank
- * line, an ATX heading, a fence line, a rule, a quote, a list item or a line
- * opening another comment (an HTML block interrupts a paragraph). CommonMark
- * ends a paragraph at each (#3267).
- */
-const endsParagraph = (line: string): boolean =>
-  /^[ \t]*$/.test(line) ||
-  atxHeading(line) !== null ||
-  fenceOpening(line) !== null ||
-  THEMATIC_BREAK.test(line) ||
-  /^ {0,3}(?:<!--|>|[-*+][ \t]+\S|1[.)][ \t]+\S)/.test(line);
-
-/**
- * Reads the prose at `lines[from]`, blanking each comment, and pushes one
- * output line per input line it consumed. A comment that opens a line is an
- * HTML block: it runs to the next `-->` across any lines, a fence line
- * included, or to the end of the body when nothing closes it. One opened
- * inside a line is inline HTML: it must close before its paragraph ends, or
- * it is literal text. Returns the index of the next line to read.
- */
-function readProse(lines: readonly string[], from: number, out: string[]): number {
-  let li = from;
-  let line = lines[li]!;
-  let pos = 0;
-  let kept = "";
-  for (;;) {
-    const at = line.indexOf("<!--", pos);
-    if (at === -1) {
-      kept += line.slice(pos);
-      break;
-    }
-    const block = pos === 0 && /^ {0,3}$/.test(line.slice(0, at));
-    let endLine = -1;
-    let endCol = 0;
-    // A heading holds one line, so a comment opened on one closes on it. A quote's
-    // comment runs across quoted lines: its `>` prefix is not an interrupter.
-    const oneLine = !block && atxHeading(line) !== null;
-    const quoted = !block && /^ {0,3}>/.test(lines[li]!);
-    for (let j = li, searchFrom = at + 4; j < lines.length; j++, searchFrom = 0) {
-      if (j > li && oneLine) break;
-      const probe = quoted ? lines[j]!.replace(/^ {0,3}>[ \t]?/, "") : lines[j]!;
-      if (j > li && !block && endsParagraph(probe)) break;
-      const k = lines[j]!.indexOf("-->", searchFrom);
-      if (k !== -1) {
-        endLine = j;
-        endCol = k + 3;
-        break;
-      }
-    }
-    if (endLine === -1 && block) {
-      out.push(kept + line.slice(pos, at));
-      for (let j = li + 1; j < lines.length; j++) out.push("");
-      return lines.length;
-    }
-    if (endLine === -1) {
-      kept += line.slice(pos, at + 4);
-      pos = at + 4;
-      continue;
-    }
-    kept += line.slice(pos, at);
-    if (endLine > li) {
-      out.push(kept);
-      for (let j = li + 1; j < endLine; j++) out.push("");
-      li = endLine;
-      line = lines[li]!;
-      kept = "";
-    }
-    pos = endCol;
-    // What follows a block comment's `-->` on its line is part of that HTML block:
-    // visible text, but never a heading or a fence opener, so a backslash defuses it.
-    if (block && kept === "" && (atxHeading(line.slice(pos)) !== null || fenceOpening(line.slice(pos)) !== null)) kept = "\\";
-  }
-  out.push(kept);
-  return li + 1;
-}
-
-/**
- * The body with each HTML comment that starts outside a fence blanked, its
- * line breaks kept, so both rules read what GitHub renders: a comment hides a
- * fenced block inside it, and a `<!--` inside a fenced block is code that
- * hides nothing. Comments and fences are read in ONE pass, each in the order
- * it appears (#3267): a fence line inside a comment is comment text, so it
- * opens nothing, and a comment's start is judged by the fences that actually
- * render, never by a first reading of the raw lines.
- */
-function withoutComments(body: string): string {
-  const lines = body.split("\n");
-  const out: string[] = [];
-  let open: FenceOpening | null = null;
-  for (let i = 0; i < lines.length; ) {
-    const line = lines[i]!;
-    if (open !== null) {
-      if (closesFence(line, open)) open = null;
-      out.push(line);
-      i++;
-      continue;
-    }
-    open = fenceOpening(line);
-    if (open !== null) {
-      out.push(line);
-      i++;
-      continue;
-    }
-    i = readProse(lines, i, out);
-  }
-  return out.join("\n");
-}
-
-/** Each fenced block's content lines, in order. An unclosed fence runs to the end, as a renderer shows it. */
-function fencedContents(body: string): string[][] {
-  const lines = body.split("\n");
-  const { roles } = readFences(lines);
-  const blocks: string[][] = [];
-  let open = false;
-  for (let i = 0; i < lines.length; i++) {
-    if (roles[i] === "fence") {
-      if (!open) blocks.push([]);
-      open = !open;
-    } else if (roles[i] === "code") {
-      blocks[blocks.length - 1]!.push(lines[i]!);
-    }
-  }
-  return blocks;
-}
-
-/** One block holding a line with the command and another non-empty line beside it. */
-function showsTestOutput(body: string, command: string): boolean {
-  return fencedContents(body).some(block => {
-    const at = block.findIndex(line => line.includes(command));
-    return at !== -1 && block.some((line, i) => i !== at && line.trim() !== "");
-  });
+  readonly missing: (pr: PrePrEvidenceInput & { readonly lines: readonly ReadLine[] }) => string | null;
 }
 
 /** The heading texts a review section may start with: ADR-033's name, and the work loop's. */
@@ -221,26 +87,278 @@ const rendersText = (line: string) =>
   !THEMATIC_BREAK.test(line) && !EMPTY_MARKER.test(line) && !LINK_DEFINITION.test(line);
 
 /**
- * A review heading outside any fence, with a line under it that renders as
- * text, before the next heading of the same or a higher level. A subheading
- * stays inside the section. A heading, a fence marker, a rule, an HTML
- * comment, an empty list or quote marker and a link reference definition
- * render as no text, so a section holding only a template's
- * `<!-- paste the findings here -->` says nothing about what the review found.
+ * ## One tokenizer, one answer per line (#3267)
+ *
+ * The body is read ONCE, top to bottom, into one role per line, the way
+ * CommonMark's block structure reads it. Fences, HTML blocks (a comment is
+ * one), headings and paragraphs are decided in this one place, in the order
+ * they appear, so no second reader can disagree about a line. Four review
+ * rounds on #3265 and #3267 each found one more corner of a design that read
+ * comments in one pass and fences in another and patched the join.
+ *
+ * - `fence` is a marker line, `code` a line inside a fence (never read for
+ *   comments, headings or anything else), as `lib/markdown-fence.ts` decides.
+ * - `comment` is a line of an HTML comment block, `html` one of another HTML
+ *   block (`<details>`, `<div>`, ...). Their `text` is what the line still
+ *   shows: whatever follows the closing marker, or the line without its tags.
+ *   It is raw HTML, never read as a heading or a fence, so `--> ## x` is none.
+ * - `prose` is a paragraph, heading or rule line. An inline comment is blanked,
+ *   across lines when it closes before its paragraph ends, and is literal text
+ *   when it does not.
+ * - A block quote is read as a container: its `>` prefix is stripped, a block
+ *   that opened inside one ends where the quote does, and a blank `>` line
+ *   keeps a comment inside it open.
+ *
+ * Departures from CommonMark, inherited and unchanged: setext headings, indented
+ * code, list-item containers and lazy-continuation corner cases are not modelled.
  */
-function showsReview(body: string): boolean {
-  const lines = body.split("\n");
-  const { roles } = readFences(lines);
-  const heading = (i: number) => (roles[i] === "prose" ? atxHeading(lines[i]!) : null);
+type BlockRole = "blank" | "prose" | "fence" | "code" | "comment" | "html";
+
+interface ReadLine {
+  readonly role: BlockRole;
+  /** What the line shows once comments and tags are gone; a fence marker shows nothing. */
+  readonly text: string;
+  readonly heading: { level: number; text: string } | null;
+}
+
+interface HtmlStart {
+  readonly kind: "comment" | "html";
+  /** What ends the block on a line that holds it, or `null` for a blank line. */
+  readonly end: RegExp | null;
+}
+
+const BLOCK_TAGS =
+  "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|" +
+  "fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|" +
+  "menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
+const HTML_BLOCK_6 = new RegExp(`^<\\/?(?:${BLOCK_TAGS})(?:[ \\t]|\\/?>|$)`, "i");
+const HTML_BLOCK_7 =
+  /^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
+
+/** The HTML block `line` starts, or `null`. A type-7 block cannot interrupt a paragraph. */
+function htmlStart(line: string, interrupting: boolean): HtmlStart | null {
+  const m = /^ {0,3}(<.*)$/.exec(line);
+  if (m === null) return null;
+  const s = m[1]!;
+  if (s.startsWith("<!--")) return { kind: "comment", end: /-->/ };
+  if (/^<(?:script|pre|style|textarea)(?:[ \t>]|$)/i.test(s)) return { kind: "html", end: /<\/(?:script|pre|style|textarea)>/i };
+  if (s.startsWith("<?")) return { kind: "html", end: /\?>/ };
+  if (s.startsWith("<![CDATA[")) return { kind: "html", end: /\]\]>/ };
+  if (/^<![A-Za-z]/.test(s)) return { kind: "html", end: />/ };
+  if (HTML_BLOCK_6.test(s)) return { kind: "html", end: null };
+  if (!interrupting && HTML_BLOCK_7.test(s)) return { kind: "html", end: null };
+  return null;
+}
+
+/** A line's text without its comments (a complete one is removed; an unclosed `<!--` stays) and tags. */
+const withoutInlineComments = (text: string): string => text.replace(/<!--[\s\S]*?-->/g, "");
+const withoutTags = (text: string): string => withoutInlineComments(text).replace(/<\/?[A-Za-z][^>]*>/g, "");
+
+/**
+ * What ends a paragraph before an inline comment closes: a blank line, an ATX
+ * heading, a fence line, a rule, a quote, a list item or an HTML block that
+ * may interrupt one. CommonMark ends a paragraph at each.
+ */
+const endsParagraph = (line: string): boolean =>
+  /^[ \t]*$/.test(line) ||
+  atxHeading(line) !== null ||
+  fenceOpening(line) !== null ||
+  THEMATIC_BREAK.test(line) ||
+  htmlStart(line, true) !== null ||
+  /^ {0,3}(?:>|[-*+][ \t]+\S|1[.)][ \t]+\S)/.test(line);
+
+const QUOTE_PREFIX = /^ {0,3}>[ \t]?/;
+
+/** A line's block-quote depth is one or more: its content, `>` markers removed. */
+function unquote(line: string): string {
+  let rest = line;
+  while (QUOTE_PREFIX.test(rest)) rest = rest.replace(QUOTE_PREFIX, "");
+  return rest;
+}
+
+type Mode =
+  | { kind: "none" }
+  | { kind: "fence"; open: FenceOpening; quoted: boolean }
+  | { kind: "html"; start: HtmlStart; quoted: boolean };
+
+/** Every line of `lines` read once into a role and the text it still shows. */
+function readBlocks(lines: readonly string[]): ReadLine[] {
+  const out: ReadLine[] = [];
+  const contentOf = (line: string) => {
+    const quoted = QUOTE_PREFIX.test(line);
+    return { quoted, content: quoted ? unquote(line) : line };
+  };
+  let mode: Mode = { kind: "none" };
+  let paragraph = false;
   for (let i = 0; i < lines.length; i++) {
-    const h = heading(i);
+    const { quoted, content } = contentOf(lines[i]!);
+    if (mode.kind !== "none" && mode.quoted && !quoted) mode = { kind: "none" };
+    const c = mode.kind !== "none" && !mode.quoted ? lines[i]! : content;
+    if (mode.kind === "fence") {
+      if (closesFence(c, mode.open)) {
+        mode = { kind: "none" };
+        out.push({ role: "fence", text: "", heading: null });
+      } else {
+        out.push({ role: "code", text: c, heading: null });
+      }
+      continue;
+    }
+    if (mode.kind === "html") {
+      const { start } = mode;
+      if (start.end === null) {
+        if (c.trim() === "") {
+          mode = { kind: "none" };
+          paragraph = false;
+          out.push({ role: "blank", text: "", heading: null });
+        } else {
+          out.push({ role: "html", text: withoutTags(c), heading: null });
+        }
+        continue;
+      }
+      const hit = start.end.exec(c);
+      if (hit === null) {
+        out.push({ role: start.kind, text: "", heading: null });
+      } else {
+        mode = { kind: "none" };
+        const rest = c.slice(hit.index + hit[0].length);
+        out.push({ role: start.kind, text: start.kind === "comment" ? withoutInlineComments(rest) : withoutTags(c), heading: null });
+      }
+      continue;
+    }
+    // mode is "none": read one block start, or a paragraph line.
+    if (c.trim() === "") {
+      paragraph = false;
+      out.push({ role: "blank", text: "", heading: null });
+      continue;
+    }
+    const open = fenceOpening(c);
+    if (open !== null) {
+      mode = { kind: "fence", open, quoted };
+      paragraph = false;
+      out.push({ role: "fence", text: "", heading: null });
+      continue;
+    }
+    const start = htmlStart(c, paragraph);
+    if (start !== null) {
+      paragraph = false;
+      const from = start.kind === "comment" ? c.indexOf("<!--") + 4 : 0;
+      const hit = start.end === null ? null : start.end.exec(c.slice(from));
+      if (start.end !== null && hit === null) {
+        mode = { kind: "html", start, quoted };
+        out.push({ role: start.kind, text: start.kind === "html" ? withoutTags(c) : "", heading: null });
+      } else if (start.end === null) {
+        mode = { kind: "html", start, quoted };
+        out.push({ role: "html", text: withoutTags(c), heading: null });
+      } else {
+        const rest = c.slice(from + hit!.index + hit![0].length);
+        out.push({ role: start.kind, text: start.kind === "comment" ? withoutInlineComments(rest) : withoutTags(c), heading: null });
+      }
+      continue;
+    }
+    const heading = atxHeading(c);
+    if (heading !== null) {
+      paragraph = false;
+      const text = withoutInlineComments(heading.text).trim();
+      out.push({ role: "prose", text, heading: { level: heading.level, text } });
+      continue;
+    }
+    if (THEMATIC_BREAK.test(c)) {
+      paragraph = false;
+      out.push({ role: "prose", text: c, heading: null });
+      continue;
+    }
+    // A paragraph line. An inline comment is blanked across lines when it closes before the
+    // paragraph ends; one that does not is literal text.
+    paragraph = true;
+    let text = "";
+    let rest = c;
+    let at = i;
+    for (;;) {
+      const open = rest.indexOf("<!--");
+      if (open === -1) {
+        text += rest;
+        break;
+      }
+      const close = rest.indexOf("-->", open + 4);
+      if (close !== -1) {
+        text += rest.slice(0, open);
+        rest = rest.slice(close + 3);
+        continue;
+      }
+      let found = -1;
+      let tail = "";
+      for (let j = at + 1; j < lines.length; j++) {
+        const probe = quoted ? unquote(lines[j]!) : lines[j]!;
+        if (endsParagraph(probe)) break;
+        const k = probe.indexOf("-->");
+        if (k !== -1) {
+          found = j;
+          tail = probe.slice(k + 3);
+          break;
+        }
+      }
+      if (found === -1) {
+        text += rest.slice(0, open + 4);
+        rest = rest.slice(open + 4);
+        continue;
+      }
+      text += rest.slice(0, open);
+      out.push({ role: "prose", text, heading: null });
+      for (let j = at + 1; j < found; j++) out.push({ role: "prose", text: "", heading: null });
+      at = found;
+      text = "";
+      rest = tail;
+    }
+    out.push({ role: "prose", text, heading: null });
+    i = at;
+  }
+  return out;
+}
+
+/** Each fenced block's content lines, in order. An unclosed fence runs to the end, as a renderer shows it. */
+function fencedContents(lines: readonly ReadLine[]): string[][] {
+  const blocks: string[][] = [];
+  let open = false;
+  for (const line of lines) {
+    if (line.role === "fence") {
+      if (!open) blocks.push([]);
+      open = !open;
+    } else if (line.role === "code") {
+      blocks[blocks.length - 1]!.push(line.text);
+    }
+  }
+  return blocks;
+}
+
+/** One block holding a line with the command and another non-empty line beside it. */
+function showsTestOutput(lines: readonly ReadLine[], command: string): boolean {
+  return fencedContents(lines).some(block => {
+    const at = block.findIndex(line => line.includes(command));
+    return at !== -1 && block.some((line, i) => i !== at && line.trim() !== "");
+  });
+}
+
+/**
+ * A review heading outside any fence or HTML block, with a line under it that
+ * renders as text, before the next heading of the same or a higher level. A
+ * subheading stays inside the section. A fence marker, a rule, a comment, an
+ * empty list or quote marker and a link reference definition render as no
+ * text, so a section holding only a template's `<!-- paste the findings here -->`
+ * says nothing about what the review found.
+ */
+function showsReview(lines: readonly ReadLine[]): boolean {
+  for (let i = 0; i < lines.length; i++) {
+    const h = lines[i]!.heading;
     if (h === null || !REVIEW_HEADING.test(h.text)) continue;
     for (let j = i + 1; j < lines.length; j++) {
-      const next = heading(j);
-      if (next !== null && next.level <= h.level) break;
-      const text = lines[j]!;
-      if (next !== null || text.trim() === "") continue;
-      if (roles[j] === "code" || (roles[j] === "prose" && rendersText(text))) return true;
+      const next = lines[j]!;
+      if (next.heading !== null && next.heading.level <= h.level) break;
+      if (next.heading !== null) continue;
+      if (next.role === "code") {
+        if (next.text.trim() !== "") return true;
+      } else if (next.role !== "blank" && next.role !== "fence" && next.text.trim() !== "" && rendersText(next.text)) {
+        return true;
+      }
     }
   }
   return false;
@@ -250,7 +368,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
   {
     criterion: "CRC-A1",
     missing: pr =>
-      pr.testCommand === null || showsTestOutput(pr.body, pr.testCommand)
+      pr.testCommand === null || showsTestOutput(pr.lines, pr.testCommand)
         ? null
         : `no fenced block holds the test command \`${pr.testCommand}\` and its output. Paste the command ` +
           `you ran and what it printed into one fenced block (ADR-033 decision 3).`,
@@ -258,7 +376,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
   {
     criterion: "CRC-A2",
     missing: pr =>
-      showsReview(pr.body)
+      showsReview(pr.lines)
         ? null
         : "no section headed `Pre-PR review` (or `Fresh-context review`) says what the review found. Before " +
           "the pull request opens, have a subagent that did not write the change review the diff, given only " +
@@ -280,8 +398,8 @@ export function prePrEvidenceViolations(pr: PrePrEvidenceInput): string[] {
   if (everyFileRead && pr.changedPaths.length > 0 && pr.changedPaths.every(p => p.startsWith("docs/adr/"))) return [];
   // A body edited in GitHub's web form is stored with CRLF line ends, and a
   // fence marker or a heading followed by `\r` matches neither reader.
-  // Both rules then read the body as rendered, with its comments blanked.
-  const read = { ...pr, body: withoutComments(pr.body.replace(/\r\n?/g, "\n")) };
+  // Both rules then read the one tokenization of the body, as rendered.
+  const read = { ...pr, lines: readBlocks(pr.body.replace(/\r\n?/g, "\n").split("\n")) };
   return RULES.flatMap(rule => {
     const missing = rule.missing(read);
     return missing === null ? [] : [`${PRE_PR_EVIDENCE_PREFIX} ${rule.criterion} not shown: ${missing}`];
