@@ -37,7 +37,7 @@ const without = (t: BoundaryTable, command: string): BoundaryTable => ({
 describe("SC-2833: the boundary table", () => {
   test("SC-2833: the table as committed has no violation", () => {
     expect(tableViolations(ROOT)).toEqual([]);
-  });
+  }, 60_000); // walks every package's closure; 7s measured with other suites running
 
   test("the published commands were read (not an empty set)", () => {
     expect(published.length).toBeGreaterThan(40);
@@ -124,5 +124,5 @@ describe("SC-2833: a package ships what its scripts reach", () => {
     for (const pkg of ["worktrees", "review", "board"]) {
       expect(packageShipViolations(ROOT, table, pkg, assembledFiles(ROOT, table, pkg))).toEqual([]);
     }
-  });
+  }, 60_000);
 });
