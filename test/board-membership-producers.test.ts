@@ -1,0 +1,203 @@
+/**
+ * #3485: the code that files an issue puts it on the board.
+ *
+ * `plan-issues --decompose` and `criterion-successor` run under a token whose
+ * issues fire no `board-intake.yml` run. A text census of workflow steps
+ * (test/filing-workflows-board-membership.test.ts) cannot see a filer that is
+ * a script, or a flag in a variable. Here each producer is run against a
+ * stubbed tracker and a stubbed board, and the add call is observed.
+ */
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+
+import { putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
+import { successorTitle } from "../lib/criterion-successor";
+import { main as successorMain, type SuccessorGitHub } from "../scripts/criterion-successor";
+import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
+
+const SPEC = [
+  "---",
+  "doc-type: spec",
+  "testable: true",
+  "board:",
+  "  scope: active",
+  "  prefix: Fixture",
+  "---",
+  "",
+  "# Fixture spec",
+  "",
+  "## Success Criteria",
+  "",
+  "- [ ] TST-1: the first thing a consumer can observe is true",
+  "",
+  "### Phase placement",
+  "",
+  "| Placement | Criteria |",
+  "|---|---|",
+  "| **Phase 1** | TST-1 |",
+  "",
+].join("\n");
+const MILESTONES = [{ number: 11, title: "Fixture Phase 1 — the first" }];
+const ONE = successorTitle("TST-1", "the first thing a consumer can observe is true");
+const ADR = [
+  "# ADR-997: a fixture decision",
+  "",
+  "## Decomposition",
+  "",
+  "| Criterion | Outcome | Files | Milestone | Blocked by |",
+  "|---|---|---|---|---|",
+  `| TST-1 | ${ONE} | lib/a.ts | — | — |`,
+  "",
+].join("\n");
+
+const made: string[] = [];
+afterAll(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+const tree = () => {
+  const root = mkdtempSync(join(tmpdir(), "rg-board-membership-3485-"));
+  made.push(root);
+  mkdirSync(join(root, "specs"), { recursive: true });
+  writeFileSync(join(root, "specs", "FIX.md"), SPEC);
+  mkdirSync(join(root, "docs", "adr"), { recursive: true });
+  writeFileSync(join(root, "docs", "adr", "ADR-997-fixture.md"), ADR);
+  return root;
+};
+
+/** A board that records every card it was asked to make; `refuse` makes it give none. */
+const board = (opts: { refuse?: boolean } = {}) => {
+  const added: { project: string; content: string }[] = [];
+  const api: BoardMembershipApi = {
+    sleep: async () => {},
+    nodeId: async (_repo, n) => `node-${n}`,
+    addItem: async (project, content) => {
+      if (opts.refuse) return null;
+      added.push({ project, content });
+      return `item-${content}`;
+    },
+  };
+  return { api, added };
+};
+
+const quiet = async (f: () => Promise<number>) => {
+  const out: string[] = [];
+  const [log, err, warn] = [console.log, console.error, console.warn];
+  console.log = console.error = console.warn = (...a: unknown[]) => void out.push(a.join(" "));
+  try {
+    return { code: await f(), out: out.join("\n") };
+  } finally {
+    [console.log, console.error, console.warn] = [log, err, warn];
+  }
+};
+
+const successorApi = (created: number[]): SuccessorGitHub => ({
+  specOnDefaultBranch: async () => SPEC,
+  issue: async (_r, n) => ({ number: n, state: "CLOSED", title: "the carrier", body: "## Criteria this serves\n\nTST-1", authorAssociation: "OWNER", authorIsBot: false }),
+  openIssues: async () => [],
+  milestones: async () => MILESTONES,
+  closedIssues: async () => [],
+  createIssue: async () => {
+    created.push(200 + created.length);
+    return created[created.length - 1]!;
+  },
+});
+
+const decomposeApi = (created: number[]): DecomposeGitHub => ({
+  openTitles: async () => new Map(),
+  closedTitles: async () => new Map(),
+  milestones: async () => new Set(MILESTONES.map(m => m.title)),
+  issueStates: async () => new Map(),
+  create: async () => {
+    created.push(300 + created.length);
+    return created[created.length - 1]!;
+  },
+  addBlockedBy: async () => {},
+  blockedBy: async () => [],
+});
+
+describe("#3485: putOnBoard", () => {
+  test("adds each issue, and a board that gives no item leaves it named as NOT on the board after three tries", async () => {
+    const ok = board();
+    const r = await putOnBoard({ repo: "o/n", numbers: [1, 2], projectId: "P", api: ok.api });
+    expect(r.added).toEqual([1, 2]);
+    expect(ok.added.map(a => a.content)).toEqual(["node-1", "node-2"]);
+    const no = board({ refuse: true });
+    let tries = 0;
+    const counting: BoardMembershipApi = { ...no.api, addItem: async (p, c) => (tries++, no.api.addItem(p, c)) };
+    const bad = await putOnBoard({ repo: "o/n", numbers: [7], projectId: "P", api: counting, sleep: async () => {} });
+    expect(bad.failed.map(f => f.number)).toEqual([7]);
+    expect(tries).toBe(3);
+  });
+
+  test("no board is UNMEASURED and says which issues went on none; no issues is silence", async () => {
+    const b = board();
+    const r = await putOnBoard({ repo: "o/n", numbers: [4, 5], projectId: null, api: b.api });
+    expect(r.unmeasured).toContain("#4, #5");
+    expect(b.added).toEqual([]);
+    expect((await putOnBoard({ repo: "o/n", numbers: [], projectId: null, api: b.api })).unmeasured).toBeNull();
+  });
+});
+
+describe("#3485: criterion-successor --write adds each successor it files", () => {
+  const env = { GITHUB_TOKEN: "t", RUNGATE_PROJECT_ID: "PVT_board" };
+  test("the filed successor reaches the board, in the board named by RUNGATE_PROJECT_ID", async () => {
+    const created: number[] = [];
+    const b = board();
+    const r = await quiet(() => successorMain(["--issue", "5", "--repo", "o/n", "--write"], tree(), successorApi(created), env, () => new Map(), b.api));
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([200]);
+    expect(b.added).toEqual([{ project: "PVT_board", content: "node-200" }]);
+  }, 30_000);
+
+  test("a board that takes nothing makes the run exit non-zero, naming the issue", async () => {
+    const r = await quiet(() => successorMain(["--issue", "5", "--repo", "o/n", "--write"], tree(), successorApi([]), env, () => new Map(), board({ refuse: true }).api));
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("#200 is NOT on the board");
+  }, 30_000);
+
+  test("without --write nothing is filed and the board is not touched", async () => {
+    const b = board();
+    const r = await quiet(() => successorMain(["--issue", "5", "--repo", "o/n"], tree(), successorApi([]), env, () => new Map(), b.api));
+    expect(r.code, r.out).toBe(0);
+    expect(b.added).toEqual([]);
+  }, 30_000);
+});
+
+describe("#3485: plan-issues --decompose --write adds each issue it creates", () => {
+  const saved = process.env.RUNGATE_PROJECT_ID;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.RUNGATE_PROJECT_ID;
+    else process.env.RUNGATE_PROJECT_ID = saved;
+  });
+  const decompose = (root: string, created: number[], b: BoardMembershipApi, extra: string[] = ["--write"]) =>
+    quiet(() =>
+      planIssuesMain(["--decompose", "docs/adr/ADR-997-fixture.md", "--repo", "o/n", "--project-root", root, ...extra], undefined as never, decomposeApi(created), undefined as never, undefined as never, b),
+    );
+
+  test("the created issue reaches the board", async () => {
+    process.env.RUNGATE_PROJECT_ID = "PVT_board";
+    const created: number[] = [];
+    const b = board();
+    const r = await decompose(tree(), created, b.api);
+    expect(r.code, r.out).toBe(0);
+    expect(created).toEqual([300]);
+    expect(b.added).toEqual([{ project: "PVT_board", content: "node-300" }]);
+  });
+
+  test("a board that takes nothing makes the run refuse, naming the issue", async () => {
+    process.env.RUNGATE_PROJECT_ID = "PVT_board";
+    const r = await decompose(tree(), [], board({ refuse: true }).api);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("#300 is NOT on the board");
+  });
+
+  test("without --write nothing is created and the board is not touched", async () => {
+    process.env.RUNGATE_PROJECT_ID = "PVT_board";
+    const b = board();
+    const r = await decompose(tree(), [], b.api, []);
+    expect(r.code, r.out).toBe(0);
+    expect(b.added).toEqual([]);
+  });
+});

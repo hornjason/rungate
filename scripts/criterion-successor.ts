@@ -49,6 +49,7 @@
 import { readFileSync } from "fs";
 import { join, resolve } from "path";
 
+import { boardProjectFor, liveBoardMembership, putOnBoard, reportMembership, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
 import { confirmOnDefaultBranch, decideCloses, planSuccessors, sweepSuccessors, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
 import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
@@ -165,6 +166,8 @@ export async function main(
   // filed by that ADR's merge. The same argument board-snapshot passes, so the
   // two readings of "owed" cannot disagree (review of #2534).
   planned: (root: string) => ReadonlyMap<string, string> = r => plannedByUnmergedAdr(r, LIVE_GIT(r)),
+  // #3485: what files a successor puts it on the board, so no workflow step can forget.
+  board: BoardMembershipApi = liveBoardMembership(env),
 ): Promise<number> {
   const issueArg = flag(argv, "--issue");
   const sweep = argv.includes("--sweep");
@@ -283,19 +286,26 @@ export async function main(
       return 0;
     }
     const failed: string[] = [];
+    const filed: number[] = [];
     for (const s of plan.file) {
       try {
         const n = await api.createIssue(repo, { title: s.title, body: s.body, milestone: s.milestone.number });
+        filed.push(n);
         console.log(`filed #${n}: ${s.title} (in ${s.milestone.title})`);
       } catch (e) {
         failed.push(`${s.id}: ${(e as Error).message}`);
       }
     }
+    // Every filed successor goes on the board, including when another one failed to file.
+    const onBoard = reportMembership(
+      "criterion-successor",
+      await putOnBoard({ repo, numbers: filed, projectId: boardProjectFor(projectRoot, env), api: board }),
+    );
     if (failed.length > 0) {
       console.error(`criterion-successor: ${failed.length} successor(s) could not be filed: ${failed.join("; ")}`);
       return WRITE_FAILED_EXIT;
     }
-    return 0;
+    return onBoard ? 0 : WRITE_FAILED_EXIT;
   } catch (e) {
     return refuse(`GitHub could not be read (${(e as Error).message})`);
   }
