@@ -185,7 +185,7 @@ export interface TestRule {
  * `prose:` names nothing, so it is unset, like a blank value.
  */
 export function testRule(testCmd: string, agentTestCmd?: string | null): TestRule {
-  const full = inlineCode(testCmd);
+  const full = inlineCode(String(testCmd)); // a scan with no testCmd rendered "undefined" before; keep that rather than throw
   const ciRuns = `CI's \`test\` job runs the full suite (${full}) on every pull request`;
   const prose = agentTestCmd?.startsWith("prose:") ? agentTestCmd.slice("prose:".length).trim() : null;
   if (prose) {
