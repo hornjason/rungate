@@ -1164,6 +1164,19 @@
       "issue": 3448
     },
     {
+      "owner": "w/3118-rg-w156",
+      "paths": [
+        "lib/bun-audit.ts",
+        "lib/intake-sources.ts",
+        "scripts/intake.ts",
+        "test/bun-audit.test.ts",
+        "test/intake-sources.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3118
+    },
+    {
       "owner": "w/3191-rg-w144",
       "paths": [
         "test/ai-review-credentialed-job.test.ts",
@@ -1235,6 +1248,14 @@
         "test/work-status-ready-order.test.ts"
       ],
       "issue": 3204
+    },
+    {
+      "owner": "w/3471-rg-w159",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 3471
     },
     {
       "owner": "w/3449-rg-w162",
