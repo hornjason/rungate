@@ -243,7 +243,8 @@ describe("#3547: a repeat run spends almost no core calls, and says so", () => {
     const restAll = /async function restAll[\s\S]*?\n}\n/.exec(src)?.[0] ?? "";
     expect(restAll, "restAll must delegate to conditionalList").toMatch(/conditionalList\(/);
     expect(restAll, "restAll must not fetch unconditionally any more").not.toMatch(/await send\(url\)/);
-    expect(src).toMatch(/countsAsCoreCall\(/);
+    expect(src, "send() counts each response, and only there").toMatch(/countsAsCoreCall\(target, r\.status\)\) coreCalls\+\+/);
+    expect(src, "blockers are read for open issues only").toMatch(/for \(const i of allIssues\.filter\(\(x: any\) => x\.state === "open"\)\)/);
     expect(src).toMatch(/coreCallsLine\(/);
     expect(src, "the line is printed from the exit handler so every exit ends on it").toMatch(/process\.on\("exit"/);
   });

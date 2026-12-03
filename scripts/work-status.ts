@@ -268,12 +268,18 @@ const etagFile = join(
 );
 const etagCache = loadEtagCache(etagFile);
 const listReads = { fetched: 0, notModified: 0 };
+const blockerReads = { fetched: 0, notModified: 0 };
 // The cache is written and the spend printed on EVERY exit, including the
 // `process.exit` calls of the Ready gate, so the last line is always the count
 // (stderr under --json, whose stdout is one object). Synchronous: the process is leaving.
 process.on("exit", () => {
-  saveEtagCache(etagFile, etagCache);
-  writeSync(JSON_MODE ? 2 : 1, coreCallsLine(coreCalls) + "\n");
+  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
+  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  try {
+    writeSync(JSON_MODE ? 2 : 1, coreCallsLine(coreCalls) + "\n");
+  } catch {
+    // A closed pipe must not turn the Ready gate's exit code into a crash.
+  }
 });
 
 /**
@@ -542,9 +548,12 @@ const blockersByIssue = new Map<number, { state: string; number: number }[]>();
 // unconditional read per issue per run from two lanes spent it. Each page is
 // read with If-None-Match and its ETag kept on disk: an unchanged issue is a
 // 304, which counts against no limit.
-const blockerReads = { fetched: 0, notModified: 0 };
 try {
-  for (const i of allIssues) {
+  // #3547: only an OPEN issue's blockers are read. The rollup consults them
+  // for open issues alone, and on this repository 1553 of 1597 issues are
+  // closed; their blocker lists embed the (still moving) blocking issues, so
+  // ~190 of them came back 200 on every run, uncacheable and unneeded.
+  for (const i of allIssues.filter((x: any) => x.state === "open")) {
     blockersByIssue.set(
       i.number,
       await conditionalList(
