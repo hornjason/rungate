@@ -301,7 +301,15 @@ describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time
       null,
       baseWith(["x"]),
     );
-    const row = identifierDemotionLedgerRow(r.identifierDemotions![0], "2026-12-03T14:00:00.000Z", 0);
+    const prior = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = "crc-b4-test-session";
+    let row: ReturnType<typeof identifierDemotionLedgerRow>;
+    try {
+      row = identifierDemotionLedgerRow(r.identifierDemotions![0], "2026-12-03T14:00:00.000Z", 0);
+    } finally {
+      if (prior === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = prior;
+    }
     expect(row.identifierDemotion).toEqual({
       file: FILE,
       head: "aaaa111",
