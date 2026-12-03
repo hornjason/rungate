@@ -1300,23 +1300,13 @@ describe("#1858: the protection endpoint is read once per run, or not at all", (
  * | no pass | test, gates | absent | **0 red**, 0 findings |
  * | pass present, unreadable protection | unread | `analyze` job | **0 red**, 1 WARN `UNMEASURED:` |
  */
-const SECURITY_REVIEW_YML = `name: Security review
-
-on:
-  pull_request:
-
-jobs:
-  analyze:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: github/codeql-action/analyze@abc123 # v3
-`;
+const CODEQL_ON_CONFIG = JSON.stringify({ ci: { codeql: true } });
 
 describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not required", () => {
   const withPass = () =>
     project({
       ".github/workflows/ci.yml": PUSH_CI,
-      ".github/workflows/security-review.yml": SECURITY_REVIEW_YML,
+      ".claude/rungate/config.json": CODEQL_ON_CONFIG,
     });
 
   test("the pass present and CodeQL unrequired is 1 red; requiring CodeQL is the ONLY change that clears it", () => {
@@ -1367,35 +1357,23 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     expect(r.warns[0]).toStartWith("UNMEASURED:");
   });
 
-  test("readSecurityPass: the analysis action is the pass; another job, an absent file and an unreadable one are three readings", () => {
+  test("readSecurityPass: ci.codeql is the pass; no config, ci.codeql off and an unresolvable config are three readings", () => {
     expect(readSecurityPass(withPass())).toEqual({ present: true, unmeasured: null });
     expect(readSecurityPass(project({ ".github/workflows/ci.yml": PUSH_CI }))).toEqual({ present: false, unmeasured: null });
-    // The pass is the analysis action, whatever the job's key or name: is, and in any YAML shape.
-    for (const yml of [
-      SECURITY_REVIEW_YML.replace("analyze:", "other:"),
-      SECURITY_REVIEW_YML.replace("analyze:\n", "analyze:\n    name: Security scan\n"),
-      SECURITY_REVIEW_YML.replace("analyze:", "analyze: # the CodeQL pass"),
-      "on: pull_request\njobs: {other: {steps: [{uses: github/codeql-action/analyze@abc}]}}\n",
-      'on: pull_request\njobs:\n  x: {"uses": "github/codeql-action/analyze@v3"}\n',
-    ]) {
-      const r = project({ ".github/workflows/security-review.yml": yml });
-      expect(readSecurityPass(r), yml).toEqual({ present: true, unmeasured: null });
+    // Read exactly, as the generator reads it: the string "true" and 1 are not on.
+    for (const codeql of [false, "true", 1, null]) {
+      const r = project({ ".claude/rungate/config.json": JSON.stringify({ ci: { codeql } }) });
+      expect(readSecurityPass(r), String(codeql)).toEqual({ present: false, unmeasured: null });
     }
-    // Not the pass: an `analyze` key that runs something else (nested or not), and commented-out mentions.
-    for (const yml of [
-      "on: pull_request\njobs:\n  scan:\n    env:\n      analyze: \"1\"\n    steps:\n      - run: echo\n",
-      "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n",
-      "on: pull_request\njobs:\n  other:\n    steps:\n      # uses: github/codeql-action/analyze@v3\n      - run: echo # uses: github/codeql-action/analyze@v3\n",
-    ]) {
-      const r = project({ ".github/workflows/security-review.yml": yml });
-      expect(readSecurityPass(r), yml).toEqual({ present: false, unmeasured: null });
-    }
-    // A directory where the file should be: a read error that is not ENOENT.
-    const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
-    const r = readSecurityPass(unreadable);
+    // A workflow file with no config switch is not a pass: the config is what the generator reads.
+    const fileOnly = project({ ".github/workflows/security-review.yml": "jobs:\n  analyze:\n    steps:\n      - uses: github/codeql-action/analyze@abc\n" });
+    expect(readSecurityPass(fileOnly)).toEqual({ present: false, unmeasured: null });
+    // A config that cannot be parsed is UNMEASURED, never an absent pass.
+    const broken = project({ ".claude/rungate/config.json": "{ not json" });
+    const r = readSecurityPass(broken);
     expect(r.present).toBe(false);
-    expect(r.unmeasured).toContain("could not be read");
+    expect(r.unmeasured).toContain("could not be resolved");
     const gate = readSecurityGate(dispositionFacts({ contexts: [] }), r);
-    expect(gate.verdict, "an unreadable workflow is never a PASS or a FAIL").toBe("UNMEASURED");
+    expect(gate.verdict, "an unresolvable config is never a PASS or a FAIL").toBe("UNMEASURED");
   });
 });

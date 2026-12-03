@@ -93,7 +93,8 @@ import { join } from "path";
 
 import { createGitHubClient, parseOwnerRepo, type GitHubClient } from "./github";
 import { AI_REVIEW_THREADS_STEP_ID } from "./scaffold/ai-review-step";
-import { CODEQL_RESULT_CHECK, SECURITY_REVIEW_JOB, SECURITY_REVIEW_WORKFLOW_FILE } from "./scaffold/security-review-workflow";
+import { resolveConfig } from "./config-loader";
+import { CODEQL_RESULT_CHECK, SECURITY_REVIEW_WORKFLOW_FILE, codeqlEnabled } from "./scaffold/security-review-workflow";
 import { originSlug } from "./verified-push";
 
 // ── Facts ───────────────────────────────────────────────
@@ -1196,27 +1197,22 @@ export interface SecurityPassReading {
 }
 
 /**
- * Is there a security pass in this tree? The generated `security-review.yml`
- * with its `analyze` job — read from the file, not from `ci.codeql`, because
- * the file is what actually reports a check, and a config switch with no file
- * behind it owes nothing. Only ENOENT is "absent"; any other read error is
- * UNMEASURED.
+ * Is there a security pass in this tree? `ci.codeql` in the RESOLVED config —
+ * the one setting the scaffold reads to write `security-review.yml`, so the
+ * gate and the generated file cannot disagree, and no workflow YAML is read
+ * here at all (a reader of hand-edited YAML is its own question: a spelling
+ * it did not know would read as "owes nothing", which is the fail-open
+ * ADR-002 rules out). Absent config is a tree that has not opted in; a config
+ * that cannot be resolved is UNMEASURED, never an absent pass.
  */
 export function readSecurityPass(root: string): SecurityPassReading {
-  const p = join(root, ".github", "workflows", SECURITY_REVIEW_WORKFLOW_FILE);
-  let text: string;
   try {
-    text = readFileSync(p, "utf-8");
+    const r = resolveConfig(root);
+    if (r.status === "absent") return { present: false, unmeasured: null };
+    return { present: codeqlEnabled((r.config as { ci?: unknown }).ci), unmeasured: null };
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { present: false, unmeasured: null };
-    return { present: false, unmeasured: `${p} could not be read — ${(e as Error).message}` };
+    return { present: false, unmeasured: `the rungate config of ${root} could not be resolved — ${(e as Error).message}` };
   }
-  // ONE decider, over the file's significant text (comments dropped, whole-line
-  // and trailing), so no job shape — block, flow, quoted key, a renamed job —
-  // can split it from a second reader: the pass is present when the text names
-  // the analysis action. A job key proves nothing; the action is what reports.
-  const code = significantLines(text).map(l => l.replace(/\s+#.*$/, "")).join("\n");
-  return { present: /github\/codeql-action\/analyze(?![\w-])/.test(code), unmeasured: null };
 }
 
 /**
@@ -1241,7 +1237,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
     return {
       verdict: "PASS",
       reason:
-        `no ${SECURITY_REVIEW_WORKFLOW_FILE} running the CodeQL analysis in this tree, so no ` +
+        `this tree's config does not set ci.codeql, so no ${SECURITY_REVIEW_WORKFLOW_FILE} is generated and no ` +
         `${CODEQL_RESULT_CHECK} check exists to require and requiring it would block every merge.`,
       remedy: "",
     };
@@ -1282,7 +1278,7 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
   return {
     verdict: "FAIL",
     reason:
-      `${SECURITY_REVIEW_WORKFLOW_FILE} runs CodeQL and ${CODEQL_RESULT_CHECK} is not a ` +
+      `ci.codeql is true, so ${SECURITY_REVIEW_WORKFLOW_FILE} runs CodeQL, and ${CODEQL_RESULT_CHECK} is not a ` +
       `required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request merges with ` +
       "a critical or high security alert open, or before the analysis has reported.",
     remedy,

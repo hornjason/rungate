@@ -366,13 +366,14 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
     try {
       const dir = join(root, ".github", "workflows");
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "security-review.yml"), "jobs:\n  analyze:\n    steps:\n      - uses: github/codeql-action/analyze@abc # v3\n");
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ ci: { codeql: true } }));
       const { checks, unreadable } = processChecksIn(root);
       expect(checks).toEqual(["CodeQL"]);
       expect(unreadable).toEqual([]);
 
-      // Control: a security-review.yml that does not run the analysis owes nothing.
-      writeFileSync(join(dir, "security-review.yml"), "jobs:\n  analyze:\n    runs-on: x\n");
+      // Control: a config with ci.codeql off owes nothing.
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ ci: { codeql: false } }));
       expect(processChecksIn(root).checks).toEqual([]);
 
       // And the step names it as owed, with the one-context POST.
@@ -387,14 +388,14 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
     }
   });
 
-  test("ADR-032: an unreadable security-review.yml is UNMEASURED, never read as an absent pass", () => {
+  test("ADR-032: an unresolvable config is UNMEASURED for the security pass, never read as an absent pass", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-human-steps-c2u-"));
     try {
-      // A directory where the file should be: a read error that is not ENOENT.
-      mkdirSync(join(root, ".github", "workflows", "security-review.yml"), { recursive: true });
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
       const { checks, unreadable } = processChecksIn(root);
       expect(checks).toEqual([]);
-      expect(unreadable.join("\n")).toMatch(/security-review\.yml could not be read/);
+      expect(unreadable.join("\n")).toMatch(/config of .* could not be resolved/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
