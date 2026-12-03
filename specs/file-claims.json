@@ -1549,6 +1549,18 @@
         "test/ai-review-threads.test.ts"
       ],
       "issue": 3078
+    },
+    {
+      "owner": "w/3477-rg-w228",
+      "paths": [
+        "scripts/build-packages.ts",
+        "lib/package-build.ts",
+        "config/package-boundaries.json",
+        "package.json",
+        "test/package-build.test.ts",
+        "test/package-worktrees.test.ts"
+      ],
+      "issue": 3477
     }
   ]
 }
