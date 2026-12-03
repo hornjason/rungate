@@ -2519,6 +2519,30 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     expect(rewriteFilesSection(fenced, ["lib/a.ts"])).toBeNull();
   });
 
+  test("rewriteFilesSection refuses an unclosed fence, reads a ### heading, and keeps a lone CR outside the section", () => {
+    const body = issueBody(OLD_FILES);
+    const open = body.replace("## Files this will change\n", "## Files this will change\n```\n");
+    expect(rewriteFilesSection(open, ["lib/a.ts"])).toBeNull();
+    const h3 = body.replace("## Files this will change", "### Files this will change");
+    expect(readFilesOf(rewriteFilesSection(h3, ["lib/a.ts"])!.replace("### Files", "## Files"))).toEqual(["lib/a.ts"]);
+    const cr = body.replace("## Criteria this serves", "## Criteria this serves\rstray");
+    expect(rewriteFilesSection(cr, ["lib/a.ts"])!).toContain("serves\rstray");
+  });
+
+  test("a row whose only change is a root file still rewrites the list", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    await decomposeWith(api, "lib/old-a.ts, lib/old-b.ts, AGENTS.md", ["--write"]);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.body).toContain("`AGENTS.md`");
+  });
+
+  test("an issue whose author is not trusted is named, never written", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES), { issueTrusted: async () => false });
+    const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/author is not one/);
+  });
+
   test("--write: a changed Files cell rewrites the open issue's list, and the run says so", async () => {
     const { api, writes } = tracker(issueBody(OLD_FILES));
     const { code, out } = await decomposeWith(api, "lib/new.ts, lib/old-a.ts", ["--write"]);

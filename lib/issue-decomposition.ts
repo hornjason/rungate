@@ -820,13 +820,15 @@ export function decomposedBody(
  * module: a test copies it into a scratch directory.
  */
 export function rewriteFilesSection(body: string, files: readonly string[]): string | null {
+  // Split on LF only: a CR stays on its line, so a lone CR or mixed endings
+  // outside the Files section come back byte for byte.
   const crlf = body.includes("\r\n");
-  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const lines = body.split("\n");
   let fence: string | null = null;
   let start = -1;
   let end = lines.length;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
+    const line = lines[i]!.replace(/\r$/, "");
     const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence !== null) {
       // A closing fence is the marker alone: an info string (```ts) opens, never closes.
@@ -838,15 +840,17 @@ export function rewriteFilesSection(body: string, files: readonly string[]): str
       continue;
     }
     if (start < 0) {
-      if (line.trimEnd() === "## Files this will change") start = i;
+      if (/^#{1,6}\s+Files this will change\s*$/.test(line)) start = i;
     } else if (/^#{1,6}\s+\S/.test(line)) {
       end = i;
       break;
     }
   }
-  if (start < 0) return null;
-  const next = [...lines.slice(0, start + 1), "", ...files.map(f => `- \`${f}\``), "", ...lines.slice(end)].join("\n");
-  return crlf ? next.replace(/\n/g, "\r\n") : next;
+  // An unclosed fence leaves `end` unset and would swallow every later section.
+  if (start < 0 || fence !== null) return null;
+  const eol = crlf ? "\r" : "";
+  const list = files.map(f => `- \`${f}\`${eol}`);
+  return [...lines.slice(0, start + 1), eol, ...list, eol, ...lines.slice(end)].join("\n");
 }
 
 /** Every status an ADR may declare (#2955). */
@@ -1090,9 +1094,9 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   // #2951: a row the earlier text had under the same outcome, with a different
   // set of files. Its title is filed already, so `decompose` skips it and the
   // issue keeps the old list: the row-level list is exposed here for a caller to print;
-  // today the report that stops it being silent is `files-drift` in
-  // board-conformance, which reads the issue against the row. Nothing in
-  // plan-issues or decompose prints `amended` yet.
+  // `decompose` (alignFiles in scripts/plan-issues.ts, #3488) rewrites a
+  // same-plan issue's list from the row, and `files-drift` in board-conformance
+  // reports the issue against the row for any other issue.
   const wasByOutcome = new Map(was.map(r => [r.outcome, r]));
   const amended: AmendedRow[] = [];
   const amendedLines: string[] = [];

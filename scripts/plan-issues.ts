@@ -52,6 +52,7 @@ import {
   readPlannedIssue,
   rewriteFilesSection,
   sameFileSet,
+  trustedAuthored,
 } from "../lib/issue-decomposition";
 import type { DecompositionRow, LiveTracker } from "../lib/issue-decomposition";
 import { declaredFiles } from "../lib/issue-file-overlap";
@@ -293,6 +294,12 @@ export interface DecomposeGitHub {
   issueBody?: (repo: string, issue: number) => Promise<string | null>;
   /** #3488: replace one issue's body. Only ever given a body `rewriteFilesSection` produced. */
   setBody?: (repo: string, issue: number, body: string) => Promise<void>;
+  /**
+   * #3488 review: whether the issue's author is one `trustedAuthored` trusts.
+   * The planned-footer reading is text only, so a body is rewritten only when
+   * this says true. Absent (a stub) means no author check.
+   */
+  issueTrusted?: (repo: string, issue: number) => Promise<boolean>;
 }
 
 function issueTitles(repo: string, state: "open" | "closed"): Map<string, number> {
@@ -437,6 +444,17 @@ const LIVE_DECOMPOSE: DecomposeGitHub = {
   },
   setBody: async (repo, issue, body) => {
     gh(["issue", "edit", String(issue), "--repo", repo, "--body-file", "-"], body);
+  },
+  issueTrusted: async (repo, issue) => {
+    const raw = gh([
+      // single resource: one issue by its number, not a list — there is no second page.
+      "api",
+      `repos/${repo}/issues/${issue}`,
+      "--jq",
+      "[.author_association, .user.login, .user.type, .body] | @json",
+    ]);
+    const [association, login, type, body] = JSON.parse(raw.trim()) as [string, string, string, string | null];
+    return trustedAuthored({ association, login, type, body });
   },
   addBlockedBy: async (repo, blocked, blocker) => {
     // REST, not `issue edit --add-blocked-by`, which an older runner's gh lacks (#2345).
@@ -635,10 +653,19 @@ async function alignFiles(
       const asList = (files: readonly string[]) => declaredFiles(`## Files this will change\n\n${files.map(f => `- \`${f}\``).join("\n")}\n`);
       const now = asList(a.row.files);
       const was = declaredFiles(body);
-      if (sameFileSet(was, now)) continue;
+      // declaredFiles reads only paths with a "/", so a root file (AGENTS.md)
+      // is compared by its literal text as well.
+      const root = (files: readonly string[]) => files.filter(f => !f.includes("/"));
+      const rootNow = root(a.row.files);
+      const rootWas = body.includes("## Files this will change") ? rootNow.filter(f => !body.includes(`\`${f}\``)) : [];
+      if (sameFileSet(was, now) && rootWas.length === 0) continue;
       const planned = readPlannedIssue(body);
       if (planned.kind !== "planned") {
         entries.push({ issue, kind: "not-rewritten", why: "its body is not one `decompose` filed, so its file list is its author's" });
+        continue;
+      }
+      if (api.issueTrusted !== undefined && !(await api.issueTrusted(repo, issue))) {
+        entries.push({ issue, kind: "not-rewritten", why: "its author is not one this repository trusts, so its file list is its author's" });
         continue;
       }
       if (planned.plan !== planLabel) {
