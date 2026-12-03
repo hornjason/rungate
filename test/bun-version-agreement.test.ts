@@ -61,10 +61,10 @@ const REPO_ROOT = join(import.meta.dir, "..");
  * which installs it for the unmeasured classifier, since #2046 one in
  * `adr-accepted.yml`, since #2045 one in `closing-references.yml` and since
  * #2047 one in `board-ready.yml`, since #2166 one in `board-intake.yml` and since
- * #2233 one in `intake.yml`, since #2305 one in `specs-placed.yml`, since #2342 one in `consumer-intake.yml`, since #2467 one in `criterion-label.yml` and since #2481 one in `board-flow.yml` and since #1046 one in `ci-reading.yml`, all of which run the published CLI. Declared once, because three cases below count
+ * #2233 one in `intake.yml`, since #2305 one in `specs-placed.yml`, since #2342 one in `consumer-intake.yml`, since #2467 one in `criterion-label.yml` and since #2481 one in `board-flow.yml` and since #1046 one in `ci-reading.yml` and since #3114 one in `rungate-upgrade.yml` (only where package.json pins rungate), all of which run the published CLI. Declared once, because three cases below count
  * them and three literals would drift apart.
  */
-const GENERATED_BUN_STEPS = 14;
+const GENERATED_BUN_STEPS = 15;
 
 const WORKFLOW_DIR = join(REPO_ROOT, ".github", "workflows");
 
@@ -280,6 +280,9 @@ describe("AC-1: the generator derives the bun step from the module, not from a l
       ) + "\n",
     );
     if (opts.file) writeFileSync(join(root, BUN_VERSION_FILE), `${opts.file}\n`);
+    // A pin on rungate, so the workflow that completes a bump (#3114) is
+    // generated and its bun declaration read with the others.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", devDependencies: { rungate: "0.8.49" } }));
     createCiWorkflows(root, []);
     return root;
   }
@@ -451,6 +454,9 @@ describe("AC-7: an unresolvable declared version produces workflows naming it, w
       JSON.stringify({ project: "unresolvable-fixture", ci: { runner: "ubuntu-latest", branches: ["main"] } }, null, 2) + "\n",
     );
     writeFileSync(join(root, BUN_VERSION_FILE), `${UNRESOLVABLE}\n`);
+    // A pin on rungate, so the workflow that completes a bump (#3114) is
+    // generated and its bun declaration read with the others.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", devDependencies: { rungate: "0.8.49" } }));
     createCiWorkflows(root, []);
   });
 

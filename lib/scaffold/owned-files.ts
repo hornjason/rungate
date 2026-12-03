@@ -282,6 +282,16 @@ export const OWNED_FILES: OwnedFile[] = [
     avoid: "Don't edit `analyze`, or add `paths` to its triggers — a required check that skips a pull request never reports",
   },
   {
+    // #3114, SC-2824, ADR-031 decision 4: a pull request that changes the
+    // rungate pin is completed with its re-scaffold. Written only where
+    // package.json pins rungate.
+    path: ".github/workflows/rungate-upgrade.yml",
+    strategy: "job-preserving",
+    servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
+    customize: "Written only where `package.json` pins rungate; store the secret `RUNGATE_UPGRADE_TOKEN` (Contents and Workflows write) or a bump stays pin-only and warns UNMEASURED; add jobs beside `complete-the-bump`",
+    avoid: "Don't edit `complete-the-bump`, or push with `GITHUB_TOKEN` — a push it makes may not change workflows and starts no checks",
+  },
+  {
     // `regenerate` until #655, and the declaration was never consulted:
     // `generateAgentBriefsStep` called `writeFileSync` directly, so the row
     // described behaviour that a bare overwrite happened to coincide with.
