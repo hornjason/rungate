@@ -1558,6 +1558,16 @@
         "test/package-core-closure.test.ts"
       ],
       "issue": 3475
+    },
+    {
+      "owner": "w/3534-rg-w231",
+      "paths": [
+        "lib/ai-review-threads.ts",
+        "scripts/ai-review-threads.ts",
+        "lib/github.ts",
+        "test/ai-review-threads.test.ts"
+      ],
+      "issue": 3534
     }
   ]
 }
