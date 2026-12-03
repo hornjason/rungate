@@ -1152,11 +1152,29 @@ describe("#3539: an anchor-derived value is unproven unless it ends in a proven 
     ["a one-argument new URL", "readFileSync(new URL(import.meta.url));"],
     ["a URL built from a computed segment", "readFileSync(new URL(name, import.meta.url));"],
     ["__dirname, +", 'readFileSync(__dirname + "/x");'],
+    // Found by the fresh-context review before the pull request opened.
+    ["a destructuring default", 'function f({ d = import.meta.dir } = {}) { readFileSync(d + "/x"); }'],
+    ["an array-pattern default", 'function f([d = import.meta.dir] = []) { readFileSync(join(d, name)); }'],
+    ["dirname of __filename, +", 'readFileSync(dirname(__filename) + "/x");'],
+    ["a string method on the module's own file", 'readFileSync(import.meta.path.slice(0, -3) + ".json");'],
+    ["resolve from the module's own file", 'readFileSync(resolve(import.meta.path, "..", name));'],
+    ["a user function named like a sink", "function MyError(p) { return readFileSync(p); } MyError(import.meta.dir);"],
+    ["a local console", "const console = { log: readFileSync }; console.log(import.meta.dir);"],
+    ["a proven location returned to callers", 'export function p() { return join(import.meta.dir, "x"); }'],
     ["a conditional branch", 'readFileSync(ok ? import.meta.dir + "/a" : "b");'],
   ];
 
   test.each(UNPROVEN)("%s is unproven", (_label, src) => {
     expect(reachOf(HEAD + src).unproven.length).toBeGreaterThan(0);
+  });
+
+  test.each([
+    ["a non-literal import.meta.resolve", "readFileSync(import.meta.resolve(name));"],
+    ["a non-literal require.resolve", "readFileSync(require.resolve(name));"],
+  ])("%s is unproven, and a literal one is an import", (_label, src) => {
+    expect(reachOf(HEAD + src).unproven.length).toBeGreaterThan(0);
+    expect(reachOf(HEAD + 'readFileSync(import.meta.resolve("./x"));').imports).toEqual(["./x"]);
+    expect(reachOf(HEAD + 'readFileSync(require.resolve("./y"));').imports).toEqual(["./y"]);
   });
 
   test("every spelling above reads as clean once the report step is disabled", async () => {
@@ -1177,6 +1195,23 @@ describe("#3539: an anchor-derived value is unproven unless it ends in a proven 
     expect(reachOf(HEAD + src).unproven.length).toBeGreaterThan(0);
     expect(noConsumer(HEAD + src)).toEqual([]);
     expect(noContext(HEAD + src).length, "the consumer step still reports it with the context step off").toBeGreaterThan(0);
+  });
+
+  test("a proven form is proven by the rule, not by the absence of one: with the proof disabled the same sources are reported", async () => {
+    const src = readFileSync(SOURCE, "utf-8");
+    const binding = "const contextOk = (n: AstNode, p: AstNode): boolean => {";
+    expect(src.split(binding).length - 1, "the contextOk binding appears other than once").toBe(1);
+    const path = join(scratch(), "mutant-context-ok.ts");
+    writeFileSync(path, buildMutant(src.replace(binding, `${binding}\n    if (!n) return true;\n    return false;`)));
+    const mod = await import(path);
+    for (const source of [
+      "if (import.meta.dir === process.cwd()) main();",
+      'throw new Error("bad " + import.meta.dir);',
+      "console.error(`bad ${import.meta.dir}`);",
+    ]) {
+      expect(reachOf(HEAD + source).unproven, `${source} is proven`).toEqual([]);
+      expect(mod.reachOf(HEAD + source).unproven.length, `${source}: the mutant should refuse what it can no longer prove`).toBeGreaterThan(0);
+    }
   });
 
   const PROVEN: [string, string, number][] = [

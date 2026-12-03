@@ -337,7 +337,8 @@ export function reachOf(source: string): Reach {
         // Bun's transpiler prepends `var __dirname = "";` to a module that
         // mentions it. That shim is not a binding of the author's, and reading
         // it as one would make every `__dirname` unknown.
-        const shim = id?.type === "Identifier" && (id.name === "__dirname" || id.name === "__filename") && init?.type === "Literal" && init.value === "";
+        // Bun gives `__dirname` the value "" and `__filename` the value "input.ts": any string literal, on a `var`.
+        const shim = n.kind === "var" && id?.type === "Identifier" && (id.name === "__dirname" || id.name === "__filename") && init?.type === "Literal" && typeof init.value === "string";
         const names = shim ? [] : patternNames(id);
         for (const name of names) bindName(scope, name);
         pending.push({ scope, names, init, pattern: id?.type !== "Identifier", constId: id?.type === "Identifier" && n.kind === "const" && init ? String(id.name) : undefined });
@@ -375,6 +376,11 @@ export function reachOf(source: string): Reach {
     }
   }
   for (const d of defaults) push(carried, keyIn(d.scope, d.name), d.value);
+  // A default in ANY pattern (`{ d = import.meta.dir } = opts`, `[d = __dirname]`, a parameter) is a value the name can hold.
+  for (const n of allNodes) {
+    if (n.type !== "AssignmentPattern" || !node(n.right)) continue;
+    for (const id of identifiersOf(node(n.left))) push(carried, keyOfRef(id), node(n.right) as AstNode);
+  }
   for (const p of pending) {
     p.names.forEach(name => {
       const key = keyIn(p.scope, name);
@@ -560,7 +566,7 @@ export function reachOf(source: string): Reach {
   type Kind = "none" | "closed" | "open";
   const RANK: Record<Kind, number> = { none: 0, closed: 1, open: 2 };
   const worse = (a: Kind, b: Kind): Kind => (RANK[a] >= RANK[b] ? a : b);
-  const kindOfValue = (v: Value): Kind => (v.kind === "dir" ? (v.segments.length > 0 ? "closed" : "open") : v.kind === "file" || v.kind === "url" ? "open" : "none");
+  const kindOfValue = (v: Value): Kind => (v.kind === "dir" ? (v.segments.length > 0 ? "closed" : "open") : v.kind === "file" ? "closed" : v.kind === "url" ? "open" : "none");
 
 
   const DIR_PROPS = new Set(["dir", "dirname", "url"]);
@@ -583,39 +589,31 @@ export function reachOf(source: string): Reach {
   };
   /**
    * The module's own FILE (`import.meta.path`, `__filename`) is in its own
-   * closure, so using it bare derives no path. It becomes an anchor the moment
-   * `dirname` turns it into the directory, and `isFileAnchor` is what a
-   * `dirname` call checks.
+   * closure, so it is a known location, kind "closed": handing it to a call or
+   * an array derives no path. A string method or `+` on it does (reads as open),
+   * and `dirname`/`resolve`/`join` evaluate it like any other location.
    */
-  const fileChecking = new Set<string>();
   const isFileAnchor = (n: AstNode): boolean => {
     if (n.type === "MemberExpression" && !n.computed && node(n.object)?.type === "MetaProperty") return FILE_PROPS.has(String(node(n.property)?.name));
-    if (n.type !== "Identifier") return false;
-    const key = keyOfRef(n);
-    if (n.name === "__filename" && !binderCount.has(key) && !bindings.has("__filename")) return true;
-    // `const self = import.meta.path` / `let f = __filename`: a name holding the file is the file.
-    if (fileChecking.has(key)) return false;
-    fileChecking.add(key);
-    const yes = (carried.get(key) ?? []).some(isFileAnchor);
-    fileChecking.delete(key);
-    return yes;
+    return n.type === "Identifier" && n.name === "__filename" && !binderCount.has(keyOfRef(n)) && !bindings.has("__filename");
   };
-  /** Does this call have an argument that derives from an anchor — `dirname(<own file>)` counting. */
-  const hasAnchoredArg = (call: AstNode, args: AstNode[]): boolean => anyOpen(args) || (recognised(call) === "dirname" && args.some(isFileAnchor));
+  const hasAnchoredArg = (_call: AstNode, args: AstNode[]): boolean => anyOpen(args);
 
-  const PREDICATES = new Set(["startsWith", "endsWith", "includes", "indexOf", "lastIndexOf", "localeCompare", "test", "has"]);
+  const PREDICATES = new Set(["startsWith", "endsWith", "includes", "indexOf", "lastIndexOf", "localeCompare"]);
   const COMPARISONS = new Set(["===", "!==", "==", "!=", "<", ">", "<=", ">=", "in", "instanceof"]);
   const calleeNameOf = (c: AstNode | undefined): string => String(c?.type === "Identifier" ? c.name : "");
   /** `throw`'s sibling forms: what is handed to these is printed, not opened. */
   const isMessageCall = (call: AstNode): boolean => {
     const callee = node(call.callee);
     if (!callee) return false;
-    if (callee.type === "Identifier") return /Error$/.test(calleeNameOf(callee));
+    // A name is a sink only while nothing in the file binds it: a local `console` or `MyError` is the file's own function.
+    const unboundName = (x: AstNode | undefined) => x?.type === "Identifier" && !binderCount.has(keyOfRef(x)) && !bindings.has(String(x.name));
+    if (callee.type === "Identifier") return /Error$/.test(calleeNameOf(callee)) && unboundName(callee);
     if (callee.type !== "MemberExpression") return false;
     const obj = node(callee.object);
-    if (obj?.type === "Identifier" && obj.name === "console") return true;
+    if (obj?.type === "Identifier" && obj.name === "console") return unboundName(obj);
     const inner = node(obj?.object);
-    return obj?.type === "MemberExpression" && inner?.type === "Identifier" && inner.name === "process" && ["stderr", "stdout"].includes(String(node(obj.property)?.name)) && node(callee.property)?.name === "write";
+    return obj?.type === "MemberExpression" && inner?.type === "Identifier" && inner.name === "process" && unboundName(inner) && ["stderr", "stdout"].includes(String(node(obj.property)?.name)) && node(callee.property)?.name === "write";
   };
   const predicateCall = (call: AstNode): boolean => {
     const callee = node(call.callee);
@@ -674,6 +672,7 @@ export function reachOf(source: string): Reach {
 
   function computeKind(n: AstNode): Kind {
     if (isAnchor(n)) return "open";
+    if (isFileAnchor(n)) return "closed";
     const args = ((n.arguments ?? []) as AstNode[]).filter(isNode);
     switch (n.type) {
       case "Identifier":
@@ -734,8 +733,11 @@ export function reachOf(source: string): Reach {
         return anyOpen((n.expressions ?? []) as AstNode[]) ? "open" : "none";
       case "TaggedTemplateExpression":
         return anyOpen([node(n.tag), node(n.quasi)]) ? "open" : "none";
-      case "ArrayExpression":
-        return anyOpen((n.elements ?? []) as AstNode[]) ? "open" : "none";
+      case "ArrayExpression": {
+        // A list of known locations is a list of known locations; one derived element makes the list derived.
+        const kinds = ((n.elements ?? []) as AstNode[]).filter(isNode).map(e => kind(e));
+        return kinds.includes("open") ? "open" : kinds.includes("closed") ? "closed" : "none";
+      }
       case "ObjectExpression":
         return anyOpen((n.properties ?? []) as AstNode[]) ? "open" : "none";
       case "Property":
@@ -834,6 +836,20 @@ export function reachOf(source: string): Reach {
     }
   }
 
+  // `import.meta.resolve(x)` and `require.resolve(x)` name a module-relative file the way `import` does.
+  for (const n of allNodes) {
+    if (n.type !== "CallExpression") continue;
+    const callee = node(n.callee);
+    const obj = node(callee?.object);
+    const isResolve = callee?.type === "MemberExpression" && !callee.computed && node(callee.property)?.name === "resolve" &&
+      (obj?.type === "MetaProperty" || (obj?.type === "Identifier" && obj.name === "require" && !bindings.has("require")));
+    if (!isResolve) continue;
+    const arg = node(((n.arguments ?? []) as AstNode[])[0]);
+    if (arg?.type === "Literal" && typeof arg.value === "string") {
+      if (arg.value.startsWith(".")) out.imports.push(arg.value);
+    } else out.unproven.push(`${obj?.type === "MetaProperty" ? "import.meta.resolve()" : "require.resolve()"} of a specifier that is not a literal: ${text(n)}`);
+  }
+
   // Consumers, children before parents, so a node whose argument is already
   // reported is not reported a second time for the same cause.
   for (const n of [...allNodes].reverse()) {
@@ -919,7 +935,14 @@ export function reachOf(source: string): Reach {
   for (const n of [...allNodes].reverse()) {
     if (binding.has(n)) continue;
     const p = parent.get(n);
-    if (!p || kind(n) !== "open") continue;
+    if (!p) continue;
+    // A proven location handed OUT of the function that proved it (`return join(dir, "x")`) is read at its
+    // callers, which this reader does not follow: a `+` there builds a path nobody evaluated.
+    if (kind(n) === "closed" && (p.type === "ReturnStatement" || (p.type === "ArrowFunctionExpression" && p.body === n))) {
+      if (!ancestorReported(n) && !containsReported(n)) report(n, "is a location this module proves, returned to callers this reader does not follow");
+      continue;
+    }
+    if (kind(n) !== "open") continue;
     // A predicate's callee (`dir.startsWith(...)`) is a derived value only until the call turns it into a boolean.
     if (n.type === "MemberExpression" && p.type === "CallExpression" && p.callee === n && predicateCall(p)) continue;
     if (carriedBy(n, p) || containsReported(n) || ancestorReported(n)) continue;

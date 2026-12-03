@@ -83,11 +83,6 @@
       "count": 2
     },
     {
-      "file": "gates/ship-orchestrator.ts",
-      "violation": "gates/ship-orchestrator.ts: execFileSync(\"bun\", [\"run\", join(GATES_DIR, \"run-gate.ts\"), \"--gate\", gate, \"--slug\", slug, \"--issue\", String(issue)]... hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "Runs gates/run-gate.ts, a sibling in the same published directory, as a child process by absolute path. The named script is a literal; the unproven part is the join's other arguments, which are the gate, slug and issue numbers, not paths."
-    },
-    {
       "file": "gates/workflow.test.ts",
       "violation": "gates/workflow.test.ts: exec(`git -C \"${repoRoot}\" diff --name-only HEAD -- \"${rel}\"`) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "A development test that ships only because gates/ publishes whole; promptDir is the repo's own prompts/ and it runs from a checkout, never from the tarball."
@@ -108,6 +103,11 @@
       "reason": "A development test that ships only because gates/ publishes whole; promptDir is the repo's own prompts/ and it runs from a checkout, never from the tarball."
     },
     {
+      "file": "hooks/lib/agentDetection.ts",
+      "violation": "hooks/lib/agentDetection.ts: join(dirname(fileURLToPath(import.meta.url)), \"agent-config.json\") is a location this module proves, returned to callers this reader does not follow \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "agentConfigPath() answers the path of agent-config.json beside this module, which the join records as a proven read (and which ships). Its two callers hand it to readFileSync and print it in a message; neither builds another path from it."
+    },
+    {
       "file": "lib/agent-brief-validation.ts",
       "violation": "lib/agent-brief-validation.ts: { unreadable: `brief policies declare no \"${GATED_BRIEF_AGENT}\" policy (${packaged}, then ${overridePath}); every shi... is derived from this module's directory and is used in a way this reader does not prove \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "A message that prints a resolved path in a returned or collected string; the text is shown to the user and names a file, it does not open one, so no read is missed."
@@ -121,6 +121,11 @@
       "file": "lib/agent-worktree.ts",
       "violation": "lib/agent-worktree.ts: repoRootFrom(import.meta.dir) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "Hands its own directory to repoRootFrom, which walks upward looking for a git checkout. It serves the worktree tooling, which runs in a checkout; there is no tarball path that depends on what it finds."
+    },
+    {
+      "file": "lib/generators/agent-briefs.ts",
+      "violation": "lib/generators/agent-briefs.ts: fallback is a location this module proves, returned to callers this reader does not follow \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "resolveTemplatesDir() answers templates/agent-briefs under the package root, which the join records as a proven read of a published directory. Its caller reads files by name inside it."
     },
     {
       "file": "lib/paths.ts",
@@ -160,11 +165,6 @@
     },
     {
       "file": "lib/scaffold/steps.ts",
-      "violation": "lib/scaffold/steps.ts: Bun.spawnSync([\"bun\", scriptPath, root], { timeout: 60000 }) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "Passes the package root to readHarnessVersion, which reads only the package.json that npm always includes."
-    },
-    {
-      "file": "lib/scaffold/steps.ts",
       "violation": "lib/scaffold/steps.ts: buildAgentBriefsContent(briefScan) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "Passes the package root to readHarnessVersion, which reads only the package.json that npm always includes."
     },
@@ -172,6 +172,11 @@
       "file": "lib/scaffold/steps.ts",
       "violation": "lib/scaffold/steps.ts: readHarnessVersion(dirname(dirname(__dirname))) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "Passes the package root to readHarnessVersion, which reads only the package.json that npm always includes."
+    },
+    {
+      "file": "lib/scanner.ts",
+      "violation": "lib/scanner.ts: localTemplates is a location this module proves, returned to callers this reader does not follow \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "The templates directory under the package root, proven by its join as a read of a published directory; it is tested with existsSync and returned as a directory to read named templates from, with no suffix glued on."
     },
     {
       "file": "lib/surface-lint.ts",
@@ -211,11 +216,6 @@
     {
       "file": "scripts/board-conformance.ts",
       "violation": "scripts/board-conformance.ts: args.push(spec) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "args is the argument list for the board-snapshot producer, whose first element is DEFAULT_PRODUCER, join(import.meta.dir, \"board-snapshot.ts\"): a literal sibling script that ships with scripts/. The pushed values are flags and a repository name, not paths the module builds from its own directory; the reader derives the whole array from its first element."
-    },
-    {
-      "file": "scripts/board-conformance.ts",
-      "violation": "scripts/board-conformance.ts: spawnSync(\"bun\", args, { encoding: \"utf-8\", timeout: PRODUCE_TIMEOUT_MS }) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "args is the argument list for the board-snapshot producer, whose first element is DEFAULT_PRODUCER, join(import.meta.dir, \"board-snapshot.ts\"): a literal sibling script that ships with scripts/. The pushed values are flags and a repository name, not paths the module builds from its own directory; the reader derives the whole array from its first element."
     },
     {
@@ -305,11 +305,6 @@
       "file": "scripts/finding-promotion.ts",
       "violation": "scripts/finding-promotion.ts: writeDeferralBank(ROOT, bankText, bankRead) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "ROOT is the consumer's project (--project-root) with this package as the fallback; the ratchet file it joins is the project's."
-    },
-    {
-      "file": "scripts/status-view.ts",
-      "violation": "scripts/status-view.ts: spawnSync(\"bun\", [CLI_ENTRY, \"board-conformance\", \"--emit-readings\", out], { cwd: root, encoding: \"utf-8\", maxBuffer:... hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
-      "reason": "Runs bin/rungate.ts (CLI_ENTRY, a literal join under the package root, published) with `board-conformance`; cwd is the project root the caller chose. The unproven part is the argument list built around that one published entry point."
     },
     {
       "file": "scripts/sync-sc-status.ts",
