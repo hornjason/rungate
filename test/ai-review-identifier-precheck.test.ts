@@ -441,3 +441,17 @@ describe("CRC-B4 deciding half: what the base and head readers refuse", () => {
     }
   }, 60000);
 });
+
+describe("CRC-B4 deciding half: an UNMEASURED round records no demotion", () => {
+  test("a demotable finding beside an unreadable one reaches no ledger row", () => {
+    const r = readAiReviewFindings(
+      payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] }), "not a finding object" as never]),
+      undefined as never,
+      null,
+      baseWith(["x"]),
+    );
+    expect(r.outcome).toBe("UNMEASURED");
+    expect(r.identifierDemotions).toEqual([]);
+    expect(r.identifierDemotedReported).toEqual([]);
+  });
+});

@@ -2484,7 +2484,7 @@ export function readAiReviewFindings(
     identifierAbsent,
     identifierDemotions,
   );
-  return {
+  const composed = {
     // #1883: carried on the reading so every later render counts by search.
     citedLines,
     ...withScope(
@@ -2502,6 +2502,12 @@ export function readAiReviewFindings(
     suppressionReasons: suppression.reasons,
     suppressionUnmeasured: suppression.unmeasured,
   };
+  // An UNMEASURED round refused its own verdict: a demotion recorded on the way
+  // to that refusal is not a decision, so it reaches no ledger row and skips no
+  // thread (#3546, round 4 finding at the ledger write).
+  return composed.outcome === "UNMEASURED"
+    ? { ...composed, identifierDemotions: [], identifierDemotedReported: [] }
+    : composed;
 }
 
 /**
