@@ -705,8 +705,10 @@ async function decompose(
     // failure below, never a quiet gap.
     const membership = await putOnBoard({
       repo,
-      numbers: created.map(c => c.number),
-      projectId: boardProjectFor(root),
+      // Issues that already existed are tried too: adding a card that is on
+      // the board is a no-op, and it is how a re-run recovers an earlier refusal.
+      numbers: [...new Set([...planned.actions.filter(a => a.kind !== "create").map(a => (a as { number: number }).number), ...created.map(c => c.number)])],
+      projectId: () => boardProjectFor(root),
       api: board,
     });
     if (membership.unmeasured !== null) console.warn(`plan-issues: board membership UNMEASURED — ${membership.unmeasured}`);

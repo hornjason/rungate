@@ -9,7 +9,7 @@
  * `criterion-successor`) now add what they file, through {@link putOnBoard},
  * so there is no step to forget.
  *
- * Two credentials, on purpose. The issue is READ with the ambient token; the
+ * Two credentials, on purpose. The issue is READ with GITHUB_TOKEN (GH_TOKEN is dropped, as the producers' own reads do); the
  * board is WRITTEN with `RUNGATE_PROJECT_TOKEN` when it is set (the job's own
  * token has no project scope), else with the ambient token, which is what a
  * person at a terminal has.
@@ -96,11 +96,19 @@ export interface MembershipReading {
 export async function putOnBoard(opts: {
   repo: string;
   numbers: readonly number[];
-  projectId: string | null;
+  /** A thunk is resolved here, so a config that throws is a failure row, never a throw out of the producer. */
+  projectId: string | null | (() => string | null);
   api: BoardMembershipApi;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<MembershipReading> {
-  const { repo, numbers, projectId, api } = opts;
+  const { repo, numbers, api } = opts;
+  let projectId: string | null;
+  try {
+    projectId = typeof opts.projectId === "function" ? opts.projectId() : opts.projectId;
+  } catch (e) {
+    const why = `the board id could not be read (${(e as Error).message})`;
+    return { added: [], failed: numbers.map(number => ({ number, why })), unmeasured: null };
+  }
   const sleep = opts.sleep ?? api.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)));
   if (numbers.length === 0) return { added: [], failed: [], unmeasured: null };
   if (projectId === null) {
@@ -128,7 +136,6 @@ export async function putOnBoard(opts: {
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         item = await api.addItem(projectId, content);
-        cause = "";
       } catch (e) {
         item = null;
         cause = ` (${(e as Error).message})`;

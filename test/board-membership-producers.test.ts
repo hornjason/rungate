@@ -131,6 +131,30 @@ describe("#3485: putOnBoard", () => {
     expect(tries).toBe(3);
   });
 
+  test("a board id that throws is a failure row per issue, and an earlier cause survives a later null", async () => {
+    const b = board();
+    const r = await putOnBoard({
+      repo: "o/n",
+      numbers: [4, 5],
+      projectId: () => {
+        throw new Error("config is malformed");
+      },
+      api: b.api,
+    });
+    expect(r.failed.map(f => f.number)).toEqual([4, 5]);
+    expect(r.failed[0]!.why).toContain("config is malformed");
+    let n = 0;
+    const flaky: BoardMembershipApi = {
+      nodeId: async () => "node",
+      addItem: async () => {
+        if (n++ === 0) throw new Error("missing project scope");
+        return null;
+      },
+    };
+    const f = await putOnBoard({ repo: "o/n", numbers: [9], projectId: "P", api: flaky, sleep: async () => {} });
+    expect(f.failed[0]!.why).toContain("missing project scope");
+  });
+
   test("no board is UNMEASURED and says which issues went on none; no issues is silence", async () => {
     const b = board();
     const r = await putOnBoard({ repo: "o/n", numbers: [4, 5], projectId: null, api: b.api });
@@ -191,6 +215,24 @@ describe("#3485: plan-issues --decompose --write adds each issue it creates", ()
     const r = await decompose(tree(), [], board({ refuse: true }).api);
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("#300 is NOT on the board");
+  });
+
+  test("a re-run retries the board add for an issue that already exists", async () => {
+    process.env.RUNGATE_PROJECT_ID = "PVT_board";
+    let title = "";
+    const first = decomposeApi([]);
+    const recording = { ...first, create: async (r: string, i: Parameters<DecomposeGitHub["create"]>[1]) => ((title = i.title), first.create(r, i)) };
+    const refused = await quiet(() =>
+      planIssuesMain(["--decompose", "docs/adr/ADR-997-fixture.md", "--repo", "o/n", "--project-root", tree(), "--write"], undefined as never, recording, undefined as never, undefined as never, board({ refuse: true }).api),
+    );
+    expect(refused.code).not.toBe(0);
+    const again = { ...decomposeApi([]), openTitles: async () => new Map([[title, 300]]) };
+    const b = board();
+    const r = await quiet(() =>
+      planIssuesMain(["--decompose", "docs/adr/ADR-997-fixture.md", "--repo", "o/n", "--project-root", tree(), "--write"], undefined as never, again, undefined as never, undefined as never, b.api),
+    );
+    expect(r.code, r.out).toBe(0);
+    expect(b.added).toEqual([{ project: "PVT_board", content: "node-300" }]);
   });
 
   test("without --write nothing is created and the board is not touched", async () => {

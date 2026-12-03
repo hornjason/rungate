@@ -299,7 +299,7 @@ export async function main(
     // Every filed successor goes on the board, including when another one failed to file.
     const onBoard = reportMembership(
       "criterion-successor",
-      await putOnBoard({ repo, numbers: filed, projectId: boardProjectFor(projectRoot, env), api: board }),
+      await putOnBoard({ repo, numbers: filed, projectId: () => boardProjectFor(projectRoot, env), api: board }),
     );
     if (failed.length > 0) {
       console.error(`criterion-successor: ${failed.length} successor(s) could not be filed: ${failed.join("; ")}`);
