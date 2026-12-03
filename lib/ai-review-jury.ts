@@ -591,9 +591,12 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
     // (#3567) or kept blocking and kept its thread (#3546, decided 2026-12-03).
     disposition: "COMMENT",
     refusal: null,
-    // It reached a reader (the finding still blocks and keeps its thread), so
-    // `emitted` and `withheldBy` read as for any finding that did; the
-    // `identifierDemotion` field below is what marks the row.
+    // `emitted` and `withheldBy` stay as for a finding that reached a reader:
+    // a demoted finding is still in the reported list and the annotation, and
+    // `withheldBy` is a closed vocabulary with no reason for it (the invariant
+    // is `withheldBy === null` exactly when `emitted`). It opens no thread, and
+    // only `identifierDemotion.demoted` says so; a reader counting `emitted`
+    // as threads opened must read that field too.
     emitted: true,
     withheldBy: null,
     jury: {
@@ -634,7 +637,7 @@ export function recordIdentifierDemotions(demotions: readonly IdentifierDemotion
   return unwritten === 0
     ? []
     : [
-        `${unwritten} of ${demotions.length} would-be identifier demotion(s) could not be appended to the finding ledger, so ` +
+        `${unwritten} of ${demotions.length} identifier reading(s) could not be appended to the finding ledger, so ` +
           `they are UNMEASURED for every later threshold. The verdict is unchanged: a record that cannot be written must ` +
           `not change what it records`,
       ];

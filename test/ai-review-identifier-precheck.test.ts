@@ -146,7 +146,7 @@ describe("CRC-B4 pre-check: the scope line counts the reading", () => {
   test("the line names how many findings the pre-check recorded", async () => {
     const { aiReviewScopeLine } = await import("../lib/scaffold/ai-review-findings");
     const r = readAiReviewFindings(payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]), undefined as never, null, head);
-    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head: 1, of which absent at the base too and demoted: 0");
+    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head: 1, of which marked an existence claim, absent at the base too and demoted: 0");
   });
 });
 
@@ -482,7 +482,7 @@ describe("CRC-B4 (#3567): only a marked existence claim, absent at head and base
 
   test("witness: marked true, absent at head and base: reported, does not block, ledgered as a demotion", () => {
     const r = read([claim()]);
-    expect(r.outcome).not.toBe("BLOCKED");
+    expect(r.outcome).toBe("CLEAN");
     expect(r.blockingReported).toHaveLength(0);
     expect(r.reported).toHaveLength(1);
     expect(r.identifierDemotedReported).toHaveLength(1);
@@ -539,9 +539,14 @@ describe("CRC-B4 (#3567): only a marked existence claim, absent at head and base
     expect(r.identifierDemotedReported).toHaveLength(1);
   });
 
-  test("an UNMEASURED round hands the ledger no demotion", () => {
-    const r = readAiReviewFindings("not json", undefined as never, null, baseWith(["x"]));
+  test("an UNMEASURED round hands the ledger no demotion, even one recorded on the way", () => {
+    // No verdict key: the payload parses and the marked demotion is recorded
+    // by `readPayload`, then the round refuses its own verdict.
+    const noVerdict = JSON.stringify({ [AI_REVIEW_FINDINGS_KEY]: [claim()] });
+    const r = readAiReviewFindings(noVerdict, undefined as never, null, baseWith(["x"]));
+    expect(r.outcome).toBe("UNMEASURED");
     expect(r.identifierDemotions).toEqual([]);
+    expect(r.identifierDemotedReported).toEqual([]);
   });
 
   test("a demoted finding opens no thread; an unmarked one does", async () => {

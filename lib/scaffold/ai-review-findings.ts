@@ -2817,7 +2817,8 @@ function readPayload(
       // CRC-B4's MECHANICAL pre-check (#3446): a finding none of whose cited
       // identifiers occurs in the cited file at the head is about code that is
       // not there (#1614's final round, `TRIGGER_NAME`). It is RECORDED with
-      // the identifier, the file and the count, and it still blocks (see the
+      // the identifier, the file and the count, and it blocks unless the reviewer
+      // marked it an existence claim and the base agrees (#3567; see the
       // branch below for why). An unreadable head says UNMEASURED.
       const identifiers = absentCitedIdentifiers(finding, citedLines);
       if (identifiers.kind === "absent") {
@@ -3378,7 +3379,7 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
   return (
     `${AI_REVIEW_SCOPE_LINE} ${reading.scope.status} — findings reported: ${produced}, ` +
     `allowed to block: ${blocking}, unlocatable: ${unlocatable}, past end of file: ${pastEnd}, ` +
-    `cited identifiers absent at the head: ${identifierAbsent}, of which absent at the base too and demoted: ${identifierDemoted}, ` +
+    `cited identifiers absent at the head: ${identifierAbsent}, of which marked an existence claim, absent at the base too and demoted: ${identifierDemoted}, ` +
     `changed-file entries dropped: ${dropped}. ${reading.scope.detail}`
   );
 }
@@ -3673,7 +3674,7 @@ export function main(
     } catch (e) {
       demotionNotes = [
         `${demotions.length} identifier demotion(s) could not be written to the finding ledger (${(e as Error).message}); ` +
-          `the verdict is unchanged (nothing is demoted)`,
+          `the verdict is unchanged (the demotion, if any, was decided above and is not undone)`,
       ];
     }
   }
