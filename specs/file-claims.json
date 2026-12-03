@@ -1408,6 +1408,14 @@
         "test/adoption-issues.test.ts"
       ],
       "issue": 3117
+    },
+    {
+      "owner": "w/3267-rg-w187",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "test/pre-pr-evidence.test.ts"
+      ],
+      "issue": 3267
     }
   ]
 }
