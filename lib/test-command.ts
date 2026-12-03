@@ -148,3 +148,67 @@ export function inferredTestCommand(root: string): TestCommandDecision {
     reason: "the project declares neither `dev.testCmd` nor a `test` script",
   };
 }
+
+/**
+ * `text` as one inline code span, exactly (CommonMark): fenced by a run of
+ * backticks longer than any run inside it, and padded with a space on each
+ * side when it starts or ends with a backtick, or starts and ends with a
+ * space, since a renderer strips one space from each side of such a span.
+ */
+export function inlineCode(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(m => m[0].length));
+  const fence = "`".repeat(longest + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") || (text.startsWith(" ") && text.endsWith(" ")) ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/** What the work loop's test step and AGENTS.md's Rules line say about running tests. */
+export interface TestRule {
+  /** What an agent runs: a code span, or (a `prose:` `dev.agentTestCmd`) the guide, which is no command. */
+  run: string;
+  /** The AGENTS.md Rules bullet. */
+  rulesLine: string;
+  /** What the work loop's step 4 says about the command CI runs. */
+  loopNote: string;
+}
+
+/**
+ * The one producer of the test-command rule (#3512, from #3285/#3467).
+ *
+ * The rule was written in two places that each ai-review round reworded one
+ * of — `generateAgentsMd`'s Rules bullet and step 4 of the work loop — and
+ * the same contradiction came back every time: the default Rules line said
+ * to run the full suite while step 4 said to run the touched tests. Both
+ * now render from here, so they cannot disagree on the command.
+ *
+ * `agentTestCmd` is `dev.agentTestCmd` (#2707). A value starting `prose:` is
+ * guidance, not a command, and is rendered with no code span (#3154); a bare
+ * `prose:` names nothing, so it is unset, like a blank value.
+ */
+export function testRule(testCmd: string, agentTestCmd?: string | null): TestRule {
+  const full = inlineCode(testCmd);
+  const ciRuns = `CI's \`test\` job runs the full suite (${full}) on every pull request`;
+  const prose = agentTestCmd?.startsWith("prose:") ? agentTestCmd.slice("prose:".length).trim() : null;
+  if (prose) {
+    return {
+      run: prose,
+      rulesLine: `- Before you commit, run the tests your change touches: ${prose}. Show real output — no summaries. ${ciRuns}`,
+      loopNote: `${ciRuns}.`,
+    };
+  }
+  if (agentTestCmd && !agentTestCmd.startsWith("prose:")) {
+    const touched = inlineCode(agentTestCmd);
+    return {
+      run: touched,
+      rulesLine: `- Before you commit, run the tests your change touches (${touched}) and show real output — no summaries. ${ciRuns}`,
+      loopNote: `${ciRuns}.`,
+    };
+  }
+  return {
+    run: full,
+    rulesLine: `- Run full test suite (${full}) and show real output — no summaries, no skipped files`,
+    loopNote:
+      "This is the command CI runs (`dev.testCmd` in the rungate config, or what scaffold\n" +
+      "   found in the project); if it is wrong, set `dev.testCmd` and re-scaffold.",
+  };
+}

@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 8e365189d241f22b
+generated-sha: 60da2bc0d1b2f0c4
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -36,8 +36,8 @@ remote.
    run `bun test`, and see it fail for the right reason. Commit it.
    Then make the change and run `bun test` until it passes, and
    commit it. Keep that command and its verbatim output for the pull request
-   body: "the tests pass" is a claim, and the output is the evidence. This is
-   the command CI runs (`dev.testCmd` in the rungate config, or what scaffold
+   body: "the tests pass" is a claim, and the output is the evidence.
+   This is the command CI runs (`dev.testCmd` in the rungate config, or what scaffold
    found in the project); if it is wrong, set `dev.testCmd` and re-scaffold.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review `git diff origin/HEAD...` (committed

@@ -35,6 +35,7 @@
  */
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
+import { inlineCode, testRule } from "../test-command";
 
 export const DRY_RUN_COMMAND_PATH = ".claude/commands/dry-run.md";
 export const ADR_TEMPLATE_PATH = "docs/adr/TEMPLATE.md";
@@ -57,18 +58,7 @@ const READY_NOW = {
 /** Why the work loop is refused when no test command was given — a config that could not be read says more. */
 export const NO_TEST_COMMAND_WHY = "no test command was given, so the work loop's test step would name a guess";
 
-/**
- * `text` as one inline code span, exactly (CommonMark): fenced by a run of
- * backticks longer than any run inside it, and padded with a space on each
- * side when it starts or ends with a backtick, or starts and ends with a
- * space, since a renderer strips one space from each side of such a span.
- */
-export function inlineCode(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(m => m[0].length));
-  const fence = "`".repeat(longest + 1);
-  const pad = text.startsWith("`") || text.endsWith("`") || (text.startsWith(" ") && text.endsWith(" ")) ? " " : "";
-  return `${fence}${pad}${text}${pad}${fence}`;
-}
+export { inlineCode };
 
 /** A rendered process file, or why it could not be. */
 export type ProcessFile = { path: string; content: string } | { path: string; content: null; why: string };
@@ -79,7 +69,7 @@ function source(name: string, dir: string): string | null {
 }
 
 /** Every process file, rendered for this repository (`harness`) or a consumer. */
-export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR, testCommand?: string): ProcessFile[] {
+export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR, testCommand?: string, agentTestCmd?: string | null): ProcessFile[] {
   const missing = (path: string, name: string): ProcessFile => ({
     path,
     content: null,
@@ -107,6 +97,12 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
       ? missing(WORK_LOOP_COMMAND_PATH, "work-loop.md")
       : testCommand === undefined || testCommand.trim() === ""
         ? { path: WORK_LOOP_COMMAND_PATH, content: null, why: NO_TEST_COMMAND_WHY }
-        : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_COMMAND}}", () => inlineCode(testCommand)) },
+        : (() => {
+            const rule = testRule(testCommand, agentTestCmd);
+            return {
+              path: WORK_LOOP_COMMAND_PATH,
+              content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_NOTE}}", () => rule.loopNote).replaceAll("{{TEST_RUN}}", () => rule.run),
+            };
+          })(),
   ];
 }

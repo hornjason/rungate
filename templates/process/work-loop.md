@@ -32,17 +32,16 @@ remote.
    inside that worktree. If `origin/HEAD` is not set,
    `git remote set-head origin --auto` sets it once.
 4. **Test first:** write the test the issue's "How we will know" asks for,
-   run {{TEST_COMMAND}}, and see it fail for the right reason. Commit it.
-   Then make the change and run {{TEST_COMMAND}} until it passes, and
+   run {{TEST_RUN}}, and see it fail for the right reason. Commit it.
+   Then make the change and run {{TEST_RUN}} until it passes, and
    commit it. Keep that command and its verbatim output for the pull request
-   body: "the tests pass" is a claim, and the output is the evidence. This is
-   the command CI runs (`dev.testCmd` in the rungate config, or what scaffold
-   found in the project); if it is wrong, set `dev.testCmd` and re-scaffold.
+   body: "the tests pass" is a claim, and the output is the evidence.
+   {{TEST_NOTE}}
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review `git diff origin/HEAD...` (committed
    work only), given only that diff and the issue, not your notes or
    reasoning. Fix what it finds that is real, commit, and
-   run {{TEST_COMMAND}} again, so the body shows the last run's output.
+   run {{TEST_RUN}} again, so the body shows the last run's output.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
@@ -51,7 +50,7 @@ remote.
    the heading `## Pre-PR review`, or a line under that heading saying it
    found none. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
    `closing-references` also needs, for each one, either this PR ticks it
-   (run {{CLI}} sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run {{TEST_COMMAND}} again and paste that output into the body) or the body says
+   (run {{CLI}} sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run {{TEST_RUN}} again and paste that output into the body) or the body says
    `does not complete <ID>`, with the ID straight after
    the words, in lowercase: "does not complete it" and "Does not complete SC-12" are refused. The check matches that phrase exactly.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR>`
