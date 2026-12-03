@@ -50,7 +50,6 @@ const COMMAND = "hand-edits";
 const PAGINATION_LIMITED = /pagination is limited/i;
 
 
-
 /** The two reads the reading needs, so a test can hand it a board. */
 export interface HandEditsSource {
   graphql(query: string, vars: Record<string, unknown>): Promise<unknown>;
