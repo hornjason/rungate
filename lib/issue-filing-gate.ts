@@ -109,12 +109,11 @@ import {
   parseOwnerRepo,
   TRUSTED_ASSOCIATIONS,
   WORKFLOW_BOT_LOGIN,
-  workflowBotAuthored,
   type GitHubClient,
   type OpenIssue,
   type OpenIssuePage,
 } from "./github";
-import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue } from "./issue-decomposition";
+import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue, SUCCESSOR_ISSUE_MARKER, trustedAuthored } from "./issue-decomposition";
 import { branchOf, toplevel } from "./launch-base";
 import { readWorktreeRemote, repoSlug, type RemoteReading } from "./worktree-repo";
 import {
@@ -146,7 +145,7 @@ import {
   labelValues,
   unreadableFiling,
 } from "./issue-create-override";
-import { headingFor, missingSections, requiredSections } from "./issue-shape";
+import { headingFor, ISSUE_SECTIONS, missingSections, requiredSections } from "./issue-shape";
 import { readSuccessDoc, successClaimNumbers, UNREADABLE as SUCCESS_UNREADABLE } from "./success-doc";
 import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, needsCommentRead, overlapNote } from "./issue-file-overlap";
 import { gitSource, plannedFiling, type PlanSource } from "./filing-plan";
@@ -162,6 +161,25 @@ import {
   type RemoteMain,
 } from "./config-loader";
 import { queueLabelIn, readFilingOverrideLabel } from "./config-readers";
+
+// The heading that opens the files section: read from issue-shape, the one decider of section names.
+const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
+
+/**
+ * What a criterion successor supplied: its text after the marker paragraph and
+ * before the template sections every successor shares, line endings read as
+ * `readPlannedIssue` reads them. `null` when that text cannot be told from the
+ * template (no blank line after the marker paragraph, or no files heading): as
+ * for a planned row, such a body is reported unread and never compared whole.
+ */
+function successorRow(body: string): string | null {
+  const text = body.replace(/\r\n?/g, "\n");
+  const blank = text.indexOf("\n\n");
+  if (blank < 0) return null;
+  const lines = text.slice(blank + 2).split("\n");
+  const at = lines.findIndex((l) => l.trim() === FILES_HEADING);
+  return at < 0 ? null : lines.slice(0, at).join("\n");
+}
 
 /**
  * The label that waives this gate — `board.filingOverrideLabel`, or `null`.
@@ -915,10 +933,9 @@ function errorText(e: unknown): string {
  * - **Opened** is every issue created in the window, by anyone. Counting a
  *   stranger's issue can only push the cap DOWN.
  * - **Closed** is an issue closed in the window that `closedIssueCounts`
- *   accepts: closed as completed, opened by somebody who can merge or by the
- *   plan as the workflow bot (#2953). On a public repository anyone can open
- *   an issue and close it themselves, and a close that counted would be a
- *   stranger raising our cap.
+ *   accepts: closed as completed, by an author `trustedAuthored` trusts. On a
+ *   public repository anyone can open an issue and close it themselves, and a
+ *   close that counted would be a stranger raising our cap.
  *
  * A page that is not a list, a row without a readable `created_at`, or a walk
  * that has not finished at `maxPages` is UNMEASURED, never a partial count.
@@ -3473,8 +3490,8 @@ export async function openIssueComments(
  * wrote, and this gate turns it into a refusal.
  *
  * - **Author trust.** `OWNER`/`MEMBER`/`COLLABORATOR`, or an issue an
- *   accepted ADR's plan filed as this repository's workflow bot; see
- *   `trustedAuthor`.
+ *   accepted ADR's plan or `criterion-successor` filed as this repository's
+ *   workflow bot; see `trustedAuthor`.
  * - **A key cap per issue.** One issue stuffed with symptom keys matches
  *   everything, so it is dropped rather than allowed to.
  *
@@ -3538,23 +3555,11 @@ export function describeDrops(dropped: readonly CorpusDrop[]): string {
 }
 
 /**
- * Whether an issue's text may be used to suppress a filing: a trusted
- * association, or an issue an accepted ADR's plan filed (#2901).
- *
- * The plan files as this repository's workflow bot with association `NONE`,
- * so without the second arm a filing was never compared against the plan's
- * own issues. The bot's login is not enough on its own: the pinned status
- * issue (`scripts/status-view.ts`) is opened by the same bot and its text is
- * rebuilt from the tracker, issue titles anybody can write included, so a
- * login-only rule made outside text a suppressor (#2906 review). The plan's
- * text is a merged ADR's, and every issue it files carries
- * `PLANNED_ISSUE_FOOTER` directly after a `---` rule, which a title quoted
- * inside a list item cannot: a GitHub title holds no newline. Whether a body
- * is planned is `readPlannedIssue`'s reading, the one triage reads too (#2927).
+ * Whether an issue's text may be used to suppress a filing. The rule is
+ * `trustedAuthored` in `lib/issue-decomposition.ts`, described there once.
  */
 export function trustedAuthor(issue: Pick<OpenIssue, "authorAssociation" | "authorLogin" | "authorType" | "body">): boolean {
-  if (TRUSTED_ASSOCIATIONS.has(issue.authorAssociation)) return true;
-  return workflowBotAuthored(issue) && readPlannedIssue(issue.body).kind !== "unplanned";
+  return trustedAuthored({ association: issue.authorAssociation, login: issue.authorLogin ?? "", type: issue.authorType ?? "", body: issue.body });
 }
 
 /**
@@ -3602,7 +3607,7 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
         reason: "untrusted-author",
         detail:
           `author association ${issue.authorAssociation === "" ? "(absent)" : issue.authorAssociation}` +
-          ` is not one of ${[...TRUSTED_ASSOCIATIONS].join("/")}, and it is not an issue the plan filed as this repository's workflow bot (${WORKFLOW_BOT_LOGIN}, a ${JSON.stringify(PLANNED_ISSUE_FOOTER.trim())} footer after a --- rule)`,
+          ` is not one of ${[...TRUSTED_ASSOCIATIONS].join("/")}, and it is not an issue the plan or criterion-successor filed as this repository's workflow bot (${WORKFLOW_BOT_LOGIN}, a ${JSON.stringify(PLANNED_ISSUE_FOOTER.trim())} footer after a --- rule, or a ${JSON.stringify(SUCCESSOR_ISSUE_MARKER)} opening)`,
       });
       continue;
     }
@@ -3616,7 +3621,20 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
       dropped.push({ id, reason: "planned-row-unread", detail: `planned from ${planned.plan}, but ${planned.why}` });
       continue;
     }
-    const body = planned.kind === "planned" ? planned.row : issue.body;
+    // A successor opens with the same marker paragraph as every other (#2905),
+    // as a planned issue shares its template: compared on the text after it, so
+    // two successors do not read as duplicates on their boilerplate.
+    const successor = planned.kind === "unplanned" && issue.body.startsWith(SUCCESSOR_ISSUE_MARKER);
+    const row = successor ? successorRow(issue.body) : null;
+    if (successor && row === null) {
+      dropped.push({
+        id,
+        reason: "planned-row-unread",
+        detail: "a criterion successor whose own text cannot be told from the template every successor shares, so it is not compared",
+      });
+      continue;
+    }
+    const body = planned.kind === "planned" ? planned.row : (row ?? issue.body);
     const finding: Finding = { id, title: issue.title, body };
     if (!withinKeyCap(finding)) {
       dropped.push({

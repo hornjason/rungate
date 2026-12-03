@@ -142,8 +142,8 @@ export function publishedFiles(root: string, patterns: string[]): Set<string> {
 export function relativeImports(source: string): string[] {
   const found: string[] = [];
   const patterns = [
-    /\bfrom\s+["'](\.[^"']+)["']/g,
-    /\bimport\s+["'](\.[^"']+)["']/g,
+    /\bfrom\s*["'](\.[^"']+)["']/g,
+    /\bimport\s*["'](\.[^"']+)["']/g,
     /\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g,
     /\brequire\s*\(\s*["'](\.[^"']+)["']\s*\)/g,
   ];
