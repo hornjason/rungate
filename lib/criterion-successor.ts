@@ -30,6 +30,7 @@
  * issue so each group is a `planSuccessors` call: one planner, so the two
  * modes cannot disagree about what a successor is or where it goes.
  */
+import { SUCCESSOR_ISSUE_MARKER } from "./issue-decomposition";
 import { parseCriteria } from "./spec-evidence";
 import { boardDeclaration, PHASE_VALUE, phaseInFamily, placementsById } from "./spec-placement";
 
@@ -127,8 +128,8 @@ export type SuccessorMode = "close" | "sweep";
 export function successorBody(id: string, source: string, text: string, closed: number, mode: SuccessorMode = "close"): string {
   const how =
     mode === "sweep"
-      ? `Filed by \`rungate criterion-successor\`, on a run that was not answering #${closed}'s own close. #${closed} was the last issue to name ${id}, and it is closed.`
-      : `Filed by \`rungate criterion-successor\` when #${closed} closed.`;
+      ? `${SUCCESSOR_ISSUE_MARKER}, on a run that was not answering #${closed}'s own close. #${closed} was the last issue to name ${id}, and it is closed.`
+      : `${SUCCESSOR_ISSUE_MARKER} when #${closed} closed.`;
   return [
     `${how} ${id} is still unticked in \`${source}\`, and no open issue names it any more, so \`declared-work\` would read it as owed by nobody. This issue succeeds #${closed} as ${id}'s open issue.`,
     "",

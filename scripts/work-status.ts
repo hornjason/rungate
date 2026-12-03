@@ -41,6 +41,10 @@ import {
   readyLaneOrder,
   readyViewLines,
   statusJson,
+  endedJson,
+  planSection,
+  readySection,
+  gateRun,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -92,18 +96,42 @@ import {
   overlapLines,
 } from "../lib/issue-file-overlap";
 import { resolveRepo } from "./status-view";
-import { readFileSync } from "fs";
+import { readFileSync, writeSync } from "fs";
 import { homedir } from "os";
 import { join, resolve } from "path";
 
 // **`--json` (#3188)**: stdout is ONE JSON object, rendered from `view`, the
-// same object the text sections below render from, once the run reaches the
-// write before the Ready gate. A run that exits earlier (exit 2, a thrown
-// error) prints nothing to stdout; its exit code is the reading. The text is silenced for
+// same object the text sections below render from. The text is silenced for
 // the run; the refusal messages are written to stderr (see before the gate).
 const JSON_MODE = Bun.argv.includes("--json");
 if (JSON_MODE) console.log = () => {};
 const view = newStatusView();
+// **Every exit prints the object (#3464).** A run that ends before the write
+// ahead of the Ready gate — an argument or credential refusal (2), a thrown
+// error (1) — prints the object with `run.exit`, `run.reason` and the sections
+// it never reached UNMEASURED, so a coordinator never reads empty stdout as a
+// lane. Written synchronously: the process is about to exit.
+let jsonWritten = false;
+function ended(exit: number, reason: string): void {
+  if (JSON_MODE && !jsonWritten) {
+    jsonWritten = true;
+    writeSync(1, endedJson(view, exit, reason) + "\n");
+  }
+}
+// #3464, decision on #3464 (option C): an uncaught error or unhandled rejection
+// ends the run at once. The object says exit 1 and so does the process, and no
+// later section or gate can write a second reading over it.
+let exiting = false;
+for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+  process.on(event, e => {
+    if (!exiting) {
+      exiting = true;
+      console.error(e);
+      ended(1, `UNMEASURED: the run threw: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
+  });
+}
 
 // **The tree every read below names** (#1968, Claim 2), read once:
 // `--project-root <dir>`, else the directory the run started in — the shape
@@ -115,7 +143,9 @@ const ROOT = (() => {
   if (i === -1) return process.cwd();
   const dir = Bun.argv[i + 1];
   if (dir === undefined || dir.trim() === "" || dir.startsWith("--")) {
-    console.error("UNMEASURED: --project-root needs a directory after it. Nothing was read.");
+    const why = "UNMEASURED: --project-root needs a directory after it. Nothing was read.";
+    console.error(why);
+    ended(2, why);
     process.exit(2);
   }
   return resolve(dir);
@@ -125,10 +155,11 @@ const ROOT = (() => {
 // on what it would have looked with.
 const PROJECT = readBoardProjectId(ROOT);
 if (PROJECT === null) {
-  console.error(
+  const why =
     "UNMEASURED: no board is configured — board.id is absent or blank in this project's " +
-      "harness config, so there is no board to read the lanes from. Nothing was read.",
-  );
+    "harness config, so there is no board to read the lanes from. Nothing was read.";
+  console.error(why);
+  ended(2, why);
   process.exit(2);
 }
 // **The repository every read below names** (#2482, ADR-023): `--repo`, then
@@ -149,10 +180,11 @@ const repoReading = ((): { repo: string } | { why: string } => {
   }
 })();
 if ("why" in repoReading) {
-  console.error(
+  const why =
     `UNMEASURED: no repository to read (${repoReading.why}). Name it with --repo owner/name, ` +
-      "set GITHUB_REPOSITORY, or run it in a checkout whose origin remote is on GitHub. Nothing was read.",
-  );
+    "set GITHUB_REPOSITORY, or run it in a checkout whose origin remote is on GitHub. Nothing was read.";
+  console.error(why);
+  ended(2, why);
   process.exit(2);
 }
 const REPO = repoReading.repo;
@@ -213,10 +245,11 @@ const askedMilestone = (() => {
 // suite rather than the user.
 const token = resolveGitHubToken();
 if (!token) {
-  console.error(
+  const why =
     "UNMEASURED: no GitHub credential. Set GH_TOKEN or GITHUB_TOKEN — " +
-      'export GITHUB_TOKEN="$(gh auth token)"',
-  );
+    'export GITHUB_TOKEN="$(gh auth token)"';
+  console.error(why);
+  ended(2, why);
   process.exit(2);
 }
 const H = { authorization: `bearer ${token}`, accept: "application/vnd.github+json" };
@@ -467,6 +500,7 @@ try {
 const goalRead = goalReading(planSource, "project-state.json", readSuccessDoc(ROOT));
 const ladderRead = ladderReport(planSource, "project-state.json");
 view.plan = planView(goalRead, ladderRead);
+view.sections.plan = planSection(goalRead, ladderRead);
 for (const line of goalLines(goalRead)) console.log(line);
 for (const line of ladderLines(ladderRead)) console.log(line);
 
@@ -536,11 +570,13 @@ if (focus.kind === "unknown") {
       focus.known.map(k => `  ${k}`).join("\n") +
       `\n  none   — the ${NO_MILESTONE} lane\n  all    — every one (the default)\n`,
   );
+  ended(2, `UNMEASURED: no milestone is called "${focus.asked}"; these exist: ${[...focus.known, "none", "all"].join(", ")}`);
   process.exit(2);
 }
 
 bar("EVERY MILESTONE — open, and what is actually startable in each");
 view.milestones = milestoneViewRows(rollup);
+view.sections.milestones = { status: "MEASURED", reason: null };
 for (const line of milestoneViewLines(view)) console.log(line);
 const totals = rollup.reduce(
   (a, r) => ({ open: a.open + r.open, pick: a.pick + r.pickable }),
@@ -657,6 +693,12 @@ for (const p of prs) {
     checks: roll,
   });
 }
+view.sections.pullRequests = {
+  status: "MEASURED",
+  reason: closingTruncated.length
+    ? `closing references did not fit one page on PR ${closingTruncated.map(n => `#${n}`).join(", ")}`
+    : null,
+};
 for (const line of pullRequestViewLines(view)) console.log(line);
 
 // ── what is actually being worked ──────────────────────────────────────────
@@ -1135,10 +1177,18 @@ export const EXIT_READY_UNMEASURED = 4;
 // own message goes to stderr, and the exit code is unchanged.
 const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 view.readyGate = refusal?.verdict ?? "OK";
+view.sections.ready = readySection(refusal);
+// The code the gate exits with, decided once: the object says it and the exits below use it (#3464).
+const gate = gateRun(refusal, { short: EXIT_READY_SHORT, unmeasured: EXIT_READY_UNMEASURED });
+view.run = gate;
+const gateExit: number = gate.exit;
 if (JSON_MODE) {
   // Awaited: the gate below may `process.exit`, and Bun truncates piped
   // stdout at 64 KB when it exits right after an unawaited large write.
   await Bun.write(Bun.stdout, statusJson(view) + "\n");
+  // Set only once the write succeeded: a write that rejects reaches the handler,
+  // whose ended() then still writes the object (exit 1) instead of finding it "written".
+  jsonWritten = true;
   console.log = console.error;
 }
 if (refusal?.verdict === "REFUSE") {
@@ -1147,7 +1197,7 @@ if (refusal?.verdict === "REFUSE") {
       "  Promote from the candidate list above, or lower the depth on purpose.\n" +
       "  A lane that is allowed to run dry is a lane nothing is working from.",
   );
-  process.exit(EXIT_READY_SHORT);
+  process.exit(gateExit);
 }
 if (refusal?.verdict === "UNMEASURED") {
   console.log(
@@ -1156,5 +1206,5 @@ if (refusal?.verdict === "UNMEASURED") {
       "  nothing here says it is empty. Re-run, and if it persists, fix what the\n" +
       "  reason above names — not this gate.",
   );
-  process.exit(EXIT_READY_UNMEASURED);
+  process.exit(gateExit);
 }
