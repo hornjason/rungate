@@ -427,12 +427,13 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
     expect(code).not.toContain("NODE_AUTH_TOKEN");
     expect(code).not.toContain("secrets.NPM_TOKEN");
     expect(job).not.toContain("secrets.");
-    // Only the release job may hold id-token besides this one.
+    // Exactly two jobs hold id-token: the release job and this one.
+    expect(code.match(/id-token: write/g)?.length, "a third job gained the credential that can publish").toBe(2);
     expect(jobText(yml, "release")).toContain("id-token: write");
   });
 
   /** Run the rollback job's own `run:` body under bash against a fake `npm`/`node` registry. */
-  function runRollback(opts: { version: string; latest: string; versions: string[]; tagTakes?: boolean }) {
+  function runRollback(opts: { version: string; latest: string; versions: string[]; tagTakes?: boolean; npmVersion?: string }) {
     const job = jobText(readYml(), "rollback");
     const body = job.split(/\n {8}run: \|\n/)[1];
     expect(body, "the rollback step has no run: block").toBeTruthy();
@@ -449,7 +450,7 @@ describe("a mismatched package is refused: recorded before the publish, rolled b
       `#!/bin/sh
 echo "npm $*" >> "${calls}"
 case "$1" in
-  --version) echo 11.21.0 ;;
+  --version) echo ${opts.npmVersion ?? "11.21.0"} ;;
   install) ;;
   view) case "$3" in
           dist-tags.latest) cat "${state}" ;;
@@ -490,6 +491,17 @@ esac
     expect(stuck.status).toBe(1);
     expect(stuck.out).toContain("UNMEASURED");
     expect(stuck.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
+  }, 60_000);
+
+  test("an npm below the dist-tag floor is refused before any write, and a latest older than the version is moved to the previous one", () => {
+    const old = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.53", "0.8.54"], npmVersion: "11.16.0" });
+    expect(old.status).toBe(1);
+    expect(old.out).toContain("11.21.0 is the floor");
+    expect(old.calls).not.toContain("dist-tag");
+    // The packument lags the publish: latest still reads the older release.
+    const lag = runRollback({ version: "0.8.54", latest: "0.8.52", versions: ["0.8.52", "0.8.53", "0.8.54"] });
+    expect(lag.status, lag.out).toBe(0);
+    expect(lag.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
   }, 60_000);
 
   test("a version that is not x.y.z, or has no earlier stable version, is refused before any write", () => {
