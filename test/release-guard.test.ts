@@ -1598,6 +1598,7 @@ const runsOn = (src: string) => {
 const WRITE_PATHS: [string, RegExp][] = [
   ["npm publish", /(npm|bun|yarn|pnpm) publish|gh release (create|upload)|gh api\b.*(-X|--method)\s*(POST|PUT|PATCH|DELETE)/],
   ["npm deprecate", /npm deprecate/],
+  ["npm dist-tag", /npm dist-tag/],
   ["an OIDC credential", /id-token/],
   ["a tag or a push", /git (tag|push)/],
   ["a release token", /NPM_TOKEN|NODE_AUTH_TOKEN|NPM_DEPRECATE_TOKEN/],
@@ -1617,7 +1618,7 @@ const REQUIRED_REHEARSAL_STEPS: RegExp[] = [
 ];
 
 /** The release.yml steps that exist only to publish; the rehearsal leaves them out. */
-const PUBLISH_ONLY_STEP = /^      - (name: (Upgrade npm|Preflight|Record|Publish|Postflight|Contents|Deprecate)\b|run: bun scripts\/typecheck\.ts$)/;
+const PUBLISH_ONLY_STEP = /^      - (name: (Upgrade npm|Preflight|Record|Publish|Postflight|Contents|Rollback)\b|run: bun scripts\/typecheck\.ts$)/;
 
 /** What is wrong with step 4b's text in RELEASING.md. Empty means nothing. */
 export function step4bViolations(step: string): string[] {
@@ -1705,6 +1706,7 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
       const plant: Record<string, string> = {
         "npm publish": "      - run: bun publish\n",
         "npm deprecate": "      - run: npm deprecate rungate@1.0.0 x\n",
+        "npm dist-tag": "      - run: npm dist-tag add rungate@1.0.0 latest\n",
         "an OIDC credential": "      - run: echo\n        permissions:\n          id-token: x\n",
         "a tag or a push": "      - run: git tag v1\n",
         "a release token": "      - run: echo $NPM_TOKEN\n",

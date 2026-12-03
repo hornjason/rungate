@@ -75,7 +75,7 @@ jobs:
     # v0.8.14 (2026-11-07, green on 24.04) and v0.8.15 (2026-11-14), and 23
     # tests that pass on 24.04 failed there: v0.8.15 published nothing.
     runs-on: "ubuntu-24.04"
-    # CRC-M15 (#3427): the `deprecate` job below runs only when the Contents step
+    # CRC-M15 (#3427): the `rollback` job below runs only when the Contents step
     # found the served tarball differs from what was packed. Outputs survive a
     # failed job, which is what lets a failed release hand it the version.
     outputs:
@@ -300,7 +300,7 @@ jobs:
       # acceptable and whose CONTENTS differ from the tree is refused, by name.
       # It reads contents, not a version string: the tarball npm serves for this
       # version must hold exactly the bytes recorded before the publish. On a
-      # mismatch the `deprecate` job below marks the version unusable, by name;
+      # mismatch the `rollback` job below moves `latest` off it, by name;
       # this step still runs after the publish and cannot stop the package from
       # being installed in the minutes before that.
       #
@@ -316,7 +316,7 @@ jobs:
       #
       # WHAT THIS CATCHES, said plainly: it runs AFTER the publish, so it cannot
       # stop a bad package; it fails the job, and raises the `mismatch` output the
-      # `deprecate` job reads, when the bytes npm serves for this version are not
+      # `rollback` job reads, when the bytes npm serves for this version are not
       # the bytes recorded. Before the publish there is nothing served to compare:
       # the version is absent from the registry by `preflightRefusal`, and
       # `latest` always differs.
@@ -334,7 +334,7 @@ jobs:
             if bun scripts/check-distribution-currency.ts --version "$VERSION" --recorded "$RUNNER_TEMP/pack-record.json" 2>&1 | tee "$RUNNER_TEMP/contents.log"; then exit 0; fi
             # STALE: the registry served this version and its bytes are not the
             # record's. A version is immutable, so waiting cannot fix it: hand the
-            # `deprecate` job the mismatch now. Any other refusal (a tarball not
+            # `rollback` job the mismatch now. Any other refusal (a tarball not
             # served yet) is retried and never raises it.
             if grep -qx 'distribution currency: STALE' "$RUNNER_TEMP/contents.log"; then
               echo "mismatch=true" >> "$GITHUB_OUTPUT"
@@ -345,37 +345,95 @@ jobs:
           done
           exit 1
 
-  # CRC-M15 (#3427): a package whose contents are not the tagged tree is marked
-  # unusable, by name. This job holds no `id-token`, so it has no OIDC route to
-  # publish. `NPM_DEPRECATE_TOKEN` is a granular token scoped to the `rungate`
-  # package with read and write, which npm requires for `npm deprecate`: it CAN
-  # publish, so the job runs no repository code (no checkout, no install) and
-  # the token is used here and nowhere else. It is deliberately not `NPM_TOKEN`
-  # or `NODE_AUTH_TOKEN`, which test/release-guard.test.ts keeps out of this
-  # file (npm prefers a token over OIDC when both are present). npm revokes
-  # such a token in January 2027, so this route has an end date.
+  # CRC-M15 (#3562): a package whose contents are not the tagged tree stops being
+  # what `npm install rungate` gets. On a STALE reading this job moves the `latest`
+  # dist-tag back to the previous stable version; the mismatched version stays
+  # installable by exact version only. Jason accepted rollback as the criterion's
+  # "refused" on 2026-12-03 (the helm's question box, after history.jsonl
+  # 1796322214436), replacing the `npm deprecate` route #3427 built.
+  #
+  # Why not `npm deprecate`: it has no OIDC route, so it needed a granular
+  # read-write token that npm revokes in January 2027. Dist-tag operations do
+  # authenticate over OIDC (https://docs.npmjs.com/trusted-publishers/), but only
+  # when the rungate trusted publisher has "Allow npm dist-tag" ticked, and only
+  # with npm CLI >= 11.21.0. Until that is ticked the job fails by name, loudly.
+  #
+  # This job holds `id-token: write`, which under OIDC IS the credential that can
+  # publish and re-tag, so it runs no repository code: no checkout, no
+  # `bun install`. Its one third-party action is pinned to a SHA, npm is pinned to
+  # an exact version, and `setup-node` takes no `registry-url` (that would write
+  # an `_authToken=${NODE_AUTH_TOKEN}` line, and npm prefers a token over OIDC).
   # The release job FAILS on a mismatch, so `always()` is what lets this run.
-  deprecate:
+  rollback:
     needs: release
     if: ${{ always() && needs.release.outputs.mismatch == 'true' }}
     runs-on: "ubuntu-24.04"
     permissions:
       contents: read
+      id-token: write # the OIDC credential `npm dist-tag` authenticates with
     steps:
-      - name: Deprecate — the published tarball is not the tagged tree
+      - name: Rollback — node for the pinned npm
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Rollback — latest goes back to the previous stable version
         env:
-          NPM_DEPRECATE_TOKEN: ${{ secrets.NPM_DEPRECATE_TOKEN }}
           VERSION: ${{ needs.release.outputs.version }}
           SERVER_URL: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          if [ -z "$NPM_DEPRECATE_TOKEN" ] || [ -z "$VERSION" ]; then
-            echo "::error::cannot deprecate rungate@${VERSION:-<unknown>}: NPM_DEPRECATE_TOKEN or the version is empty, so the mismatched package stays installable" >&2
+          # The version is an output of another job: data, so it is checked for shape
+          # before it reaches a command line.
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::cannot roll back: the version '${VERSION}' is empty or not x.y.z, so latest stays on a mismatched package" >&2
             exit 1
           fi
-          # npm expands ${NPM_DEPRECATE_TOKEN} itself, so the secret is never in a command line.
-          printf '%s\n' '//registry.npmjs.org/:_authToken=${NPM_DEPRECATE_TOKEN}' > "$RUNNER_TEMP/npmrc"
-          npm deprecate --userconfig "$RUNNER_TEMP/npmrc" "rungate@${VERSION}" \
-            "Do not install: the tarball npm serves for ${VERSION} is not the tagged tree (CRC-M15). ${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}"
+          # An EXACT npm version, for the reason the release job gives. Dist-tag over
+          # OIDC needs 11.21.0 or later; below it npm looks for a token and fails
+          # in a way that reads like a missing secret.
+          npm install -g npm@11.21.0
+          have="$(npm --version)"
+          floor="11.21.0"
+          if [ "$(printf '%s\n%s\n' "$have" "$floor" | sort -V | head -n1)" != "$floor" ]; then
+            echo "::error::npm $have cannot dist-tag via OIDC; $floor is the floor" >&2
+            exit 1
+          fi
+          LATEST="$(npm view rungate dist-tags.latest --prefer-online)"
+          if [ -z "$LATEST" ]; then
+            echo "::error::UNMEASURED: npm returned no latest for rungate, so nothing was rolled back" >&2
+            exit 1
+          fi
+          # A `latest` newer than this version (a backport was cut) is not ours to move.
+          # A `latest` equal to it, or older (the packument lags the publish), is.
+          if [ "$(printf '%s\n%s\n' "$LATEST" "$VERSION" | sort -V | tail -n1)" != "$VERSION" ]; then
+            echo "::notice::latest is ${LATEST}, newer than the mismatched ${VERSION}: nothing to roll back"
+            exit 0
+          fi
+          PREVIOUS="$(npm view rungate versions --json --prefer-online | VERSION="$VERSION" node -e '
+            const v = process.env.VERSION;
+            const key = (s) => s.split(".").map(Number);
+            const cmp = (a, b) => { const x = key(a), y = key(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+            let all = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (!Array.isArray(all)) all = [all];
+            const lower = all.filter((s) => /^[0-9]+\.[0-9]+\.[0-9]+$/.test(s) && cmp(s, v) < 0).sort(cmp);
+            if (lower.length === 0) { console.error("no stable version below " + v); process.exit(1); }
+            console.log(lower[lower.length - 1]);
+          ')"
+          echo "rolling latest back from ${LATEST} to ${PREVIOUS}; ${VERSION} stays installable by exact version"
+          npm dist-tag add "rungate@${PREVIOUS}" latest
+          # The packument is eventually consistent (v0.8.1 took about 16 minutes): read it
+          # back until it agrees, and say UNMEASURED, never done, when it does not.
+          for attempt in $(seq 1 20); do
+            NOW="$(npm view rungate dist-tags.latest --prefer-online)"
+            if [ "$NOW" = "$PREVIOUS" ]; then
+              echo "::notice::latest is ${PREVIOUS}: rungate@${VERSION} is not what npm install rungate gets (${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID})"
+              exit 0
+            fi
+            echo "attempt $attempt of 20: latest reads ${NOW}, not ${PREVIOUS} yet" >&2
+            sleep 60
+          done
+          echo "::error::UNMEASURED: npm dist-tag add returned, but latest still reads ${NOW} after 20 minutes" >&2
+          exit 1

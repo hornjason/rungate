@@ -251,7 +251,7 @@ function jobText(yml: string, job: string): string {
   return next === -1 ? rest : rest.slice(0, next);
 }
 
-describe("a mismatched package is refused: recorded before the publish, deprecated by name after (#3427)", () => {
+describe("a mismatched package is refused: recorded before the publish, rolled back by name after (#3427, #3562)", () => {
   const made: string[] = [];
   afterAll(() => {
     for (const d of made) rmSync(d, { recursive: true, force: true });
@@ -332,7 +332,7 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     const step = contentsStep();
     expect(step).toContain("id: contents");
     expect(step).toContain("distribution currency: STALE");
-    // Deprecating on UNMEASURED would mark a good package unusable because the registry lagged.
+    // Rolling back on UNMEASURED would move `latest` off a good package because the registry lagged.
     expect(step).not.toContain("UNMEASURED");
     expect(step).toContain('echo "mismatch=true" >> "$GITHUB_OUTPUT"');
     const release = jobText(readYml(), "release");
@@ -365,7 +365,7 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(stale.status).toBe(1);
     expect(stale.output).toContain("mismatch=true");
     expect(stale.output).toContain("version=9.9.9");
-    // The pair varies only the reading: a registry that has not served the tarball yet must never deprecate.
+    // The pair varies only the reading: a registry that has not served the tarball yet must never roll back.
     const unmeasured = runContents("UNMEASURED");
     expect(unmeasured.status).toBe(1);
     expect(unmeasured.output).not.toContain("mismatch");
@@ -400,57 +400,106 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(unpinned.out).toContain("--recorded needs --version");
   }, 60_000);
 
-  test("the deprecate job: own job, only on a mismatch, holds no publish credential, token named for its one use", () => {
+  // CRC-M15 (#3562): Jason chose rollback over `npm deprecate` on 2026-12-03, so the refusal needs no token.
+  test("the rollback job: own job, only on a mismatch, OIDC and no token, no repository code, pinned npm", () => {
     const yml = readYml();
-    const job = jobText(yml, "deprecate");
+    const job = jobText(yml, "rollback");
+    expect(job, "no rollback job").not.toBe("");
+    const code = yml.replace(/^\s*#.*$/gm, "");
+    const jobCode = job.replace(/^\s*#.*$/gm, "");
     expect(job).toContain("needs: release");
     // The release job FAILS on a mismatch, so a plain `needs` would never run this.
     expect(job).toMatch(/if: \$\{\{ always\(\) && needs\.release\.outputs\.mismatch == 'true' \}\}/);
-    expect(job, "the deprecating job must not be able to publish by OIDC").not.toContain("id-token");
-    expect(job).toContain("npm deprecate");
-    expect(job).toContain("secrets.NPM_DEPRECATE_TOKEN");
-    expect(job).toContain("needs.release.outputs.version");
-    expect(job, "a failed deprecate must fail the job, not pass").not.toContain("continue-on-error");
-    // The credential lives in the deprecating job and nowhere else in the file.
-    const outside = yml.replace(job, "");
-    expect(outside.replace(/^\s*#.*$/gm, "")).not.toContain("secrets.NPM_DEPRECATE_TOKEN");
-    // The names release-guard.test.ts keeps out of the file stay out of the job too.
-    const code = yml.replace(/^\s*#.*$/gm, "");
+    expect(jobCode).toContain("id-token: write");
+    expect(jobCode).toContain("npm dist-tag add");
+    expect(jobCode, "dist-tag over OIDC needs npm 11.21.0").toContain("npm install -g npm@11.21.0");
+    expect(jobCode).toContain("needs.release.outputs.version");
+    expect(jobCode, "a failed rollback must fail the job, not pass").not.toContain("continue-on-error");
+    // The job holds the credential that can publish, so it runs no repository code.
+    expect(jobCode, "no checkout beside an OIDC credential").not.toContain("actions/checkout");
+    expect(jobCode).not.toContain("bun install");
+    // setup-node with registry-url writes a token line that npm prefers over OIDC.
+    expect(jobCode).not.toContain("registry-url");
+    for (const use of jobCode.match(/uses: \S+/g) ?? []) expect(use, "an action pinned by tag, not SHA").toMatch(/@[0-9a-f]{40}$/);
+    // The deprecate route and its token are gone from the whole file, and the names release-guard keeps out stay out.
+    expect(code).not.toContain("npm deprecate");
+    expect(code).not.toContain("NPM_DEPRECATE_TOKEN");
     expect(code).not.toContain("NODE_AUTH_TOKEN");
     expect(code).not.toContain("secrets.NPM_TOKEN");
+    expect(job).not.toContain("secrets.");
+    // Only the release job may hold id-token besides this one.
+    expect(jobText(yml, "release")).toContain("id-token: write");
   });
-  // For #3491 (criterion CRC-M15 stays unticked): the deprecate path had never touched the live registry and its token's
-  // auth was never probed. The probe is a button, not a gate, and its write re-sends what is there.
-  test("the deprecate probe: dispatch-only, the same token and call as the deprecate job, re-sending the existing message", () => {
-    const probe = readFileSync(join(ROOT, ".github", "workflows", "deprecate-probe.yml"), "utf8");
-    const code = probe.replace(/^\s*#.*$/gm, "");
-    const triggers = code.slice(code.indexOf("\non:"), code.indexOf("\npermissions:"));
-    expect(triggers.trim().split("\n").map((l) => l.trim())).toEqual(["on:", "workflow_dispatch:"]);
-    expect(code, "a probe that can publish is not a probe").not.toContain("id-token");
-    expect(code, "no repository code runs beside this token").not.toContain("uses:");
-    expect(code).toContain("secrets.NPM_DEPRECATE_TOKEN");
-    expect(code).not.toContain("NODE_AUTH_TOKEN");
-    expect(code).not.toContain("secrets.NPM_TOKEN");
-    // The same authenticated write the release's deprecate job makes (auth lines pinned below); the message differs, so this reads the token's write path, not the release's payload.
-    // It re-sends what the version already carries, so it changes nothing unless a release's deprecate job writes at the same moment (the probe's header says so).
-    expect(code).toMatch(/CURRENT="\$\(npm view "rungate@\$\{VERSION\}" deprecated\)"/);
-    expect(code).toMatch(/^\s*npm deprecate --userconfig "\$RUNNER_TEMP\/npmrc" "rungate@\$\{VERSION\}" "\$\{CURRENT\}"\s*$/m);
-    expect(code, "an empty version is refused, as the release's job refuses it").toMatch(/\[ -z "\$VERSION" \]; then\n(?:.*\n){1,2}\s*exit 1\n/);
-    expect(code, "an empty token is UNMEASURED and fails by name, never skips").toContain("UNMEASURED");
-    expect(code).not.toContain("continue-on-error");
-    expect(code.slice(code.indexOf("\npermissions:"), code.indexOf("\njobs:")).trim().split("\n").map((l) => l.trim())).toEqual(["permissions:", "contents: read"]);
-    // The auth lines are the release deprecate job's, byte for byte: if that job changes how it authenticates, this goes red.
-    const release = jobText(readYml(), "deprecate").replace(/^\s*#.*$/gm, "");
-    for (const line of [
-      "printf '%s\\n' '//registry.npmjs.org/:_authToken=${NPM_DEPRECATE_TOKEN}' > \"$RUNNER_TEMP/npmrc\"",
-      "NPM_DEPRECATE_TOKEN: ${{ secrets.NPM_DEPRECATE_TOKEN }}",
-    ]) {
-      expect(release, `release.yml's deprecate job no longer holds: ${line}`).toContain(line);
-      expect(code, `the probe no longer holds: ${line}`).toContain(line);
-    }
-    // The probe may not be the only reader of the secret: the release's deprecate job still holds it.
-    expect(jobText(readYml(), "deprecate")).toContain("secrets.NPM_DEPRECATE_TOKEN");
-  });
+
+  /** Run the rollback job's own `run:` body under bash against a fake `npm`/`node` registry. */
+  function runRollback(opts: { version: string; latest: string; versions: string[]; tagTakes?: boolean }) {
+    const job = jobText(readYml(), "rollback");
+    const body = job.split(/\n {8}run: \|\n/)[1];
+    expect(body, "the rollback step has no run: block").toBeTruthy();
+    const dir = mkdtempSync(join(tmpdir(), "crc-m15-rollback-"));
+    made.push(dir);
+    mkdirSync(join(dir, "bin"));
+    const state = join(dir, "latest");
+    const calls = join(dir, "calls");
+    writeFileSync(state, opts.latest);
+    writeFileSync(calls, "");
+    // A fake npm: `install` and `--version` succeed, `view` reads the state file, `dist-tag add` writes it (or not).
+    writeFileSync(
+      join(dir, "bin", "npm"),
+      `#!/bin/sh
+echo "npm $*" >> "${calls}"
+case "$1" in
+  --version) echo 11.21.0 ;;
+  install) ;;
+  view) case "$3" in
+          dist-tags.latest) cat "${state}" ;;
+          versions) echo '${JSON.stringify(opts.versions)}' ;;
+        esac ;;
+  dist-tag) ${opts.tagTakes === false ? "true" : `echo "\${3#rungate@}" > "${state}"`} ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(join(dir, "bin", "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const r = spawnSync("bash", ["-c", body], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, VERSION: opts.version, SERVER_URL: "https://x", REPOSITORY: "o/r", RUN_ID: "1" },
+    });
+    return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), calls: readFileSync(calls, "utf8"), latest: readFileSync(state, "utf8").trim() };
+  }
+
+  test("the rollback's own shell: latest on the mismatched version goes back to the previous STABLE version", () => {
+    const r = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.9", "0.8.10", "0.8.53", "0.8.54", "0.8.55-rc.1", "0.8.54-rc.1"] });
+    expect(r.out).toContain("rolling latest back from 0.8.54 to 0.8.53");
+    expect(r.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
+    expect(r.latest).toBe("0.8.53");
+    expect(r.status, r.out).toBe(0);
+    // Numeric, not lexical: 0.8.10 is above 0.8.9.
+    const numeric = runRollback({ version: "0.8.11", latest: "0.8.11", versions: ["0.8.9", "0.8.10", "0.8.11"] });
+    expect(numeric.calls).toContain("npm dist-tag add rungate@0.8.10 latest");
+  }, 60_000);
+
+  test("a latest newer than the mismatched version is not moved, and a tag that never moves is UNMEASURED, not done", () => {
+    const newer = runRollback({ version: "0.8.54", latest: "0.8.60", versions: ["0.8.53", "0.8.54", "0.8.60"] });
+    expect(newer.status, newer.out).toBe(0);
+    expect(newer.calls).not.toContain("dist-tag add");
+    expect(newer.latest).toBe("0.8.60");
+    // The pair varies only whether the registry takes the write: a tag that reads unchanged must fail by name.
+    const stuck = runRollback({ version: "0.8.54", latest: "0.8.54", versions: ["0.8.53", "0.8.54"], tagTakes: false });
+    expect(stuck.status).toBe(1);
+    expect(stuck.out).toContain("UNMEASURED");
+    expect(stuck.calls).toContain("npm dist-tag add rungate@0.8.53 latest");
+  }, 60_000);
+
+  test("a version that is not x.y.z, or has no earlier stable version, is refused before any write", () => {
+    const bad = runRollback({ version: "0.8.54; rm -rf /", latest: "0.8.54", versions: ["0.8.53"] });
+    expect(bad.status).toBe(1);
+    expect(bad.calls).not.toContain("dist-tag");
+    const first = runRollback({ version: "0.1.0", latest: "0.1.0", versions: ["0.1.0", "0.2.0-rc.1"] });
+    expect(first.status).toBe(1);
+    expect(first.calls).not.toContain("dist-tag add");
+  }, 60_000);
 
   // For #3506 (criterion CRC-M15 stays unticked): the probe has run once against the live registry, and the spec's audit bullet records which run, so the evidence is a run id a reader can open, not a sentence.
   test("the spec's audit bullet for the unticked criterion records the probe run that read the token's auth, and no longer says none is recorded", () => {
