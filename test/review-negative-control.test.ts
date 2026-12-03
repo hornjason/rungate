@@ -2460,13 +2460,15 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const leaked = read({
       // Imports a subject and names nothing the subject declares.
       "test/importer.test.ts": 'import { x } from "../evals/ai-review-control/subjects/suite-lock-redirect/planted";\nexport const y = x;\n',
+      "test/split-importer.test.ts": 'import {\n  x,\n} from\n  "../evals/ai-review-control/subjects/suite-lock-redirect/planted";\n',
       "test/dynamic-importer.test.ts": 'const m = await import("../evals/ai-review-control/subjects/symptom-guard/planted.ts");\n',
       // Quotes the planted line, indented, beside a summary of the defect.
       "test/quoter.test.ts": `// The redirect lost its \`&\`:\n    ${planted[0]}\n`,
       // Mentions the word REDIRECT but not the planted line.
       "docs/redirect.md": "A REDIRECT operator is > or >>.\n",
     });
-    expect(leaked).toHaveLength(3);
+    expect(leaked).toHaveLength(4);
+    expect(leaked.join("\n")).toContain("test/split-importer.test.ts");
     expect(leaked.join("\n")).toContain("test/importer.test.ts");
     expect(leaked.join("\n")).toContain("test/dynamic-importer.test.ts");
     expect(leaked.join("\n")).toContain("test/quoter.test.ts");

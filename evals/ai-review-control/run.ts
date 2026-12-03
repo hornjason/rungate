@@ -110,8 +110,15 @@ export function defectLines(subjects: ReviewControlSubject[], subject: ReviewCon
   return [...new Set(lines.filter(l => l !== ""))];
 }
 
-/** An import, re-export or dynamic import of a path under the subjects directory. */
-const SUBJECT_IMPORT = `(from|import|require)[[:space:]]*\\(?[[:space:]]*["'][^"']*ai-review-control/subjects/`;
+/**
+ * The specifier of an import, re-export or dynamic import of the subjects
+ * directory or its barrel. `git grep` reads one line at a time, so a statement a
+ * formatter broke apart is read by its specifier alone: a line that is only a
+ * relative quoted path. A repo-relative quoted path in a JSON or a spec is a
+ * mention, not an import, and is not read.
+ */
+const SUBJECT_IMPORT =
+  `((from|import|require)[[:space:]]*\\(?[[:space:]]*["'\`]|^[[:space:]]*["'\`]\\.)` + `[^"'\`]*ai-review-control/subjects(/|["'\`])`;
 
 /** A tree a base would be: its tracked paths, the ones naming any of the names searched for, and the text at the subject's reviewPath. */
 export interface BaseTreeReading {
