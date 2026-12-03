@@ -1137,6 +1137,14 @@
         "test/work-status-ready-order.test.ts"
       ],
       "issue": 3204
+    },
+    {
+      "owner": "w/3471-rg-w159",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 3471
     }
   ]
 }
