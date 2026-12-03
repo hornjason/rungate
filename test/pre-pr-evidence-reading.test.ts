@@ -534,7 +534,7 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(runProofRefusal(r, window({ streak: 1 }))).toContain("UNMEASURED");
   });
 
-  test("CRC-A2 reads its own streak through the same recorder", () => {
+  test("the second criterion reads its own streak through the same recorder", () => {
     clock = 0;
     const body = "Fixes #9\n\n## Pre-PR review\n\nNo findings.\n";
     const prs = Array.from({ length: 3 }, (_, i) => pr(i + 1, false, { body }));

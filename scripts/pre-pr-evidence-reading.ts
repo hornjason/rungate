@@ -57,6 +57,7 @@ import {
   windowBound,
   windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
+import { localCalendarDay } from "../lib/local-calendar-day.ts";
 import { testCommandDecision } from "../lib/test-command.ts";
 import { flipCheckboxes } from "./sync-sc-status.ts";
 
@@ -253,7 +254,7 @@ if (args.record) {
   if (refusal !== null) refuse(`not recorded: ${refusal}`);
   const proof = runProofText(reading, {
     // A reading is a dated observation; the day is the day it was taken.
-    date: new Date().toISOString().slice(0, 10),
+    date: localCalendarDay(),
     since: page.since,
     until: reading.rows[reading.rows.length - 1]!.mergedAt,
     limit: page.limit,
