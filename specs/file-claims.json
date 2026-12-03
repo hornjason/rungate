@@ -1418,6 +1418,16 @@
         "docs/adr/ADR-043-clean-pr-score-first-measured-and-uncounted.md"
       ],
       "issue": 3492
+    },
+    {
+      "owner": "w/3486-rg-w179",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts",
+        ".claude/rungate/config.json",
+        "AGENTS.md"
+      ],
+      "issue": 3486
     }
   ]
 }
