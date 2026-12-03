@@ -1251,8 +1251,9 @@ export function readSecurityGate(facts: ProtectionFacts, pass: SecurityPassReadi
     return {
       verdict: "PASS",
       reason:
-        `this tree's config does not set ci.codeql and has no ${SECURITY_REVIEW_WORKFLOW_FILE}, so no ` +
-        `${CODEQL_RESULT_CHECK} check exists to require and requiring it would block every merge.`,
+        `this tree's config does not set ci.codeql and has no ${SECURITY_REVIEW_WORKFLOW_FILE}, so the gate has no ` +
+        `${CODEQL_RESULT_CHECK} check to require (it does not read other workflows, so a hand-written CodeQL workflow is outside this reading) ` +
+        "and requiring it here could block every merge.",
       remedy: "",
     };
   }
