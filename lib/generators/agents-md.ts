@@ -318,8 +318,8 @@ ${testRule}
 | Conformity | \`bun test test/scaffold-conformity.test.ts\` |
 | Create spec | \`${cli("create-spec", ' "title"')}\` |
 | Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
-| Re-scaffold | \`${cli("scaffold", " .")}\` |${convertSpecRow}${installSection}
-${consumerSection}
+| Re-scaffold | \`${cli("scaffold", " .")}\` |
+| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
 
 ## Workflow
 ${repoLine}${makeTargets}
