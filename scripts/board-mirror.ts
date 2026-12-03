@@ -995,7 +995,7 @@ export async function main(argv: string[]): Promise<number> {
   let fileClaims: ReadyFileClaims | null = null;
   if (values.ready && repo && eligible.some(c => c.to === READY)) {
     const slug = `${repo.owner}/${repo.name}`;
-    const leaving = new Set(eligible.filter(c => c.to !== READY).map(c => c.item.number));
+    const leaving = new Set(eligible.filter(c => c.to !== READY && ours(c.item)).map(c => c.item.number));
     const reading = await readReadyFileClaims(
       {
         graphql: (q, v) => client.graphql(q, v),
