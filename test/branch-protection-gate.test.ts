@@ -60,6 +60,8 @@ import {
   EVENT_RESTRICTED_ACTIONS,
   readFindingDisposition,
   readMergeSerialisation,
+  readSecurityGate,
+  readSecurityPass,
   readPushCi,
   readThreadProducer,
   runsOnPushTo,
@@ -1280,5 +1282,94 @@ describe("#1858: the protection endpoint is read once per run, or not at all", (
   test("a tree that opens NO threads also reads once — the memo, not a second call", () => {
     const root = project({ ".github/workflows/ci.yml": PUSH_CI });
     expect(probeCallCount(root, dispositionFacts({ conversationResolution: false }))).toBe(1);
+  });
+});
+
+/**
+ * PROTECT-3 (CRC-C2, ADR-032 decision 3) — a security finding blocks the merge.
+ *
+ * The `analyze` job passes whatever CodeQL finds; only the `CodeQL` check that
+ * code scanning creates from the results can go red. So a tree that generates
+ * `security-review.yml` and does not require `CodeQL` holds no security
+ * finding. One variable differs between each red case and its control.
+ *
+ * | Fixture | contexts | security-review.yml | Spawned suite |
+ * |---|---|---|---|
+ * | pass present | test, gates | `analyze` job | **1 red** — PROTECT-3 FAIL |
+ * | pass present | + CodeQL | `analyze` job | **0 red**, 0 findings |
+ * | no pass | test, gates | absent | **0 red**, 0 findings |
+ * | pass present, unreadable protection | unread | `analyze` job | **0 red**, 1 WARN `UNMEASURED:` |
+ */
+const SECURITY_REVIEW_YML = `name: Security review
+
+on:
+  pull_request:
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo analyse
+`;
+
+describe("CRC-C2 (security half): PROTECT-3 goes red when CodeQL runs and is not required", () => {
+  const withPass = () =>
+    project({
+      ".github/workflows/ci.yml": PUSH_CI,
+      ".github/workflows/security-review.yml": SECURITY_REVIEW_YML,
+    });
+
+  test("the pass present and CodeQL unrequired is 1 red; requiring CodeQL is the ONLY change that clears it", () => {
+    const root = withPass();
+    const off = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-3");
+    expect(off.red, off.fails.join("\n")).toBe(true);
+    expect(off.fails).toHaveLength(1);
+
+    const on = protect1(root, dispositionFacts({ contexts: ["test", "gates", "CodeQL"] }), "PROTECT-3");
+    expect(on.red, on.fails.concat(on.warns).join("\n")).toBe(false);
+    expect(on.fails).toHaveLength(0);
+    expect(on.warns).toHaveLength(0);
+  });
+
+  test("the refusal names the check, why the analyze job does not hold, and how to add one context", () => {
+    const m = protect1(withPass(), dispositionFacts({ contexts: ["test"] }), "PROTECT-3").fails[0] ?? "";
+    expect(m).toContain("CodeQL is not a required context");
+    expect(m).toContain("required: test");
+    expect(m, "a whole-object PUT is the trap; the remedy must point at the one-context POST").toContain(
+      "protection/required_status_checks/contexts",
+    );
+    expect(m, "a context that never reports blocks every merge").toContain("Confirm its exact name");
+  });
+
+  test("CONTROL: the same missing context is NOT a finding in a tree with no security pass", () => {
+    const root = project({ ".github/workflows/ci.yml": PUSH_CI });
+    const r = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-3");
+    expect(r.red, r.fails.join("\n")).toBe(false);
+    expect(r.fails).toHaveLength(0);
+    expect(r.warns).toHaveLength(0);
+  });
+
+  test("an unreadable protection reading is UNMEASURED, not a clean one", () => {
+    const r = protect1(withPass(), unreadableFacts("someone/consumer", "403 from the API"), "PROTECT-3");
+    expect(r.red).toBe(false);
+    expect(r.fails).toHaveLength(0);
+    expect(r.warns).toHaveLength(1);
+    expect(r.warns[0]).toStartWith("UNMEASURED:");
+  });
+
+  test("readSecurityPass: the analyze job is the pass; another job, an absent file and an unreadable one are three readings", () => {
+    expect(readSecurityPass(withPass())).toEqual({ present: true, unmeasured: null });
+    expect(readSecurityPass(project({ ".github/workflows/ci.yml": PUSH_CI }))).toEqual({ present: false, unmeasured: null });
+    const notAnalyze = project({
+      ".github/workflows/security-review.yml": SECURITY_REVIEW_YML.replace("analyze:", "other:"),
+    });
+    expect(readSecurityPass(notAnalyze)).toEqual({ present: false, unmeasured: null });
+    // A directory where the file should be: a read error that is not ENOENT.
+    const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
+    const r = readSecurityPass(unreadable);
+    expect(r.present).toBe(false);
+    expect(r.unmeasured).toContain("could not be read");
+    const gate = readSecurityGate(dispositionFacts({ contexts: [] }), r);
+    expect(gate.verdict, "an unreadable workflow is never a PASS or a FAIL").toBe("UNMEASURED");
   });
 });

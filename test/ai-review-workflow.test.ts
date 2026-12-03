@@ -59,6 +59,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "os";
 import { join } from "path";
 import { createCiWorkflows } from "../lib/scaffold/steps";
+import { readFindingDisposition, type ProtectionFacts } from "../lib/branch-protection";
+import { aiReviewExitCode, findingsUnanswered, readAiReviewFindings, reviewThreadRequests, scopeMeasured } from "../lib/scaffold/ai-review-findings";
 import {
   AI_REVIEW_ADJUDICATED_TITLE,
   AI_REVIEW_ADJUDICATOR_PACKAGE,
@@ -2485,3 +2487,48 @@ function runAuthScript(
     stderr: new TextDecoder().decode(r.stderr),
   };
 }
+
+// A lower-severity review finding is held by its thread, not by the check
+// (ADR-032 decision 3, the bug-review half of CRC-C2). The proof is a chain
+// whose every link is read from the real functions: the check stays green,
+// the finding is still placed as a thread nobody has answered, and the only
+// setting that can refuse the merge for that thread is the one PROTECT-2 reads.
+describe("CRC-C2 (bug-review half): a medium finding with a green check is held by its unanswered thread", () => {
+  const medium = {
+    severity: "medium",
+    file: "lib/example.ts",
+    line: 42,
+    summary: "the reading is not checked",
+    failure_scenario: "a caller acts on a value nobody read",
+  };
+  const facts = (conversationResolution: boolean): ProtectionFacts => ({
+    slug: "someone/consumer",
+    branch: "main",
+    strict: false,
+    ownerType: "User",
+    contexts: ["test", "ai-review"],
+    mergeQueueEnabled: null,
+    conversationResolution,
+    unreadable: null,
+  });
+
+  test("the check is green, the thread is open, and only required_conversation_resolution refuses the merge", () => {
+    const reading = readAiReviewFindings(
+      JSON.stringify({ findings: [medium], verdict: "PASS" }),
+      scopeMeasured(["lib/example.ts"]),
+    );
+    // Green: a medium finding does not redden the check by itself.
+    expect(aiReviewExitCode(reading)).toBe(0);
+
+    // Held: it is still placed as a thread, and a thread with no reply is unanswered.
+    const [thread] = reviewThreadRequests(reading, f => `key:${String(f.summary)}`);
+    expect(thread?.path).toBe("lib/example.ts");
+    const open = findingsUnanswered([{ body: thread!.body, replies: [] }]);
+    expect(open).toEqual({ status: "MEASURED", unanswered: ['"the reading is not checked"'] });
+
+    // The refusal is GitHub's: same tree, one setting.
+    const producer = { produces: true, where: "ai-review.yml", unmeasured: null };
+    expect(readFindingDisposition(facts(true), producer).verdict).toBe("PASS");
+    expect(readFindingDisposition(facts(false), producer).verdict).toBe("FAIL");
+  });
+});
