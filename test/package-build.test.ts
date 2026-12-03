@@ -99,7 +99,12 @@ describe("buildPackage", () => {
     const m = manifestFor(miniRepo(), "p", ["scripts/x.ts"], { npmName: "@scope/p" });
     expect(m.name).toBe("@scope/p");
     expect(m.private).toBeUndefined();
-    expect(m.bin).toEqual({ "@scope/p": "bin/p.ts" });
+    expect(m.bin).toEqual({ p: "bin/p.ts" }); // a scope is not part of a command name
+  });
+
+  test("a non-literal dynamic import is a refusal, since its dependency cannot be declared", () => {
+    const root = miniRepo({ yBody: 'const m = await import(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
   });
 
   test("an import no root dependency covers is a refusal, not a package that fails at run time", () => {

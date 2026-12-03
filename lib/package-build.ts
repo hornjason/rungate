@@ -78,7 +78,12 @@ export function neededDependencies(root: string, files: Iterable<string>): Recor
   const unknown: string[] = [];
   for (const file of files) {
     if (!SOURCE.test(file) || !existsSync(join(root, file))) continue;
-    for (const spec of bareSpecifiers(readFileSync(join(root, file), "utf-8"))) {
+    const text = readFileSync(join(root, file), "utf-8");
+    // A specifier the build cannot read is a dependency it cannot declare: refuse, never ship a package that fails at run time.
+    if (/\b(?:import|require)\s*\(\s*(?!["'`])[^\s)]/.test(stripJsComments(text))) {
+      unknown.push(`${file} has an import() or require() with a non-literal specifier, which the build cannot read`);
+    }
+    for (const spec of bareSpecifiers(text)) {
       if (Object.hasOwn(rootDeps, spec)) needed[spec] = rootDeps[spec];
       else unknown.push(`${file} imports "${spec}", which is not in the root package.json dependencies`);
     }
@@ -129,7 +134,7 @@ export function manifestFor(
     description: `${pkg} commands of rungate, built from config/package-boundaries.json (ADR-039)`,
     repository: rootManifest.repository,
     ...(opts.npmName === undefined ? { private: true } : {}),
-    bin: { [name]: `bin/${pkg}.ts` },
+    bin: { [name.replace(/^@[^/]+\//, "")]: `bin/${pkg}.ts` },
     ...(Object.keys(dependencies).length > 0 ? { dependencies } : {}),
   };
 }
