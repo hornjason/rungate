@@ -1503,6 +1503,14 @@
         "test/filing-workflows-board-membership.test.ts"
       ],
       "issue": 3485
+    },
+    {
+      "owner": "w/3526-rg-w215",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3526
     }
   ]
 }

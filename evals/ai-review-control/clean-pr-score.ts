@@ -503,15 +503,24 @@ const rate = (s: CleanSubjectScore) => `FIRED ${s.fired} of ${measured(s)}`;
 /**
  * The unread rule, read from the tallies of every score given: a cited
  * UNMEASURED draw, or an excluded unread one. Empty when every draw was read.
+ *
+ * The zero-draw rule (#3526) is the same rule's empty edge: a cited or excluded
+ * case whose `draws` list is empty has no draw to be unread, so `unmeasured`
+ * is 0 and the loop above would pass it. It measured nothing, and a first
+ * score reading FIRST would hold a subject it never measured.
  */
 function unreadDraws(scores: CleanPrScore[]): string[] {
   const out: string[] = [];
+  const empty = (takenOn: string, how: string, c: { block: string; subject: string }) =>
+    out.push(`${takenOn} ${how} ${c.block}/${c.subject}: 0 draws, so nothing was measured`);
   for (const score of scores) {
     for (const c of score.cites) {
-      if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
+      if (c.draws === 0) empty(score.takenOn, "cites", c);
+      else if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
     }
     for (const e of score.excluded) {
-      if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no finding`);
+      if (e.draws === 0) empty(score.takenOn, "excludes", e);
+      else if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no finding`);
     }
   }
   return out;
