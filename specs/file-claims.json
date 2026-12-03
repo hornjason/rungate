@@ -857,7 +857,8 @@
         "lib/review-repeat-sink.ts",
         "test/review-repeat-sink.test.ts",
         "test/finding-recurrence.test.ts",
-        "test/review-ledger-collect.test.ts"
+        "test/review-ledger-collect.test.ts",
+        "test/code-review-convergence-spec.test.ts"
       ],
       "issue": 3400
     },
