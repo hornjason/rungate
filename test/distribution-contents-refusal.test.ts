@@ -419,4 +419,23 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(code).not.toContain("NODE_AUTH_TOKEN");
     expect(code).not.toContain("secrets.NPM_TOKEN");
   });
+  // CRC-M15 (#3491): the deprecate path had never touched the live registry and its token's
+  // auth was never probed. The probe is a button, not a gate, and its write is a no-op.
+  test("the deprecate probe: dispatch-only, the same token and call as the deprecate job, an empty message", () => {
+    const probe = readFileSync(join(ROOT, ".github", "workflows", "deprecate-probe.yml"), "utf8");
+    const code = probe.replace(/^\s*#.*$/gm, "");
+    const triggers = code.slice(code.indexOf("\non:"), code.indexOf("\npermissions:"));
+    expect(triggers.trim().split("\n").map((l) => l.trim())).toEqual(["on:", "workflow_dispatch:"]);
+    expect(code, "a probe that can publish is not a probe").not.toContain("id-token");
+    expect(code, "no repository code runs beside this token").not.toContain("uses:");
+    expect(code).toContain("secrets.NPM_DEPRECATE_TOKEN");
+    expect(code).not.toContain("NODE_AUTH_TOKEN");
+    expect(code).not.toContain("secrets.NPM_TOKEN");
+    // The same call the release's deprecate job makes, so a green probe is a reading of that path.
+    expect(code).toMatch(/npm deprecate --userconfig "\$RUNNER_TEMP\/npmrc" "rungate@\$\{VERSION\}" ""/);
+    expect(code, "an empty token is UNMEASURED and fails by name, never skips").toContain("UNMEASURED");
+    expect(code).not.toContain("continue-on-error");
+    // The probe may not be the only reader of the secret: the release's deprecate job still holds it.
+    expect(jobText(readYml(), "deprecate")).toContain("secrets.NPM_DEPRECATE_TOKEN");
+  });
 });
