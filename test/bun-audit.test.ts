@@ -148,7 +148,7 @@ describe("SC-2830: advisories at high or above are listed, the rest are counted"
   test("SC-2830: an advisory with no fixed version says so in the listing", () => {
     const r = readBunAudit({ projectRoot: project(), run: answer({ zod: [adv("high", "<=3.30.0")] }) });
     expect(r.advisories[0].fixedIn).toBeNull();
-    expect(formatBunAudit(r).join("\n")).toMatch(/no fixed version/);
+    expect(formatBunAudit(r).join("\n")).toMatch(/fixed version not named/);
   });
 
   test("SC-2830: an empty answer with exit 0 is a clean MEASURED reading", () => {
