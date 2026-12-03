@@ -176,6 +176,7 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
     expect(inputs, "a failed list must not be replaced by an empty JSON list").not.toContain("echo '[]'");
     expect(inputs).toContain("merged-updates.unmeasured");
     expect(inputs).toContain('-ge 1000');
+    expect(inputs, "a capped list must not feed the red refusal: that window never shrinks").toContain('merged-updates.capped');
     expect(inputs).toContain("since: UNMEASURED");
     const last = steps()[steps().length - 1]!;
     expect(String(last.run)).toContain("merged-updates.unmeasured");

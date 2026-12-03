@@ -1,4 +1,4 @@
-# generated-sha: 1dd30fac25551250
+# generated-sha: 862d69964b654296
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -137,7 +137,10 @@ jobs:
               --json number,title,body,mergedAt > "$dir/merged-updates.json"; then
             echo "merged update pull requests since $since: $(jq length "$dir/merged-updates.json")"
             if [ "$(jq length "$dir/merged-updates.json")" -ge 1000 ]; then
-              echo "merged-updates: UNMEASURED — the list reached its limit of 1000, so later merges may be missing" | tee -a "$dir/merged-updates.unmeasured"
+              # Not the refusal's file: a window past the cap never shrinks by itself, so
+              # reddening it would keep the job red every week with no way back to green.
+              echo "merged-updates: UNMEASURED — the list reached its limit of 1000, so later merges may be missing" | tee -a "$dir/merged-updates.capped"
+              echo "::warning::UNMEASURED — the merged update list reached its limit of 1000; the comment names the first 1000 only."
             fi
           else
             echo "UNMEASURED — gh could not list the merged update pull requests; this file is not a list" > "$dir/merged-updates.json"
@@ -167,6 +170,7 @@ jobs:
             echo
             cat "$dir/since.txt" 2>/dev/null || echo "since: UNMEASURED — the inputs step did not run"
             if [ -s "$dir/merged-updates.unmeasured" ]; then echo; cat "$dir/merged-updates.unmeasured"; fi
+            if [ -s "$dir/merged-updates.capped" ]; then echo; cat "$dir/merged-updates.capped"; fi
             echo
             echo "### Merged update pull requests"
             jq -r '.[] | "- #\(.number) \(.title)"' "$dir/merged-updates.json" 2>/dev/null || echo "merged-updates: UNMEASURED — no readable list"
