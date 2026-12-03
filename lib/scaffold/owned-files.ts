@@ -212,15 +212,16 @@ export const OWNED_FILES: OwnedFile[] = [
   },
   {
     // SC-2826 (ADR-031 decision 7): the same file carries the weekly
-    // `dependency-read` job, on a schedule and on demand.
+    // `dependency-read` job, on a schedule and on demand, and the
+    // `dependency-file` job that files and comments from its output.
     // #2233: fix-commit intake on push to main, with full history. Jason's
     // #1126 decision put each intake source on its own trigger; a consumer has
     // no scripts/, so the generator writes it and calls the published CLI.
     path: ".github/workflows/intake.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Add your own jobs alongside the generated `fix-commit-intake` and `dependency-read` jobs; a reading's UNMEASURED never fails the run, but the weekly job's last step reds it when the merged-update window could not be read",
-    avoid: "Don't edit the generated `fix-commit-intake` or `dependency-read` jobs, and don't drop `fetch-depth: 0` — a shallow clone reads UNMEASURED",
+    customize: "Add your own jobs alongside the generated `fix-commit-intake`, `dependency-read` and `dependency-file` jobs; a reading's UNMEASURED never fails the run, but the weekly filing job's last step reds it when the merged-update window could not be read, the reader failed with a credential present, or the filing did not complete",
+    avoid: "Don't edit the generated `fix-commit-intake`, `dependency-read` or `dependency-file` jobs, give the reader job `issues: write`, or drop `fetch-depth: 0` — a shallow clone reads UNMEASURED",
   },
   {
     // #1046, SC-2767: each merged pull request's CI breakdown, written to the

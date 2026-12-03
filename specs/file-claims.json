@@ -54,19 +54,6 @@
       "issue": 3368
     },
     {
-      "owner": "w/3358-rg-w79",
-      "paths": [
-        "evals/ai-review-control/baselines/review-control-readings.json",
-        "evals/ai-review-control/README.md",
-        "test/review-negative-control.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
-        "evals/ai-review-control/clean-pr-score.ts",
-        "evals/ai-review-control/baselines/clean-pr-scores.json",
-        "test/clean-pr-score.test.ts"
-      ],
-      "issue": 3358
-    },
-    {
       "owner": "w/3583-rg-w294",
       "paths": [
         "templates/process/work-loop.md",

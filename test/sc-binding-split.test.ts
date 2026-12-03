@@ -727,7 +727,11 @@ const UNCLAIMED_RATCHET = 150;
 // way Renovate applies `packageRules`, and its OSV key is read against what a
 // dry run showed; no registered pattern expresses it; the describe in
 // test/scaffold-renovate-config.test.ts names it (2026-12-03).
-const CLAIMED_UNBINDABLE = 254;
+// 255: SC-2826 (#3550) ticked by `sync-sc-status --only SC-2826` — the generated
+// intake workflow's weekly read, a reading of what the emitted YAML grants each
+// job and what its scripts do over injected answers; no registered pattern
+// expresses it; test/intake-workflow.test.ts names it (2026-12-03).
+const CLAIMED_UNBINDABLE = 255;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

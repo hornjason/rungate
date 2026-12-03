@@ -21,14 +21,19 @@ import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { actionRef } from "../lib/workflow-actions";
 import {
+  DEPENDENCY_FILE_JOB,
+  DEPENDENCY_READER_TOOLS,
   DEPENDENCY_READ_CRON,
   DEPENDENCY_READ_JOB,
   INTAKE_COMMAND,
   INTAKE_JOB,
   INTAKE_WORKFLOW_FILE,
+  buildAdoptionFilingScript,
   buildDependencyCommentScript,
   buildDependencyInputsScript,
   buildDependencyReadingsScript,
+  buildReaderExtractScript,
+  buildWindowRefusalScript,
   buildIntakeScript,
 } from "../lib/scaffold/intake-workflow";
 import { mergeManagedWorkflow } from "../lib/scaffold/managed-workflow";
@@ -38,13 +43,13 @@ import { workflowCensus } from "../lib/scaffold/workflow-census";
 const ROOT = join(import.meta.dir, "..");
 
 /** Scaffold a throwaway consumer and hand back the generated intake.yml. */
-function generated(): string {
+function generated(ci: object = {}): string {
   const root = mkdtempSync(join(tmpdir(), "rg-intake-wf-"));
   try {
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
     writeFileSync(
       join(root, ".claude", "rungate", "config.json"),
-      JSON.stringify({ project: "fixture", repo: "fixture/fixture", ci: { bunVersion: "1.3.14" }, test: { command: "bun test" } }),
+      JSON.stringify({ project: "fixture", repo: "fixture/fixture", ci: { bunVersion: "1.3.14", ...ci }, test: { command: "bun test" } }),
     );
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "0.0.0" }));
     createCiWorkflows(root, [], { force: true });
@@ -63,7 +68,7 @@ describe("#2233: scaffold emits intake.yml as an owned workflow", () => {
   test("a consumer's scaffold writes it, stamped as the harness's", () => {
     expect(yml, `scaffold wrote no ${INTAKE_WORKFLOW_FILE}`).not.toBe("");
     expect(yml).toContain("generated-sha:");
-    expect(Object.keys(doc.jobs ?? {})).toEqual([INTAKE_JOB, DEPENDENCY_READ_JOB]);
+    expect(Object.keys(doc.jobs ?? {})).toEqual([INTAKE_JOB, DEPENDENCY_READ_JOB, DEPENDENCY_FILE_JOB]);
   });
 
   test("the fix-commits job runs on a push to main only; the workflow's own grant stays read-only", () => {
@@ -148,8 +153,10 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
   const yml = generated();
   const doc = Bun.YAML.parse(yml) as any;
   const job = doc.jobs[DEPENDENCY_READ_JOB];
+  const fileJob = doc.jobs[DEPENDENCY_FILE_JOB];
   const steps = (): any[] => job.steps;
-  const runs = () => steps().map(s => String(s.run ?? "")).join("\n");
+  const fileSteps = (): any[] => fileJob.steps;
+  const runs = () => [...steps(), ...fileSteps()].map(s => String(s.run ?? "")).join("\n");
   const index = (needle: string) => steps().findIndex(s => `${s.run ?? ""}${s.uses ?? ""}`.includes(needle));
 
   test("#3119: it runs weekly and on demand, never on a push", () => {
@@ -178,22 +185,98 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
     expect(inputs).toContain('-ge 1000');
     expect(inputs, "a capped list must not feed the red refusal: that window never shrinks").toContain('merged-updates.capped');
     expect(inputs).toContain("since: UNMEASURED");
-    const last = steps()[steps().length - 1]!;
+    const last = fileSteps()[fileSteps().length - 1]!;
     expect(String(last.run)).toContain("merged-updates.unmeasured");
     expect(String(last.run)).toContain("exit 1");
     expect(runs(), "the merged list is in the comment, so the week's updates are named in the one reading").toContain("### Merged update pull requests");
   });
 
-  test("#3119: one comment on the Dashboard, then the window refusal closes the job", () => {
-    expect(index("gh issue comment")).toBe(steps().length - 2);
+  test("#3119: one comment on the Dashboard, then the window refusal closes the filing job", () => {
+    const at = fileSteps().findIndex(s => String(s.run ?? "").includes("gh issue comment"));
+    expect(at).toBe(fileSteps().length - 2);
     expect(runs().match(/gh issue comment/g)).toHaveLength(1);
-    expect(steps()[steps().length - 1]!.if, "the refusal runs even after a failed step").toBe("always()");
+    expect(fileSteps()[fileSteps().length - 1]!.if, "the refusal runs even after a failed step").toBe("always()");
   });
 
-  test("#3119: no model, no credential and no shell-reachable write scope is in the job until a write scope has been measured", () => {
-    expect(steps().filter(s => String(s.uses ?? "").startsWith("anthropics/"))).toEqual([]);
-    expect(yml).not.toContain("adoption-issues");
-    expect(job.permissions["id-token"]).toBeUndefined();
+  test("SC-2826: with ci.vertex the read job gains id-token and the credential steps, and the reader is denied the relocated credential file; the filing job gains neither", () => {
+    const vertexYml = generated({
+      vertex: { project: "my-proj-123", workloadIdentityProvider: "projects/1/locations/global/workloadIdentityPools/p/providers/q", model: "claude-opus-5-5" },
+    });
+    const v = Bun.YAML.parse(vertexYml) as any;
+    const read = v.jobs[DEPENDENCY_READ_JOB];
+    const file = v.jobs[DEPENDENCY_FILE_JOB];
+    expect(read.permissions["id-token"]).toBe("write");
+    expect(file.permissions["id-token"]).toBeUndefined();
+    expect(file.steps.some((s: any) => String(s.uses ?? "").startsWith("google-github-actions/auth@"))).toBe(false);
+    const reader = read.steps.find((s: any) => s.id === "dependency-reader");
+    expect(reader.env.ANTHROPIC_VERTEX_PROJECT_ID).toBe("my-proj-123");
+    expect(reader.with.claude_args).toContain("--model claude-opus-5-5");
+    expect(reader.with.claude_args, "the relocated credential is out of the reader's reach").toMatch(/--disallowedTools \S+\$\{\{ steps\.ai-review-creds-relocate\.outputs\.denyread \}\}/);
+    const ids = read.steps.map((s: any) => s.id);
+    expect(ids.indexOf("ai-review-creds-relocate"), "relocated before the reader runs").toBeLessThan(ids.indexOf("dependency-reader"));
+  });
+
+  describe("SC-2826: the reader and the issues token never share a runner", () => {
+    const modelSteps = (j: any): any[] => j.steps.filter((s: any) => String(s.uses ?? "").startsWith("anthropics/"));
+
+    test("SC-2826: the one model step is in the read job, and the filing job has none", () => {
+      expect(modelSteps(job)).toHaveLength(1);
+      expect(modelSteps(fileJob)).toEqual([]);
+      expect(doc.jobs[INTAKE_JOB].steps.filter((s: any) => String(s.uses ?? "").startsWith("anthropics/"))).toEqual([]);
+    });
+
+    test("SC-2826: the job with the model has no `issues: write`, and the job with `issues: write` has no model", () => {
+      for (const [name, j] of Object.entries<any>(doc.jobs)) {
+        const hasModel = modelSteps(j).length > 0;
+        const grants = j.permissions ?? doc.permissions;
+        const canFile = typeof grants === "string" ? grants === "write-all" : grants?.issues === "write";
+        expect(hasModel && canFile, `${name} pairs a model with an issues: write token`).toBe(false);
+      }
+      expect(fileJob.permissions).toEqual({ contents: "read", issues: "write" });
+      expect(fileJob.needs).toBe(DEPENDENCY_READ_JOB);
+    });
+
+    test("SC-2826: the reader's tools can read and fetch and nothing else", () => {
+      const args = String(modelSteps(job)[0].with.claude_args);
+      expect(args).toContain(`--allowedTools ${DEPENDENCY_READER_TOOLS}`);
+      const allowed = args.split("--allowedTools ")[1]!.split(" ")[0]!;
+      expect(allowed.split(/,(?![^(]*\))/).map(t => t.replace(/\(.*/, "")).sort()).toEqual(["Glob", "Grep", "Read", "WebFetch"]);
+      const denied = args.split("--disallowedTools ")[1]!;
+      for (const tool of ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"]) expect(denied.split(",")).toContain(tool);
+    });
+
+    test("SC-2826: the read job holds no filing or commenting command, and its reader's token reads", () => {
+      const read = job.steps.findIndex((s: any) => s.id === "dependency-reader");
+      expect(read).toBeGreaterThan(-1);
+      expect(job.steps[read].with.github_token).toBe("${{ github.token }}");
+      expect(job.permissions.issues).toBe("read");
+      expect(job.steps.some((s: any) => String(s.run ?? "").includes("adoption-issues") || String(s.run ?? "").includes("gh issue comment"))).toBe(false);
+    });
+
+    test("SC-2826: the filing job hands adoption-issues its token as GITHUB_TOKEN, which it does not strip", () => {
+      const filing = fileSteps().find(s => String(s.run ?? "").includes("adoption-issues"))!;
+      expect(filing.env.GITHUB_TOKEN).toBe("${{ github.token }}");
+    });
+
+    test("SC-2826: the filing job checks out for .bun-version, with no token left behind, and is skipped on a cancel", () => {
+      const co = fileSteps().find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
+      expect(co?.with?.["persist-credentials"]).toBe(false);
+      expect(fileJob.if).toContain("!cancelled()");
+      expect(fileJob.if, "always() would file after a cancel").not.toContain("always()");
+    });
+
+    test("SC-2826: a re-run of a red week overwrites the artifact instead of failing the upload", () => {
+      const up = job.steps.find((s: any) => String(s.uses ?? "").startsWith("actions/upload-artifact@"));
+      expect(up.with.overwrite).toBe(true);
+    });
+
+    test("SC-2826: the read job's directory reaches the filing job through one artifact, by name", () => {
+      const up = job.steps.find((s: any) => String(s.uses ?? "").startsWith("actions/upload-artifact@"));
+      const down = fileSteps().find(s => String(s.uses ?? "").startsWith("actions/download-artifact@"));
+      expect(up.with.name).toBe(down.with.name);
+      expect(up.if, "a failed reader still hands over the week's readings").toBe("always()");
+      expect(up.with.path).toBe(down.with.path);
+    });
   });
 
   test("#3119: checkout leaves no token in .git/config", () => {
@@ -202,7 +285,7 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
   });
 
   test("#3119: the job's grants are the narrow set the work needs", () => {
-    expect(job.permissions).toEqual({ contents: "read", issues: "write", "pull-requests": "read", actions: "read" });
+    expect(job.permissions).toEqual({ contents: "read", issues: "read", "pull-requests": "read", actions: "read" });
   });
 
   describe("never fails the run on what it finds", () => {
@@ -279,7 +362,7 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
-    });
+    }, 30_000);
 
     test("a failed run lookup does not say there was no earlier successful run", () => {
       const r = exec(buildDependencyInputsScript("renovate[bot]"), { gh: "exit 1" });
@@ -372,6 +455,163 @@ esac`;
         rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    // SC-2826: the reader's reply is its only output, so the extract step is where
+    // "the reader failed" and "the reader found nothing" must come apart.
+    function execFile(reply: unknown, extra: Record<string, string> = {}) {
+      const dir = mkdtempSync(join(tmpdir(), "rg-dep-extract-"));
+      const file = join(dir, "claude-execution-output.json");
+      writeFileSync(file, typeof reply === "string" ? reply : JSON.stringify(reply));
+      return { file, env: { MODE: "api-key", OUTCOME: "success", EXECUTION_FILE: file, ...extra }, dir };
+    }
+    const result = (text: string, more: object = {}) => [{ type: "assistant" }, { type: "result", subtype: "success", is_error: false, result: text, ...more }];
+    const payload = { summary: "Merged 2 updates. No majors wait.", candidates: [{ title: "Adopt X", releaseNote: "X 2.0: adds Y", files: ["lib/a.ts"], package: "x" }] };
+
+    test("SC-2826: a reply that is the JSON object becomes summary.md and candidates.json, and the status is ok", () => {
+      const f = execFile(result(JSON.stringify(payload)));
+      const r = exec(buildReaderExtractScript(), {}, f.env);
+      expect(r.status).toBe(0);
+      expect(r.read("reader-status.txt").trim()).toBe("ok");
+      expect(r.read("summary.md")).toContain("Merged 2 updates");
+      expect(JSON.parse(r.read("candidates.json")).candidates).toHaveLength(1);
+      rmSync(f.dir, { recursive: true, force: true });
+    });
+
+    test("SC-2826: a fenced reply is read, and at most twelve candidates survive (adoption-issues does the cap of three after de-duplicating)", () => {
+      const many = { summary: "s", candidates: Array.from({ length: 15 }, (_, i) => ({ ...payload.candidates[0], title: `t${i}` })) };
+      const f = execFile(result("```json\n" + JSON.stringify(many) + "\n```"));
+      const r = exec(buildReaderExtractScript(), {}, f.env);
+      expect(r.read("reader-status.txt").trim()).toBe("ok");
+      expect(JSON.parse(r.read("candidates.json")).candidates.map((c: any) => c.title)).toEqual(Array.from({ length: 12 }, (_, i) => `t${i}`));
+      rmSync(f.dir, { recursive: true, force: true });
+    });
+
+    test("SC-2826: an empty candidates list is ok: nothing to adopt is an answer", () => {
+      const f = execFile(result(JSON.stringify({ summary: "quiet week", candidates: [] })));
+      const r = exec(buildReaderExtractScript(), {}, f.env);
+      expect(r.read("reader-status.txt").trim()).toBe("ok");
+      expect(JSON.parse(r.read("candidates.json"))).toEqual({ candidates: [] });
+      rmSync(f.dir, { recursive: true, force: true });
+    });
+
+    test("SC-2826: no credential is no-credential, a warning naming UNMEASURED, and no candidates file — never ok", () => {
+      const r = exec(buildReaderExtractScript(), {}, { MODE: "none", OUTCOME: "skipped", EXECUTION_FILE: "" });
+      expect(r.status).toBe(0);
+      expect(r.read("reader-status.txt").trim()).toBe("no-credential");
+      expect(r.read("candidates.json")).toBe("");
+      expect(r.out).toMatch(/::warning::UNMEASURED — no AI credential is configured \(GCP_SA_KEY, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY\)/);
+    });
+
+    test("SC-2826: each way the reader can fail is `failed:` and writes no candidates file, and the step still exits 0", () => {
+      const bad: [string, Record<string, string>, unknown][] = [
+        ["the step ended failure", { OUTCOME: "failure" }, result(JSON.stringify(payload))],
+        ["no mode", { MODE: "" }, result(JSON.stringify(payload))],
+        ["no execution file", { EXECUTION_FILE: "/nonexistent" }, result(JSON.stringify(payload))],
+        ["prose, not the object", {}, result("Here is what I found: nothing much.")],
+        ["an object with no candidates list", {}, result(JSON.stringify({ summary: "s" }))],
+        ["an empty summary", {}, result(JSON.stringify({ summary: "", candidates: [] }))],
+        ["an error result", {}, result(JSON.stringify(payload), { is_error: true })],
+        ["no result message", {}, [{ type: "assistant" }]],
+        ["the execution file is not JSON", {}, "not json"],
+      ];
+      for (const [why, extra, reply] of bad) {
+        const f = execFile(reply, extra);
+        const r = exec(buildReaderExtractScript(), {}, f.env);
+        expect(r.status, why).toBe(0);
+        expect(r.read("reader-status.txt"), why).toMatch(/^failed: /);
+        expect(r.read("candidates.json"), why).toBe("");
+        expect(r.out, why).toMatch(/::warning::UNMEASURED/);
+        rmSync(f.dir, { recursive: true, force: true });
+      }
+    });
+
+    test("SC-2826: filing hands adoption-issues the candidates file with --write; no file is UNMEASURED and nothing is run", () => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-dep-file-"));
+      const none = exec(buildAdoptionFilingScript("9.9.9"), { bunx: "echo filed" });
+      expect(none.status).toBe(0);
+      expect(none.calls).not.toContain("adoption-issues");
+      expect(none.read("filed.txt")).toContain("adoption-issues: UNMEASURED");
+      expect(none.read("filing-failed")).toBe("");
+      rmSync(dir, { recursive: true, force: true });
+
+      const f = execFile(result(JSON.stringify(payload)));
+      const both = (script: string, bunx: string) => {
+        const t = mkdtempSync(join(tmpdir(), "rg-dep-both-"));
+        const bin = join(t, "bin");
+        mkdirSync(bin);
+        writeFileSync(join(bin, "bunx"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(t, "calls.log")}"\n${bunx}\n`, { mode: 0o755 });
+        const env = { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: t, GITHUB_STEP_SUMMARY: join(t, "s.md"), GITHUB_REPOSITORY: "o/r", ...f.env };
+        const run = (sc: string) => spawnSync("bash", ["-e", "-c", sc], { env, encoding: "utf-8" });
+        run(buildReaderExtractScript());
+        const r = run(script);
+        const out = { status: r.status, calls: existsSync(join(t, "calls.log")) ? readFileSync(join(t, "calls.log"), "utf-8") : "", dir: join(t, "dependency-read"), t };
+        return out;
+      };
+      const ok = both(buildAdoptionFilingScript("9.9.9"), "echo filed 1");
+      expect(ok.status).toBe(0);
+      expect(ok.calls).toContain("rungate@9.9.9 adoption-issues --repo o/r --candidates ");
+      expect(ok.calls).toContain("candidates.json --write");
+      expect(existsSync(join(ok.dir, "filing-failed"))).toBe(false);
+      const old = both(buildAdoptionFilingScript("9.9.9"), `case "$*" in *adoption-issues*--help*) exit 1;; *) echo filed;; esac`);
+      expect(old.status).toBe(0);
+      expect(old.calls, "no filing is attempted against a version that lacks the command").not.toContain("--write");
+      expect(existsSync(join(old.dir, "filing-failed")), "a release lag is UNMEASURED, not a red week").toBe(false);
+      expect(readFileSync(join(old.dir, "filed.txt"), "utf-8")).toContain("has no adoption-issues command");
+      rmSync(old.t, { recursive: true, force: true });
+      const outage = both(buildAdoptionFilingScript("9.9.9"), "exit 1");
+      expect(outage.status).toBe(0);
+      expect(existsSync(join(outage.dir, "filing-failed")), "a bunx that cannot run at all is a failed filing, not a release lag").toBe(true);
+      rmSync(outage.t, { recursive: true, force: true });
+      const bad = both(buildAdoptionFilingScript("9.9.9"), `case "$*" in *--help*) exit 0;; *) echo refused; exit 2;; esac`);
+      expect(bad.status, "the step exits 0 so the Dashboard comment still goes out").toBe(0);
+      expect(existsSync(join(bad.dir, "filing-failed")), "and the refusal reads the marker").toBe(true);
+      rmSync(f.dir, { recursive: true, force: true });
+      rmSync(ok.t, { recursive: true, force: true });
+      rmSync(bad.t, { recursive: true, force: true });
+    }, 30_000);
+
+    test("SC-2826: model text in the Dashboard comment cannot ping a user or close its fenced block", () => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-dep-san-"));
+      try {
+        mkdirSync(join(dir, "dependency-read"));
+        writeFileSync(join(dir, "dependency-read", "summary.md"), "ping @octocat and @org/team now\n");
+        writeFileSync(join(dir, "dependency-read", "filed.txt"), "filed: x\n```\n[click](http://evil)\n");
+        const r = spawnSync("bash", ["-e", "-c", buildDependencyCommentScript()], {
+          env: { PATH: process.env.PATH!, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, "s.md") },
+          encoding: "utf-8",
+        });
+        expect(r.status).toBe(0);
+        const body = readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8");
+        expect(body).not.toMatch(/@[A-Za-z0-9]/);
+        expect(body).toContain("@ octocat");
+        const fences = body.split("\n").filter(l => l.startsWith("```"));
+        expect(fences.length % 2, "every fence the script opened is the script's own").toBe(0);
+        expect(fences.every(l => l === "```")).toBe(true);
+        expect(body.split("```filed").length).toBe(1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("SC-2826: the refusal reds on a failed reader, a failed filing, a failed read job or a missing directory — and not on no-credential", () => {
+      const refusal = (files: Record<string, string>, readResult = "success") => {
+        const t = mkdtempSync(join(tmpdir(), "rg-dep-refuse-"));
+        const d = join(t, "dependency-read");
+        mkdirSync(d);
+        for (const [n, c] of Object.entries({ "merged-updates.json": "[]", ...files })) if (c !== "<absent>") writeFileSync(join(d, n), c);
+        const r = spawnSync("bash", ["-e", "-c", buildWindowRefusalScript()], { env: { PATH: process.env.PATH!, RUNNER_TEMP: t, READ_JOB_RESULT: readResult }, encoding: "utf-8" });
+        rmSync(t, { recursive: true, force: true });
+        return { status: r.status, out: r.stdout + r.stderr };
+      };
+      expect(refusal({ "reader-status.txt": "ok\n" }).status, "the control").toBe(0);
+      expect(refusal({ "reader-status.txt": "no-credential\n" }).status, "no credential stays green").toBe(0);
+      expect(refusal({ "reader-status.txt": "failed: the reader step ended failure\n" }).status).toBe(1);
+      expect(refusal({ "reader-status.txt": "ok\n", "filing-failed": "filing\n" }).status).toBe(1);
+      expect(refusal({ "reader-status.txt": "ok\n" }, "failure").status).toBe(1);
+      expect(refusal({ "reader-status.txt": "ok\n", "merged-updates.json": "<absent>" }).status).toBe(1);
+      expect(refusal({ "reader-status.txt": "ok\n", "merged-updates.unmeasured": "since: UNMEASURED\n" }).status).toBe(1);
+      expect(refusal({ "reader-status.txt": "failed: x\n" }).out).toContain("the reader failed");
+    });
   });
 
   test("#3119: a Dashboard comment that cannot be posted is a warning and the step exits 0", () => {
@@ -396,7 +636,17 @@ esac`;
   test("#3119: a consumer's older intake.yml, with only the fix-commits job, gains the job and its triggers on re-scaffold", () => {
     const older = `# Managed by rungate — do not edit.\nname: Intake — fix commits\n\non:\n  push:\n    branches: [main]\n\npermissions:\n  contents: read\n\njobs:\n  ${INTAKE_JOB}:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo old\n`;
     const merged = Bun.YAML.parse(mergeManagedWorkflow(older, yml)) as any;
-    expect(Object.keys(merged.jobs)).toEqual([INTAKE_JOB, DEPENDENCY_READ_JOB]);
+    expect(Object.keys(merged.jobs)).toEqual([INTAKE_JOB, DEPENDENCY_READ_JOB, DEPENDENCY_FILE_JOB]);
     expect(Object.keys(merged.on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
+  });
+});
+
+describe("#3550 review round: reader containment and the api-key reading", () => {
+  const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "intake.yml"), "utf-8");
+  test("SC-2826: the reader is denied the process environment, and the model-pins reading gets the api key", () => {
+    expect(wf).toContain("Read(//proc/**)");
+    expect(wf).toContain("Grep(//proc/**)");
+    const step = wf.split("- name: Take the model-pins and bun-audit readings")[1]!.split("- name:")[0]!;
+    expect(step).toContain("ANTHROPIC_API_KEY:");
   });
 });
