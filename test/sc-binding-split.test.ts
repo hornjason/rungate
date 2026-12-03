@@ -694,7 +694,12 @@ const UNCLAIMED_RATCHET = 150;
 // generated conformity test refuses a stale feature manifest, a reading of what
 // an external adapter prints against the file, which no registered pattern
 // expresses; test/feature-manifest-conformity.test.ts names it (2026-12-02).
-const CLAIMED_UNBINDABLE = 246;
+// 247: SC-2804 (#3361) ticked by `sync-sc-status --only SC-2804` — a pull
+// request that removes a brief line runs that brief's evals, and every eval
+// scaffold runs under `claude plugin eval --scaffold`: a reading of a live
+// harness's start state, which no registered pattern expresses;
+// test/eval-scaffold-guard.test.ts names it (2026-12-02).
+const CLAIMED_UNBINDABLE = 247;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
