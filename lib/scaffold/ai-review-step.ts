@@ -9107,9 +9107,9 @@ if [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ]; then
   route="${pendingPayload}"
 elif [ -s "\${${AI_REVIEW_EXECUTION_FILE_VAR}:-}" ]; then
   # A text read of a JSON document, deliberately — see the success branch.
-  # \`"subtype": "success"\` inside a run whose ACTION failed is the action
-  # rejecting a review the CLI completed, which at the pinned SHA is the turn
-  # accounting in base-action/src/run-claude-sdk.ts:244-250.
+  # \`"subtype": "success"\` with \`is_error\` false, inside a run whose ACTION
+  # failed, is the action rejecting a review the CLI completed, which at the
+  # pinned SHA is the turn accounting in base-action/src/run-claude-sdk.ts:244-250.
   #
   # #3240: \`is_error\` is read in the SAME result object as the subtype. The
   # file is flattened to one line, and \`[^{}]*\` between the two keys keeps
