@@ -84,8 +84,14 @@ const run: RunCommand = (cmd, cwd) => {
 
 const recordPath = flag("--record");
 const recordedPath = flag("--recorded");
-if ((argv.includes("--record") && !recordPath) || (argv.includes("--recorded") && !recordedPath)) {
-  throw new Error("--record and --recorded each take a value");
+if (
+  (argv.includes("--record") && (!recordPath || recordPath.startsWith("--"))) ||
+  (argv.includes("--recorded") && (!recordedPath || recordedPath.startsWith("--")))
+) {
+  throw new Error("--record and --recorded each take a file path");
+}
+if (recordPath !== undefined && recordedPath !== undefined) {
+  throw new Error("--record writes a record and --recorded reads one; give one of them");
 }
 if (recordPath !== undefined) {
   // A throw from `localArtifact` (npm failed, no files) is a non-zero exit with
@@ -99,9 +105,26 @@ if (recordPath !== undefined) {
 if (recordPath === undefined) {
   let recorded: PackReading | undefined;
   if (recordedPath !== undefined) {
+    // A malformed record must refuse HERE, once: entries without a hash would read as
+    // every file differing, which is STALE, and STALE deprecates the package.
     const parsed = JSON.parse(readFileSync(recordedPath, "utf8")) as Partial<PackReading>;
-    if (typeof parsed.name !== "string" || typeof parsed.version !== "string" || !Array.isArray(parsed.files) || parsed.files.length === 0) {
-      throw new Error(`${recordedPath} is not a pack record: it needs a name, a version and at least one file`);
+    const wellFormed =
+      typeof parsed.name === "string" &&
+      typeof parsed.version === "string" &&
+      Array.isArray(parsed.files) &&
+      parsed.files.length > 0 &&
+      parsed.files.every(
+        f =>
+          typeof f?.path === "string" &&
+          typeof f?.size === "number" &&
+          typeof f?.sha256 === "string" &&
+          /^[0-9a-f]{64}$/.test(f.sha256),
+      );
+    if (!wellFormed) {
+      throw new Error(`${recordedPath} is not a pack record: it needs a name, a version and files that each have a path, a size and a 64-hex sha256`);
+    }
+    if (pinned !== undefined && parsed.version !== pinned) {
+      throw new Error(`${recordedPath} records version ${parsed.version}, not the ${pinned} being compared`);
     }
     recorded = parsed as PackReading;
   }

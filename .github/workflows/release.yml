@@ -252,6 +252,7 @@ jobs:
       # and a failed publish reads as a clean one, which is this file's whole
       # subject. `tee` and not `>` so the log still appears in the job output.
       - name: Publish
+        id: publish
         run: |
           set -euo pipefail
           npm publish --access public 2>&1 | tee "$RUNNER_TEMP/publish.log"
@@ -317,6 +318,9 @@ jobs:
       # No `continue-on-error`, as for every step in this file.
       - name: Contents — the published tarball is this tree
         id: contents
+        # Runs whenever the publish happened, even when Postflight failed on registry
+        # lag: a package published but never compared would skip the refusal.
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
@@ -337,12 +341,14 @@ jobs:
           exit 1
 
   # CRC-M15 (#3427): a package whose contents are not the tagged tree is marked
-  # unusable, by name. This is the ONLY job that holds an npm credential other
-  # than the OIDC one, and it holds no `id-token`, so it cannot publish.
-  # `NPM_DEPRECATE_TOKEN` is a granular token limited to `npm deprecate` on
-  # `rungate`; it is deliberately not `NPM_TOKEN` or `NODE_AUTH_TOKEN`, which
-  # test/release-guard.test.ts keeps out of this file (npm prefers a token over
-  # OIDC when both are present). It is used here and nowhere else.
+  # unusable, by name. This job holds no `id-token`, so it has no OIDC route to
+  # publish. `NPM_DEPRECATE_TOKEN` is a granular token scoped to the `rungate`
+  # package with read and write, which npm requires for `npm deprecate`: it CAN
+  # publish, so the job runs no repository code (no checkout, no install) and
+  # the token is used here and nowhere else. It is deliberately not `NPM_TOKEN`
+  # or `NODE_AUTH_TOKEN`, which test/release-guard.test.ts keeps out of this
+  # file (npm prefers a token over OIDC when both are present). npm revokes
+  # such a token in January 2027, so this route has an end date.
   # The release job FAILS on a mismatch, so `always()` is what lets this run.
   deprecate:
     needs: release

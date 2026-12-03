@@ -210,7 +210,10 @@ describe("the refusal is run by the release, and refuses by name (partial)", () 
     // Each of these would let a refusal through while the command string stays present.
     expect(step).not.toContain("continue-on-error");
     expect(step).not.toContain("|| true");
-    expect(step).not.toMatch(/^\s*if:/m);
+    // The one condition is that the publish happened: Postflight failing on registry lag
+    // must not skip the comparison. Any other `if:` could skip the refusal.
+    const conditions = [...step.matchAll(/^\s*if:(.*)$/gm)].map(m => m[1].trim());
+    expect(conditions).toEqual(["${{ !cancelled() && steps.publish.outcome == 'success' }}"]);
     // The 20-attempt, 60-second budget: a single attempt with no sleep would fail a good publish.
     expect(step).toContain("for attempt in $(seq 1 20); do");
     expect(step).toMatch(/\n\s+sleep 60\n\s+done\n/);
@@ -336,6 +339,62 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(release).toMatch(/outputs:\s*\n\s+mismatch: \$\{\{ steps\.contents\.outputs\.mismatch \}\}/);
     expect(release).toMatch(/version: \$\{\{ steps\.contents\.outputs\.version \}\}/);
   });
+
+  /** Run the Contents step's own `run:` body under bash, with `bun` replaced by a script that prints `reading`. */
+  function runContents(reading: string) {
+    const body = contentsStep().split(/\n {8}run: \|\n/)[1];
+    expect(body, "the Contents step has no run: block").toBeTruthy();
+    const dir = mkdtempSync(join(tmpdir(), "crc-m15-step-"));
+    made.push(dir);
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "rungate", version: "9.9.9" }));
+    writeFileSync(join(dir, "bin", "bun"), `#!/bin/sh\necho "distribution currency: ${reading}"\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "bin", "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const out = join(dir, "github-output");
+    writeFileSync(out, "");
+    const r = spawnSync("bash", ["-c", body], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, GITHUB_OUTPUT: out, RUNNER_TEMP: dir },
+    });
+    return { status: r.status, output: readFileSync(out, "utf8") };
+  }
+
+  test("the step's own shell: STALE raises mismatch and the version; UNMEASURED raises only the version", () => {
+    const stale = runContents("STALE");
+    expect(stale.status).toBe(1);
+    expect(stale.output).toContain("mismatch=true");
+    expect(stale.output).toContain("version=9.9.9");
+    // The pair varies only the reading: a registry that has not served the tarball yet must never deprecate.
+    const unmeasured = runContents("UNMEASURED");
+    expect(unmeasured.status).toBe(1);
+    expect(unmeasured.output).not.toContain("mismatch");
+    expect(unmeasured.output).toContain("version=9.9.9");
+  });
+
+  test("a record with an entry that has no hash is refused before any comparison", () => {
+    const tree = fixture("badrec", "export const a = 1;\n");
+    made.push(tree);
+    const bad = join(tree, "bad.json");
+    writeFileSync(bad, JSON.stringify({ name: "rungate", version: "1.2.3", files: [{ path: "lib/a.ts" }] }));
+    const r = script(["--project-root", tree, "--version", "1.2.3", "--recorded", bad, "--registry", "http://127.0.0.1:9"]);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("not a pack record");
+    expect(r.out).not.toContain("distribution currency:");
+  }, 60_000);
+
+  test("a record for another version is refused, and --record with --recorded is refused", () => {
+    const tree = fixture("verrec", "export const a = 1;\n");
+    made.push(tree);
+    const rec = join(tree, "rec.json");
+    expect(script(["--project-root", tree, "--record", rec]).status).toBe(0);
+    const wrongVersion = script(["--project-root", tree, "--version", "1.2.4", "--recorded", rec, "--registry", "http://127.0.0.1:9"]);
+    expect(wrongVersion.status).not.toBe(0);
+    expect(wrongVersion.out).toContain("records version 1.2.3");
+    const both = script(["--project-root", tree, "--record", rec, "--recorded", rec]);
+    expect(both.status).not.toBe(0);
+    expect(both.out).toContain("give one of them");
+  }, 60_000);
 
   test("the deprecate job: own job, only on a mismatch, holds no publish credential, token named for its one use", () => {
     const yml = readYml();
