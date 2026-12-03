@@ -52,9 +52,9 @@ import {
   parseGhPrList,
   readPrePrEvidence,
   renderPrePrEvidenceReading,
-  RUN_PROOF_STREAK,
   RUN_PROOF_WINDOW_START,
   recordRunProof,
+  RUN_PROOF_RECORD_CONFIG,
   windowBound,
   windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
@@ -255,8 +255,7 @@ if (args.record) {
   const done = recordRunProof({
     reading,
     page,
-    start: RUN_PROOF_WINDOW_START,
-    streak: RUN_PROOF_STREAK,
+    ...RUN_PROOF_RECORD_CONFIG,
     // A reading is a dated observation; the day is the day it was taken.
     date: localCalendarDay(),
     specText: readFileSync(join(specsDir, RUN_PROOF_SPEC), "utf8"),

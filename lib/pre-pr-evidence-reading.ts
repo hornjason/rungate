@@ -420,6 +420,13 @@ export function runProofWriteRefusal(
     : `${id}'s block already carries a proved-by or waiver line, so a run proof would not be written; remove it first, or tick it by hand`;
 }
 
+/**
+ * What the script hands recordRunProof for the window and the streak. One
+ * object in lib/, so the script spreads it rather than naming two constants,
+ * and a test reads the object the script uses.
+ */
+export const RUN_PROOF_RECORD_CONFIG = { start: RUN_PROOF_WINDOW_START, streak: RUN_PROOF_STREAK } as const;
+
 export type RunProofRecording = { readonly proof: string } | { readonly refusal: string };
 
 /**

@@ -26,6 +26,7 @@ import {
   RUN_PROOF_STREAK,
   RUN_PROOF_WINDOW_START,
   recordRunProof,
+  RUN_PROOF_RECORD_CONFIG,
   runProofRefusal,
   runProofWriteRefusal,
   runProofText,
@@ -647,6 +648,13 @@ describe("the run proof recorder (ADR-046)", () => {
       expect(RUN_PROOF_WINDOW_START).toBe(RELEASE_REACHED_CI[pinned!]!);
       expect(windowStartRefusal(RUN_PROOF_WINDOW_START)).toBeNull();
     }
+  });
+
+  test("the config the script spreads into recordRunProof is the pinned streak and window start, and the script spreads it", () => {
+    expect(RUN_PROOF_RECORD_CONFIG).toEqual({ start: RUN_PROOF_WINDOW_START, streak: RUN_PROOF_STREAK });
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "utf8");
+    expect(src.match(/\.\.\.RUN_PROOF_RECORD_CONFIG,/g)?.length).toBe(1);
+    expect(src).not.toMatch(/\bstreak:\s/);
   });
 
   test("the script refuses --record while the check is not in CI, before it fetches anything", () => {
