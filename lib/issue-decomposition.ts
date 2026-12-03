@@ -821,7 +821,7 @@ export function decomposedBody(
  * section's extent cannot be told. Import-free like the rest of this module:
  * the fence reader is the one shared import (`lib/markdown-fence.ts`).
  */
-function findFilesSection(body: string): { lines: string[]; start: number; end: number } | null {
+function findFilesSection(body: string): { lines: string[]; roles: string[]; start: number; end: number } | null {
   const lines = body.split("\n");
   // The shared fence reader (#2130); a CR is stripped for the read only.
   const { roles, unclosedAt } = readFences(lines.map(l => l.replace(/\r$/, "")));
@@ -840,7 +840,7 @@ function findFilesSection(body: string): { lines: string[]; start: number; end: 
     }
   }
   if (start < 0) return null;
-  return { lines, start, end };
+  return { lines, roles: roles.map(String), start, end };
 }
 
 const FILES_ITEM = /^\s*[-*]\s+`([^`]+)`\s*$/;
@@ -855,8 +855,10 @@ export function filesSectionItems(body: string): string[] | null {
   const sec = findFilesSection(body);
   if (sec === null) return null;
   const out: string[] = [];
-  for (const line of sec.lines.slice(sec.start + 1, sec.end)) {
-    const m = FILES_ITEM.exec(line.replace(/\r$/, ""));
+  for (let i = sec.start + 1; i < sec.end; i++) {
+    // A line inside a fenced block is an example, not a declared file.
+    if (sec.roles[i] !== "prose") continue;
+    const m = FILES_ITEM.exec(sec.lines[i]!.replace(/\r$/, ""));
     if (m !== null) out.push(m[1]!);
   }
   return out;
@@ -873,7 +875,9 @@ export function rewriteFilesSection(body: string, files: readonly string[]): str
   const sec = findFilesSection(body);
   if (sec === null) return null;
   const eol = body.includes("\r\n") ? "\r" : "";
-  const kept = sec.lines.slice(sec.start + 1, sec.end).filter(l => l.trim() !== "" && !FILES_ITEM.test(l.replace(/\r$/, "")));
+  // Fenced lines (the fence markers too) are kept verbatim, whatever they look like.
+  const kept = sec.lines.slice(sec.start + 1, sec.end).filter((l, j) =>
+    sec.roles[sec.start + 1 + j] !== "prose" || (l.trim() !== "" && !FILES_ITEM.test(l.replace(/\r$/, ""))));
   const list = files.map(f => `- \`${f}\`${eol}`);
   const prose = kept.length === 0 ? [] : [...kept, eol];
   return [...sec.lines.slice(0, sec.start + 1), eol, ...list, eol, ...prose, ...sec.lines.slice(sec.end)].join("\n");

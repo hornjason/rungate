@@ -32,6 +32,7 @@ import {
   PLANNED_ISSUE_FOOTER,
   adrPlacement,
   rewriteFilesSection,
+  filesSectionItems,
   adrStatus,
   adrStatusRefusal,
   isAdrDocument,
@@ -2522,6 +2523,14 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
     const outside = (b: string) => b.replace(/## Files this will change\n[\s\S]*?(?=\n## )/, "");
     expect(outside(next)).toBe(outside(body));
     expect(readFilesOf(next)).toEqual(["lib/new.ts", "test/new.test.ts"]);
+  });
+
+  test("rewriteFilesSection keeps a fenced example inside the Files section, and filesSectionItems does not count it (#3488)", () => {
+    const body = "## Files this will change\n\n- `x/old.ts`\n\n```md\n- `docs/example.md`\n\n```\n\n## Next\n\ny\n";
+    expect(filesSectionItems(body)).toEqual(["x/old.ts"]);
+    const next = rewriteFilesSection(body, ["a/b.ts"])!;
+    expect(next).toContain("```md\n- `docs/example.md`\n\n```");
+    expect(filesSectionItems(next)).toEqual(["a/b.ts"]);
   });
 
   test("rewriteFilesSection finds no section in a body without one, and ignores a fenced copy of the heading", () => {
