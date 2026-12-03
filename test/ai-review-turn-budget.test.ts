@@ -576,6 +576,19 @@ describe("#3240: a success result with is_error:true does not blame the turn bud
     },
   );
 
+  test("is_error before subtype, and a nested object between the keys, still reach the is_error route", () => {
+    for (const exec of [
+      JSON.stringify([{ type: "result", is_error: true, subtype: "success", num_turns: 3 }]),
+      JSON.stringify([{ type: "result", subtype: "success", usage: { input_tokens: 1 }, is_error: true, num_turns: 3 }]),
+      JSON.stringify([{ type: "result", is_error: true, usage: { input_tokens: 1 }, subtype: "success" }]),
+    ]) {
+      const out = run(exec);
+      expect(out, exec).not.toContain(REJECTED_MARKER);
+      expect(out, exec).not.toContain("max-turns");
+      expect(out, exec).toContain("is_error");
+    }
+  });
+
   test("an is_error:true on a tool result elsewhere in the file does not stand for the result's own", () => {
     const out = run(
       JSON.stringify(
