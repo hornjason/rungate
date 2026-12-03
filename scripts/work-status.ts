@@ -826,6 +826,7 @@ for (const line of markerLines(readyNow)) console.log(line);
 // depth rule budgeted for workable items. Reporting `1` on a column holding
 // two cards is how the lane ran dry without the number moving.
 const readyUnseen = unseenByLane.get("Ready") ?? 0;
+view.readyNotShown = readyUnseen;
 if (readyUnseen > 0) {
   console.log(
     `\n  NOT SHOWN: ${readyUnseen} card(s) in Ready ${readyUnseen === 1 ? "is" : "are"} not an issue — ` +
@@ -1124,13 +1125,14 @@ export const EXIT_READY_UNMEASURED = 4;
 // `--json` (#3188): the object goes to stdout before the gate can exit, so a
 // refused or UNMEASURED lane still hands a coordinator its data; the gate's
 // own message goes to stderr, and the exit code is unchanged.
+const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
+view.readyGate = refusal?.verdict ?? "OK";
 if (JSON_MODE) {
   // Awaited: the gate below may `process.exit`, and Bun truncates piped
   // stdout at 64 KB when it exits right after an unawaited large write.
   await Bun.write(Bun.stdout, statusJson(view) + "\n");
   console.log = console.error;
 }
-const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 if (refusal?.verdict === "REFUSE") {
   console.log(
     `\n  REFUSING: Ready is ${refusal.count} of ${refusal.against} — ${refusal.why}\n` +

@@ -62,7 +62,7 @@ describe("#3188: --json and the text view render from one object", () => {
       { name: "Phase 1", open: 4, claimed: 1, blocked: 2, startable: 1, done: 2, dropped: 1 },
     ]);
     expect(milestoneViewLines(v).length).toBe(1 + json.milestones.length);
-    expect(json.plan).toEqual({ status: "READ", goal: "ship it", next: "B" });
+    expect(json.plan).toEqual({ status: "READ", goal: "ship it", goalUnmeasured: null, next: "B" });
   });
 
   test("dropping a Ready row from the shared object changes both views", () => {
@@ -84,7 +84,24 @@ describe("#3188: --json and the text view render from one object", () => {
 
   test("a plan that could not be read says so, never an empty plan", () => {
     const p = planView({ kind: "UNMEASURED", why: "absent" }, { kind: "UNMEASURED", why: "absent" });
-    expect(p).toEqual({ status: "UNMEASURED", goal: null, next: null });
+    expect(p).toEqual({ status: "UNMEASURED", goal: null, goalUnmeasured: "absent", next: null });
+  });
+
+  test("a READ plan with an unmeasured goal keeps the reason (round 1)", () => {
+    const p = planView(
+      { kind: "UNMEASURED", why: "goal has no statement" },
+      { kind: "READ", next: "B", blocked: null, open: [], retrosOwed: [] },
+    );
+    expect(p).toEqual({ status: "READ", goal: null, goalUnmeasured: "goal has no statement", next: "B" });
+  });
+
+  test("the JSON carries the Ready cards it omits and the gate verdict (round 1)", () => {
+    const v = newStatusView();
+    v.readyNotShown = 1;
+    v.readyGate = "REFUSE";
+    const j = JSON.parse(statusJson(v));
+    expect(j.readyNotShown).toBe(1);
+    expect(j.readyGate).toBe("REFUSE");
   });
 });
 
@@ -102,7 +119,7 @@ describe("#3188: the script renders each section from the object, and prints JSO
 
   test("the JSON is written before the Ready gate can exit, and the gate's exit constants are untouched", () => {
     const json = src.indexOf("statusJson(view)");
-    const gate = src.indexOf("const refusal = readyRefusal(");
+    const gate = src.indexOf("if (refusal?.verdict === \"REFUSE\")");
     expect(json).toBeGreaterThan(0);
     expect(json).toBeLessThan(gate);
     expect(src.split("export const EXIT_READY_SHORT = 3;").length - 1).toBe(1);

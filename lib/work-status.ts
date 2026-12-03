@@ -949,12 +949,37 @@ export type StatusView = {
     done: number;
     dropped: number;
   }[];
-  /** `goal` is null when the plan could not be read; `status` says why not. */
-  plan: { status: "READ" | "UNWRITTEN" | "UNMEASURED"; goal: string | null; next: string | null };
+  /**
+   * Ready cards that are not issues (drafts, pull requests) and so are absent
+   * from `ready`: a short `ready` list is not a short lane without this.
+   */
+  readyNotShown: number;
+  /**
+   * The Ready gate's verdict, the one the exit code carries: OK, REFUSE (exit
+   * 3) or UNMEASURED (exit 4). When it is not OK, `ready` may be partial.
+   */
+  readyGate: "OK" | "REFUSE" | "UNMEASURED" | null;
+  /**
+   * `goal` is null when the goal could not be read; `goalUnmeasured` then says
+   * why (null when the goal was read), whatever `status` is.
+   */
+  plan: {
+    status: "READ" | "UNWRITTEN" | "UNMEASURED";
+    goal: string | null;
+    goalUnmeasured: string | null;
+    next: string | null;
+  };
 };
 
 export function newStatusView(): StatusView {
-  return { ready: [], pullRequests: [], milestones: [], plan: { status: "UNMEASURED", goal: null, next: null } };
+  return {
+    ready: [],
+    readyNotShown: 0,
+    readyGate: null,
+    pullRequests: [],
+    milestones: [],
+    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: null, next: null },
+  };
 }
 
 export function milestoneViewRows(rollup: readonly MilestoneRow[]): StatusView["milestones"] {
@@ -973,6 +998,7 @@ export function planView(goal: GoalReading, ladder: LadderReport): StatusView["p
   return {
     status: ladder.kind,
     goal: goal.kind === "READ" ? goal.statement : null,
+    goalUnmeasured: goal.kind === "UNMEASURED" ? goal.why : null,
     next: ladder.kind === "READ" ? ladder.next : null,
   };
 }
