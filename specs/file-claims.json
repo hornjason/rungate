@@ -1247,6 +1247,19 @@
       "issue": 3204
     },
     {
+      "owner": "w/3449-rg-w162",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "lib/github.ts",
+        "scripts/github-op.ts",
+        "test/issue-filing-gate.test.ts",
+        "test/github-op.test.ts",
+        "test/github-create-gated.test.ts",
+        "specs/sc-reservations.json"
+      ],
+      "issue": 3449
+    },
+    {
       "owner": "w/3273-rg-w165",
       "paths": [
         "lib/scaffold/ai-review-step.ts",

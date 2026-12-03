@@ -363,11 +363,14 @@ export function injectEnvironmentSection(root: string, actions: string[]): void 
 
   const lines: string[] = [];
   if (harness.dev) {
-    lines.push("**Dev:**");
-    if (harness.dev.start) lines.push(`- Start: \`${harness.dev.start}\``);
-    if (harness.dev.apiBase) lines.push(`- API: ${harness.dev.apiBase}`);
-    if (harness.dev.uiBase) lines.push(`- UI: ${harness.dev.uiBase}`);
-    if (harness.dev.testCmd) lines.push(`- Test: \`${harness.dev.testCmd}\``);
+    // #3154: a `dev` block that only carries `agentTestCmd` (rungate's own)
+    // has no server to describe; a header with nothing under it is noise.
+    const devLines: string[] = [];
+    if (harness.dev.start) devLines.push(`- Start: \`${harness.dev.start}\``);
+    if (harness.dev.apiBase) devLines.push(`- API: ${harness.dev.apiBase}`);
+    if (harness.dev.uiBase) devLines.push(`- UI: ${harness.dev.uiBase}`);
+    if (harness.dev.testCmd) devLines.push(`- Test: \`${harness.dev.testCmd}\``);
+    if (devLines.length > 0) lines.push("**Dev:**", ...devLines);
   }
   if (harness.prod) {
     const prodLines: string[] = [];
