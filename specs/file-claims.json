@@ -1692,15 +1692,6 @@
       "issue": 3536
     },
     {
-      "owner": "w/3368-rg-w259-fix",
-      "paths": [
-        ".github/workflows/release.yml",
-        ".github/workflows/release-rehearsal.yml",
-        "test/release-guard.test.ts"
-      ],
-      "issue": 3568
-    },
-    {
       "owner": "w/3119-rg-w224",
       "paths": [
         "lib/scaffold/intake-workflow.ts",
@@ -1716,6 +1707,16 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3119
+    },
+    {
+      "owner": "w/3368-rg-w259-fix",
+      "paths": [
+        ".github/workflows/release.yml",
+        ".github/workflows/release-rehearsal.yml",
+        ".github/workflows/suite-flake.yml",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3568
     }
   ]
 }
