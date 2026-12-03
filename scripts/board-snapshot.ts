@@ -490,6 +490,16 @@ export function readPlacedFiles(
         continue;
       }
       const issue = candidates[0]!;
+      // `declaredFiles` keeps only a path-shaped word (a `/` and an extension),
+      // so a row naming `AGENTS.md` or `package.json` cannot be compared on
+      // either side: UNREAD, never a match.
+      const unshaped = r.files.some(
+        f => declaredFiles(`${filesHeading}\n\n- \`${f}\`\n`).length === 0,
+      );
+      if (unshaped) {
+        out.push({ issue: issue.number, outcome: r.outcome, adr: p.path, rowFiles: [...r.files], issueFiles: null });
+        continue;
+      }
       // BOTH sides go through `declaredFiles`, the decider that reads an
       // issue's list. It keeps only a path-shaped word (a `/` and an
       // extension), so a row's `AGENTS.md` would otherwise differ from an

@@ -2296,7 +2296,7 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
       });
     });
 
-    test("a row's slash-less file is compared the way the issue's list is read, so it is no false drift", async () => {
+    test("a row's slash-less file cannot be compared on either side, so its issue is UNREAD and the reading is unmeasured, never met", async () => {
       await withSpecsDir(async (dir, at) => {
         writeBoardConfig(dir, BOARD);
         declareFirstBeforeSecond(dir);
@@ -2305,8 +2305,8 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
         const issues = [iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "serves SC-9001\n\n" + filesBody("lib/a.ts", "AGENTS.md") })];
         const { gh } = spy(CONFORMANT_LIVE, { issues });
         const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir], gh);
-        expect(snap.placedFiles?.[0]?.rowFiles).toEqual(snap.placedFiles?.[0]?.issueFiles!);
-        expect(takeReading(READINGS.find(r => r.name === "files-drift")!, snap as unknown as BoardSnapshot).status).toBe("met");
+        expect(snap.placedFiles?.[0]?.issueFiles).toBeNull();
+        expect(takeReading(READINGS.find(r => r.name === "files-drift")!, snap as unknown as BoardSnapshot).status).toBe("unmeasured");
       });
     });
 

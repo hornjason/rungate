@@ -1062,11 +1062,14 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
   for (const r of afterRows) {
     const earlier = wasByOutcome.get(r.outcome);
     if (earlier === undefined || sameFileSet(earlier.files, r.files)) continue;
-    // A row whose Milestone or Blocked-by changed with its Files stays `grew`:
-    // only a Files-only edit is a pure amendment.
+    // A row whose Criterion, Milestone, Blocked-by or Blocks changed with its
+    // Files stays `grew`: only a Files-only edit is a pure amendment.
+    const setKey = (a: readonly string[] | undefined) => [...(a ?? [])].sort().join("\n");
     if (
+      earlier.criterion !== r.criterion ||
       earlier.milestone !== r.milestone ||
-      [...earlier.blockedBy].sort().join("\n") !== [...r.blockedBy].sort().join("\n")
+      setKey(earlier.blockedBy) !== setKey(r.blockedBy) ||
+      setKey(earlier.blocks) !== setKey(r.blocks)
     ) continue;
     amended.push({ criterion: r.criterion, outcome: r.outcome, was: [...earlier.files], now: [...r.files] });
     amendedLines.push((afterLines[r.line - 1] ?? "").trim());

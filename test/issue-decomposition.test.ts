@@ -2382,6 +2382,19 @@ describe("#2951: adrPlacement reports a changed Files cell as its own kind", () 
     expect(p.amended?.map(a => a.criterion)).toEqual(["SC-9951"]);
   });
 
+  test("a Files edit with a Criterion or Blocks edit on the same line stays `grew`", () => {
+    const before = doc(row("`lib/a.ts`"));
+    const crit = adrPlacement(before, doc(row("`lib/a.ts`, `lib/b.ts`").replace("SC-9951", "SC-9952")));
+    expect(crit.kind).toBe("grew");
+    expect(crit.amended).toBeUndefined();
+    const blocksHead = [HEAD[0]!.replace(/\|\s*$/, "| Blocks |"), HEAD[1]! + "---|", ];
+    const withBlocks = (files: string, blocks: string) =>
+      `---\nstatus: accepted\n---\n\n# ADR\n\n## Decomposition\n\n${[...blocksHead, row(files).replace(/\|\s*$/, `| ${blocks} |`)].join("\n")}\n`;
+    const b = adrPlacement(withBlocks("`lib/a.ts`", "#12"), withBlocks("`lib/a.ts`, `lib/b.ts`", "#13"));
+    expect(b.kind).toBe("grew");
+    expect(b.amended).toBeUndefined();
+  });
+
   test("an edit to another cell stays `grew` with no rows, as before, and reports no amendment", () => {
     const before = doc(row("`lib/a.ts`"));
     const after = before.replace("| — | — |", "| Phase 2 | — |");
