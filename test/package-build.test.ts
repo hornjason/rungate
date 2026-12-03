@@ -134,6 +134,13 @@ describe("buildPackage", () => {
     expect(() => buildPackage(dead, TABLE, "p", out())).toThrow(/non-literal specifier/);
   });
 
+  test("an optional call and a literal require beside a live non-literal one both refuse", () => {
+    const opt = miniRepo({ yBody: 'const m = require?.(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(opt, TABLE, "p", out())).toThrow(/non-literal specifier/);
+    const beside = miniRepo({ yBody: 'export const z = require("path").sep;\nconst m = require(modulePath);\nexport const y = m;\n' });
+    expect(() => buildPackage(beside, TABLE, "p", out())).toThrow(/non-literal specifier/);
+  });
+
   test("a relative output directory builds, as an absolute one does", () => {
     const root = miniRepo();
     const abs = out();
