@@ -58,7 +58,7 @@ This ADR writes three criteria in `specs/SPEC-TO-BOARD-PIPELINE-SPEC.md`, which 
 
 ## Decomposition
 
-This pull request carries the ADR, its three criteria and their reservation, and closes #3434, the issue it was filed under (AGENTS.md rule 9, step 1 exemption). It has no table, so on merge `adr-accepted.yml` places nothing from the ADR; the three criteria are placed by their own `placement:` lines, and until their issues are filed the board's criterion-coverage reading will name them as uncovered, which is expected and clears when the DA files the implementation issues.
+This pull request carries the ADR, its three criteria and their reservation, and closes #3434, the issue it was filed under (AGENTS.md rule 9, step 1 exemption). It has no table, so on merge `adr-accepted.yml` places nothing from the ADR; the three criteria are placed by their own `placement:` lines, and they are covered from the day this pull request opens by #3511, one recovery issue naming all three, so the board's criterion-coverage reading never goes short on them and no open pull request's `test` goes red on merge. #3511 stays open until the DA has filed the implementation issues that name the criteria, and only then closes as superseded; closing it first would reopen the gap.
 
 After the merge the work is these issues, each naming its files, none above nine (AGENTS.md rules 2 and 3), filed by the DA in this order:
 
