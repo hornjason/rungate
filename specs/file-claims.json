@@ -1045,6 +1045,15 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3272-rg-w148",
+      "paths": [
+        "evals/ai-review-control/run.ts",
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/README.md"
+      ],
+      "issue": 3272
     }
   ]
 }
