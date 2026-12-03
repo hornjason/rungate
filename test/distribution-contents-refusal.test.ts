@@ -419,7 +419,7 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(code).not.toContain("NODE_AUTH_TOKEN");
     expect(code).not.toContain("secrets.NPM_TOKEN");
   });
-  // CRC-M15 (#3491): the deprecate path had never touched the live registry and its token's
+  // For #3491 (criterion CRC-M15 stays unticked): the deprecate path had never touched the live registry and its token's
   // auth was never probed. The probe is a button, not a gate, and its write re-sends what is there.
   test("the deprecate probe: dispatch-only, the same token and call as the deprecate job, re-sending the existing message", () => {
     const probe = readFileSync(join(ROOT, ".github", "workflows", "deprecate-probe.yml"), "utf8");
