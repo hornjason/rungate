@@ -1911,6 +1911,19 @@
       "issue": 3488
     },
     {
+      "owner": "w/3567-rg-w275",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-jury.ts",
+        "lib/issue-filing-gate.ts",
+        "test/ai-review-identifier-precheck.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 3567
+    },
+    {
       "owner": "w/3368-rg-w274",
       "paths": [
         "package.json",
@@ -1962,6 +1975,13 @@
         "docs/adr/ADR-036-flow.html"
       ],
       "issue": 3290
+    },
+    {
+      "owner": "w/3311-rg-w286",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3311
     }
   ]
 }

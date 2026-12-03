@@ -553,11 +553,14 @@ export function juryLedgerRow(
 }
 
 /**
- * CRC-B4's deciding half (#3546): one would-be demotion, as a ledger row. The finding still blocks; nothing is demoted.
+ * CRC-B4's deciding half (#3546): one identifier reading, as a ledger row. Ledger-only (#3567 re-scope): nothing is demoted on it, the finding still blocks, and `existenceClaim` records the reviewer's own mark.
  *
  * The two mechanical readings are written as the two votes of a group of two,
  * both `real: false`, so the row reads under the same `demotionReading` the
  * model ballot will use and a later threshold needs no second vocabulary. The
+ * ballot here is the two mechanical readings, so `real: false` twice is what a
+ * demotion WOULD read; `identifierDemotion.demoted` is the decision, false until
+ * the verifier ballot is built (#3567). The
  * identifier, head, base and both counts are first-class on the row
  * (`identifierDemotion`), written now: a re-run would read a different tree.
  */
@@ -586,13 +589,17 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
     symptomHash: symptomHash(finding),
     category: classifyCategory(finding),
     severity: null,
-    // The finding still blocks and keeps its thread (#3546, decided
-    // 2026-12-03), so it is not a DROP: the row records a reading, not a decision.
+    // Not a DROP in either case: the row records the two readings, and
+    // `identifierDemotion.demoted` says whether the finding was demoted on them
+    // (#3567) or kept blocking and kept its thread (#3546, decided 2026-12-03).
     disposition: "COMMENT",
     refusal: null,
-    // It reached a reader (the finding still blocks and keeps its thread), so
-    // `emitted` and `withheldBy` read as for any finding that did; the
-    // `identifierDemotion` field below is what marks the row.
+    // `emitted` and `withheldBy` stay as for a finding that reached a reader:
+    // a demoted finding is still in the reported list and the annotation, and
+    // `withheldBy` is a closed vocabulary with no reason for it (the invariant
+    // is `withheldBy === null` exactly when `emitted`). It opens no thread, and
+    // only `identifierDemotion.demoted` says so; a reader counting `emitted`
+    // as threads opened must read that field too.
     emitted: true,
     withheldBy: null,
     jury: {
@@ -617,6 +624,8 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
       base: demotion.base,
       headCounts: demotion.headCounts,
       baseCounts: demotion.baseCounts,
+      existenceClaim: demotion.existenceClaim,
+      demoted: false, // #3567 re-scope: no identifier reading demotes; the verifier ballot is a successor
     },
   };
 }
@@ -631,7 +640,7 @@ export function recordIdentifierDemotions(demotions: readonly IdentifierDemotion
   return unwritten === 0
     ? []
     : [
-        `${unwritten} of ${demotions.length} would-be identifier demotion(s) could not be appended to the finding ledger, so ` +
+        `${unwritten} of ${demotions.length} identifier reading(s) could not be appended to the finding ledger, so ` +
           `they are UNMEASURED for every later threshold. The verdict is unchanged: a record that cannot be written must ` +
           `not change what it records`,
       ];

@@ -865,6 +865,7 @@ describe("#1225: the harmful-change count, and the field it is read from", () =>
     expect(Object.keys(AI_REVIEW_FINDING_FIELDS).sort()).toEqual([
       "citedIdentifiers",
       "defectClass",
+      "existenceClaim",
       "failureScenario",
       "file",
       "line",
