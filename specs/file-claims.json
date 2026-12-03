@@ -1067,6 +1067,22 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3057-rg-w151",
+      "paths": [
+        "package.json",
+        "bun.lock",
+        "gates/schema.ts",
+        "gates/orchestrator.ts",
+        "gates/orchestrator.test.ts",
+        "lib/config-loader.ts",
+        "lib/feature-manifest.ts",
+        "lib/rungate-schema.ts",
+        "scripts/resolve-config.ts",
+        "test/config-access-adoption.test.ts"
+      ],
+      "issue": 3057
     }
   ]
 }
