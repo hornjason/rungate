@@ -1250,6 +1250,14 @@
       "issue": 3204
     },
     {
+      "owner": "w/3471-rg-w159",
+      "paths": [
+        "scripts/worktree-census.ts",
+        "test/worktree-census.test.ts"
+      ],
+      "issue": 3471
+    },
+    {
       "owner": "w/3449-rg-w162",
       "paths": [
         "lib/issue-filing-gate.ts",
