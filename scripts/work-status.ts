@@ -6,14 +6,16 @@
  *
  * **GitHub owns the state of work.** Whether an issue is open, what blocks it,
  * who claimed it, which pull request touches it, what column it sits in. Every
- * one of those is fetched here and none is cached.
+ * one of those is asked of GitHub on every run, conditionally: an unchanged
+ * answer (304) returns the copy kept under ~/.rungate/etag-cache/, which holds
+ * issue, pull-request, comment and blocker pages, never a reading kept by hand.
  *
  * **`project-state.json` owns the plan** — AGENTS.md rule 10, the one place a
  * done-condition lives. Its `stages` are read on every run (#1984) and
  * nothing about them is restated here.
  *
- * Read-only against the repo and GitHub. Its one write is the blocker ETag
- * cache under ~/.rungate/etag-cache/ (#3447); where that is unwritable every
+ * Read-only against the repo and GitHub. Its one write is that ETag cache
+ * (#3447, #3547), one file per repository; where it is unwritable every
  * read is simply unconditional.
  */
 import { assertTokenMayReach, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
