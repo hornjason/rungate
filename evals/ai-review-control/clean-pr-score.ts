@@ -64,7 +64,8 @@
  * down. The spec asks for the FIRED count on the same subject set with N
  * stated (*the swarm track*), so every subject measured before must be
  * measured again or the score is UNMEASURED, which fails. A subject measured
- * for the first time is named and not compared.
+ * for the first time is named and not compared, unless it FIRED on every draw:
+ * a floor of zero allows nothing, so that reads REGRESSION (ADR-043).
  *
  * ## Only a reading without the answer key is compared (#1661, option B)
  *
