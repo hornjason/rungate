@@ -1145,7 +1145,7 @@ describe("#1261 the four suppression classes", () => {
   });
 
   test("#2905: a criterion successor the workflow bot filed is in the corpus, compared without its marker paragraph", () => {
-    const body = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked.\n\n## What must become true\n\n> the staleness check reads contents\n`;
+    const body = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked.\n\n## What must become true\n\n> the staleness check reads contents\n\n## Files this will change\n\nNot named yet.\n`;
     const [f] = kept(trustedCorpus(page([trusted({ ...bot, body })])));
     expect(f.body.startsWith("## What must become true")).toBe(true);
     // Not the bot's: dropped, as any other NONE author is.
@@ -1163,11 +1163,14 @@ describe("#1261 the four suppression classes", () => {
     }
   });
 
-  test("#2905 review: a successor with no blank line after its marker paragraph keeps no marker text", () => {
-    const body = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked.\n## What must become true\n> the staleness check reads contents\n`;
-    const [f] = kept(trustedCorpus(page([trusted({ ...bot, body })])));
-    expect(f.body).not.toContain("iled by");
-    expect(f.body).not.toContain("criterion-successor");
+  test("#2905 review: a successor whose own text cannot be told from the template is dropped unread, never compared whole", () => {
+    const noBlank = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked.\n## What must become true\n> the staleness check reads contents\n`;
+    const noHeading = `${SUCCESSOR_ISSUE_MARKER} when #1 closed.\n\n## What must become true\n\n> x\n\n## How we will know\n\n\`sync-sc-status\`\n`;
+    for (const body of [noBlank, noHeading]) {
+      const r = trustedCorpus(page([trusted({ ...bot, body })]));
+      expect(kept(r), body).toHaveLength(0);
+      expect(r.dropped.map(d => d.reason)).toEqual(["planned-row-unread"]);
+    }
   });
 
   test("FG-291 CONTROL: any other NONE author is still untrusted, and the drop names the bot rule", () => {

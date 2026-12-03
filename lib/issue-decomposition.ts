@@ -1099,10 +1099,10 @@ export function adrPlacement(before: string | null, after: string): AdrPlacement
 export const SUCCESSOR_ISSUE_MARKER = "Filed by `rungate criterion-successor`";
 
 /**
- * Whose issue's text may suppress a filing, and whose close counts: THE one
- * decider of those two (#2905). `scripts/status-view.ts`'s `trustedAuthor` answers
- * a different question, which issue is the pinned status view, and keeps its own
- * rule. Three readers used to keep three rules; `trustedAuthor` in `lib/issue-filing-gate.ts` (what may suppress
+ * Whose issue's text may suppress a filing, and whose close counts: the decider
+ * of those two only (#2905). Other readers keep their own rules for their own
+ * questions (`scripts/status-view.ts`, `scripts/criterion-successor.ts`,
+ * `lib/consumer-triage.ts`); this is not a claim that they agree. Three readers used to keep three rules; `trustedAuthor` in `lib/issue-filing-gate.ts` (what may suppress
  * a filing), `closedIssueCounts` below (what a close counts for, in the plan
  * and in the filing cap) and a bare association list. They all call this.
  *

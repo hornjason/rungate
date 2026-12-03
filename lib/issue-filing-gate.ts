@@ -168,15 +168,17 @@ const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
 /**
  * What a criterion successor supplied: its text after the marker paragraph and
  * before the template sections every successor shares, line endings read as
- * `readPlannedIssue` reads them (review of #3503).
+ * `readPlannedIssue` reads them. `null` when that text cannot be told from the
+ * template (no blank line after the marker paragraph, or no files heading): as
+ * for a planned row, such a body is reported unread and never compared whole.
  */
-function successorRow(body: string): string {
+function successorRow(body: string): string | null {
   const text = body.replace(/\r\n?/g, "\n");
   const blank = text.indexOf("\n\n");
-  const afterMarker = blank < 0 ? "" : text.slice(blank + 2);
-  const lines = afterMarker.split("\n");
+  if (blank < 0) return null;
+  const lines = text.slice(blank + 2).split("\n");
   const at = lines.findIndex((l) => l.trim() === FILES_HEADING);
-  return at < 0 ? afterMarker : lines.slice(0, at).join("\n");
+  return at < 0 ? null : lines.slice(0, at).join("\n");
 }
 
 /**
@@ -3622,12 +3624,17 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
     // A successor opens with the same marker paragraph as every other (#2905),
     // as a planned issue shares its template: compared on the text after it, so
     // two successors do not read as duplicates on their boilerplate.
-    const body =
-      planned.kind === "planned"
-        ? planned.row
-        : issue.body.startsWith(SUCCESSOR_ISSUE_MARKER)
-          ? successorRow(issue.body)
-          : issue.body;
+    const successor = planned.kind === "unplanned" && issue.body.startsWith(SUCCESSOR_ISSUE_MARKER);
+    const row = successor ? successorRow(issue.body) : null;
+    if (successor && row === null) {
+      dropped.push({
+        id,
+        reason: "planned-row-unread",
+        detail: "a criterion successor whose own text cannot be told from the template every successor shares, so it is not compared",
+      });
+      continue;
+    }
+    const body = planned.kind === "planned" ? planned.row : (row ?? issue.body);
     const finding: Finding = { id, title: issue.title, body };
     if (!withinKeyCap(finding)) {
       dropped.push({
