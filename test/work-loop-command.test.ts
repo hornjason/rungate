@@ -21,7 +21,10 @@ import { DOES_NOT_COMPLETE } from "../lib/closing-reference-audit";
 import { ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, DRY_RUN_COMMAND_PATH, processFiles, WORK_LOOP_COMMAND_PATH } from "../lib/scaffold/process-files";
 import { runScaffoldWriteSteps, writeProcessFiles } from "../lib/scaffold/write-steps";
 import { structuralCut } from "../lib/source-slice";
-import { testCommandDecision } from "../lib/test-command";
+import { generateAgentsMd } from "../lib/generators/agents-md";
+import type { ProjectScan } from "../lib/generators/types";
+import { scanProject } from "../lib/scanner";
+import { agentTestCommand, testCommandDecision, testRule } from "../lib/test-command";
 
 const ROOT = join(import.meta.dir, "..");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")) as { files: string[] };
@@ -75,7 +78,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
         "--add-assignee @me",
         "git worktree add",
         "origin/HEAD",
-        "the test command in AGENTS.md's Rules section",
+        "the full test suite (",
         "Fixes #",
         "bunx rungate verify-merge-ref --pr",
         "--match-head-commit",
@@ -92,14 +95,15 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
     }
   });
 
-  // #3285: the loop carried its own copy of dev.testCmd while the Rules line
-  // names dev.agentTestCmd when set, so one case had two commands. The loop
-  // defers to the Rules line and names no test command of its own.
-  test("the test step defers to the Rules line and names no test command of its own", () => {
+  // #3285, #3512: the loop used to carry its own copy of dev.testCmd while the
+  // Rules line named dev.agentTestCmd when set, so one case had two commands.
+  // Step 4 now renders from `testRule`, the Rules line's producer, so it names
+  // the command the Rules line names.
+  test("the test step names the command the AGENTS.md Rules line names", () => {
     const { root, command } = scaffoldConsumer({ scripts: { test: "vitest run --reporter=dot" } });
     try {
-      expect(command).toContain("with the test command in AGENTS.md's Rules section");
-      expect(command).not.toContain("vitest run --reporter=dot");
+      expect(command).toContain("the full test suite (`vitest run --reporter=dot`)");
+      expect(readFileSync(join(root, "AGENTS.md"), "utf-8")).toContain("`vitest run --reporter=dot`");
       expect(command).not.toContain("`bun test`");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -129,7 +133,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   // Review of #2518: the work loop's test command comes from the config, and a
   // malformed config made the process-file step throw before dry-run.md, the
   // ADR template and board.md were written. It refuses the work loop by name.
-  test("a config that cannot be read no longer refuses the work loop: it names no command (#3285), and every process file is written", () => {
+  test("a config that cannot be read refuses the work loop by name and still writes every other process file", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-work-loop-bad-config-"));
     try {
       writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", version: "0.0.0" }));
@@ -137,17 +141,18 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
       writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
       const actions: string[] = [];
       expect(() => writeProcessFiles(root, actions)).not.toThrow();
-      for (const path of [DRY_RUN_COMMAND_PATH, ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, WORK_LOOP_COMMAND_PATH]) {
+      for (const path of [DRY_RUN_COMMAND_PATH, ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH]) {
         expect(existsSync(join(root, path)), `${path} was not written`).toBe(true);
       }
-      expect(actions.find(a => a.startsWith(`REFUSED: ${WORK_LOOP_COMMAND_PATH}`))).toBeUndefined();
+      expect(existsSync(join(root, WORK_LOOP_COMMAND_PATH)), "the work loop was written from an unreadable config").toBe(false);
+      expect(actions.find(a => a.startsWith(`REFUSED: ${WORK_LOOP_COMMAND_PATH}`)) ?? "").toContain("could not be read");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
   test("this repository's copy is the rendered one", () => {
-    const ours = processFiles(true).find(f => f.path === WORK_LOOP_COMMAND_PATH);
+    const ours = processFiles(true, undefined, testCommandDecision(ROOT).command, agentTestCommand(ROOT)).find(f => f.path === WORK_LOOP_COMMAND_PATH);
     expect(ours?.content, "processFiles renders no work loop").toBeTruthy();
     const onDisk = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8").replace(/^generated-sha: .*\n/m, "");
     expect(onDisk).toBe(ours!.content!);
@@ -200,9 +205,9 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
   const step = (heading: string, next: number) =>
     structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
 
-  test("the test step defers to the Rules line's command and keeps its verbatim output for the pull request", () => {
+  test("the test step names the Rules line's command and keeps its verbatim output for the pull request", () => {
     const testStep = step("4. **Test first:**", 5);
-    expect(testStep).toContain("with the test command in AGENTS.md's Rules section");
+    expect(testStep).toContain("run the full test suite (`bun test`)");
     expect(testStep).not.toContain(declared);
     expect(testStep).toContain("verbatim output");
     expect(testStep).toContain("pull request body");
@@ -260,17 +265,16 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
 describe("#3285: the work loop runs the tests a change touches, never the bare suite", () => {
   const declared = "bun test";
   const render = (harness: boolean) =>
-    processFiles(harness).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    processFiles(harness, undefined, declared, "bun scripts/agent-test.ts").find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
   const stepOf = (command: string, heading: string, next: number) =>
     structuralCut(command, heading, { endAnchor: `\n${next}. ` }).replace(/\s+/g, " ");
 
-  test("steps 4 and 5 point the Rules line's command at the touched test files, and say the suite is CI's", () => {
+  test("steps 4 and 5 run the touched-tests command, and say the full suite is CI's", () => {
     for (const harness of [true, false]) {
       const command = render(harness);
       const testStep = stepOf(command, "4. **Test first:**", 5);
-      expect(testStep).toContain("with the test command in AGENTS.md's Rules section, on that test file");
-      expect(testStep).toContain("not the whole suite");
-      expect(testStep).toContain("CI runs");
+      expect(testStep).toContain("run `bun scripts/agent-test.ts`");
+      expect(testStep).toContain("CI's `test` job runs the full suite (`bun test`)");
       expect(stepOf(command, "5. **Fresh-context review:**", 6)).toContain("run the same tests again");
     }
   });
@@ -289,23 +293,91 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
     expect(render(false)).not.toContain("census");
   });
 
-  test("the loop never names the bare suite command: it runs the touched tests with the Rules line's command", () => {
-    for (const harness of [true, false]) {
-      const loop = render(harness);
-      expect(loop).not.toContain("`bun test`");
-      expect(loop).toContain("run the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file");
-    }
+});
+
+// #3512: the work loop's step 4 and AGENTS.md's Rules line said what to run
+// in two producers, and the two disagreed (default Rules line: the full
+// suite; step 4: the touched tests). One producer, `testRule`, renders both.
+describe("#3512: the work loop's test step and the AGENTS.md Rules line agree on what to run", () => {
+  const FULL = "bun test --bail";
+  const BRANCHES: Array<{ branch: string; agentTestCmd: string | null; run: string }> = [
+    { branch: "default", agentTestCmd: null, run: "the full test suite (`" + FULL + "`)" },
+    { branch: "agentTestCmd", agentTestCmd: "bun scripts/agent-test.ts", run: "`bun scripts/agent-test.ts`" },
+    { branch: "prose", agentTestCmd: "prose:the suites under test/foo/", run: "the tests your change touches: the suites under test/foo/" },
+    { branch: "bare prose", agentTestCmd: "prose:", run: "the full test suite (`" + FULL + "`)" },
+  ];
+  const loopStep4 = (agentTestCmd: string | null) => {
+    const command = processFiles(false, undefined, FULL, agentTestCmd).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    return structuralCut(command, "4. **Test first:**", { endAnchor: "\n5. " }).replace(/\s+/g, " ");
+  };
+  const rulesLine = (agentTestCmd: string | null) => testRule(FULL, agentTestCmd).rulesLine;
+
+  for (const { branch, agentTestCmd, run } of BRANCHES) {
+    test(`${branch}: step 4 and the Rules line name the same thing to run`, () => {
+      expect(loopStep4(agentTestCmd)).toContain(`run ${run}, and see it fail`);
+      expect(testRule(FULL, agentTestCmd).loopRun).toBe(run);
+      expect(rulesLine(agentTestCmd)).toContain(run.replace("the full test suite (", "").replace(/\)$/, "").replace("the tests your change touches: ", ""));
+    });
+  }
+
+  test("a project that sets agentTestCmd is not told to run the full suite before it commits, in either place", () => {
+    expect(loopStep4("bun scripts/agent-test.ts")).not.toContain(`run \`${FULL}\``);
+    expect(loopStep4("bun scripts/agent-test.ts")).toContain("run `bun scripts/agent-test.ts`, and see it fail");
+    expect(rulesLine("bun scripts/agent-test.ts")).not.toContain("Run full test suite");
   });
 
-  test("with no test command passed, the loop is still written: it names none (#3285)", () => {
-    const file = processFiles(false).find(f => f.path === WORK_LOOP_COMMAND_PATH);
-    expect(file?.content, "the loop was refused for a command it never renders").not.toBeNull();
-    expect(file?.content).toContain("with the test command in AGENTS.md's Rules section");
-  });
-
-  test("where the Rules line names the full suite, the loop says to point that command at the test file (#3285)", () => {
-    for (const harness of [true, false]) {
-      expect(stepOf(render(harness), "4. **Test first:**", 5)).toContain("If the Rules line names the full suite, give that command the test file's path instead");
+  test("the rendered AGENTS.md Rules line is the producer's line", () => {
+    for (const { branch, agentTestCmd } of BRANCHES) {
+      const root = mkdtempSync(join(tmpdir(), "rg-3512-"));
+      try {
+        const scan = { ...scanProject(root), testCmd: FULL, agentTestCmd } as ProjectScan;
+        expect(generateAgentsMd(scan), branch).toContain(rulesLine(agentTestCmd));
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }
   });
+});
+
+// #3512 review: `processFiles` took the new argument, but the scaffold's own
+// callers did not pass it, so a consumer with `dev.agentTestCmd` still got a
+// work loop that said to run the full suite beside an AGENTS.md that said
+// otherwise.
+describe("#3512: the scaffold hands dev.agentTestCmd to the work loop", () => {
+  test("a consumer's scaffolded work loop and AGENTS.md name the same command to run", () => {
+    const { root, command } = scaffoldConsumer({ scripts: { test: "vitest run" } }, r => {
+      mkdirSync(join(r, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(r, ".claude", "rungate", "config.json"), JSON.stringify({ project: "consumer", dev: { agentTestCmd: "bash scripts/unit.sh" } }));
+    });
+    try {
+      const step4 = structuralCut(command, "4. **Test first:**", { endAnchor: "\n5. " }).replace(/\s+/g, " ");
+      expect(step4).toContain("run `bash scripts/unit.sh`, and see it fail");
+      expect(readFileSync(join(root, "AGENTS.md"), "utf-8")).toContain("run the tests your change touches (`bash scripts/unit.sh`)");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// #3512 review: the scope (one file's tests, or the full suite) was written in
+// both strings of each branch, and the command-span test could not see it
+// drift; a `$'` in a command was read by replaceAll as a replacement pattern.
+describe("#3512: the producer's scope agrees, and a command with $ renders verbatim", () => {
+  for (const agentTestCmd of [null, "bun scripts/agent-test.ts", "prose:the suites under test/foo/", "prose:"]) {
+    test(`agentTestCmd ${JSON.stringify(agentTestCmd)}: the Rules line and step 4 agree on full suite or touched tests`, () => {
+      const rule = testRule("bun test --bail", agentTestCmd);
+      const rulesFull = rule.rulesLine.includes("Run full test suite");
+      expect(rule.loopRun.includes("full test suite"), `${rule.rulesLine} / ${rule.loopRun}`).toBe(rulesFull);
+      expect(rule.loopRun.includes("touches"), `${rule.rulesLine} / ${rule.loopRun}`).toBe(!rulesFull && rule.rulesLine.includes("touches") && rule.loopRun.includes("touches"));
+    });
+  }
+
+  test("a test command containing $' and $& reaches step 4 unchanged", () => {
+    const cmd = "bun test -t '^add$' $& $$";
+    const content = processFiles(false, undefined, cmd, null).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    const step4 = structuralCut(content, "4. **Test first:**", { endAnchor: "\n5. " });
+    expect(step4).toContain(`(\`${cmd}\`)`);
+    expect(content).toContain("5. **Fresh-context review:**");
+  });
+
 });
