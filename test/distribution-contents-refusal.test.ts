@@ -251,7 +251,7 @@ function jobText(yml: string, job: string): string {
   return next === -1 ? rest : rest.slice(0, next);
 }
 
-describe("a mismatched package is refused: recorded before the publish, deprecated by name after (CRC-M15, #3427)", () => {
+describe("a mismatched package is refused: recorded before the publish, deprecated by name after (#3427)", () => {
   const made: string[] = [];
   afterAll(() => {
     for (const d of made) rmSync(d, { recursive: true, force: true });
