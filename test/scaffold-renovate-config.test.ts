@@ -189,6 +189,7 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
     // is disabled", 0 branches; with OSV alone, `renovate/npm-lodash-vulnerability`.
     expect(config.osvVulnerabilityAlerts).toBe(true);
     expect(securityPrOpens(config)).toBe(true);
+    expect("vulnerabilityAlerts" in config).toBe(false);
   });
 
   test("the OSV check can fail: the pair ADR-031 first wrote opens no security PR, and the evaluator says so", () => {

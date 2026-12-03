@@ -1579,7 +1579,9 @@
         "test/scaffold-renovate-config.test.ts",
         "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
         ".github/renovate.json",
-        "docs/adr/ADR-031-dependencies-are-found-bumped-and-read-for-features.md"
+        "docs/adr/ADR-031-dependencies-are-found-bumped-and-read-for-features.md",
+        "docs/adr/ADR-032-codeql-is-the-separate-security-pass.md",
+        "test/sc-binding-split.test.ts"
       ],
       "issue": 3521
     }
