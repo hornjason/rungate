@@ -21,6 +21,7 @@ import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
 /** A board that takes every card: these suites read the repo's own board.id, and must never reach the live one (#3485). */
 const NO_BOARD: BoardMembershipApi = { nodeId: async () => "node", addItem: async () => "item" };
 import type { DecomposeGitHub } from "../scripts/plan-issues";
+import { declaredFiles as readFilesOf } from "../lib/issue-file-overlap";
 import {
   ADR_STATUSES,
   MAX_FILES,
@@ -31,6 +32,7 @@ import {
   PLAN_BOT_LOGIN,
   PLANNED_ISSUE_FOOTER,
   adrPlacement,
+  rewriteFilesSection,
   adrStatus,
   adrStatusRefusal,
   isAdrDocument,
@@ -2436,5 +2438,143 @@ describe("#2951: adrPlacement reports a changed Files cell as its own kind", () 
     expect(adrPlacement(doc(row("`lib/a.ts`")), doc(row("`lib/a.ts`")))).toEqual({ kind: "none", rows: [] });
     const proposed = doc(row("`lib/a.ts`")).replace("accepted", "proposed");
     expect(adrPlacement(proposed, doc(row("`lib/z.ts`"))).kind).toBe("accepted");
+  });
+});
+
+/**
+ * #3488: `decompose` brings an open issue's "Files this will change" in line
+ * with the row it was placed from, where #2951's `files-drift` only reports it.
+ */
+describe("#3488: decompose rewrites an open issue's Files list when its row's Files cell changed", () => {
+  const OUTCOME = "plan-deps refuses a single-phase reading";
+  const ROW = (files: string) => `| CRC-C2 | ${OUTCOME} | ${files} | Phase 3 | — |`;
+  const OLD_FILES = ["lib/old-a.ts", "lib/old-b.ts"];
+  const issueBody = (files: string[]) =>
+    decomposedBody(
+      { criterion: "CRC-C2", outcome: OUTCOME, files, milestone: "Phase 3", blockedBy: [], line: 1 },
+      "## Criteria this serves",
+      "docs/adr/ADR-fixture.md",
+    );
+
+  /** A tracker holding one open issue, #1700, with `body`; every body write is recorded. */
+  function tracker(body: string | null, over: Partial<DecomposeGitHub> = {}) {
+    const writes: Array<{ number: number; body: string }> = [];
+    const api: DecomposeGitHub = {
+      openTitles: async () => new Map([[OUTCOME, 1700]]),
+      closedTitles: async () => new Map(),
+      milestones: async () => new Set(["Phase 3"]),
+      blockedBy: async () => [],
+      create: async () => {
+        throw new Error("the row has an issue; nothing is created");
+      },
+      issueStates: async () => new Map(),
+      addBlockedBy: async () => {},
+      issueBody: async () => body,
+      setBody: async (_repo, number, next) => void writes.push({ number, body: next }),
+      ...over,
+    };
+    return { api, writes };
+  }
+
+  async function decomposeWith(api: DecomposeGitHub, files: string, extra: string[] = []) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-decompose-3488-"));
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      seedSpecs(dir);
+      const p = join(dir, "plan.md");
+      writeFileSync(p, plan(ROW(files)));
+      const code = await planIssuesMain(
+        ["--decompose", p, "--repo", "o/r", "--project-root", dir, ...extra],
+        undefined as never,
+        api, undefined as never, undefined as never, NO_BOARD,
+      );
+      return { code, out: out.join("\n") };
+    } finally {
+      console.log = log;
+      console.error = err;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("rewriteFilesSection replaces the list and leaves every other section as it was", () => {
+    const body = issueBody(OLD_FILES);
+    const next = rewriteFilesSection(body, ["lib/new.ts", "test/new.test.ts"])!;
+    expect(next).toContain("- `lib/new.ts`\n- `test/new.test.ts`\n");
+    expect(next).not.toContain("old-a");
+    // Everything outside the Files section is byte for byte what it was.
+    const outside = (b: string) => b.replace(/## Files this will change\n[\s\S]*?(?=\n## )/, "");
+    expect(outside(next)).toBe(outside(body));
+    expect(readFilesOf(next)).toEqual(["lib/new.ts", "test/new.test.ts"]);
+  });
+
+  test("rewriteFilesSection finds no section in a body without one, and ignores a fenced copy of the heading", () => {
+    expect(rewriteFilesSection("## What must become true\n\nx\n", ["lib/a.ts"])).toBeNull();
+    const fenced = "```\n## Files this will change\n- `lib/x.ts`\n```\n";
+    expect(rewriteFilesSection(fenced, ["lib/a.ts"])).toBeNull();
+  });
+
+  test("--write: a changed Files cell rewrites the open issue's list, and the run says so", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const { code, out } = await decomposeWith(api, "lib/new.ts, lib/old-a.ts", ["--write"]);
+    expect(code).toBe(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.number).toBe(1700);
+    expect(readFilesOf(writes[0]!.body).sort()).toEqual(["lib/new.ts", "lib/old-a.ts"]);
+    expect(out).toContain("#1700");
+    expect(out).toMatch(/files\s+#1700/);
+  });
+
+  test("a dry run names the rewrite and writes nothing", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const { code, out } = await decomposeWith(api, "lib/new.ts");
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/files\s+#1700/);
+  });
+
+  test("a list that already matches, in any order, is not written", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const { code } = await decomposeWith(api, "lib/old-b.ts, lib/old-a.ts", ["--write"]);
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+  });
+
+  test("an issue that is not a planned one is left alone and the run says why", async () => {
+    const hand = "## What must become true\n\nx\n\n## Files this will change\n\n- `lib/old-a.ts`\n";
+    const { api, writes } = tracker(hand);
+    const { code, out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/#1700/);
+    expect(out).toMatch(/not rewritten/);
+  });
+
+  test("a planned body with no Files section is named, never written", async () => {
+    const body = issueBody(OLD_FILES).replace("## Files this will change", "## Files");
+    const { api, writes } = tracker(body);
+    const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/not rewritten/);
+  });
+
+  test("a body that cannot be read, or a write that fails, is a refusal, not a pass", async () => {
+    const unread = tracker(null, { issueBody: async () => { throw new Error("HTTP 502"); } });
+    const a = await decomposeWith(unread.api, "lib/new.ts", ["--write"]);
+    expect(a.code).toBe(REFUSAL_EXIT);
+    expect(a.out).toContain("HTTP 502");
+    const failing = tracker(issueBody(OLD_FILES), { setBody: async () => { throw new Error("HTTP 403"); } });
+    const b = await decomposeWith(failing.api, "lib/new.ts", ["--write"]);
+    expect(b.code).toBe(REFUSAL_EXIT);
+    expect(b.out).toContain("HTTP 403");
+  });
+
+  test("the live tracker implements both calls", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "plan-issues.ts"), "utf-8");
+    expect(src).toMatch(/LIVE_DECOMPOSE[\s\S]*issueBody:/);
+    expect(src).toMatch(/LIVE_DECOMPOSE[\s\S]*setBody:/);
   });
 });
