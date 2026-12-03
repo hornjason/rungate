@@ -112,7 +112,7 @@
 // SPEC-REF: HARNESS-STANDARD.md § Success Criteria
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -124,8 +124,12 @@ import {
   AI_REVIEW_PULL_REQUEST_EVENT,
   AI_REVIEW_CHANGED_FILES_TITLE,
   AI_REVIEW_ACTION_STEP_IDS,
-  AI_REVIEW_DRIFT_RUN_EXECUTION_VAR,
-  AI_REVIEW_DRIFT_RUN_OUTCOME_VAR,
+  AI_REVIEW_DRIFT_FAILED_FIRST_VAR,
+  AI_REVIEW_KEEP_EXECUTION_STEP_IDS,
+  AI_REVIEW_KEEP_FAILED_OUTPUT,
+  AI_REVIEW_KEEP_RUN_OUTCOME_VAR,
+  AI_REVIEW_REQUIRE_VAR,
+  AI_REVIEW_RETRY_KEEP_STEP_ID,
   AI_REVIEW_DRIFT_STEP_ID,
   AI_REVIEW_JOB,
   AI_REVIEW_RUNS,
@@ -766,7 +770,9 @@ describe("AC-7: the committed workflow came out of the generator", () => {
  * whether the reviewer ran is unmeasured too (review of #2963).
  */
 describe("#2950: a run that failed and left no execution file is UNMEASURED, never a reviewer write", () => {
-  const FAILED_FIRST = { [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: "failure", [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: "" };
+  // #2994: what the drift step is told is the keep step's verdict. The case is fatal
+  // for every switch value; the switch is set here only to show it makes no difference.
+  const FAILED_FIRST = { [AI_REVIEW_DRIFT_FAILED_FIRST_VAR]: "true", [AI_REVIEW_REQUIRE_VAR]: "true" };
 
   /** A restored tree with its restored file gone after the baseline: the half-done restore. */
   function halfRestored(): { work: string; path: string } {
@@ -811,18 +817,35 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
     }
   });
 
-  test("the same absence after a run that reached the reviewer is still the reviewer's write", () => {
+  test("#2994: a path left after a failed-first run is fatal whatever the switch says, so a reviewer write cannot pass green", () => {
+    for (const value of [undefined, "TRUE", "1", "true"]) {
+      const { work, path } = halfRestored();
+      const env: Record<string, string> = { [AI_REVIEW_DRIFT_FAILED_FIRST_VAR]: "true" };
+      if (value !== undefined) env[AI_REVIEW_REQUIRE_VAR] = value;
+      const drift = runDrift(work, path, undefined, env);
+      const label = `${AI_REVIEW_REQUIRE_VAR}=${JSON.stringify(value)}`;
+      expect(drift.code, `${label}: the job went green over an unattributed path`).not.toBe(0);
+      expect(drift.stderr, label).toContain("::error title=AI review UNMEASURED::");
+      expect(drift.stderr, label).toContain(RESTORED_FILE);
+      expect(drift.stderr, label).not.toContain("::warning title=AI review UNMEASURED::The review action failed");
+    }
+  });
+
+  test("the same absence after a run that reached the reviewer is still the reviewer's write, whatever the switch says", () => {
     const runs: Record<string, string>[] = [
-      { [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: "failure", [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: "/tmp/claude-execution-output.json" },
-      { [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: "success", [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: "" },
+      { [AI_REVIEW_DRIFT_FAILED_FIRST_VAR]: "false" },
+      { [AI_REVIEW_DRIFT_FAILED_FIRST_VAR]: "" },
       {},
     ];
     for (const run of runs) {
-      const { work, path } = halfRestored();
-      const drift = runDrift(work, path, undefined, run);
-      expect(drift.code, JSON.stringify(run)).not.toBe(0);
-      expect(drift.stderr, JSON.stringify(run)).toContain("The reviewer modified the tree it was reviewing");
-      expect(drift.stderr, JSON.stringify(run)).toContain(RESTORED_FILE);
+      for (const require of [undefined, "true"]) {
+        const { work, path } = halfRestored();
+        const env = require === undefined ? run : { ...run, [AI_REVIEW_REQUIRE_VAR]: require };
+        const drift = runDrift(work, path, undefined, env);
+        expect(drift.code, JSON.stringify(env)).not.toBe(0);
+        expect(drift.stderr, JSON.stringify(env)).toContain("::error title=AI review modified the tree::The reviewer modified the tree it was reviewing");
+        expect(drift.stderr, JSON.stringify(env)).toContain(RESTORED_FILE);
+      }
     }
   });
 
@@ -834,19 +857,23 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
     expect(drift.code, drift.stderr).toBe(0);
   });
 
-  test("each drift step is told the outcome and execution file of the run it checks, in the generated and the committed workflow", () => {
+  test("each drift step is told the verdict of its run's keep step, and never the run's own outcome", () => {
     for (const [label, yaml] of [["generated", generatedJob()], ["committed", COMMITTED]] as const) {
       const steps = (Bun.YAML.parse(yaml) as any).jobs[AI_REVIEW_JOB].steps as any[];
       const checks = [
-        ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_ACTION_STEP_IDS[i]!] as const),
+        ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i]!, AI_REVIEW_ACTION_STEP_IDS[i]!] as const),
         // CRC-B14: the step after the merge checks the spare.
-        [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_RETRY_STEP_ID] as const,
+        [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID, AI_REVIEW_RETRY_STEP_ID] as const,
       ];
       expect(checks.length, `${label}: one drift step per run`).toBe(AI_REVIEW_RETRY_SLOT);
-      for (const [drift, run] of checks) {
+      for (const [drift, keep, run] of checks) {
         const env = steps.find(s => s?.id === drift)?.env ?? {};
-        expect(env[AI_REVIEW_DRIFT_RUN_OUTCOME_VAR], `${label} ${drift}`).toBe(`\${{ steps.${run}.outcome }}`);
-        expect(env[AI_REVIEW_DRIFT_RUN_EXECUTION_VAR], `${label} ${drift}`).toBe(`\${{ steps.${run}.outputs.execution_file }}`);
+        expect(env[AI_REVIEW_DRIFT_FAILED_FIRST_VAR], `${label} ${drift}`).toBe(`\${{ steps.${keep}.outputs.${AI_REVIEW_KEEP_FAILED_OUTPUT} }}`);
+        expect(env[AI_REVIEW_REQUIRE_VAR], `${label} ${drift}: the switch no longer reaches the drift step`).toBeUndefined();
+        expect(JSON.stringify(env), `${label} ${drift} reads ${run} directly`).not.toContain(`steps.${run}.`);
+        // The keep step is the one reader of the run's outcome.
+        const keepEnv = steps.find(s => s?.id === keep)?.env ?? {};
+        expect(keepEnv[AI_REVIEW_KEEP_RUN_OUTCOME_VAR], `${label} ${keep}`).toBe(`\${{ steps.${run}.outcome }}`);
       }
     }
   });
