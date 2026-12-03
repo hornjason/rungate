@@ -85,6 +85,18 @@ export function classify(r: Reading, heldBefore: boolean): { state: State; reaso
 
 export type Gh = (args: string[]) => { status: number; out: string; err: string };
 
+/** A `Gh` that runs `bin`. A binary that cannot be started is status 1 with a reason, which the read reports UNMEASURED: a throw would exit 1, the code for red. */
+export function ghRunner(bin: string): Gh {
+  return args => {
+    try {
+      const r = Bun.spawnSync([bin, ...args], { timeout: 120_000 }); // one hung call must not outlive --max-min
+      return { status: r.exitCode ?? 1, out: r.stdout.toString(), err: r.stderr.toString() };
+    } catch (e) {
+      return { status: 1, out: "", err: `${bin} could not be run: ${(e as Error).message}` };
+    }
+  };
+}
+
 /** One reading of the pull request, or the reason it could not be read. */
 export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: string } {
   const get = (args: string[]) => gh(["api", ...args]);
@@ -223,13 +235,5 @@ if (import.meta.main) {
     console.error(`pr-wait: ${(e as Error).message}\nusage: rungate pr-wait --pr <N> [--repo owner/name] [--max-min 60]`);
     process.exit(64);
   }
-  const gh: Gh = args => {
-    try {
-      const r = Bun.spawnSync(["gh", ...args], { timeout: 120_000 }); // one hung call must not outlive --max-min
-      return { status: r.exitCode ?? 1, out: r.stdout.toString(), err: r.stderr.toString() };
-    } catch (e) {
-      return { status: 1, out: "", err: `gh could not be run: ${(e as Error).message}` }; // reads as UNMEASURED, never as exit 1 = red
-    }
-  };
-  process.exit(wait(o, { gh, now: Date.now, sleep: ms => Bun.sleepSync(Math.max(0, ms)), print: l => console.log(l) }));
+  process.exit(wait(o, { gh: ghRunner("gh"), now: Date.now, sleep: ms => Bun.sleepSync(Math.max(0, ms)), print: l => console.log(l) }));
 }

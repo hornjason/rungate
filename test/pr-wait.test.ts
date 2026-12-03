@@ -9,7 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { reduceChecks, reduceRequired, reduceReviews, classify, EXIT_BLOCKED, EXIT_CLOSED, EXIT_HELD, EXIT_MERGED, EXIT_RED, parseArgs, type Gh, wait } from "../scripts/pr-wait";
+import { ghRunner, reduceChecks, reduceRequired, reduceReviews, classify, EXIT_BLOCKED, EXIT_CLOSED, EXIT_HELD, EXIT_MERGED, EXIT_RED, parseArgs, type Gh, wait } from "../scripts/pr-wait";
 
 interface Fixture {
   state?: string;
@@ -176,7 +176,7 @@ describe("a partial read of the required set is not a hold, and a malformed read
       expect(printed[0]).toMatch(/^STATE blocked: timeout/);
     }
   });
-  test("a non-JSON pull request body, or a gh that cannot run, reads UNMEASURED, never red", () => {
+  test("a non-JSON pull request body reads UNMEASURED, never red", () => {
     const base = fakeGh(blockedGreen);
     const bad: Gh = args => (/\/pulls\/\d+$/.test(args.find(a => a.startsWith("repos/")) ?? "") ? { status: 0, out: "<html>", err: "" } : base(args));
     const a = run({}, { gh: bad, maxMin: 1 });
@@ -208,4 +208,12 @@ describe("the reductions are TypeScript over raw JSON, so these run them (#3498,
     expect(classify(r, false).state).toBeNull();
     expect(classify({ ...r, requiredUnreadable: false }, false).state).toBe("held-by-review");
   });
+});
+
+test("a gh binary that cannot be started reads UNMEASURED through wait(), never exit 1 (red)", () => {
+  const printed: string[] = [];
+  let t = 0;
+  const code = wait({ repo: "o/r", pr: 7, maxMin: 1 }, { gh: ghRunner("/nonexistent/gh-for-test"), now: () => t, sleep: ms => { t += ms; }, print: l => printed.push(l) });
+  expect(printed[0]).toMatch(/^STATE blocked: UNMEASURED.*could not be run/);
+  expect(code).toBe(EXIT_BLOCKED);
 });
