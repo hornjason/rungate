@@ -1941,6 +1941,14 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3521
+    },
+    {
+      "owner": "w/3139-rg-w39",
+      "paths": [
+        "docs/adr/ADR-036-a-release-reaches-latest-after-this-repository-runs-it.md",
+        "docs/adr/ADR-036-flow.html"
+      ],
+      "issue": 3290
     }
   ]
 }
