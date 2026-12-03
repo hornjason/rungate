@@ -1144,8 +1144,9 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
 
   test("R-7: the severity rule needs the defect to reach the other caller, and a caller of a correct part does not count (#3102)", () => {
     const s = rootCauseSection();
-    expect(s).toMatch(/the part of the producer the defect gets wrong reaches that caller/i);
-    expect(s).toMatch(/name the input that breaks it/i);
+    expect(s).toMatch(/another caller still reads the\s+part of the producer the defect gets wrong/i);
+    expect(s).toMatch(/name the input that breaks that caller/i);
+    expect(s).toMatch(/with no such input\s+there is no `high`/i);
     expect(s).toMatch(/a caller that reads a different, correct part of the producer does not count/i);
   });
 
