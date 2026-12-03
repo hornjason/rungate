@@ -134,6 +134,9 @@ export function closureOf(root: string, scripts: string[]): Set<string> {
     if (seen.has(file)) continue;
     seen.add(file);
     if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
+    // A file that is not on disk has no imports to follow; `tableViolations`
+    // names a published command whose script is missing (#3475).
+    if (!existsSync(join(root, file))) continue;
     const source = readFileSync(join(root, file), "utf-8");
     const enqueue = (rel: string) => {
       if (!seen.has(rel)) queue.push(rel);
@@ -218,7 +221,11 @@ export function shippedSet(root: string, table: BoundaryTable, pkg: string): Set
 /** Every violation in the table as it stands, for the one test that binds the SC. */
 export function tableViolations(root: string): string[] {
   const table = readBoundaryTable(root);
-  const out = boundaryViolations(publishedCommandScripts(root).keys(), table);
+  const scripts = publishedCommandScripts(root);
+  const out = boundaryViolations(scripts.keys(), table);
+  for (const [command, script] of scripts) {
+    if (!existsSync(join(root, script))) out.push(`${command} names ${script}, which is not on disk`);
+  }
   for (const pkg of Object.keys(table.packages)) {
     out.push(...packageShipViolations(root, table, pkg, shippedSet(root, table, pkg)));
   }
