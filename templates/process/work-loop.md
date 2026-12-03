@@ -54,7 +54,7 @@ remote.
    the heading `## Pre-PR review`, or a line under that heading saying it
    found none. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
    `closing-references` also needs, for each one, either this PR ticks it
-   (run {{CLI}} sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run {{TEST_COMMAND}} again and paste that output into the body) or the body says
+   (run {{CLI}} sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run {{TEST_COMMAND}} on that test file again and paste that output into the body) or the body says
    `does not complete <ID>`, with the ID straight after
    the words, in lowercase: "does not complete it" and "Does not complete SC-12" are refused. The check matches that phrase exactly.
 7. **Merge pinned:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR>`
