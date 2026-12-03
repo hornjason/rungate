@@ -445,6 +445,21 @@ describe("an ignored .rungate/ beside node_modules/ does not hold a finished wor
     expect(value.entries).toBe(1);
   });
 
+  test("transcripts and history under .rungate/ still hold the worktree (#3471 round 1)", () => {
+    const wt = worktreeIgnoring();
+    mkdirSync(join(wt, ".rungate", "fresh-eyes-transcripts"));
+    writeFileSync(join(wt, ".rungate", "fresh-eyes-transcripts", "run-1.json"), "{}\n");
+    expect(holdsIgnoredWork(wt)).toBe(true);
+  });
+
+  test("an ignored FILE named .rungate still holds the worktree (#3471 round 1)", () => {
+    const wt = worktreeIgnoring();
+    rmSync(join(wt, ".rungate"), { recursive: true });
+    writeFileSync(join(wt, ".rungate"), "notes\n");
+    writeFileSync(join(wt, ".gitignore"), "node_modules/\n.rungate\n");
+    expect(holdsIgnoredWork(wt)).toBe(true);
+  });
+
   test("a failed listing still reads as holding some", () => {
     expect(holdsIgnoredWork(join(tmpdir(), `no-such-dir-${Date.now()}`))).toBe(true);
   });
@@ -752,13 +767,13 @@ describe("a reading, not a reaper", () => {
   test("git is only ever asked read-only questions", () => {
     const src = codeOnly(readFileSync(SCRIPT, "utf-8"));
     const calls = [...src.matchAll(/censusGit\(\s*\[([^\]]*)\]/g)];
-    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(3);
+    expect(calls.length, "no git call sites were found — the extractor has stopped working").toBe(4);
     const verbs = calls.map(m =>
       [...m[1].matchAll(/"([^"]+)"/g)]
         .map(x => x[1])
         .filter(x => !x.startsWith("-"))[0],
     );
-    expect(verbs.sort()).toEqual(["ls-files", "status", "worktree"]);
+    expect(verbs.sort()).toEqual(["ls-files", "ls-files", "status", "worktree"]);
     // `worktree` has destructive verbs; this one only ever lists.
     expect(src).toContain('"worktree", "list", "--porcelain"');
   });

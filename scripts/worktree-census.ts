@@ -378,9 +378,30 @@ export function holdsIgnoredWork(dir: string): boolean {
   } catch {
     return true;
   }
-  const REBUILT = new Set(["node_modules", ".rungate"]);
-  return out.split("\n").some(l => l.trim() !== "" && !REBUILT.has(l.replace(/\/$/, "")));
+  // Only the DIRECTORY form is exempt: a bare `node_modules` or `.rungate` is a file or symlink.
+  const REBUILT = new Set(["node_modules/", ".rungate/"]);
+  const held = out.split("\n").some(l => l.trim() !== "" && !REBUILT.has(l.trim()));
+  if (held) return true;
+  // `.rungate/` is scratch state, except what a person cannot regenerate: transcripts and history.
+  if (out.split("\n").some(l => l.trim() === ".rungate/")) {
+    let inner: string;
+    try {
+      inner = censusGit(["--no-optional-locks", "-C", dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--", ".rungate"]);
+    } catch {
+      return true;
+    }
+    return inner.split("\n").some(l => DURABLE_RUNGATE.some(d => l.trim().startsWith(d)));
+  }
+  return false;
 }
+
+/** Paths under `.rungate/` that hold records no command rebuilds (#3471 round 1). */
+const DURABLE_RUNGATE = [
+  ".rungate/fresh-eyes-transcripts/",
+  ".rungate/fresh-eyes-results.json",
+  ".rungate/test-brief-transcripts/",
+  ".rungate/rule-health-history/",
+];
 
 /* ------------------------------------------------------------------ *
  * Reading 3 — does any process hold a file under it?
