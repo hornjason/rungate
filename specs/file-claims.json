@@ -1792,6 +1792,13 @@
       "issue": 3568
     },
     {
+      "owner": "w/3077-rg-w213",
+      "paths": [
+        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
+      ],
+      "issue": 3077
+    },
+    {
       "owner": "w/3547-rg-w257",
       "paths": [
         "scripts/work-status.ts",
