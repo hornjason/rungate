@@ -191,7 +191,7 @@ export function closureReport(root: string, scripts: string[], read: (source: st
     for (const what of reach.unproven) unproven.push({ file, what });
     for (const specifier of reach.imports) {
       const hit = resolveRelative(root, file, specifier);
-      if (hit !== null && !hit.startsWith("..")) enqueue(hit);
+      if (hit !== null) enqueue(hit); // an escape is kept so buildPackage names it, as main did
     }
     for (const r of reach.reads) {
       let dir = dirname(join(root, file));

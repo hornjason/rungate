@@ -639,7 +639,7 @@ export function reachOf(source: string): Reach {
   // What each name holds is a fixed point, not a recursion: a name's kind is read from `nameTable` (a read in a cycle
   // sees the table's current value, "none" to begin with), and the passes below repeat until no entry rises. Kinds only
   // rise (none < closed < open) and every rule is monotone, so the result is the least fixed point whatever order the
-  // names are visited in: no answer depends on a stack, a cut or an evaluation order (#3554 round 6).
+  // names are visited in: no name's kind depends on a stack, a cut or an evaluation order (#3554 round 6). `evaluate()` below is a separate, unmemoised walk: it cuts a cycle with its `evaluating` set and answers UNKNOWN, which is the unproven side, and it stores nothing, so a cut cannot leak from one entry point into another.
   const kindMemo = new Map<AstNode, Kind>();
   const nameTable = new Map<string, Kind>();
   const refOfName = new Map<string, AstNode>();
