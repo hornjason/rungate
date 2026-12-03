@@ -95,7 +95,6 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
 | Tick a criterion | `bun bin/rungate.ts sync-sc-status --dry-run`, then `bun bin/rungate.ts sync-sc-status --only SC-<N>` (the proving test carries the id) |
 | Convert spec | `bun scripts/convert-spec.ts <file> [--dry-run] [--title "..."] [--governs "..."]` |
 
-
 ## Workflow
 - **Repo:** https://github.com/hornjason/rungate
 - **Test:** `bun test`
