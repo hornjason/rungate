@@ -21,7 +21,7 @@ updated: 2026-12-03
 
 ## Decision
 
-1. A subject measured for the first time in the latest compared score, which FIRED on every draw it was measured on, is a REGRESSION, including in the first compared entry (which has no earlier floor, and a floor of zero allows nothing). A first-measured subject that did not fire on every draw is still named and not compared.
+1. A subject measured for the first time in the latest compared score, which FIRED on every draw it was measured on, is a REGRESSION, including in the first compared entry (which has no earlier floor, and a floor of zero allows nothing). A first-measured subject that did not fire on every draw is still named and not compared. The rule applies when the score is otherwise compared: the UNMEASURED returns (no draws, shared subjects all empty, first entry unread, missing subject) fail the gate on their own reading and do not name this rule.
 
 ## Decisions
 
@@ -32,6 +32,7 @@ updated: 2026-12-03
 ## Not decided here
 
 - **Uncounted draws (`counted: false`).** Out of this ADR at the third review round (decision on #3492, 2026-12-03, AGENTS.md rule 5): what an uncounted draw does to a tally, and whether it needs a stated reason, is its own change and carries its own ADR: ADR-044 decides it.
+- **One classifier for every return.** The measured filters and returns on the compare and first-entry paths are separate copies, so an UNMEASURED return does not append the first-measured all-FIRED lines; consolidating them into one helper (and the verdict word for an absent earlier subject) is the follow-up listed in the PR's Follow-ups.
 - **A first-measured subject that fired on some draws.** See decision 1. Default: not compared, named.
 
 ## Criteria
