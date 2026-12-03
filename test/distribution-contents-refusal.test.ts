@@ -432,11 +432,21 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(code).not.toContain("NODE_AUTH_TOKEN");
     expect(code).not.toContain("secrets.NPM_TOKEN");
     // The same call the release's deprecate job makes, so a green probe is a reading of that path.
-    // It re-sends what the version already carries, so it can never un-deprecate a version a mismatch put out of use.
+    // It re-sends what the version already carries, so it changes nothing unless a release's deprecate job writes at the same moment (the probe's header says so).
     expect(code).toMatch(/CURRENT="\$\(npm view "rungate@\$\{VERSION\}" deprecated\)"/);
     expect(code).toMatch(/npm deprecate --userconfig "\$RUNNER_TEMP\/npmrc" "rungate@\$\{VERSION\}" "\$\{CURRENT\}"/);
     expect(code, "an empty token is UNMEASURED and fails by name, never skips").toContain("UNMEASURED");
     expect(code).not.toContain("continue-on-error");
+    expect(code.slice(code.indexOf("\npermissions:"), code.indexOf("\njobs:")).trim().split("\n").map((l) => l.trim())).toEqual(["permissions:", "contents: read"]);
+    // The auth lines are the release deprecate job's, byte for byte: if that job changes how it authenticates, this goes red.
+    const release = jobText(readYml(), "deprecate").replace(/^\s*#.*$/gm, "");
+    for (const line of [
+      "printf '%s\\n' '//registry.npmjs.org/:_authToken=${NPM_DEPRECATE_TOKEN}' > \"$RUNNER_TEMP/npmrc\"",
+      "NPM_DEPRECATE_TOKEN: ${{ secrets.NPM_DEPRECATE_TOKEN }}",
+    ]) {
+      expect(release, `release.yml's deprecate job no longer holds: ${line}`).toContain(line);
+      expect(code, `the probe no longer holds: ${line}`).toContain(line);
+    }
     // The probe may not be the only reader of the secret: the release's deprecate job still holds it.
     expect(jobText(readYml(), "deprecate")).toContain("secrets.NPM_DEPRECATE_TOKEN");
   });

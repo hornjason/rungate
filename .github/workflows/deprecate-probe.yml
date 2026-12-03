@@ -5,11 +5,12 @@
 # It makes the same call the release's deprecate job makes, re-sending the
 # message the version ALREADY carries (empty when it has none: npm reads an
 # empty message as "remove the deprecation", which changes nothing on a version
-# that carries none). It never writes a different message, so it cannot
-# un-deprecate a version a mismatch put out of use, and it still sends the
-# authenticated write, so a 401 or 403 here is the reading the release would get on a
-# mismatch. A deprecate against a version that does not exist would read the
-# packument and stop before any write, which proves nothing about the token.
+# that carries none). It writes no new message, so it does not change a
+# version's deprecation unless a release's deprecate job writes between its read
+# and its write, or the registry serves a cached packument: do not press the
+# button while a release is running. It sends the authenticated write, so a 401 or 403 here is the reading the release would get on a
+# mismatch. A deprecate against a version that does not exist most likely stops
+# before any write (unverified), which would prove nothing about the token.
 #
 # Deliberately NOT scheduled and NOT a gate: it asks npm a question, and a
 # question asked on a timer goes red when npm is slow. Press the button after
