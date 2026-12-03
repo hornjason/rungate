@@ -19,7 +19,7 @@ import { dirname, isAbsolute, join, relative, sep } from "path";
 import { ADR_TEMPLATE_PATH, NO_TEST_COMMAND_WHY, processFiles, WORK_LOOP_COMMAND_PATH } from "./process-files";
 import { acceptGeneratedAdvice, decideRuleWrite } from "../rule-provenance";
 import { isHarnessItself } from "../harness-identity";
-import { testCommandDecision } from "../test-command";
+import { agentTestCommand, testCommandDecision } from "../test-command";
 import { configLocation, resolveConfig } from "../config-loader";
 
 import {
@@ -311,13 +311,15 @@ export function writeProcessFiles(projectPath: string, actions: string[], templa
   // corruption is reported, and the scaffold step that next reads the config
   // still throws on it.
   let testCommand: string | undefined;
+  let agentTestCmd: string | null = null;
   let unread: string | undefined;
   try {
     testCommand = testCommandDecision(projectPath).command;
+    agentTestCmd = agentTestCommand(projectPath);
   } catch (e) {
     unread = `the rungate config could not be read (${(e as Error).message}), so the work loop's test command is unknown`;
   }
-  for (const file of processFiles(isHarnessItself(projectPath), templatesDir, testCommand)) {
+  for (const file of processFiles(isHarnessItself(projectPath), templatesDir, testCommand, agentTestCmd)) {
     if (file.content === null) {
       // The unread config explains only the missing test command; any other
       // refusal, such as a missing template, is named as processFiles gave it (#2519).

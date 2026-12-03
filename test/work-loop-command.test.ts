@@ -319,3 +319,23 @@ describe("#3512: the work loop's test step and the AGENTS.md Rules line agree on
     }
   });
 });
+
+// #3512 review: `processFiles` took the new argument, but the scaffold's own
+// callers did not pass it, so a consumer with `dev.agentTestCmd` still got a
+// work loop that said to run the full suite beside an AGENTS.md that said
+// otherwise.
+describe("#3512: the scaffold hands dev.agentTestCmd to the work loop", () => {
+  test("a consumer's scaffolded work loop and AGENTS.md name the same command to run", () => {
+    const { root, command } = scaffoldConsumer({ scripts: { test: "vitest run" } }, r => {
+      mkdirSync(join(r, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(r, ".claude", "rungate", "config.json"), JSON.stringify({ project: "consumer", dev: { agentTestCmd: "bash scripts/unit.sh" } }));
+    });
+    try {
+      const step4 = structuralCut(command, "4. **Test first:**", { endAnchor: "\n5. " }).replace(/\s+/g, " ");
+      expect(step4).toContain("run `bash scripts/unit.sh`, and see it fail");
+      expect(readFileSync(join(root, "AGENTS.md"), "utf-8")).toContain("run the tests your change touches (`bash scripts/unit.sh`)");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

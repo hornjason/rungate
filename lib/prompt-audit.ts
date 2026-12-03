@@ -175,7 +175,7 @@ export function projectGeneratedSet(root: string, profile: ProfileReading): Gene
     else if (profile.status !== "recorded" && writers.length > 0) undecided.add(path);
   }
   // Every profile writes the process files (`writeProcessFiles`), so no profile decides these.
-  for (const f of processFiles(isHarnessItself(root), undefined, testCommand)) {
+  for (const f of processFiles(isHarnessItself(root), undefined, testCommand, scan.agentTestCmd)) {
     if (f.path.startsWith(".claude/commands/") && f.content !== null) files.set(f.path, f.content);
   }
   const cause =
