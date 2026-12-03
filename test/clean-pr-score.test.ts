@@ -996,19 +996,24 @@ describe("#3518: an uncounted draw leaves the tally only when it is QUIET, with 
     expect(readCleanPrHistory(h)).toMatchObject({ verdict: "REGRESSION", passed: false });
   });
 
-  test("review of #3518, round 1: the guard reads the SUBJECT, so a fired-free sibling case cannot raise the floor", () => {
-    // Case A fired once; case B (same subject, same score) is QUIET with uncounted draws. Both stay in the tally:
-    // the floor is the subject's rate over every cited case, and B's flag would shrink its denominator.
-    const a = block("2026-11-29", [{ subject: SLR, draws: [fired(SLR), quiet, quiet] }, { subject: WSW, draws: n(2, quiet) }]);
-    const b = block("2026-11-29", [{ subject: SLR, draws: [quiet, ...n(4, uncounted(quiet))] }]);
-    const plan: CleanPrPlannedScore = {
-      cites: [...citeAll("laterReadings", a).cites, { block: "otherReadings", subject: SLR }],
-      excluded: [],
-    };
-    const score = withLater(a, plan, { otherReadings: b }).at(-1)!;
-    const slr = score.subjects.find(s => s.subject === SLR)!;
-    expect([slr.draws, slr.fired]).toEqual([8, 1]);
-    expect(score.cites.filter(c => c.subject === SLR).map(c => c.uncounted)).toEqual([0, 0]);
+  test("review of #3518, round 2: two cited cases of one subject with a flag among them are refused, never summed", () => {
+    // One sum cannot be this score's rate and the next score's floor, so the flag is read per case and a subject with
+    // two cases and a flag has no tally. Each shape the reviewer named lands here, refused rather than read wrongly.
+    const shapes: [string, Json[], Json[]][] = [
+      ["fired case + quiet case with flags", [fired(SLR), quiet, quiet], [quiet, ...n(4, uncounted(quiet))]],
+      ["fired case + case wholly uncounted", [fired(SLR)], n(3, uncounted(quiet))],
+    ];
+    for (const [name, aDraws, bDraws] of shapes) {
+      const a = block("2026-11-29", [{ subject: SLR, draws: aDraws }, { subject: WSW, draws: n(2, quiet) }]);
+      const b = block("2026-11-29", [{ subject: SLR, draws: bDraws }]);
+      const plan: CleanPrPlannedScore = { cites: [...citeAll("laterReadings", a).cites, { block: "otherReadings", subject: SLR }], excluded: [] };
+      expect(() => withLater(a, plan, { otherReadings: b }), name).toThrow(`cites 2 cases of ${SLR} and otherReadings banks`);
+    }
+    // Two cases and no flag stay readable.
+    const a = block("2026-11-29", [{ subject: SLR, draws: [fired(SLR), quiet] }, { subject: WSW, draws: n(2, quiet) }]);
+    const b = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }]);
+    const plan: CleanPrPlannedScore = { cites: [...citeAll("laterReadings", a).cites, { block: "otherReadings", subject: SLR }], excluded: [] };
+    expect(withLater(a, plan, { otherReadings: b }).at(-1)!.subjects.find(x => x.subject === SLR)!.draws).toBe(4);
   });
 
   test("an UNMEASURED draw banked uncounted stays in the tally, so the unread rule still reads it", () => {

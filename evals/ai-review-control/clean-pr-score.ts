@@ -458,14 +458,16 @@ export function buildCleanPrHistory(
         refuse(`${at} cites ${first.block}, answer key ${first.answerKeyLeak}, and ${c.block}, answer key ${c.answerKeyLeak}. One score is one reading, and it either could see the answer key or it could not.`);
       }
     }
-    // ADR-044: the floor is per SUBJECT, summed over every case the score cites, so the guard reads the subject:
-    // one FIRED draw in any of its cited cases keeps every uncounted QUIET draw of the others in the tally.
-    const firedSubjects = new Set(cited.filter(([c, s]) => tallyDraws(s, c, true).fired > 0).map(([c]) => c.subject));
-    const cites = cited.map(([c, s]) => ({
-      block: c.block,
-      subject: c.subject,
-      ...(firedSubjects.has(c.subject) ? tallyDraws(s, c, false) : tallyDraws(s, c, true)),
-    }));
+    const cites = cited.map(([c, s]) => ({ block: c.block, subject: c.subject, ...tallyCase(s, c) }));
+    // ADR-044: the flag is read per case. A subject's rate sums its cited cases and serves twice, as this score's rate
+    // (where leaving a QUIET draw out is the strict reading) and as the next one's floor (where it is the loose one), so
+    // two cases of one subject with a flag among them have no single tally. One case per subject, or no flag.
+    for (const c of cites) {
+      const same = cites.filter(x => x.subject === c.subject);
+      if (c.uncounted > 0 && same.length > 1) {
+        refuse(`${at} cites ${same.length} cases of ${c.subject} and ${c.block} banks ${c.uncounted} draw${c.uncounted === 1 ? "" : "s"} uncounted. The subject's rate sums its cases and one sum cannot be both this score's rate and the next one's floor, so cite one case of it.`);
+      }
+    }
     const excluded = planned.excluded.map(ex => {
       if (ex.why.trim() === "") refuse(`${at} excludes ${ex.block}/${ex.subject} without saying why.`);
       const [c, s] = clean(at, "excludes", ex);
