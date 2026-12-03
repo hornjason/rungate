@@ -413,10 +413,8 @@ function splitTopLevel(command: string): TopLevelSplit {
  */
 function commandName(token: string): string {
   let t = token;
-  if (t.length > 1 && (t[0] === "'" || t[0] === '"') && t[t.length - 1] === t[0]) {
-    t = t.slice(1, -1);
-  }
-  t = t.replace(/\\/g, '');
+  // The shell drops every quote and backslash in a word: `"c"d`, `r""m` and `\cd` are cd, rm, cd.
+  t = t.replace(/["'\\]/g, '');
   return t.split('/').pop() || t;
 }
 
@@ -430,6 +428,160 @@ function firstCommandName(segment: string): string | null {
     return name;
   }
   return null;
+}
+
+/**
+ * Wrappers whose next word is the command they run (#3044), each with the
+ * options that take a separate argument (`sudo -u root rm`, `env -u X rm`).
+ */
+const COMMAND_WRAPPERS = new Map<string, Set<string>>([
+  ...[...PREFIXES].map((n): [string, Set<string>] => [n, new Set()]),
+  ['sudo', new Set(['--user', '--group', '--host', '--prompt', '--chdir', '-u', '-g', '-h', '-p', '-C', '-U', '-r', '-t', '-T', '-D'])],
+  ['env', new Set(['--unset', '--chdir', '--split-string', '-u', '-C', '-S'])],
+  ['xargs', new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
+]);
+
+/** Split on whitespace outside quotes, keeping each token's quotes. */
+function shellWords(text: string): string[] {
+  text = text.replace(/\\\n/g, ' '); // a backslash-newline continuation is a space
+  const words: string[] = [];
+  let cur = '';
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < text.length) cur += text[++i];
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"') { quote = ch; cur += ch; }
+    else if (ch === '\\' && i + 1 < text.length) cur += ch + text[++i];
+    else if (/\s/.test(ch)) { if (cur) words.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  if (cur) words.push(cur);
+  return words;
+}
+
+/** The text of every `$(...)` and backtick substitution outside single quotes. */
+function substitutionsIn(text: string): string[] {
+  // Blank single-quoted text only outside double quotes: the apostrophe in
+  // "don't $(rm z) it's" is not a quote.
+  let bare = '';
+  let dq = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' && i + 1 < text.length) { bare += ch + text[++i]; continue; }
+    if (ch === '"') dq = !dq;
+    if (ch === "'" && !dq) {
+      const end = text.indexOf("'", i + 1);
+      if (end > 0) { bare += "''"; i = end; continue; }
+    }
+    bare += ch;
+  }
+  return [
+    ...[...bare.matchAll(/\$\(([^()]*)\)/g)].map((m) => m[1]),
+    ...[...bare.matchAll(/`([^`]*)`/g)].map((m) => m[1]),
+  ];
+}
+
+/** The body of a leading `( … )` group, found by depth and quote tracking; a redirection after it is dropped. */
+function parenGroupBody(text: string): string {
+  const open = /^\(+/.exec(text)![0].length;
+  let depth = open;
+  let quote: string | null = null;
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) { if (ch === '\\' && quote === '"') i++; else if (ch === quote) quote = null; continue; }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '\\') i++;
+    else if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) return text.slice(open, i);
+  }
+  return text.slice(open).replace(/\)+$/, '');
+}
+
+/** Drop `#` comments (at a word start, outside quotes) so an apostrophe in one opens no quote. */
+function stripComments(text: string): string {
+  let out = '';
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) { out += ch; if (ch === '\\' && quote === '"') out += text[++i] ?? ''; else if (ch === quote) quote = null; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; out += ch; continue; }
+    if (ch === '\\') { out += ch + (text[++i] ?? ''); continue; }
+    if (ch === '#' && (out === '' || /\s$/.test(out))) { while (i + 1 < text.length && text[i + 1] !== '\n') i++; continue; }
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * The command words of every top-level segment of a command, for a caller that
+ * asks "was command X run?" (#3044). Each entry is one segment's words with
+ * wrappers (`sudo`, `command`, `env`, `xargs`), inline assignments and shell
+ * keywords dropped, and the first word reduced to its name (`/bin/rm` is `rm`).
+ *
+ * Uses the splitter above, so a quoted argument is never a command word:
+ * `grep "rm" lib/` yields `[['grep', '"rm"', 'lib/']]`. Read through, because
+ * each runs its command: a parenthesised group, a `$(...)` or backtick
+ * substitution, and the command after `find -exec`. `command -v rm` only
+ * looks `rm` up and yields nothing.
+ */
+export function commandWordSegments(command: string): string[][] {
+  const out: string[][] = [];
+  const body = stripComments(command);
+  for (const segment of topLevelSegments(body)) {
+    const text = segment.trim();
+    for (const inner of substitutionsIn(text)) out.push(...commandWordSegments(inner));
+    if (text.startsWith('(')) {
+      out.push(...commandWordSegments(parenGroupBody(text)));
+      continue;
+    }
+    const tokens = shellWords(text);
+    let i = 0;
+    let wrapperArgFlags: Set<string> | null = null;
+    let wrapperName = '';
+    let lookupOnly = false;
+    for (; i < tokens.length; i++) {
+      const raw = tokens[i];
+      if (ASSIGNMENT.test(raw)) continue;
+      const name = commandName(raw);
+      if (LEADING_KEYWORDS.has(name)) continue;
+      const wrapper = COMMAND_WRAPPERS.get(name);
+      if (wrapper) { wrapperArgFlags = wrapper; wrapperName = name; continue; }
+      if (wrapperArgFlags && raw.startsWith('-')) {
+        if (wrapperName === 'command' && (raw === '-v' || raw === '-V')) lookupOnly = true;
+        if (wrapperArgFlags.has(raw)) i++;
+        continue;
+      }
+      break;
+    }
+    if (lookupOnly) continue;
+    if (i >= tokens.length) {
+      // The wrapper's last option swallowed the rest: \`env -S 'make rebuild'\` runs that string.
+      if (wrapperName === 'env') {
+        for (let k = 0; k < tokens.length; k++) {
+          const t = tokens[k];
+          const attached = /^(?:-S|--split-string=)(.+)$/.exec(t);
+          const str = attached ? attached[1] : t === '-S' || t === '--split-string' ? tokens[k + 1] : undefined;
+          if (str !== undefined) out.push(...commandWordSegments(str.replace(/^(["'])(.*)\1$/, '$2')));
+        }
+      }
+      continue;
+    }
+    const words = [commandName(tokens[i]), ...tokens.slice(i + 1)];
+    out.push(words);
+    if (words[0] === 'find') {
+      // Every -exec/-ok runs its command, not only the first.
+      for (let at = 0; at < words.length; at++) {
+        if (!/^-(exec|execdir|ok|okdir)$/.test(words[at])) continue;
+        const rest = words.slice(at + 1);
+        const end = rest.findIndex((w) => w === ';' || w === '\\;' || w === '+');
+        out.push(...commandWordSegments((end >= 0 ? rest.slice(0, end) : rest).join(' ')));
+      }
+    }
+  }
+  return out;
 }
 
 /**

@@ -229,8 +229,14 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     // Same script, same seal, same base ref: only the id, the name and the run
     // each checks differ (#2950; the case above asserts that run), so there is
     // one drift rule and no second copy of it to fall behind.
+    // #3448: the one sentence that differs is what the refusal says about the
+    // spare, which depends on whether the check is before or after its decision.
+    const spareSentence = (run: string) =>
+      run
+        .replace(/This is the check after the spare run \(CRC-B14\), which failed too: no further run exists\. /g, "<SPARE>")
+        .replace(/That stop comes before the decision about a spare, so the spare run \(CRC-B14\) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore\. /g, "<SPARE>");
     const shape = (st: Record<string, any>) =>
-      JSON.stringify({ ...st, id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: undefined, [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: undefined } });
+      JSON.stringify({ ...st, run: spareSentence(String(st.run)), id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_RUN_OUTCOME_VAR]: undefined, [AI_REVIEW_DRIFT_RUN_EXECUTION_VAR]: undefined } });
     const last = step(AI_REVIEW_DRIFT_STEP_ID);
     for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
       expect(shape(step(aiReviewRunDriftStepId(k))), `the drift check after run ${k} is not the drift step`).toBe(shape(last));
@@ -652,6 +658,16 @@ describe("CRC-B14: a reviewer run that failed before its first model call is run
     const d = decide({ ...outcomes({ ...OK, 2: "failure" }), ...extra });
     expect(d.r.status, d.r.stderr).toBe(0);
     expect(d.retryFor).toBe("");
+  });
+
+  test("two empty prompt paths warn once, naming the run, not again with an empty run name", () => {
+    const names = Object.keys(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).slice(0, 2);
+    const d = decide({ ...outcomes({ ...OK, 1: "failure" }), ...Object.fromEntries(names.map(n => [n, ""])) });
+    expect(d.r.status, d.r.stderr).toBe(0);
+    expect(d.retryFor).toBe("");
+    const warnings = d.r.stdout.split("\n").filter(l => l.includes("::warning title=AI review re-run"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("run 1 is not run again");
   });
 
   test("when two runs failed early only the first is re-run, since one spare is the budget", () => {
