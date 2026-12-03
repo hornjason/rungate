@@ -1585,7 +1585,7 @@ const REQUIRED_REHEARSAL_STEPS: RegExp[] = [
 ];
 
 /** The release.yml steps that exist only to publish; the rehearsal leaves them out. */
-const PUBLISH_ONLY_STEP = /name: (Upgrade npm|Preflight|Record|Publish|Postflight|Contents|Deprecate)|bun scripts\/typecheck\.ts/;
+const PUBLISH_ONLY_STEP = /^      - (name: (Upgrade npm|Preflight|Record|Publish|Postflight|Contents|Deprecate)\b|run: bun scripts\/typecheck\.ts$)/;
 
 /** What is wrong with step 4b's text in RELEASING.md. Empty means nothing. */
 export function step4bViolations(step: string): string[] {
@@ -1594,6 +1594,8 @@ export function step4bViolations(step: string): string[] {
   if (/\bbun test\b/.test(code)) out.push("it runs the suite itself");
   if (!code.includes("gh workflow run release-rehearsal.yml")) out.push("it does not dispatch the rehearsal");
   if (!/--json status,conclusion/.test(code)) out.push("it never prints the run's status and conclusion");
+  if (/\)\s*\|\|\s*true/.test(code)) out.push("a trailing `|| true` covers the whole subshell, so an abort before the run exists exits 0");
+  if (!/UNMEASURED: no rehearsal run/.test(code)) out.push("it has no UNMEASURED line for a run that never appeared");
   if (!/UNMEASURED/.test(step)) out.push("it does not say a cancelled, timed-out or conclusion-less run reads UNMEASURED");
   return out;
 }
@@ -1612,7 +1614,7 @@ export function rehearsalViolations(rehearsal: string, release: string): string[
   }
   const mineSet = new Set(mine);
   for (const step of stepBlocks(release)) {
-    if (!/^      - (uses|name|run):/.test(step) || PUBLISH_ONLY_STEP.test(step) || mineSet.has(step)) continue;
+    if (!/^      - (uses|name|run):/.test(step) || PUBLISH_ONLY_STEP.test(step.split("\n")[0]) || mineSet.has(step)) continue;
     out.push(`a release.yml step it does not run, byte for byte:\n${step}`);
   }
   const topKeys = [...workflowSteps(rehearsal).matchAll(/^([a-z-]+):/gm)].map(m => m[1]);
@@ -1702,6 +1704,9 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     expect(rehearsalViolations(top, release()).join("\n")).toContain("top-level `defaults:`");
     const second = `${rehearsal()}\n  mirror:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n`;
     expect(rehearsalViolations(second, release()).join("\n")).toContain("runs on");
+    const tc = release().replace("      - run: bun install\n", "      - name: Typecheck the generated workflows\n        run: bun scripts/typecheck.ts --generated\n      - run: bun install\n");
+    expect(tc).not.toBe(release());
+    expect(rehearsalViolations(rehearsal(), tc).join("\n")).toContain("Typecheck the generated workflows");
     const skip = rehearsal().replace("    runs-on:", "    if: false\n    runs-on:");
     expect(skip).not.toBe(rehearsal());
     expect(rehearsalViolations(skip, release()).join("\n")).toContain("`if:`");
@@ -1726,6 +1731,12 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const noConc = real.replace("--json status,conclusion,url", "--json url");
     expect(noConc).not.toBe(real);
     expect(step4bViolations(noConc).join("\n")).toContain("status and conclusion");
+    const wide = real.replace("sort -u || true )", "sort -u ) || true");
+    expect(wide).not.toBe(real);
+    expect(step4bViolations(wide).join("\n")).toContain("covers the whole subshell");
+    const silent = real.replace(/  \[ -n "\$RUN" \] \|\| \{ echo "UNMEASURED[^\n]*\n/, '  test -n "$RUN"\n');
+    expect(silent).not.toBe(real);
+    expect(step4bViolations(silent).join("\n")).toContain("never appeared");
     const noUnm = real.replace(/UNMEASURED/g, "unknown");
     expect(noUnm).not.toBe(real);
     expect(step4bViolations(noUnm).join("\n")).toContain("UNMEASURED");

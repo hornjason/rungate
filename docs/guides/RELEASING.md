@@ -94,10 +94,10 @@ npm view rungate version
     [ -n "$RUN" ] && break
     sleep 10
   done
-  test -n "$RUN"                 # still empty: no run exists for this head
+  [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
   gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: read it below
   gh run view "$RUN" --json status,conclusion,url --jq '"status: \(.status)  conclusion: \(.conclusion)  \(.url)"'
-  gh run view "$RUN" --log | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u ) || true   # you read this, nothing here decides for you
+  gh run view "$RUN" --log | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true )   # you read this, nothing here decides for you
 #    Record the run URL on the release issue: it is the step 4b reading.
 #    EXPECTED red: step 4's two distribution-standing cases, because no tag
 #    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
