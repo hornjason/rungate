@@ -2448,7 +2448,7 @@ describe("#3488: decompose rewrites an open issue's Files list when its row's Fi
   const OUTCOME = "plan-deps refuses a single-phase reading";
   // Not `declaredFiles`: a relative import here dies inside the mutant battery's scratch copy of this file.
   const readFilesOf = (body: string): string[] =>
-    [...(/## Files this will change\n([\s\S]*?)(?=\n## |$)/.exec(body)?.[1] ?? "").matchAll(/^- `([^`]+)`/gm)].map(m => m[1]!);
+    [...(body.match(/## Files this will change\n([\s\S]*?)(?=\n## |$)/)?.[1] ?? "").matchAll(/^- `([^`]+)`/gm)].map(m => m[1]!);
   const ROW = (files: string) => `| CRC-C2 | ${OUTCOME} | ${files} | Phase 3 | — |`;
   const OLD_FILES = ["lib/old-a.ts", "lib/old-b.ts"];
   const issueBody = (files: string[]) =>
