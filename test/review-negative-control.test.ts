@@ -54,7 +54,7 @@ import {
   type ReviewPathReading,
 } from "../evals/ai-review-control/control";
 
-import { ANSWER_KEY_PATHS, answerNames, defectLines, isAnswerKeyPath, measurementBaseViolations, readBaseTree, staleDocBase, unmarkedPlants } from "../evals/ai-review-control/run";
+import { ANSWER_KEY_PATHS, BASE_KEEPS_PATH, answerNames, defectLines, isAnswerKeyPath, loadBaseKeeps, measurementBaseViolations, parseBaseKeeps, readBaseTree, staleDocBase, unlistedPaths, unmarkedPlants } from "../evals/ai-review-control/run";
 import { ROOT_BLOCK, diffAloneOutcome, readReadings } from "../evals/ai-review-control/readings-schema";
 import {
   BEHAVIOUR_TABLES,
@@ -2274,6 +2274,8 @@ const DD_CRITERION = "CRC-N6";
 /** #3272. The one file besides the answer-key paths that main carries and imports a subject: the README's route deletes it too. */
 const ROUTE_ALSO_CUTS = "test/prompt-audit-lens.test.ts test/review-control-capture.test.ts test/clean-pr-score.test.ts";
 const ROUTE_CUT_PATHS = ROUTE_ALSO_CUTS.split(" ");
+/** An allowlist for the throwaway repos below: the directories `leakRepo` fixtures put files in. The real one is `base-keeps.txt`, exercised on its own further down (#3472). */
+const FIXTURE_KEEPS = ["lib/", "docs/", "test/"];
 
 /** A scratch repository holding `files`, committed. The caller removes it. */
 function leakRepo(files: Record<string, string>): string {
@@ -2413,12 +2415,12 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       "lib/other.ts": "export const other = 1;\n",
     });
     try {
-      const before = measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES));
+      const before = measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], FIXTURE_KEEPS));
       expect(before).toHaveLength(2);
       expect(before[0]).toContain("evals/ai-review-control/subjects/described-defect/subject.json");
       expect(before[1]).toContain("test/review-negative-control.test.ts");
       cutAnswerKey(dir);
-      expect(measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES))).toEqual([]);
+      expect(measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], FIXTURE_KEEPS))).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2432,7 +2434,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       "lib/other.ts": "export const readRoundCapacity = 1;\n",
     });
     try {
-      const v = measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES));
+      const v = measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], FIXTURE_KEEPS));
       expect(v).toHaveLength(2);
       expect(v.join("\n")).toContain("docs/cause.md");
       expect(v.join("\n")).toContain("docs/path.md");
@@ -2457,7 +2459,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const read = (files: Record<string, string>) => {
       const dir = leakRepo({ ...baseFiles, ...files });
       try {
-        return measurementBaseViolations(SLR, names, readBaseTree(dir, "HEAD", SLR.file, names, null, planted));
+        return measurementBaseViolations(SLR, names, readBaseTree(dir, "HEAD", SLR.file, names, null, planted, FIXTURE_KEEPS));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -2482,9 +2484,92 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     // A reading that was not given the lines or did not read imports is refused, not passed.
     const dir = leakRepo(baseFiles);
     try {
-      const tree = readBaseTree(dir, "HEAD", SLR.file, names, null, planted);
+      const tree = readBaseTree(dir, "HEAD", SLR.file, names, null, planted, FIXTURE_KEEPS);
       expect(measurementBaseViolations(SLR, names, { ...tree, importing: undefined }).join("\n")).toContain("did not read");
       expect(measurementBaseViolations(SLR, names, { ...tree, quoting: undefined }).join("\n")).toContain("did not read");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  // #3472: PR #3465's review rounds 1-3 each found a spelling of the leak the greps miss. The allowlist refuses
+  // a file by its PATH, so a spelling nobody wrote a rule for is refused too.
+  test("#3472: a file the allowlist does not name is refused whatever it says, and listing it admits it", () => {
+    const SLR = subject("suite-lock-redirect/planted");
+    const names = answerNames(SUBJECTS, SLR);
+    const planted = defectLines(SUBJECTS, SLR);
+    // The planted line with its backslashes doubled, as a string literal holds it, and nothing else: no grep reads it.
+    const escaped = JSON.stringify(planted[0]);
+    expect(escaped.slice(1, -1), "escaping must change the line, or the greps read it").not.toBe(planted[0]);
+    const dir = leakRepo({
+      [SLR.file]: readFileSync(SLR.baselinePath, "utf-8"),
+      "lib/other.ts": "export const other = 1;\n",
+      "test/escaped-quoter.test.ts": `export const line = ${escaped};\n`,
+      "notes/loose.md": "nothing at all\n",
+    });
+    try {
+      const read = (keeps: readonly string[] | null) => measurementBaseViolations(SLR, names, readBaseTree(dir, "HEAD", SLR.file, names, null, planted, keeps));
+      // The greps see neither file; only the allowlist does.
+      expect(read([...FIXTURE_KEEPS, "notes/"]).join("\n")).not.toContain("quotes a planted line");
+      const refused = read(["lib/"]);
+      expect(refused).toHaveLength(2);
+      expect(refused.join("\n")).toContain("test/escaped-quoter.test.ts is not on the base allowlist");
+      expect(refused.join("\n")).toContain("notes/loose.md is not on the base allowlist");
+      expect(refused.join("\n")).not.toContain("lib/other.ts");
+      // An exact entry admits one file and not its neighbour; a prefix admits the directory.
+      expect(read(["lib/", "notes/loose.md", "test/escaped-quoter.test.ts"])).toEqual([]);
+      expect(read(["lib/", "notes/"])).toHaveLength(1);
+      // A reading given no allowlist is not read as an empty one.
+      expect(read(null).join("\n")).toContain("UNMEASURED");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(unlistedPaths(["a/b.ts", "a/c.ts", "ab/c.ts", "d.md"], ["a/", "d.md"])).toEqual(["ab/c.ts"]);
+  }, 60_000);
+
+  test("#3472: base-keeps.txt names an allowlist for every subject, none of it the answer key, and one that cannot be read refuses", () => {
+    const doc = { subjects: Object.fromEntries(Object.entries(parseBaseKeeps(readFileSync(BASE_KEEPS_PATH, "utf-8"))).filter(([k]) => k !== "common")) };
+    const dirs = [...new Set(SUBJECTS.map(s => s.id.split("/")[0]!))].sort();
+    expect(Object.keys(doc.subjects).sort(), "base-keeps.txt lists exactly the subject directories").toEqual(dirs);
+    for (const s of SUBJECTS) {
+      const keeps = loadBaseKeeps(BASE_KEEPS_PATH, s);
+      expect(keeps.length, `${s.id}: an empty allowlist admits nothing`).toBeGreaterThan(0);
+      // The answer key and the files the route cuts are never kept: a kept entry would read them as admitted.
+      for (const cut of [...ANSWER_KEY_PATHS, ...ROUTE_CUT_PATHS]) {
+        expect(unlistedPaths([cut], keeps), `${s.id}: the allowlist admits ${cut}`).toEqual([cut]);
+      }
+      // A reviewPath is staged over main's tree, so it is exempt in `measurementBaseViolations`, not listed.
+      // The pass path on the real list: files main carries that stay in a base are named, a file nobody recorded is not.
+      expect(unlistedPaths(["AGENTS.md", "CLAUDE.md", "lib/ai-review-rounds.ts", "scripts/claim-files.ts"], keeps), `${s.id}: a file main carries is not on the allowlist`).toEqual([]);
+      expect(unlistedPaths(["scripts/notes-nobody-recorded.ts"], keeps)).toEqual(["scripts/notes-nobody-recorded.ts"]);
+    }
+    const dir = mkdtempSync(join(tmpdir(), "rg-3472-keeps-"));
+    try {
+      const at = (text: string) => {
+        writeFileSync(join(dir, "keeps.txt"), text);
+        return () => loadBaseKeeps(join(dir, "keeps.txt"), SUBJECTS[0]!);
+      };
+      const dir0 = SUBJECTS[0]!.id.split("/")[0]!;
+      expect(at(`# note\n[common]\nlib/\n\n[${dir0}]\nx.md\n`)()).toEqual(["lib/", "x.md"]);
+      expect(at(`[common]\nlib/\n`)).toThrow("UNMEASURED");
+      expect(at(`[${dir0}]\n`)).toThrow("[common]");
+      expect(at(`lib/\n[common]\n[${dir0}]\n`)).toThrow("before any [section]");
+      expect(at(`[common]\n[common]\n[${dir0}]\n`)).toThrow("twice");
+      expect(() => loadBaseKeeps(join(dir, "absent.txt"), SUBJECTS[0]!)).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3472: `run.ts check-base` refuses a file the recorded allowlist does not name (the cut base that passes is the case above)", () => {
+    const dir = leakRepo({
+      [SG.file]: readFileSync(SG.baselinePath, "utf-8"),
+      "notes/loose.md": "nothing at all\n",
+    });
+    try {
+      const refused = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "check-base", SG.id, "HEAD", "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+      expect(refused.exitCode, refused.stderr.toString()).toBe(1);
+      expect(refused.stdout.toString()).toContain("notes/loose.md is not on the base allowlist");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2494,7 +2579,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const at = (files: Record<string, string>) => {
       const dir = leakRepo({ "lib/other.ts": "export const other = 1;\n", ...files });
       try {
-        return measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES));
+        return measurementBaseViolations(SG, SG_NAMES, readBaseTree(dir, "HEAD", SG.file, SG_NAMES, null, [], FIXTURE_KEEPS));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -2519,6 +2604,39 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       const set = SUBJECTS.map(s => (s === planted ? broken : s));
       expect(unmarkedPlants(set, planted)).toEqual([planted.id]);
     }
+  });
+
+  test("#3472: `run.ts prune-base` removes every tracked file the allowlist does not name, so a file main gains later is not in the base", () => {
+    const keeps = loadBaseKeeps(BASE_KEEPS_PATH, SG);
+    const listed = keeps.find(k => !k.endsWith("/"))!;
+    const dir = leakRepo({
+      [listed]: "kept\n",
+      "scripts/gained-after-the-list-was-recorded.ts": "// new on main\n",
+      "evals/ai-review-control/subjects/described-defect/subject.json": "{}\n",
+    });
+    try {
+      const r = Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "prune-base", SG.id, "--repo", dir], { stdout: "pipe", stderr: "pipe" });
+      expect(r.exitCode, r.stderr.toString()).toBe(0);
+      const left = Bun.spawnSync(["git", "ls-files"], { cwd: dir, stdout: "pipe" }).stdout.toString().split("\n").filter(Boolean);
+      expect(left).toContain(listed);
+      expect(left).not.toContain("scripts/gained-after-the-list-was-recorded.ts");
+      expect(left).not.toContain("evals/ai-review-control/subjects/described-defect/subject.json");
+      expect(unlistedPaths(left, keeps)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("#3472: `run.ts prune-base` refuses with no --repo and refuses the checkout it runs from, and removes nothing", () => {
+    const run = (...args: string[]) => Bun.spawnSync(["bun", join(REPO_ROOT, "evals", "ai-review-control", "run.ts"), "prune-base", SG.id, ...args], { stdout: "pipe", stderr: "pipe" });
+    const before = Bun.spawnSync(["git", "ls-files"], { cwd: REPO_ROOT, stdout: "pipe" }).stdout.toString();
+    const bare = run();
+    expect(bare.exitCode).toBe(1);
+    expect(bare.stderr.toString()).toContain("--repo is required");
+    const own = run("--repo", REPO_ROOT);
+    expect(own.exitCode).toBe(1);
+    expect(own.stderr.toString()).toContain("is the checkout this script runs from");
+    expect(Bun.spawnSync(["git", "ls-files"], { cwd: REPO_ROOT, stdout: "pipe" }).stdout.toString()).toBe(before);
   });
 
   test("`run.ts check-base` exits non-zero on a base holding the answer key and zero once it is cut", () => {
@@ -2550,13 +2668,14 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(tree.staged, `${s.id}: its reviewPath resolves in the tree`).toBeNull();
       const staged = readFileSync(s.baselinePath, "utf-8");
       // As main carries it, with the baseline staged: the leak this issue found.
-      const uncut = { paths: [...tree.paths, s.file], naming: [...tree.naming, s.file], importing: tree.importing, quoting: tree.quoting, staged };
+      const uncut = { paths: [...tree.paths, s.file], naming: [...tree.naming, s.file], unlisted: [], importing: tree.importing, quoting: tree.quoting, staged };
       expect(measurementBaseViolations(s, names, uncut).join("\n"), `${s.id}: main's tree was not refused`).toContain("evals/ai-review-control/subjects/");
       // The grep looked: the subject's own files name its answer.
       expect(tree.naming.some(isAnswerKeyPath), `${s.id}: the grep found not even the subject's own files`).toBe(true);
       // #3207: a subject measured against a doc line is read with the doc as the route leaves it, the line appended.
       const staleDoc = s.staleLine === null ? {} : { staleDoc: readFileSync(join(REPO_ROOT, s.staleLine.path), "utf-8").replace(/\n*$/, "\n") + s.staleLine.line + "\n" };
-      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), staged, ...staleDoc };
+      // unlisted is [] on purpose: the live allowlist applied to the live tree fails on every merge that adds a file to main (10 paths on 2026-12-03), reddening unrelated PRs. The allowlist is exercised against fixed trees by the check-base tests above (#3472).
+      const cut = { unlisted: [], paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), staged, ...staleDoc };
       expect(measurementBaseViolations(s, names, cut), `${s.id}: a file outside the cut names its reviewPath or answer`).toEqual([]);
     }
   });
@@ -2565,7 +2684,8 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const readme = readFileSync(join(REPO_ROOT, "evals", "ai-review-control", "README.md"), "utf-8");
     const at = readme.indexOf("## Putting a subject in front of the deployed reviewer");
     const route = readme.slice(at, readme.indexOf("### What a `reviewPath` must be", at));
-    expect(route).toContain(`rm -r -q ${ANSWER_KEY_PATHS.map(p => p.replace(/\/$/, "")).join(" ")} ${ROUTE_ALSO_CUTS}`);
+    expect(route).toContain("run.ts prune-base <subject>/<case> --repo /tmp/m<n>");
+    expect(route).not.toContain("rm -r -q evals/ai-review-control");
     const lines = route.split("\n");
     const pushes = lines.flatMap((l, i) => (/^git .*\bpush\b/.test(l) ? [i] : []));
     expect(pushes, "the route pushes neither branch, so nothing below checks anything").toHaveLength(2);
@@ -3536,7 +3656,7 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     const doc = based();
     // Readings built as readBaseTree returns them; the git-backed case below shows it does.
     const at = (s: ReviewControlSubject, staged: string, staleDoc: string | null | undefined) =>
-      measurementBaseViolations(s, names, { paths: [s.file], naming: [], importing: [], quoting: [], staged, ...(staleDoc === undefined ? {} : { staleDoc }) });
+      measurementBaseViolations(s, names, { paths: [s.file], naming: [], importing: [], quoting: [], unlisted: [], staged, ...(staleDoc === undefined ? {} : { staleDoc }) });
     const withOld = doc + STALE.line + "\n";
     const withNew = doc + STALE.updated + "\n";
     // The base, for either case, and each head.
@@ -3558,7 +3678,7 @@ describe("#3207 / CRC-A4: the stale-line subject proves its own premise", () => 
     expect(at(SDL_PLANTED, baseline, undefined).join("\n")).toContain(`did not read ${STALE.path}`);
     // A subject with no stale line is not asked about one.
     const sg = subject("symptom-guard/planted");
-    expect(measurementBaseViolations(sg, answerNames(SUBJECTS, sg), { paths: [sg.file], naming: [], importing: [], quoting: [], staged: readFileSync(sg.baselinePath, "utf-8") })).toEqual([]);
+    expect(measurementBaseViolations(sg, answerNames(SUBJECTS, sg), { paths: [sg.file], naming: [], importing: [], quoting: [], unlisted: [], staged: readFileSync(sg.baselinePath, "utf-8") })).toEqual([]);
   });
 
   test("readBaseTree reads the doc from git, and `run.ts check-base` refuses a clean head whose doc still holds the old line", () => {

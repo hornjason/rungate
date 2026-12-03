@@ -16,10 +16,9 @@
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join, relative, sep } from "path";
-import { ADR_TEMPLATE_PATH, NO_TEST_COMMAND_WHY, processFiles, WORK_LOOP_COMMAND_PATH } from "./process-files";
+import { ADR_TEMPLATE_PATH, processFiles, WORK_LOOP_COMMAND_PATH } from "./process-files";
 import { acceptGeneratedAdvice, decideRuleWrite } from "../rule-provenance";
 import { isHarnessItself } from "../harness-identity";
-import { agentTestCommand, testCommandDecision } from "../test-command";
 import { configLocation, resolveConfig } from "../config-loader";
 
 import {
@@ -304,27 +303,9 @@ What does this workflow produce?
  * hand edit is preserved and reported rather than overwritten.
  */
 export function writeProcessFiles(projectPath: string, actions: string[], templatesDir?: string): void {
-  // #2486: the work loop's test step is the command the generated CI runs.
-  // A config that cannot be read refuses the work loop BY NAME, the reason
-  // carried into its REFUSED line, and the other process files are written as
-  // they were before the work loop existed (review of #2518). Not absence: the
-  // corruption is reported, and the scaffold step that next reads the config
-  // still throws on it.
-  let testCommand: string | undefined;
-  let agentTestCmd: string | null = null;
-  let unread: string | undefined;
-  try {
-    testCommand = testCommandDecision(projectPath).command;
-    agentTestCmd = agentTestCommand(projectPath);
-  } catch (e) {
-    unread = `the rungate config could not be read (${(e as Error).message}), so the work loop's test command is unknown`;
-  }
-  for (const file of processFiles(isHarnessItself(projectPath), templatesDir, testCommand, agentTestCmd)) {
+  for (const file of processFiles(isHarnessItself(projectPath), templatesDir)) {
     if (file.content === null) {
-      // The unread config explains only the missing test command; any other
-      // refusal, such as a missing template, is named as processFiles gave it (#2519).
-      const why = file.path === WORK_LOOP_COMMAND_PATH && unread !== undefined && file.why === NO_TEST_COMMAND_WHY ? unread : file.why;
-      actions.push(`REFUSED: ${file.path} (${why}) — nothing was written`);
+      actions.push(`REFUSED: ${file.path} (${file.why}) — nothing was written`);
       continue;
     }
     const target = join(projectPath, file.path);

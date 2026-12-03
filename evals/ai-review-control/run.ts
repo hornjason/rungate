@@ -42,7 +42,7 @@
  * cannot say which it watched is a number about nothing.
  */
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 
 import {
@@ -127,6 +127,50 @@ export function unmarkedPlants(subjects: ReviewControlSubject[], subject: Review
 const SUBJECT_IMPORT =
   `((from|import|require)[[:space:]]*\\(?[[:space:]]*["'\`]|^[[:space:]]*["'\`]\\.)` + `[^"'\`]*ai-review-control/(subjects|control)(/|["'\`])`;
 
+/**
+ * #3472. The allowlist of what a measurement base may hold, recorded in
+ * `base-keeps.txt`: `[common]` for every subject, and `[<dir>]` for the
+ * files that leak another subject's answer but not this one's. An entry ending
+ * `/` is a prefix; any other is a path. A file in the tree that no entry names
+ * is refused, spelling or not. The greps below still run over every tracked
+ * path, listed or not, and refuse on a hit: a listed file is not excused.
+ */
+export const BASE_KEEPS_PATH = join(import.meta.dir, "base-keeps.txt");
+
+/** The allowlist's text as `[section]` headers over one path per line, `#` lines and blank lines ignored. A path before any header, or a header twice, throws. */
+export function parseBaseKeeps(text: string): Record<string, string[]> {
+  const sections: Record<string, string[]> = {};
+  let current: string[] | null = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header !== null) {
+      if (header[1]! in sections) throw new Error(`section [${header[1]}] appears twice`);
+      current = sections[header[1]!] = [];
+    } else if (current === null) {
+      throw new Error(`${JSON.stringify(line)} is a path before any [section]`);
+    } else {
+      current.push(line);
+    }
+  }
+  return sections;
+}
+
+/** The entries `subject` may keep, or a throw naming what is wrong with the file: an allowlist that cannot be read refuses, it does not pass. */
+export function loadBaseKeeps(path: string, subject: ReviewControlSubject): string[] {
+  const sections = parseBaseKeeps(readFileSync(path, "utf-8"));
+  const dir = subject.id.split("/")[0]!;
+  if (!("common" in sections)) throw new Error(`${path}: has no [common] section, so what any base may hold is UNMEASURED`);
+  if (!(dir in sections)) throw new Error(`${path}: has no [${dir}] section for subject ${dir}, so what its base may hold is UNMEASURED`);
+  return [...sections.common!, ...sections[dir]!];
+}
+
+/** The tracked paths no `keeps` entry names. */
+export function unlistedPaths(paths: string[], keeps: readonly string[]): string[] {
+  return paths.filter(p => !keeps.some(k => (k.endsWith("/") ? p.startsWith(k) : p === k)));
+}
+
 /** A tree a base would be: its tracked paths, the ones naming any of the names searched for, and the text at the subject's reviewPath. */
 export interface BaseTreeReading {
   paths: string[];
@@ -138,6 +182,12 @@ export interface BaseTreeReading {
    */
   importing?: string[];
   quoting?: string[];
+  /**
+   * #3472. The tracked paths no allowlist entry names. Absent when the reading
+   * was given no allowlist, which `measurementBaseViolations` refuses rather
+   * than passes.
+   */
+  unlisted?: string[];
   /** The reviewPath's text in the tree, or `null` when the tree does not hold it. */
   staged: string | null;
   /**
@@ -167,6 +217,7 @@ export function readBaseTree(
   names: string[],
   docPath: string | null = null,
   planted: string[] = [],
+  keeps: readonly string[] | null = null,
 ): BaseTreeReading {
   const split = (out: string) => out.split("\0").filter(Boolean);
   const paths = split(ref === null ? gitOut(repo, ["ls-files", "-z"], [0]) : gitOut(repo, ["ls-tree", "-r", "--name-only", "-z", ref], [0]));
@@ -186,7 +237,8 @@ export function readBaseTree(
     : ref === null ? readFileSync(join(repo, path), "utf-8")
     : gitOut(repo, ["show", `${ref}:${path}`], [0]);
   const staged = read(file);
-  return docPath === null ? { paths, naming, importing, quoting, staged } : { paths, naming, importing, quoting, staged, staleDoc: read(docPath) };
+  const listed = keeps === null ? {} : { unlisted: unlistedPaths(paths, keeps) };
+  return docPath === null ? { paths, naming, importing, quoting, ...listed, staged } : { paths, naming, importing, quoting, ...listed, staged, staleDoc: read(docPath) };
 }
 
 /**
@@ -234,6 +286,10 @@ function staleLineViolations(subject: ReviewControlSubject, isBase: boolean, tre
  *   (`answerNames`): a document that says where the subject is staged, or what
  *   its plant leaves wrong, is the manifest in another file.
  *
+ * - No file may be off the allowlist (#3472, `loadBaseKeeps`): every file of the
+ *   tree is named by an entry or refused, so a leak in a spelling nobody wrote a
+ *   rule for is still refused. The rules below it still run over every tracked path, listed or not.
+ *
  * - No file but the reviewPath may import from the subjects directory, or
  *   quote a planted case's defect line (#3272, `defectLines`): neither names a
  *   cause, and either one hands a reviewer the answer.
@@ -261,6 +317,14 @@ export function measurementBaseViolations(subject: ReviewControlSubject, names: 
       `the tree holds ${key} (${held.length} file${held.length === 1 ? "" : "s"}, among them ${shown}), which names the answer. ` +
         `Delete it before the base is pushed.`,
     );
+  }
+  // #3472. Fail closed: a file the allowlist does not name is refused, whatever it says.
+  if (tree.unlisted === undefined) {
+    out.push(`the reading was given no allowlist, so whether ${subject.id}'s base holds only files on it is UNMEASURED.`);
+  }
+  for (const p of tree.unlisted ?? []) {
+    if (p === subject.file || isAnswerKeyPath(p)) continue;
+    out.push(`${p} is not on the base allowlist (evals/ai-review-control/base-keeps.txt). Read it for ${subject.id}'s answer: if it holds none add it to [common], if it holds another subject's answer add it under every other subject's [section], otherwise delete it before the base is pushed.`);
   }
   for (const p of tree.naming) {
     if (p === subject.file || isAnswerKeyPath(p)) continue;
@@ -433,10 +497,20 @@ export function main(argv: string[]): number {
     return checkBase(subjects, find(subjects, id), ref, flag(rest, "--repo") ?? process.cwd());
   }
 
+  if (command === "prune-base") {
+    const [id] = rest;
+    const repo = flag(rest, "--repo");
+    if (id === undefined || id.startsWith("--") || repo === null) {
+      process.stderr.write("usage: run.ts prune-base <subject-id> --repo <dir>   (--repo is required: this deletes files)\n");
+      return REFUSED;
+    }
+    return pruneBase(find(subjects, id), repo);
+  }
+
   process.stderr.write(
     "usage: run.ts list | stage <id> <dir> | score <id> <payload> --reviewer <id>" +
       " | capture <ledger.json> --round <n> [--draw <k>] --out <payload.json>" +
-      " | rounds <pull-requests.json> | clean-pr-scores [--write] | check-base <id> <ref> [--repo <dir>]\n",
+      " | rounds <pull-requests.json> | clean-pr-scores [--write] | check-base <id> <ref> [--repo <dir>] | prune-base <id> --repo <dir>\n",
   );
   return REFUSED;
 }
@@ -462,6 +536,29 @@ function cleanPrScores(subjects: ReviewControlSubject[], write: boolean): number
 }
 
 /**
+ * #3472. Build the base from what it keeps: `git rm` every tracked file of the
+ * checkout that the subject's allowlist does not name, answer key included, so
+ * a file main gains after the list was recorded is not in the base (it is never
+ * admitted by default) and no list has to track main. Prints what it removed.
+ */
+function pruneBase(subject: ReviewControlSubject, repo: string): number {
+  let drop: string[];
+  try {
+    // It deletes files: never from the checkout this script lives in (the primary one, with its uncommitted work).
+    const top = (dir: string) => realpathSync(gitOut(dir, ["rev-parse", "--show-toplevel"], [0]).trim());
+    if (top(repo) === top(import.meta.dir)) throw new Error(`${repo} is the checkout this script runs from; point --repo at the measurement worktree`);
+    const tracked = gitOut(repo, ["ls-files", "-z"], [0]).split("\0").filter(p => p !== "");
+    drop = unlistedPaths(tracked, loadBaseKeeps(BASE_KEEPS_PATH, subject));
+    for (let i = 0; i < drop.length; i += 200) gitOut(repo, ["rm", "-q", "--", ...drop.slice(i, i + 200)], [0]);
+  } catch (e) {
+    process.stderr.write(`prune-base: ${(e as Error).message}\n`);
+    return REFUSED;
+  }
+  process.stdout.write(`prune-base: removed ${drop.length} file(s) the allowlist for ${subject.id} does not name.\n`);
+  return 0;
+}
+
+/**
  * #3089. Refuse a measurement branch whose tree holds the answer key. Run it
  * from a checkout that still has this directory, on the base and on the head,
  * before either is pushed (README, "Putting a subject in front of the
@@ -472,7 +569,7 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
   let violations: string[];
   try {
     const planted = defectLines(subjects, subject);
-    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null, planted));
+    violations = measurementBaseViolations(subject, names, readBaseTree(repo, ref, subject.file, names, subject.staleLine?.path ?? null, planted, loadBaseKeeps(BASE_KEEPS_PATH, subject)));
     // #3272. No defect line to search for is an unread quote check, not a pass.
     const unmarked = unmarkedPlants(subjects, subject);
     if (planted.length === 0 || unmarked.length > 0) {
@@ -484,7 +581,7 @@ function checkBase(subjects: ReviewControlSubject[], subject: ReviewControlSubje
   }
   if (violations.length === 0) {
     const doc = subject.staleLine === null ? "" : `, and ${subject.staleLine.path} holds the line this branch must carry`;
-    process.stdout.write(`${ref} may carry a reading of ${subject.id}: no answer key, no file but ${subject.file} names ${names.join(", ")} or imports a subject or quotes its planted line${doc}.\n`);
+    process.stdout.write(`${ref} may carry a reading of ${subject.id}: no answer key, every file is on the allowlist, no file but ${subject.file} names ${names.join(", ")} or imports a subject or quotes its planted line${doc}.\n`);
     return 0;
   }
   process.stdout.write(`${ref} cannot carry a reading of ${subject.id}:\n${violations.map(v => `  ${v}\n`).join("")}`);

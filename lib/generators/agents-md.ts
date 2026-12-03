@@ -15,7 +15,6 @@ import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/p
 import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
 import { commandRoutingTable } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
-import { testRule } from "../test-command";
 import { typecheckDecision } from "../typescript-project";
 import { localCalendarDay } from "../local-calendar-day";
 import { resolveShipPolicy, shipWorkflowRule } from "../ship-mode";
@@ -162,9 +161,23 @@ export function generateAgentsMd(scan: ProjectScan, today: string = localCalenda
 
   const techLine = techStack.length > 0 ? `\n**Tech:** ${techStack.join(", ")}` : "";
 
-  // #2707, #3154, #3512: the rule comes from `testRule`, the same producer
-  // the work loop's step 4 renders from, so the two cannot disagree.
-  const { rulesLine: testRuleLine } = testRule(testCmd, agentTestCmd);
+  // #2707. With `dev.agentTestCmd` set, agents run the tests their change
+  // touches and CI's `test` job runs the full suite; unset, the line is the
+  // one every project has always had.
+  //
+  // #3154: a value starting `prose:` is guidance, not a command, and is
+  // rendered with no code span so an agent is never handed a line to paste
+  // that cannot run as written.
+  // A bare `prose:` names nothing, so it is unset, like a blank value (#2707).
+  const bareProse = agentTestCmd?.startsWith("prose:") && agentTestCmd.slice("prose:".length).trim() === "";
+  const proseGuide = agentTestCmd?.startsWith("prose:") ? agentTestCmd.slice("prose:".length).trim() : null;
+  const testRule = bareProse
+    ? `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`
+    : proseGuide
+    ? `- Before you commit, run the tests your change touches: ${proseGuide}. Show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
+    : agentTestCmd
+    ? `- Before you commit, run the tests your change touches (\`${agentTestCmd}\`) and show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
+    : `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`;
 
   // #552. `scan.repoUrl` is `git remote get-url origin`, and a project with
   // no remote called `origin` gets `""` — which this line turned into
@@ -292,7 +305,7 @@ ${nonGoalsSection}
 - Verify before asserting — try it first, report what actually happened
 - Never fake results or hide failures — if it fails, report it honestly
 - Fix all test failures before reporting done — a green suite is the minimum bar
-${testRuleLine}
+${testRule}
 - Fix the source, not the output — fix generator, not generated files
 - Commit all changes before reporting done — uncommitted work is lost work
 - Read PROJECT-STATE.md first on session start — it's the session bridge
