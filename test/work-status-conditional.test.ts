@@ -140,6 +140,26 @@ describe("#3447: blocker reads are conditional", () => {
     expect(seen.map(r => r.inm)).toEqual(['"p1"', '"p2"']);
   });
 
+  test("a 304 with no Link on a full page that cached no successor is re-read unconditionally", async () => {
+    const p1 = `${BASE}/6/comments?per_page=100`;
+    const p2 = `${BASE}/6/comments?per_page=100&page=2`;
+    const full = Array.from({ length: 100 }, (_, i) => ({ number: i + 1 }));
+    let grown = false;
+    const send = async (url: string, headers: Record<string, string>): Promise<Response> => {
+      if (url === p2) return new Response(JSON.stringify([{ number: 101 }]), { status: 200, headers: { etag: '"p2"' } });
+      if (headers["if-none-match"] === '"p1"') return new Response(null, { status: 304 }); // no Link, grown or not
+      return new Response(JSON.stringify(full), {
+        status: 200,
+        headers: { etag: '"p1"', ...(grown ? { link: `<${p2}>; rel="next"` } : {}) },
+      });
+    };
+    const cache = loadEtagCache(null);
+    const stats = { fetched: 0, notModified: 0 };
+    expect((await conditionalList(p1, send, cache, stats)).length).toBe(100);
+    grown = true;
+    expect((await conditionalList(p1, send, cache, stats)).length).toBe(101);
+  });
+
   test("a successor seen on a 304 is written back, so a later 304 with no Link still reaches it", async () => {
     const p1 = `${BASE}/6/dependencies/blocked_by?per_page=100`;
     const p2 = `${p1}&page=2`;

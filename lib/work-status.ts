@@ -904,7 +904,16 @@ export async function conditionalList(
   let url: string | null = firstUrl;
   while (url) {
     const cached: EtagEntry | undefined = cache.get(url);
-    const r: Response = await send(url, cached ? { "if-none-match": cached.etag } : {});
+    let r: Response = await send(url, cached ? { "if-none-match": cached.etag } : {});
+    // A 304 with no Link on a full page that cached no successor cannot say
+    // whether the list grew a page: read it unconditionally rather than trust it.
+    if (
+      r.status === 304 && cached && !cached.next && cached.body.length >= 100 &&
+      !/rel="next"/.test(r.headers.get("link") ?? "")
+    ) {
+      await r.body?.cancel().catch(() => {});
+      r = await send(url, {});
+    }
     let body: unknown[];
     let nextRaw: string | null;
     if (r.status === 304 && cached) {

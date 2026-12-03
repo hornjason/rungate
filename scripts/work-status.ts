@@ -572,7 +572,7 @@ try {
   // message names the bucket, the endpoint and the reset time and starts with
   // UNMEASURED. An exit written here would be a new guard before the section
   // (#1983) for no gain.
-  saveEtagCache(etagFile, etagCache);
+  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
 }
 console.log(
   `Blocker reads: ${blockerReads.notModified} unchanged (304, uncounted), ${blockerReads.fetched} fetched`,
