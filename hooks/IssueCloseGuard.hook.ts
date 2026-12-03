@@ -34,7 +34,7 @@ import { parseHookInput, findWorkflowState, parseCloseTarget, redactSecrets, HAR
 import { commentTemplateViolation, COMMENT_INVOCATION } from './lib/comment-template';
 import { createGitHubClient, getIssue } from '../lib/github';
 import { payloadEditRefusal } from '../lib/payload-edit-guard';
-
+import { useCloseAccount } from './lib/close-account';
 function block(reason: string): never {
   console.log(JSON.stringify({ decision: 'block', reason }));
   process.exit(0);
@@ -94,7 +94,6 @@ async function main() {
     );
   }
   const repo = target.repo;
-
   const wf = findWorkflowState(issueNum);
   if (!wf) {
     // #140: the labels are the only evidence left here, and FAILING to read
@@ -103,6 +102,7 @@ async function main() {
     // than warning. Do not reintroduce an empty catch.
     let labelNames: string;
     try {
+      useCloseAccount(command); // #3548: read labels as the account the close runs as
       const github = createGitHubClient();
       const issueData = await getIssue(github, repo, parseInt(issueNum, 10));
       labelNames = (issueData.labels || []).map((l: any) => typeof l === 'string' ? l : l.name).join('\n');

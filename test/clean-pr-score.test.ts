@@ -1120,3 +1120,28 @@ describe("#3518: an uncounted draw leaves the tally only when it is QUIET, with 
     expect(reading.detail.join("\n")).toContain("1 of 3 draws UNMEASURED");
   });
 });
+
+// #3536. The ADR-044 flag is read once. `drawCounted` reads it off the draw; every later site asks the case's
+// tally through `uncountedDraws`, so an edit to how the flag counts is one edit. A site that reads the field
+// itself is the drift ai-review raised in rounds 4, 9 and 10 of #3518.
+describe("#3536: every site reads the uncounted tally through one function", () => {
+  const SOURCE = readFileSync(join(REPO, "evals/ai-review-control/clean-pr-score.ts"), "utf-8");
+  const code = SOURCE.split("\n").filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l));
+
+  test("`uncountedDraws` exists, and is the only place the tally's `uncounted` field is read", () => {
+    expect(code.some(l => /function uncountedDraws|const uncountedDraws/.test(l))).toBe(true);
+    // Writes (`t.uncounted++`) and the initialiser are not reads; a destructure (assignment or parameter) or a bracket read is.
+    const reads = code.filter(l => /\.uncounted\b(?!\s*\+\+)/.test(l) || /\{[^}]*\buncounted\b[^}]*\}\s*=[^=]/.test(l) || /\(\s*\{[^}]*\buncounted\b[^}]*\}\s*[:)]/.test(l) || /\["uncounted"\]/.test(l));
+    expect(reads.length).toBe(1);
+    expect(reads[0]).toMatch(/const uncountedDraws/);
+  });
+
+  test("the sites that act on the flag each call it: tallyCase, the same-subject refusal, both unreadDraws branches", () => {
+    for (const site of [
+      /t\.fired > 0 && uncountedDraws\(t\) > 0/,
+      /uncountedDraws\(c\) > 0 && same\.length > 1/,
+      /c\.draws === 0 && uncountedDraws\(c\) > 0/,
+      /e\.draws === 0 && !\(uncountedDraws\(e\) > 0\)/,
+    ]) expect(code.some(l => site.test(l))).toBe(true);
+  });
+});

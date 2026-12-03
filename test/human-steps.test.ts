@@ -359,6 +359,48 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
     expect(wantedChecks(["ci.yml"], [{ workflow: "ci.yml", context: "test" }]).get("ci.yml")).toBeNull();
   });
 
+  // the convergence spec criterion C2, ADR-032 decision 3: the analyze job passes whatever it finds, so
+  // the context owed is the CodeQL result check, not the job's own name.
+  test("ADR-032: a tree with the security pass owes CodeQL, never the analyze job's own name", () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-human-steps-c2-"));
+    try {
+      const dir = join(root, ".github", "workflows");
+      mkdirSync(dir, { recursive: true });
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ ci: { codeql: true } }));
+      const { checks, unreadable } = processChecksIn(root);
+      expect(checks).toEqual(["CodeQL"]);
+      expect(unreadable).toEqual([]);
+
+      // Control: a config with ci.codeql off owes nothing.
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ ci: { codeql: false } }));
+      expect(processChecksIn(root).checks).toEqual([]);
+
+      // And the step names it as owed, with the one-context POST.
+      const owed = humanSteps({
+        ...allSet,
+        processChecks: ["CodeQL"],
+        protection: read({ branch: "main", contexts: ["test"], statusChecks: "required-checks" }),
+      });
+      expect(owed.join("\n")).toContain("-f 'contexts[]=CodeQL'");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("ADR-032: an unresolvable config is UNMEASURED for the security pass, never read as an absent pass", () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-human-steps-c2u-"));
+    try {
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
+      const { checks, unreadable } = processChecksIn(root);
+      expect(checks).toEqual([]);
+      expect(unreadable.join("\n")).toMatch(/config of .* could not be resolved/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("#2361: a workflow without the named job owes nothing for it, and a matrix job is never owed", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-human-steps-2361b-"));
     try {

@@ -28,7 +28,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { BUN_VERSION_FILE, declaredBunVersion, isPinnedBunVersion } from "../lib/bun-version";
@@ -813,6 +813,38 @@ describe("#364 SC-832: the pipeline cannot report a release it did not make", ()
       .toBeLessThan(stepIndex(src, "\n      - run: bun test"));
   });
 
+  test("the checkout carries full history, in the release and in its rehearsal", () => {
+    /**
+     * 2026-12-03, step 4b of the 0.8.54 release: CRC-M3's IO-16 reads
+     * UNMEASURED ("the clone is shallow") on a depth-1 checkout, and the
+     * `git fetch` that follows does not deepen it. release.yml checks out
+     * the tag the same way, so it would have spent the version at `bun test`.
+     * Removing `fetch-depth: 0` from either file makes this fail.
+     */
+    for (const file of [WORKFLOW, REHEARSAL]) {
+      const src = workflowSteps(readFileSync(file, "utf-8"));
+      expect(src, `${file} checks out a shallow clone`)
+        .toMatch(/uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+fetch-depth: 0\n/);
+      expect(src, `${file} deepens or shortens the clone after checkout`)
+        .not.toMatch(/git fetch(?:[^\n]|\\\n)*--(?:depth|shallow-since|shallow-exclude)\b/);
+    }
+  });
+
+  test("every workflow that runs the suite checks out full history", () => {
+    // The property, not two files: any workflow that runs the suite on a
+    // depth-1 clone reads CRC-M3 IO-16 UNMEASURED (suite-flake.yml did, #3568).
+    const dir = join(ROOT, ".github", "workflows");
+    const runners = readdirSync(dir).filter((f) => f.endsWith(".yml"))
+      .filter((f) => /bun test|suite-flake-run|agent-test/.test(readFileSync(join(dir, f), "utf-8")));
+    expect(runners, "the scan found the release workflows").toEqual(expect.arrayContaining(["release.yml", "release-rehearsal.yml", "suite-flake.yml"]));
+    for (const f of runners) {
+      const src = readFileSync(join(dir, f), "utf-8");
+      expect(src, `${f} has a checkout step`).toMatch(/uses: actions\/checkout@/);
+      expect(src, `${f} checks out a depth-1 clone`)
+        .not.toMatch(/uses: actions\/checkout@[^\n]*\n(?!\s+with:\n(?:\s+#[^\n]*\n)*\s+fetch-depth: 0\b)/);
+    }
+  });
+
   test("the release does not tolerate a failed fetch the way CI does", () => {
     // ci.yml appends `|| echo WARN` to the same fetch, and that is right
     // there: a PR that cannot reach main should report UNMEASURED and move
@@ -1594,7 +1626,7 @@ export function step4bViolations(step: string): string[] {
   if (/\bbun test\b/.test(code)) out.push("it runs the suite itself");
   if (/^\s*git commit -am/m.test(code)) out.push("its commit is unconditional, so a re-run on a clean tree aborts before the dispatch");
   if (!code.includes("gh workflow run release-rehearsal.yml")) out.push("it does not dispatch the rehearsal");
-  if (!/--json status,conclusion/.test(code)) out.push("it never prints the run's status and conclusion");
+  if (!/^\s*bun scripts\/release-rehearsal-read\.ts --run "\$RUN" --sha "\$HEAD_SHA"/m.test(code)) out.push("it never calls the reader, so nothing accepts or refuses the run (#3542)");
   if (/\)\s*\|\|\s*true/.test(code)) out.push("a trailing `|| true` covers the whole subshell, so an abort before the run exists exits 0");
   if (/gh run view[^\n]*--log[^\n]*\|/.test(code)) out.push("it pipes the log straight into grep, so a failed log read prints nothing and exits 0");
   if (!/RUN=""\s*$/m.test(code.replace(/--jq[^\n]*\) \|\| RUN=""/, 'RUN=""')) || !/\) \|\| RUN=""/.test(code)) out.push("a failed poll aborts the step before the twelve tries run");
@@ -1744,13 +1776,13 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const local = real.replace("\n  gh workflow run", "\n  (cd ~/Projects/rg-wt-rel-XYZ && bun test)\n  gh workflow run");
     expect(local).not.toBe(real);
     expect(step4bViolations(local).join("\n")).toContain("runs the suite itself");
-    const noConc = real.replace("--json status,conclusion,url", "--json url");
+    const noConc = real.replace("bun scripts/release-rehearsal-read.ts --run", "echo --run");
     expect(noConc).not.toBe(real);
-    expect(step4bViolations(noConc).join("\n")).toContain("status and conclusion");
+    expect(step4bViolations(noConc).join("\n")).toContain("never calls the reader");
     const undiffed = real.replace(/  git diff --quiet origin\/main[^\n]*\n[^\n]*UNMEASURED: the branch's[^\n]*\n/, "");
     expect(undiffed).not.toBe(real);
     expect(step4bViolations(undiffed).join("\n")).toContain("equals the one the guard read");
-    const pipedLog = real.replace(/  LOG=[^\n]*\n/, "").replace(/printf '%s\\n' "\$LOG"/, 'gh run view "$RUN" --log');
+    const pipedLog = real.replace("  bun scripts/release-rehearsal-read.ts", '  gh run view "$RUN" --log | grep -c fail\n  bun scripts/release-rehearsal-read.ts');
     expect(pipedLog).not.toBe(real);
     expect(step4bViolations(pipedLog).join("\n")).toContain("pipes the log");
     const noRetry = real.replace(' || RUN=""\n', "\n");
@@ -1759,7 +1791,7 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const bareCommit = real.replace("git diff --quiet || git commit -am", "git commit -am");
     expect(bareCommit).not.toBe(real);
     expect(step4bViolations(bareCommit).join("\n")).toContain("unconditional");
-    const wide = real.replace("sort -u || true )", "sort -u ) || true");
+    const wide = real.replace('--sha "$HEAD_SHA" )', '--sha "$HEAD_SHA" ) || true');
     expect(wide).not.toBe(real);
     expect(step4bViolations(wide).join("\n")).toContain("covers the whole subshell");
     const silent = real.replace(/  \[ -n "\$RUN" \] \|\| \{ echo "UNMEASURED[^\n]*\n/, '  test -n "$RUN"\n');

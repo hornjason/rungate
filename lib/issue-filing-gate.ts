@@ -2286,6 +2286,19 @@ export interface FilingLedgerRow {
    * reason `queuedBy` is: *how often does the ceiling apply* is a ratio.
    */
   netGrowth?: NetGrowthBasis | null;
+  /**
+   * CRC-B4's deciding half (#3546): the evidence a finding was demoted on, written
+   * at decision time because a re-run would read a different tree. Present only on
+   * a row `identifierDemotionLedgerRow` writes: the file, the head and base commits,
+   * and each cited identifier's occurrence count at each.
+   */
+  identifierDemotion?: {
+    file: string;
+    head: string | null;
+    base: string | null;
+    headCounts: Record<string, number>;
+    baseCounts: Record<string, number>;
+  };
   at: string;
   /**
    * This row, told apart from every other row on a shared ledger (#1318).

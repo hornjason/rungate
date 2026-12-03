@@ -60,6 +60,8 @@ import {
   EVENT_RESTRICTED_ACTIONS,
   readFindingDisposition,
   readMergeSerialisation,
+  readSecurityGate,
+  readSecurityPass,
   readPushCi,
   readThreadProducer,
   runsOnPushTo,
@@ -1280,5 +1282,109 @@ describe("#1858: the protection endpoint is read once per run, or not at all", (
   test("a tree that opens NO threads also reads once — the memo, not a second call", () => {
     const root = project({ ".github/workflows/ci.yml": PUSH_CI });
     expect(probeCallCount(root, dispositionFacts({ conversationResolution: false }))).toBe(1);
+  });
+});
+
+/**
+ * PROTECT-3 (the convergence spec criterion C2, ADR-032 decision 3) — a security finding blocks the merge.
+ *
+ * The `analyze` job passes whatever CodeQL finds; only the `CodeQL` check that
+ * code scanning creates from the results can go red. So a tree that generates
+ * `security-review.yml` and does not require `CodeQL` holds no security
+ * finding. One variable differs between each red case and its control.
+ *
+ * | Fixture | contexts | security-review.yml | Spawned suite |
+ * |---|---|---|---|
+ * | pass present | test, gates | `analyze` job | **1 red** — PROTECT-3 FAIL |
+ * | pass present | + CodeQL | `analyze` job | **0 red**, 0 findings |
+ * | no pass | test, gates | absent | **0 red**, 1 WARN (the reading does not cover other workflows) |
+ * | pass present, unreadable protection | unread | `analyze` job | **0 red**, 1 WARN `UNMEASURED:` |
+ */
+const CODEQL_ON_CONFIG = JSON.stringify({ ci: { codeql: true } });
+
+describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not required", () => {
+  const withPass = () =>
+    project({
+      ".github/workflows/ci.yml": PUSH_CI,
+      ".claude/rungate/config.json": CODEQL_ON_CONFIG,
+    });
+
+  test("the pass present and CodeQL unrequired is 1 red; requiring CodeQL is the ONLY change that clears it", () => {
+    const root = withPass();
+    const off = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-3");
+    expect(off.red, off.fails.join("\n")).toBe(true);
+    expect(off.fails).toHaveLength(1);
+
+    const on = protect1(root, dispositionFacts({ contexts: ["test", "gates", "CodeQL"] }), "PROTECT-3");
+    expect(on.red, on.fails.concat(on.warns).join("\n")).toBe(false);
+    expect(on.fails).toHaveLength(0);
+    expect(on.warns).toHaveLength(0);
+  });
+
+  test("the refusal names the check, why the analyze job does not hold, and how to add one context", () => {
+    const m = protect1(withPass(), dispositionFacts({ contexts: ["test"] }), "PROTECT-3").fails[0] ?? "";
+    expect(m).toContain("CodeQL is not a required context");
+    expect(m).toContain("required: test");
+    expect(m, "a whole-object PUT is the trap; the remedy must point at the one-context POST").toContain(
+      "protection/required_status_checks/contexts",
+    );
+    expect(m, "a context that never reports blocks every merge").toContain("Confirm its exact name");
+  });
+
+  test("the remedy names the state it works in: the POST only where checks are already required", () => {
+    const post = (sc: "unprotected" | "no-required-checks" | "required-checks") =>
+      readSecurityGate(dispositionFacts({ contexts: [], statusChecks: sc }), { present: true, unmeasured: null }).remedy;
+    expect(post("required-checks")).toContain("-X POST");
+    for (const sc of ["unprotected", "no-required-checks"] as const) {
+      expect(post(sc), sc).not.toContain("-X POST");
+      expect(post(sc), sc).toContain("404");
+    }
+  });
+
+  test("CONTROL: the same missing context is NOT a failure in a tree with no security pass, and the operator is told the limit", () => {
+    const root = project({ ".github/workflows/ci.yml": PUSH_CI });
+    const r = protect1(root, dispositionFacts({ contexts: ["test", "gates"] }), "PROTECT-3");
+    expect(r.red, r.fails.join("\n")).toBe(false);
+    expect(r.fails).toHaveLength(0);
+    expect(r.warns).toHaveLength(1);
+    expect(r.warns[0]).toContain("does not read other workflows");
+  });
+
+  test("the no-pass WARN is absent when ci.codeql is set and CodeQL is required", () => {
+    const r = protect1(withPass(), dispositionFacts({ contexts: ["test", "gates", "CodeQL"] }), "PROTECT-3");
+    expect(r.warns).toHaveLength(0);
+  });
+
+  test("an unreadable protection reading is UNMEASURED, not a clean one", () => {
+    const r = protect1(withPass(), unreadableFacts("someone/consumer", "403 from the API"), "PROTECT-3");
+    expect(r.red).toBe(false);
+    expect(r.fails).toHaveLength(0);
+    expect(r.warns).toHaveLength(1);
+    expect(r.warns[0]).toStartWith("UNMEASURED:");
+  });
+
+  test("readSecurityPass: ci.codeql is the pass; no config, ci.codeql off and an unresolvable config are three readings", () => {
+    expect(readSecurityPass(withPass())).toEqual({ present: true, unmeasured: null });
+    expect(readSecurityPass(project({ ".github/workflows/ci.yml": PUSH_CI }))).toEqual({ present: false, unmeasured: null });
+    // Read exactly, as the generator reads it: the string "true" and 1 are not on.
+    for (const codeql of [false, "true", 1, null]) {
+      const r = project({ ".claude/rungate/config.json": JSON.stringify({ ci: { codeql } }) });
+      expect(readSecurityPass(r), String(codeql)).toEqual({ present: false, unmeasured: null });
+    }
+    // A workflow file with the switch off or absent IS a pass: a stale file still runs CodeQL.
+    const fileOnly = project({ ".github/workflows/security-review.yml": "jobs:\n  analyze:\n    steps:\n      - uses: github/codeql-action/analyze@abc\n" });
+    expect(readSecurityPass(fileOnly)).toEqual({ present: true, unmeasured: null });
+    const staleOff = project({ ".github/workflows/security-review.yml": "x: 1\n", ".claude/rungate/config.json": JSON.stringify({ ci: { codeql: false } }) });
+    expect(readSecurityPass(staleOff)).toEqual({ present: true, unmeasured: null });
+    // The file's contents are never read: any file by that name counts.
+    const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
+    expect(readSecurityPass(unreadable).present).toBe(true);
+    // A config that cannot be parsed is UNMEASURED, never an absent pass.
+    const broken = project({ ".claude/rungate/config.json": "{ not json" });
+    const r = readSecurityPass(broken);
+    expect(r.present).toBe(false);
+    expect(r.unmeasured).toContain("could not be resolved");
+    const gate = readSecurityGate(dispositionFacts({ contexts: [] }), r);
+    expect(gate.verdict, "an unresolvable config is never a PASS or a FAIL").toBe("UNMEASURED");
   });
 });
