@@ -1788,6 +1788,16 @@
         "test/branch-protection-gate.test.ts"
       ],
       "issue": 3563
+    },
+    {
+      "owner": "w/3547-rg-w257",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3547
     }
   ]
 }

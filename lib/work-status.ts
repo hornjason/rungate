@@ -801,6 +801,21 @@ export interface ConditionalStats {
   notModified: number;
 }
 
+/**
+ * #3547: whether a response was a core-REST call GitHub charges for. A 304
+ * answering a conditional request is uncounted, and GraphQL has its own
+ * bucket; everything else from the REST API is one call.
+ */
+export function countsAsCoreCall(url: string, status: number): boolean {
+  if (status === 304) return false;
+  return !/^https:\/\/api\.github\.com\/graphql(\?|$)/.test(url);
+}
+
+/** The run's last line: what it spent, so a reader can compare it with the `rate_limit` delta. */
+export function coreCallsLine(calls: number): string {
+  return `Core REST calls spent: ${calls}`;
+}
+
 /** A bucket the tracker says is spent: which one, where, and when it refills. */
 export class RateLimitSpent extends Error {
   constructor(
@@ -889,7 +904,16 @@ export async function conditionalList(
   let url: string | null = firstUrl;
   while (url) {
     const cached: EtagEntry | undefined = cache.get(url);
-    const r: Response = await send(url, cached ? { "if-none-match": cached.etag } : {});
+    let r: Response = await send(url, cached ? { "if-none-match": cached.etag } : {});
+    // A 304 with no Link on a full page that cached no successor cannot say
+    // whether the list grew a page: read it unconditionally rather than trust it.
+    if (
+      r.status === 304 && cached && !cached.next && cached.body.length >= 100 &&
+      !/rel="next"/.test(r.headers.get("link") ?? "")
+    ) {
+      await r.body?.cancel().catch(() => {});
+      r = await send(url, {});
+    }
     let body: unknown[];
     let nextRaw: string | null;
     if (r.status === 304 && cached) {

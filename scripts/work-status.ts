@@ -6,20 +6,25 @@
  *
  * **GitHub owns the state of work.** Whether an issue is open, what blocks it,
  * who claimed it, which pull request touches it, what column it sits in. Every
- * one of those is fetched here and none is cached.
+ * one of those is asked of GitHub on every run (what blocks an issue, for open
+ * issues only: a closed issue's blockers are not read), conditionally: an unchanged
+ * answer (304) returns the copy kept under ~/.rungate/etag-cache/, which holds
+ * issue, pull-request, comment and blocker pages, never a reading kept by hand.
  *
  * **`project-state.json` owns the plan** — AGENTS.md rule 10, the one place a
  * done-condition lives. Its `stages` are read on every run (#1984) and
  * nothing about them is restated here.
  *
- * Read-only against the repo and GitHub. Its one write is the blocker ETag
- * cache under ~/.rungate/etag-cache/ (#3447); where that is unwritable every
+ * Read-only against the repo and GitHub. Its one write is that ETag cache
+ * (#3447, #3547), one file per repository; where it is unwritable every
  * read is simply unconditional.
  */
 import { assertTokenMayReach, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import {
   NO_MILESTONE,
   conditionalList,
+  coreCallsLine,
+  countsAsCoreCall,
   loadEtagCache,
   saveEtagCache,
   isPickable,
@@ -256,6 +261,30 @@ const H = { authorization: `bearer ${token}`, accept: "application/vnd.github+js
 
 /** A redirect loop is a bug or an attack; neither deserves unbounded hops. */
 const MAX_REDIRECTS = 5;
+// #3547: the run's core-REST spend, and the one disk cache every conditional
+// read (issues, blockers, pull requests, comments) shares. `listReads` counts
+// the list pages; the blockers keep their own tally for their own line.
+let coreCalls = 0;
+const etagFile = join(
+  process.env.RUNGATE_ETAG_CACHE_DIR || join(homedir(), ".rungate", "etag-cache"),
+  `work-status-blocked-by-${REPO.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
+);
+const etagCache = loadEtagCache(etagFile);
+const listReads = { fetched: 0, notModified: 0 };
+const blockerReads = { fetched: 0, notModified: 0 };
+// The cache is written and the spend printed on every exit after the credential
+// check (which spent nothing), including the `process.exit` calls of the Ready
+// gate, so the last line of a run that made calls is the count
+// (stderr under --json, whose stdout is one object). Synchronous: the process is leaving.
+process.on("exit", () => {
+  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
+  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  try {
+    writeSync(JSON_MODE ? 2 : 1, coreCallsLine(coreCalls) + "\n");
+  } catch {
+    // A closed pipe must not turn the Ready gate's exit code into a crash.
+  }
+});
 
 /**
  * **Abandon a response, and release its socket on the way out.**
@@ -304,6 +333,7 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
   // legible enough to be wrong about, which is this comment's reason to exist.
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const r = await fetch(target, { ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" });
+    if (countsAsCoreCall(target, r.status)) coreCalls++;
     // A 304 answers a conditional request and is not a redirect (#3447).
     if (r.status === 304 || r.status < 300 || r.status > 399) return r;
     // **Release the connection before taking the next hop.** An unconsumed
@@ -346,16 +376,15 @@ async function rest(path: string): Promise<any> {
  * variable, asked of the second input that has the same shape.
  */
 async function restAll(path: string): Promise<any[]> {
-  const out: any[] = [];
-  let url: string | null = `https://api.github.com/${path}${path.includes("?") ? "&" : "?"}per_page=100`;
-  while (url) {
-    const r: Response = await send(url);
-    if (!r.ok) await releaseAndThrow(r, `${r.status} on ${url}`);
-    out.push(...((await r.json()) as any[]));
-    const next = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "");
-    url = next ? assertTokenMayReach(next[1], 'Link rel="next"', url).toString() : null;
-  }
-  return out;
+  // #3547: every page is a conditional read, kept on disk. An unchanged list
+  // is 304s, which GitHub does not charge; only a changed page costs a call.
+  return conditionalList(
+    `https://api.github.com/${path}${path.includes("?") ? "&" : "?"}per_page=100`,
+    (url, headers) => send(url, { headers }),
+    etagCache,
+    listReads,
+    (next, from) => assertTokenMayReach(next, 'Link rel="next"', from).toString(),
+  );
 }
 /**
  * The GraphQL endpoint, through the SAME `send()` as every REST read.
@@ -523,14 +552,12 @@ const blockersByIssue = new Map<number, { state: string; number: number }[]>();
 // unconditional read per issue per run from two lanes spent it. Each page is
 // read with If-None-Match and its ETag kept on disk: an unchanged issue is a
 // 304, which counts against no limit.
-const etagFile = join(
-  process.env.RUNGATE_ETAG_CACHE_DIR || join(homedir(), ".rungate", "etag-cache"),
-  `work-status-blocked-by-${REPO.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
-);
-const etagCache = loadEtagCache(etagFile);
-const blockerReads = { fetched: 0, notModified: 0 };
 try {
-  for (const i of allIssues) {
+  // #3547: only an OPEN issue's blockers are read. The rollup consults them
+  // for open issues alone, and on this repository 1553 of 1597 issues are
+  // closed; their blocker lists embed the (still moving) blocking issues, so
+  // ~190 of them came back 200 on every run, uncacheable and unneeded.
+  for (const i of allIssues.filter((x: any) => x.state === "open")) {
     blockersByIssue.set(
       i.number,
       await conditionalList(
@@ -548,7 +575,7 @@ try {
   // message names the bucket, the endpoint and the reset time and starts with
   // UNMEASURED. An exit written here would be a new guard before the section
   // (#1983) for no gain.
-  saveEtagCache(etagFile, etagCache);
+  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
 }
 console.log(
   `Blocker reads: ${blockerReads.notModified} unchanged (304, uncounted), ${blockerReads.fetched} fetched`,
@@ -636,7 +663,12 @@ for (const i of issues) {
   console.log(`\n  #${i.number}  ${i.state.toUpperCase()}  board=${status.get(i.number) ?? "NOT ON BOARD"}`);
   console.log(`        ${i.title.slice(0, 72)}`);
   console.log(`        claimed by: ${who}`);
-  console.log(`        blocked by: ${openB.length ? openB.join(", ") : "nothing — pickable"}`);
+  // #3547: a closed issue's blockers are not read, so "nothing" would be a guess.
+  console.log(
+    `        blocked by: ${
+      !blockersByIssue.has(i.number) ? "not read (closed)" : openB.length ? openB.join(", ") : "nothing — pickable"
+    }`,
+  );
   console.log(`        pull requests: ${prs.length ? prs.join(", ") : "none yet"}`);
 }
 
