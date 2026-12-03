@@ -69,8 +69,8 @@ export function pinsRungate(root: string): boolean {
     const pkg = JSON.parse(readFileSync(path, "utf-8"));
     return DEP_SECTIONS.some(s => typeof pkg?.[s]?.[PINNED_PACKAGE] === "string");
   } catch {
-    // An unreadable package.json is a tree we cannot say pins it.
-    return false;
+    // A package.json that exists and cannot be parsed is not evidence the tree does not pin rungate. Write the workflow: its run step reports UNMEASURED for an unreadable pin, so nothing is hidden and nothing is pushed.
+    return true;
   }
 }
 

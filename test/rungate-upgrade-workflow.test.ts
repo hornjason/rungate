@@ -31,6 +31,7 @@ import {
   RUNGATE_UPGRADE_WORKFLOW_FILE,
   buildRungateUpgradePushScript,
   buildRungateUpgradeScript,
+  pinsRungate,
 } from "../lib/scaffold/rungate-upgrade-workflow";
 
 const ROOT = join(import.meta.dir, "..");
@@ -75,6 +76,16 @@ describe("SC-2824: the scaffold writes rungate-upgrade.yml only where package.js
     expect(generated(null), "no package.json").toBe("");
     expect(generated({ name: "fixture" }), "no dependency").toBe("");
     expect(generated({ name: "fixture", devDependencies: { zod: "3.0.0" } }), "another dependency").toBe("");
+  });
+
+  test("a package.json that does not parse is not read as one that does not pin: the workflow is written and reports UNMEASURED at run time", () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-upgrade-corrupt-"));
+    try {
+      writeFileSync(join(root, "package.json"), '{"devDependencies": {"rungate": "0.8.51",}');
+      expect(pinsRungate(root)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("rungate's own checkout has none: it does not pin itself", () => {
