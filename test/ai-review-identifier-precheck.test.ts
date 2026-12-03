@@ -18,7 +18,8 @@ import {
  * Covers CRC-B4 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md): the mechanical
  * pre-check, the half of the deciding side that needs no vote. It reads each
  * identifier a finding cites in the cited file at the reviewed head, and
- * demotes the finding when none of them occurs there (#3446).
+ * records the finding when none of them occurs there and does not demote it:
+ * the head alone cannot tell removed code from invented (#3446, rounds 1-2).
  *
  * The fixture is #1614's final round (CRC-N6): a blocking finding naming
  * `TRIGGER_NAME`, which has 0 occurrences at the head.
@@ -43,12 +44,12 @@ function finding(over: Record<string, unknown> = {}): Record<string, unknown> {
 const payload = (fs: Record<string, unknown>[]) =>
   JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: fs });
 
-describe("CRC-B4 pre-check: a finding whose cited identifier is absent at the head is demoted", () => {
-  test("witness: TRIGGER_NAME has 0 occurrences, so the finding is carried, named with its evidence, and does not block", () => {
+describe("CRC-B4 pre-check: a finding whose cited identifier is absent at the head is recorded, not demoted", () => {
+  test("witness: TRIGGER_NAME has 0 occurrences, so the finding is recorded with its evidence, and still blocks (review rounds 1-2)", () => {
     const r = readAiReviewFindings(payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]), undefined as never, null, head);
-    expect(r.outcome).toBe("CLEAN");
-    expect(r.blockingReported).toHaveLength(0);
-    expect(r.reported, "demoted, not dropped").toHaveLength(1);
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.blockingReported).toHaveLength(1);
+    expect(r.reported).toHaveLength(1);
     expect(r.identifierAbsentReported).toHaveLength(1);
     const said = r.detail.join("\n");
     expect(said).toContain("TRIGGER_NAME");
@@ -63,18 +64,19 @@ describe("CRC-B4 pre-check: a finding whose cited identifier is absent at the he
     expect(r.identifierAbsentReported).toEqual([]);
   });
 
-  test("an omission finding cites the missing name by design, so it keeps blocking (review round 1)", () => {
-    for (const [summary, scenario] of [
-      ["the verdict step never calls verifyQuorum, so a BLOCK is never enforced", "a BLOCK passes"],
-      ["the diff removes the call to validateToken from this file", "unsigned requests reach the handler"],
-      ["no check exists for validateToken before the handler runs", "a request without a token is served"],
+  test("removed, renamed or omitted code cites its absent name by design: it blocks whatever the wording", () => {
+    for (const summary of [
+      "the export route no longer enforces the admin role check",
+      "verifyToken compares nothing against the clock, so expired tokens authenticate",
+      "the new route is not wrapped by requireAuth",
+      "the diff removes the call to validateToken",
     ]) {
       const r = readAiReviewFindings(
-        payload([finding({ [f.summary]: summary, [f.failureScenario]: scenario, [f.citedIdentifiers]: ["validateToken", "verifyQuorum"] })]),
+        payload([finding({ [f.summary]: summary, [f.citedIdentifiers]: ["requireRole", "validateToken"] })]),
         undefined as never, null, head,
       );
       expect(r.outcome, summary).toBe("BLOCKED");
-      expect(r.identifierAbsentReported, summary).toEqual([]);
+      expect(r.blockingReported, summary).toHaveLength(1);
     }
   });
 
@@ -131,10 +133,10 @@ describe("CRC-B4 pre-check: the contract carries the field", () => {
   });
 });
 
-describe("CRC-B4 pre-check: the scope line counts the demotion", () => {
-  test("the line names how many findings the pre-check demoted", async () => {
+describe("CRC-B4 pre-check: the scope line counts the reading", () => {
+  test("the line names how many findings the pre-check recorded", async () => {
     const { aiReviewScopeLine } = await import("../lib/scaffold/ai-review-findings");
     const r = readAiReviewFindings(payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]), undefined as never, null, head);
-    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head: 1");
+    expect(aiReviewScopeLine(r)).toContain("cited identifiers absent at the head (recorded, still blocking): 1");
   });
 });

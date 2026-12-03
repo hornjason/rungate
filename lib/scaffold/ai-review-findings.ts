@@ -1306,7 +1306,6 @@ export type CitedIdentifierReading =
   | { kind: "undeclared" }
   | { kind: "unmeasured"; why: string }
   | { kind: "present"; counts: Record<string, number> }
-  | { kind: "omission" }
   | { kind: "absent"; file: string; counts: Record<string, number> };
 
 /** How many times `needle` occurs in `lines`, counted literally and across lines. */
@@ -1322,16 +1321,6 @@ function occurrences(lines: readonly string[], needle: string): number {
   return n;
 }
 
-/**
- * A finding ABOUT something missing cites the missing name because it is not
- * there: "never calls verifyQuorum", "removes validateToken", "no check for X".
- * Absence is its claim, not evidence against it, so the pre-check must not
- * demote it (review round 1 of #3457). Worded loosely on purpose: a false match
- * leaves a finding blocking, the safe direction.
- */
-const OMISSION_WORDING =
-  /\b(never|not call|doesn'?t|does not|do not|fails? to|without|missing|omit\w*|remov\w*|delet\w*|drop(s|ped)?|lacks?|absent|no (check|guard|call|test|handler|validation)|nothing|unguarded|bypass\w*)\b/i;
-
 export function absentCitedIdentifiers(
   finding: Record<string, unknown>,
   citedLines: CitedLines | null,
@@ -1345,8 +1334,6 @@ export function absentCitedIdentifiers(
       why: `${AI_REVIEW_FINDING_FIELDS.citedIdentifiers} is not 1 to ${POPULATION_SEARCH_MAX_TERMS} literal strings of ${POPULATION_SEARCH_TERM_MIN} to ${POPULATION_SEARCH_TERM_MAX} characters on one line`,
     };
   }
-  const words = `${String(finding[AI_REVIEW_FINDING_FIELDS.summary] ?? "")} ${String(finding[AI_REVIEW_FINDING_FIELDS.failureScenario] ?? "")}`;
-  if (OMISSION_WORDING.test(words)) return { kind: "omission" };
   const file = finding[AI_REVIEW_FINDING_FIELDS.file];
   if (typeof file !== "string" || file === "") return { kind: "unmeasured", why: "the finding names no cited file" };
   if (citedLines === null) return { kind: "unmeasured", why: "no checkout was given, so the head could not be read" };
@@ -1424,9 +1411,9 @@ export interface AiReviewFindingsReading {
    */
   pastEndReported: unknown[] | null;
   /**
-   * CRC-B4 (#3446): blocking findings demoted because none of the identifiers
-   * they cite occurs in the cited file at the head — CARRIED in `reported`,
-   * never dropped. Absent on a reading built before the pre-check existed;
+   * CRC-B4 (#3446): blocking findings none of whose cited identifiers occurs in the
+   * cited file at the head — RECORDED, and still blocking (the head alone
+   * cannot tell a removed name from a hallucinated one). Absent on a reading built before the pre-check existed;
    * `[]` is "checked, none".
    */
   identifierAbsentReported?: unknown[];
@@ -2732,17 +2719,22 @@ function readPayload(
       // unreadable head leaves it blocking and says UNMEASURED.
       const identifiers = absentCitedIdentifiers(finding, citedLines);
       if (identifiers.kind === "absent") {
-        demoted += 1;
+        // READ, NOT DEMOTED (review rounds 1-2 of #3457). The head alone cannot
+        // tell "the finding is about code that was never there" from "the
+        // finding is about code this pull request removed, renamed or failed to
+        // add": a finding about omitted code cites the missing name by design,
+        // and no wording test separates the two. Demoting needs the BASE
+        // version of the file, which the shallow checkout does not hold. Until
+        // then the finding is carried with its evidence and keeps blocking.
         identifierAbsent.push(item);
         const named = Object.entries(identifiers.counts)
           .map(([name, count]) => `${JSON.stringify(name)}: ${count} occurrence(s)`)
           .join(", ");
         detail.push(
           `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
-            `reviewer read, and none of them is there. It is about code that is not at the head, ` +
-            `so it is reported and does not block. Whether it is right is not decided here`,
+            `reviewer read, and none of them is there. That is evidence, not a verdict: a finding ` +
+            `about removed or omitted code cites a name that is absent by design, so it still blocks`,
         );
-        return;
       }
       if (identifiers.kind === "unmeasured") {
         detail.push(
@@ -3233,7 +3225,7 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
   return (
     `${AI_REVIEW_SCOPE_LINE} ${reading.scope.status} — findings reported: ${produced}, ` +
     `allowed to block: ${blocking}, unlocatable: ${unlocatable}, past end of file: ${pastEnd}, ` +
-    `cited identifiers absent at the head: ${identifierAbsent}, ` +
+    `cited identifiers absent at the head (recorded, still blocking): ${identifierAbsent}, ` +
     `changed-file entries dropped: ${dropped}. ${reading.scope.detail}`
   );
 }

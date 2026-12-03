@@ -4979,8 +4979,9 @@ export const AI_REVIEW_FINDING_FIELDS = {
   /**
    * CRC-B4 (#3446): the identifiers the finding is about, as they are spelled
    * in the code at the cited location, 1 to 5 strings. A mechanical pre-check
-   * reads the cited file at the reviewed head, and a finding none of whose
-   * identifiers occurs there is demoted: it is about code that is not there.
+   * reads the cited file at the reviewed head and RECORDS a finding none of
+   * whose identifiers occurs there. It does not demote it: a finding about
+   * removed or omitted code cites an absent name by design.
    * Optional: absent reads as not checked, and "UNMEASURED" is its own
    * reading, never "present".
    * `absentCitedIdentifiers` in `lib/scaffold/ai-review-findings.ts` decides.
@@ -7475,7 +7476,7 @@ and found nothing else, and a maintainer who believes it stops looking. The non-
 
 \`${f.citedIdentifiers}\`, optional: one to five names the finding is about, as
 spelled in the cited file at the head. A finding none of whose names is there
-is demoted, so list only names you SAW, never one expected missing.
+is recorded as such and still blocks, so list the names you SAW.
 
 \`${f.remedy}\` is optional too: the exact text that should replace the cited
 line, as the fixed code reads (several lines if the fix needs them). Code

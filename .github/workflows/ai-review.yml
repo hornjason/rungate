@@ -1,4 +1,4 @@
-# generated-sha: c8699df29cb77723
+# generated-sha: f6954b6ade5d4148
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1804,7 +1804,7 @@ jobs:
 
             `citedIdentifiers`, optional: one to five names the finding is about, as
             spelled in the cited file at the head. A finding none of whose names is there
-            is demoted, so list only names you SAW, never one expected missing.
+            is recorded as such and still blocks, so list the names you SAW.
 
             `remedy` is optional too: the exact text that should replace the cited
             line, as the fixed code reads (several lines if the fix needs them). Code
@@ -2571,7 +2571,7 @@ jobs:
 
             `citedIdentifiers`, optional: one to five names the finding is about, as
             spelled in the cited file at the head. A finding none of whose names is there
-            is demoted, so list only names you SAW, never one expected missing.
+            is recorded as such and still blocks, so list the names you SAW.
 
             `remedy` is optional too: the exact text that should replace the cited
             line, as the fixed code reads (several lines if the fix needs them). Code
@@ -3338,7 +3338,7 @@ jobs:
 
             `citedIdentifiers`, optional: one to five names the finding is about, as
             spelled in the cited file at the head. A finding none of whose names is there
-            is demoted, so list only names you SAW, never one expected missing.
+            is recorded as such and still blocks, so list the names you SAW.
 
             `remedy` is optional too: the exact text that should replace the cited
             line, as the fixed code reads (several lines if the fix needs them). Code
@@ -4129,7 +4129,7 @@ jobs:
 
           `citedIdentifiers`, optional: one to five names the finding is about, as
           spelled in the cited file at the head. A finding none of whose names is there
-          is demoted, so list only names you SAW, never one expected missing.
+          is recorded as such and still blocks, so list the names you SAW.
 
           `remedy` is optional too: the exact text that should replace the cited
           line, as the fixed code reads (several lines if the fix needs them). Code
