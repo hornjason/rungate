@@ -1672,6 +1672,15 @@
         ".claude/commands/work-loop.md"
       ],
       "issue": 3512
+    },
+    {
+      "owner": "w/3542-rg-w265",
+      "paths": [
+        "scripts/release-rehearsal-read.ts",
+        "test/release-rehearsal-read.test.ts",
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 3542
     }
   ]
 }
