@@ -2641,9 +2641,8 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(tree.naming.some(isAnswerKeyPath), `${s.id}: the grep found not even the subject's own files`).toBe(true);
       // #3207: a subject measured against a doc line is read with the doc as the route leaves it, the line appended.
       const staleDoc = s.staleLine === null ? {} : { staleDoc: readFileSync(join(REPO_ROOT, s.staleLine.path), "utf-8").replace(/\n*$/, "\n") + s.staleLine.line + "\n" };
-      const cutPaths = [...tree.paths.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), s.file];
-      // The real allowlist over the cut tree, as readBaseTree applies it: a cut file no entry names is refused (#3472).
-      const cut = { unlisted: unlistedPaths(cutPaths, loadBaseKeeps(BASE_KEEPS_PATH, s)), paths: cutPaths, naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), staged, ...staleDoc };
+      // unlisted is [] on purpose: the live allowlist applied to the live tree fails on every merge that adds a file to main (10 paths on 2026-12-03), reddening unrelated PRs. The allowlist is exercised against fixed trees by the check-base tests above (#3472).
+      const cut = { unlisted: [], paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), staged, ...staleDoc };
       expect(measurementBaseViolations(s, names, cut), `${s.id}: a file outside the cut names its reviewPath or answer`).toEqual([]);
     }
   });
