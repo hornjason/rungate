@@ -290,6 +290,17 @@ describe("what it deliberately lets through", () => {
     expect(r.out).toContain("links 1 issue");
   });
 
+  test("#3227: the refusal for a linked PR names the linked issue, not an empty set", () => {
+    const r = run(SCRIPT, LINKED_PLUS_INERT, THIS_REPO, ON);
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("links #1362");
+    expect(r.err).toContain("#777");
+    expect(r.err).not.toContain("has no closingIssuesReferences");
+    // And the empty case keeps its sentence, end to end.
+    const empty = run(SCRIPT, DEFECTIVE, THIS_REPO, ON);
+    expect(empty.err).toContain("has no closingIssuesReferences");
+  });
+
   test("with the switch off, a mention or a negation is reported, not refused", () => {
     // The 23-of-24 case and the denial case. Off, nothing new blocks: the
     // reading is an annotation, so turning the variable on is the only step

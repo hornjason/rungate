@@ -114,12 +114,36 @@ describe("the report", () => {
   });
 
   test("the message names the issue, the markup and the remedy", () => {
-    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208);
+    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set());
     expect(msg).toContain("#1157");
     expect(msg).toContain("code-span");
     expect(msg).toContain("closingIssuesReferences");
     // A check without a remedy is an obstacle — self-referential-tests.md.
     expect(msg).toContain("Remove the backticks");
+  });
+
+  // #3227: PR #3223 linked #3222 and quoted `fix(#1103` in a code span. The
+  // refusal said "has no closingIssuesReferences" anyway, and two sessions
+  // diagnosed a registration race and a token that cannot see links.
+  test("a pull request that links issues is told which, and is not told it links none", () => {
+    const body = "Fixes #3222\n\nQuoted: `fix(#1103` and `fix(#72`.\n";
+    const msg = inertClosingMessage(inertClosingReferences(body), 3223, new Set([3222]));
+    expect(msg).not.toContain("has no closingIssuesReferences");
+    expect(msg).toContain("links #3222");
+    expect(msg).toContain("#1103");
+    expect(msg).toContain("not among them");
+  });
+
+  test("several linked issues are all named, in order", () => {
+    const msg = inertClosingMessage(inertClosingReferences("`Fixes #9`\n"), 5, new Set([30, 4]));
+    expect(msg).toContain("links #4, #30");
+    expect(msg).not.toContain("has no closingIssuesReferences");
+  });
+
+  test("an empty linked set still says it links nothing", () => {
+    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set());
+    expect(msg).toContain("has no closingIssuesReferences");
+    expect(msg).not.toContain("not among them");
   });
 });
 
