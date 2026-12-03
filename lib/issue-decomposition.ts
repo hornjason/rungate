@@ -762,7 +762,7 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
 const NON_TEST_KINDS: Readonly<Record<string, (id: string) => string>> = {
   run: id =>
     [
-      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder (\`bun scripts/pre-pr-evidence-reading.ts --record\`), which is not switched on yet (\`RUN_PROOF_WINDOW_START\` is null, ADR-046), so do not hand-write that line: leave the criterion unticked and say what is left.`,
+      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder (\`bun scripts/pre-pr-evidence-reading.ts --record\`), which records only while its window is open (\`RUN_PROOF_WINDOW_START\`, ADR-046), so never hand-write that line: leave the criterion unticked and say what is left.`,
       "Name the command that takes the reading, and what it must print for the criterion to be met.",
     ].join(" "),
   measurement: id =>

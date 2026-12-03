@@ -839,8 +839,14 @@ async function decompose(
         const had = needs.get(c.id) ?? null;
         needs.set(c.id, !claimsATest(had) ? had : k);
       }
-    } catch {
-      // unreadable here was already UNMEASURED by the sweep; a missing kind reads as no kind
+    } catch (e) {
+      // a spec the sweep read and this read cannot: a missing kind would file a test-claim body for a needs: run criterion, so refuse
+      return refuse(
+        `UNMEASURED — ${sp.path} could not be re-read for its criteria's needs: kinds, so no row's proof section could be chosen:`,
+        [(e as Error).message],
+        [],
+        parse,
+      );
     }
   }
 
