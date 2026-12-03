@@ -114,12 +114,84 @@ describe("the report", () => {
   });
 
   test("the message names the issue, the markup and the remedy", () => {
-    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208);
+    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set(), 0);
     expect(msg).toContain("#1157");
     expect(msg).toContain("code-span");
     expect(msg).toContain("closingIssuesReferences");
     // A check without a remedy is an obstacle — self-referential-tests.md.
     expect(msg).toContain("Remove the backticks");
+  });
+
+  // #3227: PR #3223 linked #3222 and quoted `fix(#1103` in a code span. The
+  // refusal said "has no closingIssuesReferences" anyway, and two sessions
+  // diagnosed a registration race and a token that cannot see links.
+  test("a pull request that links issues is told which, and is not told it links none", () => {
+    const body = "Fixes #3222\n\nQuoted: `fix(#1103` and `fix(#72`.\n";
+    const msg = inertClosingMessage(inertClosingReferences(body), 3223, new Set([3222]), 1);
+    expect(msg).not.toContain("has no closingIssuesReferences");
+    expect(msg).toContain("links #3222");
+    expect(msg).toContain("#1103");
+    expect(msg).toContain("so those issues are not among them");
+  });
+
+  test("several linked issues are all named, in order", () => {
+    const msg = inertClosingMessage(inertClosingReferences("`Fixes #9`\n"), 5, new Set([30, 4]), 2);
+    expect(msg).toContain("links #4, #30");
+    expect(msg).toContain("so that issue is not among them");
+    expect(msg).not.toContain("has no closingIssuesReferences");
+  });
+
+  // AI review round 1: only other-repository nodes → in-repo set empty, yet
+  // the field is not empty, so "has no closingIssuesReferences" is false.
+  test("a field holding only other-repository links is not called empty", () => {
+    const msg = inertClosingMessage(inertClosingReferences("`Fixes #9`\n"), 7, new Set(), 1);
+    expect(msg).not.toContain("has no closingIssuesReferences");
+    expect(msg).toContain("1 closing reference(s) read, none of them in this repository");
+  });
+
+  // Round 5: "not among them" is false of an issue already in the linked set.
+  test("an inert reference to an issue that is linked is not called unlinked", () => {
+    const msg = inertClosingMessage(
+      inertClosingReferences("`Fixes #4`\n`Fixes #9`\n"),
+      7,
+      new Set([4]),
+      1,
+    );
+    expect(msg).toContain("(issue #9)");
+    expect(msg).not.toContain("(issue #4)");
+    expect(msg).toContain("so that issue is not among them");
+  });
+
+  // Round 6: with every inert reference already linked, "not among them" is false.
+  test("an inert reference that is itself linked never claims it is not among them", () => {
+    const msg = inertClosingMessage(inertClosingReferences("`Fixes #4`\n"), 7, new Set([4]), 1);
+    expect(msg).not.toContain("not among them");
+  });
+
+  // Round 4 (info): the sentence has four branches; pin each one's whole first
+  // line so a wording or agreement defect in any branch turns this red.
+  test("each branch's opening line is pinned in full", () => {
+    const one = inertClosingReferences("`Fixes #9`\n");
+    const two = inertClosingReferences("`Fixes #9` and `Fixes #8`\n");
+    const first = (m: string) => m.split("\n")[0];
+    expect(first(inertClosingMessage(one, 7, new Set(), 0))).toBe(
+      "PR #7 has no closingIssuesReferences, and its body names an issue with a closing keyword that the markdown parser cannot see:",
+    );
+    expect(first(inertClosingMessage(two, 7, new Set(), 2))).toBe(
+      "PR #7 has 2 closing reference(s) read, none of them in this repository, and its body names issues with a closing keyword that the markdown parser cannot see:",
+    );
+    expect(first(inertClosingMessage(one, 7, new Set([4]), 1))).toBe(
+      "PR #7 links #4, and its body also names an issue with a closing keyword that the markdown parser cannot see, so that issue is not among them:",
+    );
+    expect(first(inertClosingMessage(two, 7, new Set([4]), 1))).toBe(
+      "PR #7 links #4, and its body also names issues with a closing keyword that the markdown parser cannot see, so those issues are not among them:",
+    );
+  });
+
+  test("an empty linked set still says it links nothing", () => {
+    const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set(), 0);
+    expect(msg).toContain("has no closingIssuesReferences");
+    expect(msg).not.toContain("not among them");
   });
 });
 
