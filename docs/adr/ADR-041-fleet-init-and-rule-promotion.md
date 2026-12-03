@@ -116,7 +116,7 @@ P-002 predates this lifecycle, so its real history is shorter than the one below
 - **A cut-on-merge release.** Cutting a release automatically when a promotion merges is a decision about `RELEASING.md` and ADR-036's candidate step. It is not made here (decision 6).
 - **Bot account, board token and Windows or Linux watchdog adapters.** They are items 2, 3 and 4 of the workbench bootstrap draft's "what the draft already exposes", still open there.
 - **Who grades a rule on a consumer.** A promoted rule's number in a consumer that is not Jason's (what the retro reads there, from whose data) is open until a second consumer runs a fleet; asaCommandCenter is the first.
-- **The retro's own thresholds** (how many points before "no movement" is a keep). They stay in `series.ts` and the retro brief, and change as a trial row.
+- **The retro's own thresholds** (how many points before "no movement" is a revert, and how many retro windows without the check firing is a Retire). They stay in `series.ts` and the retro brief, and change as a trial row.
 - **Billing the fleet's runs.** Open in the workbench's `OPERATING-MODEL.md` §6.
 
 ## Criteria
