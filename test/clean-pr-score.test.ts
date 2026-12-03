@@ -795,8 +795,9 @@ describe("#3492: a draw banked counted: false does not move the floor", () => {
     expect(() => historyOf(at("2026-11-01", [{ ...quiet, counted: "false" }]))).toThrow(/counted/);
   });
 
-  test("an uncounted draw is still re-scored: an unread one is UNMEASURED and a malformed one is refused", () => {
+  test("an uncounted draw is still read: a malformed one, or an unread one, is refused, never skipped", () => {
     expect(() => historyOf(at("2026-11-01", [quiet, uncounted({ scoreOutcome: "MISSED", findings: [] })]))).toThrow(/MISSED/);
+    expect(() => historyOf(at("2026-11-01", [quiet, uncounted(unread)]))).toThrow(/counted: false and banks no finding/);
   });
 });
 

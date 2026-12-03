@@ -24,7 +24,7 @@ updated: 2026-12-03
 ## Decision
 
 1. A subject measured for the first time in the latest compared score, which FIRED on every draw it was measured on, is a REGRESSION. A first-measured subject that did not fire on every draw is still named and not compared.
-2. A draw banked `counted: false` is in no tally: not in `draws`, not in `quiet`, `fired` or `unmeasured`, so not in any subject sum and not in any floor. It is still read by the scorer, so a malformed or unread one is refused as before.
+2. A draw banked `counted: false` is in no tally: not in `draws`, not in `quiet`, `fired` or `unmeasured`, so not in any subject sum and not in any floor. It is still read by the scorer: a malformed draw is refused as before, and an unread one (UNMEASURED with no findings banked) is refused too, because skipping it would also skip the unread rule.
 
 ## Decisions
 
@@ -37,6 +37,7 @@ updated: 2026-12-03
 ## Not decided here
 
 - **An uncounted FIRED draw in an excluded case.** The guard "a reading that fired is cited, never excluded" reads the tally, and the tally no longer holds an uncounted draw, so an excluded case whose only FIRED draw is uncounted passes it. The draw is still in the readings file with its findings. Default: leave it. Revisit when a score excludes a case that banks one.
+- **The first compared entry.** It reads `FIRST` and passes without a comparison, so a first entry whose every subject FIRED on every draw still passes. Rule 1 is about the latest score against earlier ones, as the issue states it. Default: leave it; a first entry has no floor, and it sets one.
 - **A first-measured subject that fired on some draws.** See decision 1. Default: not compared, named.
 
 ## Criteria

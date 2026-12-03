@@ -369,7 +369,12 @@ function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
     if (draw.counted !== undefined && typeof draw.counted !== "boolean") {
       refuse(`${where} has counted ${JSON.stringify(draw.counted)}; it is true or false.`);
     }
-    if (draw.counted === false) continue;
+    if (draw.counted === false) {
+      // An unread draw is no evidence of what the reviewer reported (#3110), and leaving it out of the tally
+      // would also leave it out of the unread rule, so an uncounted one is refused rather than skipped.
+      if (o === "UNREAD") refuse(`${where} is counted: false and banks no finding, so it is unread. Re-take it, or bank its findings.`);
+      continue;
+    }
     t.draws++;
     if (o === "QUIET") t.quiet++;
     else if (o === "FIRED") {
