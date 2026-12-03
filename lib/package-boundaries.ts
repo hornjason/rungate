@@ -193,9 +193,9 @@ export function bunImportClosure(root: string, scripts: string[]): Set<string> {
   const queue = [...scripts];
   while (queue.length > 0) {
     const file = queue.pop() as string;
-    if (seen.has(file)) continue;
+    if (seen.has(file) || !existsSync(join(root, file))) continue;
     seen.add(file);
-    if (!/\.(ts|tsx|mts|js|mjs)$/.test(file) || !existsSync(join(root, file))) continue;
+    if (!/\.(ts|tsx|mts|js|mjs)$/.test(file)) continue;
     const loader = file.endsWith(".tsx") ? "tsx" : /\.(ts|mts)$/.test(file) ? "ts" : "js";
     const scanned = new Bun.Transpiler({ loader }).scanImports(readFileSync(join(root, file), "utf-8").replace(/^#!.*/, ""));
     for (const imp of scanned) {
@@ -250,9 +250,9 @@ export function packageShipViolations(
   table: BoundaryTable,
   pkg: string,
   shipped: Set<string>,
+  scripts: Map<string, string> = publishedCommandScripts(root),
 ): string[] {
   const commands = table.packages[pkg] ?? [];
-  const scripts = publishedCommandScripts(root);
   const out: string[] = [];
   for (const command of commands) {
     const script = scripts.get(command);

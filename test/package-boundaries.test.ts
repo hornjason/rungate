@@ -207,7 +207,25 @@ describe("#3517: the import graph is read twice, by readers that share no parser
 
   test("a script that is not on disk is not read, rather than throwing", () => {
     withTree({ "package.json": "{}" }, dir => {
-      expect([...bunImportClosure(dir, ["scripts/gone.ts"])]).toEqual(["scripts/gone.ts"]);
+      expect([...bunImportClosure(dir, ["scripts/gone.ts"])]).toEqual([]);
+      expect(secondWalkViolations(dir, "worktrees", "gone", "scripts/gone.ts", new Set(), new Set())).toEqual([]);
+    });
+  });
+
+  test("`import{u}from\"x\"` (no space after from) is read by the first reader", () => {
+    withTree({ "scripts/a.ts": 'import{u}from"../lib/util";\n', "lib/util.ts": "export const u = 1;\n" }, dir => {
+      expect(closureOf(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(true);
+    });
+  });
+
+  test("packageShipViolations reports an import only Bun reaches, from a planted package", () => {
+    // A template-literal import(): Bun's scanner resolves it, closureOf does not read it.
+    withTree({ "scripts/a.ts": "import(`../lib/util`);\n", "lib/util.ts": "export const u = 1;\n" }, dir => {
+      const t: BoundaryTable = { packages: { worktrees: ["a"] } };
+      const scripts = new Map([["a", "scripts/a.ts"]]);
+      expect(closureOf(dir, ["scripts/a.ts"]).has("lib/util.ts")).toBe(false);
+      const v = packageShipViolations(dir, t, "worktrees", new Set(["scripts/a.ts", "lib/util.ts"]), scripts);
+      expect(v).toContain("worktrees: a reaches lib/util.ts by an import the first reader did not see — UNMEASURED");
     });
   });
 
