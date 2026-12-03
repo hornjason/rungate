@@ -254,7 +254,8 @@ if (result.outcome === "FAILED") {
   console.log(
     `::warning title=AI review threads::${threadsLandedPhrase(result)}: this token cannot write ` +
       `pull-request comments. A pull_request run from a fork is handed a read-only token whatever ` +
-      `the workflow declares. The findings are in this run's annotations.`,
+      `the workflow declares. These findings are not held to an answer (CRC-B8 residual: fork); ` +
+      `they are in this run's annotations.`,
   );
 } else if (result.outcome === "BLOCKED_BY_PENDING_REVIEW") {
   console.log(
