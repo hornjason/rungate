@@ -52,6 +52,7 @@ import {
 } from "../lib/issue-decomposition";
 import type { DecompositionRow, LiveTracker } from "../lib/issue-decomposition";
 import { readQueueLabel } from "../lib/config-readers";
+import { boardProjectFor, liveBoardMembership, putOnBoard, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
 import { milestonePlan, placementCoverage, placementReading, placementsById } from "../lib/spec-placement";
 import { readLiveIssues, readMilestonePrefix } from "../lib/live-issues";
@@ -597,6 +598,8 @@ async function decompose(
   queueLabel: string | null,
   /** Where `specs/` is read from, for the criterion ids a row may name. */
   root: string,
+  /** What puts each created issue on the board (#3485); a test passes a stub. */
+  board: BoardMembershipApi = liveBoardMembership(),
 ): Promise<number> {
   const refuse = refusalReporter(json);
 
@@ -696,6 +699,21 @@ async function decompose(
         failed.push(`${a.title}: ${(e as Error).message}`);
       }
     }
+    // #3485: an issue this token creates fires no board-intake run, so the
+    // producer adds what it filed. Every created issue is tried, including
+    // when another row failed to file; a card the board did not take is a
+    // failure below, never a quiet gap.
+    const membership = await putOnBoard({
+      repo,
+      // Issues that already existed are tried too: adding a card that is on
+      // the board is a no-op, and it is how a re-run recovers an earlier refusal.
+      numbers: [...new Set([...planned.actions.flatMap(a => (a.kind === "exists" ? [a.number] : [])), ...created.map(c => c.number)])],
+      projectId: () => boardProjectFor(root),
+      api: board,
+    });
+    if (membership.unmeasured !== null) console.warn(`plan-issues: board membership UNMEASURED — ${membership.unmeasured}`);
+    if (!json) for (const n of membership.added) console.log(`  board   #${n} added to the board`);
+    for (const f of membership.failed) failed.push(`board: #${f.number} is NOT on the board — ${f.why}`);
   }
 
   const edges: string[] = [];
@@ -986,6 +1004,7 @@ export async function main(
   gh3: DecomposeGitHub = LIVE_DECOMPOSE,
   gh4: PlaceGitHub = LIVE_PLACE,
   gh5: RunsGitHub = LIVE_RUNS,
+  board: BoardMembershipApi = liveBoardMembership(),
 ): Promise<number> {
   let parsed;
   try {
@@ -1119,7 +1138,7 @@ export async function main(
     const within = relative(root, planPath);
     const escapes = within === ".." || within.startsWith(`..${sep}`);
     const planLabel = within === "" || escapes ? planPath : within;
-    return await decompose(planPath, planLabel, repo, values.write, values.json, gh3, readQueueLabel(root), root);
+    return await decompose(planPath, planLabel, repo, values.write, values.json, gh3, readQueueLabel(root), root, board);
   }
 
   // #2042: placement is opt-in per family and needs that family's spec — the
