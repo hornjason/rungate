@@ -707,7 +707,7 @@ async function decompose(
       repo,
       // Issues that already existed are tried too: adding a card that is on
       // the board is a no-op, and it is how a re-run recovers an earlier refusal.
-      numbers: [...new Set([...planned.actions.filter(a => a.kind !== "create").map(a => (a as { number: number }).number), ...created.map(c => c.number)])],
+      numbers: [...new Set([...planned.actions.flatMap(a => (a.kind === "exists" ? [a.number] : [])), ...created.map(c => c.number)])],
       projectId: () => boardProjectFor(root),
       api: board,
     });
