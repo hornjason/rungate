@@ -19,6 +19,7 @@ import { dirname, isAbsolute, join, relative, sep } from "path";
 import { ADR_TEMPLATE_PATH, processFiles, WORK_LOOP_COMMAND_PATH } from "./process-files";
 import { acceptGeneratedAdvice, decideRuleWrite } from "../rule-provenance";
 import { isHarnessItself } from "../harness-identity";
+import { agentTestCommand, testCommandDecision } from "../test-command";
 import { configLocation, resolveConfig } from "../config-loader";
 
 import {
@@ -303,7 +304,18 @@ What does this workflow produce?
  * hand edit is preserved and reported rather than overwritten.
  */
 export function writeProcessFiles(projectPath: string, actions: string[], templatesDir?: string): void {
-  for (const file of processFiles(isHarnessItself(projectPath), templatesDir)) {
+  // #3512: step 4 names the command AGENTS.md's Rules line names. A config that
+  // cannot be read leaves the loop naming none; the scaffold step that next
+  // reads the config still throws on it.
+  let testCmd: string | undefined;
+  let agentTestCmd: string | null = null;
+  try {
+    testCmd = testCommandDecision(projectPath).command;
+    agentTestCmd = agentTestCommand(projectPath);
+  } catch {
+    testCmd = undefined;
+  }
+  for (const file of processFiles(isHarnessItself(projectPath), templatesDir, testCmd, agentTestCmd)) {
     if (file.content === null) {
       actions.push(`REFUSED: ${file.path} (${file.why}) — nothing was written`);
       continue;

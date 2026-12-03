@@ -75,6 +75,7 @@ import { decideRuleWrite, declaredSha, generatedVersionSteps, stampCovers } from
 import { scanProject } from "./scanner";
 import { PROJECT_OWNED_SECTION } from "./scaffold/marked-section";
 import { processFiles } from "./scaffold/process-files";
+import { agentTestCommand, testCommandDecision } from "./test-command";
 import { isRuleIncluded, parseProfileRecord, PROFILE_RECORD_PATH, SCAFFOLD_PROFILES, type ProfileReading } from "./scaffold/profiles";
 import {
   PACKAGE_ROOT,
@@ -172,7 +173,15 @@ export function projectGeneratedSet(root: string, profile: ProfileReading): Gene
     else if (profile.status !== "recorded" && writers.length > 0) undecided.add(path);
   }
   // Every profile writes the process files (`writeProcessFiles`), so no profile decides these.
-  for (const f of processFiles(isHarnessItself(root))) {
+  let testCmd: string | undefined;
+  let agentTestCmd: string | null = null;
+  try {
+    testCmd = testCommandDecision(root).command;
+    agentTestCmd = agentTestCommand(root);
+  } catch {
+    testCmd = undefined; // an unreadable config: the loop names no command, as the scaffold writes it
+  }
+  for (const f of processFiles(isHarnessItself(root), undefined, testCmd, agentTestCmd)) {
     if (f.path.startsWith(".claude/commands/") && f.content !== null) files.set(f.path, f.content);
   }
   const cause =

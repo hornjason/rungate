@@ -21,13 +21,14 @@
  * from the repository it sits in and names no repository, so the one
  * difference between the two renderings is the CLI.
  *
- * #2486, ADR-023 row 8, SC-2794: the work loop is the fourth. Since #3285 its
- * test step names no test command: it defers to the test line in AGENTS.md,
- * which already carries `dev.agentTestCmd` or `dev.testCmd`, so the loop and
- * the Rules line cannot disagree.
+ * #2486, ADR-023 row 8, SC-2794: the work loop is the fourth. Its test
+ * step renders from `testRule` (#3512), the producer of AGENTS.md's Rules
+ * line, so the loop and the Rules line cannot disagree; given no command it
+ * defers to that line (#3285).
  */
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
+import { testRule } from "../test-command";
 
 export const DRY_RUN_COMMAND_PATH = ".claude/commands/dry-run.md";
 export const ADR_TEMPLATE_PATH = "docs/adr/TEMPLATE.md";
@@ -65,7 +66,12 @@ function source(name: string, dir: string): string | null {
 }
 
 /** Every process file, rendered for this repository (`harness`) or a consumer. */
-export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR): ProcessFile[] {
+export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR, testCmd?: string, agentTestCmd?: string | null): ProcessFile[] {
+  // #3512: step 4 renders from `testRule`, the producer of AGENTS.md's Rules
+  // line. With no command passed it names none and points at that line.
+  const rule = testCmd === undefined ? null : testRule(testCmd, agentTestCmd);
+  const testRun = rule?.loopRun ?? "the tests your change touches, with the test command in AGENTS.md's Rules section, on that test file";
+  const testNote = rule?.loopNote ?? "Run the tests your change touches, not the whole suite: CI runs the whole suite, and several agents each running it at once overload the machine.";
   const missing = (path: string, name: string): ProcessFile => ({
     path,
     content: null,
@@ -91,6 +97,6 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
       : { path: BOARD_COMMAND_PATH, content: board.replaceAll("{{CLI}}", cli) },
     workLoop === null
       ? missing(WORK_LOOP_COMMAND_PATH, "work-loop.md")
-      : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{CENSUS}}", harness ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", harness ? CENSUS_AGAIN_CLAUSE : "")  },
+      : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_RUN}}", testRun).replaceAll("{{TEST_NOTE}}", testNote).replaceAll("{{CENSUS}}", harness ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", harness ? CENSUS_AGAIN_CLAUSE : "")  },
   ];
 }
