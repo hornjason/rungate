@@ -882,8 +882,8 @@ describe("#3194: the score counts the FIRED draws whose remedy would have done h
  * HARMLESS, and one that cannot be run is `harmUnmeasured`, never zero.
  *
  * What the tick does NOT say, and the spec's status line must keep saying:
- * no banked draw carries a remedy, so the recorded harm count is UNMEASURED
- * on every FIRED draw, not a measured zero.
+ * the recorded harm count is measured on `stale-doc-line/clean` only (the
+ * tenth readings) and UNMEASURED on every other FIRED draw, not a measured zero.
  */
 describe("CRC-M7: the control counts the harm, and the spec says counted and what is not yet measured", () => {
   const spec = readFileSync(join(REPO, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");

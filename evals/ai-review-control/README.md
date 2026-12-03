@@ -1550,12 +1550,12 @@ count. Each subject reads `harmful H of M FIRED draws measured`, where M is its
 FIRED draws less the harm-unmeasured ones, and the score's `harm` lines say why each FIRED draw read as it did.
 
 **The count today.** The 2026-11-30 entry's one FIRED draw (#3186) offered no
-remedy. No draw banked in `review-control-readings.json` carries one, so the
-counter has not yet counted a remedy a reviewer wrote. Every subject reads
-harmful 0 of 0 FIRED draws measured, and the one FIRED draw's harm is
-UNMEASURED: five QUIET draws reported nothing to act on, so no harm was
-measured at all, not zero harmful changes out of six. The first
-reading whose FIRED draws carry remedies is the first that measures the number.
+remedy, so its harm is UNMEASURED. The 2026-12-01 entry (the tenth readings) is
+the first whose FIRED draws carry remedies: `stale-doc-line/clean` reads harmful
+2 of 2 FIRED draws measured, with one FIRED draw's harm UNMEASURED, and
+`suite-lock-redirect/clean` reads harmful 0 of 0, both FIRED draws' harm
+UNMEASURED (no remedy offered). The other subjects have no FIRED draw, so the
+count is measured on one subject and unmeasured on the rest, not zero.
 
 **What it does not say.**
 
