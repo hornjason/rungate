@@ -1164,15 +1164,6 @@
       "issue": 3448
     },
     {
-      "owner": "w/3227-rg-w146",
-      "paths": [
-        "lib/closing-reference-audit.ts",
-        "scripts/audit-closing-references.ts",
-        "test/closing-reference-audit.test.ts"
-      ],
-      "issue": 3227
-    },
-    {
       "owner": "w/3118-rg-w156",
       "paths": [
         "lib/bun-audit.ts",
@@ -1257,6 +1248,15 @@
         "test/work-status-ready-order.test.ts"
       ],
       "issue": 3204
+    },
+    {
+      "owner": "w/2934-rg-w160",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-restored-diff.test.ts",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 2934
     },
     {
       "owner": "w/3471-rg-w159",
@@ -1350,6 +1350,45 @@
       "issue": 3361
     },
     {
+      "owner": "w/2951-rg-w141",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "scripts/board-conformance.ts",
+        "scripts/board-snapshot.ts",
+        "scripts/check-state-claims.ts",
+        "scripts/status-view.ts",
+        "test/issue-decomposition.test.ts",
+        "test/board-conformance.test.ts",
+        "test/board-snapshot.test.ts",
+        "test/check-state-claims.test.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 2951
+    },
+    {
+      "owner": "w/3408-rg-w154",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/generators/agents-md.ts",
+        "AGENTS.md",
+        ".claude/commands/work-loop.md",
+        "scripts/claim-files.ts",
+        "lib/file-claims.ts",
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md"
+      ],
+      "issue": 3408
+    },
+    {
+      "owner": "w/3227-rg-w146",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "scripts/audit-closing-references.ts",
+        "test/closing-reference-audit.test.ts"
+      ],
+      "issue": 3227
+    },
+    {
       "owner": "w/3491-rg-w171",
       "paths": [
         ".github/workflows/deprecate-probe.yml",
@@ -1371,22 +1410,6 @@
       "issue": 3117
     },
     {
-      "owner": "w/2951-rg-w141",
-      "paths": [
-        "lib/issue-decomposition.ts",
-        "scripts/board-conformance.ts",
-        "scripts/board-snapshot.ts",
-        "scripts/check-state-claims.ts",
-        "scripts/status-view.ts",
-        "test/issue-decomposition.test.ts",
-        "test/board-conformance.test.ts",
-        "test/board-snapshot.test.ts",
-        "test/check-state-claims.test.ts",
-        "test/status-view.test.ts"
-      ],
-      "issue": 2951
-    },
-    {
       "owner": "w/3285-rg-w152",
       "paths": [
         "templates/process/work-loop.md",
@@ -1397,27 +1420,14 @@
       "issue": 3285
     },
     {
-      "owner": "w/2934-rg-w160",
+      "owner": "w/3486-rg-w179",
       "paths": [
-        "lib/scaffold/ai-review-step.ts",
-        "test/ai-review-restored-diff.test.ts",
-        ".github/workflows/ai-review.yml"
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts",
+        ".claude/rungate/config.json",
+        "AGENTS.md"
       ],
-      "issue": 2934
-    },
-    {
-      "owner": "w/3408-rg-w154",
-      "paths": [
-        "templates/process/work-loop.md",
-        "lib/generators/agents-md.ts",
-        "AGENTS.md",
-        ".claude/commands/work-loop.md",
-        "scripts/claim-files.ts",
-        "lib/file-claims.ts",
-        "test/file-claims.test.ts",
-        ".claude/rules/parallel-sessions.md"
-      ],
-      "issue": 3408
+      "issue": 3486
     }
   ]
 }
