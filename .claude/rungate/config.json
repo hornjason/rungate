@@ -70,6 +70,6 @@
     "timeout": 300000
   },
   "dev": {
-    "agentTestCmd": "bash -c \"$(bun scripts/census-routing.ts | grep ^bun.test || echo 'echo no census row fired - name your own touched test files; false')\""
+    "agentTestCmd": "prose: your own changed test files, then the census tests, whose bun test line scripts/census-routing.ts prints (it prints nothing when no census row fires)"
   }
 }

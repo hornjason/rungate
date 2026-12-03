@@ -162,6 +162,13 @@ describe("#2707: the Rules line follows dev.agentTestCmd, and CI keeps the full 
     expect(md, "the Commands table stopped naming the full suite").toContain("| Test | `bun test --bail` |");
   });
 
+  test("prose: guidance renders with no code span (#3154)", () => {
+    const root = project({ testCmd: "bun test", agentTestCmd: "prose: your changed files, then the census line" });
+    const md = generateAgentsMdContent(root, "code", []);
+    expect(md).toContain("run the tests your change touches: your changed files, then the census line. Show real output");
+    expect(md).not.toContain("prose:");
+  });
+
   test("unset: the Rules line is today's, word for word", () => {
     const root = project({ testCmd: "bun test --bail" });
     expect(agentTestCommand(root)).toBeNull();
@@ -194,8 +201,11 @@ describe("#3154: rungate's own config sets dev.agentTestCmd, and AGENTS.md follo
     expect(agentCmd, "dev.agentTestCmd is unset in .claude/rungate/config.json").not.toBeNull();
     const agentsMd = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
     expect(agentsMd).not.toContain("Run full test suite");
-    expect(agentsMd).toContain(`run the tests your change touches (\`${agentCmd}\`)`);
-    expect(agentCmd).toContain("scripts/census-routing.ts");
+    expect(agentCmd).toStartWith("prose:");
+    const line = agentsMd.split("\n").find((l) => l.includes("run the tests your change touches"));
+    expect(line, "the targeted Rules line is missing").toBeDefined();
+    expect(line, "the guidance is prose; a code span would be pasted into a shell").toContain("scripts/census-routing.ts prints");
+    expect(line!.split("CI's")[0], "no code span before the CI sentence").not.toContain("`");
     expect(agentsMd, "a Dev header with nothing under it").not.toMatch(/\*\*Dev:\*\*\n\n##/);
   });
 
