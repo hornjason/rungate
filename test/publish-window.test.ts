@@ -36,7 +36,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
-import { relativeImports } from "../lib/text-path-scan";
+import { relativeImports } from "../lib/package-closure";
 import {
   PUBLISH_WINDOW_MS,
   previousPublished,

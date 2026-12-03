@@ -1525,17 +1525,8 @@
     {
       "owner": "w/3517-rg-w193",
       "paths": [
-        "lib/package-closure.ts",
         "lib/package-boundaries.ts",
-        "lib/text-path-scan.ts",
-        "lib/affected-tests.ts",
-        "lib/text-dependents.ts",
-        "config/package-closure-acknowledged.json",
-        "test/package-closure.test.ts",
-        "test/package-boundaries.test.ts",
-        "test/publish-window.test.ts",
-        "test/behavioral-sc-ratchet.test.ts",
-        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+        "test/package-boundaries.test.ts"
       ],
       "issue": 3517
     },

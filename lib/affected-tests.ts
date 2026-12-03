@@ -35,7 +35,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { join, dirname } from "path";
 
-import { relativeImports, runtimeReads, unresolvedModuleRelativeJoins } from "./text-path-scan";
+import { relativeImports, runtimeReads, unresolvedModuleRelativeJoins } from "./package-closure";
 import { stripJsComments } from "./strip-js-comments";
 
 /** Extensions whose dependencies this module can actually resolve. */

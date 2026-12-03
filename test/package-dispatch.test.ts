@@ -17,7 +17,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { forwardCommand, forwardTarget, SPLIT_OUT_PACKAGES, spawnRunner } from "../lib/package-dispatch";
 import { readBoundaryTable } from "../lib/package-boundaries";
@@ -181,10 +181,8 @@ describe("#3476: bin/rungate.ts forwards a command a split-out package owns", ()
       // local script WOULD run if the bin did not forward.
       writeFileSync(
         join(pkgCopy, "package.json"),
-        JSON.stringify({ ...PKG, dependencies: { stub: "1.0.0", acorn: PKG.dependencies.acorn }, devDependencies: {} }),
+        JSON.stringify({ ...PKG, dependencies: { stub: "1.0.0" }, devDependencies: {} }),
       );
-      // `lib/package-closure.ts` imports acorn, and the bin reaches it through the boundary table.
-      cpSync(dirname(Bun.resolveSync("acorn/package.json", ROOT)), join(pkgCopy, "node_modules", "acorn"), { recursive: true });
       mkdirSync(join(pkgCopy, "node_modules", "stub"), { recursive: true });
       writeFileSync(join(pkgCopy, "node_modules", "stub", "package.json"), '{"name":"stub","version":"1.0.0","main":"index.js"}');
       writeFileSync(join(pkgCopy, "node_modules", "stub", "index.js"), "module.exports = {};\n");

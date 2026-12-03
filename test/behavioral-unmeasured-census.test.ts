@@ -135,12 +135,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * differ are one number. `AC-4c` is the case that holds them apart: it
  * asserts the relationship rather than the value, so the day a criterion
  * gains a reading the two diverge and the case says which one moved.
- *
- * 35 -> 36 on 2026-12-03 (#3517, with #758's rule): SC-2833 is a ticked
- * `(behavioral)` criterion, and the census still reads the results cache as
- * `absent`, so it joins the unread. `BEHAVIORAL_TICKED_RATCHET` rose with it.
  */
-const UNMEASURED_RATCHET = 36;
+const UNMEASURED_RATCHET = 35;
 
 const SPECS = join(import.meta.dir, "..", "specs");
 
