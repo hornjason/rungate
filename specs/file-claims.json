@@ -1390,6 +1390,32 @@
         "package.json"
       ],
       "issue": 3498
+    },
+    {
+      "owner": "w/2894-rg-w166",
+      "paths": [
+        "lib/scaffold/feature-map-step.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/scaffold-feature-map.test.ts",
+        "lib/generators/agents-md.ts",
+        ".claude/rules/feature-map.md",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 2894
+    },
+    {
+      "owner": "w/3408-rg-w154",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/generators/agents-md.ts",
+        "AGENTS.md",
+        ".claude/commands/work-loop.md",
+        "scripts/claim-files.ts",
+        "lib/file-claims.ts",
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md"
+      ],
+      "issue": 3408
     }
   ]
 }

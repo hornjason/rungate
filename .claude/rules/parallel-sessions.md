@@ -24,6 +24,10 @@ context, a branch nobody pushed — is not a claim. An issue reading "open" whil
 the work is finished is indistinguishable from an issue nobody has started, and
 whoever picks it up rebuilds finished work on a branch they cannot see.
 
+**A merge conflict in `specs/file-claims.json` is not a hand merge:**
+`bun scripts/claim-files.ts --resolve`, then `git add` it (#3408). It merges by
+owner and refuses when the file is not in conflict.
+
 **Filing:** `gh issue create` without `--repo`, from a session launched in
 the project root. The filing gate reads its config from the launch directory,
 and a `--repo` filing gets no queue raise.

@@ -718,7 +718,11 @@ const UNCLAIMED_RATCHET = 150;
 // 252: SC-2830 (merged with SC-2829 above) (#3118) ticked by `sync-sc-status --only SC-2830` — a reading of
 // what `bun audit --json` says about bun.lock, over answers the tests inject;
 // no registered pattern expresses it (2026-12-02).
-const CLAIMED_UNBINDABLE = 252;
+// 253: SC-2817 (#2894) ticked by `sync-sc-status --only SC-2817` — the scaffold
+// ships a rule that states the feature-map adapter contract, a reading of what
+// a generated rules file says that no registered pattern expresses; the
+// describe in test/scaffold-feature-map.test.ts names it (2026-12-03).
+const CLAIMED_UNBINDABLE = 253;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
