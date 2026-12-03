@@ -499,11 +499,15 @@ export function commitClosingMessage(refs: readonly CommitClosingReference[], pr
  * token that cannot see links. The cause was two backticked `fix(#N` in the body.
  */
 export function inertClosingMessage(
-  refs: InertClosingReference[],
+  allRefs: InertClosingReference[],
   prNumber: number,
   linkedIssues: ReadonlySet<number>,
   rawReferenceCount: number,
 ): string {
+  // "not among them" is only true of an issue the linked set lacks, so the
+  // sentence is built from those, whatever the caller already filtered.
+  const unlinked = allRefs.filter(r => !linkedIssues.has(r.issue));
+  const refs = unlinked.length > 0 ? unlinked : allRefs;
   const rows = refs
     .map(r => `  ${r.text}  — inside a ${r.reason}, so GitHub never linked it (issue #${r.issue})`)
     .join("\n");

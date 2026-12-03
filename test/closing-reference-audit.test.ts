@@ -149,6 +149,19 @@ describe("the report", () => {
     expect(msg).toContain("1 closing reference(s) read, none of them in this repository");
   });
 
+  // Round 5: "not among them" is false of an issue already in the linked set.
+  test("an inert reference to an issue that is linked is not called unlinked", () => {
+    const msg = inertClosingMessage(
+      inertClosingReferences("`Fixes #4`\n`Fixes #9`\n"),
+      7,
+      new Set([4]),
+      1,
+    );
+    expect(msg).toContain("(issue #9)");
+    expect(msg).not.toContain("(issue #4)");
+    expect(msg).toContain("so that issue is not among them");
+  });
+
   // Round 4 (info): the sentence has four branches; pin each one's whole first
   // line so a wording or agreement defect in any branch turns this red.
   test("each branch's opening line is pinned in full", () => {
