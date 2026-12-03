@@ -1,4 +1,4 @@
-# generated-sha: abf01d224fdd15ff
+# generated-sha: f43db9cb19cde60c
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1694,14 +1694,15 @@ jobs:
                 "populationSearch": ["literal text you searched the cited file for"],
                 "remedy": "the code that replaces the cited line",
                 "defectClass": "kind-of-defect",
-                "citedIdentifiers": ["a name in the cited code"]
+                "citedIdentifiers": ["a name in the cited code"],
+                "existenceClaim": false
               }
             ],
             "verdict": "PASS or BLOCK",
             "review_summary": "the number of findings above, as a numeral, then one plain sentence"
           }
 
-          Every member name above except `population`, `populationSearch`, `remedy`, `defectClass` and `citedIdentifiers` is
+          Every member name above except `population`, `populationSearch`, `remedy`, `defectClass`, `citedIdentifiers` and `existenceClaim` is
           required on every finding. One missing `file` or `summary` is no report.
 
           `population` is how many places have the shape you just described,
@@ -1727,10 +1728,15 @@ jobs:
 
           `citedIdentifiers`, optional: one to five names the finding is about, as
           spelled in the cited file at the head. A finding none of whose names is in the
-          cited file at the head or at the base is recorded in the ledger as one that would
-          have been demoted, and still blocks. So list only names you SAW in that file, and
-          leave this field off when the finding is about code that is missing or should have
-          been added.
+          cited file at the head or at the base is recorded in the ledger and still blocks;
+          nothing is demoted on it. So list only names you SAW in that file, and leave this field off when the
+          finding is about code that is missing or should have been added.
+
+          `existenceClaim`, optional: `true` only when the WHOLE claim is that a name you
+          cite does not exist, an invented, misspelled or misnamed identifier. Never `true`
+          for a finding that something is missing, should have been added (a check, a guard,
+          a call), or was removed: those cite an absent name by design. The mark is only
+          recorded, and the finding blocks either way. When unsure, leave it off or write `false`.
 
           `remedy` is optional too: the exact text that should replace the cited
           line, as the fixed code reads (several lines if the fix needs them). Code
@@ -3423,14 +3429,15 @@ jobs:
                 "populationSearch": ["literal text you searched the cited file for"],
                 "remedy": "the code that replaces the cited line",
                 "defectClass": "kind-of-defect",
-                "citedIdentifiers": ["a name in the cited code"]
+                "citedIdentifiers": ["a name in the cited code"],
+                "existenceClaim": false
               }
             ],
             "verdict": "PASS or BLOCK",
             "review_summary": "the number of findings above, as a numeral, then one plain sentence"
           }
 
-          Every member name above except `population`, `populationSearch`, `remedy`, `defectClass` and `citedIdentifiers` is
+          Every member name above except `population`, `populationSearch`, `remedy`, `defectClass`, `citedIdentifiers` and `existenceClaim` is
           required on every finding. One missing `file` or `summary` is no report.
 
           `population` is how many places have the shape you just described,
@@ -3456,10 +3463,15 @@ jobs:
 
           `citedIdentifiers`, optional: one to five names the finding is about, as
           spelled in the cited file at the head. A finding none of whose names is in the
-          cited file at the head or at the base is recorded in the ledger as one that would
-          have been demoted, and still blocks. So list only names you SAW in that file, and
-          leave this field off when the finding is about code that is missing or should have
-          been added.
+          cited file at the head or at the base is recorded in the ledger and still blocks;
+          nothing is demoted on it. So list only names you SAW in that file, and leave this field off when the
+          finding is about code that is missing or should have been added.
+
+          `existenceClaim`, optional: `true` only when the WHOLE claim is that a name you
+          cite does not exist, an invented, misspelled or misnamed identifier. Never `true`
+          for a finding that something is missing, should have been added (a check, a guard,
+          a call), or was removed: those cite an absent name by design. The mark is only
+          recorded, and the finding blocks either way. When unsure, leave it off or write `false`.
 
           `remedy` is optional too: the exact text that should replace the cited
           line, as the fixed code reads (several lines if the fix needs them). Code
@@ -4245,7 +4257,7 @@ jobs:
           findings="null"
           verdict="null"
           if [ -n "${AI_REVIEW_FINDINGS_PATH:-}" ] && [ -s "${AI_REVIEW_FINDINGS_PATH}" ]; then
-            if parsed=$(jq -c 'if (.findings | type) == "array" then [ .findings[] | {severity, file, line, summary, failure_scenario, population: (.population // null), populationSearch: (.populationSearch // null), remedy: (if has("remedy") then .remedy else null end), defectClass: (if has("defectClass") then .defectClass else null end), citedIdentifiers: (if has("citedIdentifiers") then .citedIdentifiers else null end)} ] else error("findings is not a list") end' "${AI_REVIEW_FINDINGS_PATH}" 2>/dev/null); then
+            if parsed=$(jq -c 'if (.findings | type) == "array" then [ .findings[] | {severity, file, line, summary, failure_scenario, population: (.population // null), populationSearch: (.populationSearch // null), remedy: (if has("remedy") then .remedy else null end), defectClass: (if has("defectClass") then .defectClass else null end), citedIdentifiers: (if has("citedIdentifiers") then .citedIdentifiers else null end), existenceClaim: (if has("existenceClaim") then .existenceClaim else null end)} ] else error("findings is not a list") end' "${AI_REVIEW_FINDINGS_PATH}" 2>/dev/null); then
               if texts=$(mktemp); then
                 printf '%s' "${parsed}" | jq -c '.[]' | while IFS= read -r row; do
                   rf=$(printf '%s' "${row}" | jq -r '.file // ""') || true
