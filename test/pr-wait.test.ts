@@ -143,6 +143,7 @@ describe("#3498: pr-wait prints one named terminal state", () => {
     const checkRuns = calls.find(a => a.some(x => x.includes("/check-runs")));
     expect(checkRuns, "the check-runs read").toBeDefined();
     expect(checkRuns).toContain("--paginate");
+    expect(checkRuns).toContain("--slurp");
     expect(checkRuns!.some(x => x.includes("per_page=100"))).toBe(true);
   });
 

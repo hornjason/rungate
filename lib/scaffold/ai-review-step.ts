@@ -3847,14 +3847,24 @@ export const AI_REVIEW_CHECKOUT_STEP_NAME = "Check out the pull request";
 export const AI_REVIEW_DRIFT_STEP_ID = "ai-review-drift";
 
 /**
- * #2950: the drift step's env names for the outcome and the execution file of
- * the run it checks. A run whose action failed and left no execution file
- * cannot say who changed the tree: the action may have stopped before the
- * reviewer, or after it and before the write. So that tree is UNMEASURED,
- * never counted as a reviewer write.
+ * #2950, #2994: the drift step's env name for the fact that the run it checks
+ * failed and left no execution file. A run whose action failed and left no
+ * execution file cannot say who changed the tree: the action may have stopped
+ * before the reviewer, or after it and before the write. So that tree is
+ * UNMEASURED, never counted as a reviewer write.
+ *
+ * The value is the keep step's `failed_first` output
+ * (`AI_REVIEW_KEEP_FAILED_OUTPUT`), not the run's own outcome: one step per
+ * run reads the outcome, and that step is the keep step, so the drift steps
+ * read nothing about a run but what the keep step decided.
  */
-export const AI_REVIEW_DRIFT_RUN_OUTCOME_VAR = "AI_REVIEW_DRIFT_RUN_OUTCOME";
-export const AI_REVIEW_DRIFT_RUN_EXECUTION_VAR = "AI_REVIEW_DRIFT_RUN_EXECUTION";
+export const AI_REVIEW_DRIFT_FAILED_FIRST_VAR = "AI_REVIEW_DRIFT_FAILED_FIRST";
+
+/** The keep step's output: `true` when its run failed and left no execution file. */
+export const AI_REVIEW_KEEP_FAILED_OUTPUT = "failed_first";
+
+/** The keep step's env name for its run's outcome. */
+export const AI_REVIEW_KEEP_RUN_OUTCOME_VAR = "AI_REVIEW_KEEP_RUN_OUTCOME";
 
 export const AI_REVIEW_DRIFT_STEP_NAME = "Refuse a reviewer that modified the tree";
 
@@ -4136,6 +4146,12 @@ export function buildSealInputsScript(): string {
  * taken is empty, and the merge reads a kept file with no digest as not
  * written — the direction this is allowed to be wrong in.
  *
+ * A third output, `failed_first` (#2994), is `true` when the run's outcome was
+ * `failure` and it set no `execution_file`. This is the one step that reads a
+ * run's outcome for its drift check: the drift step after it reads this
+ * output, not the run, because a run whose action failed before writing its
+ * record cannot say who changed the tree (#2950).
+ *
  * What it cannot keep is a warning, and the run then reads as having written
  * nothing, a route the merge and the report already name. It fails the job in
  * one case only (#2674): run `k` changed an input sealed before run 1, or the
@@ -4152,6 +4168,11 @@ export function buildKeepExecutionScript(k: number): string {
     `kept_draft="$kept/${aiReviewDraftBasename(k)}"`,
     `kept_exec="$kept/${aiReviewExecutionCopyBasename(k)}"`,
     `src="\${${AI_REVIEW_EXECUTION_FILE_VAR}:-}"`,
+    `# #2994: the read of this run's outcome for the drift check. A run that failed and left no execution file cannot say whether the reviewer ran, and the drift step after it reads this, not the outcome.`,
+    `failed_first=false`,
+    `if [ "\${${AI_REVIEW_KEEP_RUN_OUTCOME_VAR}:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi`,
+    `# Written before any refusal below, so a round this step refuses still tells the drift step the run failed first.`,
+    `printf '${AI_REVIEW_KEEP_FAILED_OUTPUT}=%s\\n' "$failed_first" >> "\${GITHUB_OUTPUT}"`,
     `draft_sha=""`,
     `execution_sha=""`,
     `# What the next run and the adjudicator read must be what was sealed before run 1 (#2674).`,
@@ -7880,10 +7901,25 @@ export function buildReviewRunScript(version: string, depth: ReviewDepthDecision
   // The measured overshoot. `base-action/src/run-claude-sdk.ts` at the pinned
   // SHA writes the execution file at `:222` and only then throws at `:249`
   // when `subtype === "success" && !is_error && num_turns > maxTurns` — so a
-  // result message saying `success` inside a run whose action FAILED is the
-  // action rejecting a review the CLI completed. Three runs tonight: 54, 51
+  // result message saying `success` and `is_error: false` inside a run whose
+  // action FAILED is the action rejecting a review the CLI completed. Three runs tonight: 54, 51
   // and 52 turns against 50.
   //
+  // #3240: a result reading `subtype: "success"` WITH `is_error: true` is the
+  // action reporting that the reviewer failed (run 40779361533: the Vertex
+  // grant was gone and the run took 18 seconds). The turn accounting above
+  // requires `!is_error`, so that run is not it, and a sentence blaming the
+  // turn budget sends the reader to the wrong lever.
+  const pendingActionError =
+    `The review action (#631) did not complete, and its execution file ` +
+    `reports a result of subtype success with is_error true: the action ` +
+    `reported the reviewer's run as FAILED. That is not the turn budget — ` +
+    `the action's turn accounting only rejects a run that is NOT an error — ` +
+    `so raising the turn budget will not help. Read the execution file's ` +
+    `result text and the action's own log for the error it reported; this ` +
+    `job does not know the cause and says so. This check ` +
+    `is UNMEASURED, not a passing review.`;
+
   // A text read of a JSON document, for the reason the success branch gives:
   // a runner is not guaranteed `jq`, and a false match here costs a different
   // sentence rather than a different verdict.
@@ -9071,10 +9107,18 @@ if [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ]; then
   route="${pendingPayload}"
 elif [ -s "\${${AI_REVIEW_EXECUTION_FILE_VAR}:-}" ]; then
   # A text read of a JSON document, deliberately — see the success branch.
-  # \`"subtype": "success"\` inside a run whose ACTION failed is the action
-  # rejecting a review the CLI completed, which at the pinned SHA is the turn
-  # accounting in base-action/src/run-claude-sdk.ts:244-250.
-  if grep -qE '"subtype"[[:space:]]*:[[:space:]]*"success"' "\${${AI_REVIEW_EXECUTION_FILE_VAR}}"; then
+  # \`"subtype": "success"\` with \`is_error\` false, inside a run whose ACTION
+  # failed, is the action rejecting a review the CLI completed, which at the
+  # pinned SHA is the turn accounting in base-action/src/run-claude-sdk.ts:244-250.
+  #
+  # #3240: \`is_error\` is read in the SAME result object as the subtype. The
+  # file is flattened to one line, and \`[^{}]*\` between the two keys keeps
+  # the match inside one object (one level of nested object, such as usage,
+  # may sit between the keys), so a tool result's own \`is_error\` elsewhere
+  # in the file cannot stand for the result's. Either key order matches.
+  if [ -n "$(tr -d '\\n' < "\${${AI_REVIEW_EXECUTION_FILE_VAR}}" | grep -E '"subtype"[[:space:]]*:[[:space:]]*"success"([^{}]|[{][^{}]*[}])*"is_error"[[:space:]]*:[[:space:]]*true|"is_error"[[:space:]]*:[[:space:]]*true([^{}]|[{][^{}]*[}])*"subtype"[[:space:]]*:[[:space:]]*"success"')" ]; then
+    route="${pendingActionError}"
+  elif grep -qE '"subtype"[[:space:]]*:[[:space:]]*"success"' "\${${AI_REVIEW_EXECUTION_FILE_VAR}}"; then
     route="${pendingRejected}"
   else
     route="${pendingExecuted}"
@@ -11611,7 +11655,7 @@ export function buildDriftScript(opts: { spareDecided?: boolean } = {}): string 
 
   const runtimeConfig = AI_REVIEW_RUNTIME_CONFIG_UNMEASURED;
 
-  const failedFirst =
+  const failedFirstHead =
     `the review action failed and left no execution file: the run's outcome ` +
     `is failure and its execution_file output is empty. The action writes ` +
     `that file once the reviewer has run, so an empty one shows only that the ` +
@@ -11621,11 +11665,15 @@ export function buildDriftScript(opts: { spareDecided?: boolean } = {}): string 
     `still differs from the baseline, and the action's own restore of the ` +
     `untrusted paths can stop halfway, as it did on a lost network (#2950). ` +
     `So these paths are not counted as a reviewer write; who changed them is ` +
-    `UNMEASURED, and the job stops here rather than review a tree nobody can ` +
-    `attribute. ` +
-    // #3448. The drift steps after runs 1-3 come before the spare's decision;
-    // the one after the merge checks the spare itself, so the same words
-    // would be false there.
+    `UNMEASURED. `;
+  // #2994: a path that differs from the baseline after a failed-first run is
+  // fatal: it could be a reviewer write, and a warning would pass it green.
+  // #3448. The drift steps after runs 1-3 come before the spare's decision;
+  // the one after the merge checks the spare itself, so the same words
+  // would be false there.
+  const failedFirst =
+    failedFirstHead +
+    `The job stops here rather than review a tree nobody can attribute. ` +
     (opts.spareDecided
       ? `This is the check after the spare run (CRC-B14), which failed too: ` +
         `no further run exists. `
@@ -11983,8 +12031,14 @@ fi
 # as a reviewer write (review of #2963). Asked only now,
 # after the moved-base acquittal above, so a run that failed AFTER a clean
 # restore is still acquitted, and a run that reached the reviewer is refused
-# as before. An empty outcome is not a failure and falls through.
-if [ "\${${AI_REVIEW_DRIFT_RUN_OUTCOME_VAR}:-}" = failure ] && [ -z "\${${AI_REVIEW_DRIFT_RUN_EXECUTION_VAR}:-}" ]; then
+# as before. The fact is the run's keep step's output, and anything but the
+# literal \`true\` falls through (#2994).
+#
+# #2994: a path left over after a failed-first run is fatal, as it was before
+# the keep step reported the fact. It cannot be told from a reviewer write, so
+# the switch does not soften it; making it follow the switch waits on the
+# baseline recording the paths such a run leaves.
+if [ "\${${AI_REVIEW_DRIFT_FAILED_FIRST_VAR}:-}" = true ]; then
   echo "::error title=${AI_REVIEW_UNMEASURED_TITLE}::${failedFirst}: $(escape_annotation "\${added}")" >&2
   exit ${AI_REVIEW_REQUIRED_EXIT}
 fi
@@ -13945,6 +13999,7 @@ export function buildReviewRunStep(
     `  id: ${k > AI_REVIEW_RUNS ? AI_REVIEW_RETRY_KEEP_STEP_ID : AI_REVIEW_KEEP_EXECUTION_STEP_IDS[k - 1]}`,
     `  env:`,
     `    ${AI_REVIEW_EXECUTION_FILE_VAR}: \${{ steps.${k > AI_REVIEW_RUNS ? AI_REVIEW_RETRY_STEP_ID : AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outputs.execution_file }}`,
+    `    ${AI_REVIEW_KEEP_RUN_OUTCOME_VAR}: \${{ steps.${k > AI_REVIEW_RUNS ? AI_REVIEW_RETRY_STEP_ID : AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outcome }}`,
     `    ${AI_REVIEW_FINDINGS_PATH_VAR}: ${AI_REVIEW_PROMPT_PATH_EXPRESSIONS[AI_REVIEW_FINDINGS_PATH_VAR]}`,
     `    ${AI_REVIEW_INPUTS_SHA_VAR}: \${{ steps.${AI_REVIEW_SEAL_INPUTS_STEP_ID}.outputs.inputs_sha }}`,
     `  run: |`,
@@ -14187,18 +14242,19 @@ export function buildReviewRunStep(
     ...runBody(buildBaselineScript()),
   ];
 
-  // #2950: the run each drift step checks, for its outcome and execution
-  // file. The step after the merge checks the last run.
-  const driftChecks = (id: string) => [
-    `    ${AI_REVIEW_DRIFT_RUN_OUTCOME_VAR}: \${{ steps.${id}.outcome }}`,
-    `    ${AI_REVIEW_DRIFT_RUN_EXECUTION_VAR}: \${{ steps.${id}.outputs.execution_file }}`,
+  // #2994: what each drift step is told about the run it checks, from that
+  // run's keep step. No drift step reads a run's outcome itself; the merge and
+  // retry-decide steps still do, for their own reasons. The step after the
+  // merge checks the spare.
+  const driftChecks = (keepId: string) => [
+    `    ${AI_REVIEW_DRIFT_FAILED_FIRST_VAR}: \${{ steps.${keepId}.outputs.${AI_REVIEW_KEEP_FAILED_OUTPUT} }}`,
   ];
   const drift = [
     `- name: ${AI_REVIEW_DRIFT_STEP_NAME}`,
     `  id: ${AI_REVIEW_DRIFT_STEP_ID}`,
     `  env:`,
     `    AI_REVIEW_MODE: \${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode }}`,
-    ...driftChecks(AI_REVIEW_RETRY_STEP_ID),
+    ...driftChecks(AI_REVIEW_RETRY_KEEP_STEP_ID),
     `    ${AI_REVIEW_TREE_BEFORE_VAR}: \${{ steps.${AI_REVIEW_BASELINE_STEP_ID}.outputs.path }}`,
     // The seal (#843 finding 2). A step OUTPUT, so it is fixed when the
     // baseline step ends — unlike the file it is about, which stays writable
@@ -14217,12 +14273,12 @@ export function buildReviewRunStep(
   // #2674: the same step after each run, so an edit one run made is refused
   // before a later run can revert it. The step above, after the merge, checks
   // the spare and keeps the id every reader knows.
-  const lastChecks = driftChecks(AI_REVIEW_RETRY_STEP_ID);
+  const lastChecks = driftChecks(AI_REVIEW_RETRY_KEEP_STEP_ID);
   const driftAfterRun = (k: number) =>
     driftAfterRunBody
       .map(l => (l === `- name: ${AI_REVIEW_DRIFT_STEP_NAME}` ? `- name: ${AI_REVIEW_DRIFT_STEP_NAME} (after run ${k} of ${AI_REVIEW_RUNS})` : l))
       .map(l => (l === `  id: ${AI_REVIEW_DRIFT_STEP_ID}` ? `  id: ${aiReviewRunDriftStepId(k)}` : l))
-      .map(l => (l === lastChecks[0] ? driftChecks(AI_REVIEW_ACTION_STEP_IDS[k - 1]!)[0]! : l === lastChecks[1] ? driftChecks(AI_REVIEW_ACTION_STEP_IDS[k - 1]!)[1]! : l));
+      .map(l => (l === lastChecks[0] ? driftChecks(AI_REVIEW_KEEP_EXECUTION_STEP_IDS[k - 1]!)[0]! : l));
 
   // CRC-B14 (#2923): the decide step, the spare run and its keep step. The
   // spare is the reviewer step with its prompt read from the decide step's

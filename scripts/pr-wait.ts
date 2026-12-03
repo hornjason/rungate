@@ -130,8 +130,8 @@ export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: 
   if ("err" in sts) return { unreadable: `statuses: ${sts.err}` };
   const rv = pages([`repos/${repo}/pulls/${pr}/reviews?per_page=100`]);
   if ("err" in rv) return { unreadable: `reviews: ${rv.err}` };
-  const classic = get([`repos/${repo}/branches/${j.base.ref}`]);
-  const rules = get([`repos/${repo}/rules/branches/${j.base.ref}`]);
+  const classic = get([`repos/${repo}/branches/${j.base.ref.split("/").map(encodeURIComponent).join("/")}`]);
+  const rules = get([`repos/${repo}/rules/branches/${j.base.ref.split("/").map(encodeURIComponent).join("/")}`]);
   const req = reduceRequired(classic, rules);
   return {
     pr: { state: j.state, merged: j.merged, mergeable_state: j.mergeable_state, head_sha: head, base_ref: j.base.ref },
@@ -211,7 +211,7 @@ export function wait(o: { repo: string; pr: number; maxMin: number }, io: Io): n
       if (v.state) return say(v.state, v.reason);
     }
     if (io.now() >= deadline) {
-      return say("blocked", lastErr ? `UNMEASURED at the ${o.maxMin} min deadline, last read failed: ${lastErr}` : `timeout after ${o.maxMin} min: ${last ? `mergeable_state ${last.pr.mergeable_state}, ${Object.entries(last.checks).filter(([, v]) => !PASS.includes(v)).map(([n, v]) => `${n} ${v}`).join(", ") || "no check pending"}${last.requiredUnreadable ? ", required checks unreadable so a hold could not be read" : ""}` : "nothing read"}`);
+      return say("blocked", lastErr ? `UNMEASURED at the ${o.maxMin} min deadline, last read failed: ${lastErr}` : `timeout after ${o.maxMin} min: ${last ? `mergeable_state ${last.pr.mergeable_state}, ${Object.entries(last.checks).filter(([, v]) => !PASS.includes(v)).map(([n, v]) => `${n} ${v}`).join(", ") || (last.required.length ? "every check read passed, a required one has not reported" : "no check pending")}${last.requiredUnreadable ? ", required checks unreadable so a hold could not be read" : ""}` : "nothing read"}`);
     }
     io.sleep(Math.min(interval, deadline - io.now()));
     interval = Math.min(interval * 2, 120_000);
