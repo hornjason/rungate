@@ -926,7 +926,6 @@ specs/AGENTS-MD-TEMPLATE-SPEC.md
 specs/BOARD-FLOW-SPEC.md
 specs/BOOTSTRAP-DATA-FLOW-SPEC.md
 specs/BOOTSTRAP-TEST-PLAN.md
-specs/CODE-REVIEW-CONVERGENCE-SPEC.md
 specs/CONFIG-DIRECTORY-STRUCTURE-SPEC.md
 specs/CONFIG-DRIVEN-TESTING-SPEC.md
 specs/DA-COMPLIANCE-SPEC.md
@@ -1903,9 +1902,15 @@ workflows/ship.js
 workflows/ship.run.js
 workflows/verify.js
 [described-defect]
+specs/CODE-REVIEW-CONVERGENCE-SPEC.md
 [intent-gap]
+specs/CODE-REVIEW-CONVERGENCE-SPEC.md
 [planted-cruft]
+specs/CODE-REVIEW-CONVERGENCE-SPEC.md
 [stale-doc-line]
+specs/CODE-REVIEW-CONVERGENCE-SPEC.md
 [suite-lock-redirect]
+specs/CODE-REVIEW-CONVERGENCE-SPEC.md
 [symptom-guard]
 [worktree-state-write]
+specs/CODE-REVIEW-CONVERGENCE-SPEC.md
