@@ -1478,6 +1478,15 @@
         "test/review-negative-control.test.ts"
       ],
       "issue": 3472
+    },
+    {
+      "owner": "w/3475-rg-w201",
+      "paths": [
+        "lib/package-boundaries.ts",
+        "hooks/StaleTTLCleanup.hook.ts",
+        "test/package-core-closure.test.ts"
+      ],
+      "issue": 3475
     }
   ]
 }
