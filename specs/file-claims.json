@@ -1503,6 +1503,15 @@
         "test/filing-workflows-board-membership.test.ts"
       ],
       "issue": 3485
+    },
+    {
+      "owner": "w/3421-rg-w214",
+      "paths": [
+        ".github/workflows/release-rehearsal.yml",
+        "docs/guides/RELEASING.md",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3421
     }
   ]
 }

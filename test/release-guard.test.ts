@@ -1538,3 +1538,109 @@ describe("#1563: the postflight's title cannot assert what its message withheld"
     expect(real.out, real.out).toContain("::error title=postflight — NO RECEIPT::");
   }, 180_000);
 });
+
+/**
+ * #3421: RELEASING.md step 4b is a dispatch of release-rehearsal.yml, not a
+ * laptop run. Two properties, both read from the files and not from a comment:
+ * every rehearsal step is byte-for-byte a release.yml step on the same runner,
+ * and the rehearsal has no way to tag, publish or write.
+ */
+const REHEARSAL = join(ROOT, ".github", "workflows", "release-rehearsal.yml");
+
+/** A workflow's steps, comments and blank lines gone, one string per step. */
+export function stepBlocks(src: string): string[] {
+  const out: string[] = [];
+  for (const line of workflowSteps(src).split("\n")) {
+    if (line.trim() === "") continue;
+    if (/^      - /.test(line)) out.push(line);
+    else if (out.length > 0 && /^        /.test(line)) out[out.length - 1] += `\n${line}`;
+  }
+  return out;
+}
+
+const runsOn = (src: string) => /^\s*runs-on:\s*(\S+)/m.exec(workflowSteps(src))?.[1] ?? null;
+
+const WRITE_PATHS: [string, RegExp][] = [
+  ["npm publish", /npm publish/],
+  ["npm deprecate", /npm deprecate/],
+  ["an OIDC credential", /id-token/],
+  ["a tag or a push", /git (tag|push)/],
+  ["a release token", /NPM_TOKEN|NODE_AUTH_TOKEN|NPM_DEPRECATE_TOKEN/],
+  ["a write permission", /:\s*write\b/],
+  ["a swallowed failure", /continue-on-error/],
+  ["a trigger other than workflow_dispatch", /^\s*(push|pull_request\w*|schedule|release|workflow_run):/m],
+];
+
+/** What is wrong with a rehearsal, given release.yml. Empty means nothing. */
+export function rehearsalViolations(rehearsal: string, release: string): string[] {
+  const out: string[] = [];
+  const have = new Set(stepBlocks(release));
+  const mine = stepBlocks(rehearsal);
+  for (const step of mine) {
+    if (!have.has(step)) out.push(`a step release.yml does not run, byte for byte:\n${step}`);
+  }
+  if (!mine.some(s => /^\s*- run: bun test$/m.test(s.split("\n")[0]))) out.push("it never runs `- run: bun test`");
+  if (runsOn(rehearsal) === null || runsOn(rehearsal) !== runsOn(release)) {
+    out.push(`it runs on ${runsOn(rehearsal)}, release.yml on ${runsOn(release)}`);
+  }
+  const body = workflowSteps(rehearsal);
+  for (const [name, re] of WRITE_PATHS) if (re.test(body)) out.push(`it carries ${name}`);
+  if (!/^on:\s*\n\s+workflow_dispatch:/m.test(body)) out.push("it is not dispatch-only");
+  return out;
+}
+
+describe("#3421: the release rehearsal reads what release.yml reads and cannot ship", () => {
+  const release = () => readFileSync(WORKFLOW, "utf-8");
+  const rehearsal = () => readFileSync(REHEARSAL, "utf-8");
+
+  test("the real rehearsal has no violation, and the reading saw its steps", () => {
+    // Positive control: a zero from a parser that found no steps proves nothing.
+    expect(stepBlocks(rehearsal()).length, "the step splitter found no rehearsal steps").toBeGreaterThanOrEqual(6);
+    expect(stepBlocks(release()).length).toBeGreaterThan(stepBlocks(rehearsal()).length);
+    expect(rehearsalViolations(rehearsal(), release())).toEqual([]);
+  });
+
+  test("a rehearsal test step that differs from release.yml's is refused", () => {
+    const mutant = rehearsal().replace("      - run: bun install\n", "      - run: bun install --frozen-lockfile\n");
+    expect(mutant).not.toBe(rehearsal());
+    expect(rehearsalViolations(mutant, release()).join("\n")).toContain("bun install --frozen-lockfile");
+    const noTest = rehearsal().replace("- run: bun test", "- run: bun run typecheck");
+    expect(rehearsalViolations(noTest, release()).length).toBeGreaterThan(0);
+  });
+
+  test("a different runner is refused", () => {
+    const mutant = rehearsal().replace('runs-on: "ubuntu-24.04"', "runs-on: ubuntu-latest");
+    expect(rehearsalViolations(mutant, release()).join("\n")).toContain("ubuntu-latest");
+  });
+
+  for (const [name] of WRITE_PATHS) {
+    test(`the rehearsal gaining ${name} is refused`, () => {
+      const plant: Record<string, string> = {
+        "npm publish": "      - run: npm publish --access public\n",
+        "npm deprecate": "      - run: npm deprecate rungate@1.0.0 x\n",
+        "an OIDC credential": "      - run: echo\n        permissions:\n          id-token: x\n",
+        "a tag or a push": "      - run: git tag v1\n",
+        "a release token": "      - run: echo $NPM_TOKEN\n",
+        "a write permission": "      - run: echo\n        permissions:\n          contents: write\n",
+        "a swallowed failure": "      - run: echo\n        continue-on-error: true\n",
+        "a trigger other than workflow_dispatch": "",
+      };
+      const mutant =
+        name === "a trigger other than workflow_dispatch"
+          ? rehearsal().replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n")
+          : `${rehearsal()}${plant[name]}`;
+      expect(mutant).not.toBe(rehearsal());
+      expect(rehearsalViolations(mutant, release()).join("\n"), name).toContain(`it carries ${name}`);
+    });
+  }
+
+  test("RELEASING.md step 4b dispatches the rehearsal and no longer runs the suite on the laptop", () => {
+    const guide = readFileSync(join(ROOT, "docs", "guides", "RELEASING.md"), "utf-8");
+    const at = guide.indexOf("# 4b.");
+    const end = guide.indexOf("# 5. ", at);
+    const step = guide.slice(at, end);
+    expect(at, "step 4b is gone from RELEASING.md").toBeGreaterThan(-1);
+    expect(step).toContain("gh workflow run release-rehearsal.yml");
+    expect(step).not.toMatch(/<T> HOME="\$\(mktemp -d\)" bun test/);
+  });
+});
