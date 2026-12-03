@@ -461,5 +461,8 @@ describe("a mismatched package is refused: recorded before the publish, deprecat
     expect(bullet).not.toContain("no run is recorded yet");
     expect(bullet, "the run is recorded as a success, with the notice it printed").toContain("success: \"NPM_DEPRECATE_TOKEN wrote rungate@0.8.51");
     expect(bullet, "recording a probe run does not tick the criterion").toContain("The item stays unticked");
+    const box = spec.split("\n").find((l) => /^- \[.\] CRC-M15:/.test(l));
+    expect(box, "the criterion line moved: find it again").toBeDefined();
+    expect(box, "the criterion's own checkbox stays open").toMatch(/^- \[ \] CRC-M15:/);
   });
 });
