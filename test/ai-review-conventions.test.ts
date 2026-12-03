@@ -1163,7 +1163,7 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     expect(s).toMatch(/severity rule/i);
     expect(s).toMatch(/guards one caller/i);
     expect(s).toMatch(/producer is untouched/i);
-    expect(s).toMatch(/another caller still reads it/i);
+    expect(s).toMatch(/another caller still reads the\s+part of the producer/i);
     expect(s).toMatch(/the finding is `high`, never `medium`/i);
     expect(s).toMatch(/anchor it at the producer's line, not at a caller's/i);
     expect(s).toMatch(/name the producer and the caller that still reads it/i);
