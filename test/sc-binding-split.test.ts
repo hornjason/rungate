@@ -687,7 +687,10 @@ const UNCLAIMED_RATCHET = 150;
 // reviewer run after one that failed before its first model call, proved by
 // running the generated decide and merge steps; a retry is a behaviour of the
 // generated job that no registered pattern expresses (2026-12-02).
-const CLAIMED_UNBINDABLE = 244;
+// 245: SC-2815 (#2892) — the feature-map page's own test claims it; what it
+// proves is a rendered page and a refusal, which no registered pattern
+// expresses (2026-12-02).
+const CLAIMED_UNBINDABLE = 245;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
