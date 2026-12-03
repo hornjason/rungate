@@ -1738,14 +1738,6 @@
       "issue": 3512
     },
     {
-      "owner": "w/3536-rg-w264",
-      "paths": [
-        "evals/ai-review-control/clean-pr-score.ts",
-        "test/clean-pr-score.test.ts"
-      ],
-      "issue": 3536
-    },
-    {
       "owner": "w/3557-rg-w262",
       "paths": [
         "lib/criterion-successor.ts",
@@ -1755,20 +1747,6 @@
         "scripts/plan-issues.ts"
       ],
       "issue": 3557
-    },
-    {
-      "owner": "w/3546-rg-w241",
-      "paths": [
-        "lib/scaffold/ai-review-findings.ts",
-        "lib/ai-review-suppression.ts",
-        "lib/ai-review-jury.ts",
-        "lib/issue-filing-gate.ts",
-        "scripts/ai-review-findings.ts",
-        "scripts/ai-review-threads.ts",
-        "test/ai-review-identifier-precheck.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
-      ],
-      "issue": 3546
     },
     {
       "owner": "w/3542-rg-w265",
@@ -1809,14 +1787,6 @@
       "issue": 3119
     },
     {
-      "owner": "w/3536-rg-w264",
-      "paths": [
-        "evals/ai-review-control/clean-pr-score.ts",
-        "test/clean-pr-score.test.ts"
-      ],
-      "issue": 3536
-    },
-    {
       "owner": "w/3547-rg-w257",
       "paths": [
         "scripts/work-status.ts",
@@ -1837,20 +1807,6 @@
         "test/ai-review-workflow.test.ts"
       ],
       "issue": 3157
-    },
-    {
-      "owner": "w/3546-rg-w241",
-      "paths": [
-        "lib/scaffold/ai-review-findings.ts",
-        "lib/ai-review-suppression.ts",
-        "lib/ai-review-jury.ts",
-        "lib/issue-filing-gate.ts",
-        "scripts/ai-review-findings.ts",
-        "scripts/ai-review-threads.ts",
-        "test/ai-review-identifier-precheck.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
-      ],
-      "issue": 3546
     },
     {
       "owner": "w/3563-rg-w272",
@@ -1949,6 +1905,16 @@
         "docs/adr/ADR-036-flow.html"
       ],
       "issue": 3290
+    },
+    {
+      "owner": "w/3596-rg-w285",
+      "paths": [
+        "lib/file-claims-resolve.ts",
+        "test/file-claims-resolve.test.ts",
+        "scripts/claim-files.ts",
+        "specs/file-claims.json"
+      ],
+      "issue": 3596
     }
   ]
 }

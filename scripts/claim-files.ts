@@ -247,6 +247,25 @@ function pullsForBranch(slug: string, branch: string): PullState[] | null {
 }
 
 /**
+ * Which of `owners` have a MERGED pull request and no open one (#3596): their claim protects
+ * nothing, so `--resolve` drops it. Only a measured reading drops anything: no resolvable
+ * repository, or a `gh` lookup that failed, leaves the owner in the file. CLOSED-unmerged does not
+ * count, because that branch may still be revived.
+ */
+function mergedOwners(project: string, owners: readonly string[]): Set<string> {
+  const merged = new Set<string>();
+  const origin = git(project, "remote", "get-url", "origin");
+  const slug = origin.ok ? repoSlug(origin.out) : null;
+  if (slug === null) return merged;
+  for (const owner of owners) {
+    const pulls = pullsForBranch(slug, owner);
+    if (pulls === null) continue;
+    if (pulls.some(p => p.state === "MERGED") && !pulls.some(p => p.state === "OPEN")) merged.add(owner);
+  }
+  return merged;
+}
+
+/**
  * Which of `owners` are still being worked on.
  *
  * Asked per declared owner rather than by listing every branch or every open
@@ -553,9 +572,9 @@ if (import.meta.main) {
       console.log(`released ${reading.claims.length - kept.length} claim(s) for ${args.owner}.`);
     } else if (args.resolve) {
       // #3408: the merge is by owner; `lib/file-claims-resolve.ts` holds it, so this file adds no lookup.
-      const r = resolveConflict(args.project);
+      const r = resolveConflict(args.project, owners => mergedOwners(args.project, owners));
       if (r.status === "refused") throw new Error(r.reason);
-      console.log(`resolved ${FILE_CLAIMS_PATH}: ${r.owners} claim(s), merged by owner. Read the diff, then git add it and commit.`);
+      console.log(`resolved ${FILE_CLAIMS_PATH}: ${r.owners} claim(s), merged by owner, merged branches' claims dropped. Read the diff, then git add it and commit.`);
     } else if (args.list) {
       const base = baseRef();
       const reading = readFromRemote(args.project, base);

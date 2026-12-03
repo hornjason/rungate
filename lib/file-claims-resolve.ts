@@ -27,50 +27,48 @@ const same = (a: FileClaim | undefined, b: FileClaim | undefined): boolean => ca
 /**
  * Three-way merge of two claim lists by owner.
  *
- * - removed on one side (in base, absent there) and not changed on the other → removed;
- * - removed on one side and changed on the other → a CONFLICT (delete vs modify);
- * - changed on one side only → that side's entry;
- * - changed on both sides to different entries → a CONFLICT, named in `conflicts`. Git swaps
- *   stages 2 and 3 during a rebase, so "ours" is not the same side in every command and no
- *   choice here is safe; the caller refuses and a person says which entry stands;
- * - added on one side → kept.
+ * Each side is read as a LIST of entries per owner, because main can already hold an owner twice
+ * (#3596: two merged branches each left two entries, and the old merge refused every branch that
+ * conflicted beside them). Per owner:
+ * - a list the other two sides agree on (neither changed it) → kept exactly as it is, duplicates
+ *   included: they are main's, and this branch did not write them;
+ * - changed on one side only → that side's list;
+ * - changed on both sides to different lists, or released on one side and changed on the other
+ *   → a CONFLICT, named in `conflicts`. Git swaps stages 2 and 3 during a rebase, so "ours" is
+ *   not the same side in every command and no choice here is safe; a person says which stands;
+ * - a changed list that holds an owner twice where the base did not → a CONFLICT: a branch must
+ *   never write a duplicate itself (`--claim` replaces an owner's entry, it never appends one).
+ * An owner in `dropped` leaves whatever its entries are, and raises no conflict: its branch has
+ * merged, so the claim protects nothing.
  * Order: base order, then `ours`' additions, then `theirs`'.
  */
 export function mergeClaims(
   base: readonly FileClaim[],
   ours: readonly FileClaim[],
   theirs: readonly FileClaim[],
+  dropped: ReadonlySet<string> = new Set(),
 ): { claims: FileClaim[]; conflicts: string[] } {
-  const by = (cs: readonly FileClaim[]) => new Map(cs.map(c => [c.owner, c]));
+  const by = (cs: readonly FileClaim[]) => {
+    const m = new Map<string, FileClaim[]>();
+    for (const c of cs) m.set(c.owner, [...(m.get(c.owner) ?? []), c]);
+    return m;
+  };
   const [b, o, t] = [by(base), by(ours), by(theirs)];
-  const owners = [...new Set([...base, ...ours, ...theirs].map(c => c.owner))];
+  const owners = [...new Set([...base, ...ours, ...theirs].map(c => c.owner))].filter(x => !dropped.has(x));
+  const sameList = (x: readonly FileClaim[], y: readonly FileClaim[]) =>
+    x.length === y.length && x.every((e, i) => same(e, y[i]));
   const out: FileClaim[] = [];
   const conflicts: string[] = [];
-  // A registry with one owner listed twice cannot be merged by owner: `by` would keep only the
-  // last entry and silently drop the earlier claims. Name the owner and refuse.
-  for (const side of [base, ours, theirs]) {
-    const seen = new Set<string>();
-    for (const c of side) {
-      if (seen.has(c.owner) && !conflicts.includes(c.owner)) conflicts.push(c.owner);
-      seen.add(c.owner);
-    }
-  }
-  if (conflicts.length > 0) return { claims: [], conflicts };
   for (const owner of owners) {
-    const [cb, co, ct] = [b.get(owner), o.get(owner), t.get(owner)];
-    if (cb !== undefined && (co === undefined || ct === undefined)) {
-      const survivor = co ?? ct;
-      // One side released the owner. If the other side left the entry alone, the release stands;
-      // if it changed the entry, that is delete-vs-modify and a person decides, not this merge.
-      if (survivor !== undefined && !same(survivor, cb)) conflicts.push(owner);
-      continue;
-    }
-    if (same(co, cb)) { if (ct) out.push(ct); continue; }
-    if (same(ct, cb)) { if (co) out.push(co); continue; }
-    if (co !== undefined && ct !== undefined && !same(co, ct)) conflicts.push(owner);
-    out.push((co ?? ct) as FileClaim);
+    const [lb, lo, lt] = [b.get(owner) ?? [], o.get(owner) ?? [], t.get(owner) ?? []];
+    let pick: readonly FileClaim[];
+    if (sameList(lo, lb)) pick = lt;
+    else if (sameList(lt, lb) || sameList(lo, lt)) pick = lo;
+    else { conflicts.push(owner); continue; }
+    if (pick.length > 1 && !sameList(pick, lb)) { conflicts.push(owner); continue; }
+    out.push(...pick);
   }
-  return { claims: out, conflicts };
+  return conflicts.length > 0 ? { claims: [], conflicts } : { claims: out, conflicts };
 }
 
 export type ResolveResult = { status: "resolved"; owners: number } | { status: "refused"; reason: string };
@@ -89,8 +87,15 @@ function stage(project: string, n: 1 | 2 | 3, present: Set<number>): string | nu
   return r.status === 0 ? r.stdout : "unread";
 }
 
-/** Read the conflicted index's stages, merge them, write the working file. Refuses rather than guessing. */
-export function resolveConflict(project: string): ResolveResult {
+/**
+ * Read the conflicted index's stages, merge them, write the working file. Refuses rather than guessing.
+ * `mergedOwners` names which owners' branches have merged (#3596): their claims are dropped. It must
+ * return only owners it MEASURED as merged; an owner it could not read stays.
+ */
+export function resolveConflict(
+  project: string,
+  mergedOwners: (owners: readonly string[]) => ReadonlySet<string> = () => new Set(),
+): ResolveResult {
   const present = stagesPresent(project);
   if (present === null) return { status: "refused", reason: `git could not list the index stages of ${FILE_CLAIMS_PATH}; nothing written` };
   const [base, ours, theirs] = ([1, 2, 3] as const).map(n => stage(project, n, present));
@@ -108,7 +113,8 @@ export function resolveConflict(project: string): ResolveResult {
   const [b, o, t] = [read(base, "base"), read(ours, "ours"), read(theirs, "theirs")];
   const bad = [b, o, t].find((x): x is string => typeof x === "string");
   if (bad !== undefined) return { status: "refused", reason: `a side of the conflict is unreadable — ${bad}` };
-  const { claims: merged, conflicts } = mergeClaims(b as FileClaim[], o as FileClaim[], t as FileClaim[]);
+  const all = [...new Set([...(b as FileClaim[]), ...(o as FileClaim[]), ...(t as FileClaim[])].map(e => e.owner))];
+  const { claims: merged, conflicts } = mergeClaims(b as FileClaim[], o as FileClaim[], t as FileClaim[], mergedOwners(all));
   if (conflicts.length > 0) {
     return { status: "refused", reason: `${FILE_CLAIMS_PATH} lists an owner more than once, or both sides changed its entry differently; nothing written — edit ${FILE_CLAIMS_PATH} by hand for ${conflicts.join(", ")}` };
   }

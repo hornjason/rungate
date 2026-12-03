@@ -52,6 +52,29 @@ describe("#3408: mergeClaims is a three-way merge by owner", () => {
   });
 });
 
+describe("#3596: a duplicate owner the base already holds is not the branch's conflict", () => {
+  test("a duplicated owner that neither side touched is kept as main has it", () => {
+    const base = [c("dup", "x"), c("dup", "y")];
+    const out = mergeClaims(base, [...base, c("me", "m")], [...base, c("you", "u")]);
+    expect(out.conflicts).toEqual([]);
+    expect(out.claims.map(e => e.owner)).toEqual(["dup", "dup", "me", "you"]);
+  });
+  test("a branch that turns a single entry into two is still refused", () => {
+    const base = [c("a", "x")];
+    expect(mergeClaims(base, [c("a", "x"), c("a", "y")], base).conflicts).toEqual(["a"]);
+  });
+  test("a branch that edits a duplicated owner differently from the other side is a conflict", () => {
+    const base = [c("dup", "x"), c("dup", "y")];
+    expect(mergeClaims(base, [c("dup", "z")], base.slice(0, 1)).conflicts).toEqual(["dup"]);
+  });
+  test("an owner in the dropped set leaves, with no conflict raised for it", () => {
+    const base = [c("gone", "x"), c("gone", "y"), c("keep", "k")];
+    const out = mergeClaims(base, [...base, c("me", "m")], base, new Set(["gone"]));
+    expect(out.conflicts).toEqual([]);
+    expect(out.claims.map(e => e.owner)).toEqual(["keep", "me"]);
+  });
+});
+
 describe("#3408: claim-files --resolve on a real conflicted merge", () => {
   const script = join(REPO, "scripts", "claim-files.ts");
 
@@ -84,6 +107,82 @@ describe("#3408: claim-files --resolve on a real conflicted merge", () => {
       expect(JSON.parse(text).claims.map((e: { owner: string }) => e.owner)).toEqual(["a", "me", "you"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("#3596: --resolve keeps a duplicate owner main already holds and adds only the branch's claim", () => {
+    const dir = mkdtempSync(join(tmpdir(), "claims-resolve-dup-"));
+    const g = (...a: string[]) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf-8" });
+    const write = (claims: unknown[]) => writeFileSync(join(dir, FILE_CLAIMS_PATH), `${JSON.stringify({ claims }, null, 2)}\n`);
+    try {
+      g("init", "-q", "-b", "trunk", ".");
+      g("config", "user.email", "t@t");
+      g("config", "user.name", "t");
+      mkdirSync(join(dir, "specs"));
+      const dup = [c("dup", "x"), c("dup", "y")];
+      write(dup);
+      g("add", "-A");
+      g("commit", "-q", "-m", "base");
+      g("checkout", "-q", "-b", "other");
+      write([...dup, c("you", "y")]);
+      g("commit", "-qam", "you");
+      g("checkout", "-q", "trunk");
+      write([...dup, c("me", "m")]);
+      g("commit", "-qam", "me");
+      expect(g("merge", "other").status, "the fixture must conflict").not.toBe(0);
+
+      const r = spawnSync("bun", [script, "--project", dir, "--resolve"], { encoding: "utf-8" });
+      expect(r.stdout).toContain("resolved");
+      expect(r.status).toBe(0);
+      const text = readFileSync(join(dir, FILE_CLAIMS_PATH), "utf-8");
+      expect(text).not.toContain("<<<<<<<");
+      expect(JSON.parse(text).claims.map((e: { owner: string }) => e.owner)).toEqual(["dup", "dup", "me", "you"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("#3596: --resolve drops a claim whose branch has a merged pull request, and keeps an unmeasured one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "claims-resolve-merged-"));
+    const bin = mkdtempSync(join(tmpdir(), "claims-fake-gh-"));
+    const g = (...a: string[]) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf-8" });
+    const write = (claims: unknown[]) => writeFileSync(join(dir, FILE_CLAIMS_PATH), `${JSON.stringify({ claims }, null, 2)}\n`);
+    try {
+      // `--head done` is merged, `--head live` is open, anything else: the lookup fails.
+      writeFileSync(join(bin, "gh"), `#!/bin/sh
+case "$*" in
+  *"--head done "*) echo '[{"number":1,"state":"MERGED"}]' ;;
+  *"--head live "*) echo '[{"number":2,"state":"OPEN"}]' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+      g("init", "-q", "-b", "trunk", ".");
+      g("remote", "add", "origin", "https://github.com/o/r.git");
+      g("config", "user.email", "t@t");
+      g("config", "user.name", "t");
+      mkdirSync(join(dir, "specs"));
+      const base = [c("done", "d"), c("live", "l"), c("blind", "b")];
+      write(base);
+      g("add", "-A");
+      g("commit", "-q", "-m", "base");
+      g("checkout", "-q", "-b", "other");
+      write([...base, c("you", "y")]);
+      g("commit", "-qam", "you");
+      g("checkout", "-q", "trunk");
+      write([...base, c("me", "m")]);
+      g("commit", "-qam", "me");
+      expect(g("merge", "other").status, "the fixture must conflict").not.toBe(0);
+
+      const r = spawnSync("bun", [script, "--project", dir, "--resolve"], {
+        encoding: "utf-8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      });
+      expect(r.status).toBe(0);
+      const owners = JSON.parse(readFileSync(join(dir, FILE_CLAIMS_PATH), "utf-8")).claims.map((e: { owner: string }) => e.owner);
+      expect(owners).toEqual(["live", "blind", "me", "you"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
     }
   }, 30_000);
 
