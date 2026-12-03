@@ -666,14 +666,15 @@ describe("the run proof recorder (ADR-046)", () => {
     expect(src).not.toMatch(/\bstreak:\s/);
   });
 
-  test("the script refuses --record while the check is not in CI, before it fetches anything", () => {
+  test("the script refuses --record for a window that starts before the check reached CI, before it fetches anything", () => {
     const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--record"], {
       cwd: join(import.meta.dir, ".."),
       env: { ...process.env, NO_COLOR: "1", PATH: "/nonexistent-so-gh-cannot-run:" + (process.env.PATH ?? "") },
     });
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain("not recorded: the check is not in CI yet");
-  });
+    expect(r.stderr.toString()).toContain("not recorded: the window starts");
+    expect(r.stderr.toString()).toContain(`before the check reached CI at ${RUN_PROOF_WINDOW_START}`);
+  }, 30_000);
 
   test("--record beside --from is refused: a saved page is not a reading that can be taken again", () => {
     const file = join(mkdtempSync(join(tmpdir(), "run-proof-")), "p.json");
