@@ -3,7 +3,7 @@
   "acknowledged": [
     {
       "file": "bin/rungate.ts",
-      "violation": "bin/rungate.ts: join(PACKAGE_ROOT, command.script) has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "bin/rungate.ts: join(PACKAGE_ROOT, command.script) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "The dispatcher: command.script is one of the CLI_COMMANDS scripts, and publishedCommandScripts() puts every one of those into the boundary walk, so each is measured there rather than here."
     },
     {
@@ -13,58 +13,115 @@
     },
     {
       "file": "gates/schema-parity.test.ts",
-      "violation": "gates/schema-parity.test.ts: join(GATES_DIR, name) has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "gates/schema-parity.test.ts: join(GATES_DIR, name) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "A development test that ships only because gates/ publishes whole; it reads the repo's own workflows/ and gates/ and is run from a checkout, never from the tarball."
     },
     {
       "file": "scripts/check-installed-hook-currency.ts",
-      "violation": "scripts/check-installed-hook-currency.ts: import() of a specifier that is not a literal: import(modulePath) — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/check-installed-hook-currency.ts: import() of a specifier that is not a literal: import(modulePath) \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "Loads the generator from generatorRoot, an argument naming the harness tree being checked, not a file of this package."
     },
     {
       "file": "scripts/check-installed-hook-currency.ts",
-      "violation": "scripts/check-installed-hook-currency.ts: import() of a specifier that is not a literal: import(registryPath) — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/check-installed-hook-currency.ts: import() of a specifier that is not a literal: import(registryPath) \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "Loads the generator from generatorRoot, an argument naming the harness tree being checked, not a file of this package."
     },
     {
       "file": "scripts/convert-spec.ts",
-      "violation": "scripts/convert-spec.ts: join(root, \"specs\") has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/convert-spec.ts: join(root, \"specs\") has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "root is the consumer's project (projectRoot) with this package as the fallback; the spec directory it joins is the project's, not a file this package must carry."
     },
     {
       "file": "scripts/convert-spec.ts",
-      "violation": "scripts/convert-spec.ts: join(specsDir, filename) has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/convert-spec.ts: join(specsDir, filename) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "root is the consumer's project (projectRoot) with this package as the fallback; the spec directory it joins is the project's, not a file this package must carry."
     },
     {
       "file": "scripts/create-spec.ts",
-      "violation": "scripts/create-spec.ts: join(root, \"specs\") has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/create-spec.ts: join(root, \"specs\") has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "root is the consumer's project (projectRoot) with this package as the fallback; the spec directory it joins is the project's, not a file this package must carry."
     },
     {
       "file": "scripts/create-spec.ts",
-      "violation": "scripts/create-spec.ts: join(specsDir, filename) has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/create-spec.ts: join(specsDir, filename) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "root is the consumer's project (projectRoot) with this package as the fallback; the spec directory it joins is the project's, not a file this package must carry."
     },
     {
       "file": "scripts/finding-promotion.ts",
-      "violation": "scripts/finding-promotion.ts: join(ROOT, \".claude/spec-deferral-ratchet.json\") has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/finding-promotion.ts: join(ROOT, \".claude/spec-deferral-ratchet.json\") has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "ROOT is the consumer's project (--project-root) with this package as the fallback; the ratchet file it joins is the project's."
     },
     {
       "file": "scripts/sync-sc-status.ts",
-      "violation": "scripts/sync-sc-status.ts: join(ROOT, \"specs\") has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/sync-sc-status.ts: join(ROOT, \"specs\") has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "ROOT is the consumer's project (resolveSyncRoot) with this package as the fallback; the specs and test directories it joins are the project's."
     },
     {
       "file": "scripts/sync-sc-status.ts",
-      "violation": "scripts/sync-sc-status.ts: join(ROOT, \"test\") has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/sync-sc-status.ts: join(ROOT, \"test\") has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "ROOT is the consumer's project (resolveSyncRoot) with this package as the fallback; the specs and test directories it joins are the project's."
     },
     {
       "file": "scripts/sync-sc-status.ts",
-      "violation": "scripts/sync-sc-status.ts: join(TEST_DIR, file) has an argument anchored on this module's directory that is not a proven literal — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "scripts/sync-sc-status.ts: join(TEST_DIR, file) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "ROOT is the consumer's project (resolveSyncRoot) with this package as the fallback; the specs and test directories it joins are the project's."
+    },
+    {
+      "file": "gates/workflow.test.ts",
+      "violation": "gates/workflow.test.ts: join(promptDir, f) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "A development test that ships only because gates/ publishes whole; promptDir is the repo's own prompts/ and it runs from a checkout, never from the tarball."
+    },
+    {
+      "file": "lib/agent-worktree.ts",
+      "violation": "lib/agent-worktree.ts: repoRootFrom(import.meta.dir) uses this module's directory in an expression this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "Hands its own directory to repoRootFrom, which walks upward looking for a git checkout. It serves the worktree tooling, which runs in a checkout; there is no tarball path that depends on what it finds."
+    },
+    {
+      "file": "lib/paths.ts",
+      "violation": "lib/paths.ts reads join(repoRoot, \"HARNESS.md\") at runtime -> HARNESS.md, which files[] does not publish",
+      "reason": "HARNESS.md is the marker that says this is a development checkout. It is absent from the tarball on purpose, and the code refuses with a named message when it is absent, so the read is meant to fail there."
+    },
+    {
+      "file": "lib/rule-registry.ts",
+      "violation": "lib/rule-registry.ts: join(projectRoot, \".claude/agents\", `${role}.md`) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "Reads .claude/agents/<role>.md of this repository, which is not published; the function serves the repo's own brief-role tests, run from a checkout."
+    },
+    {
+      "file": "lib/scaffold/steps.ts",
+      "violation": "lib/scaffold/steps.ts: dirname(__dirname) uses this module's directory in an expression this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "Passes the package root to readHarnessVersion, which reads only the package.json that npm always includes."
+    },
+    {
+      "file": "scripts/criterion-inventory.ts",
+      "violation": "scripts/criterion-inventory.ts: join(root, \"specs/CODE-REVIEW-CONVERGENCE-SPEC.md\") has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "root is the consumer's project (--project-root) with this package as the fallback; the specs and test directories it joins are the project's."
+    },
+    {
+      "file": "scripts/criterion-inventory.ts",
+      "violation": "scripts/criterion-inventory.ts: join(root, \"test\") has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "root is the consumer's project (--project-root) with this package as the fallback; the specs and test directories it joins are the project's.",
+      "count": 2
+    },
+    {
+      "file": "scripts/criterion-inventory.ts",
+      "violation": "scripts/criterion-inventory.ts: join(root, specFlag) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "root is the consumer's project (--project-root) with this package as the fallback; the specs and test directories it joins are the project's."
+    },
+    {
+      "file": "scripts/sync-sc-status.ts",
+      "violation": "scripts/sync-sc-status.ts: join(dir, file) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "dir is the consumer's project directory (specsDir/testDir argument) with this package's as the fallback; the files it joins are the project's.",
+      "count": 3
+    },
+    {
+      "file": "scripts/sync-sc-status.ts",
+      "violation": "scripts/sync-sc-status.ts: join(dir, specFile) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "dir is the consumer's project directory (specsDir/testDir argument) with this package's as the fallback; the files it joins are the project's."
+    },
+    {
+      "file": "scripts/sync-sc-status.ts",
+      "violation": "scripts/sync-sc-status.ts: join(root, file) has an argument anchored on this module's directory that is not a proven literal \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "dir is the consumer's project directory (specsDir/testDir argument) with this package's as the fallback; the files it joins are the project's."
     }
   ]
 }

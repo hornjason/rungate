@@ -900,6 +900,38 @@ describe("#3517: reads are parsed, not matched", () => {
     expect(reachOf(src).unproven).toHaveLength(1);
   });
 
+  test.each([
+    ["a function-local const anchor", 'import { join } from "path";\nexport function f() { const here = import.meta.dir; return join(here, "..", "config", "a.json"); }'],
+    ["a require()d path module", 'const p = require("node:path");\np.join(import.meta.dir, "..", "config", "a.json");'],
+    ["a destructured, renamed require()", 'const { join: j } = require("path");\nj(import.meta.dir, "..", "config", "a.json");'],
+    ["path.posix.join", 'import path from "path";\npath.posix.join(import.meta.dir, "..", "config", "a.json");'],
+  ])("%s is read, not dropped (review of #3517)", (_label, src) => {
+    expect(read(src)).toEqual([[1, "config", "a.json"]]);
+  });
+
+  test("a `let` anchor or an anchor carried by a reassignable name is unproven, not dropped", () => {
+    const src = 'import { join } from "path";\nlet d = import.meta.dir;\nexport const p = join(d, "x.json");';
+    expect(reachOf(src).reads).toEqual([]);
+    expect(reachOf(src).unproven).toHaveLength(1);
+  });
+
+  test("a parameter that shadows a top-level anchor constant is not read as the constant", () => {
+    const src = 'import { join } from "path";\nconst ROOT = import.meta.dir;\nexport function f(ROOT: string) { return join(ROOT, "x.json"); }';
+    expect(reachOf(src).reads).toEqual([]);
+    expect(reachOf(src).unproven).toHaveLength(1);
+    const lit = 'import { join } from "path";\nconst NAME = "a.json";\nexport function f(NAME: string) { return join(import.meta.dir, NAME); }';
+    expect(reachOf(lit).reads).toEqual([]);
+    expect(reachOf(lit).unproven).toHaveLength(1);
+  });
+
+  test("an anchor concatenated into a path is unproven, and one only compared or self-named is not", () => {
+    expect(reachOf('import { readFileSync } from "fs";\nreadFileSync(import.meta.dir + "/../config/a.json");').unproven).toHaveLength(1);
+    expect(reachOf("import { readFileSync } from \"fs\";\nreadFileSync(`${import.meta.dir}/../config/a.json`);").unproven).toHaveLength(1);
+    expect(reachOf("export const f = () => readFileSync(`${__dirname}/a.json`);").unproven).toHaveLength(1);
+    expect(reachOf("if (import.meta.path === process.argv[1]) main();").unproven).toEqual([]);
+    expect(reachOf("spawn(process.execPath, [import.meta.path, '--x']);").unproven).toEqual([]);
+  });
+
   test("a join anchored on a constant that is not a proven literal is unproven", () => {
     const src = 'import { join } from "path";\nconst ROOT = process.env.X ?? import.meta.dir;\njoin(ROOT, "config", "a.json");';
     expect(reachOf(src).unproven).toHaveLength(1);
@@ -962,6 +994,30 @@ describe("#3517: an unproven path fails the check, and an acknowledgement is exa
   test("an acknowledgement that no longer matches is itself a violation", () => {
     const dir = plant('export const x = 1;\n', {
       [ACKNOWLEDGED_PATH]: JSON.stringify({ acknowledged: [{ file: "lib/s.ts", violation: "lib/s.ts: gone", reason: "was needed once" }] }),
+    });
+    const v = packageClosureViolations(dir, new Set(["lib/s.ts", "package.json"]));
+    expect(v).toHaveLength(1);
+    expect(v[0]).toContain("no longer occurs");
+  });
+
+  test("an acknowledgement covers its count of identical sites, and a copy-pasted one more is a violation", () => {
+    const two = SRC + "export const g = (n: string) => join(import.meta.dir, \"..\", \"config\", n);\n";
+    const dir = plant(two);
+    const raised = violations(dir);
+    expect(raised).toHaveLength(2);
+    expect(new Set(raised).size).toBe(1);
+    const ack = (count: number) =>
+      JSON.stringify({ acknowledged: [{ file: "lib/s.ts", violation: raised[0], reason: "n is a command name from the table", count }] });
+    const set = new Set(["lib/s.ts", "package.json", ACKNOWLEDGED_PATH]);
+    writeFileSync(join(dir, ACKNOWLEDGED_PATH), ack(1));
+    expect(packageClosureViolations(dir, set)).toHaveLength(1);
+    writeFileSync(join(dir, ACKNOWLEDGED_PATH), ack(2));
+    expect(packageClosureViolations(dir, set)).toEqual([]);
+  });
+
+  test("an acknowledgement for a file that no longer exists is stale even when unpublished", () => {
+    const dir = plant("export const x = 1;\n", {
+      [ACKNOWLEDGED_PATH]: JSON.stringify({ acknowledged: [{ file: "lib/gone.ts", violation: "lib/gone.ts: x", reason: "was needed once" }] }),
     });
     const v = packageClosureViolations(dir, new Set(["lib/s.ts", "package.json"]));
     expect(v).toHaveLength(1);

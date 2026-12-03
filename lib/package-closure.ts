@@ -242,16 +242,70 @@ export function reachOf(source: string): Reach {
   const isPathModule = (m: string) => m === "path" || m === "node:path" || m === "path/posix" || m === "node:path/posix";
   const isUrlModule = (m: string) => m === "url" || m === "node:url";
 
-  // Top-level `const NAME = <init>` — evaluated lazily, with a cycle guard.
-  const consts = new Map<string, AstNode>();
-  for (const stmt of (tree.body ?? []) as AstNode[]) {
-    const decl = stmt.type === "ExportNamedDeclaration" ? node(stmt.declaration) : stmt;
-    if (decl?.type !== "VariableDeclaration" || decl.kind !== "const") continue;
-    for (const d of (decl.declarations ?? []) as AstNode[]) {
-      const id = node(d.id);
-      if (id?.type === "Identifier" && node(d.init)) consts.set(String(id.name), node(d.init) as AstNode);
+  // Every binder of every name, in every scope. The first draft read only
+  // top-level `const`s, so an anchor held by a function-local or `let`
+  // binding was invisible, and a parameter that shadowed a top-level constant
+  // was evaluated as the constant. A name is evaluated only when exactly ONE
+  // binder of it exists in the whole file and that binder is a `const` with an
+  // initialiser; any other name is unknown, and it is `touchesAnchor` when ANY
+  // initialiser it carries touches an anchor.
+  const binderCount = new Map<string, number>();
+  const constInit = new Map<string, AstNode>();
+  const carried = new Map<string, AstNode[]>();
+  const patternNames = (p: unknown): string[] => {
+    const n = node(p);
+    if (!n) return [];
+    if (n.type === "Identifier") return [String(n.name)];
+    if (n.type === "ObjectPattern") return ((n.properties ?? []) as AstNode[]).flatMap(q => (q.type === "RestElement" ? patternNames(q.argument) : patternNames(q.value)));
+    if (n.type === "ArrayPattern") return ((n.elements ?? []) as unknown[]).flatMap(patternNames);
+    if (n.type === "AssignmentPattern") return patternNames(n.left);
+    if (n.type === "RestElement") return patternNames(n.argument);
+    return [];
+  };
+  const bind = (name: string) => binderCount.set(name, (binderCount.get(name) ?? 0) + 1);
+  for (const n of walkNodes(tree)) {
+    if (n.type === "VariableDeclaration") {
+      for (const d of (n.declarations ?? []) as AstNode[]) {
+        const init = node(d.init);
+        const id = node(d.id);
+        // Bun's transpiler prepends `var __dirname = "";` to a module that
+        // mentions it. That shim is not a binding of the author's, and reading
+        // it as one would make every `__dirname` unknown.
+        const shim = id?.type === "Identifier" && (id.name === "__dirname" || id.name === "__filename") && init?.type === "Literal" && init.value === "";
+        const names = shim ? [] : patternNames(id);
+        for (const name of names) {
+          bind(name);
+          if (init) carried.set(name, [...(carried.get(name) ?? []), init]);
+        }
+        if (id?.type === "Identifier" && n.kind === "const" && init) constInit.set(String(id.name), init);
+        // `const p = require("node:path")` / `const { join: j } = require("path")`
+        const callee = node(init?.callee);
+        const arg = node(((init?.arguments ?? []) as AstNode[])[0]);
+        if (init?.type === "CallExpression" && callee?.type === "Identifier" && callee.name === "require" && typeof arg?.value === "string") {
+          const module = arg.value;
+          if (id?.type === "Identifier") bindings.set(String(id.name), { module, imported: "*" });
+          else if (id?.type === "ObjectPattern") {
+            for (const q of (id.properties ?? []) as AstNode[]) {
+              const key = node(q.key);
+              const local = patternNames(q.value)[0];
+              if (q.type === "Property" && key?.type === "Identifier" && local) bindings.set(local, { module, imported: String(key.name) });
+            }
+          }
+        }
+      }
+    } else if (n.type === "FunctionDeclaration" || n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression") {
+      for (const prm of (n.params ?? []) as unknown[]) for (const name of patternNames(prm)) bind(name);
+      for (const name of patternNames(n.id)) bind(name);
+    } else if (n.type === "ClassDeclaration" || n.type === "ClassExpression") {
+      for (const name of patternNames(n.id)) bind(name);
+    } else if (n.type === "CatchClause") {
+      for (const name of patternNames(n.param)) bind(name);
+    } else if (n.type === "ImportDeclaration") {
+      for (const sp of (n.specifiers ?? []) as AstNode[]) for (const name of patternNames(sp.local)) bind(name);
     }
   }
+  /** The initialiser of a name that has exactly one binder in the file, and that binder a `const`. */
+  const soleConst = (name: string): AstNode | undefined => (binderCount.get(name) === 1 ? constInit.get(name) : undefined);
   const evaluating = new Set<string>();
 
   /** `path.join` / `join` / `resolve` / `dirname` / `fileURLToPath`, however named. */
@@ -262,8 +316,13 @@ export function reachOf(source: string): Reach {
       return b ? null : UNBOUND_HELPERS.has(String(callee.name)) ? "unbound:" + String(callee.name) : null;
     }
     if (callee.type === "MemberExpression" && !callee.computed) {
-      const obj = node(callee.object);
+      let obj = node(callee.object);
       const prop = node(callee.property);
+      // `path.posix.join` / `path.win32.join` name the same functions.
+      const inner = node(obj?.property);
+      if (obj?.type === "MemberExpression" && !obj.computed && inner?.type === "Identifier" && (inner.name === "posix" || inner.name === "win32")) {
+        obj = node(obj.object);
+      }
       if (obj?.type === "Identifier" && prop?.type === "Identifier") {
         const b = bindings.get(String(obj.name));
         if (b && isPathModule(b.module) && (b.imported === "*" || b.imported === "default")) return String(prop.name);
@@ -296,9 +355,10 @@ export function reachOf(source: string): Reach {
       }
       case "Identifier": {
         const name = String(n.name);
-        if (name === "__dirname") return bindings.has(name) ? UNKNOWN : { kind: "dir", up: 0, segments: [] };
+        if ((name === "__dirname" || name === "__filename") && (binderCount.has(name) || bindings.has(name))) return UNKNOWN;
+        if (name === "__dirname") return { kind: "dir", up: 0, segments: [] };
         if (name === "__filename") return { kind: "file" };
-        const init = consts.get(name);
+        const init = soleConst(name);
         if (!init || bindings.has(name) || evaluating.has(name)) return UNKNOWN;
         evaluating.add(name);
         try {
@@ -375,25 +435,62 @@ export function reachOf(source: string): Reach {
     }
   }
 
-  /** Does evaluating this subtree touch a module anchor at all? Decides unproven vs. not our business. */
-  function touchesAnchor(n: AstNode): boolean {
-    for (const m of walkNodes(n)) {
-      if (m.type === "MetaProperty") return true;
-      if (m.type === "Identifier" && (m.name === "__dirname" || m.name === "__filename")) return true;
-      if (m.type === "Identifier") {
-        const init = consts.get(String(m.name));
-        if (init && !evaluating.has(String(m.name))) {
-          evaluating.add(String(m.name));
-          try {
-            if (touchesAnchor(init)) return true;
-          } finally {
-            evaluating.delete(String(m.name));
-          }
-        }
+  /**
+   * Is this expression a LOCATION derived from the module's own — an anchor,
+   * or something built from one by `join`, `resolve`, `dirname`,
+   * `fileURLToPath`, `new URL`, `.pathname`, concatenation or a branch of a
+   * conditional? Deliberately not "mentions an anchor anywhere": data read
+   * FROM a located file is not a location, and treating it as one flagged
+   * every later use of every variable downstream of a read (1,083 sites on
+   * this tree). A name is location-shaped when any initialiser it carries is;
+   * memoised per name, the in-progress name read as false so a cycle ends.
+   */
+  const nameLocation = new Map<string, boolean>();
+  function locationShaped(n: AstNode | undefined): boolean {
+    if (!n) return false;
+    switch (n.type) {
+      case "MetaProperty":
+        return true;
+      case "MemberExpression": {
+        const o = node(n.object);
+        if (o?.type === "MetaProperty") return true;
+        return !n.computed && node(n.property)?.name === "pathname" && locationShaped(o);
       }
+      case "Identifier": {
+        const name = String(n.name);
+        if ((name === "__dirname" || name === "__filename") && !binderCount.has(name) && !bindings.has(name)) return true;
+        const known = nameLocation.get(name);
+        if (known !== undefined) return known;
+        nameLocation.set(name, false);
+        const yes = (carried.get(name) ?? []).some(locationShaped);
+        nameLocation.set(name, yes);
+        return yes;
+      }
+      case "CallExpression": {
+        const callee = node(n.callee);
+        const fn = (callee ? nameOf(callee) : null)?.replace(/^unbound:/, "");
+        if (fn === "join" || fn === "resolve" || fn === "dirname" || fn === "fileURLToPath") {
+          return ((n.arguments ?? []) as AstNode[]).some(locationShaped);
+        }
+        return false;
+      }
+      case "NewExpression":
+        return node(n.callee)?.name === "URL" && ((n.arguments ?? []) as AstNode[]).some(locationShaped);
+      case "ConditionalExpression":
+        return locationShaped(node(n.consequent)) || locationShaped(node(n.alternate));
+      case "LogicalExpression":
+        return locationShaped(node(n.left)) || locationShaped(node(n.right));
+      case "BinaryExpression":
+        return n.operator === "+" && (locationShaped(node(n.left)) || locationShaped(node(n.right)));
+      case "TemplateLiteral":
+        return ((n.expressions ?? []) as AstNode[]).some(locationShaped);
+      case "AwaitExpression":
+        return false;
+      default:
+        return false;
     }
-    return false;
   }
+  const touchesAnchor = (n: AstNode): boolean => locationShaped(n);
 
   const addSpecifier = (arg: AstNode | undefined, form: string, at: AstNode) => {
     if (!arg) return;
@@ -441,12 +538,81 @@ export function reachOf(source: string): Reach {
       }
     }
   }
+  // An anchor used anywhere a `join`, `resolve`, `new URL` or `import()` is not
+  // consuming it is a path this reader never evaluated: string concatenation,
+  // an interpolated template, a call it does not model. Reaching the anchor is
+  // not the same as reading what it is joined to, so each such use is unproven.
+  const parent = new Map<AstNode, AstNode>();
+  const link = (n: AstNode) => {
+    for (const v of Object.values(n)) {
+      for (const c of Array.isArray(v) ? v : [v]) {
+        if (isNode(c)) {
+          parent.set(c, n);
+          link(c);
+        }
+      }
+    }
+  };
+  link(tree);
+  const isAnchorRef = (n: AstNode): boolean => {
+    const par = parent.get(n);
+    if (n.type === "MemberExpression" && !n.computed) {
+      const o = node(n.object);
+      const pr = node(n.property);
+      // `import.meta.path` / `.filename` / `.file` name the module itself,
+      // which is in its own closure; the directory and the URL name its
+      // surroundings, and a path built from them is what this must see.
+      return o?.type === "MetaProperty" && pr?.type === "Identifier" && ["dir", "dirname", "url"].includes(String(pr.name));
+    }
+    if (n.type !== "Identifier") return false;
+    const name = String(n.name);
+    if (parent.get(n)?.type === "VariableDeclarator" && (parent.get(n) as AstNode).id === n) return false;
+    // `__filename` is the module itself, which is in its own closure.
+    return name === "__dirname" && !binderCount.has(name) && !bindings.has(name);
+  };
+  const consumed = (start: AstNode): boolean => {
+    let cur = start;
+    for (;;) {
+      const p = parent.get(cur);
+      if (!p) return false;
+      if (p.type === "CallExpression" && ((p.arguments ?? []) as AstNode[]).includes(cur)) {
+        const callee = node(p.callee);
+        const fn = (callee ? nameOf(callee) : null)?.replace(/^unbound:/, "");
+        if (fn === "dirname" || fn === "fileURLToPath") {
+          cur = p;
+          continue;
+        }
+        return fn === "join" || fn === "resolve" || (callee?.type === "Identifier" && callee.name === "require");
+      }
+      if (p.type === "NewExpression" && node(p.callee)?.name === "URL") return true;
+      if (p.type === "ImportExpression") return true;
+      if (p.type === "MemberExpression" && p.object === cur && node(p.property)?.name === "pathname") {
+        cur = p;
+        continue;
+      }
+      // A branch of `a ?? b`, `a || b` or `c ? a : b` carries the value onward.
+      if (p.type === "LogicalExpression" || (p.type === "ConditionalExpression" && p.test !== cur)) {
+        cur = p;
+        continue;
+      }
+      if (p.type === "VariableDeclarator" && p.init === cur) return node(p.id)?.type === "Identifier";
+      // Comparing a location to something derives no path from it.
+      if (p.type === "BinaryExpression" && ["===", "!==", "==", "!="].includes(String(p.operator))) return true;
+      return false;
+    }
+  };
+  for (const n of walkNodes(tree)) {
+    if (!isAnchorRef(n) || consumed(n)) continue;
+    const at = parent.get(n) ?? n;
+    const t = text(at);
+    out.unproven.push(`${t.length > 120 ? t.slice(0, 117) + "..." : t} uses this module's directory in an expression this reader does not model`);
+  }
+
   const seenReads = new Set<string>();
   out.reads = out.reads.filter(r => {
     const key = `${r.up}|${r.segments.join("/")}|${r.expression}`;
     return seenReads.has(key) ? false : (seenReads.add(key), true);
   });
-  out.unproven = [...new Set(out.unproven)];
   return out;
 }
 
@@ -564,11 +730,30 @@ export function unprovenViolation(file: string, what: string): string {
   return `${file}: ${what} — what it reaches is UNMEASURED, and unmeasured is not clean`;
 }
 
+/** The violation a proven read of an unpublished path produces. */
+export function unpublishedReadViolation(file: string, expression: string, targetRel: string): string {
+  return `${file} reads ${expression} at runtime -> ${targetRel}, which files[] does not publish`;
+}
+
 export interface Acknowledgement {
   file: string;
   /** The violation text, exactly as `packageClosureViolations` prints it. */
   violation: string;
   reason: string;
+  /** How many identical sites this covers; a second copy of the line is a new violation. Default 1. */
+  count?: number;
+}
+
+/** Violations left once each acknowledgement has excused at most its `count` occurrences. */
+export function withoutAcknowledged(acks: Acknowledgement[], violations: string[]): string[] {
+  const budget = new Map<string, number>();
+  for (const a of acks) budget.set(a.violation, (budget.get(a.violation) ?? 0) + (a.count ?? 1));
+  return violations.filter(v => {
+    const left = budget.get(v) ?? 0;
+    if (left <= 0) return true;
+    budget.set(v, left - 1);
+    return false;
+  });
 }
 
 /**
@@ -639,9 +824,7 @@ export function packageClosureViolations(root: string, published: Set<string>): 
         : published.has(targetRel);
 
       if (!isPublished) {
-        violations.push(
-          `${file} reads ${read.expression} at runtime -> ${targetRel}, which files[] does not publish`,
-        );
+        violations.push(unpublishedReadViolation(file, read.expression, targetRel));
       }
     }
 
@@ -692,12 +875,16 @@ export function packageClosureViolations(root: string, published: Set<string>): 
     ];
   }
   const acknowledged = acknowledgements(root);
-  const raised = new Set(violations);
-  const live = new Set(acknowledged.map(a => a.violation));
-  const unaccepted = violations.filter(v => !live.has(v));
+  const unaccepted = withoutAcknowledged(acknowledged, violations);
+  const raised = new Map<string, number>();
+  for (const v of violations) raised.set(v, (raised.get(v) ?? 0) + 1);
   for (const a of acknowledged) {
-    if (published.has(a.file) && !raised.has(a.violation)) {
-      unaccepted.push(`${ACKNOWLEDGED_PATH} acknowledges a violation that no longer occurs in ${a.file}: ${a.violation} — delete the entry`);
+    // A deleted file's entry is stale whatever the published set holds; an
+    // entry for a file that exists but is outside THIS set is another set's.
+    const gone = !existsSync(join(root, a.file));
+    const fewer = published.has(a.file) && (raised.get(a.violation) ?? 0) < (a.count ?? 1);
+    if (gone || fewer) {
+      unaccepted.push(`${ACKNOWLEDGED_PATH} acknowledges ${a.count ?? 1} of a violation that no longer occurs that often in ${a.file}: ${a.violation} — delete or lower the entry`);
     }
   }
   return unaccepted.sort();

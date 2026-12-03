@@ -282,3 +282,25 @@ describe("#3517: the walks fail closed", () => {
     );
   });
 });
+
+describe("#3517: the second walk is load-bearing", () => {
+  test("a first reader that misses an import is caught by the second, as UNMEASURED", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pkg-3517-walk-"));
+    try {
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      mkdirSync(join(dir, "lib"), { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ files: ["scripts/a.ts", "lib/u.ts"] }));
+      writeFileSync(join(dir, "scripts/a.ts"), 'import { u } from "../lib/u";\nexport const x = u;\n');
+      writeFileSync(join(dir, "lib/u.ts"), "export const u = 1;\n");
+      const t: BoundaryTable = { packages: { p: ["a"] } };
+      const shipped = new Set(["scripts/a.ts", "lib/u.ts", "package.json"]);
+      expect(packageShipViolations(dir, t, "p", shipped)).toEqual([]);
+      // A reader that sees nothing: the first walk reaches only the script.
+      const blind = () => ({ imports: [], reads: [], unproven: [] });
+      const v = packageShipViolations(dir, t, "p", shipped, blind);
+      expect(v.some(x => x.includes("lib/u.ts") && x.includes("did not see") && x.includes("UNMEASURED"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

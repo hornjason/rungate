@@ -16,8 +16,10 @@
  *   `reachOf` in `lib/package-closure.ts`, and a path argument it cannot prove
  *   literal is reported UNMEASURED, never dropped (#3517). The import graph
  *   is then walked a second time by `bunImportClosure`, which reads imports
- *   with Bun's own scanner and shares no parsing code with the first, and a
- *   file only the second walk finds is a reader disagreement and a violation.
+ *   with Bun's own scanner (a different parser; the resolver, `Bun.resolveSync`,
+ *   is shared), and a file only the second walk finds is a reader disagreement
+ *   and a violation. The test hands the first walk a reader that sees nothing
+ *   to prove the second one is what catches it.
  *   `packageClosureViolations` is run over every shipped set as well. Runtime
  *   file reads have no second reader; they have the fail-closed rule instead.
  *
@@ -39,6 +41,9 @@ import {
   readPackageFiles,
   resolveRelative,
   unprovenViolation,
+  withoutAcknowledged,
+  type Reach,
+  unpublishedReadViolation,
 } from "./package-closure";
 
 export const BOUNDARY_TABLE_PATH = "config/package-boundaries.json";
@@ -134,6 +139,8 @@ function addTree(root: string, rel: string, into: Set<string>): void {
 /** The files a set of scripts reach, and what the reader could not prove about them. */
 export interface Closure {
   files: Set<string>;
+  /** Files reached ONLY by expanding a directory read, keyed to that directory. */
+  viaDirectory: Map<string, string>;
   /** Every path argument that was not a proven literal — UNMEASURED, never clean. */
   unproven: { file: string; what: string }[];
 }
@@ -146,9 +153,11 @@ const SOURCE = /\.(ts|tsx|mts|js|mjs)$/;
  * path. A directory read brings in the whole directory. `Closure.unproven`
  * carries what `reachOf` could not read, per file.
  */
-export function closureReport(root: string, scripts: string[]): Closure {
+export function closureReport(root: string, scripts: string[], read: (source: string) => Reach = reachOf): Closure {
   const seen = new Set<string>();
+  const viaDirectory = new Map<string, string>();
   const unproven: { file: string; what: string }[] = [];
+  const accepted = new Set(acknowledgements(root).map(a => a.violation));
   const queue = [...scripts];
   while (queue.length > 0) {
     const file = queue.pop() as string;
@@ -156,35 +165,40 @@ export function closureReport(root: string, scripts: string[]): Closure {
     seen.add(file);
     if (!SOURCE.test(file)) continue;
     const source = readFileSync(join(root, file), "utf-8");
-    const enqueue = (rel: string) => {
+    const enqueue = (rel: string, dir?: string) => {
+      if (dir === undefined) viaDirectory.delete(rel);
+      else if (!seen.has(rel) && !queue.includes(rel)) viaDirectory.set(rel, dir);
       if (!seen.has(rel)) queue.push(rel);
     };
     const enqueueDirOrFile = (rel: string) => {
       if (statSync(join(root, rel)).isDirectory()) {
         const files = new Set<string>();
         addTree(root, rel, files);
-        for (const f of files) enqueue(f);
+        for (const f of files) enqueue(f, rel);
       } else enqueue(rel);
     };
 
-    const reach = reachOf(source);
+    const reach = read(source);
     for (const what of reach.unproven) unproven.push({ file, what });
     for (const specifier of reach.imports) {
       const hit = resolveRelative(root, file, specifier);
       if (hit !== null && !hit.startsWith("..")) enqueue(hit);
     }
-    for (const read of reach.reads) {
+    for (const r of reach.reads) {
       let dir = dirname(join(root, file));
-      for (let n = 0; n < read.up; n++) dir = dirname(dir);
-      const rel = relative(root, join(dir, ...read.segments));
+      for (let n = 0; n < r.up; n++) dir = dirname(dir);
+      const rel = relative(root, join(dir, ...r.segments));
       if (rel.startsWith("..") || !existsSync(join(root, rel))) continue;
+      // A read a person has read and accepted as absent from the tarball (the
+      // acknowledgement file) is not a file the package must ship.
+      if (accepted.has(unpublishedReadViolation(file, r.expression, rel))) continue;
       enqueueDirOrFile(rel);
     }
     for (const { path } of instructionPaths(source)) {
       if (existsSync(join(root, path))) enqueueDirOrFile(path);
     }
   }
-  return { files: seen, unproven };
+  return { files: seen, viaDirectory, unproven };
 }
 
 export function closureOf(root: string, scripts: string[]): Set<string> {
@@ -240,6 +254,7 @@ export function packageShipViolations(
   table: BoundaryTable,
   pkg: string,
   shipped: Set<string>,
+  read: (source: string) => Reach = reachOf,
 ): string[] {
   const commands = table.packages[pkg] ?? [];
   const scripts = publishedCommandScripts(root);
@@ -247,13 +262,20 @@ export function packageShipViolations(
   for (const command of commands) {
     const script = scripts.get(command);
     if (!script) continue; // `boundaryViolations` names a row with no command
-    const { files, unproven } = closureReport(root, [script]);
+    const { files, viaDirectory, unproven } = closureReport(root, [script], read);
     for (const file of files) {
-      if (!shipped.has(file)) out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
+      if (shipped.has(file)) continue;
+      // `packageClosureViolations` holds a directory read to "ships something
+      // under it", and so does this: a script that reads a default directory
+      // is not asking for every file in it.
+      const dir = viaDirectory.get(file);
+      if (dir !== undefined && [...shipped].some(f => f.startsWith(`${dir}/`))) continue;
+      out.push(`${pkg}: ${command} reaches ${file}, which the package does not ship`);
     }
-    const accepted = new Set(acknowledgements(root).map(a => a.violation));
-    for (const u of unproven) {
-      if (!accepted.has(unprovenViolation(u.file, u.what))) out.push(`${pkg}: ${command}: ${u.file}: ${u.what} — UNMEASURED`);
+    const lines = unproven.map(u => ({ u, v: unprovenViolation(u.file, u.what) }));
+    const kept = new Set(withoutAcknowledged(acknowledgements(root), lines.map(l => l.v)));
+    for (const { u, v } of lines) {
+      if (kept.has(v)) out.push(`${pkg}: ${command}: ${u.file}: ${u.what} — UNMEASURED`);
     }
     // The second walk. A file Bun's scanner follows that the first walk did
     // not is a reader defect, and is reported as one: not as clean.
