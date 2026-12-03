@@ -92,8 +92,10 @@ jobs:
         with:
           fetch-depth: 0   # full history: a depth-1 clone reads UNMEASURED in CRC-M3 IO-16
 
-      # This job checks out a TAG, and a tag checkout is shallow and carries
-      # no branches, so `origin/main` does not exist in it. Two guards in the
+      # This job checks out a TAG, and a default tag checkout is shallow and
+      # carries no branches (the checkout above now takes full history, but a
+      # tag checkout still has no `origin/main` ref until it is fetched below),
+      # so `origin/main` does not exist in it. Two guards in the
       # suite compare against that ref — the conformity allowlist ratchet
       # (#302) and the project-state currency check — and both correctly
       # refuse an unreadable base rather than reading it as clean. That made
