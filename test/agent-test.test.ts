@@ -151,4 +151,13 @@ describe("#3486: agent-test runs the changed test files plus the census line", (
     expect(r.out).toContain("'test/my widget.test.ts'");
     expect(r.out.split(/\s+/), "a leading - is not an option").toContain("./-x.test.ts");
   });
+
+  test("run from a subdirectory of the repo, a changed test file is still named", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(join(dir, "sub/deep.test.ts"), "// d\n");
+    const r = run(join(dir, "sub"), "HEAD");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/)).toContain("sub/deep.test.ts");
+  });
 });

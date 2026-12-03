@@ -32,22 +32,25 @@ const flag = (n: string) => {
 const root = flag("root") ?? process.cwd();
 const base = flag("base");
 
-function git(args: string[]): string {
-  const r = Bun.spawnSync(["git", "-C", root, ...args], { stdout: "pipe", stderr: "pipe" });
+function git(args: string[], cwd = root): string {
+  const r = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" });
   if (r.exitCode !== 0) throw new Error(`git ${args[0]}: ${r.stderr.toString().trim()}`);
   return r.stdout.toString();
 }
 const nul = (out: string) => out.split("\0").filter(Boolean);
 
 let testFiles: string[];
+let top = root;
 try {
-  const ref = base ?? git(["merge-base", "HEAD", "origin/main"]).trim();
+  // Diff paths are relative to the repository top, so read and check them there.
+  top = git(["rev-parse", "--show-toplevel"]).trim();
+  const ref = base ?? git(["merge-base", "HEAD", "origin/main"], top).trim();
   testFiles = [
-    ...nul(git(["diff", "--name-only", "-z", `${ref}...HEAD`])),
-    ...nul(git(["diff", "--name-only", "-z", "HEAD"])),
-    ...nul(git(["ls-files", "-z", "--others", "--exclude-standard"])),
+    ...nul(git(["diff", "--name-only", "-z", `${ref}...HEAD`], top)),
+    ...nul(git(["diff", "--name-only", "-z", "HEAD"], top)),
+    ...nul(git(["ls-files", "-z", "--others", "--exclude-standard"], top)),
   ]
-    .filter(p => /\.test\.tsx?$/.test(p) && !p.startsWith("node_modules/") && existsSync(join(root, p)));
+    .filter(p => /\.test\.tsx?$/.test(p) && !p.startsWith("node_modules/") && existsSync(join(top, p)));
 } catch (e) {
   console.error(`agent-test: could not read the diff — ${(e as Error).message.split("\n")[0]}`);
   process.exit(REFUSED);
@@ -83,5 +86,5 @@ if (argv.includes("--print")) {
   console.log(`bun test ${tests.map(arg).map(quote).join(" ")}`);
   process.exit(0);
 }
-const run = Bun.spawnSync(["bun", "test", ...tests.map(arg)], { cwd: root, stdout: "inherit", stderr: "inherit" });
+const run = Bun.spawnSync(["bun", "test", ...tests.map(arg)], { cwd: top, stdout: "inherit", stderr: "inherit" });
 process.exit(run.exitCode ?? REFUSED);
