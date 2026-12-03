@@ -215,7 +215,7 @@ describe("a Pre-PR review section that says what the review found", () => {
   test("a fence the end of its quote cut short does not flip the next block's open and close (#3267)", () => {
     const body = `Fixes #9\n\n> ${FENCE}\n> x\n\n${FENCE}\n$ bun test test/pre-pr-evidence.test.ts\n${FENCE}\n${REVIEWED}`;
     expect(named({ body })).toEqual([A1]);
-    // a comment closed by `--!>` is a comment, as CommonMark reads it
+    // a comment closed by `--!>` is a comment as a browser reads the HTML GitHub sends it (CommonMark closes only at `-->`)
     expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here --!>\n") })).toEqual([A2]);
   });
 

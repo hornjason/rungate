@@ -88,7 +88,10 @@ const REVIEW_HEADING = /^(?:pre[- ]?pr|fresh[- ]context) review\b/i;
  * shows what is left once its tags are gone. What follows a comment's closing
  * marker in an HTML block is raw HTML text: visible, never a heading or a fence.
  *
- * Not told apart: an indented code block and a fenced one are both `code`.
+ * Not told apart: `Bun.markdown`'s callbacks give an indented code block and a
+ * fenced one the same `code` reading, so an indented block holding the command
+ * and its output counts as well. The check only warns, so that costs a missed
+ * warning, never a refusal.
  * A table is read through its body cells.
  */
 type Reading =
