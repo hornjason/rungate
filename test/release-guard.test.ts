@@ -1593,7 +1593,10 @@ export function step4bViolations(step: string): string[] {
   if (!/gh run view "\$RUN" --json conclusion/.test(code)) out.push("it never reads the run's conclusion");
   if (!/NO READING/.test(code)) out.push("it has no refusal for a red run with no (fail) line");
   if (/--log[^\n]*\|\s*grep/.test(code)) out.push("it pipes the log straight into grep, swallowing a failed read");
-  if (!/REHEARSED_SHA/.test(code)) out.push("it does not record the SHA it read");
+  const mark = code.indexOf('> "$MARK"');
+  if (!/REHEARSED_SHA/.test(code) || mark < 0) out.push("it does not record the SHA it read");
+  else if (mark < code.lastIndexOf("exit 1;")) out.push("it records the SHA before its last refusal, so a refused reading is certified");
+  if (!/UNEXPECTED/.test(code)) out.push("it exits 0 for any red run with a (fail) line, whatever the line is");
   return out;
 }
 
@@ -1614,6 +1617,8 @@ export function rehearsalViolations(rehearsal: string, release: string): string[
     if (!/^      - (uses|name|run):/.test(step) || PUBLISH_ONLY_STEP.test(step) || mineSet.has(step)) continue;
     out.push(`a release.yml step it does not run, byte for byte:\n${step}`);
   }
+  const topKeys = [...workflowSteps(rehearsal).matchAll(/^([a-z-]+):/gm)].map(m => m[1]);
+  for (const k of topKeys) if (!["name", "on", "permissions", "jobs"].includes(k)) out.push(`it carries top-level \`${k}:\`, which changes how every step runs`);
   const jobKeys = [...workflowSteps(rehearsal).matchAll(/^    ([a-z-]+):/gm)].map(m => m[1]);
   for (const k of jobKeys) if (!["runs-on", "permissions", "steps"].includes(k)) out.push(`the job carries \`${k}:\`, which can skip or alter the run`);
   for (const need of REQUIRED_REHEARSAL_STEPS) {
@@ -1694,6 +1699,9 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const rel = release().replace("      - run: bun install\n", "      - run: bun scripts/prepare-fixtures.ts\n      - run: bun install\n");
     expect(rel).not.toBe(release());
     expect(rehearsalViolations(rehearsal(), rel).join("\n")).toContain("prepare-fixtures");
+    const top = rehearsal().replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: sh\n\njobs:\n");
+    expect(top).not.toBe(rehearsal());
+    expect(rehearsalViolations(top, release()).join("\n")).toContain("top-level `defaults:`");
     const skip = rehearsal().replace("    runs-on:", "    if: false\n    runs-on:");
     expect(skip).not.toBe(rehearsal());
     expect(rehearsalViolations(skip, release()).join("\n")).toContain("`if:`");
@@ -1721,6 +1729,12 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const noConc = real.replace(/  CONCLUSION=[^\n]*\n/, "");
     expect(noConc).not.toBe(real);
     expect(step4bViolations(noConc).join("\n")).toContain("conclusion");
+    const early = real.replace(/  echo "\$HEAD_SHA" > "\$MARK" \)[^\n]*/, "  ) ").replace('rm -f "$MARK"', 'echo "$HEAD_SHA" > "$MARK"');
+    expect(early).not.toBe(real);
+    expect(step4bViolations(early).join("\n")).toContain("before its last refusal");
+    const anyRed = real.replace(/  \[ -z "\$UNEXPECTED" \][^\n]*\n/, "").replace(/UNEXPECTED=/, "OTHER=");
+    expect(anyRed).not.toBe(real);
+    expect(step4bViolations(anyRed).join("\n")).toContain("any red run");
     const piped = real.replace(/  LOG=[^\n]*\n/, "").replace(/printf '%s\\n' "\$LOG"/, 'gh run view "$RUN" --log');
     expect(piped).not.toBe(real);
     expect(step4bViolations(piped).join("\n")).toContain("swallowing");

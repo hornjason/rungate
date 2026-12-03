@@ -96,14 +96,17 @@ npm view rungate version
     sleep 10
   done
   test -n "$RUN"                 # still empty: no run exists for this head
-  git rev-parse HEAD > "$(git rev-parse --git-dir)/REHEARSED_SHA"   # step 5 reads it
+  MARK="$(git rev-parse --git-dir)/REHEARSED_SHA"; rm -f "$MARK"   # no stale acceptance
   gh run watch "$RUN" --exit-status >/dev/null || true   # red is expected: read the conclusion next
   CONCLUSION=$(gh run view "$RUN" --json conclusion --jq .conclusion)
   LOG=$(gh run view "$RUN" --log)          # a failed log read stops the step (set -e)
   FAILS=$(printf '%s\n' "$LOG" | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true)
   echo "conclusion: $CONCLUSION"; echo "$FAILS"
-  # red with no (fail) line: it broke before the tests ran, so it read nothing
-  { [ "$CONCLUSION" = success ] || [ -n "$FAILS" ]; } || { echo "NO READING: $CONCLUSION, no (fail) line"; exit 1; } )
+  # accepted: green, or red with ONLY step 4's two distribution-standing cases
+  UNEXPECTED=$(printf '%s\n' "$FAILS" | grep -v 'SC-823: the recorded versions' | grep -v '^$' || true)
+  [ -z "$UNEXPECTED" ] || { echo "UNEXPECTED (fail) line: stop and fix"; exit 1; }
+  { [ "$CONCLUSION" = success ] || [ -n "$FAILS" ]; } || { echo "NO READING: $CONCLUSION, no (fail) line"; exit 1; }
+  echo "$HEAD_SHA" > "$MARK" )   # only an accepted reading leaves the SHA step 5 checks
 #    Record the run URL on the release issue: it is the step 4b reading.
 #    EXPECTED red: step 4's two distribution-standing cases, because no tag
 #    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
