@@ -904,6 +904,17 @@
       "issue": 3228
     },
     {
+      "owner": "w/2892-rg-w115",
+      "paths": [
+        "scripts/feature-map.ts",
+        "templates/feature-map.html",
+        "lib/cli-commands.ts",
+        "package.json",
+        "test/feature-map.test.ts"
+      ],
+      "issue": 2892
+    },
+    {
       "owner": "w/3423-rg-w114",
       "paths": [
         "scripts/hand-edits.ts",
@@ -956,6 +967,17 @@
         "test/helpers/fake-github.ts"
       ],
       "issue": 3409
+    },
+    {
+      "owner": "w/2893-rg-w124",
+      "paths": [
+        "lib/conformity.ts",
+        "test/feature-manifest-conformity.test.ts",
+        "lib/route-scan.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-conformity.test.ts"
+      ],
+      "issue": 2893
     },
     {
       "owner": "w/3044-rg-w119",
@@ -1019,6 +1041,14 @@
       "issue": 2895
     },
     {
+      "owner": "w/3426-rg-w130",
+      "paths": [
+        "docs/adr/ADR-040-crc-f5-breaker-waits-on-an-approval-path.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3426
+    },
+    {
       "owner": "w/3447-rg-w132",
       "paths": [
         "lib/work-status.ts",
@@ -1044,6 +1074,27 @@
         "test/ai-review-identifier-precheck.test.ts"
       ],
       "issue": 3446
+    },
+    {
+      "owner": "w/3116-rg-w138",
+      "paths": [
+        "lib/model-pins.ts",
+        "lib/intake-sources.ts",
+        "test/model-pins.test.ts",
+        "scripts/intake.ts",
+        "test/intake-sources.test.ts"
+      ],
+      "issue": 3116
+    },
+    {
+      "owner": "w/3188-rg-w143",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-json.test.ts",
+        "test/work-status.test.ts"
+      ],
+      "issue": 3188
     },
     {
       "owner": "w/3448-rg-w133",
