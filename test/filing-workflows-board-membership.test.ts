@@ -19,9 +19,11 @@ const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 
 type Step = { name?: string; run?: string; env?: Record<string, string> };
 
-/** A step's commands: continuations joined, and shell comment lines dropped (a commented-out command runs nothing). */
+/** A step's commands: shell comments (whole-line and trailing) dropped, continuations joined (a commented-out command runs nothing). */
 function commandText(step: Step): string {
-  return String(step.run ?? "").replace(/\\\n/g, " ").split("\n").filter(l => !l.trimStart().startsWith("#")).join("\n");
+  // Strip comments first (a comment ending in a backslash does not continue), then join continuations.
+  const lines = String(step.run ?? "").split("\n").map(l => l.replace(/(^|\s)#.*$/, ""));
+  return lines.join("\n").replace(/\\\n/g, " ");
 }
 
 /** A step that writes new issues: a decomposition or successor filing with `--write`, or `gh issue create`. */
@@ -56,7 +58,7 @@ function unmemberedFilings(jobs: Record<string, { steps?: Step[] }>, file: strin
 const files = readdirSync(WORKFLOWS).filter(f => /\.ya?ml$/.test(f)).sort();
 const parsed = files.map(f => ({ file: f, doc: Bun.YAML.parse(readFileSync(join(WORKFLOWS, f), "utf-8")) as any }));
 
-describe("#3453: every workflow that files issues puts them on the board afterwards", () => {
+describe("#3453: every workflow step this census recognises as a filer (named rungate write commands, gh issue create) has a board-membership step after it", () => {
   test("the census finds the filers it is meant to guard (not vacuous)", () => {
     const filers = parsed.filter(p => Object.values(p.doc.jobs ?? {}).some((j: any) => (j.steps ?? []).some(isFilingStep))).map(p => p.file);
     expect(filers).toContain("adr-accepted.yml");
@@ -88,6 +90,11 @@ describe("#3453: every workflow that files issues puts them on the board afterwa
     const commented: Step = { ...member, run: "# bunx rungate@1 board-init --repo r --write" };
     expect(unmemberedFilings({ j: { steps: [filing, commented] } }, "w.yml")).toEqual(["w.yml: file"]);
     expect(unmemberedFilings({ j: { steps: [{ name: "c", run: "# bunx rungate@1 plan-issues --decompose x --write" }] } }, "w.yml")).toEqual([]);
+    // a comment ending in a backslash does not swallow the command after it; a trailing comment is no command
+    const swallow: Step = { name: "sw", run: "  # note \\\n  bunx rungate@1 plan-issues --decompose x --write" };
+    expect(unmemberedFilings({ j: { steps: [swallow] } }, "w.yml")).toEqual(["w.yml: sw"]);
+    const trailing: Step = { ...member, run: "true # bunx rungate@1 board-init --repo r --write" };
+    expect(unmemberedFilings({ j: { steps: [filing, trailing] } }, "w.yml")).toEqual(["w.yml: file"]);
     // the job's own token cannot write a project
     expect(unmemberedFilings({ j: { steps: [filing, { ...member, env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" } }] } }, "w.yml")).toEqual(["w.yml: file"]);
   });
