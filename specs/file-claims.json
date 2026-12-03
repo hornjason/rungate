@@ -1130,6 +1130,15 @@
       "issue": 3227
     },
     {
+      "owner": "w/3272-rg-w148",
+      "paths": [
+        "evals/ai-review-control/run.ts",
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/README.md"
+      ],
+      "issue": 3272
+    },
+    {
       "owner": "w/3211-rg-w145",
       "paths": [
         "lib/scaffold/specs-placed-workflow.ts",
