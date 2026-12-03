@@ -2119,6 +2119,24 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
     }
   }, 60_000);
 
+  test("SC-2786: a PR cut at 100 files refuses the fill instead of holding only its first hundred", async () => {
+    const fake = startFakeGitHub(
+      plan({
+        items: [card("PVTI_a", 101, naming("lib/z.ts"))],
+        openIssues: [101],
+        openPullRequests: [{ number: 300, files: ["lib/a.ts"], truncated: true }],
+      }),
+    );
+    try {
+      const { code, out } = await run(fake, ["--top-up", "--write"]);
+      expect(code, out).toBe(2);
+      expect(fake.writes, out).toEqual([]);
+      expect(out).toContain("PR #300 changes more than 100 files");
+    } finally {
+      await fake.stop();
+    }
+  }, 60_000);
+
   test("SC-2786: a card naming a file a claimed issue names is not promoted", async () => {
     const fake = startFakeGitHub(
       plan({

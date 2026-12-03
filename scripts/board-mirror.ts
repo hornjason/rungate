@@ -37,7 +37,9 @@
 import { existsSync, readFileSync } from "fs";
 import { isAbsolute, join } from "path";
 import { parseArgs } from "util";
-import { createGitHubClient } from "../lib/github";
+import { createGitHubClient, listIssueCommentRows } from "../lib/github";
+import { nextCursor } from "../lib/graphql-cursor";
+import { attachFileComments, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readExpediteLabel, readQueueLabel } from "../lib/config-readers";
 import {
   ghWithoutGhToken,
@@ -54,6 +56,7 @@ import {
   scopedCandidates,
   selectReady,
   type ActiveMilestone,
+  type ReadyFileClaims,
   workNextReading,
   type WorkNextReading,
   type ReadyOccupancy,
@@ -412,6 +415,13 @@ export function splitReadyChanges<
    * ends that, so it draws from the same scope `scripts/board-ready.ts` does.
    */
   active: ActiveMilestone,
+  /**
+   * SC-2786: what each candidate names and which files are already taken —
+   * built by `readReadyFileClaims`, the reading `scripts/board-ready.ts`
+   * builds. REQUIRED, with `null` only for a caller that read none: an
+   * optional parameter is how this writer came to fill without it (#3283).
+   */
+  claims: ReadyFileClaims | null,
 ): {
   readyWritable: T[];
   heldByCap: T[];
@@ -479,7 +489,8 @@ export function splitReadyChanges<
   // The one scope (SC-2741): the active milestone plus honoured expedite cards.
   const scoped = scopedCandidates(candidates, active, workNext.honoured);
   const waiting = new Set(scoped.outOfScope.map(c => c.number));
-  const selection = selectReady(scoped.inScope, occ, enginePrefix, workNext.honoured);
+  const selection = selectReady(scoped.inScope, occ, enginePrefix, workNext.honoured, claims);
+  const skippedFor = new Set(selection.skipped.map(s => s.number));
   // **Written in the order `selectReady` chose, not in board order.**
   // A `filter` over `promotions` re-derives the right MEMBERSHIP in the
   // wrong SEQUENCE, so the log and the write order stop matching the
@@ -491,12 +502,128 @@ export function splitReadyChanges<
   const chosenNumbers = new Set(chosen.map(c => c.item.number));
   return {
     readyWritable: [...demotions, ...chosen],
-    heldByCap: promotions.filter(c => !chosenNumbers.has(c.item.number) && !waiting.has(c.item.number)),
+    heldByCap: promotions.filter(
+      c => !chosenNumbers.has(c.item.number) && !waiting.has(c.item.number) && !skippedFor.has(c.item.number),
+    ),
     outOfScope: promotions.filter(c => waiting.has(c.item.number)),
     selection,
     occ,
     workNext,
   };
+}
+
+const OPEN_PRS_FILES_QUERY = `query($o:String!,$n:String!,$c:String){repository(owner:$o,name:$n){
+  pullRequests(first:50,after:$c,states:[OPEN]){
+    pageInfo{hasNextPage endCursor}
+    nodes{number files(first:100){pageInfo{hasNextPage endCursor} nodes{path}}}}}}`;
+
+const OPEN_ISSUES_FILES_QUERY = `query($o:String!,$n:String!,$c:String){repository(owner:$o,name:$n){
+  issues(first:100,after:$c,states:[OPEN]){
+    pageInfo{hasNextPage endCursor}
+    nodes{number body assignees{totalCount} comments{totalCount}}}}}`;
+
+/**
+ * SC-2786 (#3283): the file claims `board-mirror --ready` hands `selectReady`,
+ * built the way `scripts/board-ready.ts` builds them — files held by open
+ * pull requests, by claimed (assigned) open issues, and by cards that stay in
+ * Ready, each read through `issueFilesReading`. First holder wins.
+ *
+ * `{ unmeasured }` is a refusal: a read that failed is not a repository
+ * where nobody holds a file, and promoting on it seats two issues on one
+ * file. Both reads are injected so a case can feed them without a network.
+ */
+export async function readReadyFileClaims(
+  read: {
+    graphql: (query: string, vars: Record<string, unknown>) => Promise<any>;
+    comments: (issue: number) => Promise<readonly IssueComment[]>;
+  },
+  repo: { owner: string; name: string },
+  who: { candidates: readonly number[]; readyIncumbents: readonly number[] },
+): Promise<{ claims: ReadyFileClaims; notes: string[] } | { unmeasured: string }> {
+  const notes: string[] = [];
+  const held = new Map<string, string>();
+  try {
+    let cursor: string | null = null;
+    for (;;) {
+      const d: any = await read.graphql(OPEN_PRS_FILES_QUERY, { o: repo.owner, n: repo.name, c: cursor });
+      const prs = d?.repository?.pullRequests;
+      if (!prs) return { unmeasured: "the open pull request read returned no pullRequests connection" };
+      if (!Array.isArray(prs.nodes)) return { unmeasured: "the open pull request read returned no nodes list" };
+      for (const pr of prs.nodes) {
+        if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
+          return {
+            unmeasured: `PR #${pr?.number} came back with no readable files connection, so its files cannot be held`,
+          };
+        }
+        if (pr.files.pageInfo.hasNextPage) {
+          return {
+            unmeasured: `PR #${pr.number} changes more than 100 files and only the first 100 can be read, so the files past them could be seated onto`,
+          };
+        }
+        for (const f of pr?.files?.nodes ?? []) {
+          if (typeof f?.path === "string" && !held.has(f.path)) held.set(f.path, `PR #${pr.number}`);
+        }
+      }
+      const step = nextCursor(prs.pageInfo);
+      if (step.kind === "unreadable") return { unmeasured: `the open pull request read: ${step.why}` };
+      if (step.kind === "done") break;
+      cursor = step.cursor;
+    }
+    const issues = new Map<
+      number,
+      { number: number; body: string; comments: number | null; fileComments?: readonly IssueComment[] }
+    >();
+    const claimed: number[] = [];
+    cursor = null;
+    for (;;) {
+      const d: any = await read.graphql(OPEN_ISSUES_FILES_QUERY, { o: repo.owner, n: repo.name, c: cursor });
+      const page = d?.repository?.issues;
+      if (!page) return { unmeasured: "the open issue read returned no issues connection" };
+      if (!Array.isArray(page.nodes)) return { unmeasured: "the open issue read returned no nodes list" };
+      for (const n of page.nodes) {
+        issues.set(n.number, {
+          number: n.number,
+          body: typeof n?.body === "string" ? n.body : "",
+          comments: typeof n?.comments?.totalCount === "number" ? n.comments.totalCount : null,
+        });
+        // A count that could not be read holds its files, as board-ready does.
+        const count = n?.assignees?.totalCount;
+        if (typeof count !== "number" || count > 0) claimed.push(n.number);
+      }
+      const step = nextCursor(page.pageInfo);
+      if (step.kind === "unreadable") return { unmeasured: `the open issue read: ${step.why}` };
+      if (step.kind === "done") break;
+      cursor = step.cursor;
+    }
+    const wanted = [...new Set([...claimed, ...who.readyIncumbents, ...who.candidates])];
+    const unread = [...who.readyIncumbents, ...who.candidates].filter(n => !issues.has(n));
+    if (unread.length > 0) {
+      return {
+        unmeasured: `${unread.map(n => `#${n}`).join(", ")} not among ${repo.owner}/${repo.name}'s open issues (closed, or another repository's), so its files could not be read`,
+      };
+    }
+    const toRead = wanted.flatMap(n => {
+      const i = issues.get(n);
+      return i === undefined ? [] : [i];
+    });
+    await attachFileComments([toRead], read.comments);
+    for (const line of markerLines(toRead)) notes.push(line.trim());
+    const filesOf = (n: number): string[] => {
+      const i = issues.get(n);
+      return i === undefined ? [] : issueFilesReading(i.body, i.fileComments).files;
+    };
+    const hold = (n: number, as: string) => {
+      for (const f of filesOf(n)) if (!held.has(f)) held.set(f, `#${n} (${as})`);
+    };
+    for (const n of claimed) hold(n, "in progress");
+    for (const n of who.readyIncumbents) hold(n, "in Ready");
+    return {
+      claims: { filesOf: new Map(who.candidates.map(n => [n, filesOf(n)])), held },
+      notes,
+    };
+  } catch (e) {
+    return { unmeasured: (e as Error).message };
+  }
 }
 
 const USAGE = `rungate board-mirror --project <node-id> [--spec <spec.md>] [--field <name>] [--write] [--ready] [--json]
@@ -527,9 +654,39 @@ const USAGE = `rungate board-mirror --project <node-id> [--spec <spec.md>] [--fi
   --json     the whole reading.`;
 
 /** Status names this command is allowed to write, and what it may overwrite. */
+/**
+ * Whether a board card may be promoted to, or hold files in, Ready by this
+ * run: only under `--ready` with a `--repo`, and only when the card's own
+ * repository (GitHub's canonical casing) equals `--repo` as typed in any case
+ * (#3283). Exported so a test can feed it a foreign card instead of reading
+ * the source as text.
+ */
+export function isOurs(
+  item: { repository?: string | null },
+  repo: { owner: string; name: string } | null,
+  ready: boolean,
+): boolean {
+  return repo === null || !ready || item.repository?.toLowerCase() === `${repo.owner}/${repo.name}`.toLowerCase();
+}
+
 export const READY = "Ready";
 export const BACKLOG = "Backlog";
 export const MAY_OVERWRITE: readonly string[] = ["", BACKLOG, READY];
+
+/**
+ * Whether one planned status change may be written: the card's status is one
+ * this command may overwrite, nobody has claimed it, and a promotion to Ready
+ * is of a card from `--repo` (#3283). Exported so a test drives the filter
+ * itself, not the source text.
+ */
+export function mayWriteChange(
+  c: { item: { status: string; assignees: number; repository?: string | null }; to: string },
+  repo: { owner: string; name: string } | null,
+  ready: boolean,
+): boolean {
+  return MAY_OVERWRITE.includes(c.item.status) && c.item.assignees === 0 && (c.to !== READY || isOurs(c.item, repo, ready));
+}
+
 
 interface Item {
   itemId: string;
@@ -549,6 +706,13 @@ interface Item {
    */
   blockersRead: boolean;
   criteriaCell: string;
+  /**
+   * `owner/name` of the repository the card's issue lives in, `null` when the
+   * read did not return it. File claims are per repository (#3283): a card
+   * from another repository, or one whose repository is unknown, is never
+   * looked up by its bare number in `--repo`'s issues.
+   */
+  repository: string | null;
   /** The milestone TITLE, or `null` — the contract `Rankable` states (#1965). */
   milestone: string | null;
   /** Ordering's second source when no milestone places the issue (#1853). */
@@ -570,6 +734,7 @@ const ITEMS_QUERY = `query($project: ID!, $field: String!, $after: String) {
           content {
             ... on Issue {
               number title body state
+              repository { nameWithOwner }
               milestone { title }
               labels(first: 20) { pageInfo { hasNextPage } nodes { name } }
               assignees { totalCount }
@@ -741,6 +906,7 @@ export async function main(argv: string[]): Promise<number> {
         blockedByTotal: n.content.issueDependenciesSummary?.totalBlockedBy ?? 0,
         blockersRead: n.content.issueDependenciesSummary != null,
         criteriaCell: n.fieldValueByName?.text ?? "",
+        repository: typeof n.content.repository?.nameWithOwner === "string" ? n.content.repository.nameWithOwner : null,
         // `null` and never `""` — ONE absent value, matching `Rankable` and
         // the five other producers in the tree (#1965 round 4). `""` reads
         // identically today only because `phaseOf` and `phaseInFamily`
@@ -841,8 +1007,11 @@ export async function main(argv: string[]): Promise<number> {
   // abandoned on a board somebody is reading at a glance. So the guard is
   // two-part: the status must be one this command may overwrite, AND nobody
   // may have claimed the issue.
-  const mayWrite = (c: { item: Item }) =>
-    MAY_OVERWRITE.includes(c.item.status) && c.item.assignees === 0;
+  // A Ready promotion needs its files read from --repo's issues, so a card
+  // from another repository (or one whose repository was not read) is never
+  // promoted by number (#3283, ai-review rounds 4-5).
+  const ours = (i: Item) => isOurs(i, repo, values.ready === true);
+  const mayWrite = (c: { item: Item; to: string }) => mayWriteChange(c, repo, values.ready === true);
   const eligible = readyChanges.filter(mayWrite);
   const readySkipped = readyChanges.filter(c => !mayWrite(c));
 
@@ -855,6 +1024,37 @@ export async function main(argv: string[]): Promise<number> {
       ? await measureClosedIssues((q, v) => client.graphql(q, v), repo.owner, repo.name)
       : null;
   const cap = closedReadings === null ? null : readyCap(closedReadings.throughput);
+  // SC-2786 (#3283): the file claims, read before anything is written. A
+  // failed read refuses the run — `null` would fill without the check.
+  // Skipped when nothing is up for promotion: `selectReady` has nothing to seat,
+  // and a transient read failure should not refuse a run that only demotes.
+  let fileClaims: ReadyFileClaims | null = null;
+  if (values.ready && repo && eligible.some(c => c.to === READY)) {
+    const slug = `${repo.owner}/${repo.name}`;
+    const leaving = new Set(eligible.filter(c => c.to !== READY && ours(c.item)).map(c => c.item.number));
+    const reading = await readReadyFileClaims(
+      {
+        graphql: (q, v) => client.graphql(q, v),
+        comments: async n => (await listIssueCommentRows(client, slug, n)) as IssueComment[],
+      },
+      repo,
+      {
+        candidates: eligible.filter(c => c.to === READY).map(c => c.item.number),
+        readyIncumbents: items
+          .filter(i => i.status === READY && i.state === "OPEN" && ours(i) && !leaving.has(i.number))
+          .map(i => i.number),
+      },
+    );
+    if ("unmeasured" in reading) {
+      console.error(
+        `board-mirror: UNMEASURED — ${reading.unmeasured}, so which files are taken could not be told ` +
+          `and an issue could be seated onto one under change. Nothing written.`,
+      );
+      return REFUSAL_EXIT;
+    }
+    for (const note of reading.notes) console.error(`board-mirror: note — ${note}`);
+    fileClaims = reading.claims;
+  }
   const { readyWritable, heldByCap, outOfScope, selection, occ, workNext } = splitReadyChanges(
     eligible,
     cap,
@@ -862,6 +1062,7 @@ export async function main(argv: string[]): Promise<number> {
     enginePrefix,
     expediteLabel,
     active,
+    fileClaims,
   );
 
   if (values.json) {
@@ -882,6 +1083,8 @@ export async function main(argv: string[]): Promise<number> {
           readyCap: cap,
           readyOccupied: occupied,
           readyHeldByCap: heldByCap.map(c => c.item.number),
+          // Passed over for a file collision (SC-2786): in none of the three lists above.
+          readyPassedOver: selection.skipped.map(s => ({ number: s.number, file: s.file, holder: s.holder })),
           // Both gated on `--ready`, like `workNext` below: without it no Ready
           // decision was attempted (ai-review round 2 of #2006).
           readyFocus: values.ready ? active.title : null,
@@ -959,6 +1162,12 @@ export async function main(argv: string[]): Promise<number> {
         // in the tree. `test/board-ready-rule.test.ts` now refuses the
         // string anywhere but its own binding.
         console.log(`    #${c.item.number} (${placementCell(c.item.milestone)}) eligible but held: ${heldReason(occ)}`);
+      }
+      for (const s of selection.skipped) {
+        console.log(
+          `    #${s.number} eligible but passed over: it names ${s.file}, which ${s.holder} holds. ` +
+            "It keeps its place and is first in line once that file is free.",
+        );
       }
       for (const c of readyWritable) {
         console.log(`    #${c.item.number}  ${c.item.status || "(none)"} -> ${c.to}  (${placementCell(c.item.milestone)}; ${c.item.blockedByOpen} open of ${c.item.blockedByTotal} blockers, ${c.item.assignees} assignee(s))`);
