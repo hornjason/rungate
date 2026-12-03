@@ -33,6 +33,7 @@ import {
   AI_REVIEW_RUNS,
   AI_REVIEW_RETRY_SLOT,
 } from "../lib/scaffold/ai-review-step";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 import {
   AI_REVIEW_FINDING_FIELDS,
   readAiReviewChangedFiles,
@@ -376,7 +377,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     // above: the census over the generator's source holds the literal at its
     // own declaration and nothing else. This count is the weaker claim and
     // moves whenever a real consumer is added or removed.
-    const source = readFileSync(join(REPO_ROOT, "lib/scaffold/ai-review-step.ts"), "utf-8");
+    const source = closureText();
     expect(
       source.split(`"${AI_REVIEW_CHANGED_FILES_BASENAME}"`).length - 1,
       "the basename is written as a literal somewhere other than its own constant, " +
@@ -654,7 +655,7 @@ describe("#1357 / CF: the changed-files step writes each changed file's line cou
   });
 
   test("CF-13: the writer and the adjudicator name one file, by one constant", () => {
-    const source = readFileSync(join(REPO_ROOT, "lib/scaffold/ai-review-step.ts"), "utf-8");
+    const source = closureText();
     expect(source.split(`"${AI_REVIEW_LINE_COUNTS_BASENAME}"`).length - 1).toBe(1);
     const binding =
       `${AI_REVIEW_LINE_COUNTS_PATH_VAR}: ` +

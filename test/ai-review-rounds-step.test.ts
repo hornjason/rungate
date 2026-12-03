@@ -81,6 +81,7 @@ import {
   buildCarryScript,
   buildRoundsScript,
 } from "../lib/scaffold/ai-review-step.ts";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 import { structuralCut } from "../lib/source-slice.ts";
 import { gitFixtureTestTimeout } from "./helpers/git-fixture-budget";
 import { stubBunx } from "./helpers/stub-bunx";
@@ -122,7 +123,7 @@ describe("AC-S1: the literals are bound to the library", () => {
     // Matched on the IMPORT and not on the name: the file names
     // `lib/ai-review-rounds.ts` in prose, deliberately, and a `toContain`
     // over the bare name forbids explaining where the source of truth is.
-    const src = readFileSync(join(ROOT, "lib/scaffold/ai-review-step.ts"), "utf8");
+    const src = closureText();
     const relativeImports = [
       ...src.matchAll(/^\s*(?:import|export)\s[^;]*?\sfrom\s+["']([^"']+)["']/gm),
     ].map(m => m[1]!);
