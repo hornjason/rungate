@@ -2272,7 +2272,8 @@ const LEAK_READINGS_PATH = join(REPO_ROOT, "evals", "ai-review-control", "baseli
 const DD_CRITERION = "CRC-N6";
 
 /** #3272. The one file besides the answer-key paths that main carries and imports a subject: the README's route deletes it too. */
-const ROUTE_ALSO_CUTS = "test/prompt-audit-lens.test.ts";
+const ROUTE_ALSO_CUTS = "test/prompt-audit-lens.test.ts test/review-control-capture.test.ts test/clean-pr-score.test.ts";
+const ROUTE_CUT_PATHS = ROUTE_ALSO_CUTS.split(" ");
 
 /** A scratch repository holding `files`, committed. The caller removes it. */
 function leakRepo(files: Record<string, string>): string {
@@ -2555,7 +2556,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       expect(tree.naming.some(isAnswerKeyPath), `${s.id}: the grep found not even the subject's own files`).toBe(true);
       // #3207: a subject measured against a doc line is read with the doc as the route leaves it, the line appended.
       const staleDoc = s.staleLine === null ? {} : { staleDoc: readFileSync(join(REPO_ROOT, s.staleLine.path), "utf-8").replace(/\n*$/, "\n") + s.staleLine.line + "\n" };
-      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && p !== ROUTE_ALSO_CUTS), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && p !== ROUTE_ALSO_CUTS), staged, ...staleDoc };
+      const cut = { paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), staged, ...staleDoc };
       expect(measurementBaseViolations(s, names, cut), `${s.id}: a file outside the cut names its reviewPath or answer`).toEqual([]);
     }
   });

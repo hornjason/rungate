@@ -125,7 +125,7 @@ export function unmarkedPlants(subjects: ReviewControlSubject[], subject: Review
  * mention, not an import, and is not read.
  */
 const SUBJECT_IMPORT =
-  `((from|import|require)[[:space:]]*\\(?[[:space:]]*["'\`]|^[[:space:]]*["'\`]\\.)` + `[^"'\`]*ai-review-control/subjects(/|["'\`])`;
+  `((from|import|require)[[:space:]]*\\(?[[:space:]]*["'\`]|^[[:space:]]*["'\`]\\.)` + `[^"'\`]*ai-review-control/(subjects|control)(/|["'\`])`;
 
 /** A tree a base would be: its tracked paths, the ones naming any of the names searched for, and the text at the subject's reviewPath. */
 export interface BaseTreeReading {
