@@ -786,8 +786,10 @@ export function howWeWillKnow(id: string, needs: string | null): string {
  * generator cannot drift from the form and the form cannot drift from it.
  *
  * **The proof section is derived, not a placeholder.** Every decomposed row
- * has exactly one honest answer to *how we will know* — a test naming the
- * criterion id, which is AGENTS.md rule 6 — and it names `row.criterion`, so
+ * has exactly one honest answer to *how we will know*, chosen by the
+ * criterion's `needs:` kind in {@link howWeWillKnow}: a test naming the
+ * criterion id (AGENTS.md rule 6), or for `needs: run` a run proof (ADR-046).
+ * It names `row.criterion`, so
  * a row that lost its criterion produces a body that says so rather than a
  * body carrying a sentence true of anything.
  */

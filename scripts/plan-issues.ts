@@ -642,7 +642,11 @@ async function decompose(
   const needs = new Map<string, string | null>();
   for (const sp of sweep.specs) {
     try {
-      for (const c of parseCriteria(readFileSync(join(root, sp.path), "utf-8"))) needs.set(c.id, c.needs);
+      for (const c of parseCriteria(readFileSync(join(root, sp.path), "utf-8"))) {
+        const k = c.needs?.trim() ?? null;
+        // an id two specs state with different kinds is ambiguous: keep the default test claim
+        needs.set(c.id, needs.has(c.id) && needs.get(c.id) !== k ? null : k);
+      }
     } catch {
       // unreadable here was already UNMEASURED by the sweep; a missing kind reads as no kind
     }

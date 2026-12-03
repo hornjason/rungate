@@ -28,7 +28,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { BUN_VERSION_FILE, declaredBunVersion, isPinnedBunVersion } from "../lib/bun-version";
@@ -811,6 +811,38 @@ describe("#364 SC-832: the pipeline cannot report a release it did not make", ()
       .toBeGreaterThan(-1);
     expect(fetch, "the base is fetched after the suite that needs it")
       .toBeLessThan(stepIndex(src, "\n      - run: bun test"));
+  });
+
+  test("the checkout carries full history, in the release and in its rehearsal", () => {
+    /**
+     * 2026-12-03, step 4b of the 0.8.54 release: CRC-M3's IO-16 reads
+     * UNMEASURED ("the clone is shallow") on a depth-1 checkout, and the
+     * `git fetch` that follows does not deepen it. release.yml checks out
+     * the tag the same way, so it would have spent the version at `bun test`.
+     * Removing `fetch-depth: 0` from either file makes this fail.
+     */
+    for (const file of [WORKFLOW, REHEARSAL]) {
+      const src = workflowSteps(readFileSync(file, "utf-8"));
+      expect(src, `${file} checks out a shallow clone`)
+        .toMatch(/uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+fetch-depth: 0\n/);
+      expect(src, `${file} deepens or shortens the clone after checkout`)
+        .not.toMatch(/git fetch(?:[^\n]|\\\n)*--(?:depth|shallow-since|shallow-exclude)\b/);
+    }
+  });
+
+  test("every workflow that runs the suite checks out full history", () => {
+    // The property, not two files: any workflow that runs the suite on a
+    // depth-1 clone reads CRC-M3 IO-16 UNMEASURED (suite-flake.yml did, #3568).
+    const dir = join(ROOT, ".github", "workflows");
+    const runners = readdirSync(dir).filter((f) => f.endsWith(".yml"))
+      .filter((f) => /bun test|suite-flake-run|agent-test/.test(readFileSync(join(dir, f), "utf-8")));
+    expect(runners, "the scan found the release workflows").toEqual(expect.arrayContaining(["release.yml", "release-rehearsal.yml", "suite-flake.yml"]));
+    for (const f of runners) {
+      const src = readFileSync(join(dir, f), "utf-8");
+      expect(src, `${f} has a checkout step`).toMatch(/uses: actions\/checkout@/);
+      expect(src, `${f} checks out a depth-1 clone`)
+        .not.toMatch(/uses: actions\/checkout@[^\n]*\n(?!\s+with:\n(?:\s+#[^\n]*\n)*\s+fetch-depth: 0\b)/);
+    }
   });
 
   test("the release does not tolerate a failed fetch the way CI does", () => {
