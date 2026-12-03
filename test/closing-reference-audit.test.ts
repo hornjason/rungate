@@ -149,6 +149,26 @@ describe("the report", () => {
     expect(msg).toContain("1 closing reference(s) read, none of them in this repository");
   });
 
+  // Round 4 (info): the sentence has four branches; pin each one's whole first
+  // line so a wording or agreement defect in any branch turns this red.
+  test("each branch's opening line is pinned in full", () => {
+    const one = inertClosingReferences("`Fixes #9`\n");
+    const two = inertClosingReferences("`Fixes #9` and `Fixes #8`\n");
+    const first = (m: string) => m.split("\n")[0];
+    expect(first(inertClosingMessage(one, 7, new Set(), 0))).toBe(
+      "PR #7 has no closingIssuesReferences, and its body names an issue with a closing keyword that the markdown parser cannot see:",
+    );
+    expect(first(inertClosingMessage(two, 7, new Set(), 2))).toBe(
+      "PR #7 has 2 closing reference(s) read, none of them in this repository, and its body names issues with a closing keyword that the markdown parser cannot see:",
+    );
+    expect(first(inertClosingMessage(one, 7, new Set([4]), 1))).toBe(
+      "PR #7 links #4, and its body also names an issue with a closing keyword that the markdown parser cannot see, so that issue is not among them:",
+    );
+    expect(first(inertClosingMessage(two, 7, new Set([4]), 1))).toBe(
+      "PR #7 links #4, and its body also names issues with a closing keyword that the markdown parser cannot see, so those issues are not among them:",
+    );
+  });
+
   test("an empty linked set still says it links nothing", () => {
     const msg = inertClosingMessage(inertClosingReferences(PR_1208_BODY), 1208, new Set(), 0);
     expect(msg).toContain("has no closingIssuesReferences");

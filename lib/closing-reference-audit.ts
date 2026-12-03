@@ -512,7 +512,7 @@ export function inertClosingMessage(
     linked.length === 0
       ? rawReferenceCount === 0
         ? `PR #${prNumber} has no closingIssuesReferences, and its body names `
-        : `PR #${prNumber} has ${rawReferenceCount} closing reference(s) read, none of them in this repository, and its body names`
+        : `PR #${prNumber} has ${rawReferenceCount} closing reference(s) read, none of them in this repository, and its body names `
       : `PR #${prNumber} links ${linked.join(", ")}, and its body also names `;
   const closing =
     linked.length === 0
