@@ -700,7 +700,7 @@ function parameterNames(fn: Function): string[] {
  * until it has an axis and this list names it.
  */
 const EMITTER_PARAMETERS: { buildAuthDetectStep: string[]; buildReviewRunStep: string[] } = {
-  // `opts` is the intake workflow's `continueOnError` (SC-2826): one
+  // `opts` is the intake workflow's `continueOnError` (#3550): one
   // `continue-on-error: true` line, no consumer config, and the review job never passes it.
   buildAuthDetectStep: ["vertex", "indent", "opts"],
   buildReviewRunStep: ["vertex", "refs", "version", "indent", "depth"],
