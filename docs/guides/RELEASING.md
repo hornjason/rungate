@@ -86,6 +86,7 @@ npm view rungate version
   git push -u origin rg/release-XYZ
   gh workflow run release-rehearsal.yml --ref rg/release-XYZ
   HEAD_SHA=$(git rev-parse HEAD)
+  echo "4b reads $HEAD_SHA: step 5 tags exactly this"
   RUN=""
   for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
     RUN=$(gh run list --workflow release-rehearsal.yml --branch rg/release-XYZ \
@@ -96,7 +97,7 @@ npm view rungate version
   done
   test -n "$RUN"                 # still empty: no run exists for this head
   gh run watch "$RUN" --exit-status || true   # red is expected, see below
-  gh run view "$RUN" --log | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u )
+  gh run view "$RUN" --log | grep -ao '(fail).*' | sed -E 's/ \[[0-9.]+m?s\]$//' | sort -u || true )  # a green run prints nothing: grep exits 1
 #    Record the run URL on the release issue: it is the step 4b reading.
 #    EXPECTED red: step 4's two distribution-standing cases, because no tag
 #    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
@@ -111,6 +112,7 @@ npm view rungate version
 # 5. Tag THAT commit (the one 4b read), push the tag
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
+  test "$(git rev-parse HEAD)" = "<the HEAD_SHA step 4b printed>"   # a fix since 4b means 4b again
   git tag -a vX.Y.Z -m "rungate X.Y.Z"
   git push origin vX.Y.Z )
 #    release.yml runs the full suite and a typecheck, then publishes

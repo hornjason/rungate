@@ -1571,6 +1571,16 @@ const WRITE_PATHS: [string, RegExp][] = [
   ["a trigger other than workflow_dispatch", /^\s*(push|pull_request\w*|schedule|release|workflow_run):/m],
 ];
 
+/** The steps without which the rehearsal does not read what release.yml reads. */
+const REQUIRED_REHEARSAL_STEPS: RegExp[] = [
+  /actions\/checkout@/,
+  /name: Fetch the comparison base/,
+  /oven-sh\/setup-bun@/,
+  /actions\/setup-node@/,
+  /name: Install pinned global tools/,
+  /- run: bun install$/,
+];
+
 /** What is wrong with a rehearsal, given release.yml. Empty means nothing. */
 export function rehearsalViolations(rehearsal: string, release: string): string[] {
   const out: string[] = [];
@@ -1583,9 +1593,13 @@ export function rehearsalViolations(rehearsal: string, release: string): string[
   if (runsOn(rehearsal) === null || runsOn(rehearsal) !== runsOn(release)) {
     out.push(`it runs on ${runsOn(rehearsal)}, release.yml on ${runsOn(release)}`);
   }
+  for (const need of REQUIRED_REHEARSAL_STEPS) {
+    if (!mine.some(m => need.test(m.split("\n")[0]))) out.push(`it lacks the step ${need}`);
+  }
   const body = workflowSteps(rehearsal);
+  const onBlock = /^on:\s*\n((?:[ \t]+.*\n|\s*\n)*)/m.exec(`${body}\n`)?.[1].split("\n").map(l => l.trim()).filter(Boolean) ?? [];
+  if (onBlock.length !== 1 || onBlock[0] !== "workflow_dispatch:") out.push(`its triggers are ${JSON.stringify(onBlock)}, not only workflow_dispatch`);
   for (const [name, re] of WRITE_PATHS) if (re.test(body)) out.push(`it carries ${name}`);
-  if (!/^on:\s*\n\s+workflow_dispatch:/m.test(body)) out.push("it is not dispatch-only");
   return out;
 }
 
@@ -1641,6 +1655,26 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     });
   }
 
+  test("a rehearsal missing a required step, or gaining another trigger, is refused", () => {
+    const cut = rehearsal().replace(/      - name: Fetch the comparison base[\s\S]*?\n\n/, "");
+    expect(cut).not.toBe(rehearsal());
+    expect(rehearsalViolations(cut, release()).join("\n")).toContain("Fetch the comparison base");
+    const noBun = rehearsal().replace(/      - uses: oven-sh\/setup-bun@[^\n]*\n(        [^\n]*\n)*/, "");
+    expect(noBun).not.toBe(rehearsal());
+    expect(rehearsalViolations(noBun, release()).join("\n")).toContain("setup-bun");
+    const comment = rehearsal().replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  issue_comment:\n    types: [created]\n");
+    expect(comment).not.toBe(rehearsal());
+    expect(rehearsalViolations(comment, release()).join("\n")).toContain("not only workflow_dispatch");
+  });
+
+  test("a step 4b that runs a plain local bun test is refused", () => {
+    const guide = readFileSync(join(ROOT, "docs", "guides", "RELEASING.md"), "utf-8");
+    const at = guide.indexOf("# 4b.");
+    const step = guide.slice(at, guide.indexOf("# 5. ", at)).replace("\n  gh workflow run", "\n  (cd ~/Projects/rg-wt-rel-XYZ && bun test)\n  gh workflow run");
+    const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
+    expect(code).toMatch(/\bbun test\b/);
+  });
+
   test("RELEASING.md step 4b dispatches the rehearsal and no longer runs the suite on the laptop", () => {
     const guide = readFileSync(join(ROOT, "docs", "guides", "RELEASING.md"), "utf-8");
     const at = guide.indexOf("# 4b.");
@@ -1648,6 +1682,7 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const step = guide.slice(at, end);
     expect(at, "step 4b is gone from RELEASING.md").toBeGreaterThan(-1);
     expect(step).toContain("gh workflow run release-rehearsal.yml");
-    expect(step).not.toMatch(/<T> HOME="\$\(mktemp -d\)" bun test/);
+    const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
+    expect(code, "step 4b runs the suite itself").not.toMatch(/\bbun test\b/);
   });
 });
