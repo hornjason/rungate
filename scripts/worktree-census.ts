@@ -378,8 +378,9 @@ export function holdsIgnoredWork(dir: string): boolean {
   } catch {
     return true;
   }
-  // Only the DIRECTORY form is exempt: a bare `node_modules` or `.rungate` is a file or symlink.
-  const REBUILT = new Set(["node_modules/", ".rungate/"]);
+  // `node_modules` may be a symlink (regenerable), so both forms pass; `.rungate` only as a
+  // DIRECTORY: a bare `.rungate` is a file or symlink that may hold someone's notes.
+  const REBUILT = new Set(["node_modules", "node_modules/", ".rungate/"]);
   const held = out.split("\n").some(l => l.trim() !== "" && !REBUILT.has(l.trim()));
   if (held) return true;
   // `.rungate/` is scratch state, except what a person cannot regenerate: transcripts and history.
