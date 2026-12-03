@@ -73,6 +73,7 @@ import {
   AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
   buildReviewPrompt,
 } from "../lib/scaffold/ai-review-step.ts";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 // The READER of the file this step writes. Imported so the two sides of the
 // snapshot's format are held together by a test rather than by two authors
 // agreeing — the writer is bash and the reader is TypeScript, which is the
@@ -876,14 +877,14 @@ describe("AC-C3 (#1381): the walker's refusals, performed and observed", () => {
 describe("AC-C4 (#1381): the restated literals agree with lib/ai-review-rounds.ts", () => {
   /**
    * `lib/scaffold/ai-review-step.ts` may not import `lib/ai-review-rounds.ts`
-   * — 27 suites copy that module alone into a scratch directory to build
-   * mutants, and a relative specifier resolves to nothing there, so the
-   * mutant dies on module resolution and every row of every battery reddens
-   * for a reason that is not the guard. The literals are therefore restated
+   * — the mutation suites copy its sibling-import closure into a scratch
+   * directory, and `siblingClosure` refuses a `../` specifier there, since a
+   * flat copy cannot carry it and the mutant would die on module resolution
+   * and redden every row of every battery for a reason that is not the guard. The literals are therefore restated
    * and bound here, the pattern `AI_REVIEW_LEDGER_IDENTITY_V1` already uses.
    */
   test("AC-C4: the step does not import the library", () => {
-    const src = readFileSync(join(ROOT, "lib", "scaffold", "ai-review-step.ts"), "utf8");
+    const src = closureText();
     expect(
       /from\s+["'][^"']*ai-review-rounds/.test(src),
       "the step imports the library, so every agreement below is vacuous and 27 mutation " +
