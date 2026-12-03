@@ -12657,6 +12657,38 @@ export const AI_REVIEW_ANCHOR_BY_LINE = "line";
 export const AI_REVIEW_ANCHOR_NONE = "none";
 
 /**
+ * The Vertex auth step's lines, or none when `ci.vertex` is not declared.
+ * Exported so the intake workflow's dependency read authenticates through the
+ * one rendering the review job uses (ADR-031 decision 7: "on the review job's
+ * credential"), not a copy of it.
+ */
+export function vertexAuthLines(vertex: VertexCiDecision, authRef: string): string[] {
+  return vertex.config === null
+    ? []
+    : [
+        `- name: ${AI_REVIEW_VERTEX_AUTH_STEP_NAME}`,
+        `  id: ${AI_REVIEW_VERTEX_AUTH_STEP_ID}`,
+        `  continue-on-error: true`,
+        `  uses: ${authRef}`,
+        `  with:`,
+        `    project_id: ${vertex.config.project}`,
+        `    workload_identity_provider: ${vertex.config.workloadIdentityProvider}`,
+      ];
+}
+
+/** The step that moves the federation's credential file out of the workspace; none without `ci.vertex`. */
+export function credsRelocateLines(vertex: VertexCiDecision): string[] {
+  return vertex.config === null
+    ? []
+    : [
+        `- name: ${AI_REVIEW_CREDS_RELOCATE_STEP_NAME}`,
+        `  id: ${AI_REVIEW_CREDS_RELOCATE_STEP_ID}`,
+        `  run: |`,
+        ...runBody(buildCredsRelocateScript()),
+      ];
+}
+
+/**
  * `anchor_resolve <repo-relative-path>` — resolves a reviewer-chosen path to
  * a tracked file inside this checkout, setting `root` and `rel`.
  *
@@ -13819,33 +13851,14 @@ export function buildReviewRunStep(
   // nothing in this job may have an `if:`, and a step that fails hard turns an
   // unauthenticated run into a red check rather than an UNMEASURED one. The
   // reporting step reads the review action's outcome and says so.
-  const vertexAuth =
-    vertex.config === null
-      ? []
-      : [
-          `- name: ${AI_REVIEW_VERTEX_AUTH_STEP_NAME}`,
-          `  id: ${AI_REVIEW_VERTEX_AUTH_STEP_ID}`,
-          `  continue-on-error: true`,
-          `  uses: ${refs.auth}`,
-          `  with:`,
-          `    project_id: ${vertex.config.project}`,
-          `    workload_identity_provider: ${vertex.config.workloadIdentityProvider}`,
-        ];
+  const vertexAuth = vertexAuthLines(vertex, refs.auth);
 
   // Emitted with the auth step and only with it: this step exists to clean up
   // after that one, and a relocate step in a job with nothing to relocate is a
   // step whose silent exit means two different things. Positioned immediately
   // after, so the window in which the credential sits in the workspace is one
   // step long and contains nothing that reads the tree (#843 finding 3).
-  const credsRelocate =
-    vertex.config === null
-      ? []
-      : [
-          `- name: ${AI_REVIEW_CREDS_RELOCATE_STEP_NAME}`,
-          `  id: ${AI_REVIEW_CREDS_RELOCATE_STEP_ID}`,
-          `  run: |`,
-          ...runBody(buildCredsRelocateScript()),
-        ];
+  const credsRelocate = credsRelocateLines(vertex);
 
   // Vertex needs a project, a location and a model. None is a secret and none
   // is inferable by the reviewer, so all three are generated literals from

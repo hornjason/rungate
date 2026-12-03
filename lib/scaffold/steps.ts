@@ -36,10 +36,15 @@ import {
 } from "./managed-workflow";
 import { PRE_PUSH_MANAGED_MARKER, prePushHookScript } from "./pre-push-hook";
 import {
+  AI_REVIEW_AUTH_STEP_ID,
+  AI_REVIEW_CREDS_RELOCATE_STEP_ID,
   AI_REVIEW_JOB,
   AI_REVIEW_PULL_REQUEST_TYPES,
   aiReviewScaffoldAction,
   buildAuthDetectStep,
+  credsRelocateLines,
+  reviewModel,
+  vertexAuthLines,
   buildOutcomesHeader,
   buildReviewRunStep,
   vertexCiConfig,
@@ -3956,6 +3961,22 @@ concurrency:
   cancel-in-progress: true
 `;
 
+/**
+ * The review job's credential-detect step, made unable to turn the dependency
+ * read red. The step exits non-zero when `RUNGATE_REQUIRE_AI_REVIEW` is `true`
+ * and no credential resolves, which is right for a required review and wrong
+ * for a weekly read whose findings never fail the run (ADR-031 decision 7).
+ * It still writes `mode=none` before it exits, so the reader step skips and
+ * the UNMEASURED warning stands. Throws if the step's shape moved, so this
+ * cannot silently stop doing it.
+ */
+function neverRedAuthDetect(step: string): string {
+  // The step arrives at six spaces, the indent it has under a job's `steps:`.
+  const id = `        id: ${AI_REVIEW_AUTH_STEP_ID}\n`;
+  if (!step.includes(id)) throw new Error(`buildAuthDetectStep no longer has "${id.trim()}"; the dependency read cannot mark it continue-on-error`);
+  return step.replace(id, `${id}        continue-on-error: true\n`);
+}
+
 export function createCiWorkflows(root: string, actions: string[], opts: { force?: boolean } = {}): void {
   const workflowsDir = join(root, ".github", "workflows");
   if (!existsSync(workflowsDir)) {
@@ -4811,6 +4832,26 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     setupBunWith: bunStep,
     setupBunEnv: setupBunEnv("        "),
     version: harnessVersion(),
+    // SC-2826 (ADR-031 decision 7): the weekly dependency read runs the
+    // reader on the review job's credential, rendered by the functions
+    // ai-review.yml is built from, off the one `vertex` reading above.
+    dependencyRead: {
+      authDetectStep: neverRedAuthDetect(buildAuthDetectStep(vertex)),
+      vertexSteps:
+        [...vertexAuthLines(vertex, actionRef(GOOGLE_AUTH_ACTION)), ...credsRelocateLines(vertex)]
+          .map(l => (l ? `      ${l}` : ""))
+          .join("\n"),
+      vertex: vertex.config !== null,
+      vertexEnv:
+        vertex.config === null
+          ? []
+          : [`ANTHROPIC_VERTEX_PROJECT_ID: ${vertex.config.project}`, `CLOUD_ML_REGION: ${vertex.config.region}`],
+      reviewAction: actionRef(CLAUDE_CODE_ACTION),
+      model: reviewModel(vertex),
+      authStepId: AI_REVIEW_AUTH_STEP_ID,
+      relocateStepId: AI_REVIEW_CREDS_RELOCATE_STEP_ID,
+      updateBot: UPDATE_BOT_LOGIN,
+    },
   });
 
   // #1046, SC-2767: each merged pull request's CI breakdown, written to the
