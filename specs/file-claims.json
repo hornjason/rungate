@@ -846,6 +846,23 @@
       "issue": 3386
     },
     {
+      "owner": "w/3400-rg-w97",
+      "paths": [
+        ".claude/rules/review-repeats.md",
+        "test/review-repeats-landed.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "lib/finding-recurrence.ts",
+        "lib/review-ledger-collect.ts",
+        "lib/review-repeat-sink.ts",
+        "test/review-repeat-sink.test.ts",
+        "test/finding-recurrence.test.ts",
+        "test/review-ledger-collect.test.ts",
+        "test/code-review-convergence-spec.test.ts"
+      ],
+      "issue": 3400
+    },
+    {
       "owner": "w/3407-rg-w103",
       "paths": [
         "scripts/worktree-census.ts",
@@ -969,6 +986,25 @@
       "issue": 3409
     },
     {
+      "owner": "w/3114-rg-w127",
+      "paths": [
+        "lib/scaffold/rungate-upgrade-workflow.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "lib/scaffold/steps.ts",
+        "test/rungate-upgrade-workflow.test.ts",
+        "test/merge-group-trigger.test.ts",
+        "test/release-guard.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/bun-version-moving-tag.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "test/conformity-sc-binding.test.ts",
+        "test/scaffold-ownership.test.ts"
+      ],
+      "issue": 3114
+    },
+    {
       "owner": "w/2893-rg-w124",
       "paths": [
         "lib/conformity.ts",
@@ -1041,6 +1077,27 @@
       "issue": 2895
     },
     {
+      "owner": "w/3071-rg-w126",
+      "paths": [
+        "docs/adr/ADR-039-package-boundaries-from-evidence.md",
+        "docs/adr/ADR-039-flow.html",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "specs/sc-reservations.json",
+        "test/behavioral-cache.test.ts",
+        "test/create-sc-deferral-bank.test.ts",
+        ".claude/spec-deferral-ratchet.json"
+      ],
+      "issue": 3071
+    },
+    {
+      "owner": "w/3426-rg-w130",
+      "paths": [
+        "docs/adr/ADR-040-crc-f5-breaker-waits-on-an-approval-path.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3426
+    },
+    {
       "owner": "w/3447-rg-w132",
       "paths": [
         "lib/work-status.ts",
@@ -1058,6 +1115,37 @@
       "issue": 3441
     },
     {
+      "owner": "w/3446-rg-w136",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-identifier-precheck.test.ts"
+      ],
+      "issue": 3446
+    },
+    {
+      "owner": "w/3116-rg-w138",
+      "paths": [
+        "lib/model-pins.ts",
+        "lib/intake-sources.ts",
+        "test/model-pins.test.ts",
+        "scripts/intake.ts",
+        "test/intake-sources.test.ts"
+      ],
+      "issue": 3116
+    },
+    {
+      "owner": "w/3188-rg-w143",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-json.test.ts",
+        "test/work-status.test.ts"
+      ],
+      "issue": 3188
+    },
+    {
       "owner": "w/3448-rg-w133",
       "paths": [
         "lib/scaffold/ai-review-step.ts",
@@ -1067,6 +1155,33 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3272-rg-w148",
+      "paths": [
+        "evals/ai-review-control/run.ts",
+        "test/review-negative-control.test.ts",
+        "evals/ai-review-control/README.md"
+      ],
+      "issue": 3272
+    },
+    {
+      "owner": "w/3211-rg-w145",
+      "paths": [
+        "lib/scaffold/specs-placed-workflow.ts",
+        ".github/workflows/specs-placed.yml",
+        "test/specs-placed-workflow.test.ts"
+      ],
+      "issue": 3211
+    },
+    {
+      "owner": "w/3204-rg-w155",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-ready-order.test.ts"
+      ],
+      "issue": 3204
     },
     {
       "owner": "w/3361-rg-w153",

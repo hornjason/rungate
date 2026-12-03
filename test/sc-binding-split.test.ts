@@ -694,12 +694,23 @@ const UNCLAIMED_RATCHET = 150;
 // generated conformity test refuses a stale feature manifest, a reading of what
 // an external adapter prints against the file, which no registered pattern
 // expresses; test/feature-manifest-conformity.test.ts names it (2026-12-02).
-// 247: SC-2804 (#3361) ticked by `sync-sc-status --only SC-2804` — a pull
+// 247: SC-2825 (#3116) ticked by `sync-sc-status --only SC-2825` — a reading of
+// what each provider's own list says about each pinned id, over lists the
+// tests inject; no registered pattern expresses it (2026-12-02).
+// 248: SC-2824 (#3114) ticked by `sync-sc-status --only SC-2824` — a pull
+// request that changes the rungate pin is completed with its re-scaffold, a
+// behaviour of a generated workflow's shell steps that no registered pattern
+// expresses; test/rungate-upgrade-workflow.test.ts executes them (2026-12-02).
+// 249: CRC-A8 (#3400) ticked by `sync-sc-status --only CRC-A8` — the repair
+// lands in an instruction file, a reading of .claude/rules/review-repeats.md's
+// scope and block that no registered pattern expresses; the describe in
+// test/review-repeats-landed.test.ts names it (2026-12-02).
+// 250: SC-2804 (#3361) ticked by `sync-sc-status --only SC-2804` — a pull
 // request that removes a brief line runs that brief's evals, and every eval
 // scaffold runs under `claude plugin eval --scaffold`: a reading of a live
 // harness's start state, which no registered pattern expresses;
 // test/eval-scaffold-guard.test.ts names it (2026-12-02).
-const CLAIMED_UNBINDABLE = 247;
+const CLAIMED_UNBINDABLE = 250;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

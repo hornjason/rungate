@@ -17,6 +17,7 @@ import {
   STATUS_VIEW_LABEL,
   placementOf,
   readyOccupancy,
+  rankableFromRestIssue,
   readyOrderFor,
   scopedCandidates,
   undispatchableRemedy,
@@ -918,4 +919,132 @@ export async function conditionalList(
     url = nextRaw ? checkNext(nextRaw, url) : null;
   }
   return out;
+}
+
+// ── the one data object both views render from — #3188 ──────────────────────
+//
+// `scripts/work-status.ts` printed as it read, so a coordinator that wanted the
+// Ready lane, the open pull requests or the milestone table had to parse
+// rendered text. The script now fills ONE `StatusView` as it reads, and the
+// text sections and `--json` both render from it. Two renderers over one
+// object cannot disagree about a row: drop a Ready row from the object and
+// both views lose it.
+
+export type StatusView = {
+  /** The Ready lane, in the order the text view lists it. */
+  ready: { number: number; title: string; files: string[] }[];
+  pullRequests: {
+    number: number;
+    title: string;
+    head: string;
+    autoMerge: boolean;
+    mergeState: string;
+    checks: string;
+  }[];
+  milestones: {
+    name: string;
+    open: number;
+    claimed: number;
+    blocked: number;
+    startable: number;
+    done: number;
+    dropped: number;
+  }[];
+  /**
+   * Ready cards that are not issues (drafts, pull requests) and so are absent
+   * from `ready`: a short `ready` list is not a short lane without this.
+   */
+  readyNotShown: number;
+  /**
+   * The Ready gate's verdict, the one the exit code carries: OK, REFUSE (exit
+   * 3) or UNMEASURED (exit 4). When it is not OK, `ready` may be partial.
+   */
+  readyGate: "OK" | "REFUSE" | "UNMEASURED" | null;
+  /**
+   * `goal` is null when the goal could not be read; `goalUnmeasured` then says
+   * why (null when the goal was read), whatever `status` is.
+   */
+  plan: {
+    status: "READ" | "UNWRITTEN" | "UNMEASURED";
+    goal: string | null;
+    goalUnmeasured: string | null;
+    next: string | null;
+  };
+};
+
+export function newStatusView(): StatusView {
+  return {
+    ready: [],
+    readyNotShown: 0,
+    readyGate: null,
+    pullRequests: [],
+    milestones: [],
+    plan: { status: "UNMEASURED", goal: null, goalUnmeasured: null, next: null },
+  };
+}
+
+export function milestoneViewRows(rollup: readonly MilestoneRow[]): StatusView["milestones"] {
+  return rollup.map(r => ({
+    name: r.milestone,
+    open: r.open,
+    claimed: r.claimed,
+    blocked: r.blocked,
+    startable: r.pickable,
+    done: r.done,
+    dropped: r.dropped,
+  }));
+}
+
+export function planView(goal: GoalReading, ladder: LadderReport): StatusView["plan"] {
+  return {
+    status: ladder.kind,
+    goal: goal.kind === "READ" ? goal.statement : null,
+    goalUnmeasured: goal.kind === "UNMEASURED" ? goal.why : null,
+    next: ladder.kind === "READ" ? ladder.next : null,
+  };
+}
+
+/**
+ * #3204: the Ready lane in the order `board-ready` draws with — `readyOrderFor`,
+ * the one comparator — so the first line START HERE prints is the next issue by
+ * the plan. The REST list arrives newest first, and printing it as fetched
+ * handed a coordinator that takes the top line the wrong issue. Returns a new
+ * array of the same issue objects; the input is not reordered.
+ */
+export function readyLaneOrder<T>(
+  issues: readonly T[],
+  enginePrefix: string | null,
+  honoured: ReadonlySet<number>,
+): T[] {
+  const cmp = readyOrderFor(enginePrefix, honoured);
+  return [...issues].sort((a, b) => cmp(rankableFromRestIssue(a), rankableFromRestIssue(b)));
+}
+
+export function readyViewLines(view: StatusView): string[] {
+  if (view.ready.length === 0) return ["  NOTHING IS READY. Promote before starting — see the candidates below."];
+  return view.ready.map(i => `    #${i.number} ${i.title.slice(0, 62)}`);
+}
+
+export function pullRequestViewLines(view: StatusView): string[] {
+  return view.pullRequests.map(
+    p => `  PR #${p.number}  ${p.mergeState.padEnd(9)} checks=${p.checks.padEnd(8)} ${p.title.slice(0, 54)}`,
+  );
+}
+
+export function milestoneViewLines(view: StatusView): string[] {
+  const n = (v: number) => String(v).padStart(5);
+  return [
+    `  ${"milestone".padEnd(52)} ${"open".padStart(5)} ${"claim".padStart(5)} ` +
+      `${"block".padStart(5)} ${"pick".padStart(5)} ${"done".padStart(5)} ${"drop".padStart(5)}`,
+    ...view.milestones.map(
+      r =>
+        `  ${r.name.slice(0, 52).padEnd(52)} ${n(r.open)} ${n(r.claimed)} ${n(r.blocked)} ` +
+        `${n(r.startable)} ${n(r.done)} ${n(r.dropped)}`,
+    ),
+  ];
+}
+
+/** What `--json` prints: the object itself, nothing derived a second time. */
+export function statusJson(view: StatusView): string {
+  return JSON.stringify(view, null, 2);
 }

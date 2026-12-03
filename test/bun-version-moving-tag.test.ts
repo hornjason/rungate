@@ -64,6 +64,7 @@ const UNPINNED = "UNPINNED";
 // #2342 added consumer-intake.yml, which runs the published consumer-triage on issue events and daily.
 // #2481 added board-flow.yml, which runs the published board-flow on issue and pull request events.
 // #1046 added ci-reading.yml, which runs the published ci-reading on pull_request_target closed.
+// #3114 added rungate-upgrade.yml, which runs the published scaffold on a pull request that changes the pin (only where package.json pins rungate).
 const GENERATED = [
   "adr-accepted.yml",
   "ai-review-unmeasured.yml",
@@ -78,6 +79,7 @@ const GENERATED = [
   "ci.yml",
   "gates.yml",
   "intake.yml",
+  "rungate-upgrade.yml",
   "specs-placed.yml",
 ] as const;
 
@@ -156,6 +158,9 @@ function fixture(opts: { file?: string; configVersion?: string }): string {
     ) + "\n",
   );
   if (opts.file) writeFileSync(join(root, BUN_VERSION_FILE), `${opts.file}\n`);
+  // A pin on rungate, so the workflow that completes a bump (#3114) is
+  // generated and its bun declaration read with the others.
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture", devDependencies: { rungate: "0.8.49" } }));
   createCiWorkflows(root, []);
   return root;
 }

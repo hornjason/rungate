@@ -12,8 +12,8 @@
  *
  * What it does NOT do, and the tests below say so: it does not drop or soften
  * the finding (a blocking finding blocks exactly as before), and nothing here
- * writes the rule. CRC-A8 stays unticked until a repair lands in a skill, a
- * lint rule or an instruction file.
+ * writes the rule. CRC-A8 is ticked since a block landed in an instruction
+ * file (test/review-repeats-landed.test.ts, #3400).
  *
  * What separates pass from fail: the same payload warns or does not depending
  * only on how many earlier threads carry its class (FR-7, FR-8). A mutant whose
