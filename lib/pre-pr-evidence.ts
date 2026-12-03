@@ -126,6 +126,22 @@ function withoutInlineComments(text: string): string {
   }
 }
 
+/** Where the tag opened at `open` ends: its `>`, outside any quoted attribute value, or -1. */
+function tagEnd(text: string, open: number): number {
+  let quote = "";
+  for (let i = open + 1; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote !== "") {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return -1;
+}
+
 /** The text without its comments and its tags, for what an HTML block still shows. Read, never emitted as HTML. */
 function withoutTags(text: string): string {
   const bare = withoutInlineComments(text);
@@ -133,7 +149,7 @@ function withoutTags(text: string): string {
   let from = 0;
   for (;;) {
     const open = bare.indexOf("<", from);
-    const close = open === -1 ? -1 : bare.indexOf(">", open);
+    const close = open === -1 ? -1 : tagEnd(bare, open);
     if (open === -1 || close === -1) return out + bare.slice(from);
     if (/^<\/?[A-Za-z]/.test(bare.slice(open, open + 3))) {
       out += bare.slice(from, open);
