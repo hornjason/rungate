@@ -16,8 +16,12 @@
  *   reads it: the same readers (`relativeImports`, `runtimeReads`,
  *   `instructionPaths`, `candidatePaths`) feed the walk below. The walk
  *   itself (`closureOf`) is this module's, and `packageClosureViolations` is
- *   run over every shipped set as the second, independent walk: a file
- *   `closureOf` misses is reported there, so neither walk alone is trusted.
+ *   run over every shipped set as a second walk. It is NOT independent in
+ *   what it can see: both walks take their reads from the same readers, so a
+ *   spelling those readers miss (a template-literal `import(...)`, a join
+ *   through `path.join` or a named constant, an interpolated segment) is
+ *   missed by both. The second walk checks the shipped set against the same
+ *   reading; #3517 replaces the readers with a parser that fails closed.
  *
  * `assembledFiles` is what the build step (SC-2835) will copy into a split-out
  * package's tarball. It is the closure itself, so on its own it can only be
