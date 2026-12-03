@@ -116,7 +116,7 @@ export function resolveConflict(
   const all = [...new Set([...(b as FileClaim[]), ...(o as FileClaim[]), ...(t as FileClaim[])].map(e => e.owner))];
   const { claims: merged, conflicts } = mergeClaims(b as FileClaim[], o as FileClaim[], t as FileClaim[], mergedOwners(all));
   if (conflicts.length > 0) {
-    return { status: "refused", reason: `${FILE_CLAIMS_PATH} lists an owner more than once, or both sides changed its entry differently; nothing written — edit ${FILE_CLAIMS_PATH} by hand for ${conflicts.join(", ")}` };
+    return { status: "refused", reason: `${FILE_CLAIMS_PATH} lists an owner more than once where main did not, or both sides changed its entry differently; nothing written — edit ${FILE_CLAIMS_PATH} by hand for ${conflicts.join(", ")}` };
   }
   const bytes = JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: merged }, null, 2) + "\n";
   const back = readFileClaims(bytes, FILE_CLAIMS_PATH);

@@ -247,22 +247,42 @@ function pullsForBranch(slug: string, branch: string): PullState[] | null {
 }
 
 /**
+ * Heads of the pull requests in `state`, or `null` when the tracker was not read in full. A listing
+ * that fills its `limit` may have more behind it, so it is `null` too: the caller only ever drops on
+ * a complete reading.
+ */
+function headsIn(slug: string, state: "open" | "merged"): Set<string> | null {
+  const limit = 2000;
+  const r = spawnSync(
+    "gh",
+    ["pr", "list", "--repo", slug, "--state", state, "--limit", String(limit), "--json", "headRefName"],
+    { encoding: "utf-8" },
+  );
+  if (r.status !== 0) return null;
+  try {
+    const parsed = JSON.parse(r.stdout) as unknown;
+    if (!Array.isArray(parsed) || parsed.length >= limit) return null;
+    return new Set(parsed.map(p => (p as { headRefName?: string }).headRefName ?? ""));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Which of `owners` have a MERGED pull request and no open one (#3596): their claim protects
- * nothing, so `--resolve` drops it. Only a measured reading drops anything: no resolvable
- * repository, or a `gh` lookup that failed, leaves the owner in the file. CLOSED-unmerged does not
- * count, because that branch may still be revived.
+ * nothing, so `--resolve` drops it. Two listings, not one `gh` call per owner: the registry holds
+ * ~170 owners and a lookup is about a second. Only a complete reading drops anything: no resolvable
+ * repository, a failed or truncated listing, leaves every owner in the file. CLOSED-unmerged does
+ * not count, because that branch may still be revived.
  */
 function mergedOwners(project: string, owners: readonly string[]): Set<string> {
-  const merged = new Set<string>();
   const origin = git(project, "remote", "get-url", "origin");
   const slug = origin.ok ? repoSlug(origin.out) : null;
-  if (slug === null) return merged;
-  for (const owner of owners) {
-    const pulls = pullsForBranch(slug, owner);
-    if (pulls === null) continue;
-    if (pulls.some(p => p.state === "MERGED") && !pulls.some(p => p.state === "OPEN")) merged.add(owner);
-  }
-  return merged;
+  if (slug === null) return new Set();
+  const open = headsIn(slug, "open");
+  const merged = open === null ? null : headsIn(slug, "merged");
+  if (open === null || merged === null) return new Set();
+  return new Set(owners.filter(o => merged.has(o) && !open.has(o)));
 }
 
 /**

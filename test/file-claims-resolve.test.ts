@@ -142,17 +142,17 @@ describe("#3408: claim-files --resolve on a real conflicted merge", () => {
     }
   }, 30_000);
 
-  test("#3596: --resolve drops a claim whose branch has a merged pull request, and keeps an unmeasured one", () => {
+  test("#3596: --resolve drops a claim whose branch has a merged pull request, and keeps one that is open, closed-only or merged-and-open", () => {
     const dir = mkdtempSync(join(tmpdir(), "claims-resolve-merged-"));
     const bin = mkdtempSync(join(tmpdir(), "claims-fake-gh-"));
     const g = (...a: string[]) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf-8" });
     const write = (claims: unknown[]) => writeFileSync(join(dir, FILE_CLAIMS_PATH), `${JSON.stringify({ claims }, null, 2)}\n`);
     try {
-      // `--head done` is merged, `--head live` is open, anything else: the lookup fails.
+      // merged: done, both, closedonly is absent; open: live, both. Any other state fails the lookup.
       writeFileSync(join(bin, "gh"), `#!/bin/sh
 case "$*" in
-  *"--head done "*) echo '[{"number":1,"state":"MERGED"}]' ;;
-  *"--head live "*) echo '[{"number":2,"state":"OPEN"}]' ;;
+  *"--state merged"*) echo '[{"headRefName":"done"},{"headRefName":"both"}]' ;;
+  *"--state open"*) echo '[{"headRefName":"live"},{"headRefName":"both"}]' ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
@@ -161,7 +161,7 @@ esac
       g("config", "user.email", "t@t");
       g("config", "user.name", "t");
       mkdirSync(join(dir, "specs"));
-      const base = [c("done", "d"), c("live", "l"), c("blind", "b")];
+      const base = [c("done", "d"), c("live", "l"), c("both", "o"), c("closedonly", "k")];
       write(base);
       g("add", "-A");
       g("commit", "-q", "-m", "base");
@@ -179,7 +179,52 @@ esac
       });
       expect(r.status).toBe(0);
       const owners = JSON.parse(readFileSync(join(dir, FILE_CLAIMS_PATH), "utf-8")).claims.map((e: { owner: string }) => e.owner);
-      expect(owners).toEqual(["live", "blind", "me", "you"]);
+      expect(owners).toEqual(["live", "both", "closedonly", "me", "you"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("#3596: --resolve drops nothing when the tracker listing fails", () => {
+    const dir = mkdtempSync(join(tmpdir(), "claims-resolve-merged-"));
+    const bin = mkdtempSync(join(tmpdir(), "claims-fake-gh-"));
+    const g = (...a: string[]) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf-8" });
+    const write = (claims: unknown[]) => writeFileSync(join(dir, FILE_CLAIMS_PATH), `${JSON.stringify({ claims }, null, 2)}\n`);
+    try {
+      // merged: done, both, closedonly is absent; open: live, both. Any other state fails the lookup.
+      writeFileSync(join(bin, "gh"), `#!/bin/sh
+case "$*" in
+  *"--state merged"*) exit 1 ;;
+  *"--state x"*) echo '[{"headRefName":"done"},{"headRefName":"both"}]' ;;
+  *"--state open"*) echo '[{"headRefName":"live"},{"headRefName":"both"}]' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+      g("init", "-q", "-b", "trunk", ".");
+      g("remote", "add", "origin", "https://github.com/o/r.git");
+      g("config", "user.email", "t@t");
+      g("config", "user.name", "t");
+      mkdirSync(join(dir, "specs"));
+      const base = [c("done", "d"), c("live", "l"), c("both", "o"), c("closedonly", "k")];
+      write(base);
+      g("add", "-A");
+      g("commit", "-q", "-m", "base");
+      g("checkout", "-q", "-b", "other");
+      write([...base, c("you", "y")]);
+      g("commit", "-qam", "you");
+      g("checkout", "-q", "trunk");
+      write([...base, c("me", "m")]);
+      g("commit", "-qam", "me");
+      expect(g("merge", "other").status, "the fixture must conflict").not.toBe(0);
+
+      const r = spawnSync("bun", [script, "--project", dir, "--resolve"], {
+        encoding: "utf-8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      });
+      expect(r.status).toBe(0);
+      const owners = JSON.parse(readFileSync(join(dir, FILE_CLAIMS_PATH), "utf-8")).claims.map((e: { owner: string }) => e.owner);
+      expect(owners).toEqual(["done", "live", "both", "closedonly", "me", "you"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(bin, { recursive: true, force: true });
@@ -206,7 +251,7 @@ esac
       g("commit", "-qam", "o");
       g("merge", "other");
       const r = spawnSync("bun", [script, "--project", dir, "--resolve"], { encoding: "utf-8" });
-      expect(r.stdout).toContain("lists an owner more than once, or both sides changed its entry differently; nothing written");
+      expect(r.stdout).toContain("lists an owner more than once where main did not, or both sides changed its entry differently; nothing written");
       expect(r.status).not.toBe(0);
       expect(readFileSync(join(dir, FILE_CLAIMS_PATH), "utf-8")).toContain("<<<<<<<");
     } finally {
