@@ -947,7 +947,7 @@ export function jobBlocks(text: string): JobBlock[] {
   const out: JobBlock[] = [];
   for (let i = 0; i < jobs.body.length; i++) {
     if (indentOf(jobs.body[i]) !== base) continue;
-    const key = jobs.body[i].trim().match(/^(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1\s*:\s*$/);
+    const key = jobs.body[i].trim().match(/^(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1\s*:\s*(?:#.*)?$/);
     if (!key) continue;
     const block: string[] = [];
     for (let j = i + 1; j < jobs.body.length; j++) {
@@ -1210,6 +1210,11 @@ export function readSecurityPass(root: string): SecurityPassReading {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { present: false, unmeasured: null };
     return { present: false, unmeasured: `${p} could not be read — ${(e as Error).message}` };
+  }
+  // Shape-proof first: a file that names the analysis action anywhere is a pass,
+  // however its jobs are written (flow style, a comment on the key line).
+  if (text.split("\n").some(line => /(^|[\s{,\[])uses\s*:\s*["']?github\/codeql-action\/analyze(@|\/|["'\s,}\]]|$)/.test(line))) {
+    return { present: true, unmeasured: null };
   }
   const blocks = jobBlocks(text);
   // A readable file in which this reader sees no job at all is a reading not

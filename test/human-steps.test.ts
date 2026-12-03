@@ -359,9 +359,9 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
     expect(wantedChecks(["ci.yml"], [{ workflow: "ci.yml", context: "test" }]).get("ci.yml")).toBeNull();
   });
 
-  // CRC-C2, ADR-032 decision 3: the analyze job passes whatever it finds, so
+  // the convergence spec criterion C2, ADR-032 decision 3: the analyze job passes whatever it finds, so
   // the context owed is the CodeQL result check, not the job's own name.
-  test("CRC-C2: a tree with the security pass owes CodeQL, never the analyze job's own name", () => {
+  test("ADR-032: a tree with the security pass owes CodeQL, never the analyze job's own name", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-human-steps-c2-"));
     try {
       const dir = join(root, ".github", "workflows");
@@ -387,7 +387,7 @@ describe("#2161: a reading that cannot be taken is UNMEASURED, never read agains
     }
   });
 
-  test("CRC-C2: an unreadable security-review.yml is UNMEASURED, never read as an absent pass", () => {
+  test("ADR-032: an unreadable security-review.yml is UNMEASURED, never read as an absent pass", () => {
     const root = mkdtempSync(join(tmpdir(), "rg-human-steps-c2u-"));
     try {
       // A directory where the file should be: a read error that is not ENOENT.

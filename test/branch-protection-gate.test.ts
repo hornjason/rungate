@@ -1286,7 +1286,7 @@ describe("#1858: the protection endpoint is read once per run, or not at all", (
 });
 
 /**
- * PROTECT-3 (CRC-C2, ADR-032 decision 3) — a security finding blocks the merge.
+ * PROTECT-3 (the convergence spec criterion C2, ADR-032 decision 3) — a security finding blocks the merge.
  *
  * The `analyze` job passes whatever CodeQL finds; only the `CodeQL` check that
  * code scanning creates from the results can go red. So a tree that generates
@@ -1312,7 +1312,7 @@ jobs:
       - run: echo analyse
 `;
 
-describe("CRC-C2 (security half): PROTECT-3 goes red when CodeQL runs and is not required", () => {
+describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not required", () => {
   const withPass = () =>
     project({
       ".github/workflows/ci.yml": PUSH_CI,
@@ -1383,6 +1383,11 @@ describe("CRC-C2 (security half): PROTECT-3 goes red when CodeQL runs and is not
     // A readable file whose jobs this reader cannot see is a reading not taken.
     const flow = project({ ".github/workflows/security-review.yml": "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n" });
     expect(readSecurityPass(flow).unmeasured).toContain("no job this reader can read");
+    // ...unless it names the analysis action, which no job shape hides.
+    const flowCodeql = project({ ".github/workflows/security-review.yml": "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{uses: github/codeql-action/analyze@abc}]}}\n" });
+    expect(readSecurityPass(flowCodeql)).toEqual({ present: true, unmeasured: null });
+    const commented = project({ ".github/workflows/security-review.yml": SECURITY_REVIEW_YML.replace("analyze:", "analyze: # the CodeQL pass") });
+    expect(readSecurityPass(commented)).toEqual({ present: true, unmeasured: null });
     // A directory where the file should be: a read error that is not ENOENT.
     const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
     const r = readSecurityPass(unreadable);

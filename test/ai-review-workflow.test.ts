@@ -2489,11 +2489,11 @@ function runAuthScript(
 }
 
 // A lower-severity review finding is held by its thread, not by the check
-// (ADR-032 decision 3, the bug-review half of CRC-C2). The proof is a chain
+// (ADR-032 decision 3, the bug-review half of the convergence spec criterion C2). The proof is a chain
 // whose every link is read from the real functions: the check stays green,
 // the finding is still placed as a thread nobody has answered, and the only
 // setting that can refuse the merge for that thread is the one PROTECT-2 reads.
-describe("CRC-C2 (bug-review half): a medium finding with a green check is held by its unanswered thread", () => {
+describe("ADR-032 bug-review half: a medium finding with a green check is held by its unanswered thread", () => {
   const medium = {
     severity: "medium",
     file: "lib/example.ts",
