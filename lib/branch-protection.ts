@@ -94,7 +94,7 @@ import { join } from "path";
 import { createGitHubClient, parseOwnerRepo, type GitHubClient } from "./github";
 import { AI_REVIEW_THREADS_STEP_ID } from "./scaffold/ai-review-step";
 import { resolveConfig } from "./config-loader";
-import { buildSecurityReviewWorkflow, CODEQL_LANGUAGES, CODEQL_RESULT_CHECK, SECURITY_REVIEW_JOB, SECURITY_REVIEW_WORKFLOW_FILE, codeqlEnabled } from "./scaffold/security-review-workflow";
+import { CODEQL_LANGUAGES, CODEQL_RESULT_CHECK, SECURITY_REVIEW_JOB, SECURITY_REVIEW_WORKFLOW_FILE, codeqlEnabled, maskSecurityReview, GENERATED_SECURITY_REVIEW_SHAPE } from "./scaffold/security-review-workflow";
 import { originSlug } from "./verified-push";
 
 // ── Facts ───────────────────────────────────────────────
@@ -1196,16 +1196,6 @@ export interface SecurityPassReading {
   unmeasured: string | null;
 }
 
-/** security-review.yml with the consumer-chosen values masked, for an exact comparison with the generator. */
-function securityShape(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .filter(l => !/^# generated-sha: [0-9a-f]+\s*$/.test(l) && !/^ {6}- "/.test(l))
-    .map(l => l.trimEnd().replace(/^( {4}runs-on:).*$/, "$1 X").replace(/^(\s*- uses: [^@\s]+)@\S+(\s+#.*)?$/, "$1@X"))
-    .join("\n")
-    .replace(/\n+$/, "");
-}
-
 /**
  * The spellings of `security-review.yml` this reader knows: the generated file
  * (lib/scaffold/security-review-workflow.ts). It is a line-level recognition,
@@ -1248,7 +1238,7 @@ export function unrecognisedSecurityWorkflow(text: string): string | null {
   // The line-level checks above name WHY; this one is the backstop for every fact they do not
   // enumerate (a `with:` input, a permissions line): the file must equal the generator's output
   // once the three consumer-chosen values (runner, push branches, pinned action refs) are masked.
-  if (!missing.length && !forbidden.length && securityShape(text) !== securityShape(buildSecurityReviewWorkflow({ runsOn: '"x"', branches: ["x"], checkout: "actions/checkout@x", init: "github/codeql-action/init@x", analyze: "github/codeql-action/analyze@x" }))) {
+  if (!missing.length && !forbidden.length && maskSecurityReview(text) !== GENERATED_SECURITY_REVIEW_SHAPE) {
     missing.push("the generated file's exact text apart from the runner, push branches and pinned action versions (an input, permission or step was edited)");
   }
   const problems = [
