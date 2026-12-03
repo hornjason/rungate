@@ -713,7 +713,7 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
   test("an excluded case with no draws is named by the zero-draw rule too (#3526)", () => {
     const history = withLater(block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]));
     const last = history.at(-1)!;
-    last.excluded.push({ block: "emptyReadings", subject: SG, why: "no draws", draws: 0, quiet: 0, fired: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] });
+    last.excluded.push({ block: "emptyReadings", subject: SG, why: "no draws", draws: 0, quiet: 0, fired: 0, uncounted: 0, unmeasured: 0, unread: 0, harmful: 0, harmUnmeasured: 0, harm: [] });
     const reading = readCleanPrHistory(history);
     expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
     expect(reading.detail.join("\n")).toContain(`2026-11-29 excludes emptyReadings/${SG}: 0 draws, so nothing was measured`);
@@ -993,6 +993,14 @@ describe("#3518: an uncounted draw leaves the tally only when it is QUIET, with 
   test("hole 2, first entry: an all-uncounted case is UNMEASURED there too, never FIRST", () => {
     const h = historyOf({ takenOn: "2026-11-29", draws: { [SLR]: n(2, uncounted(quiet)), [WSW]: n(2, quiet) } });
     expect(readCleanPrHistory(h)).toMatchObject({ verdict: "UNMEASURED", passed: false });
+  });
+
+  test("review of #3522: an excluded case whose every draw is uncounted is harmless and not listed (ADR-044 Decision 4)", () => {
+    const later = block("2026-11-29", [{ subject: SLR, draws: n(2, quiet) }, { subject: WSW, draws: n(2, quiet) }]);
+    const other = block("2026-11-29", [{ subject: SG, draws: n(2, uncounted(quiet)) }]);
+    const plan: CleanPrPlannedScore = { ...citeAll("laterReadings", later), excluded: [{ block: "otherReadings", subject: SG, why: "a retry" }] };
+    const reading = readCleanPrHistory(withLater(later, plan, { otherReadings: other }));
+    expect(reading.detail.join("\n")).not.toContain("0 draws, so nothing was measured");
   });
 
   test("hole 3: a FIRED draw banked uncounted in an excluded case is still refused", () => {

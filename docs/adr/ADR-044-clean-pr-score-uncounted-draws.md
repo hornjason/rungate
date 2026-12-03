@@ -30,7 +30,7 @@ updated: 2026-12-03
 
 ## Not decided here
 
-- A cited or excluded case whose `draws` list is empty: it predates this ADR, two existing tests pin its reading, and it is filed as #3526 together with the zero-draw edges of #3492. This ADR settles only what `counted: false` does.
+- A cited or excluded case whose `draws` list is empty (#3526): decided and merged on main apart from this ADR (a case with no draw measures nothing and is listed). This ADR adds one exception to it: an excluded case whose every draw is banked uncounted is harmless and is not listed (Decision 4).
 - Whether the control floor (#2586) should read the same rule: it already leaves uncounted draws out of its own sum, and this ADR does not touch it.
 - #3394's tenth readings, which hold two uncounted draws in `described-defect/clean`: they read under this rule when they land, and a FIRED one among them counts.
 

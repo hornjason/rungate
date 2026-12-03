@@ -562,7 +562,9 @@ function unreadDraws(scores: CleanPrScore[]): string[] {
       else if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
     }
     for (const e of score.excluded) {
-      if (e.draws === 0) empty(score.takenOn, "excludes", e);
+      // ADR-044 Decision 4: an excluded case whose every draw is banked uncounted is harmless, and is not listed.
+      if (e.draws === 0 && !(e.uncounted > 0)) empty(score.takenOn, "excludes", e);
+      else if (e.draws === 0) continue;
       else if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no finding`);
     }
   }
