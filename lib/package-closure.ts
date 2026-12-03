@@ -702,9 +702,7 @@ export function reachOf(source: string): Reach {
       const obj = node(callee?.object);
       const method = node(callee?.property);
       hit = callee?.type === "MemberExpression" && !!obj && !isAnchorRef(obj) && anchorDerived(obj) &&
-        !(method?.type === "Identifier" && PREDICATES.has(String(method.name))) &&
-        // `path.join(...)` itself has an Identifier object that is not a location.
-        obj.type !== "CallExpression";
+        !(method?.type === "Identifier" && PREDICATES.has(String(method.name)));
     }
     if (hit) {
       const t = text(n);

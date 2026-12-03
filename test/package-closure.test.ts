@@ -1067,6 +1067,7 @@ describe("#3517 round 2: a name that can hold the module directory is the direct
     ["the root idiom in a template", 'readFileSync(`${join(__dirname, "..")}/config/x.json`);'],
     ["a += on a join result", 'let p = join(__dirname, "lib"); p += "/../config/m.json"; readFileSync(p);'],
     ["a += on a raw anchor alias", 'let p = __dirname; p += "/../../secret.txt"; readFileSync(p);'],
+    ["a method on a join result", 'readFileSync(join(__dirname, "lib").concat("/../config/m.json"));'],
     ["a concat on an alias", 'let p = import.meta.dir; readFileSync(p.concat("/../config/m.json"));'],
     ["a join with a literal prefix, then a suffix glued on", 'readFileSync(join(import.meta.dir, "lib") + "/../config/m.json");'],
     ["a name holding a join result, then a suffix glued on", 'const root = join(import.meta.dir, ".."); readFileSync(root + "/config/m.json");'],
