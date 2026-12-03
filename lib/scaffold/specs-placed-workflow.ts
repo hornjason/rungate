@@ -248,7 +248,7 @@ on:
   # When the board needs the engine and nothing can merge, no push touches
   # specs/ and the engine never runs. A dispatch runs everything: where a merge
   # gate and a did-specs-change question exist, they ask only a workflow_run.
-  # The job refuses a dispatch from any ref but main, as the push trigger does.
+  # A dispatch from any ref but main goes red at its first step, as the push trigger is main-only.
   workflow_dispatch:${mergeTrigger}
 
 permissions:
@@ -262,14 +262,22 @@ permissions:
 # behind the running one, and a cancelled adr-accepted run is a plan that is
 # never placed. The wait step below keeps the two from writing at once.
 concurrency:
-  group: ${SPECS_PLACED_GROUP}
+  # A refused off-main dispatch gets its own group, so it cannot cancel main's pending run.
+  group: ${SPECS_PLACED_GROUP}${'${{ github.event_name == \'workflow_dispatch\' && github.ref != \'refs/heads/main\' && format(\'-{0}\', github.ref) || \'\' }}'}
   cancel-in-progress: false
 
 jobs:
   ${SPECS_PLACED_JOB}:
-    if: \${{ github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
     runs-on: ${opts.runsOn}
-    steps:${gateStep}${mergeName === null ? "" : `${earlyCheckout}\n${setupBun}\n`}${specsStep}
+    steps:
+      # Red, never skipped: a skipped job reads as success. Every later step needs
+      # an earlier one to have succeeded or reads steps.families.outputs, which a
+      # skipped step leaves empty, so nothing below runs after this fails.
+      - name: Refuse a hand start from any ref but main
+        if: \${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::specs-placed runs from main only; this was started from $GITHUB_REF"
+          exit 1${gateStep}${mergeName === null ? "" : `${earlyCheckout}\n${setupBun}\n`}${specsStep}
       - name: Wait for an earlier ADR placement to finish${stepIf}
         env:
           GH_TOKEN: \${{ github.token }}
