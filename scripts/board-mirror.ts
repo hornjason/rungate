@@ -647,6 +647,21 @@ const USAGE = `rungate board-mirror --project <node-id> [--spec <spec.md>] [--fi
   --json     the whole reading.`;
 
 /** Status names this command is allowed to write, and what it may overwrite. */
+/**
+ * Whether a board card may be promoted to, or hold files in, Ready by this
+ * run: only under `--ready` with a `--repo`, and only when the card's own
+ * repository (GitHub's canonical casing) equals `--repo` as typed in any case
+ * (#3283). Exported so a test can feed it a foreign card instead of reading
+ * the source as text.
+ */
+export function isOurs(
+  item: { repository?: string | null },
+  repo: { owner: string; name: string } | null,
+  ready: boolean,
+): boolean {
+  return repo === null || !ready || item.repository?.toLowerCase() === `${repo.owner}/${repo.name}`.toLowerCase();
+}
+
 export const READY = "Ready";
 export const BACKLOG = "Backlog";
 export const MAY_OVERWRITE: readonly string[] = ["", BACKLOG, READY];
@@ -973,7 +988,7 @@ export async function main(argv: string[]): Promise<number> {
   // A Ready promotion needs its files read from --repo's issues, so a card
   // from another repository (or one whose repository was not read) is never
   // promoted by number (#3283, ai-review rounds 4-5).
-  const ours = (i: Item) => repo === null || !values.ready || i.repository?.toLowerCase() === `${repo.owner}/${repo.name}`.toLowerCase();
+  const ours = (i: Item) => isOurs(i, repo, values.ready === true);
   const mayWrite = (c: { item: Item; to: string }) =>
     MAY_OVERWRITE.includes(c.item.status) && c.item.assignees === 0 && (c.to !== READY || ours(c.item));
   const eligible = readyChanges.filter(mayWrite);

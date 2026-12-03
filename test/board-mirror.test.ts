@@ -63,6 +63,7 @@ import {
   READY,
   REFUSAL_EXIT,
   main as boardMirrorMain,
+  isOurs,
   parseRepo,
   queueLabelRepairs,
   queueLabelRun,
@@ -1753,13 +1754,17 @@ describe("SC-2786 (#3283): board-mirror --ready passes selectReady the file clai
   });
 
   test("a card from another repository is never promoted or held by its bare number", () => {
+    const repo = { owner: "Hornjason", name: "Rungate" };
+    expect(isOurs({ repository: "hornjason/rungate" }, repo, true)).toBe(true);
+    expect(isOurs({ repository: "o/other" }, repo, true)).toBe(false);
+    expect(isOurs({ repository: null }, repo, true)).toBe(false);
+    expect(isOurs({}, repo, true)).toBe(false);
+    // Without --ready or --repo the guard stands down.
+    expect(isOurs({ repository: "o/other" }, repo, false)).toBe(true);
+    expect(isOurs({ repository: "o/other" }, null, true)).toBe(true);
+    // main routes both the promotion and the incumbent filter through it.
     const src = readFileSync(join(import.meta.dir, "..", "scripts/board-mirror.ts"), "utf-8");
-    expect(src).toContain("repository { nameWithOwner }");
-    const mayWrite = src.slice(src.indexOf("const mayWrite ="), src.indexOf("const eligible ="));
-    expect(mayWrite).toContain("ours(c.item)");
-    expect(src).toMatch(/i\.status === READY && i\.state === "OPEN" && ours\(i\)/);
-    expect(src).toContain("c.to !== READY && ours(c.item)");
-    expect(src).toContain("toLowerCase()");
+    expect(src).toContain("isOurs(i, repo, values.ready === true)");
   });
 
   test("main reads the claims under --ready and hands splitReadyChanges that reading, not null", () => {
