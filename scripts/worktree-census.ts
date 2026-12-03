@@ -18,7 +18,8 @@
  *      or (#3407) every path the branch changed holds the same content on
  *      origin/main (ON_MAIN, read in lib/worktree-landed.ts)
  *   2. `git status --porcelain` was read and was empty, and no ignored file
- *      other than `node_modules` is there (`git worktree remove` deletes those)
+ *      other than `node_modules` or `.rungate/` is there (`git worktree remove`
+ *      deletes those)
  *   3. no process holds a file under it
  *   4. nothing under it has been modified inside a declared age
  *
