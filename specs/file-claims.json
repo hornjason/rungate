@@ -1520,6 +1520,14 @@
         "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
       ],
       "issue": 3524
+    },
+    {
+      "owner": "w/3526-rg-w215",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts"
+      ],
+      "issue": 3526
     }
   ]
 }
