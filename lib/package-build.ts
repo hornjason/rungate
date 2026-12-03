@@ -61,7 +61,7 @@ const packageOfSpecifier = (spec: string): string => (spec.startsWith("@") ? spe
 export function bareSpecifiers(source: string): string[] {
   const out = new Set<string>();
   // Comments out: prose such as "import ... nothing" is not an import.
-  const re = /(?:\bfrom\s+|\bimport\s*\(\s*|^\s*import\s+|\brequire\s*\(\s*)(["'])([^"'\n]+)\1/gm;
+  const re = /(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s*|\brequire\s*\(\s*)(["'])([^"'\n]+)\1/gm;
   for (const m of stripJsComments(source).matchAll(re)) {
     const spec = m[2];
     if (spec.startsWith(".") || spec.startsWith("/")) continue;
@@ -146,6 +146,16 @@ export function refuseUnsafeOutDir(root: string, outDir: string): void {
   const containsRoot = rel === "" || (!rel.startsWith("..") && !rel.startsWith("/"));
   if (containsRoot || out === resolve(homedir()) || out === resolve("/")) {
     throw new Error(`package-build: refusing to empty ${out}: it is, or contains, the checkout or a home or root directory`);
+  }
+  // A directory that already holds something is emptied only if an earlier build made it: anything else may be tracked source.
+  if (existsSync(out) && readdirSync(out).length > 0) {
+    let built = false;
+    try {
+      built = String(JSON.parse(readFileSync(join(out, "package.json"), "utf-8")).description ?? "").includes("built from config/package-boundaries.json");
+    } catch {
+      built = false;
+    }
+    if (!built) throw new Error(`package-build: refusing to empty ${out}: it is not empty and no earlier build made it`);
   }
 }
 

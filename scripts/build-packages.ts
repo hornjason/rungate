@@ -18,6 +18,8 @@ const ROOT = resolve(import.meta.dir, "..");
 
 function main(argv: string[]): number {
   const flag = (name: string): string | undefined => {
+    const eq = argv.find(a => a.startsWith(`${name}=`));
+    if (eq !== undefined) return eq.slice(name.length + 1);
     const i = argv.indexOf(name);
     const value = i >= 0 ? argv[i + 1] : undefined;
     // `--out --name x` must not take `--name` as the directory.
@@ -27,7 +29,7 @@ function main(argv: string[]): number {
     for (const pkg of Object.keys(readBoundaryTable(ROOT).packages)) if (pkg !== CORE_PACKAGE) console.log(pkg);
     return 0;
   }
-  if (argv.includes("--name") && flag("--name") === undefined) {
+  if ((argv.includes("--name") || argv.some(a => a.startsWith("--name="))) && !flag("--name")) {
     console.error("build-packages: --name needs a value");
     return 2;
   }

@@ -71,6 +71,10 @@ describe("bareSpecifiers", () => {
     ].join("\n");
     expect(bareSpecifiers(src)).toEqual(["@octokit/rest", "acorn", "zod"]);
   });
+
+  test("reads an import written without whitespace", () => {
+    expect(bareSpecifiers('import{parse}from"yaml";')).toEqual(["yaml"]);
+  });
 });
 
 describe("buildPackage", () => {
@@ -116,6 +120,7 @@ describe("buildPackage", () => {
   test("empties the output directory first, so a stale file cannot ship", () => {
     const root = miniRepo();
     const o = out();
+    buildPackage(root, TABLE, "p", o);
     writeFileSync(join(o, "stale.ts"), "export {};\n");
     buildPackage(root, TABLE, "p", o);
     expect(existsSync(join(o, "stale.ts"))).toBe(false);
@@ -131,6 +136,19 @@ describe("the output directory is emptied, so it is checked first", () => {
     expect(() => refuseUnsafeOutDir(root, join(root, "dist/p"))).not.toThrow();
     expect(() => buildPackage(root, TABLE, "p", root)).toThrow(/refusing to empty/);
     expect(existsSync(join(root, "scripts/x.ts"))).toBe(true);
+  });
+
+  test("a non-empty directory inside the checkout that no build made is refused, and survives", () => {
+    const root = miniRepo();
+    expect(() => buildPackage(root, TABLE, "p", join(root, "scripts"))).toThrow(/no earlier build made it/);
+    expect(existsSync(join(root, "scripts/x.ts"))).toBe(true);
+  });
+
+  test("the script reads --name=<value> as it reads --name <value>", () => {
+    const o = join(mkdtempSync(join(tmpdir(), "bp-name-")), "o");
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../scripts/build-packages.ts"), "--package", "worktrees", `--out=${o}`, "--name=@acme/worktrees"], { stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode).toBe(0);
+    expect(JSON.parse(readFileSync(join(o, "package.json"), "utf-8")).name).toBe("@acme/worktrees");
   });
 
   test("a name that is not an npm name is refused", () => {
