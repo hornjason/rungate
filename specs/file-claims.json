@@ -1420,6 +1420,15 @@
       "issue": 3408
     },
     {
+      "owner": "w/3464-rg-w174",
+      "paths": [
+        "lib/work-status.ts",
+        "scripts/work-status.ts",
+        "test/work-status-json.test.ts"
+      ],
+      "issue": 3464
+    },
+    {
       "owner": "w/3494-rg-w180",
       "paths": [
         "test/ai-review-workflow-size.test.ts",
