@@ -458,7 +458,14 @@ export function buildCleanPrHistory(
         refuse(`${at} cites ${first.block}, answer key ${first.answerKeyLeak}, and ${c.block}, answer key ${c.answerKeyLeak}. One score is one reading, and it either could see the answer key or it could not.`);
       }
     }
-    const cites = cited.map(([c, s]) => ({ block: c.block, subject: c.subject, ...tallyCase(s, c) }));
+    // ADR-044: the floor is per SUBJECT, summed over every case the score cites, so the guard reads the subject:
+    // one FIRED draw in any of its cited cases keeps every uncounted QUIET draw of the others in the tally.
+    const firedSubjects = new Set(cited.filter(([c, s]) => tallyDraws(s, c, true).fired > 0).map(([c]) => c.subject));
+    const cites = cited.map(([c, s]) => ({
+      block: c.block,
+      subject: c.subject,
+      ...(firedSubjects.has(c.subject) ? tallyDraws(s, c, false) : tallyDraws(s, c, true)),
+    }));
     const excluded = planned.excluded.map(ex => {
       if (ex.why.trim() === "") refuse(`${at} excludes ${ex.block}/${ex.subject} without saying why.`);
       const [c, s] = clean(at, "excludes", ex);

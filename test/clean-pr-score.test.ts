@@ -996,6 +996,21 @@ describe("#3518: an uncounted draw leaves the tally only when it is QUIET, with 
     expect(readCleanPrHistory(h)).toMatchObject({ verdict: "REGRESSION", passed: false });
   });
 
+  test("review of #3518, round 1: the guard reads the SUBJECT, so a fired-free sibling case cannot raise the floor", () => {
+    // Case A fired once; case B (same subject, same score) is QUIET with uncounted draws. Both stay in the tally:
+    // the floor is the subject's rate over every cited case, and B's flag would shrink its denominator.
+    const a = block("2026-11-29", [{ subject: SLR, draws: [fired(SLR), quiet, quiet] }, { subject: WSW, draws: n(2, quiet) }]);
+    const b = block("2026-11-29", [{ subject: SLR, draws: [quiet, ...n(4, uncounted(quiet))] }]);
+    const plan: CleanPrPlannedScore = {
+      cites: [...citeAll("laterReadings", a).cites, { block: "otherReadings", subject: SLR }],
+      excluded: [],
+    };
+    const score = withLater(a, plan, { otherReadings: b }).at(-1)!;
+    const slr = score.subjects.find(s => s.subject === SLR)!;
+    expect([slr.draws, slr.fired]).toEqual([8, 1]);
+    expect(score.cites.filter(c => c.subject === SLR).map(c => c.uncounted)).toEqual([0, 0]);
+  });
+
   test("an UNMEASURED draw banked uncounted stays in the tally, so the unread rule still reads it", () => {
     const h = historyOf({ takenOn: "2026-11-28", draws: { [SLR]: n(2, quiet) } }, { takenOn: "2026-11-29", draws: { [SLR]: [quiet, quiet, uncounted(unread)] } });
     const reading = readCleanPrHistory(h);
