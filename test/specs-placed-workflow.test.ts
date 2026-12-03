@@ -471,7 +471,10 @@ describe("#2862: a merge made by automation runs specs-placed.yml too", () => {
     expect(String(steps.find(s => s.id === "specs").if)).toContain("github.event_name == 'workflow_run'");
     for (const s of steps.filter(x => /Wait for an earlier|Which specs are on the board/.test(`${x.name}`))) {
       expect(String(s.if)).toContain("!= 'false'");
-      expect(String(s.if)).not.toMatch(/event_name == 'workflow_run'\s*(&&|\)|$)/);
+    }
+    // No step but the two questions may name an event at all, in any position.
+    for (const s of steps.filter(x => x.id !== "merged" && x.id !== "specs" && x.if !== undefined)) {
+      expect(String(s.if), String(s.name ?? s.uses)).not.toContain("event_name");
     }
   });
 
