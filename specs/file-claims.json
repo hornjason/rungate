@@ -1533,14 +1533,11 @@
       "issue": 3526
     },
     {
-      "owner": "w/3518-rg-w192",
+      "owner": "w/3524-rg-w220",
       "paths": [
-        "evals/ai-review-control/clean-pr-score.ts",
-        "test/clean-pr-score.test.ts",
-        "evals/ai-review-control/baselines/clean-pr-scores.json",
-        "docs/adr/ADR-044-clean-pr-score-uncounted-draws.md"
+        "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
       ],
-      "issue": 3518
+      "issue": 3524
     },
     {
       "owner": "w/3078-rg-w221",
@@ -1611,6 +1608,26 @@
       "issue": 3517
     },
     {
+      "owner": "w/3421-rg-w214",
+      "paths": [
+        ".github/workflows/release-rehearsal.yml",
+        "docs/guides/RELEASING.md",
+        "test/release-guard.test.ts",
+        "test/bun-version-agreement.test.ts"
+      ],
+      "issue": 3421
+    },
+    {
+      "owner": "w/3518-rg-w192",
+      "paths": [
+        "evals/ai-review-control/clean-pr-score.ts",
+        "test/clean-pr-score.test.ts",
+        "evals/ai-review-control/baselines/clean-pr-scores.json",
+        "docs/adr/ADR-044-clean-pr-score-uncounted-draws.md"
+      ],
+      "issue": 3518
+    },
+    {
       "owner": "w/3506-rg-w233",
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
@@ -1618,13 +1635,6 @@
         ".github/workflows/deprecate-probe.yml"
       ],
       "issue": 3506
-    },
-    {
-      "owner": "w/3524-rg-w220",
-      "paths": [
-        "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
-      ],
-      "issue": 3524
     },
     {
       "owner": "w/3492-rg-w186",
@@ -1638,14 +1648,15 @@
       "issue": 3492
     },
     {
-      "owner": "w/3421-rg-w214",
+      "owner": "w/3283-rg-w150",
       "paths": [
-        ".github/workflows/release-rehearsal.yml",
-        "docs/guides/RELEASING.md",
-        "test/release-guard.test.ts",
-        "test/bun-version-agreement.test.ts"
+        "scripts/board-mirror.ts",
+        "scripts/board-ready.ts",
+        "test/board-mirror.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/helpers/fake-github.ts"
       ],
-      "issue": 3421
+      "issue": 3283
     }
   ]
 }
