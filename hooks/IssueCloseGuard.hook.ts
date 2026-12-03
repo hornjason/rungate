@@ -94,7 +94,6 @@ async function main() {
     );
   }
   const repo = target.repo;
-
   const wf = findWorkflowState(issueNum);
   if (!wf) {
     // #140: the labels are the only evidence left here, and FAILING to read
