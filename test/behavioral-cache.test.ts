@@ -250,7 +250,11 @@ describe("behavioral-cache: lookup table structure", () => {
     // split's behavioural claims, each proved from the issue the ADR's plan
     // places, and the ceiling stays what is left. Decided by default; reply
     // on #3071 to reverse (drop the tag instead, as #2898 did).
-    expect(untestable).toBeLessThanOrEqual(25);
+    // 25 → 28 with ADR-042 (#3434): SC-2839..SC-2841 are the live-board split's
+    // behavioural claims, each proved from the issue the ADR's Decomposition
+    // names, and the ceiling stays what is left. Decided by default; reply on
+    // #3434 to reverse (drop the tag instead, as #2898 did).
+    expect(untestable).toBeLessThanOrEqual(28);
   });
 });
 

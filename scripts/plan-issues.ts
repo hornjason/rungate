@@ -49,6 +49,11 @@ import {
   adrPlacement,
   parseDecompositionPlan,
   planDecomposition,
+  readPlannedIssue,
+  filesSectionItems,
+  rewriteFilesSection,
+  sameFileSet,
+  trustedAuthored,
 } from "../lib/issue-decomposition";
 import type { DecompositionRow, LiveTracker } from "../lib/issue-decomposition";
 import { readQueueLabel } from "../lib/config-readers";
@@ -206,6 +211,12 @@ const USAGE = `rungate plan-issues (--repair | --decompose) <plan.md> --repo <ow
   --decompose  a decomposition plan — step 4 of ADR-003. A table of
                | Criterion | Outcome | Files | Milestone | Blocked by |
                where one row is one issue proving one criterion.
+  --was <plan.md>
+               with --decompose: the plan as it was before this edit. An open
+               issue's Files list is rewritten only for a row this edit
+               amended (#3488); without it the previous commit that touched
+               the plan is read, and a plan whose earlier text cannot be
+               read rewrites nothing and says so.
   --repo       owner/name. Defaults to $GITHUB_REPOSITORY.
   --write      apply it. Without this nothing is mutated.
   --json       the whole reading.
@@ -280,6 +291,21 @@ export interface DecomposeGitHub {
    * the map; any other failed read throws, and the run refuses UNMEASURED.
    */
   issueStates: (repo: string, numbers: readonly number[]) => Promise<Map<number, "open" | "closed">>;
+  /**
+   * #3488: the body of one open issue, or null when it has none. Optional so a
+   * stub that predates it still types; the live tracker implements both, and a
+   * test binds that. Without it the Files list of an issue a row already has
+   * is not compared.
+   */
+  issueBody?: (repo: string, issue: number) => Promise<string | null>;
+  /** #3488: replace one issue's body. Only ever given a body `rewriteFilesSection` produced. */
+  setBody?: (repo: string, issue: number, body: string) => Promise<void>;
+  /**
+   * #3488 review: whether the issue's author is one `trustedAuthored` trusts.
+   * The planned-footer reading is text only, so a body is rewritten only when
+   * this says true. Absent (a stub) means no author check.
+   */
+  issueTrusted?: (repo: string, issue: number) => Promise<boolean>;
 }
 
 function issueTitles(repo: string, state: "open" | "closed"): Map<string, number> {
@@ -321,7 +347,7 @@ export function issueTitleMap(out: string, state: "open" | "closed"): Map<string
   return map;
 }
 
-const LIVE_DECOMPOSE: DecomposeGitHub = {
+export const LIVE_DECOMPOSE: DecomposeGitHub = {
   /**
    * Every open issue, PAGINATED.
    *
@@ -411,6 +437,30 @@ const LIVE_DECOMPOSE: DecomposeGitHub = {
       out.set(n, state === "closed" ? "closed" : "open");
     }
     return out;
+  },
+  issueBody: async (repo, issue) => {
+    const raw = gh([
+      // single resource: one issue by its number, not a list — there is no second page.
+      "api",
+      `repos/${repo}/issues/${issue}`,
+      "--jq",
+      ".body | @json",
+    ]);
+    return JSON.parse(raw.trim()) as string | null;
+  },
+  setBody: async (repo, issue, body) => {
+    gh(["issue", "edit", String(issue), "--repo", repo, "--body-file", "-"], body);
+  },
+  issueTrusted: async (repo, issue) => {
+    const raw = gh([
+      // single resource: one issue by its number, not a list — there is no second page.
+      "api",
+      `repos/${repo}/issues/${issue}`,
+      "--jq",
+      "[.author_association, .user.login, .user.type, .body] | @json",
+    ]);
+    const [association, login, type, body] = JSON.parse(raw.trim()) as [string, string, string, string | null];
+    return trustedAuthored({ association, login, type, body });
   },
   addBlockedBy: async (repo, blocked, blocker) => {
     // REST, not `issue edit --add-blocked-by`, which an older runner's gh lacks (#2345).
@@ -577,6 +627,144 @@ export function plannedParse(rows: readonly DecompositionRow[], planLabel: strin
   };
 }
 
+/** #3488: which rows this edit amended, or why that is not known. */
+export type AmendedFiles = { kind: "known"; outcomes: Set<string>; previous?: Map<string, string[]> } | { kind: "unmeasured"; why: string };
+
+/**
+ * The outcomes whose Files cell the edit under reading changed, whatever
+ * else changed with it (a narrower reading than `adrPlacement`'s `amended`). `wasPath` is the plan before the edit;
+ * absent, the commit before the last one that touched the plan is read. A
+ * plan with no earlier commit has nothing amended.
+ */
+export function amendedFiles(root: string, planPath: string, wasPath: string | undefined): AmendedFiles {
+  let after: string;
+  let before: string | null;
+  try {
+    after = readFileSync(planPath, "utf-8");
+    if (wasPath !== undefined) {
+      before = readFileSync(wasPath, "utf-8");
+    } else {
+      const git = (...args: string[]) => spawnSync("git", ["-C", root, ...args], { encoding: "utf-8" });
+      const rel = relative(root, planPath);
+      const log = git("log", "--format=%H", "-n", "2", "--", rel);
+      if (log.status !== 0) return { kind: "unmeasured", why: log.stderr.trim() || "git log failed" };
+      const shas = log.stdout.split("\n").filter(l => l !== "");
+      const earlier = shas[1];
+      if (earlier === undefined) return { kind: "known", outcomes: new Set() };
+      const shown = git("show", `${earlier}:${rel}`);
+      if (shown.status !== 0) return { kind: "unmeasured", why: shown.stderr.trim() || "git show failed" };
+      before = shown.stdout;
+    }
+  } catch (e) {
+    return { kind: "unmeasured", why: (e as Error).message };
+  }
+  // A row whose Files cell changed together with its milestone or edges is
+  // amended too: only the Files cell decides whether the list moves.
+  if (before === null) return { kind: "known", outcomes: new Set() };
+  const earlier = new Map(parseDecompositionPlan(before).rows.map(r => [r.outcome, r]));
+  const outcomes = new Set<string>();
+  const previous = new Map<string, string[]>();
+  for (const r of parseDecompositionPlan(after).rows) {
+    const was = earlier.get(r.outcome);
+    if (was !== undefined && !sameFileSet(was.files, r.files)) {
+      outcomes.add(r.outcome);
+      previous.set(r.outcome, [...was.files]);
+    }
+  }
+  return { kind: "known", outcomes, previous };
+}
+
+/** #3488: what the Files pass did for one open issue whose row has a different list. */
+export type FilesRewrite =
+  | { issue: number; kind: "rewritten" | "would-rewrite"; was: string[]; now: string[] }
+  | { issue: number; kind: "not-rewritten"; why: string };
+
+/**
+ * For each row whose issue is open, compare the issue's "Files this will
+ * change" with the row's, as sets of the section's own list items (root files
+ * included; a path named in another section does not count). A difference is written when the body is one `decompose` filed
+ * and has a Files section, and named when it is not: a hand-written issue's
+ * list is its author's. A read or write that fails is a failure, never a
+ * quiet skip. Without `issueBody` (a stub) nothing is compared.
+ */
+async function alignFiles(
+  actions: readonly { kind: string; row: DecompositionRow; number?: number }[],
+  repo: string,
+  write: boolean,
+  api: DecomposeGitHub,
+  planLabel: string,
+  amended: AmendedFiles,
+): Promise<{ entries: FilesRewrite[]; failed: string[] }> {
+  const entries: FilesRewrite[] = [];
+  const failed: string[] = [];
+  if (api.issueBody === undefined) return { entries, failed };
+  for (const a of actions) {
+    if (a.kind !== "exists" || a.number === undefined) continue;
+    const issue = a.number;
+    // Only a row whose Files cell THIS edit changed moves its issue's list. A
+    // body that merely differs from its row is a maintainer's hand-edit, and
+    // reading intent out of free text is what rounds 5-8 of #3560 kept
+    // getting wrong.
+    if (amended.kind === "unmeasured") {
+      entries.push({ issue, kind: "not-rewritten", why: `the plan's earlier text could not be read (${amended.why}), so no row is known to be amended and its list is left as it is` });
+      continue;
+    }
+    const rowAmended = amended.outcomes.has(a.row.outcome);
+    try {
+      const body = (await api.issueBody(repo, issue)) ?? "";
+      const now = a.row.files;
+      const items = filesSectionItems(body);
+      const was = items ?? [];
+      if (sameFileSet(was, now)) continue;
+      if (!rowAmended) {
+        // Said, not skipped: a list that differs from its row and was not
+        // moved by this edit is a hand-edit, or an amendment an earlier run
+        // failed to write. Either way a run that prints nothing reads clean.
+        entries.push({ issue, kind: "not-rewritten", why: "this edit did not change its row's Files cell, so its list is left as it is (`board-conformance` files-drift reports the difference)" });
+        continue;
+      }
+      // An issue whose list is neither the row's old list nor its new one was
+      // moved by a person, or already rewritten and edited since: a re-run on
+      // the same commit must not take that edit back out.
+      const prior = amended.previous?.get(a.row.outcome);
+      if (prior !== undefined && !sameFileSet(was, prior)) {
+        entries.push({ issue, kind: "not-rewritten", why: "its list is neither the row's earlier list nor its new one, so a person edited it after the last write and it is left as it is (`board-conformance` files-drift reports the difference)" });
+        continue;
+      }
+      const planned = readPlannedIssue(body);
+      if (planned.kind === "planned-row-unread") {
+        entries.push({ issue, kind: "not-rewritten", why: `its plan footer is there but the body's template cannot be read (${planned.why}), so its Files list is left as it is` });
+        continue;
+      }
+      if (planned.kind !== "planned") {
+        entries.push({ issue, kind: "not-rewritten", why: "its body is not one `decompose` filed, so its file list is its author's" });
+        continue;
+      }
+      if (api.issueTrusted !== undefined && !(await api.issueTrusted(repo, issue))) {
+        entries.push({ issue, kind: "not-rewritten", why: "its author is not one this repository trusts, so its file list is its author's" });
+        continue;
+      }
+      if (planned.plan !== planLabel) {
+        entries.push({ issue, kind: "not-rewritten", why: `it was filed from ${planned.plan}, not ${planLabel}, so this plan's row is not the one that placed it` });
+        continue;
+      }
+      const next = rewriteFilesSection(body, a.row.files);
+      if (next === null) {
+        entries.push({ issue, kind: "not-rewritten", why: 'its body has no "Files this will change" section to rewrite' });
+        continue;
+      }
+      if (write) {
+        if (api.setBody === undefined) throw new Error("this tracker cannot write an issue body");
+        await api.setBody(repo, issue, next);
+      }
+      entries.push({ issue, kind: write ? "rewritten" : "would-rewrite", was, now });
+    } catch (e) {
+      failed.push(`files #${issue}: ${(e as Error).message}`);
+    }
+  }
+  return { entries, failed };
+}
+
 async function decompose(
   planPath: string,
   /**
@@ -600,6 +788,8 @@ async function decompose(
   root: string,
   /** What puts each created issue on the board (#3485); a test passes a stub. */
   board: BoardMembershipApi = liveBoardMembership(),
+  /** The plan as it was before this edit (--was), when given. */
+  wasPath?: string,
 ): Promise<number> {
   const refuse = refusalReporter(json);
 
@@ -716,6 +906,12 @@ async function decompose(
     for (const f of membership.failed) failed.push(`board: #${f.number} is NOT on the board — ${f.why}`);
   }
 
+  // #3488: an issue a row already has keeps the list it was filed with, so an
+  // amendment to the row's Files cell reached nobody. Brought in line here,
+  // or named.
+  const filesPass = await alignFiles(planned.actions, repo, write, api, planLabel, amendedFiles(root, planPath, wasPath));
+  failed.push(...filesPass.failed);
+
   const edges: string[] = [];
   /**
    * Edges already on the tracker, read once per blocked issue.
@@ -777,6 +973,7 @@ async function decompose(
           created,
           edges,
           alreadyWired,
+          filesRewritten: filesPass.entries,
           failed,
           planned: parse,
         },
@@ -792,11 +989,20 @@ async function decompose(
     else if (a.kind === "closed") console.log(`  closed  #${a.number}  ${a.row.outcome}`);
     else console.log(`  create  ${a.row.criterion.padEnd(8)}  ${a.title}`);
   }
+  for (const f of filesPass.entries) {
+    console.log(
+      f.kind === "not-rewritten"
+        ? `  files   #${f.issue} not rewritten — ${f.why}`
+        : `  files   #${f.issue} ${f.kind === "rewritten" ? "rewritten" : "would be rewritten"} to the row's ${f.now.length} file(s)`,
+    );
+  }
   const shown = (x: string): string => (/^#\d+$/.test(x) ? x : `"${x}"`);
   for (const e of planned.edges) console.log(`  order   ${shown(e.blocked)} blocked by ${shown(e.blocker)}`);
   if (!write) {
+    // Only the Files pass can fail in a dry run: it reads bodies.
+    for (const f of failed) console.error(`  FAILED: ${f}`);
     console.log(`\nNothing written. Re-run with --write to apply.`);
-    return 0;
+    return failed.length > 0 ? REFUSAL_EXIT : 0;
   }
   console.log(
     `\nCreated ${created.length}, wired ${edges.length} edge(s), ` +
@@ -1018,6 +1224,7 @@ export async function main(
         json: { type: "boolean", default: false },
         "project-root": { type: "string" },
         "accepted-since": { type: "string" },
+        was: { type: "string" },
         "accepted-since-last-run": { type: "string" },
         "milestone-prefix": { type: "string" },
         spec: { type: "string" },
@@ -1138,7 +1345,7 @@ export async function main(
     const within = relative(root, planPath);
     const escapes = within === ".." || within.startsWith(`..${sep}`);
     const planLabel = within === "" || escapes ? planPath : within;
-    return await decompose(planPath, planLabel, repo, values.write, values.json, gh3, readQueueLabel(root), root, board);
+    return await decompose(planPath, planLabel, repo, values.write, values.json, gh3, readQueueLabel(root), root, board, values.was === undefined ? undefined : isAbsolute(values.was) ? values.was : join(root, values.was));
   }
 
   // #2042: placement is opt-in per family and needs that family's spec — the

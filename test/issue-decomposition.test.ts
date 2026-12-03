@@ -16,7 +16,7 @@ import { tmpdir } from "os";
 import { join, relative } from "path";
 import { importBindings, parseTsModule, type AstNode } from "../lib/ts-ast";
 import type { BoardMembershipApi } from "../lib/board-membership";
-import { REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
+import { LIVE_DECOMPOSE, REFUSAL_EXIT, main as planIssuesMain } from "../scripts/plan-issues";
 
 /** A board that takes every card: these suites read the repo's own board.id, and must never reach the live one (#3485). */
 const NO_BOARD: BoardMembershipApi = { nodeId: async () => "node", addItem: async () => "item" };
@@ -31,6 +31,8 @@ import {
   PLAN_BOT_LOGIN,
   PLANNED_ISSUE_FOOTER,
   adrPlacement,
+  rewriteFilesSection,
+  filesSectionItems,
   adrStatus,
   adrStatusRefusal,
   isAdrDocument,
@@ -1325,7 +1327,9 @@ describe.skipIf(process.env[MUTANT_GUARD] === "1")(
         const mutantLib = join(dir, "issue-decomposition.ts");
         writeFileSync(
           mutantLib,
-          lib.replace(BINDING, "    const reject = (_why: string): void => {};"),
+          lib
+            .replace(BINDING, "    const reject = (_why: string): void => {};")
+            .replace(/from "\.\/markdown-fence"/g, `from ${JSON.stringify(join(root, "lib", "markdown-fence.ts"))}`),
         );
 
         // ── the mutant suite ───────────────────────────────────────────────
@@ -2436,5 +2440,294 @@ describe("#2951: adrPlacement reports a changed Files cell as its own kind", () 
     expect(adrPlacement(doc(row("`lib/a.ts`")), doc(row("`lib/a.ts`")))).toEqual({ kind: "none", rows: [] });
     const proposed = doc(row("`lib/a.ts`")).replace("accepted", "proposed");
     expect(adrPlacement(proposed, doc(row("`lib/z.ts`"))).kind).toBe("accepted");
+  });
+});
+
+/**
+ * #3488: `decompose` brings an open issue's "Files this will change" in line
+ * with the row it was placed from, where #2951's `files-drift` only reports it.
+ */
+describe("#3488: decompose rewrites an open issue's Files list when its row's Files cell changed", () => {
+  const OUTCOME = "plan-deps refuses a single-phase reading";
+  // Not `declaredFiles`: a relative import here dies inside the mutant battery's scratch copy of this file.
+  const readFilesOf = (body: string): string[] =>
+    [...(body.match(/## Files this will change\n([\s\S]*?)(?=\n## |$)/)?.[1] ?? "").matchAll(/^- `([^`]+)`/gm)].map(m => m[1]!);
+  const ROW = (files: string) => `| CRC-C2 | ${OUTCOME} | ${files} | Phase 3 | — |`;
+  const OLD_FILES = ["lib/old-a.ts", "lib/old-b.ts"];
+  const issueBody = (files: string[]) =>
+    decomposedBody(
+      { criterion: "CRC-C2", outcome: OUTCOME, files, milestone: "Phase 3", blockedBy: [], line: 1 },
+      "## Criteria this serves",
+      "plan.md",
+    );
+
+  /** A tracker holding one open issue, #1700, with `body`; every body write is recorded. */
+  function tracker(body: string | null, over: Partial<DecomposeGitHub> = {}) {
+    const writes: Array<{ number: number; body: string }> = [];
+    const api: DecomposeGitHub = {
+      openTitles: async () => new Map([[OUTCOME, 1700]]),
+      closedTitles: async () => new Map(),
+      milestones: async () => new Set(["Phase 3"]),
+      blockedBy: async () => [],
+      create: async () => {
+        throw new Error("the row has an issue; nothing is created");
+      },
+      issueStates: async () => new Map(),
+      addBlockedBy: async () => {},
+      issueBody: async () => body,
+      setBody: async (_repo, number, next) => void writes.push({ number, body: next }),
+      ...over,
+    };
+    return { api, writes };
+  }
+
+  /** An accepted ADR, as the plans `decompose` is run against are. */
+  const accepted = (text: string) => `---\nstatus: accepted\n---\n\n${text}`;
+
+  /** `was`: the row's Files cell before this edit (#3488: only an amended row moves its issue's list). */
+  async function decomposeWith(api: DecomposeGitHub, files: string, extra: string[] = [], was: string | null = OLD_FILES.join(", ")) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-decompose-3488-"));
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      seedSpecs(dir);
+      const p = join(dir, "plan.md");
+      writeFileSync(p, accepted(plan(ROW(files))));
+      const wasArgs: string[] = [];
+      if (was !== null) {
+        writeFileSync(join(dir, "was.md"), accepted(plan(was.startsWith("|") ? was : ROW(was))));
+        wasArgs.push("--was", join(dir, "was.md"));
+      }
+      const code = await planIssuesMain(
+        ["--decompose", p, "--repo", "o/r", "--project-root", dir, ...wasArgs, ...extra],
+        undefined as never,
+        api, undefined as never, undefined as never, NO_BOARD,
+      );
+      return { code, out: out.join("\n") };
+    } finally {
+      console.log = log;
+      console.error = err;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("rewriteFilesSection replaces the list and leaves every other section as it was", () => {
+    const body = issueBody(OLD_FILES);
+    const next = rewriteFilesSection(body, ["lib/new.ts", "test/new.test.ts"])!;
+    expect(next).toContain("- `lib/new.ts`\n- `test/new.test.ts`\n");
+    expect(next).not.toContain("old-a");
+    // Everything outside the Files section is byte for byte what it was.
+    const outside = (b: string) => b.replace(/## Files this will change\n[\s\S]*?(?=\n## )/, "");
+    expect(outside(next)).toBe(outside(body));
+    expect(readFilesOf(next)).toEqual(["lib/new.ts", "test/new.test.ts"]);
+  });
+
+  test("rewriteFilesSection keeps a fenced example inside the Files section, and filesSectionItems does not count it (#3488)", () => {
+    const body = "## Files this will change\n\n- `x/old.ts`\n\n```md\n- `docs/example.md`\n\n```\n\n## Next\n\ny\n";
+    expect(filesSectionItems(body)).toEqual(["x/old.ts"]);
+    const next = rewriteFilesSection(body, ["a/b.ts"])!;
+    expect(next).toContain("```md\n- `docs/example.md`\n\n```");
+    expect(filesSectionItems(next)).toEqual(["a/b.ts"]);
+  });
+
+  test("rewriteFilesSection finds no section in a body without one, and ignores a fenced copy of the heading", () => {
+    expect(rewriteFilesSection("## What must become true\n\nx\n", ["lib/a.ts"])).toBeNull();
+    const fenced = "```\n## Files this will change\n- `lib/x.ts`\n```\n";
+    expect(rewriteFilesSection(fenced, ["lib/a.ts"])).toBeNull();
+  });
+
+  test("rewriteFilesSection refuses an unclosed fence, reads a ### heading, and keeps a lone CR outside the section", () => {
+    const body = issueBody(OLD_FILES);
+    const open = body.replace("## Files this will change\n", "## Files this will change\n```\n");
+    expect(rewriteFilesSection(open, ["lib/a.ts"])).toBeNull();
+    const h3 = body.replace("## Files this will change", "### Files this will change");
+    expect(readFilesOf(rewriteFilesSection(h3, ["lib/a.ts"])!.replace("### Files", "## Files"))).toEqual(["lib/a.ts"]);
+    const cr = body.replace("## Criteria this serves", "## Criteria this serves\rstray");
+    expect(rewriteFilesSection(cr, ["lib/a.ts"])!).toContain("serves\rstray");
+  });
+
+  test("a row whose only change is a root file still rewrites the list", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    await decomposeWith(api, "lib/old-a.ts, lib/old-b.ts, AGENTS.md", ["--write"]);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.body).toContain("`AGENTS.md`");
+  });
+
+  test("a root file dropped from the row leaves the list, and one the body mentions elsewhere is still added", async () => {
+    const withRoot = rewriteFilesSection(issueBody(OLD_FILES), [...OLD_FILES, "AGENTS.md"])!;
+    const drop = tracker(withRoot);
+    await decomposeWith(drop.api, OLD_FILES.join(", "), ["--write"], [...OLD_FILES, "AGENTS.md"].join(", "));
+    expect(drop.writes).toHaveLength(1);
+    expect(readFilesOf(drop.writes[0]!.body)).toEqual(OLD_FILES);
+    const mention = issueBody(OLD_FILES).replace("## Criteria this serves", "## Criteria this serves\n`AGENTS.md` is named here");
+    const add = tracker(mention);
+    await decomposeWith(add.api, [...OLD_FILES, "AGENTS.md"].join(", "), ["--write"]);
+    expect(add.writes).toHaveLength(1);
+    expect(readFilesOf(add.writes[0]!.body)).toContain("AGENTS.md");
+  });
+
+  test("prose a person wrote inside the section survives a rewrite", () => {
+    const body = issueBody(OLD_FILES).replace("- `lib/old-b.ts`", "- `lib/old-b.ts`\nAlso touches the generator; see #1234.");
+    const next = rewriteFilesSection(body, ["lib/new.ts"])!;
+    expect(next).toContain("Also touches the generator; see #1234.");
+    expect(readFilesOf(next)).toEqual(["lib/new.ts"]);
+  });
+
+  test("a planned body whose template cannot be read is not called hand-written", async () => {
+    const body = issueBody(OLD_FILES).replace("## How we will know", "## How we will know ");
+    const { api, writes } = tracker(body);
+    const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/template cannot be read/);
+    expect(out).not.toMatch(/not one `decompose` filed/);
+  });
+
+  test("an issue whose author is not trusted is named, never written", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES), { issueTrusted: async () => false });
+    const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/author is not one/);
+  });
+
+  test("--write: a changed Files cell rewrites the open issue's list, and the run says so", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const { code, out } = await decomposeWith(api, "lib/new.ts, lib/old-a.ts", ["--write"]);
+    expect(code).toBe(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.number).toBe(1700);
+    expect(readFilesOf(writes[0]!.body).sort()).toEqual(["lib/new.ts", "lib/old-a.ts"]);
+    expect(out).toContain("#1700");
+    expect(out).toMatch(/files\s+#1700/);
+  });
+
+  test("a path a maintainer hand-added survives --write when the row's Files cell did not change", async () => {
+    const handAdded = rewriteFilesSection(issueBody(OLD_FILES), [...OLD_FILES, "docs/hand-added.md"])!;
+    const { api, writes } = tracker(handAdded);
+    const { code, out } = await decomposeWith(api, OLD_FILES.join(", "), ["--write"]);
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+    expect(out, "a list left alone is still named, never silent").toMatch(/#1700.*did not change its row's Files cell/);
+    // An edit that amends the row still leaves that body alone: its list is
+    // neither the row's earlier list nor its new one, so a re-run on the same
+    // commit cannot take the hand-edit back out.
+    const amended = tracker(handAdded);
+    const again = await decomposeWith(amended.api, "lib/new.ts", ["--write"]);
+    expect(amended.writes).toEqual([]);
+    expect(again.out).toMatch(/#1700.*neither the row's earlier list nor its new one/);
+    // The same row amendment DOES rewrite a body still showing the earlier list.
+    const untouched = tracker(issueBody(OLD_FILES));
+    await decomposeWith(untouched.api, "lib/new.ts", ["--write"]);
+    expect(untouched.writes).toHaveLength(1);
+  });
+
+  test("a row whose Files cell changed together with its milestone still rewrites its issue's list", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const earlier = ROW(OLD_FILES.join(", ")).replace("Phase 3", "Phase 2");
+    await decomposeWith(api, "lib/new.ts", ["--write"], earlier);
+    expect(writes).toHaveLength(1);
+    expect(readFilesOf(writes[0]!.body)).toEqual(["lib/new.ts"]);
+  });
+
+  test("a plan whose earlier text cannot be read rewrites nothing and says so", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const { code, out } = await decomposeWith(api, "lib/new.ts", ["--write"], null);
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/#1700.*earlier text|not rewritten/);
+  });
+
+  test("a dry run names the rewrite and writes nothing", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const { code, out } = await decomposeWith(api, "lib/new.ts");
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/files\s+#1700 would be rewritten/);
+  });
+
+  test("an issue filed from another plan is left alone and the run names both plans", async () => {
+    const other = issueBody(OLD_FILES).replace("plan.md", "docs/adr/ADR-other.md");
+    const { api, writes } = tracker(other);
+    const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/not rewritten.*ADR-other\.md/);
+  });
+
+  test("rewriteFilesSection keeps CRLF, stops at the next heading, and a ``` info string does not close a fence", () => {
+    const crlf = "## Files this will change\r\n\r\n- `lib/a.ts`\r\n\r\n## After\r\n\r\ntext\r\n";
+    const out = rewriteFilesSection(crlf, ["lib/z.ts"])!;
+    expect(out).toBe("## Files this will change\r\n\r\n- `lib/z.ts`\r\n\r\n## After\r\n\r\ntext\r\n");
+    const tilde = "~~~\n## Files this will change\n~~~\n";
+    expect(rewriteFilesSection(tilde, ["lib/z.ts"])).toBeNull();
+    const info = "```\n```ts\n## Files this will change\n```\n";
+    expect(rewriteFilesSection(info, ["lib/z.ts"])).toBeNull();
+  });
+
+  test("a list that already matches, in any order, is not written", async () => {
+    const { api, writes } = tracker(issueBody(OLD_FILES));
+    const { code } = await decomposeWith(api, "lib/old-b.ts, lib/old-a.ts", ["--write"]);
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+  });
+
+  test("an issue that is not a planned one is left alone and the run says why", async () => {
+    const hand = "## What must become true\n\nx\n\n## Files this will change\n\n- `lib/old-a.ts`\n";
+    const { api, writes } = tracker(hand);
+    const { code, out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(code).toBe(0);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/#1700/);
+    expect(out).toMatch(/not rewritten/);
+  });
+
+  test("a planned body with no Files section is named, never written", async () => {
+    const body = issueBody(OLD_FILES).replace("## Files this will change", "## Files");
+    const { api, writes } = tracker(body);
+    const { out } = await decomposeWith(api, "lib/new.ts", ["--write"]);
+    expect(writes).toEqual([]);
+    expect(out).toMatch(/not rewritten/);
+  });
+
+  test("a body that cannot be read, or a write that fails, is a refusal, not a pass", async () => {
+    const unread = tracker(null, { issueBody: async () => { throw new Error("HTTP 502"); } });
+    const a = await decomposeWith(unread.api, "lib/new.ts", ["--write"]);
+    expect(a.code).toBe(REFUSAL_EXIT);
+    expect(a.out).toContain("HTTP 502");
+    const failing = tracker(issueBody(OLD_FILES), { setBody: async () => { throw new Error("HTTP 403"); } });
+    const b = await decomposeWith(failing.api, "lib/new.ts", ["--write"]);
+    expect(b.code).toBe(REFUSAL_EXIT);
+    expect(b.out).toContain("HTTP 403");
+  });
+
+  test("a dry run that cannot read the body refuses too", async () => {
+    const unread = tracker(null, { issueBody: async () => { throw new Error("HTTP 502"); } });
+    const r = await decomposeWith(unread.api, "lib/new.ts");
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.out).toContain("HTTP 502");
+  });
+
+  test("the live tracker reads a body, reads the author and writes through gh", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg-fakegh-3488-"));
+    const log = join(dir, "calls.log");
+    writeFileSync(
+      join(dir, "gh"),
+      `#!/bin/sh\necho "$@" >> "${log}"\ncat > /dev/null\ncase "$*" in\n  *'.body | @json'*) echo '"the body"';;\n  *author_association*) echo '["MEMBER","someone","User","text"]';;\nesac\n`,
+      { mode: 0o755 },
+    );
+    const was = process.env.PATH;
+    process.env.PATH = `${dir}:${was}`;
+    try {
+      expect(await LIVE_DECOMPOSE.issueBody!("o/r", 7)).toBe("the body");
+      expect(await LIVE_DECOMPOSE.issueTrusted!("o/r", 7)).toBe(true);
+      await LIVE_DECOMPOSE.setBody!("o/r", 7, "next");
+      const calls = readFileSync(log, "utf-8");
+      expect(calls).toContain("repos/o/r/issues/7");
+      expect(calls).toContain("issue edit 7 --repo o/r --body-file -");
+    } finally {
+      process.env.PATH = was;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
