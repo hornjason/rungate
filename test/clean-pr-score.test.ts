@@ -798,6 +798,15 @@ describe("#3492: a draw banked counted: false does not move the floor", () => {
     expect(readCleanPrHistory(history).verdict).toBe("UNMEASURED");
   });
 
+  test("a first-measured subject whose every draw is uncounted fails the comparison as UNMEASURED, it is not HELD", () => {
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", n(2, quiet)), at("2026-11-02", n(2, quiet))));
+    expect(reading.verdict).toBe("HELD");
+    const later = { takenOn: "2026-11-03", draws: { [SLR]: n(2, quiet), [WSW]: n(2, uncounted(fired(WSW))) } };
+    const r = readCleanPrHistory(historyOf(at("2026-11-01", n(2, quiet)), later));
+    expect([r.verdict, r.passed], r.detail.join("\n")).toEqual(["UNMEASURED", false]);
+    expect(r.detail.join("\n")).toContain(`measured nowhere in this score: ${WSW}`);
+  });
+
   test("a draw's `counted` is true or false: any other value is refused, never read as counted", () => {
     expect(() => historyOf(at("2026-11-01", [{ ...quiet, counted: "false" }]))).toThrow(/counted/);
   });

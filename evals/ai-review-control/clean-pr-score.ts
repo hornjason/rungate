@@ -579,6 +579,11 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     return { verdict: "UNMEASURED", passed: false, detail };
   }
 
+  if (unmeasuredNow.length > 0) {
+    detail.push("A comparison that could not be taken is not one that held.");
+    return { verdict: "UNMEASURED", passed: false, detail };
+  }
+
   if (shared.length === 0) {
     detail.push(
       `no clean subject was measured both here and before, so nothing was compared. Measured before: ` +
@@ -717,6 +722,14 @@ function readFiredHistory(history: CleanPrScore[]): CleanPrReading {
       ...latest.subjects.map(s => `${s.subject}: ${rate(s)}`),
       ...skipped,
     ];
+    const unread = latest.subjects.filter(s => measured(s) === 0).map(s => s.subject);
+    if (unread.length > 0) {
+      return {
+        verdict: "UNMEASURED",
+        passed: false,
+        detail: [...detail, `measured nowhere in this score: ${unread.join(", ")} — every draw is uncounted, so nothing was read for it.`],
+      };
+    }
     // #3492 / ADR-043: the first entry has no floor, and a floor of zero allows nothing, so a subject that
     // fired on every draw it was measured on is a REGRESSION here as it is against earlier entries.
     const firedAll = latest.subjects.filter(s => measured(s) > 0 && s.fired === measured(s));
