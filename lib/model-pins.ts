@@ -173,7 +173,8 @@ function laterThan(a: number[], b: number[]): boolean {
 
 /** Of several snapshots of one model, the active one speaks for an undated pin, whatever the list's order. */
 function preferActive(ms: ListedModel[]): ListedModel | undefined {
-  return ms.find((m) => (!m.lifecycle || m.lifecycle === "active") && !m.deprecatedAt) ?? ms[0];
+  // With none active, the newest snapshot (the greatest id) speaks, not the first the provider listed.
+  return ms.find((m) => (!m.lifecycle || m.lifecycle === "active") && !m.deprecatedAt) ?? [...ms].sort((a, b) => b.id.localeCompare(a.id))[0];
 }
 
 function classify(pin: ModelPin, list: Extract<ProviderList, { reading: "MEASURED" }>): ReadPin {
@@ -274,13 +275,16 @@ function readVertex(publisher: "google" | "anthropic", env: Env): ProviderList {
   return { reading: "UNMEASURED", reason: "Vertex list did not end within 50 pages" };
 }
 
-function readAnthropic(key: string): ProviderList {
+type GetJson = typeof httpGetJson;
+
+/** `get` is injectable so a test can answer each page without a network. */
+export function readAnthropic(key: string, get: GetJson = httpGetJson): ProviderList {
   const headers = [`x-api-key: ${key}`, "anthropic-version: 2023-06-01"];
   const models: ListedModel[] = [];
   let after = "";
   for (let page = 0; page < 50; page++) {
     const q = `limit=1000&lifecycle=active&lifecycle=deprecated&lifecycle=retired${after ? `&after_id=${encodeURIComponent(after)}` : ""}`;
-    const r = httpGetJson(`https://api.anthropic.com/v1/models?${q}`, headers);
+    const r = get(`https://api.anthropic.com/v1/models?${q}`, headers);
     if (!r.ok) return { reading: "UNMEASURED", reason: r.reason };
     if (!Array.isArray(r.json.data)) return { reading: "UNMEASURED", reason: "Anthropic /v1/models answered 200 with no data array" };
     for (const m of r.json.data) {
@@ -288,6 +292,9 @@ function readAnthropic(key: string): ProviderList {
         return { reading: "UNMEASURED", reason: "Anthropic /v1/models listed an element with no id" };
       }
       models.push({ id: m.id, lifecycle: m.lifecycle, deprecatedAt: m.deprecated_at ?? undefined, retiresAt: m.retires_at ?? undefined });
+    }
+    if (typeof r.json.has_more !== "boolean") {
+      return { reading: "UNMEASURED", reason: "Anthropic /v1/models answered 200 with no has_more flag, so the end of the list is unknown" };
     }
     if (!r.json.has_more) {
       return models.length > 0

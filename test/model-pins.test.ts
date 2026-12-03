@@ -19,6 +19,7 @@ import { INTAKE_SOURCES, modelPinsDetail } from "../lib/intake-sources";
 import {
   extractModelIds,
   findModelPins,
+  readAnthropic,
   readModelPins,
   type ProviderList,
 } from "../lib/model-pins";
@@ -173,6 +174,34 @@ describe("SC-2825: each id is read against its provider's own list", () => {
     const t = readModelPins({ projectRoot: root, env: boom });
     expect(t.reading).toBe("UNMEASURED");
     expect(t.unmeasuredReasons.join(" ")).toContain("boom");
+  });
+
+  test("SC-2825: the Anthropic reader pages on has_more, and a page with no has_more flag is UNMEASURED, not the last page", () => {
+    const page = (json: unknown) => () => ({ ok: true as const, json });
+    const one = { id: "claude-sonnet-4-5-20250929", lifecycle: "active" };
+    expect(readAnthropic("k", page({ data: [one] })).reading).toBe("UNMEASURED");
+    expect(readAnthropic("k", page({ data: [one], has_more: false })).reading).toBe("MEASURED");
+    expect(readAnthropic("k", page({ data: [one, null], has_more: false })).reading).toBe("UNMEASURED");
+    const urls: string[] = [];
+    const paged = (url: string) => {
+      urls.push(url);
+      return url.includes("after_id=a1")
+        ? { ok: true as const, json: { data: [{ id: "b" }], has_more: false } }
+        : { ok: true as const, json: { data: [{ id: "a" }], has_more: true, last_id: "a1" } };
+    };
+    const r = readAnthropic("k", paged);
+    expect(r.reading === "MEASURED" && r.models.map((m) => m.id)).toEqual(["a", "b"]);
+    expect(urls.length).toBe(2);
+  });
+
+  test("SC-2825: with no active snapshot the newest speaks for an undated pin, in either list order", () => {
+    const root = repoWith({ "src/h.ts": '"claude-3-haiku"' });
+    const a = { id: "claude-3-haiku-20230301", lifecycle: "retired" as const };
+    const b = { id: "claude-3-haiku-20240307", lifecycle: "deprecated" as const };
+    for (const models of [[a, b], [b, a]]) {
+      const r = readModelPins({ projectRoot: root, env: {}, lists: { claude: { reading: "MEASURED", path: "p", models } } });
+      expect(r.pins[0].status).toBe("DEPRECATED");
+    }
   });
 
   test("SC-2825: a tree whose files cannot be listed is UNMEASURED, not a crash", () => {
