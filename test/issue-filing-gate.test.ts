@@ -1153,6 +1153,16 @@ describe("#1261 the four suppression classes", () => {
     expect(kept(r)).toHaveLength(0);
   });
 
+  test("#2905 review: a successor is compared on its own text, CRLF or not, without the shared template", () => {
+    const lf = `${SUCCESSOR_ISSUE_MARKER} when #1 closed. CRC-M1 is still unticked in \`specs/x.md\`.\n\n## What must become true\n\n> the staleness check reads contents\n\n## Files this will change\n\nNot named yet.\n\n## How we will know\n\nA test names CRC-M1; \`sync-sc-status\` ticks it.\n`;
+    for (const body of [lf, lf.replace(/\n/g, "\r\n")]) {
+      const [f] = kept(trustedCorpus(page([trusted({ ...bot, body })])));
+      expect(f.body.startsWith("## What must become true")).toBe(true);
+      expect(f.body).not.toContain("sync-sc-status");
+      expect(f.body).not.toContain("specs/x.md");
+    }
+  });
+
   test("FG-291 CONTROL: any other NONE author is still untrusted, and the drop names the bot rule", () => {
     for (const author of [
       { authorLogin: "dependabot[bot]", authorType: "Bot" },

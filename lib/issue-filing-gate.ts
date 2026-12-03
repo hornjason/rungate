@@ -181,6 +181,19 @@ import { queueLabelIn, readFilingOverrideLabel } from "./config-readers";
  * bare `JSON.parse` underneath, and evaluated as an argument expression a
  * malformed config would throw straight out of a PreToolUse hook.
  */
+/**
+ * What a criterion successor supplied: its text after the marker paragraph and
+ * before the template sections every successor shares, line endings read as
+ * `readPlannedIssue` reads them (review of #3503).
+ */
+function successorRow(body: string): string {
+  const text = body.replace(/\r\n?/g, "\n");
+  const afterMarker = text.slice(text.indexOf("\n\n") + 2);
+  const lines = afterMarker.split("\n");
+  const at = lines.findIndex((l) => l.trim() === "## Files this will change");
+  return at < 0 ? afterMarker : lines.slice(0, at).join("\n");
+}
+
 export function filingOverrideLabelFor(load: () => string | null): string | null {
   try {
     return load();
@@ -3621,7 +3634,7 @@ export function trustedCorpus(page: OpenIssuePage): CorpusReading {
       planned.kind === "planned"
         ? planned.row
         : issue.body.startsWith(SUCCESSOR_ISSUE_MARKER)
-          ? issue.body.slice(issue.body.indexOf("\n\n") + 2)
+          ? successorRow(issue.body)
           : issue.body;
     const finding: Finding = { id, title: issue.title, body };
     if (!withinKeyCap(finding)) {
