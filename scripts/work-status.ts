@@ -112,20 +112,24 @@ const view = newStatusView();
 // it never reached UNMEASURED, so a coordinator never reads empty stdout as a
 // lane. Written synchronously: the process is about to exit.
 let jsonWritten = false;
-// A non-fatal event ran the handler below: the object says exit 1, so the gate's exit must too.
-let crashed = false;
 function ended(exit: number, reason: string): void {
   if (JSON_MODE && !jsonWritten) {
     jsonWritten = true;
     writeSync(1, endedJson(view, exit, reason) + "\n");
   }
 }
+// #3464, decision on #3464 (option C): an uncaught error or unhandled rejection
+// ends the run at once. The object says exit 1 and so does the process, and no
+// later section or gate can write a second reading over it.
+let exiting = false;
 for (const event of ["uncaughtException", "unhandledRejection"] as const) {
   process.on(event, e => {
-    console.error(e);
-    ended(1, `UNMEASURED: the run threw: ${e instanceof Error ? e.message : String(e)}`);
-    crashed = true;
-    process.exitCode = 1;
+    if (!exiting) {
+      exiting = true;
+      console.error(e);
+      ended(1, `UNMEASURED: the run threw: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
   });
 }
 
@@ -1175,17 +1179,15 @@ const refusal = readyRefusal(laneReadings, readyNow.length, readyUnseen);
 view.readyGate = refusal?.verdict ?? "OK";
 view.sections.ready = readySection(refusal);
 // The code the gate exits with, decided once: the object says it and the exits below use it (#3464).
-const gateExit = gateExitCode(refusal, crashed, { short: EXIT_READY_SHORT, unmeasured: EXIT_READY_UNMEASURED });
+const gateExit = gateExitCode(refusal, { short: EXIT_READY_SHORT, unmeasured: EXIT_READY_UNMEASURED });
 view.run = { exit: gateExit, reason: refusal?.why ?? null };
-if (JSON_MODE && !jsonWritten) {
+if (JSON_MODE) {
   jsonWritten = true;
   // Awaited: the gate below may `process.exit`, and Bun truncates piped
   // stdout at 64 KB when it exits right after an unawaited large write.
   await Bun.write(Bun.stdout, statusJson(view) + "\n");
+  console.log = console.error;
 }
-// Whether this run or an earlier handled error wrote the object, the gate's own
-// message belongs on stderr from here, not in the silenced console.log.
-if (JSON_MODE) console.log = console.error;
 if (refusal?.verdict === "REFUSE") {
   console.log(
     `\n  REFUSING: Ready is ${refusal.count} of ${refusal.against} — ${refusal.why}\n` +

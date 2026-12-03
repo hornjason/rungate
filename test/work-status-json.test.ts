@@ -226,6 +226,27 @@ describe("#3464: every section carries a status, and every exit prints the objec
     expect(j.sections.ready.status).toBe("UNMEASURED");
   });
 
+  test("the Ready gate's exit (4, UNMEASURED) is the object's run.exit, and its message goes to stderr", () => {
+    const root = mkdtempSync(join(tmpdir(), "ws-json-"));
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ board: { id: "PVT_x" } }));
+    Bun.spawnSync(["git", "init", "-q", root]);
+    const stub = join(root, "stub-fetch.ts");
+    writeFileSync(
+      stub,
+      "globalThis.fetch = (async (u: any) => new Response(String(u).includes('graphql') ? JSON.stringify({ data: { node: { items: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }) : '[]', { status: 200, headers: { 'content-type': 'application/json' } })) as any;\n",
+    );
+    const r = Bun.spawnSync(
+      ["bun", "--preload", stub, join(ROOT, "scripts", "work-status.ts"), "--json", "--project-root", root],
+      { env: { PATH: process.env.PATH ?? "", HOME: root, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: "o/r" }, stdout: "pipe", stderr: "pipe" },
+    );
+    const j = JSON.parse(r.stdout.toString());
+    expect(r.exitCode).toBe(4);
+    expect(j.run.exit).toBe(r.exitCode);
+    expect(j.readyGate).toBe("UNMEASURED");
+    expect(r.stderr.toString()).toContain("This is NOT a passing reading");
+  });
+
   test("a thrown error (exit 1) prints an object saying so, once", () => {
     const root = mkdtempSync(join(tmpdir(), "ws-json-"));
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
@@ -254,12 +275,11 @@ describe("#3464 round 1: plan carries the blocked reason", () => {
 
 describe("#3464 round 4: the gate's exit and the fresh plan", () => {
   const codes = { short: 3, unmeasured: 4 };
-  test("gateExitCode: OK 0, REFUSE 3, UNMEASURED 4, a handled crash 1", () => {
-    expect(gateExitCode(null, false, codes)).toBe(0);
-    expect(gateExitCode({ verdict: "OK" }, false, codes)).toBe(0);
-    expect(gateExitCode({ verdict: "REFUSE" }, false, codes)).toBe(3);
-    expect(gateExitCode({ verdict: "UNMEASURED" }, false, codes)).toBe(4);
-    expect(gateExitCode({ verdict: "REFUSE" }, true, codes)).toBe(1);
+  test("gateExitCode: OK 0, REFUSE 3, UNMEASURED 4, ", () => {
+    expect(gateExitCode(null, codes)).toBe(0);
+    expect(gateExitCode({ verdict: "OK" }, codes)).toBe(0);
+    expect(gateExitCode({ verdict: "REFUSE" }, codes)).toBe(3);
+    expect(gateExitCode({ verdict: "UNMEASURED" }, codes)).toBe(4);
   });
   test("a fresh view's plan says why its goal is unread", () => {
     expect(newStatusView().plan.goalUnmeasured).toBe("the run ended before the plan was read");

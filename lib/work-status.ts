@@ -1062,15 +1062,12 @@ export function planSection(goal: GoalReading, ladder: LadderReport): SectionSta
 
 /**
  * #3464: the code the Ready gate exits with, decided once so the object's
- * `run.exit` and the process exit read the same value. A handled non-fatal
- * error (`crashed`) has already written exit 1.
+ * `run.exit` and the process exit read the same value.
  */
 export function gateExitCode(
   refusal: { verdict: string } | null,
-  crashed: boolean,
   codes: { short: number; unmeasured: number },
 ): number {
-  if (crashed) return 1;
   if (refusal?.verdict === "REFUSE") return codes.short;
   if (refusal?.verdict === "UNMEASURED") return codes.unmeasured;
   return 0;
