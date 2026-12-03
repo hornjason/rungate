@@ -59,7 +59,7 @@ const READY_NOW = {
  * names rungate's own census tests and does not ship (ADR-023), so a consumer's
  * loop leaves the clause out.
  */
-export const CENSUS_AGAIN_CLAUSE = " (name the census tests again now: they follow the diff, and the change adds rows the test-first run did not see)";
+export const CENSUS_AGAIN_CLAUSE = " (run the census tests again now too: they follow the diff, and the change adds rows the test-first run did not see)";
 export const CENSUS_CLAUSE = ", plus the census tests `bun scripts/census-routing.ts` names for your diff";
 
 /** Why the work loop is refused when no test command was given — a config that could not be read says more. */

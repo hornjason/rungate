@@ -284,8 +284,8 @@ describe("#3285: the work loop runs the tests a change touches, never the bare s
 
   test("this repository's loop names the census tests again once the change exists, in step 4 and step 5", () => {
     const loop = render(true);
-    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("name the census tests again now");
-    expect(stepOf(loop, "5. **Fresh-context review:**", 6)).toContain("name the census tests again now");
+    expect(stepOf(loop, "4. **Test first:**", 5)).toContain("run the census tests again now too");
+    expect(stepOf(loop, "5. **Fresh-context review:**", 6)).toContain("run the census tests again now too");
   });
 
   test("a test command holding a placeholder is written exactly as declared, never filled in", () => {
