@@ -1141,6 +1141,21 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     expect(rootCauseSection()).toMatch(/silent about its own cause is (a|the) finding/i);
   });
 
+  test("R-6: a guarded caller over an untouched producer is `high`, anchored at the producer, naming both (#3102)", () => {
+    // #3093 and #3095 graded this `medium` as "the second caller lacks a
+    // fallback"; #3091 blocked at `high` but anchored on the second caller.
+    // The paragraph already said `high` once, mid-sentence, and the reviewer
+    // did not apply it. So the rule gets its own clause, with all four parts.
+    const s = rootCauseSection();
+    expect(s).toMatch(/severity rule/i);
+    expect(s).toMatch(/guards one caller/i);
+    expect(s).toMatch(/producer is untouched/i);
+    expect(s).toMatch(/another caller still reads it/i);
+    expect(s).toMatch(/the finding is `high`, never `medium`/i);
+    expect(s).toMatch(/anchor it at the producer's line, not at a caller's/i);
+    expect(s).toMatch(/name the producer and the caller that still reads it/i);
+  });
+
   test("R-5: the COMMITTED workflow carries the question, not only the generator", () => {
     // AC-C7's reason, for this section: a generator change nobody scaffolded
     // ships inert, and a byte diff elsewhere is harder to read than this.
