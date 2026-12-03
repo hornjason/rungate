@@ -61,9 +61,15 @@ remote.
    A review thread blocks the merge: push the fix, arm again, then reply and
    resolve.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
-   `gh pr checks <PR> --watch --fail-fast` waits, and the first red check
-   ends the wait: fix it, push, and pin again from step 7. Go on only once
-   `gh pr view <PR> --json state` says `MERGED`.
+   `{{CLI}} pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
+   and one of: `merged` (go on), `red` (a required check failed: fix it, push,
+   and pin again from step 7), `closed` (closed without merging: stop and
+   say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
+   the line says which) or `held-by-review` (every check passed but a thread
+   holds the merge: push the fix, arm again from step 7, then reply and
+   resolve; a standing requested change, a missing approval or another rule
+   can hold it too, which a reviewer clears and no push does: say so and
+   stop). Go on only on `STATE merged`.
 9. **Check after the merge:** `env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" {{CLI}} verify-merge-ref --pr <PR> --after-merge`.
    Only when it passes, remove the worktree with `git worktree remove ../<worktree>`.
 
