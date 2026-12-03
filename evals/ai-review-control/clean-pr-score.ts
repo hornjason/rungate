@@ -50,7 +50,8 @@
  * - **the unread rule**, over every score in the history: a score citing an
  *   `UNMEASURED` draw, or excluding an *unread* one (`UNMEASURED` and banking
  *   no finding: absent, null or an empty list, so nothing can show it did not
- *   fire), is not compared, and the history reads UNMEASURED. Applied to the
+ *   fire), or citing or excluding a case with no draws at all (#3526), is
+ *   not compared, and the history reads UNMEASURED. Applied to the
  *   latest score only, an earlier score's measured subset set the floor a
  *   later one was held to (#3063, V4Qy).
  *
@@ -243,7 +244,7 @@ const CLEAN_PR_SCORES_WHAT =
   "tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above " +
   "the lowest rate an earlier compared entry measured for it by more than one draw at the larger of the two Ns, and " +
   "always when that lowest rate is zero and the latest is not (ADR-037), or when any entry cites an UNMEASURED draw or excludes an " +
-  "unread one. Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
+  "unread one, or cites or excludes a case with no draws, which measured nothing (#3526). Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
   "clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or " +
   "nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest " +
   "entry is not clean. The criterion's own number is the harm count (#3194): each FIRED draw's firing findings have " +
@@ -503,15 +504,24 @@ const rate = (s: CleanSubjectScore) => `FIRED ${s.fired} of ${measured(s)}`;
 /**
  * The unread rule, read from the tallies of every score given: a cited
  * UNMEASURED draw, or an excluded unread one. Empty when every draw was read.
+ *
+ * The zero-draw rule (#3526) is the same rule's empty edge: a cited or excluded
+ * case whose `draws` list is empty has no draw to be unread, so `unmeasured`
+ * is 0 and the loop above would pass it. It measured nothing, and a first
+ * score reading FIRST would hold a subject it never measured.
  */
 function unreadDraws(scores: CleanPrScore[]): string[] {
   const out: string[] = [];
+  const empty = (takenOn: string, how: string, c: { block: string; subject: string }) =>
+    out.push(`${takenOn} ${how} ${c.block}/${c.subject}: 0 draws, so nothing was measured`);
   for (const score of scores) {
     for (const c of score.cites) {
-      if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
+      if (c.draws === 0) empty(score.takenOn, "cites", c);
+      else if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
     }
     for (const e of score.excluded) {
-      if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no finding`);
+      if (e.draws === 0) empty(score.takenOn, "excludes", e);
+      else if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no finding`);
     }
   }
   return out;
