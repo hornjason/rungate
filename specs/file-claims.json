@@ -1558,6 +1558,13 @@
         "test/package-core-closure.test.ts"
       ],
       "issue": 3475
+    },
+    {
+      "owner": "w/3506-rg-w233",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3506
     }
   ]
 }
