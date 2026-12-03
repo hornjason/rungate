@@ -2496,7 +2496,8 @@ export function readAiReviewFindings(
       lineCounts.status === "MEASURED" ? pastEnd : null,
     ),
     identifierAbsentReported: identifierAbsent,
-    identifierDemotedReported: identifierDemotions.map(d => d.item),
+    // Nothing is demoted: the readings are ledger-only (#3546).
+    identifierDemotedReported: [],
     identifierDemotions,
     suppressedReported: suppressed,
     suppressionReasons: suppression.reasons,
@@ -2831,7 +2832,6 @@ function readPayload(
         const baseReading = identifiers.base;
         const agreeing = 1 + (baseReading.kind === "absent" ? 1 : 0);
         if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
-          demoted += 1;
           identifierDemotions.push({
             item,
             file: identifiers.file,
@@ -2843,13 +2843,11 @@ function readPayload(
           detail.push(
             `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
               `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
-              `readings agree the finding is about text that does not exist, so it is reported and ` +
-              `does not block. No thread is posted for it; the ledger records the identifier, the ` +
-              `head, the base and both counts`,
+              `readings agree. It WOULD have been demoted; it still blocks, because head and base ` +
+              `text cannot tell an invented name from a missing check (#3546, decided 2026-12-03). ` +
+              `The ledger records the identifier, the head, the base and both counts`,
           );
-          return;
-        }
-        detail.push(
+        } else detail.push(
           baseReading.kind === "present"
             ? `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
                 `reviewer read, and at the base ref some of them occur: this pull request removed ` +

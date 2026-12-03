@@ -158,17 +158,17 @@ const baseWith = (lines: readonly string[] | null): CitedLines => {
 };
 
 describe("CRC-B4 deciding half: absent at head and at base demotes", () => {
-  test("witness: TRIGGER_NAME is in neither tree, so the finding stops blocking and is named", () => {
+  test("witness: TRIGGER_NAME is in neither tree, so the finding is ledgered as a would-be demotion and STILL blocks", () => {
     const r = readAiReviewFindings(
       payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
       undefined as never,
       null,
       baseWith(["export const WORKFLOW_NAME = \"ai-review\";"]),
     );
-    expect(r.blockingReported).toHaveLength(0);
-    expect(r.outcome).toBe("CLEAN");
+    expect(r.blockingReported).toHaveLength(1);
+    expect(r.outcome).toBe("BLOCKED");
     expect(r.reported).toHaveLength(1);
-    expect(r.identifierDemotedReported).toHaveLength(1);
+    expect(r.identifierDemotedReported).toEqual([]);
     expect(r.identifierDemotions).toHaveLength(1);
     const d = r.identifierDemotions![0];
     expect(d.file).toBe(FILE);
@@ -224,8 +224,8 @@ describe("CRC-B4 deciding half: absent at head and at base demotes", () => {
   });
 });
 
-describe("CRC-B4 deciding half: no thread is posted for a demoted finding", () => {
-  test("reviewThreadPlan skips it; the same finding with the name at base gets a thread", async () => {
+describe("CRC-B4 deciding half: a would-be demotion still gets its thread", () => {
+  test("reviewThreadPlan posts a thread whether or not the name is at base", async () => {
     const { reviewThreadPlan } = await import("../lib/scaffold/ai-review-findings");
     const demoted = readAiReviewFindings(
       payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
@@ -233,8 +233,7 @@ describe("CRC-B4 deciding half: no thread is posted for a demoted finding", () =
       null,
       baseWith(["x"]),
     );
-    expect(reviewThreadPlan(demoted).requests).toHaveLength(0);
-    expect(reviewThreadPlan(demoted).unplaced).toHaveLength(0);
+    expect(reviewThreadPlan(demoted).requests).toHaveLength(1);
     const kept = readAiReviewFindings(
       payload([finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"] })]),
       undefined as never,
@@ -325,7 +324,7 @@ describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time
     expect(demotionReading(row.jury!.ballot, { groupSize: 2 }).demote).toBe(true);
   });
 
-  test("main hands each demotion to the recorder before it returns, and the exit code is clean", async () => {
+  test("main hands each would-be demotion to the recorder before it returns, and the finding still blocks", async () => {
     const { main } = await import("../lib/scaffold/ai-review-findings");
     const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
@@ -341,7 +340,7 @@ describe("CRC-B4 deciding half: the demotion reaches the ledger at decision time
         seen.push(...ds.map(d => d.file));
         return [];
       });
-      expect(code).toBe(0);
+      expect(code).not.toBe(0); // the finding still blocks
       expect(seen).toEqual([FILE]);
     } finally {
       console.log = log;
