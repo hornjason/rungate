@@ -21,7 +21,7 @@ import {
  * records the finding when none of them occurs there and does not demote it:
  * the head alone cannot tell removed code from invented (#3446, rounds 1-2).
  *
- * The fixture is #1614's final round (CRC-N6): a blocking finding naming
+ * The fixture is #1614's final round, the case N6 is about: a blocking finding naming
  * `TRIGGER_NAME`, which has 0 occurrences at the head.
  */
 const f = AI_REVIEW_FINDING_FIELDS;
