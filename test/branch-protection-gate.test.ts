@@ -1414,6 +1414,8 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     "a multi-space step condition added": GENERATED_SECURITY_REVIEW.replace("      - uses: github/codeql-action/analyze", "      -   if: false\n        uses: github/codeql-action/analyze"),
     "a merge_group branch filter added": GENERATED_SECURITY_REVIEW.replace(/^ {2}merge_group:\n/m, "  merge_group:\n    branches: [main]\n"),
     "the CodeQL language matrix changed": GENERATED_SECURITY_REVIEW.replace("- language: javascript-typescript", "- language: python"),
+    "the language matrix row moved out of the strategy block": GENERATED_SECURITY_REVIEW.replace(/^ {10}- language: actions\n {12}build-mode: none\n/m, "").replace("    steps:\n", "    steps:\n      # - language: actions\n").replace(/^permissions:\n/m, "permissions:\n  # - language: actions\n  # - language: actions\n"),
+    "the strategy block lost fail-fast": GENERATED_SECURITY_REVIEW.replace("      fail-fast: false\n", ""),
     "the job renamed": GENERATED_SECURITY_REVIEW.replace(/^ {2}analyze:$/m, "  scan:"),
   };
   for (const [name, text] of Object.entries(HAND_EDITS)) {

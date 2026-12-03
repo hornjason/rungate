@@ -1225,8 +1225,13 @@ export function unrecognisedSecurityWorkflow(text: string): string | null {
   if (!has(new RegExp(`^ {2}${SECURITY_REVIEW_JOB}:\\s*$`))) missing.push(`the \`${SECURITY_REVIEW_JOB}:\` job`);
   if (!has(/^\s*- uses: github\/codeql-action\/init@\S+/)) missing.push("the codeql-action/init step");
   if (!has(/^\s*- uses: github\/codeql-action\/analyze@\S+/)) missing.push("the codeql-action/analyze step");
-  const languages = lines.flatMap(l => { const m = l.match(/^\s*- language: (\S+)\s*$/); return m ? [m[1]] : []; });
-  if (languages.join(",") !== CODEQL_LANGUAGES.join(",")) missing.push("the generated CodeQL `language:` matrix rows");
+  // The strategy block (fail-fast and the whole matrix) must be the generated one, in place: a row
+  // counted anywhere in the file would let the real matrix lose a language and read as recognised.
+  const strat = lines.findIndex(l => /^ {4}strategy:\s*$/.test(l));
+  const stratBlock: string[] = [];
+  if (strat >= 0) for (let i = strat + 1; i < lines.length && /^( {5,}\S|\s*#|\s*$)/.test(lines[i]); i++) if (!/^\s*(#|$)/.test(lines[i])) stratBlock.push(lines[i].trimEnd());
+  const generatedStrat = ["      fail-fast: false", "      matrix:", "        include:", ...CODEQL_LANGUAGES.flatMap(l => [`          - language: ${l}`, "            build-mode: none"])];
+  if (stratBlock.join("\n") !== generatedStrat.join("\n")) missing.push("the generated `strategy:` block (fail-fast and the CodeQL language matrix, in the analyze job)");
   // A filter or a condition can make the check skip a pull request, so the
   // required `CodeQL` result would never report there.
   const forbidden = lines.filter(l => /^\s*(-\s+)?["']?(paths|paths-ignore|branches-ignore|if|continue-on-error)["']?\s*:/.test(l)).map(l => l.trim().replace(/^-\s+/, "").split(":")[0].replace(/["']/g, ""));
