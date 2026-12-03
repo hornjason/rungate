@@ -1211,18 +1211,14 @@ export function readSecurityPass(root: string): SecurityPassReading {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { present: false, unmeasured: null };
     return { present: false, unmeasured: `${p} could not be read — ${(e as Error).message}` };
   }
-  // Shape-proof first: a file that names the analysis action anywhere is a pass,
-  // however its jobs are written (flow style, a comment on the key line).
-  if (text.split("\n").some(line => /(^|[\s{,\[])uses\s*:\s*["']?github\/codeql-action\/analyze(@|\/|["'\s,}\]]|$)/.test(line))) {
-    return { present: true, unmeasured: null };
-  }
-  const blocks = jobBlocks(text);
-  // A readable file in which this reader sees no job at all is a reading not
-  // taken (flow-style `jobs: {...}`), not an absent pass.
-  if (blocks.length === 0) return { present: false, unmeasured: `${p} has no job this reader can read` };
-  // The pass is the job that runs the analysis, whatever its key or `name:` is.
-  const runsAnalysis = blocks.some(j => j.body.some(line => usesAction(line, "github/codeql-action/analyze")));
-  return { present: runsAnalysis || blocks.some(j => j.context === SECURITY_REVIEW_JOB), unmeasured: null };
+  // ONE decider, over the file's significant text (comments dropped, whole-line
+  // and trailing), so no job shape — block, flow, quoted key, a comment on the
+  // key line — can split it from a second reader: the pass is present when the
+  // text names the analysis action or declares the `analyze` job key.
+  const code = significantLines(text).map(l => l.replace(/\s+#.*$/, "")).join("\n");
+  const names = /github\/codeql-action\/analyze(?![\w-])/.test(code);
+  const key = new RegExp(`(^|[\\s{,])["']?${SECURITY_REVIEW_JOB}["']?\\s*:`, "m").test(code);
+  return { present: names || key, unmeasured: null };
 }
 
 /**

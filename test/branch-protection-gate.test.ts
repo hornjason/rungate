@@ -1380,14 +1380,19 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     expect(readSecurityPass(renamed)).toEqual({ present: true, unmeasured: null });
     const named = project({ ".github/workflows/security-review.yml": analysis.replace("analyze:\n", "analyze:\n    name: Security scan\n") });
     expect(readSecurityPass(named)).toEqual({ present: true, unmeasured: null });
-    // A readable file whose jobs this reader cannot see is a reading not taken.
-    const flow = project({ ".github/workflows/security-review.yml": "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n" });
-    expect(readSecurityPass(flow).unmeasured).toContain("no job this reader can read");
-    // ...unless it names the analysis action, which no job shape hides.
-    const flowCodeql = project({ ".github/workflows/security-review.yml": "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{uses: github/codeql-action/analyze@abc}]}}\n" });
-    expect(readSecurityPass(flowCodeql)).toEqual({ present: true, unmeasured: null });
-    const commented = project({ ".github/workflows/security-review.yml": SECURITY_REVIEW_YML.replace("analyze:", "analyze: # the CodeQL pass") });
-    expect(readSecurityPass(commented)).toEqual({ present: true, unmeasured: null });
+    // One decider: flow style, a quoted `uses` key and a comment on the key line all read as the pass...
+    for (const yml of [
+      "on: pull_request\njobs: {analyze: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n",
+      "on: pull_request\njobs: {other: {steps: [{uses: github/codeql-action/analyze@abc}]}}\n",
+      'on: pull_request\njobs:\n  x: {"uses": "github/codeql-action/analyze@v3"}\n',
+      SECURITY_REVIEW_YML.replace("analyze:", "analyze: # the CodeQL pass"),
+    ]) {
+      const r = project({ ".github/workflows/security-review.yml": yml });
+      expect(readSecurityPass(r), yml).toEqual({ present: true, unmeasured: null });
+    }
+    // ...and a commented-out mention is not one.
+    const gone = project({ ".github/workflows/security-review.yml": "on: pull_request\njobs:\n  other:\n    steps:\n      # uses: github/codeql-action/analyze@v3\n      - run: echo # analyze: nope\n" });
+    expect(readSecurityPass(gone)).toEqual({ present: false, unmeasured: null });
     // A directory where the file should be: a read error that is not ENOENT.
     const unreadable = project({ ".github/workflows/security-review.yml/keep": "x" });
     const r = readSecurityPass(unreadable);
