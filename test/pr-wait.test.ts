@@ -115,11 +115,13 @@ describe("#3498: pr-wait prints one named terminal state", () => {
   });
 
   test("reviews reduce oldest-first per reviewer: an approval after a request clears it, a request after an approval holds, a dismissal clears", () => {
-    const hold = (reviews: [string, string][]) => run({ runs: green, mergeable_state: "clean", reviews }, { maxMin: 1 }).printed[0];
-    expect(hold([["alice", "CHANGES_REQUESTED"], ["alice", "APPROVED"]])).toMatch(/^STATE blocked: timeout/);
-    expect(hold([["alice", "CHANGES_REQUESTED"], ["alice", "DISMISSED"]])).toMatch(/^STATE blocked: timeout/);
-    expect(hold([["alice", "APPROVED"], ["alice", "CHANGES_REQUESTED"]])).toBe("STATE held-by-review: changes requested by alice");
-    expect(hold([["alice", "CHANGES_REQUESTED"], ["bob", "APPROVED"]])).toBe("STATE held-by-review: changes requested by alice");
+    const hold = (reviews: [string, string][], mergeable_state: string) => run({ runs: green, mergeable_state, reviews }, { maxMin: 1 }).printed[0];
+    // a cleared request on a clean merge waits out the clock; a standing one holds only while GitHub says blocked
+    expect(hold([["alice", "CHANGES_REQUESTED"], ["alice", "APPROVED"]], "clean")).toMatch(/^STATE blocked: timeout/);
+    expect(hold([["alice", "CHANGES_REQUESTED"], ["alice", "DISMISSED"]], "clean")).toMatch(/^STATE blocked: timeout/);
+    expect(hold([["alice", "APPROVED"], ["alice", "CHANGES_REQUESTED"]], "blocked")).toBe("STATE held-by-review: changes requested by alice");
+    expect(hold([["alice", "CHANGES_REQUESTED"], ["bob", "APPROVED"]], "blocked")).toBe("STATE held-by-review: changes requested by alice");
+    expect(hold([["alice", "APPROVED"], ["alice", "CHANGES_REQUESTED"]], "clean")).toMatch(/^STATE blocked: timeout/);
   });
 
   test("a draft, or a branch behind its base, is blocked at once and says what to do", () => {
@@ -216,4 +218,17 @@ test("a gh binary that cannot be started reads UNMEASURED through wait(), never 
   const code = wait({ repo: "o/r", pr: 7, maxMin: 1 }, { gh: ghRunner("/nonexistent/gh-for-test"), now: () => t, sleep: ms => { t += ms; }, print: l => printed.push(l) });
   expect(printed[0]).toMatch(/^STATE blocked: UNMEASURED.*could not be run/);
   expect(code).toBe(EXIT_BLOCKED);
+});
+
+describe("round 5: a partial required set still reports a red check; a clean merge is not held by a request", () => {
+  const base = { pr: { state: "open", merged: false, mergeable_state: "blocked", head_sha: "abcdef1", base_ref: "main" }, checks: { test: "success", lint: "failure" }, changesRequested: [] as string[] };
+  test("required ['test'] but unreadable: a failing lint is red, not a timeout", () => {
+    expect(classify({ ...base, required: ["test"], requiredUnreadable: true }, false)).toMatchObject({ state: "red", reason: "lint (failure)" });
+    expect(classify({ ...base, required: ["test"], requiredUnreadable: false }, false).state).toBeNull();
+  });
+  test("a requested change on a clean mergeable_state is not held-by-review", () => {
+    const r = { ...base, checks: { test: "success" }, required: ["test"], requiredUnreadable: false, changesRequested: ["bot"] };
+    expect(classify({ ...r, pr: { ...r.pr, mergeable_state: "clean" } }, false).state).toBeNull();
+    expect(classify(r, false).state).toBe("held-by-review");
+  });
 });

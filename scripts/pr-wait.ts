@@ -28,7 +28,7 @@
  * REST only (the GraphQL bucket is shared across sessions), paginated, so 100+
  * check runs are read in full. REST cannot list review threads, so a thread
  * hold is read as "every check passed and `mergeable_state` is `blocked` on two
- * reads in a row"; a requested change is read from the reviews list.
+ * reads in a row"; a requested change is read from the reviews list and holds only while `mergeable_state` is `blocked`.
  */
 import { readWorktreeRemote, repoSlug } from "../lib/worktree-repo";
 
@@ -66,12 +66,14 @@ export interface Reading {
 export function classify(r: Reading, heldBefore: boolean): { state: State; reason: string; held: boolean } | { state: null; held: boolean } {
   if (r.pr.merged) return { state: "merged", reason: `head ${r.pr.head_sha.slice(0, 7)}`, held: false };
   if (r.pr.state === "closed") return { state: "closed", reason: "closed without merging", held: false };
-  const watched = r.required.length ? r.required : Object.keys(r.checks);
+  // A partial required set must not hide a failing check the unread source requires: any failing check is red then.
+  const watched = r.required.length && !r.requiredUnreadable ? r.required : Object.keys(r.checks);
   const failed = watched.filter(n => BAD.includes(r.checks[n] ?? ""));
   if (failed.length) return { state: "red", reason: failed.map(n => `${n} (${r.checks[n]})`).join(", "), held: false };
   if (r.pr.mergeable_state === "dirty") return { state: "blocked", reason: `merge conflict with ${r.pr.base_ref}: rebase`, held: false };
   const green = watched.length > 0 && watched.every(n => PASS.includes(r.checks[n] ?? ""));
-  if (green && r.changesRequested.length && !r.requiredUnreadable) {
+  // A requested change holds only a merge GitHub itself reports blocked; on a clean one it is not a hold.
+  if (green && r.changesRequested.length && !r.requiredUnreadable && r.pr.mergeable_state === "blocked") {
     return { state: "held-by-review", reason: `changes requested by ${r.changesRequested.join(", ")}`, held: true };
   }
   if (r.pr.mergeable_state === "draft") return { state: "blocked", reason: "the pull request is a draft: mark it ready", held: false };
