@@ -62,13 +62,13 @@ function schemaDeclaresPath(path: string): boolean {
   let node: any = WorkflowStateSchema;
   for (const key of path.split(".")) {
     for (let i = 0; i < 10 && node; i++) {
-      const name = node?._def?.typeName;
-      if (name === "ZodObject") break;
+      const name = node?._def?.type;
+      if (name === "object") break;
       if (node._def?.innerType) node = node._def.innerType;
-      else if (node._def?.schema) node = node._def.schema;
+      else if (name === "pipe" && node._def?.in) node = node._def.in;
       else break;
     }
-    const shape = node?._def?.typeName === "ZodObject" ? node.shape : null;
+    const shape = node?._def?.type === "object" ? node.shape : null;
     if (!shape || !Object.prototype.hasOwnProperty.call(shape, key)) return false;
     node = shape[key];
   }

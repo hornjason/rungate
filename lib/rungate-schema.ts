@@ -132,18 +132,18 @@ const RoleSchema = z.object({
   description: z.string().optional(),
   tools: z.string().optional(),
   model: z.string().optional(),
-  tiers: z.record(z.array(z.string())).optional(),
+  tiers: z.record(z.string(), z.array(z.string())).optional(),
 });
 
 export type RoleConfig = z.infer<typeof RoleSchema>;
 
 const CeremonyTierOverrideSchema = z.object({
   maxIterations: z.number().optional(),
-  checks: z.record(z.array(z.string())).optional(),
+  checks: z.record(z.string(), z.array(z.string())).optional(),
   skipScopeGate: z.boolean().optional(),
   githubComments: z.number().optional(),
   stopMarkers: z.number().optional(),
-  agents: z.record(z.union([z.boolean(), z.string()])).optional(),
+  agents: z.record(z.string(), z.union([z.boolean(), z.string()])).optional(),
 }).passthrough();
 
 /** See `ship:` below and `lib/ship-mode.ts` for why `mode` is not an enum. */
@@ -161,7 +161,7 @@ export const ProjectHarnessSchema = z.object({
   test: TestSchema.optional(),
   prod: ProdSchema.optional(),
   container: ContainerSchema.optional(),
-  pages: z.record(z.string()).optional(),
+  pages: z.record(z.string(), z.string()).optional(),
   codeCommittedPaths: z.array(z.string()).optional(),
   /**
    * Commands an agent must never run in this project (#343).
@@ -176,7 +176,7 @@ export const ProjectHarnessSchema = z.object({
    */
   forbiddenCommands: z.array(z.string()).optional(),
   consumers: z.array(z.string()).optional(),
-  promptKeywords: z.record(z.array(z.string())).optional(),
+  promptKeywords: z.record(z.string(), z.array(z.string())).optional(),
   /**
    * Both authored shapes, because both have always been consumed (#439).
    *
@@ -197,12 +197,12 @@ export const ProjectHarnessSchema = z.object({
    * no test could tell. See `.claude/rules/checks-must-be-able-to-fail.md`.
    */
   contextDocs: z.union([
-    z.record(z.unknown()),
+    z.record(z.string(), z.unknown()),
     z.array(z.unknown()),
   ]).optional(),
   mcp: z.array(McpServerSchema).optional(),
   research: z.array(ResearchToolSchema).optional(),
-  roles: z.record(RoleSchema).optional(),
+  roles: z.record(z.string(), RoleSchema).optional(),
   /**
    * Whether this project ships through the harness or directly (#911).
    *
@@ -216,7 +216,7 @@ export const ProjectHarnessSchema = z.object({
    */
   ship: ShipSchema.optional(),
   stalenessThreshold: z.number().optional(),
-  ceremonyOverrides: z.record(CeremonyTierOverrideSchema).optional(),
+  ceremonyOverrides: z.record(z.string(), CeremonyTierOverrideSchema).optional(),
   schemaVersion: z.number().default(1),
 });
 

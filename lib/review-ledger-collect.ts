@@ -10,8 +10,8 @@
  * ## WHAT THIS DOES NOT DO
  *
  * - **It writes no instruction file and runs on no schedule.** Which file
- *   carries the rules, and when the run happens, are not decided here, which
- *   is why CRC-A8 stays unticked.
+ *   carries the rules, and when the run happens, are not decided here
+ *   (`.claude/rules/review-repeats.md` is the file the by-hand run wrote, #3400).
  * - **It never reads a failed fetch as "no ledger".** A pull request with no
  *   ledger comment is NONE; a fetch that failed is UNMEASURED, and one of those
  *   makes the whole window UNMEASURED and writes nothing, because a window with

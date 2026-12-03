@@ -43,7 +43,7 @@ import type { RoleConfig } from "./rungate-schema";
 /**
  * Every configured role, keyed by name. `{}` when the project has no config.
  *
- * `roles` is `z.record(z.unknown()).default({})` in the resolved shape — the
+ * `roles` is `z.record(z.string(), z.unknown()).default({})` in the resolved shape — the
  * loader merges `roles.json` in but does not validate each entry against
  * `RoleSchema`, so consumers carrying a role with a missing `brief` reach
  * here. Narrowing is therefore an assertion about shape, not a guarantee of
