@@ -1459,36 +1459,6 @@
       "issue": 3515
     },
     {
-      "owner": "w/3485-rg-w178",
-      "paths": [
-        "scripts/plan-issues.ts",
-        "scripts/criterion-successor.ts",
-        "lib/board-membership.ts",
-        "test/board-membership-producers.test.ts",
-        "test/filing-workflows-board-membership.test.ts"
-      ],
-      "issue": 3485
-    },
-    {
-      "owner": "w/3472-rg-w176",
-      "paths": [
-        "evals/ai-review-control/run.ts",
-        "evals/ai-review-control/README.md",
-        "evals/ai-review-control/base-keeps.txt",
-        "test/review-negative-control.test.ts"
-      ],
-      "issue": 3472
-    },
-    {
-      "owner": "w/3475-rg-w201",
-      "paths": [
-        "lib/package-boundaries.ts",
-        "hooks/StaleTTLCleanup.hook.ts",
-        "test/package-core-closure.test.ts"
-      ],
-      "issue": 3475
-    },
-    {
       "owner": "w/3115-rg-w182",
       "paths": [
         "lib/scaffold/renovate-config.ts",
@@ -1506,12 +1476,52 @@
       "issue": 3115
     },
     {
+      "owner": "w/3472-rg-w176",
+      "paths": [
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/base-keeps.txt",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 3472
+    },
+    {
       "owner": "w/3267-rg-w187",
       "paths": [
         "lib/pre-pr-evidence.ts",
         "test/pre-pr-evidence.test.ts"
       ],
       "issue": 3267
+    },
+    {
+      "owner": "w/3485-rg-w178",
+      "paths": [
+        "scripts/plan-issues.ts",
+        "scripts/criterion-successor.ts",
+        "lib/board-membership.ts",
+        "test/board-membership-producers.test.ts",
+        "test/filing-workflows-board-membership.test.ts"
+      ],
+      "issue": 3485
+    },
+    {
+      "owner": "w/3475-rg-w201",
+      "paths": [
+        "lib/package-boundaries.ts",
+        "hooks/StaleTTLCleanup.hook.ts",
+        "test/package-core-closure.test.ts"
+      ],
+      "issue": 3475
+    },
+    {
+      "owner": "w/2994-rg-w183",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-untrusted-restore.test.ts"
+      ],
+      "issue": 2994
     }
   ]
 }
