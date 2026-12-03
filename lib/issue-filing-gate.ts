@@ -163,6 +163,21 @@ import {
 import { queueLabelIn, readFilingOverrideLabel } from "./config-readers";
 
 /**
+ * What a criterion successor supplied: its text after the marker paragraph and
+ * before the template sections every successor shares, line endings read as
+ * `readPlannedIssue` reads them (review of #3503).
+ */
+const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
+
+function successorRow(body: string): string {
+  const text = body.replace(/\r\n?/g, "\n");
+  const afterMarker = text.slice(text.indexOf("\n\n") + 2);
+  const lines = afterMarker.split("\n");
+  const at = lines.findIndex((l) => l.trim() === FILES_HEADING);
+  return at < 0 ? afterMarker : lines.slice(0, at).join("\n");
+}
+
+/**
  * The label that waives this gate — `board.filingOverrideLabel`, or `null`.
  *
  * Separate from `OVERRIDE_LABELS`, which waives the VERIFY-phase lock. The
@@ -181,21 +196,6 @@ import { queueLabelIn, readFilingOverrideLabel } from "./config-readers";
  * bare `JSON.parse` underneath, and evaluated as an argument expression a
  * malformed config would throw straight out of a PreToolUse hook.
  */
-/**
- * What a criterion successor supplied: its text after the marker paragraph and
- * before the template sections every successor shares, line endings read as
- * `readPlannedIssue` reads them (review of #3503).
- */
-const FILES_HEADING = headingFor(ISSUE_SECTIONS.find((x) => x.id === "files")!);
-
-function successorRow(body: string): string {
-  const text = body.replace(/\r\n?/g, "\n");
-  const afterMarker = text.slice(text.indexOf("\n\n") + 2);
-  const lines = afterMarker.split("\n");
-  const at = lines.findIndex((l) => l.trim() === FILES_HEADING);
-  return at < 0 ? afterMarker : lines.slice(0, at).join("\n");
-}
-
 export function filingOverrideLabelFor(load: () => string | null): string | null {
   try {
     return load();
@@ -929,8 +929,8 @@ function errorText(e: unknown): string {
  * - **Opened** is every issue created in the window, by anyone. Counting a
  *   stranger's issue can only push the cap DOWN.
  * - **Closed** is an issue closed in the window that `closedIssueCounts`
- *   accepts: closed as completed, opened by somebody who can merge or by the
- *   plan as the workflow bot (#2953). On a public repository anyone can open
+ *   accepts: closed as completed, opened by somebody who can merge, or by the
+ *   plan or a criterion successor as the workflow bot (#2953, #2905). On a public repository anyone can open
  *   an issue and close it themselves, and a close that counted would be a
  *   stranger raising our cap.
  *
