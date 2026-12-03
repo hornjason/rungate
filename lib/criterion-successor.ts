@@ -30,7 +30,7 @@
  * issue so each group is a `planSuccessors` call: one planner, so the two
  * modes cannot disagree about what a successor is or where it goes.
  */
-import { SUCCESSOR_ISSUE_MARKER } from "./issue-decomposition";
+import { howWeWillKnow, SUCCESSOR_ISSUE_MARKER } from "./issue-decomposition";
 import { parseCriteria } from "./spec-evidence";
 import { boardDeclaration, PHASE_VALUE, phaseInFamily, placementsById } from "./spec-placement";
 
@@ -126,22 +126,6 @@ export function successorTitle(id: string, text: string): string {
 
 /** Which run filed the successor: on the close's own event, or a later sweep (#2541). */
 export type SuccessorMode = "close" | "sweep";
-
-/**
- * How a successor says the criterion will be known. A `needs: run` criterion is
- * known by a dated reading anyone can re-take, written by a tool (ADR-046); a
- * test claim must not be asked for, because `sync-sc-status` would tick it from
- * a comment (ADR-033 decision 5). Every other criterion keeps the test claim.
- */
-function howWeWillKnow(id: string, needs: string | null): string {
-  if (needs?.trim() === "run") {
-    return [
-      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder, which ADR-046 plans as its own row and this tree does not have yet, so do not hand-write that line: leave the criterion unticked and say what is left.`,
-      "Name the command that takes the reading, and what it must print for the criterion to be met.",
-    ].join(" ");
-  }
-  return `A test names ${id} in a declaring position, and \`sync-sc-status\` ticks it from that claim.`;
-}
 
 export function successorBody(id: string, source: string, text: string, closed: number, mode: SuccessorMode = "close", needs: string | null = null): string {
   const how =

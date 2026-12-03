@@ -2438,3 +2438,26 @@ describe("#2951: adrPlacement reports a changed Files cell as its own kind", () 
     expect(adrPlacement(proposed, doc(row("`lib/z.ts`"))).kind).toBe("accepted");
   });
 });
+
+// #3557: the second writer of the "how we will know" sentence. A `needs: run` row
+// asks for the run proof; every other kind keeps the test claim (the shared
+// kind table for measurement and review is a follow-up).
+describe("#3557: decomposedBody asks a needs: run row for the run proof, never a test claim", () => {
+  const r: DecompositionRow = { criterion: "CRC-A1", outcome: "o", files: ["lib/a.ts"], milestone: null, blockedBy: [], line: 3 };
+  const H = "## Criteria this serves";
+  test("needs: run — run proof, no test claim", () => {
+    const body = decomposedBody(r, H, "docs/adr/ADR-009.md", "run");
+    expect(body).toContain("proved-by: run <date> <command>");
+    expect(body).not.toContain("in a declaring position");
+  });
+  test("no kind keeps the test claim", () => {
+    const body = decomposedBody(r, H, "docs/adr/ADR-009.md");
+    expect(body).toContain("A test names CRC-A1 in a declaring position");
+    expect(body).not.toContain("proved-by: run");
+  });
+  test("planDecomposition reads the kind from live.needs", () => {
+    const live: LiveTracker = { openTitles: new Map(), closedTitles: new Map(), milestones: new Set(), statedCriteria: new Set(["CRC-A1"]), namedIssues: new Map(), needs: new Map([["CRC-A1", "run"]]) };
+    const a = planDecomposition([r], live, "docs/adr/ADR-009.md", H).actions[0]!;
+    expect(a.kind === "create" && a.body.includes("proved-by: run")).toBe(true);
+  });
+});

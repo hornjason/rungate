@@ -508,6 +508,8 @@ export interface LiveTracker {
   milestones: Set<string>;
   /** Every criterion id a spec under `specs/` states. A row naming any other is refused (SC-2738). */
   statedCriteria: ReadonlySet<string>;
+  /** Criterion id → its `needs:` kind, so a `needs: run` row asks for a run proof, not a test claim (#3557). Absent reads as no kind. */
+  needs?: ReadonlyMap<string, string | null>;
   /**
    * #2339: the state of each `#<n>` the plan names, as the tracker holds it.
    * A number absent here is not an issue in the repository (or is a pull
@@ -633,7 +635,7 @@ export function planDecomposition(
       kind: "create",
       row: r,
       title: r.outcome,
-      body: decomposedBody(r, criteriaHeading, planPath),
+      body: decomposedBody(r, criteriaHeading, planPath, live.needs?.get(r.criterion) ?? null),
     });
   }
 
@@ -749,6 +751,23 @@ export function readPlannedIssue(body: string | null | undefined): PlannedIssueR
 }
 
 /**
+ * How an issue body says the criterion will be known, one sentence for both
+ * writers of it (#3557). A `needs: run` criterion is
+ * known by a dated reading anyone can re-take, written by a tool (ADR-046); a
+ * test claim must not be asked for, because `sync-sc-status` would tick it from
+ * a comment (ADR-033 decision 5). Every other criterion keeps the test claim.
+ */
+export function howWeWillKnow(id: string, needs: string | null): string {
+  if (needs?.trim() === "run") {
+    return [
+      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, written as \`proved-by: run <date> <command>\` by the run-proof recorder, which ADR-046 plans as its own row and this tree does not have yet, so do not hand-write that line: leave the criterion unticked and say what is left.`,
+      "Name the command that takes the reading, and what it must print for the criterion to be met.",
+    ].join(" ");
+  }
+  return `A test names ${id} in a declaring position, and \`sync-sc-status\` ticks it from that claim.`;
+}
+
+/**
  * The body a created issue carries.
  *
  * It names the criterion in the section `lib/issue-repair.ts` already owns the
@@ -776,6 +795,7 @@ export function decomposedBody(
   row: DecompositionRow,
   criteriaHeading: string,
   planPath: string,
+  needs: string | null = null,
 ): string {
   return [
     `## What must become true`,
@@ -798,8 +818,7 @@ export function decomposedBody(
     ``,
     PLANNED_TEMPLATE_HEADING,
     ``,
-    `A test names \`${row.criterion}\` in a declaring position, and`,
-    `\`bun scripts/sync-sc-status.ts\` ticks the criterion from that claim.`,
+    howWeWillKnow(row.criterion, needs),
     `The tick comes from the test, never from closing this issue — AGENTS.md`,
     `rule 6, and \`.claude/rules/claiming-sc-coverage.md\` for what counts as`,
     `a claim rather than a citation.`,
