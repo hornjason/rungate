@@ -1496,6 +1496,33 @@
         "test/cli-contract.test.ts"
       ],
       "issue": 3476
+    },
+    {
+      "owner": "w/2994-rg-w183",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-untrusted-restore.test.ts"
+      ],
+      "issue": 2994
+    },
+    {
+      "owner": "w/3115-rg-w182",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/human-steps.ts",
+        ".github/renovate.json",
+        "test/scaffold-renovate-config.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "test/conformity-sc-binding.test.ts",
+        "test/scaffold-ownership.test.ts"
+      ],
+      "issue": 3115
     }
   ]
 }
