@@ -48,6 +48,9 @@ const EXEMPT = new Set([
 /** The code roots a read can live in. */
 const ROOTS = ["test", "scripts", "lib", "gates", "hooks", "bin", "workflows", "evals"];
 
+// Escapes every regex metacharacter, backslash included.
+const escapeRegExp = (t: string) => t.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+
 const READERS = [
   "readFileSync",
   "readFile",
@@ -114,7 +117,7 @@ function directReads(source: string): string[] {
     ),
   ];
   const wordIn = (name: string, text: string) =>
-    new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(text);
+    new RegExp(`(?<![\\w$.])${escapeRegExp(name)}(?![\\w$])`).test(text);
   const holders = new Set<string>();
   for (let grew = true; grew; ) {
     grew = false;
@@ -134,7 +137,7 @@ function directReads(source: string): string[] {
   const found: string[] = [];
   for (const reader of readers) {
     // `fs.readFileSync(` and `fsp.readFile(` count: only a word character before the name excludes it.
-    const call = new RegExp(`(?<![\\w$])${reader.replace(/\./g, "\\.").replace(/\$/g, "\\$")}\\s*\\(`, "g");
+    const call = new RegExp(`(?<![\\w$])${escapeRegExp(reader)}\\s*\\(`, "g");
     for (const m of src.matchAll(call)) {
       const arg = balanced(src, m.index! + m[0].length - 1);
       const named = [...holders].some((h) => wordIn(h, arg));
