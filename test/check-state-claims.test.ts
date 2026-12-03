@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { DEFAULT_RATCHET, DEFAULT_STATE, REFUSE_EXIT, main } from "../scripts/check-state-claims";
+import { DEFAULT_RATCHET, DEFAULT_STATE, REFUSE_EXIT, main, readLiveReadings } from "../scripts/check-state-claims";
 
 /**
  * Covers #1889 — the refusal, proved able to fail.
@@ -400,5 +400,25 @@ describe("the live repository", () => {
     // reading set cannot tell a rename from a count that moved.
     expect(banked.readings.length).toBeGreaterThan(0);
     expect(banked.why.length).toBeGreaterThan(40);
+  });
+});
+
+describe("#2951: a report-only reading is uncounted here too", () => {
+  const counted = { name: "milestones", measured: 3, target: 3, status: "met" };
+
+  test("an UNMEASURED or 0-of-0 report-only reading neither refuses the file nor joins the live set", () => {
+    for (const quiet of [
+      { name: "files-drift", measured: 0, target: 0, status: "unmeasured", reportOnly: true },
+      { name: "files-drift", measured: 0, target: 0, status: "met", reportOnly: true },
+    ]) {
+      const r = readLiveReadings([counted, quiet]);
+      expect(r.ok, JSON.stringify(quiet)).toBe(true);
+      expect(r.ok && r.value.map(x => x.name)).toEqual(["milestones"]);
+    }
+  });
+
+  test("the same two readings without the flag still refuse: the skip is the flag, not the name", () => {
+    expect(readLiveReadings([counted, { name: "files-drift", measured: 0, target: 0, status: "unmeasured" }]).ok).toBe(false);
+    expect(readLiveReadings([counted, { name: "files-drift", measured: 0, target: 0, status: "met" }]).ok).toBe(false);
   });
 });

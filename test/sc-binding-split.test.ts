@@ -705,11 +705,16 @@ const UNCLAIMED_RATCHET = 150;
 // lands in an instruction file, a reading of .claude/rules/review-repeats.md's
 // scope and block that no registered pattern expresses; the describe in
 // test/review-repeats-landed.test.ts names it (2026-12-02).
-// 250: SC-2817 (#2894) ticked by `sync-sc-status --only SC-2817` — the scaffold
+// 250: SC-2804 (#3361) ticked by `sync-sc-status --only SC-2804` — a pull
+// request that removes a brief line runs that brief's evals, and every eval
+// scaffold runs under `claude plugin eval --scaffold`: a reading of a live
+// harness's start state, which no registered pattern expresses;
+// test/eval-scaffold-guard.test.ts names it (2026-12-02).
+// 251: SC-2817 (#2894) ticked by `sync-sc-status --only SC-2817` — the scaffold
 // ships a rule that states the feature-map adapter contract, a reading of what
 // a generated rules file says that no registered pattern expresses; the
 // describe in test/scaffold-feature-map.test.ts names it (2026-12-03).
-const CLAIMED_UNBINDABLE = 250;
+const CLAIMED_UNBINDABLE = 251;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

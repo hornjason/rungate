@@ -22,6 +22,7 @@
  * registers its cases into the importer.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { builtinModules } from "module";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 
@@ -37,8 +38,9 @@ export const AI_REVIEW_STEP = "ai-review-step.ts";
  * The file names, relative to `from`, of `entry` and every module it reaches
  * through sibling imports (`./name`), entry first, then in discovery order.
  *
- * Package specifiers (`fs`, `path`) are skipped: they resolve from anywhere.
- * Any other path specifier (`../x`, `./sub/x`, an absolute path) throws,
+ * Node builtins (`fs`, `node:path`) are skipped: they resolve from anywhere.
+ * Any other package specifier throws, because a scratch copy in a temp
+ * directory has no node_modules to resolve it from. Any other path specifier (`../x`, `./sub/x`, an absolute path) throws,
  * because a flat scratch copy cannot carry it.
  */
 export function siblingClosure(entry: string = AI_REVIEW_STEP, from: string = SCAFFOLD_DIR): string[] {
@@ -51,7 +53,17 @@ export function siblingClosure(entry: string = AI_REVIEW_STEP, from: string = SC
     const path = join(from, name);
     for (const imp of parseImports(readFileSync(path, "utf-8"), path)) {
       const spec = imp.specifier;
-      if (!spec.startsWith(".") && !spec.startsWith("/")) continue;
+      if (spec.startsWith("rungate/")) {
+        throw new Error(
+          `${name} imports "${spec}", which names this package: a scratch copy of the closure cannot carry it`,
+        );
+      }
+      if (!spec.startsWith(".") && !spec.startsWith("/")) {
+        if (spec.startsWith("node:") || builtinModules.includes(spec)) continue;
+        throw new Error(
+          `${name} imports "${spec}", a package a scratch copy in a temp directory cannot resolve`,
+        );
+      }
       const m = /^\.\/([^/]+)$/.exec(spec);
       if (m === null) {
         throw new Error(

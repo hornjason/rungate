@@ -164,7 +164,18 @@ export function generateAgentsMd(scan: ProjectScan, today: string = localCalenda
   // #2707. With `dev.agentTestCmd` set, agents run the tests their change
   // touches and CI's `test` job runs the full suite; unset, the line is the
   // one every project has always had.
-  const testRule = agentTestCmd
+  //
+  // #3154: a value starting `prose:` is guidance, not a command, and is
+  // rendered with no code span so an agent is never handed a line to paste
+  // that cannot run as written.
+  // A bare `prose:` names nothing, so it is unset, like a blank value (#2707).
+  const bareProse = agentTestCmd?.startsWith("prose:") && agentTestCmd.slice("prose:".length).trim() === "";
+  const proseGuide = agentTestCmd?.startsWith("prose:") ? agentTestCmd.slice("prose:".length).trim() : null;
+  const testRule = bareProse
+    ? `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`
+    : proseGuide
+    ? `- Before you commit, run the tests your change touches: ${proseGuide}. Show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
+    : agentTestCmd
     ? `- Before you commit, run the tests your change touches (\`${agentTestCmd}\`) and show real output — no summaries. CI's \`test\` job runs the full suite (\`${testCmd}\`) on every pull request`
     : `- Run full test suite (\`${testCmd}\`) and show real output — no summaries, no skipped files`;
 

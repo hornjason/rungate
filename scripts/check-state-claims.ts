@@ -110,6 +110,11 @@ export function readLiveReadings(value: unknown): Read<LiveReading[]> {
     if (typeof o.name !== "string" || o.name === "") {
       return { ok: false, why: `reading ${i} carries no 'name'` };
     }
+    // #2951: a report-only reading is uncounted everywhere, so its being
+    // UNMEASURED, or 0 of 0, must not refuse the whole file. It is also left
+    // out of the live set the rename guard compares, which is the set the
+    // banked number was measured against.
+    if (o.reportOnly === true) continue;
     if (typeof o.measured !== "number" || typeof o.target !== "number") {
       return {
         ok: false,

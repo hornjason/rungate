@@ -32,6 +32,7 @@ import {
   resolveRepo,
   trustedAuthor,
   viewTitle,
+  countedHealth,
 } from "../scripts/status-view";
 
 const ROOT = join(import.meta.dir, "..");
@@ -869,5 +870,16 @@ describe("#2466: --repo naming another repository does not print this checkout's
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#2951: the board checks line counts no report-only reading", () => {
+  test("a report-only reading is left out of the count, and every other one is kept", () => {
+    const rows = [
+      { name: "milestones", status: "met", measured: 3, target: 3 },
+      { name: "files-drift", status: "short", measured: 0, target: 1, reportOnly: true },
+    ];
+    expect(countedHealth(rows).map(r => r.name)).toEqual(["milestones"]);
+    expect(countedHealth(rows.map(r => ({ ...r, reportOnly: undefined }))).map(r => r.name)).toEqual(["milestones", "files-drift"]);
   });
 });

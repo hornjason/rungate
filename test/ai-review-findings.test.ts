@@ -5,7 +5,7 @@ import { join } from "path";
 
 import { AI_REVIEW_REQUIRED_EXIT, buildReviewPrompt } from "../lib/scaffold/ai-review-step";
 import { stripJsComments } from "../lib/strip-js-comments";
-import { closureText } from "./helpers/ai-review-scaffold-modules";
+import { closureText, siblingClosure } from "./helpers/ai-review-scaffold-modules";
 import type { AiReviewUnmeasuredReason } from "../lib/scaffold/ai-review-findings";
 import {
   AI_REVIEW_BLOCKING_REQUIRED_FIELDS,
@@ -135,14 +135,13 @@ describe("AC-8a: the findings key is declared once and spelled once", () => {
   });
 
   test("AC-8a: the reader re-exports the contract rather than restating it", () => {
-    // The direction is forced: ai-review-step.ts imports nothing (AC-6b in
-    // test/ai-review-scaffold.test.ts), and the reader imports it, so the
-    // contract cannot live in the reader.
+    // The direction is forced: the reader imports ai-review-step.ts, so nothing ai-review-step.ts
+    // reaches may import the reader. Otherwise the two are in one import cycle, and the contract
+    // lives in the reader.
     expect(
-      stripJsComments(contractSource),
-      "the contract module has a relative import; it imports nothing (AC-6b), and importing the " +
-        "reader would also put the two in one import cycle",
-    ).not.toMatch(/from\s+["']\.\//);
+      siblingClosure("ai-review-step.ts"),
+      "ai-review-step.ts reaches the reader through its sibling imports, which is an import cycle",
+    ).not.toContain("ai-review-findings.ts");
     expect(stripJsComments(source)).toMatch(
       /import\s*\{[^}]*AI_REVIEW_FINDINGS_KEY[^}]*\}\s*from\s*["']\.\/ai-review-step["']/s,
     );

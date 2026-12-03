@@ -51,6 +51,9 @@ import {
   AI_REVIEW_AUTH_STEP_ID,
   AI_REVIEW_PREPARE_STEP_ID,
   AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
+  AI_REVIEW_PROMPT_INPUT,
+  AI_REVIEW_PROMPT_STEP_ID,
+  promptTextOfScript,
   AI_REVIEW_FINDINGS_KEY,
   AI_REVIEW_FINDINGS_PATH_VAR,
   AI_REVIEW_JOB,
@@ -69,6 +72,7 @@ import {
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_MERGE_STEP_ID,
 } from "../lib/scaffold/ai-review-step";
+import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
 import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_SHA } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION, GOOGLE_AUTH_ACTION_SHA } from "../lib/google-auth-action";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
@@ -129,8 +133,8 @@ function harnessVersion(): string {
   return String(pkg.version);
 }
 
-const SOURCE_PATH = join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts");
-const source = readFileSync(SOURCE_PATH, "utf-8");
+// The closure, not the one file: code that moves into a sibling stays in view (#3191).
+const source = closureText();
 
 const SHA40 = /^[0-9a-f]{40}$/;
 
@@ -208,11 +212,11 @@ async function mutate(name: string, from: string, to: string): Promise<Mutant> {
         `lib/scaffold/ai-review-step.ts`,
     );
   }
-  const mutated = source.replace(needle, `export const ${name} = ${JSON.stringify(to)}`);
-  const dir = scratchDir("ai-review-mutant-");
-  const path = join(dir, `ai-review-step-${mutantSeq++}.ts`);
-  writeFileSync(path, mutated);
-  return (await import(path)) as Mutant;
+  const copy = writeMutantClosure({
+    mutate: s => s.replace(needle, `export const ${name} = ${JSON.stringify(to)}`),
+    dir: scratchDir(`ai-review-mutant-${mutantSeq++}-`),
+  });
+  return (await import(copy.entry)) as Mutant;
 }
 
 // ── AC-1: vertex, authenticated by a pinned action and used by a pinned one ──
@@ -443,7 +447,8 @@ describe("AC-6b: the review prompt interpolates the findings path and key", () =
   });
 
   test("AC-6b: the prompt the action receives names both", () => {
-    const prompt = String(step(AI_REVIEW_ACTION_STEP_ID).with?.prompt ?? "");
+    expect(step(AI_REVIEW_ACTION_STEP_ID).with?.prompt, "the action does not read the prompt step").toBe(AI_REVIEW_PROMPT_INPUT);
+    const prompt = promptTextOfScript(String(step(AI_REVIEW_PROMPT_STEP_ID).run)) ?? "";
     expect(prompt.length, "the action is handed no prompt").toBeGreaterThan(100);
     // The PATH, not the variable's name. The reviewer holds
     // `--allowedTools Read,Grep,Glob,Write` and none of those four reads an
@@ -494,7 +499,8 @@ describe("AC-6b: the review prompt interpolates the findings path and key", () =
 
   test("AC-6b: the prompt reaches the generated file through the builder, verbatim", () => {
     expect(generated()).toContain(buildReviewRunStep(VERTEX, REFS(PROJECT), harnessVersion()));
-    const prompt = String(step(AI_REVIEW_ACTION_STEP_ID).with?.prompt ?? "");
+    expect(step(AI_REVIEW_ACTION_STEP_ID).with?.prompt).toBe(AI_REVIEW_PROMPT_INPUT);
+    const prompt = promptTextOfScript(String(step(AI_REVIEW_PROMPT_STEP_ID).run)) ?? "";
     expect(
       prompt.trimEnd(),
       "the block scalar mangled the prompt on the way into the file",
