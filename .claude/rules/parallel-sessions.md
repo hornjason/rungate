@@ -144,7 +144,7 @@ repo's, or anything the project marks as requiring sign-off.
 ```bash
 SHA="$(bun scripts/verify-merge-ref.ts --pr <N>)" \
   && gh pr merge <N> --squash --auto --match-head-commit "$SHA"
-gh pr checks <N> --watch --fail-fast   # --auto only ARMS; the first red ends the wait
+bun scripts/pr-wait.ts --pr <N>   # --auto only ARMS; prints one of merged, red, closed, blocked, held-by-review
 bun scripts/verify-merge-ref.ts --pr <N> --after-merge   # not optional
 ```
 

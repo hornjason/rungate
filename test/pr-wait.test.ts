@@ -1,0 +1,153 @@
+/**
+ * #3498 (Claim 5 of SUCCESS.md): step 8 of the work loop is one command that
+ * waits over REST and prints exactly one named terminal state. Each state is
+ * run against a fixture `gh`, and the one line it prints is asserted.
+ *
+ * Four review rounds on #3470 each named a state the prose wait
+ * (`gh pr checks --watch --fail-fast`) lacked: closed unmerged, green but held
+ * by a thread or a review, and 100+ check runs (one page read).
+ */
+import { describe, expect, test } from "bun:test";
+
+import { classify, EXIT_BLOCKED, EXIT_CLOSED, EXIT_HELD, EXIT_MERGED, EXIT_RED, parseArgs, type Gh, wait } from "../scripts/pr-wait";
+
+interface Fixture {
+  state?: string;
+  merged?: boolean;
+  mergeable_state?: string;
+  runs?: [string, string, string][]; // name, status, conclusion
+  statuses?: [string, string][];
+  required?: string[];
+  reviews?: [string, string][];
+  fail?: string; // a path fragment whose read fails
+}
+
+/** A `gh` answering from a fixture; `calls` records every argument list. */
+function fakeGh(f: Fixture, calls: string[][] = []): Gh {
+  return args => {
+    calls.push(args);
+    const path = args.find(a => a.startsWith("repos/")) ?? "";
+    if (f.fail && path.includes(f.fail)) return { status: 1, out: "", err: "HTTP 500" };
+    const ok = (out: string) => ({ status: 0, out, err: "" });
+    if (/\/pulls\/\d+\/reviews/.test(path)) return ok((f.reviews ?? []).map(r => r.join("\t")).join("\n"));
+    if (/\/pulls\/\d+$/.test(path)) {
+      return ok(JSON.stringify({ state: f.state ?? "open", merged: f.merged ?? false, mergeable_state: f.mergeable_state ?? "unstable", head: { sha: "abcdef1234567" }, base: { ref: "main" } }));
+    }
+    if (path.includes("/check-runs")) return ok((f.runs ?? []).map(r => r.join("\t")).join("\n"));
+    if (path.includes("/status")) return ok((f.statuses ?? []).map(r => r.join("\t")).join("\n"));
+    if (path.includes("/rules/branches/")) return { status: 1, out: "", err: "404" };
+    if (path.includes("/branches/")) return ok((f.required ?? []).join("\n"));
+    return { status: 1, out: "", err: `unexpected ${path}` };
+  };
+}
+
+function run(f: Fixture, opts: { maxMin?: number; gh?: Gh } = {}) {
+  const printed: string[] = [];
+  let t = 0;
+  const code = wait({ repo: "o/r", pr: 7, maxMin: opts.maxMin ?? 60 }, {
+    gh: opts.gh ?? fakeGh(f),
+    now: () => t,
+    sleep: ms => { t += ms; },
+    print: l => printed.push(l),
+  });
+  return { code, printed };
+}
+
+const green: [string, string, string][] = [["test", "completed", "success"], ["closing-references", "completed", "success"]];
+
+describe("#3498: pr-wait prints one named terminal state", () => {
+  test("merged: exit 0 and one STATE merged line", () => {
+    const { code, printed } = run({ state: "closed", merged: true, runs: green });
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatch(/^STATE merged: /);
+    expect(code).toBe(EXIT_MERGED);
+  });
+
+  test("red: names the failed required check, and a non-required failure does not count", () => {
+    const failing: [string, string, string][] = [["test", "completed", "failure"], ["lint", "completed", "success"]];
+    const a = run({ runs: failing, required: ["test", "lint"] });
+    expect(a.printed).toEqual(["STATE red: test (failure)"]);
+    expect(a.code).toBe(EXIT_RED);
+    // lint is the only required check and it passed: the red check is not the merge's business
+    const b = run({ runs: failing, required: ["lint"], mergeable_state: "clean" });
+    expect(b.printed[0]).not.toMatch(/^STATE red/);
+  });
+
+  test("closed: closed unmerged is its own state, not a timeout", () => {
+    const { code, printed } = run({ state: "closed", merged: false, runs: green });
+    expect(printed).toEqual(["STATE closed: closed without merging"]);
+    expect(code).toBe(EXIT_CLOSED);
+  });
+
+  test("blocked: a merge conflict says rebase", () => {
+    const { code, printed } = run({ mergeable_state: "dirty", runs: [["test", "in_progress", ""]] });
+    expect(printed).toEqual(["STATE blocked: merge conflict with main: rebase"]);
+    expect(code).toBe(EXIT_BLOCKED);
+  });
+
+  test("blocked: a timeout with checks pending says so, and a failing read says UNMEASURED", () => {
+    const pending = run({ runs: [["test", "in_progress", ""]] }, { maxMin: 5 });
+    expect(pending.printed).toEqual(["STATE blocked: timeout after 5 min with checks still pending"]);
+    expect(pending.code).toBe(EXIT_BLOCKED);
+    const unread = run({ fail: "/check-runs" }, { maxMin: 5 });
+    expect(unread.printed).toHaveLength(1);
+    expect(unread.printed[0]).toMatch(/^STATE blocked: UNMEASURED at the 5 min deadline, last read failed: check runs: HTTP 500/);
+    expect(unread.code).toBe(EXIT_BLOCKED);
+  });
+
+  test("held-by-review: green and mergeable_state blocked on two reads in a row, never on one", () => {
+    const held = run({ runs: green, mergeable_state: "blocked" });
+    expect(held.printed).toHaveLength(1);
+    expect(held.printed[0]).toMatch(/^STATE held-by-review: every check passed, mergeable_state blocked/);
+    expect(held.code).toBe(EXIT_HELD);
+    // one blocked read is the moment auto-merge is about to fire: not yet held
+    const r = { pr: { state: "open", merged: false, mergeable_state: "blocked", head_sha: "abcdef1", base_ref: "main" }, checks: { test: "success" }, required: ["test"], changesRequested: [] };
+    expect(classify(r, false).state).toBeNull();
+    expect(classify(r, true).state).toBe("held-by-review");
+  });
+
+  test("held-by-review: a requested change holds it at once and names the reviewer", () => {
+    const { code, printed } = run({ runs: green, mergeable_state: "blocked", reviews: [["alice", "CHANGES_REQUESTED"]] });
+    expect(printed).toEqual(["STATE held-by-review: changes requested by alice"]);
+    expect(code).toBe(EXIT_HELD);
+  });
+
+  test("a later approval from the same reviewer clears the requested change", () => {
+    const r = run({ runs: green, mergeable_state: "clean", reviews: [["alice", "CHANGES_REQUESTED"], ["alice", "APPROVED"]], state: "closed", merged: true });
+    expect(r.printed[0]).toMatch(/^STATE merged/);
+    const c = classify(
+      { pr: { state: "open", merged: false, mergeable_state: "clean", head_sha: "abcdef1", base_ref: "main" }, checks: { test: "success" }, required: ["test"], changesRequested: [] },
+      false,
+    );
+    expect(c.state).toBeNull();
+  });
+
+  test("100+ check runs are read through every page, not the first", () => {
+    const calls: string[][] = [];
+    run({ runs: green, mergeable_state: "blocked" }, { gh: fakeGh({ runs: green, mergeable_state: "blocked" }, calls) });
+    const checkRuns = calls.find(a => a.some(x => x.includes("/check-runs")));
+    expect(checkRuns, "the check-runs read").toBeDefined();
+    expect(checkRuns).toContain("--paginate");
+    expect(checkRuns!.some(x => x.includes("per_page=100"))).toBe(true);
+  });
+
+  test("a pending check keeps the wait going until it passes", () => {
+    let polls = 0;
+    const base = fakeGh({ runs: green, mergeable_state: "clean" });
+    const gh: Gh = args => {
+      const path = args.find(a => a.startsWith("repos/")) ?? "";
+      if (path.includes("/check-runs")) { polls++; return { status: 0, out: polls < 3 ? "test\tin_progress\t" : "test\tcompleted\tfailure", err: "" }; }
+      return base(args);
+    };
+    const { code, printed } = run({}, { gh });
+    expect(polls).toBe(3);
+    expect(printed).toEqual(["STATE red: test (failure)"]);
+    expect(code).toBe(EXIT_RED);
+  });
+
+  test("the five exit codes are distinct, and parseArgs refuses a missing PR", () => {
+    expect(new Set([EXIT_MERGED, EXIT_RED, EXIT_CLOSED, EXIT_BLOCKED, EXIT_HELD]).size).toBe(5);
+    expect(() => parseArgs([], () => "o/r")).toThrow("--pr");
+    expect(parseArgs(["--pr", "9", "--repo", "a/b"], () => null)).toEqual({ repo: "a/b", pr: 9, maxMin: 60 });
+  });
+});

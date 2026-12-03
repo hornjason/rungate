@@ -1,0 +1,170 @@
+#!/usr/bin/env bun
+/**
+ * Step 8 of the work loop as one command: wait on a pull request over REST and
+ * print exactly ONE named terminal state (#3498, Claim 5 of SUCCESS.md).
+ *
+ *   rungate pr-wait --pr <N> [--repo owner/name] [--max-min 60]
+ *
+ * The prose wait (`gh pr checks <N> --watch --fail-fast`) knew two endings,
+ * green and red. Four review rounds on #3470 each named a state it lacked: a
+ * pull request closed unmerged, one green but held by a thread or a review,
+ * and one with 100+ check runs (the watch reads a single page). The shape is
+ * `~/.claude/coordinator/pr-watch.ts`'s, reduced to the one question a work
+ * loop asks.
+ *
+ * Output: one line, `STATE <state>: <reason>`, where the state is one of
+ *
+ *   merged           exit 0   the pull request merged
+ *   red              exit 1   a required check failed (named): fix, push, pin again
+ *   closed           exit 2   closed without merging
+ *   blocked          exit 3   cannot merge until you act (a conflict), or the wait
+ *                             could not be measured (timeout, unreadable): the
+ *                             reason says which
+ *   held-by-review   exit 4   every check passed and the merge still waits: an
+ *                             unresolved review thread, or a requested change
+ *
+ * REST only (the GraphQL bucket is shared across sessions), paginated, so 100+
+ * check runs are read in full. REST cannot list review threads, so a thread
+ * hold is read as "every check passed and `mergeable_state` is `blocked` on two
+ * reads in a row"; a requested change is read from the reviews list.
+ */
+import { readWorktreeRemote, repoSlug } from "../lib/worktree-repo";
+
+export const EXIT_MERGED = 0;
+export const EXIT_RED = 1;
+export const EXIT_CLOSED = 2;
+export const EXIT_BLOCKED = 3;
+export const EXIT_HELD = 4;
+
+export type State = "merged" | "red" | "closed" | "blocked" | "held-by-review";
+export const STATE_EXIT: Record<State, number> = {
+  merged: EXIT_MERGED,
+  red: EXIT_RED,
+  closed: EXIT_CLOSED,
+  blocked: EXIT_BLOCKED,
+  "held-by-review": EXIT_HELD,
+};
+
+const BAD = ["failure", "error", "cancelled", "timed_out", "action_required", "startup_failure"];
+const PASS = ["success", "neutral", "skipped"];
+
+export interface Reading {
+  pr: { state: string; merged: boolean; mergeable_state: string; head_sha: string; base_ref: string };
+  /** Every check run and status on the head, one entry per name: the conclusion, or "pending". */
+  checks: Record<string, string>;
+  /** Required check names; empty when none are set or they were unreadable. */
+  required: string[];
+  /** Login of every reviewer whose latest review requests changes. */
+  changesRequested: string[];
+}
+
+/** One verdict for one reading, or null while the wait should go on. `heldBefore`: the previous reading was already held. */
+export function classify(r: Reading, heldBefore: boolean): { state: State; reason: string; held: boolean } | { state: null; held: boolean } {
+  if (r.pr.merged) return { state: "merged", reason: `head ${r.pr.head_sha.slice(0, 7)}`, held: false };
+  if (r.pr.state === "closed") return { state: "closed", reason: "closed without merging", held: false };
+  const watched = r.required.length ? r.required : Object.keys(r.checks);
+  const failed = watched.filter(n => BAD.includes(r.checks[n] ?? ""));
+  if (failed.length) return { state: "red", reason: failed.map(n => `${n} (${r.checks[n]})`).join(", "), held: false };
+  if (r.pr.mergeable_state === "dirty") return { state: "blocked", reason: `merge conflict with ${r.pr.base_ref}: rebase`, held: false };
+  const green = watched.length > 0 && watched.every(n => PASS.includes(r.checks[n] ?? ""));
+  if (green && r.changesRequested.length) {
+    return { state: "held-by-review", reason: `changes requested by ${r.changesRequested.join(", ")}`, held: true };
+  }
+  const blockedNow = green && r.pr.mergeable_state === "blocked";
+  if (blockedNow && heldBefore) {
+    return { state: "held-by-review", reason: "every check passed, mergeable_state blocked: an unresolved review thread or a missing approval", held: true };
+  }
+  return { state: null, held: blockedNow };
+}
+
+export type Gh = (args: string[]) => { status: number; out: string; err: string };
+
+/** One reading of the pull request, or the reason it could not be read. */
+export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: string } {
+  const get = (args: string[]) => gh(["api", ...args]);
+  const p = get([`repos/${repo}/pulls/${pr}`]);
+  if (p.status !== 0) return { unreadable: `pull request: ${p.err.trim() || "gh api failed"}` };
+  const j = JSON.parse(p.out) as { state: string; merged: boolean; mergeable_state: string; head: { sha: string }; base: { ref: string } };
+  const head = j.head.sha;
+  const lines = (a: string[], jq: string) => {
+    const r = get(["--paginate", ...a, "--jq", jq]);
+    return r.status === 0 ? { rows: r.out.split("\n").filter(Boolean).map(l => l.split("\t")) } : { err: r.err.trim() || "gh api failed" };
+  };
+  const runs = lines([`repos/${repo}/commits/${head}/check-runs?per_page=100`], `.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv`);
+  if ("err" in runs) return { unreadable: `check runs: ${runs.err}` };
+  const sts = lines([`repos/${repo}/commits/${head}/status?per_page=100`], `.statuses[] | [.context, .state] | @tsv`);
+  if ("err" in sts) return { unreadable: `statuses: ${sts.err}` };
+  const per = new Map<string, string[]>();
+  const add = (n: string, v: string) => per.set(n, [...(per.get(n) ?? []), v]);
+  for (const [n, s, c] of runs.rows) add(n, s === "completed" ? c || "pending" : "pending");
+  for (const [n, s] of sts.rows) add(n, s);
+  const checks: Record<string, string> = {};
+  for (const [n, vs] of per) checks[n] = vs.find(v => BAD.includes(v)) ?? (vs.some(v => !PASS.includes(v)) ? "pending" : vs[0]);
+
+  const classic = get([`repos/${repo}/branches/${j.base.ref}`, "--jq", ".protection.required_status_checks.contexts[]?"]);
+  const rules = get([`repos/${repo}/rules/branches/${j.base.ref}`, "--jq", `[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context][]`]);
+  const names = (r: { status: number; out: string }) => (r.status === 0 ? r.out.split("\n").filter(Boolean) : []);
+  const required = [...new Set([...names(classic), ...names(rules)])];
+
+  const rv = lines([`repos/${repo}/pulls/${pr}/reviews?per_page=100`], `.[] | [.user.login, .state] | @tsv`);
+  if ("err" in rv) return { unreadable: `reviews: ${rv.err}` };
+  const latest = new Map<string, string>();
+  for (const [u, s] of rv.rows) if (s !== "COMMENTED" && s !== "PENDING") latest.set(u, s); // the API lists oldest first
+  const changesRequested = [...latest].filter(([, s]) => s === "CHANGES_REQUESTED").map(([u]) => u);
+  return { pr: { state: j.state, merged: j.merged, mergeable_state: j.mergeable_state, head_sha: head, base_ref: j.base.ref }, checks, required, changesRequested };
+}
+
+export interface Io { gh: Gh; now: () => number; sleep: (ms: number) => void; print: (line: string) => void }
+
+/** Wait until a terminal state, print its one line, return its exit code. */
+export function wait(o: { repo: string; pr: number; maxMin: number }, io: Io): number {
+  const deadline = io.now() + o.maxMin * 60_000;
+  const say = (state: State, reason: string) => {
+    io.print(`STATE ${state}: ${reason}`);
+    return STATE_EXIT[state];
+  };
+  let held = false;
+  let interval = 30_000;
+  let lastErr = "";
+  for (;;) {
+    const r = read(o.repo, o.pr, io.gh);
+    if ("unreadable" in r) lastErr = r.unreadable;
+    else {
+      lastErr = "";
+      const v = classify(r, held);
+      held = v.held;
+      if (v.state) return say(v.state, v.reason);
+    }
+    if (io.now() >= deadline) {
+      return say("blocked", lastErr ? `UNMEASURED at the ${o.maxMin} min deadline, last read failed: ${lastErr}` : `timeout after ${o.maxMin} min with checks still pending`);
+    }
+    io.sleep(Math.min(interval, deadline - io.now()));
+    interval = Math.min(interval * 2, 120_000);
+  }
+}
+
+export function parseArgs(argv: string[], originRepo: () => string | null): { repo: string; pr: number; maxMin: number } {
+  const val = (f: string) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : undefined);
+  const pr = Number(val("--pr"));
+  if (!Number.isInteger(pr) || pr < 1) throw new Error("--pr <number> is required");
+  const repo = val("--repo") ?? process.env.GITHUB_REPOSITORY ?? originRepo() ?? "";
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("--repo owner/name is required (no --repo, no GITHUB_REPOSITORY, and origin is not a GitHub remote)");
+  const maxMin = val("--max-min") === undefined ? 60 : Number(val("--max-min"));
+  if (!(maxMin > 0)) throw new Error("--max-min must be a positive number of minutes");
+  return { repo, pr, maxMin };
+}
+
+if (import.meta.main) {
+  let o: ReturnType<typeof parseArgs>;
+  try {
+    o = parseArgs(process.argv.slice(2), () => repoSlug(readWorktreeRemote(process.cwd()).url));
+  } catch (e) {
+    console.error(`pr-wait: ${(e as Error).message}\nusage: rungate pr-wait --pr <N> [--repo owner/name] [--max-min 60]`);
+    process.exit(64);
+  }
+  const gh: Gh = args => {
+    const r = Bun.spawnSync(["gh", ...args]);
+    return { status: r.exitCode ?? 1, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  process.exit(wait(o, { gh, now: Date.now, sleep: ms => Bun.sleepSync(Math.max(0, ms)), print: l => console.log(l) }));
+}
