@@ -1045,6 +1045,14 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3283-rg-w150",
+      "paths": [
+        "scripts/board-mirror.ts",
+        "test/board-mirror.test.ts"
+      ],
+      "issue": 3283
     }
   ]
 }
