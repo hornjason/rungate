@@ -11,8 +11,13 @@
  * input is a red row rather than another round.
  *
  * Every scaffold listed here runs every row, so two copies of the guard
- * cannot drift apart. Moving the guard into the shared
- * `evals/scaffold-workspace.sh` is #2605's work.
+ * cannot drift apart. The guard lives in the shared
+ * `evals/scaffold-workspace.sh`; the two newer cases source it, and the ten
+ * older cases carry byte-identical copies of it (#3361).
+ *
+ * Covers SC-2804 (RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md): the brief-evals
+ * job can run any brief's cases only if every case's scaffold runs under the
+ * harness.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -21,7 +26,13 @@ import { join } from "path";
 
 const ROOT = join(import.meta.dir, "..");
 const REAL_GIT = Bun.which("git") ?? "git";
-const SCAFFOLDS = ["evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"];
+const SHARED = "evals/scaffold-workspace.sh";
+/** The ten older cases: each scaffold.sh is a copy of the shared script. */
+const COPIES = readdirSync(join(ROOT, "evals"))
+  .filter((d) => /^(marcus|quinn|rook|serena)-/.test(d) && existsSync(join(ROOT, "evals", d, "scaffold.sh")))
+  .map((d) => `evals/${d}/scaffold.sh`);
+const SCAFFOLDS = [SHARED, ...COPIES, "evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"];
+const IS_ROOT = process.getuid?.() === 0;
 
 const scratch: string[] = [];
 afterAll(() => {
@@ -49,6 +60,10 @@ interface Row {
   setup: (root: string) => string;
   writes: boolean;
   env?: Record<string, string>;
+  /** Why the row cannot run here; the row is skipped, and says so. */
+  skip?: string;
+  /** What the refusal itself must say, beyond "scaffold.sh: refusing". */
+  message?: string;
   /** Extra checks on the scratch root after the run. */
   after?: (root: string, cwd: string) => void;
 }
@@ -128,6 +143,32 @@ exec "$REAL_GIT" "$@"
     writes: false,
   },
   {
+    // Round 5 of #2605: no commits, so no HEAD and no refs, but the index holds
+    // staged work. The directory it runs in is empty, so only the index shows it.
+    name: "an empty subdirectory of a repository with no commits but staged work",
+    setup: (root) => {
+      git(root, "init", "-q");
+      writeFileSync(join(root, "mine.txt"), "mine");
+      git(root, "add", "mine.txt");
+      mkdirSync(join(root, "tmp"));
+      return join(root, "tmp");
+    },
+    writes: false,
+  },
+  {
+    // Every ref is gone, so for-each-ref is empty; only the detached HEAD is left.
+    name: "an empty subdirectory of a repository with a commit held only by a detached HEAD",
+    setup: (root) => {
+      git(root, "init", "-q", "-b", "main");
+      git(root, "commit", "-q", "--allow-empty", "-m", "history");
+      git(root, "checkout", "-q", "--detach");
+      git(root, "update-ref", "-d", "refs/heads/main");
+      mkdirSync(join(root, "tmp"));
+      return join(root, "tmp");
+    },
+    writes: false,
+  },
+  {
     name: "a directory that cannot be listed, holding a file",
     setup: (root) => {
       mkdirSync(join(root, "d", "components"), { recursive: true });
@@ -136,6 +177,9 @@ exec "$REAL_GIT" "$@"
       return join(root, "d");
     },
     writes: false,
+    // As root `chmod 0311` does not stop `ls`, so the row would read the file instead.
+    skip: IS_ROOT ? "running as root, where chmod 0311 does not stop ls" : undefined,
+    message: "cannot be listed",
     after: (root) => {
       chmodSync(join(root, "d"), 0o755);
       expect(readFileSync(join(root, "d", "components", "SaveBar.tsx"), "utf-8")).toBe("mine");
@@ -146,6 +190,7 @@ exec "$REAL_GIT" "$@"
 for (const path of SCAFFOLDS) {
   describe(`#2751: ${path} writes only where the harness runs it`, () => {
     test.each(ROWS.map((r) => [r.name, r] as const))("%s", (_name, row) => {
+      if (row.skip) { console.warn(`skipped: ${row.name}: ${row.skip}`); return; }
       const root = mkdtempSync(join(tmpdir(), "rg-eval-scaffold-"));
       scratch.push(root);
       const cwd = row.setup(root);
@@ -157,12 +202,31 @@ for (const path of SCAFFOLDS) {
       } else {
         expect(r.code, "the scaffold did not refuse").toBe(1);
         expect(r.err).toContain("scaffold.sh: refusing");
+        if (row.message) expect(r.err).toContain(row.message);
         expect(existsSync(join(cwd, ".claude")), "a refused run wrote the fixture anyway").toBe(false);
       }
       row.after?.(root, cwd);
-    });
+    // The unlistable-directory row takes 5-35 s on a loaded macOS machine (bun's
+    // spawn of a child in a 0311 directory), so the default 5 s fails it there.
+    }, 120_000);
   });
 }
+
+describe("#3361: the ten older scaffolds are copies of the shared one", () => {
+  test("found ten, each byte-identical to evals/scaffold-workspace.sh", () => {
+    expect(COPIES.length).toBe(10);
+    const shared = readFileSync(join(ROOT, SHARED), "utf-8");
+    for (const c of COPIES) expect(readFileSync(join(ROOT, c), "utf-8"), `${c} drifted from ${SHARED}`).toBe(shared);
+  });
+
+  test("the two newer scaffolds call the shared guard rather than carrying their own", () => {
+    for (const c of ["evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"]) {
+      const body = readFileSync(join(ROOT, c), "utf-8");
+      expect(body, c).toContain("scaffold-workspace.sh");
+      expect(body, `${c} carries its own for-each-ref guard`).not.toContain("for-each-ref");
+    }
+  });
+});
 
 // #2754 review: the issue in the discovery prompt names one invoice line and
 // the two totals it shows. The planted code must produce exactly those totals,
