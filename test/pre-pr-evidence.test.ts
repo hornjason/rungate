@@ -219,6 +219,12 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here --!>\n") })).toEqual([A2]);
   });
 
+  test("`<!-->` and `<!--->` are complete comments, so they hide nothing after them (#3267)", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\nA <!--> paste the findings here\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<!--> paste\n\nNothing to fix.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<!--->\n") })).toEqual([A2]);
+  });
+
   test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n[//]: # (paste the findings here)\n") })).toEqual([A2]);
     expect(named({ body: withReview("## Pre-PR review\n\n-\n\n>\n\n1.\n") })).toEqual([A2]);

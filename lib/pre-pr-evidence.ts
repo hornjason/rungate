@@ -115,8 +115,11 @@ function withoutInlineComments(text: string): string {
   let from = 0;
   for (;;) {
     const open = text.indexOf("<!--", from);
-    const end = open === -1 ? null : commentEnd(text, open + 4);
-    if (open === -1 || end === null) return out + text.slice(from);
+    if (open === -1) return out + text.slice(from);
+    // `<!-->` and `<!--->` are complete comments in CommonMark 0.31.
+    const short = text.startsWith("<!-->", open) ? 5 : text.startsWith("<!--->", open) ? 6 : 0;
+    const end = short > 0 ? { at: open, length: short } : commentEnd(text, open + 4);
+    if (end === null) return out + text.slice(from);
     out += text.slice(from, open);
     from = end.at + end.length;
   }
