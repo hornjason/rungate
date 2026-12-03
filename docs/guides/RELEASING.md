@@ -66,32 +66,43 @@ npm view rungate version
 #    run for it in flight"). They clear once the tag's release.yml run starts
 #    (#1266). ANY OTHER red: stop and fix it before tagging.
 
-# 4b. release.yml's test command, once, in the worktree: plain `bun test`,
-#    not sharded, with HOME moved to an empty scratch dir. CI runs four
-#    shards, and each one runs its files in a different order and process
-#    from release.yml's single run. That difference alone stopped v0.8.50
-#    (#3130): CI was green, and in the unsharded run one file's `bun install`
-#    broke a later file's sandbox. It took 17 minutes on the release runner.
-#    Start it only when no other session on this machine is running a suite.
-#    The scratch HOME takes this Mac's user state away. It is not a copy of
-#    the runner's HOME: release.yml sets no HOME, so its run keeps the
-#    runner's own. With your own HOME, suites that read
-#    ~/.claude/settings.json or ~/.rungate went red on this Mac on a tree CI
-#    passed (#3153). Both `$(…)` run in your shell, so gh still reads its
-#    login from your HOME; only bun sees the scratch one.
-#    Those suites are a separate reading of this Mac, not a release gate: to
-#    take it, run test/hook-tree-divergence.test.ts,
-#    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts one at
-#    a time with your own HOME. Expected red: step 4's two
-#    distribution-standing cases. ANY OTHER red, including one that only the
-#    scratch HOME shows: stop and fix it before tagging.
-(cd ~/Projects/rg-wt-rel-XYZ && <T> HOME="$(mktemp -d)" bun test)
-
-# 5. Commit, push the branch, tag THAT commit, push the tag
+# 4b. release.yml's test command, once, on release.yml's own runner: plain
+#    `bun test`, not sharded. CI runs four shards, and each one runs its files
+#    in a different order and process from release.yml's single run. That
+#    difference alone stopped v0.8.50 (#3130): CI was green, and in the
+#    unsharded run one file's `bun install` broke a later file's sandbox.
+#    It runs on GitHub's runner, not on this Mac (#3421): under fleet load the
+#    local run of 0.8.54 took 3 hours with 250 timeouts, and that reading
+#    cannot tell an order-dependent failure from load. The workflow is
+#    .github/workflows/release-rehearsal.yml: release.yml's checkout, fetch,
+#    setup, install and test steps, byte for byte, with no tag, publish or
+#    write. Commit and push the branch first, so the run reads the commit
+#    step 5 will tag; it takes about 17 minutes.
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
   git commit -am "release: X.Y.Z"
   git push -u origin rg/release-XYZ
+  gh workflow run release-rehearsal.yml --ref rg/release-XYZ
+  sleep 15   # the run needs a moment to exist
+  RUN=$(gh run list --workflow release-rehearsal.yml --branch rg/release-XYZ \
+        --limit 1 --json databaseId,headSha --jq '.[0] | select(.headSha == "'"$(git rev-parse HEAD)"'") | .databaseId')
+  test -n "$RUN"                 # empty: the run is for another head; wait and list again
+  gh run watch "$RUN" --exit-status || true   # red is expected, see below
+  gh run view "$RUN" --log | grep -a '(fail)' | sort -u )
+#    Record the run URL on the release issue: it is the step 4b reading.
+#    EXPECTED red: step 4's two distribution-standing cases, because no tag
+#    exists yet; the grep prints exactly those two lines. ANY OTHER `(fail)`
+#    line, or a run with no `(fail)` line that still failed, or one that took
+#    over 30 minutes: stop and fix it before tagging. Do not run this suite on
+#    the laptop to get the answer.
+#    The three suites that read this Mac's own state are a separate reading,
+#    not a release gate: test/hook-tree-divergence.test.ts,
+#    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts, one at a
+#    time with your own HOME (#3153). Any red there is this Mac's, not the tree's.
+
+# 5. Tag THAT commit (the one 4b read), push the tag
+( set -euo pipefail
+  cd ~/Projects/rg-wt-rel-XYZ
   git tag -a vX.Y.Z -m "rungate X.Y.Z"
   git push origin vX.Y.Z )
 #    release.yml runs the full suite and a typecheck, then publishes
