@@ -2298,6 +2298,10 @@ export interface FilingLedgerRow {
     base: string | null;
     headCounts: Record<string, number>;
     baseCounts: Record<string, number>;
+    /** #3567: the reviewer marked the finding a pure existence claim. */
+    existenceClaim?: boolean;
+    /** #3567: the finding was demoted on these readings; `false` is a would-be demotion that still blocked. */
+    demoted?: boolean;
   };
   at: string;
   /**
