@@ -1058,6 +1058,16 @@
       "issue": 3441
     },
     {
+      "owner": "w/3188-rg-w143",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status-json.test.ts",
+        "test/work-status.test.ts"
+      ],
+      "issue": 3188
+    },
+    {
       "owner": "w/3448-rg-w133",
       "paths": [
         "lib/scaffold/ai-review-step.ts",
