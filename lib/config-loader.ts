@@ -90,7 +90,7 @@ export const ResolvedConfigSchema = ProjectHarnessSchema.partial()
     test: TestSchema.extend({ apiBase: LooseUrl }).optional(),
     prod: ProdSchema.extend({ apiBase: LooseUrl, uiBase: LooseUrl }).optional(),
     container: ContainerSchema.optional(),
-    pages: z.record(z.unknown()).optional(),
+    pages: z.record(z.string(), z.unknown()).optional(),
     // #2598 / SC-2797: the consumer's own instruction-surface budget. Strict
     // on the value, so a budget that is not a positive whole number of bytes
     // is a config nothing can read, never a silent default.
@@ -100,7 +100,7 @@ export const ResolvedConfigSchema = ProjectHarnessSchema.partial()
       .optional(),
     // Merged from side files by the directory loader, so always present in the
     // resolved shape — callers index them without a null check.
-    roles: z.record(z.unknown()).default({}),
+    roles: z.record(z.string(), z.unknown()).default({}),
     hooks: z.array(z.unknown()).default([]),
     compliance: z
       .custom<ComplianceConfig>((value) => typeof value === "object" && value !== null)

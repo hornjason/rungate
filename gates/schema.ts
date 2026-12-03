@@ -1050,7 +1050,7 @@ export const WorkflowStateSchema = z.object({
    * work's list is labelled, because an absent entry is what an AC nobody
    * classified looks like.
    */
-  acProvenance: z.record(z.object({
+  acProvenance: z.record(z.string(), z.object({
     source: z.enum(["adopted", "this-run"]),
     branch: z.string().optional(),
   })).optional(),
