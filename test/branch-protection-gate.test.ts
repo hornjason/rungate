@@ -1416,6 +1416,9 @@ describe("ADR-032 security half: PROTECT-3 goes red when CodeQL runs and is not 
     "the CodeQL language matrix changed": GENERATED_SECURITY_REVIEW.replace("- language: javascript-typescript", "- language: python"),
     "the language matrix row moved out of the strategy block": GENERATED_SECURITY_REVIEW.replace(/^ {10}- language: actions\n {12}build-mode: none\n/m, "").replace("    steps:\n", "    steps:\n      # - language: actions\n").replace(/^permissions:\n/m, "permissions:\n  # - language: actions\n  # - language: actions\n"),
     "the strategy block lost fail-fast": GENERATED_SECURITY_REVIEW.replace("      fail-fast: false\n", ""),
+    "an init step with: input hand-edited": GENERATED_SECURITY_REVIEW.replace("languages: ${{ matrix.language }}", "languages: javascript-typescript"),
+    "an analyze step with: upload added": GENERATED_SECURITY_REVIEW.replace("          category:", "          upload: never\n          category:"),
+    "security-events: write dropped": GENERATED_SECURITY_REVIEW.replace("      security-events: write\n", ""),
     "the job renamed": GENERATED_SECURITY_REVIEW.replace(/^ {2}analyze:$/m, "  scan:"),
   };
   for (const [name, text] of Object.entries(HAND_EDITS)) {
