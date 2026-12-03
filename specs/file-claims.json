@@ -1335,6 +1335,16 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/3472-rg-w176",
+      "paths": [
+        "evals/ai-review-control/run.ts",
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/base-keeps.json",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 3472
     }
   ]
 }
