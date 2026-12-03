@@ -1611,7 +1611,10 @@
       "owner": "w/3283-rg-w150",
       "paths": [
         "scripts/board-mirror.ts",
-        "test/board-mirror.test.ts"
+        "scripts/board-ready.ts",
+        "test/board-mirror.test.ts",
+        "test/board-ready-fanout.test.ts",
+        "test/helpers/fake-github.ts"
       ],
       "issue": 3283
     },
