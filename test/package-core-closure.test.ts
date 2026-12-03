@@ -145,7 +145,7 @@ describe("SC-2837: the rungate package reaches nothing the table gave away", () 
     withFixture({ ...base, "scripts/keep.ts": src }, root => {
       const out = coreClosureViolations(root, table, scripts, []);
       expect(out.length).toBe(1);
-      expect(out[0]).toContain("scripts/keep.ts builds");
+      expect(out[0]).toContain("scripts/keep.ts: join(import.meta.dir");
       expect(out[0]).toContain("UNMEASURED");
     });
   });
