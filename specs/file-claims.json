@@ -1601,21 +1601,13 @@
       "issue": 3517
     },
     {
-      "owner": "w/3498-rg-w181",
+      "owner": "w/3506-rg-w233",
       "paths": [
-        "templates/process/work-loop.md",
-        ".claude/commands/work-loop.md",
-        "lib/generators/agents-md.ts",
-        ".claude/rules/parallel-sessions.md",
-        "test/work-loop-command.test.ts",
-        "test/rule-provenance.test.ts",
-        "scripts/pr-wait.ts",
-        "test/pr-wait.test.ts",
-        "lib/cli-commands.ts",
-        ".claude/rules/commands-routing.md",
-        "package.json"
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/distribution-contents-refusal.test.ts",
+        ".github/workflows/deprecate-probe.yml"
       ],
-      "issue": 3498
+      "issue": 3506
     },
     {
       "owner": "w/3524-rg-w220",
