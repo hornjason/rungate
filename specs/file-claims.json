@@ -1834,6 +1834,19 @@
         "test/plan-issues.test.ts"
       ],
       "issue": 3488
+    },
+    {
+      "owner": "w/3567-rg-w275",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-jury.ts",
+        "lib/issue-filing-gate.ts",
+        "test/ai-review-identifier-precheck.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 3567
     }
   ]
 }

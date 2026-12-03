@@ -5122,14 +5122,24 @@ export const AI_REVIEW_FINDING_FIELDS = {
    * CRC-B4 (#3446): the identifiers the finding is about, as they are spelled
    * in the code at the cited location, 1 to 5 strings. A mechanical pre-check
    * reads the cited file at the reviewed head and base and RECORDS a finding none
-   * of whose identifiers occurs in either. It does not demote it: a finding about
-   * removed or omitted code cites an absent name by design (#3546, decided
-   * 2026-12-03; demotion waits for a payload field marking a pure existence claim).
+   * of whose identifiers occurs in either. It demotes one only when the reviewer
+   * also marked it `existenceClaim` (#3567): a finding about removed or omitted
+   * code cites an absent name by design, and head and base text cannot tell that
+   * from an invented name (#3546, decided 2026-12-03).
    * Optional: absent reads as not checked, and "UNMEASURED" is its own
    * reading, never "present".
    * `absentCitedIdentifiers` in `lib/scaffold/ai-review-findings.ts` decides.
    */
   citedIdentifiers: "citedIdentifiers",
+  /**
+   * CRC-B4 (#3567): `true` when the finding's whole claim is that a cited name
+   * does not exist: an invented, misspelled or misnamed identifier. NOT a claim
+   * that code is missing, should have been added, or was removed. Only a finding
+   * marked `true`, whose `citedIdentifiers` are all absent at the head AND at
+   * the base ref, is demoted. Optional: absent, `false` or any other value reads
+   * as not an existence claim, and the finding keeps blocking.
+   */
+  existenceClaim: "existenceClaim",
 } as const;
 
 /**
@@ -5164,6 +5174,7 @@ export const AI_REVIEW_OPTIONAL_FINDING_FIELDS: readonly string[] = [
   AI_REVIEW_FINDING_FIELDS.remedy,
   AI_REVIEW_FINDING_FIELDS.defectClass,
   AI_REVIEW_FINDING_FIELDS.citedIdentifiers,
+  AI_REVIEW_FINDING_FIELDS.existenceClaim,
 ];
 
 /**
@@ -7587,7 +7598,8 @@ The payload is a single JSON object shaped exactly like this:
       "${f.populationSearch}": ["literal text you searched the cited file for"],
       "${f.remedy}": "the code that replaces the cited line",
       "${f.defectClass}": "kind-of-defect",
-      "${f.citedIdentifiers}": ["a name in the cited code"]
+      "${f.citedIdentifiers}": ["a name in the cited code"],
+      "${f.existenceClaim}": false
     }
   ],
   "${AI_REVIEW_VERDICT_KEY}": "${AI_REVIEW_VERDICTS.join(" or ")}",
@@ -7620,10 +7632,16 @@ and found nothing else, and a maintainer who believes it stops looking. The non-
 
 \`${f.citedIdentifiers}\`, optional: one to five names the finding is about, as
 spelled in the cited file at the head. A finding none of whose names is in the
-cited file at the head or at the base is recorded in the ledger as one that would
-have been demoted, and still blocks. So list only names you SAW in that file, and
-leave this field off when the finding is about code that is missing or should have
-been added.
+cited file at the head or at the base is recorded in the ledger, and is demoted
+(reported, no thread, does not block) only when \`${f.existenceClaim}\` below is
+\`true\`. So list only names you SAW in that file, and leave this field off when the
+finding is about code that is missing or should have been added.
+
+\`${f.existenceClaim}\`, optional: \`true\` only when the WHOLE claim is that a name you
+cite does not exist, an invented, misspelled or misnamed identifier. Never \`true\`
+for a finding that something is missing, should have been added (a check, a guard,
+a call), or was removed: those cite an absent name by design and must keep
+blocking. When unsure, leave it off or write \`false\`.
 
 \`${f.remedy}\` is optional too: the exact text that should replace the cited
 line, as the fixed code reads (several lines if the fix needs them). Code
@@ -13099,7 +13117,7 @@ findings="null"
 # docstring rather than left for a reader to discover.
 verdict="null"
 if [ -n "\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" ] && [ -s "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" ]; then
-  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end), ${AI_REVIEW_FINDING_FIELDS.defectClass}: (if has("${AI_REVIEW_FINDING_FIELDS.defectClass}") then .${AI_REVIEW_FINDING_FIELDS.defectClass} else null end), ${AI_REVIEW_FINDING_FIELDS.citedIdentifiers}: (if has("${AI_REVIEW_FINDING_FIELDS.citedIdentifiers}") then .${AI_REVIEW_FINDING_FIELDS.citedIdentifiers} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
+  if parsed=\$(jq -c 'if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array" then [ .${AI_REVIEW_FINDINGS_KEY}[] | {${AI_REVIEW_FINDING_FIELDS.severity}, ${AI_REVIEW_FINDING_FIELDS.file}, ${AI_REVIEW_FINDING_FIELDS.line}, ${AI_REVIEW_FINDING_FIELDS.summary}, ${AI_REVIEW_FINDING_FIELDS.failureScenario}, ${AI_REVIEW_FINDING_FIELDS.population}: (.${AI_REVIEW_FINDING_FIELDS.population} // null), ${AI_REVIEW_FINDING_FIELDS.populationSearch}: (.${AI_REVIEW_FINDING_FIELDS.populationSearch} // null), ${AI_REVIEW_FINDING_FIELDS.remedy}: (if has("${AI_REVIEW_FINDING_FIELDS.remedy}") then .${AI_REVIEW_FINDING_FIELDS.remedy} else null end), ${AI_REVIEW_FINDING_FIELDS.defectClass}: (if has("${AI_REVIEW_FINDING_FIELDS.defectClass}") then .${AI_REVIEW_FINDING_FIELDS.defectClass} else null end), ${AI_REVIEW_FINDING_FIELDS.citedIdentifiers}: (if has("${AI_REVIEW_FINDING_FIELDS.citedIdentifiers}") then .${AI_REVIEW_FINDING_FIELDS.citedIdentifiers} else null end), ${AI_REVIEW_FINDING_FIELDS.existenceClaim}: (if has("${AI_REVIEW_FINDING_FIELDS.existenceClaim}") then .${AI_REVIEW_FINDING_FIELDS.existenceClaim} else null end)} ] else error("${AI_REVIEW_FINDINGS_KEY} is not a list") end' "\${${AI_REVIEW_FINDINGS_PATH_VAR}}" 2>/dev/null); then
     # Record the TEXT at each cited line, out of the checkout this round
     # reviewed. A later round cannot obtain it: \`actions/checkout\` above runs
     # at \`fetch-depth: 1\`, so the commit a finding was raised against is not

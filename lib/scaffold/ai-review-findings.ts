@@ -1353,6 +1353,12 @@ export interface IdentifierDemotion {
   base: string | null;
   headCounts: Record<string, number>;
   baseCounts: Record<string, number>;
+  /**
+   * #3567: the reviewer marked the finding a pure existence claim (`existenceClaim`
+   * is exactly `true`). The two mechanical readings alone record a would-be
+   * demotion; with this they demote. A finding about missing code keeps blocking.
+   */
+  existenceClaim: boolean;
 }
 /** How many times `needle` occurs in `lines`, counted literally and across lines. */
 function occurrences(lines: readonly string[], needle: string): number {
@@ -1481,7 +1487,8 @@ export interface AiReviewFindingsReading {
   pastEndReported: unknown[] | null;
   /**
    * CRC-B4 (#3446): blocking findings none of whose cited identifiers occurs in the
-   * cited file at the head — RECORDED, and still blocking (the head alone
+   * cited file at the head — RECORDED, and still blocking unless the reviewer marked
+   * a pure existence claim and the base agrees (#3567: the head alone
    * cannot tell a removed name from a hallucinated one). Absent on a reading built before the pre-check existed;
    * `[]` is "checked, none".
    */
@@ -2496,8 +2503,9 @@ export function readAiReviewFindings(
       lineCounts.status === "MEASURED" ? pastEnd : null,
     ),
     identifierAbsentReported: identifierAbsent,
-    // Nothing is demoted: the readings are ledger-only (#3546).
-    identifierDemotedReported: [],
+    // #3567: demoted only the demotions the reviewer marked an existence claim;
+    // every other reading is ledger-only (#3546).
+    identifierDemotedReported: identifierDemotions.filter(d => d.existenceClaim).map(d => d.item),
     identifierDemotions,
     suppressedReported: suppressed,
     suppressionReasons: suppression.reasons,
@@ -2831,6 +2839,9 @@ function readPayload(
         // decides. The head reading is "absent" by construction here.
         const baseReading = identifiers.base;
         const agreeing = 1 + (baseReading.kind === "absent" ? 1 : 0);
+        // #3567: ONLY the literal `true` marks an existence claim. A string "true",
+        // a 1 or a missing field is not one, so a malformed marker blocks.
+        const existenceClaim = finding[AI_REVIEW_FINDING_FIELDS.existenceClaim] === true;
         if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
           identifierDemotions.push({
             item,
@@ -2839,12 +2850,30 @@ function readPayload(
             base: citedLines?.revisions?.base ?? null,
             headCounts: identifiers.counts,
             baseCounts: baseReading.counts,
+            existenceClaim,
           });
+          if (existenceClaim) {
+            // #3567: the reviewer said the whole claim is that the name does not
+            // exist, and two mechanical readings agree it is in neither tree.
+            // Demoted on CRC-B8's terms: it stays in `reported`, counts toward
+            // `demoted` so a BLOCK verdict over it is not a CONTRADICTION, and
+            // `reviewThreadPlan` opens no thread for it.
+            demoted += 1;
+            detail.push(
+              `finding ${i} is marked ${AI_REVIEW_FINDING_FIELDS.existenceClaim} and cites ${named} in ` +
+                `${JSON.stringify(identifiers.file)} at the head the reviewer read AND at the base ref, ` +
+                `and none of them is in either. Two mechanical readings agree with the reviewer that ` +
+                `the name does not exist, so it is reported and does not block. The ledger records the ` +
+                `identifier, the head, the base and both counts`,
+            );
+            return;
+          }
           detail.push(
             `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
               `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
-              `readings agree. It WOULD have been demoted; it still blocks, because head and base ` +
-              `text cannot tell an invented name from a missing check (#3546, decided 2026-12-03). ` +
+              `readings agree. It WOULD have been demoted; it still blocks, because the reviewer did not ` +
+              `mark it ${AI_REVIEW_FINDING_FIELDS.existenceClaim} and head and base text cannot tell an ` +
+              `invented name from a missing check (#3546, #3567). ` +
               `The ledger records the identifier, the head, the base and both counts`,
           );
         } else detail.push(

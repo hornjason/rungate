@@ -553,7 +553,7 @@ export function juryLedgerRow(
 }
 
 /**
- * CRC-B4's deciding half (#3546): one would-be demotion, as a ledger row. The finding still blocks; nothing is demoted.
+ * CRC-B4's deciding half (#3546): one identifier reading, as a ledger row. It is a DEMOTION only when `existenceClaim` is true (#3567); otherwise a would-be one and the finding still blocks.
  *
  * The two mechanical readings are written as the two votes of a group of two,
  * both `real: false`, so the row reads under the same `demotionReading` the
@@ -586,8 +586,9 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
     symptomHash: symptomHash(finding),
     category: classifyCategory(finding),
     severity: null,
-    // The finding still blocks and keeps its thread (#3546, decided
-    // 2026-12-03), so it is not a DROP: the row records a reading, not a decision.
+    // Not a DROP in either case: the row records the two readings, and
+    // `identifierDemotion.demoted` says whether the finding was demoted on them
+    // (#3567) or kept blocking and kept its thread (#3546, decided 2026-12-03).
     disposition: "COMMENT",
     refusal: null,
     // It reached a reader (the finding still blocks and keeps its thread), so
@@ -617,6 +618,8 @@ export function identifierDemotionLedgerRow(demotion: IdentifierDemotion, at: st
       base: demotion.base,
       headCounts: demotion.headCounts,
       baseCounts: demotion.baseCounts,
+      existenceClaim: demotion.existenceClaim,
+      demoted: demotion.existenceClaim,
     },
   };
 }
