@@ -1782,6 +1782,33 @@
       "issue": 3119
     },
     {
+      "owner": "w/3368-rg-w259-fix",
+      "paths": [
+        ".github/workflows/release.yml",
+        ".github/workflows/release-rehearsal.yml",
+        ".github/workflows/suite-flake.yml",
+        "test/release-guard.test.ts"
+      ],
+      "issue": 3568
+    },
+    {
+      "owner": "w/3077-rg-w213",
+      "paths": [
+        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
+      ],
+      "issue": 3077
+    },
+    {
+      "owner": "w/3547-rg-w257",
+      "paths": [
+        "scripts/work-status.ts",
+        "lib/work-status.ts",
+        "test/work-status.test.ts",
+        "test/work-status-conditional.test.ts"
+      ],
+      "issue": 3547
+    },
+    {
       "owner": "w/3488-rg-w255",
       "paths": [
         "lib/issue-decomposition.ts",
