@@ -1949,6 +1949,13 @@
         "docs/adr/ADR-036-flow.html"
       ],
       "issue": 3290
+    },
+    {
+      "owner": "w/3311-rg-w286",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3311
     }
   ]
 }
