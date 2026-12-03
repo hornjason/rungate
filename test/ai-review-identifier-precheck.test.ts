@@ -476,7 +476,7 @@ describe("CRC-B4 deciding half: an UNMEASURED round records no demotion", () => 
  */
 describe("CRC-B4 (#3567): only a marked existence claim, absent at head and base, is demoted", () => {
   const claim = (over: Record<string, unknown> = {}) =>
-    finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"], [f.existenceClaim]: true, ...over });
+    finding({ [f.citedIdentifiers]: ["TRIGGER_NAME"], [f.existenceClaim]: true, [f.summary]: "TRIGGER_NAME does not exist in this file", ...over });
   const read = (fs: Record<string, unknown>[], reader: CitedLines = baseWith(["x"])) =>
     readAiReviewFindings(payload(fs), undefined as never, null, reader);
 
@@ -499,11 +499,13 @@ describe("CRC-B4 (#3567): only a marked existence claim, absent at head and base
     expect(r.identifierDemotions![0].existenceClaim).toBe(false);
   });
 
-  test("round 1 of #3579: a MARKED finding whose summary says code is missing still blocks", () => {
+  test("round 1 of #3579: a MARKED finding whose summary does not say the name does not exist still blocks (fail closed)", () => {
     for (const summary of [
       "the handler never calls requireAdmin",
       "Admin route lacks the requireAdminSession guard",
       "the admin route is missing requireAdmin",
+      "The admin route is not wired to requireAdmin",
+      "the route is unprotected and bypasses requireAdmin",
     ]) {
       const r = read([claim({ [f.summary]: summary })]);
       expect(r.outcome).toBe("BLOCKED");

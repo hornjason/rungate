@@ -1345,11 +1345,13 @@ export type CitedIdentifierReading =
 export const IDENTIFIER_DEMOTE_READINGS = 2;
 
 /**
- * A summary that reads as "code is missing" keeps a marked existence claim
- * blocking (round 1 of #3579): the mark is the reviewer's own boolean.
+ * Round 2 of #3579: a blacklist of omission phrasings is endless ("not wired to",
+ * "bypasses", "skips"...), so the second decider fails CLOSED: a marked existence
+ * claim is demoted only when its summary SAYS the name does not exist, is
+ * invented, misspelled or misnamed. Any other wording keeps blocking.
  */
-export const OMISSION_WORDING =
-  /\b(never|lacks?|lacking|missing|without|omit\w*|absent|not (?:call|check|guard|validate)\w*|no (?:\w+ )?(?:check|guard|call)|should (?:have|call|check)|removed|fails? to)\b/i;
+export const NONEXISTENCE_WORDING =
+  /\b(does(?: not|n't) exist|do(?: not|n't) exist|no such|non-?existent|not defined|undefined (?:name|identifier|symbol|function|variable)|invented|made[- ]up|misspell\w*|misnamed|typo|hallucinat\w*)\b/i;
 
 /** A finding demoted because its cited identifiers occur at neither head nor base (CRC-B4, #3546). */
 export interface IdentifierDemotion {
@@ -2850,9 +2852,9 @@ function readPayload(
         // #3567: ONLY the literal `true` marks an existence claim. A string "true",
         // a 1 or a missing field is not one, so a malformed marker blocks.
         const marked = finding[AI_REVIEW_FINDING_FIELDS.existenceClaim] === true;
-        const omissionWording = OMISSION_WORDING.test(String(finding[AI_REVIEW_FINDING_FIELDS.summary] ?? ""));
+        const nonexistenceWording = NONEXISTENCE_WORDING.test(String(finding[AI_REVIEW_FINDING_FIELDS.summary] ?? ""));
         // The ledger's `existenceClaim` is the EFFECTIVE claim: marked and not contradicted by the summary.
-        const existenceClaim = marked && !omissionWording;
+        const existenceClaim = marked && nonexistenceWording;
         if (baseReading.kind === "absent" && agreeing >= IDENTIFIER_DEMOTE_READINGS) {
           identifierDemotions.push({
             item,
@@ -2888,7 +2890,7 @@ function readPayload(
               `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
               `readings agree. It WOULD have been demoted; it still blocks, because ` +
               (marked
-                ? `its summary reads as missing code (omission wording), whatever the mark says, `
+                ? `its summary does not say the name does not exist (the mark alone is the model's own boolean), `
                 : `the reviewer did not mark it ${AI_REVIEW_FINDING_FIELDS.existenceClaim}, `) +
               `and head and base text cannot tell an ` +
               `invented name from a missing check (#3546, #3567). ` +
