@@ -86,7 +86,7 @@ const text = written();
 const config: RenovateConfig = text ? JSON.parse(text) : { packageRules: [] };
 const npm = (dep: string, type: Update["type"]): Update => ({ dep, type, manager: "bun", datasource: "npm" });
 
-describe("#3115, cites SC-2823 (OSV clause is the successor's): `rungate scaffold` writes a Renovate config in which every pending update is listed and each class of update behaves as ADR-031 says", () => {
+describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold` writes a Renovate config in which every pending update is listed and each class of update behaves as ADR-031 says", () => {
   test("the scaffold writes .github/renovate.json, and it is exactly what the builder renders", () => {
     expect(text).not.toBeNull();
     expect(text).toBe(renovateConfigJson());
@@ -199,7 +199,7 @@ describe("#3115, cites SC-2823 (OSV clause is the successor's): `rungate scaffol
   });
 });
 
-describe("#3115, cites SC-2823 (OSV clause is the successor's): the evaluator and the config can fail", () => {
+describe("#3115, Renovate config (its OSV clause is #3521's): the evaluator and the config can fail", () => {
   test("a config that lets one action through is caught", () => {
     const mutant = structuredClone(buildRenovateConfig());
     const rules = mutant.packageRules as Record<string, unknown>[];
@@ -229,7 +229,7 @@ describe("#3115, cites SC-2823 (OSV clause is the successor's): the evaluator an
   });
 });
 
-describe("#3115, cites SC-2823 (OSV clause is the successor's): the file is owned, regenerated, and this repository holds the generated copy", () => {
+describe("#3115, Renovate config (its OSV clause is #3521's): the file is owned, regenerated, and this repository holds the generated copy", () => {
   test("OWNED_FILES declares it as regenerate", () => {
     expect(OWNED_FILES.find(f => f.path === RENOVATE_CONFIG_PATH)?.strategy).toBe("regenerate");
   });
