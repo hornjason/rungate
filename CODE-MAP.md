@@ -2,7 +2,7 @@
 doc-type: code-map
 status: generated
 updated: 2026-12-03
-scanned-at-sha: 5500b55f
+scanned-at-sha: 2d844956
 generator: rungate/scripts/generate-code-map.ts
 ---
 
@@ -57,7 +57,7 @@ row as orientation, not as a fact about your working tree.
 
 ## API Routes
 
-0 route(s) on the routers 562 parsed file(s) create. 0 route-shaped call(s) could not be attributed to a router a file creates; they are listed with — as their router. 0 route or page path(s) are not written literally and are listed as (computed) or {computed}. A line of 0 means the line could not be located for certain.
+0 route(s) on the routers 563 parsed file(s) create. 0 route-shaped call(s) could not be attributed to a router a file creates; they are listed with — as their router. 0 route or page path(s) are not written literally and are listed as (computed) or {computed}. A line of 0 means the line could not be located for certain.
 
 UNMEASURED: 7 file(s) could not be parsed, so their routes and pages are not counted: workflows/batch-ship.js, workflows/council.js, workflows/prove.js, workflows/ship-and-heal.js, workflows/ship.js, workflows/ship.run.js, workflows/verify.js
 

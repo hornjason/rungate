@@ -627,9 +627,16 @@ describe("#1661, option B: only a score taken without the answer key is compared
   });
 
   test("the first clean score after leaked ones is FIRST, whatever the leaked ones measured", () => {
-    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 2, 0, "leaked"), at("2026-11-02", 2, 0, "unknown"), at("2026-11-03", 0, 2)));
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 2, 0, "leaked"), at("2026-11-02", 2, 0, "unknown"), at("2026-11-03", 1, 1)));
     expect([reading.verdict, reading.passed]).toEqual(["FIRST", true]);
     expect(reading.detail.join("\n")).toContain("not compared, answer key unknown: 2026-11-02");
+  });
+
+  // #3492 / ADR-043: the first compared entry has no floor, and a floor of zero allows nothing.
+  test("a first compared entry whose subject FIRED on every draw is a REGRESSION, not FIRST", () => {
+    const reading = readCleanPrHistory(historyOf(at("2026-11-01", 2, 0, "leaked"), at("2026-11-03", 0, 2)));
+    expect([reading.verdict, reading.passed], reading.detail.join("\n")).toEqual(["REGRESSION", false]);
+    expect(reading.detail.join("\n")).toContain("measured for the first time and fired on every draw");
   });
 
   test("a latest score labelled leaked or unknown, or carrying no label, is UNMEASURED, and fails", () => {
@@ -731,10 +738,55 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
     const reading = readCleanPrHistory(withLater(block("2026-11-29", [
       { subject: SLR, draws: n(2, quiet) },
       { subject: WSW, draws: n(2, quiet) },
-      { subject: SG, draws: [fired(SG)] },
+      { subject: SG, draws: [quiet, fired(SG)] },
     ])));
     expect(reading.verdict).toBe("HELD");
     expect(reading.detail.join("\n")).toContain(`not compared: ${SG} — measured for the first time`);
+  });
+
+  // #3492 / ADR-043: a first-measured subject has no floor, and a floor of zero allows nothing (ADR-037, decision 2).
+  describe("#3492: a first-measured subject that FIRED on every draw is a REGRESSION, not HELD", () => {
+    const later = (sg: Json[]) =>
+      readCleanPrHistory(withLater(block("2026-11-29", [
+        { subject: SLR, draws: n(2, quiet) },
+        { subject: WSW, draws: n(2, quiet) },
+        { subject: SG, draws: sg },
+      ])));
+
+    test("FIRED 3 of 3 on a subject never measured before fails, and names the subject", () => {
+      const reading = later(n(3, fired(SG)));
+      expect([reading.verdict, reading.passed]).toEqual(["REGRESSION", false]);
+      expect(reading.detail.join("\n")).toContain(`${SG}: FIRED 3 of 3, measured for the first time and fired on every draw`);
+    });
+
+    test("one draw that fired, alone, is every draw: FIRED 1 of 1 fails", () => {
+      expect(later([fired(SG)]).verdict).toBe("REGRESSION");
+    });
+
+    test("a first-measured subject that fired on some draws and not all is still named and not compared", () => {
+      expect(later([quiet, quiet, fired(SG)]).verdict).toBe("HELD");
+    });
+
+    test("a repeat at all-FIRED on a subject that never read clean is a REGRESSION, not HELD", () => {
+      const r = readCleanPrHistory(historyOf(
+        { takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet), [WSW]: n(2, quiet), [SG]: n(3, fired(SG)) } },
+        { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet), [WSW]: n(2, quiet), [SG]: n(3, fired(SG)) } },
+      ));
+      expect([r.verdict, r.passed], r.detail.join("\n")).toEqual(["REGRESSION", false]);
+      expect(r.detail.join("\n")).toContain("never-clean subject's floor allows nothing");
+    });
+
+    test("a repeat at all-FIRED after a floor that once read some QUIET draw is not the never-clean rule", () => {
+      const r = readCleanPrHistory(historyOf(
+        { takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet), [WSW]: n(2, quiet), [SG]: [quiet, fired(SG), fired(SG)] } },
+        { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet), [WSW]: n(2, quiet), [SG]: n(3, fired(SG)) } },
+      ));
+      expect(r.detail.join("\n")).not.toContain("never-clean");
+    });
+
+    test("a first-measured subject that never fired holds", () => {
+      expect(later(n(3, quiet)).verdict).toBe("HELD");
+    });
   });
 
   test("an empty history, or an empty plan, is UNMEASURED or refused, never a pass", () => {
@@ -750,6 +802,28 @@ describe("#1661: a comparison that cannot be taken is UNMEASURED, and fails", ()
  * would have led to a harmful change. A FIRED draw none of whose remedies
  * could be run is counted apart, as `harmUnmeasured`, never as harmless.
  */
+// #3492 round 6: a cited subject that banks no draw was never read, so it is not HELD or FIRST.
+describe("#3492: a cited clean subject with no measured draw is UNMEASURED", () => {
+  test("first entry: SLR measured, WSW cited with draws: []", () => {
+    const r = readCleanPrHistory(historyOf({ takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet), [WSW]: [] } }));
+    expect([r.verdict, r.passed], r.detail.join("\n")).toEqual(["UNMEASURED", false]);
+  });
+  test("compared entry: a first-measured WSW cited with draws: []", () => {
+    const r = readCleanPrHistory(historyOf({ takenOn: "2026-11-01", draws: { [SLR]: n(2, quiet) } }, { takenOn: "2026-11-02", draws: { [SLR]: n(2, quiet), [WSW]: [] } }));
+    expect([r.verdict, r.passed], r.detail.join("\n")).toEqual(["UNMEASURED", false]);
+    expect(r.detail.join("\n")).toContain(`${WSW}: 0 draws, so nothing was measured`);
+  });
+});
+
+describe("#3492: a first-measured all-FIRED subject is named even when an earlier subject is absent", () => {
+  test("UNMEASURED still fails, and the detail says the new subject fired on every draw", () => {
+    const r = readCleanPrHistory(historyOf({ takenOn: "2026-11-01", draws: { [WSW]: n(2, quiet) } }, { takenOn: "2026-11-02", draws: { [SLR]: n(2, fired(SLR)) } }));
+    expect([r.verdict, r.passed]).toEqual(["UNMEASURED", false]);
+    expect(r.detail.join("\n")).toContain(`${SLR}: FIRED 2 of 2`);
+    expect(r.detail.join("\n")).toContain("measured before and not here");
+  });
+});
+
 describe("#3194: the score counts the FIRED draws whose remedy would have done harm", () => {
   /** A remedy runs in a `bun` child, so the cases that write one get room past bun's 5 s default. */
   const SPAWNS_MS = 30_000;
@@ -1044,5 +1118,30 @@ describe("#3518: an uncounted draw leaves the tally only when it is QUIET, with 
     const reading = readCleanPrHistory(h);
     expect([reading.verdict, reading.passed]).toEqual(["UNMEASURED", false]);
     expect(reading.detail.join("\n")).toContain("1 of 3 draws UNMEASURED");
+  });
+});
+
+// #3536. The ADR-044 flag is read once. `drawCounted` reads it off the draw; every later site asks the case's
+// tally through `uncountedDraws`, so an edit to how the flag counts is one edit. A site that reads the field
+// itself is the drift ai-review raised in rounds 4, 9 and 10 of #3518.
+describe("#3536: every site reads the uncounted tally through one function", () => {
+  const SOURCE = readFileSync(join(REPO, "evals/ai-review-control/clean-pr-score.ts"), "utf-8");
+  const code = SOURCE.split("\n").filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l));
+
+  test("`uncountedDraws` exists, and is the only place the tally's `uncounted` field is read", () => {
+    expect(code.some(l => /function uncountedDraws|const uncountedDraws/.test(l))).toBe(true);
+    // Writes (`t.uncounted++`) and the initialiser are not reads; a destructure (assignment or parameter) or a bracket read is.
+    const reads = code.filter(l => /\.uncounted\b(?!\s*\+\+)/.test(l) || /\{[^}]*\buncounted\b[^}]*\}\s*=[^=]/.test(l) || /\(\s*\{[^}]*\buncounted\b[^}]*\}\s*[:)]/.test(l) || /\["uncounted"\]/.test(l));
+    expect(reads.length).toBe(1);
+    expect(reads[0]).toMatch(/const uncountedDraws/);
+  });
+
+  test("the sites that act on the flag each call it: tallyCase, the same-subject refusal, both unreadDraws branches", () => {
+    for (const site of [
+      /t\.fired > 0 && uncountedDraws\(t\) > 0/,
+      /uncountedDraws\(c\) > 0 && same\.length > 1/,
+      /c\.draws === 0 && uncountedDraws\(c\) > 0/,
+      /e\.draws === 0 && !\(uncountedDraws\(e\) > 0\)/,
+    ]) expect(code.some(l => site.test(l))).toBe(true);
   });
 });

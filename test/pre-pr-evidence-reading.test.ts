@@ -23,8 +23,18 @@ import {
   parseGhPrList,
   readPrePrEvidence,
   renderPrePrEvidenceReading,
+  RUN_PROOF_STREAK,
+  RUN_PROOF_WINDOW_START,
+  recordRunProof,
+  RUN_PROOF_RECORD_CONFIG,
+  runProofRefusal,
+  runProofWriteRefusal,
+  runProofText,
   windowBound,
+  windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading";
+import { flipCheckboxes, withProofLine } from "../scripts/sync-sc-status";
+import { evidenceViolations } from "../lib/spec-evidence";
 
 const A1 = "CRC-A1";
 const CMD = "bun test";
@@ -473,5 +483,210 @@ describe("the script", () => {
       expect(r.stderr.toString()).toContain(`${args[args.length - 2]} must be a date`);
       expect(r.exitCode).not.toBe(0);
     }
+  });
+});
+
+describe("the run proof recorder (ADR-046)", () => {
+  const START = "2026-12-01T00:00:00Z";
+  /** n owing pull requests in a row that showed it, merged a minute apart from START on. */
+  const run = (n: number, criterion = A1) => {
+    clock = 0;
+    const prs = Array.from({ length: n }, (_, i) => pr(i + 1, true));
+    return readPrePrEvidence(prs, criterion, CMD, { since: START, limit: 200 });
+  };
+  const window = (over: Partial<{ since: string | undefined; start: string | null; streak: number }> = {}) => ({
+    since: START,
+    start: START as string | null,
+    streak: 20,
+    ...over,
+  });
+
+  test("N is the 20 ADR-046's decision 2 names, so changing it is an edit to both", () => {
+    const adr = readFileSync(join(import.meta.dir, "..", "docs", "adr", "ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"), "utf8");
+    expect(adr).toContain(`N is ${RUN_PROOF_STREAK} — proposed`);
+  });
+
+  test("a streak of exactly N since the check was live is recordable; one short is not", () => {
+    expect(runProofRefusal(run(20), window())).toBeNull();
+    expect(runProofRefusal(run(19), window())).toContain("streak is 19");
+  });
+
+  test("a miss in the window ends the streak, so a long run before it does not record", () => {
+    clock = 0;
+    const prs = [...Array.from({ length: 25 }, (_, i) => pr(i + 1, true)), pr(26, false), ...Array.from({ length: 5 }, (_, i) => pr(27 + i, true))];
+    const r = readPrePrEvidence(prs, A1, CMD, { since: START, limit: 200 });
+    expect(r.streak).toBe(5);
+    expect(runProofRefusal(r, window())).toContain("streak is 5");
+  });
+
+  test("with the check not in CI (no window start) nothing records, however long the streak", () => {
+    expect(runProofRefusal(run(30), window({ start: null }))).toContain("not in CI yet");
+    expect(windowStartRefusal(null)).toContain("RUN_PROOF_WINDOW_START is null");
+    expect(windowStartRefusal(START)).toBeNull();
+  });
+
+  test("a window that starts before the check reached CI does not record", () => {
+    expect(runProofRefusal(run(30), window({ since: "2026-11-30T00:00:00Z" }))).toContain("before the check reached CI");
+    expect(runProofRefusal(run(30), window({ since: undefined }))).toContain("before the check reached CI");
+  });
+
+  test("an UNMEASURED reading does not record", () => {
+    clock = 0;
+    const r = readPrePrEvidence([pr(1, true)], A1, CMD, { since: START });
+    expect(r.reading).toBe("UNMEASURED");
+    expect(runProofRefusal(r, window({ streak: 1 }))).toContain("UNMEASURED");
+  });
+
+  test("the second criterion reads its own streak through the same recorder", () => {
+    clock = 0;
+    const body = "Fixes #9\n\n## Pre-PR review\n\nNo findings.\n";
+    const prs = Array.from({ length: 3 }, (_, i) => pr(i + 1, false, { body }));
+    const r = readPrePrEvidence(prs, "CRC-A2", CMD, { since: START, limit: 200 });
+    expect(r.streak).toBe(3);
+    expect(runProofRefusal(r, window({ streak: 3 }))).toBeNull();
+  });
+
+  test("a criterion whose block already holds a proof or a waiver is refused, not ticked with the proof unwritten", () => {
+    const bare = "- [ ] CRC-A1: text\n";
+    expect(runProofWriteRefusal(bare, "CRC-A1", "run 2026-12-10 x", withProofLine)).toBeNull();
+    for (const held of ["proved-by: run 2026-12-01 old", "waived-by: jason"]) {
+      const spec = `- [ ] CRC-A1: text\n      ${held}\n`;
+      expect(runProofWriteRefusal(spec, "CRC-A1", "run 2026-12-10 x", withProofLine)).toContain("already carries");
+    }
+    expect(runProofWriteRefusal("- [x] CRC-A1: text\n", "CRC-A1", "p", withProofLine)).toContain("not an unticked criterion");
+  });
+
+  describe("recordRunProof: the whole --record step, with a live window start", () => {
+    const SPEC = "X-SPEC.md";
+    const setup = (block: string) => {
+      const dir = mkdtempSync(join(tmpdir(), "record-run-proof-"));
+      writeFileSync(join(dir, SPEC), block);
+      return dir;
+    };
+    const call = (dir: string, r: ReturnType<typeof run>, over: Partial<{ start: string | null; page: { since: string; limit: number } }> = {}) =>
+      recordRunProof({
+        reading: r,
+        page: over.page ?? { since: START, limit: 200 },
+        start: over.start === undefined ? START : over.start,
+        streak: 20,
+        date: "2026-12-10",
+        specText: readFileSync(join(dir, SPEC), "utf8"),
+        writer: withProofLine,
+        flip: (id, proof) => flipCheckboxes(SPEC, [id], dir, false, new Map([[id, proof]])),
+      });
+
+    test("a streak of 20 ticks the criterion and writes the proof naming the last row's merge time and the page limit", () => {
+      const dir = setup("- [ ] CRC-A1: text\n");
+      const r = run(20);
+      const done = call(dir, r);
+      const until = r.rows[r.rows.length - 1]!.mergedAt;
+      expect(done).toEqual({
+        proof: `run 2026-12-10 bun scripts/pre-pr-evidence-reading.ts --criterion CRC-A1 --since ${START} --until ${until} --limit 200`,
+      });
+      const after = readFileSync(join(dir, SPEC), "utf8");
+      expect(after).toContain("- [x] CRC-A1: text");
+      expect(after).toContain(`proved-by: ${(done as { proof: string }).proof}`);
+    });
+
+    test("each refusal leaves the spec byte for byte as it was", () => {
+      const held = "- [ ] CRC-A1: text\n      waived-by: jason\n";
+      const cases: Array<[string, string, ReturnType<typeof call>]> = [];
+      for (const [name, block, r, over] of [
+        ["short streak", "- [ ] CRC-A1: text\n", run(19), {}],
+        ["no window start", "- [ ] CRC-A1: text\n", run(20), { start: null }],
+        ["held waiver", held, run(20), {}],
+        ["ticked already", "- [x] CRC-A1: text\n", run(20), {}],
+      ] as const) {
+        const dir = setup(block);
+        const done = call(dir, r, over);
+        expect("refusal" in done, name).toBe(true);
+        expect(readFileSync(join(dir, SPEC), "utf8"), name).toBe(block);
+        cases.push([name, block, done]);
+      }
+      expect(cases).toHaveLength(4);
+    });
+  });
+
+  test("the proof text is `run <date> <command>` and its command names both ends and the page size", () => {
+    const r = run(3);
+    const text = runProofText(r, { date: "2026-12-10", since: START, until: "2026-12-01T00:03:00Z", limit: 200 });
+    expect(text).toBe(
+      `run 2026-12-10 bun scripts/pre-pr-evidence-reading.ts --criterion ${A1} --since ${START} --until 2026-12-01T00:03:00Z --limit 200`,
+    );
+  });
+
+  test("written by the tick's own writer, the proof passes the evidence audit and a hand-written blank does not", () => {
+    const spec = readFileSync(join(import.meta.dir, "..", "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
+    const dir = mkdtempSync(join(tmpdir(), "run-proof-"));
+    const specsDir = join(dir, "specs");
+    Bun.spawnSync(["mkdir", "-p", specsDir]);
+    writeFileSync(join(specsDir, "S.md"), spec);
+    const proof = runProofText(run(3), { date: "2026-12-10", since: START, until: "2026-12-01T00:03:00Z", limit: 200 });
+    expect(flipCheckboxes("S.md", [A1], specsDir, false, new Map([[A1, proof]]))).toBe(1);
+    const after = readFileSync(join(specsDir, "S.md"), "utf8");
+    expect(after).toContain(`proved-by: ${proof}`);
+    expect(evidenceViolations(after, "2026-12-10").filter(v => v.id === A1)).toEqual([]);
+    // The control: the same tick with no proof is refused by the same audit, so the line above is what satisfied it.
+    writeFileSync(join(specsDir, "S.md"), spec);
+    flipCheckboxes("S.md", [A1], specsDir, false);
+    const bare = readFileSync(join(specsDir, "S.md"), "utf8");
+    expect(evidenceViolations(bare, "2026-12-10").filter(v => v.id === A1).map(v => v.code)).toEqual(["TICKED_WITHOUT_EVIDENCE"]);
+  });
+
+  test("the window start is null today: the pin that predates the check is still in closing-references.yml", () => {
+    const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "closing-references.yml"), "utf8");
+    // Whoever moves the pin must also set the window start; this fails the moment either moves alone.
+    const pinned = /rungate@(\d+\.\d+\.\d+)/.exec(wf)?.[1];
+    expect(pinned).toBeDefined();
+    const predates = pinned === "0.8.51";
+    expect(RUN_PROOF_WINDOW_START === null).toBe(predates);
+    // A released pin is a deliberate pair: the version and the instant that release reached CI, written here by
+    // the release that moves the pin. A pin with no row, or a start that is not that row's, fails.
+    const RELEASE_REACHED_CI: Record<string, string> = {};
+    if (!predates) {
+      expect(RELEASE_REACHED_CI[pinned!], `pin ${pinned} has no row in RELEASE_REACHED_CI`).toBeDefined();
+      expect(RUN_PROOF_WINDOW_START).toBe(RELEASE_REACHED_CI[pinned!]!);
+      expect(windowStartRefusal(RUN_PROOF_WINDOW_START)).toBeNull();
+    }
+  });
+
+  test("the config the script spreads into recordRunProof is the pinned streak and window start, and the script spreads it", () => {
+    expect(RUN_PROOF_RECORD_CONFIG).toEqual({ start: RUN_PROOF_WINDOW_START, streak: RUN_PROOF_STREAK });
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "utf8");
+    expect(src.match(/\.\.\.RUN_PROOF_RECORD_CONFIG,/g)?.length).toBe(1);
+    expect(src).not.toMatch(/\bstreak:\s/);
+  });
+
+  test("the script refuses --record while the check is not in CI, before it fetches anything", () => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--record"], {
+      cwd: join(import.meta.dir, ".."),
+      env: { ...process.env, NO_COLOR: "1", PATH: "/nonexistent-so-gh-cannot-run:" + (process.env.PATH ?? "") },
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain("not recorded: the check is not in CI yet");
+  });
+
+  test("--record beside --from is refused: a saved page is not a reading that can be taken again", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "run-proof-")), "p.json");
+    writeFileSync(file, JSON.stringify({ limit: 30, since: START, until: null, prs: [] }));
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--from", file, "--record"], {
+      cwd: join(import.meta.dir, ".."),
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain("--record cannot be passed with --from");
+  });
+
+  test("--record beside --repo is refused: the recorded command could not re-take another repository's cohort", () => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "pre-pr-evidence-reading.ts"), "--since", START, "--repo", "o/n", "--record"], {
+      cwd: join(import.meta.dir, ".."),
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain("--record cannot be passed with --repo");
+  });
+
+  test("a window start that is not a time refuses everything instead of passing every window", () => {
+    expect(runProofRefusal(run(30), window({ start: "not-a-time" }))).toContain("is not a time");
   });
 });

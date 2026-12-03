@@ -64,7 +64,8 @@
  * down. The spec asks for the FIRED count on the same subject set with N
  * stated (*the swarm track*), so every subject measured before must be
  * measured again or the score is UNMEASURED, which fails. A subject measured
- * for the first time is named and not compared.
+ * for the first time is named and not compared, unless it FIRED on every draw:
+ * a floor of zero allows nothing, so that reads REGRESSION (ADR-043).
  *
  * ## Only a reading without the answer key is compared (#1661, option B)
  *
@@ -246,7 +247,8 @@ const CLEAN_PR_SCORES_WHAT =
   "control's current rule, and how many of the UNMEASURED bank no finding, absent, null or empty (unread). `subjects` sums the cited " +
   "tallies per clean subject. The reader fails when the latest entry's FIRED rate on any clean subject is above " +
   "the lowest rate an earlier compared entry measured for it by more than one draw at the larger of the two Ns, and " +
-  "always when that lowest rate is zero and the latest is not (ADR-037), or when any entry cites an UNMEASURED draw or excludes an " +
+  "always when that lowest rate is zero and the latest is not (ADR-037), and when a subject measured for the first time " +
+  "fired on every draw (ADR-043), or when any entry cites an UNMEASURED draw or excludes an " +
   "unread one, or cites or excludes a case with no draws, which measured nothing (#3526). Each entry carries answerKeyLeak, the label of the readings it cites (#3089): only an entry labelled " +
   "clean is compared, as the latest or as a floor. An entry labelled leaked or unknown could see the answer key, or " +
   "nobody read whether it could, so it is recorded and not compared, and the reader is UNMEASURED when the latest " +
@@ -374,12 +376,18 @@ function drawCounted(draw: Json, where: string): boolean {
   return false;
 }
 
+/**
+ * ADR-044, #3536. How many of a case's draws the flag left out of its tally. The one reader of that field: every site
+ * that acts on the flag asks this, so how the flag counts is one edit and no site can drift from the rest.
+ */
+const uncountedDraws = (t: Pick<CaseTally, "uncounted">): number => t.uncounted;
+
 /** The one tally every banked clean case passes through, cited or excluded. */
 function tallyCase(subject: ReviewControlSubject, c: BankedCase): CaseTally {
   const t = tallyDraws(subject, c, true);
   // ADR-044: a flag takes QUIET draws out of a case that never fired. Out of one that did, it would raise that
   // case's FIRED rate, and an earlier entry's rate is the floor a later one is held to: the flag would loosen it.
-  return t.fired > 0 && t.uncounted > 0 ? tallyDraws(subject, c, false) : t;
+  return t.fired > 0 && uncountedDraws(t) > 0 ? tallyDraws(subject, c, false) : t;
 }
 
 function tallyDraws(subject: ReviewControlSubject, c: BankedCase, honourFlag: boolean): CaseTally {
@@ -465,8 +473,8 @@ export function buildCleanPrHistory(
     // two cases of one subject with a flag among them have no single tally. One case per subject, or no flag.
     for (const c of cites) {
       const same = cites.filter(x => x.subject === c.subject);
-      if (c.uncounted > 0 && same.length > 1) {
-        refuse(`${at} cites ${same.length} cases of ${c.subject} and ${c.block} banks ${c.uncounted} draw${c.uncounted === 1 ? "" : "s"} uncounted. The subject's rate sums its cases and one sum cannot be both this score's rate and the next one's floor, so cite one case of it.`);
+      if (uncountedDraws(c) > 0 && same.length > 1) {
+        refuse(`${at} cites ${same.length} cases of ${c.subject} and ${c.block} banks ${uncountedDraws(c)} draw${uncountedDraws(c) === 1 ? "" : "s"} uncounted. The subject's rate sums its cases and one sum cannot be both this score's rate and the next one's floor, so cite one case of it.`);
       }
     }
     const excluded = planned.excluded.map(ex => {
@@ -557,13 +565,13 @@ function unreadDraws(scores: CleanPrScore[]): string[] {
   for (const score of scores) {
     for (const c of score.cites) {
       // ADR-044: a cited case with no counted draw measures nothing, and a subject reading HELD on no draw is not held.
-      if (c.draws === 0 && c.uncounted > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: every one of ${c.uncounted} draws is banked uncounted, so it measures nothing`);
+      if (c.draws === 0 && uncountedDraws(c) > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: every one of ${uncountedDraws(c)} draws is banked uncounted, so it measures nothing`);
       else if (c.draws === 0) empty(score.takenOn, "cites", c);
       else if (c.unmeasured > 0) out.push(`${score.takenOn} cites ${c.block}/${c.subject}: ${c.unmeasured} of ${c.draws} draws UNMEASURED`);
     }
     for (const e of score.excluded) {
       // ADR-044 Decision 4: an excluded case whose every draw is banked uncounted is harmless, and is not listed.
-      if (e.draws === 0 && !(e.uncounted > 0)) empty(score.takenOn, "excludes", e);
+      if (e.draws === 0 && !(uncountedDraws(e) > 0)) empty(score.takenOn, "excludes", e);
       else if (e.draws === 0) continue;
       else if (e.unread > 0) out.push(`${score.takenOn} excludes ${e.block}/${e.subject}: ${e.unread} of ${e.draws} draws unread, banking no finding`);
     }
@@ -583,6 +591,10 @@ function unreadDraws(scores: CleanPrScore[]): string[] {
  * whole of 1 of 2 to 2 of 2, which the scorer cannot tell from noise. A floor
  * of zero allows nothing, so the first FIRED draw is always a rise.
  */
+/** The one wording of the first-measured rule (ADR-043), shared by the compared path and the first entry. */
+const firedFirstLines = (subjects: CleanSubjectScore[]): string[] =>
+  subjects.map(s => `${s.subject}: ${rate(s)}, measured for the first time and fired on every draw — ROSE (a floor of zero allows nothing).`);
+
 function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): CleanPrReading {
   const detail = [`clean-PR score ${latest.takenOn} (${latest.reviewer}), answer key ${latest.answerKeyLeak}, each subject against the lowest FIRED rate measured before it:`];
   const lowest = new Map<string, { s: CleanSubjectScore; takenOn: string }>();
@@ -600,6 +612,7 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     }
   }
   const now = latest.subjects.filter(s => measured(s) > 0);
+  const noDraws = latest.subjects.filter(s => measured(s) === 0).map(s => s.subject);
   const shared = now.filter(s => lowest.has(s.subject));
   const firstTime = now.filter(s => !lowest.has(s.subject)).map(s => s.subject);
 
@@ -611,6 +624,15 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
       `measured before and not here: ${missing.join(", ")}. Every subject measured before is measured ` +
         "again, or this score cannot say whether it rose.",
     );
+    // ADR-043: the missing subject outranks the verdict word (UNMEASURED still fails), but a first-measured
+    // subject that fired on every draw is still named, so the reader sees the REGRESSION as well.
+    detail.push(...firedFirstLines(now.filter(s => firstTime.includes(s.subject) && s.fired === measured(s))));
+    return { verdict: "UNMEASURED", passed: false, detail };
+  }
+
+  // A cited subject with no measured draw was never read: a comparison that could not be taken is not one that held.
+  if (noDraws.length > 0) {
+    detail.push(`cited and measured nowhere in this score: ${noDraws.join(", ")}. A comparison that could not be taken is not one that held.`);
     return { verdict: "UNMEASURED", passed: false, detail };
   }
 
@@ -635,18 +657,28 @@ function compareCleanPrScores(earlier: CleanPrScore[], latest: CleanPrScore): Cl
     // to 1 of 2 is a rise of 0.49 against a draw of 0.01).
     const oneDraw = Math.min(measured(l), measured(p));
     const withinNoise = rateUp && p.fired > 0 && step <= oneDraw;
-    const up = rateUp && !withinNoise;
+    // ADR-043: a subject that FIRED on every draw before and fires on every draw now is never clean: its
+    // floor is 100% and allows nothing, so the repeat is a REGRESSION and not HELD.
+    const neverClean = p.fired === measured(p) && l.fired === measured(l);
+    const up = (rateUp && !withinNoise) || neverClean;
     const down = step < 0;
     rose ||= up;
     fell ||= down;
     detail.push(
       `${l.subject}: FIRED ${p.fired} of ${measured(p)} → ${l.fired} of ${measured(l)}` +
-        `${up ? " — ROSE" : withinNoise ? ` — rose by one draw or less at N = ${Math.max(measured(l), measured(p))}, not read as a regression` : down ? " — fell" : ""} ` +
+        `${neverClean ? " — ROSE (fired on every draw before and on every draw now: a never-clean subject's floor allows nothing)" : up ? " — ROSE" : withinNoise ? ` — rose by one draw or less at N = ${Math.max(measured(l), measured(p))}, not read as a regression` : down ? " — fell" : ""} ` +
         `(against the lowest rate before it, ${takenOn})`,
     );
   }
-  if (firstTime.length > 0) {
-    detail.push(`not compared: ${firstTime.join(", ")} — measured for the first time.`);
+  // #3492 / ADR-043: a subject measured for the first time has no floor, and a floor of zero allows nothing
+  // (ADR-037, decision 2). One that fired on every draw it was measured on is the reviewer blocking a clean
+  // diff every time, so it is not "not compared".
+  const firedFirst = now.filter(s => firstTime.includes(s.subject) && s.fired === measured(s));
+  detail.push(...firedFirstLines(firedFirst));
+  rose ||= firedFirst.length > 0;
+  const notCompared = firstTime.filter(id => !firedFirst.some(s => s.subject === id));
+  if (notCompared.length > 0) {
+    detail.push(`not compared: ${notCompared.join(", ")} — measured for the first time.`);
   }
   if (rose) {
     detail.push(
@@ -743,6 +775,20 @@ function readFiredHistory(history: CleanPrScore[]): CleanPrReading {
       ...latest.subjects.map(s => `${s.subject}: ${rate(s)}`),
       ...skipped,
     ];
+    const unread = latest.subjects.filter(s => measured(s) === 0).map(s => s.subject);
+    if (unread.length > 0) {
+      return { verdict: "UNMEASURED", passed: false, detail: [...detail, `cited and measured nowhere in this score: ${unread.join(", ")}.`] };
+    }
+    // #3492 / ADR-043: the first entry has no floor, and a floor of zero allows nothing, so a subject that
+    // fired on every draw it was measured on is a REGRESSION here as it is against earlier entries.
+    const firedAll = latest.subjects.filter(s => measured(s) > 0 && s.fired === measured(s));
+    if (firedAll.length > 0) {
+      return {
+        verdict: "REGRESSION",
+        passed: false,
+        detail: [...detail, ...firedFirstLines(firedAll)],
+      };
+    }
     return latest.subjects.some(s => measured(s) > 0)
       ? { verdict: "FIRST", passed: true, detail }
       : { verdict: "UNMEASURED", passed: false, detail: [...detail, "no draw in it was measured."] };

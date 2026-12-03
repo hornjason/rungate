@@ -333,3 +333,133 @@ export function parseGhPrList(raw: unknown): { prs: MergedPullRequest[]; malform
   }
   return { prs, malformed };
 }
+
+/**
+ * N, the run proof's streak (ADR-046 decision 2, proposed; Jason sets the
+ * number): how many owing pull requests in a row, merged after the check
+ * reached CI, must have shown the artefact before `--record` writes
+ * `proved-by:`. ADR-046 names this number on its decision-2 line and
+ * the recorder's test pins the two together, so a change is an edit to both.
+ */
+export const RUN_PROOF_STREAK = 20;
+
+/**
+ * When the check reached CI: only pull requests merged at or after this ISO
+ * time count towards a run proof, because before it a shown body measures an
+ * agent following step 4, not the check (ADR-046 decision 1). `null` is "it
+ * has not": `closing-references.yml` pins a release that predates the check
+ * (ADR-046, "CI does not annotate yet"), so no proof can be recorded. The
+ * release that moves the pin sets this to the merge time of the pull request
+ * that did — a stated fact about CI, never a number chosen from a reading.
+ */
+export const RUN_PROOF_WINDOW_START: string | null = null;
+
+/** Why nothing can be recorded while the check is not in CI, or `null` once it is. */
+export function windowStartRefusal(start: string | null): string | null {
+  return start === null
+    ? `the check is not in CI yet (RUN_PROOF_WINDOW_START is null): before it is, a shown body measures an agent ` +
+        `following the instruction, not the check. The release that moves closing-references.yml's pin sets it.`
+    : null;
+}
+
+/**
+ * Why a reading cannot be recorded as a run proof, or `null` when it can.
+ * Pure so a test can hand it any window start and N; the script passes the two
+ * constants above.
+ */
+export function runProofRefusal(
+  reading: PrePrEvidenceReading,
+  window: { readonly since: string | undefined; readonly start: string | null; readonly streak: number },
+): string | null {
+  const notLive = windowStartRefusal(window.start);
+  if (notLive !== null) return notLive;
+  if (reading.reading !== "MEASURED") return `the reading is UNMEASURED: ${reading.reason ?? "no reason given"}`;
+  if (Number.isNaN(Date.parse(window.start!))) return `RUN_PROOF_WINDOW_START "${window.start}" is not a time`;
+  if (window.since === undefined || !(Date.parse(window.since) >= Date.parse(window.start!))) {
+    return `the window starts ${window.since ?? "nowhere"}, before the check reached CI at ${window.start}`;
+  }
+  if (reading.streak < window.streak) {
+    return `the streak is ${reading.streak}, and a run proof needs ${window.streak} owing pull requests in a row that showed it`;
+  }
+  return null;
+}
+
+/**
+ * The `proved-by:` value for a recorded run: `run <date> <command>`, where the
+ * command re-takes the same cohort. It names both ends of the window and the
+ * page size, so a later reader gets the same rows, not today's.
+ */
+export function runProofText(
+  reading: PrePrEvidenceReading,
+  taken: { readonly date: string; readonly since: string; readonly until: string; readonly limit: number },
+): string {
+  return (
+    `run ${taken.date} bun scripts/pre-pr-evidence-reading.ts --criterion ${reading.criterion} ` +
+    `--since ${taken.since} --until ${taken.until} --limit ${taken.limit}`
+  );
+}
+
+/**
+ * Whether ticking `id` would also write the run proof. flipCheckboxes counts a
+ * tick, not a proof line: a block that already carries a proved-by or a waiver
+ * is ticked and keeps its old line, so the recorder would report a proof the
+ * spec does not hold. `writer` is sync-sc-status's `withProofLine`, passed in
+ * so lib/ imports nothing from scripts/. Null when the proof would be written.
+ */
+export function runProofWriteRefusal(
+  spec: string,
+  id: string,
+  proof: string,
+  writer: (content: string, id: string, proof: string) => { wrote: boolean },
+): string | null {
+  const unticked = `- [ ] ${id}:`;
+  if (!spec.includes(unticked)) return `${id} is not an unticked criterion of the spec`;
+  const ticked = spec.replace(unticked, `- [x] ${id}:`);
+  return writer(ticked, id, proof).wrote
+    ? null
+    : `${id}'s block already carries a proved-by or waiver line, so a run proof would not be written; remove it first, or tick it by hand`;
+}
+
+/**
+ * What the script hands recordRunProof for the window and the streak. One
+ * object in lib/, so the script spreads it rather than naming two constants,
+ * and a test reads the object the script uses.
+ */
+export const RUN_PROOF_RECORD_CONFIG: { readonly start: string | null; readonly streak: number } = {
+  start: RUN_PROOF_WINDOW_START,
+  streak: RUN_PROOF_STREAK,
+};
+
+export type RunProofRecording = { readonly proof: string } | { readonly refusal: string };
+
+/**
+ * The whole --record step, so the wiring is a function a test can call with a
+ * live window start (the script's own constant is null until the check is in
+ * CI). Every refusal comes back as `{ refusal }`; nothing is written before
+ * the last one has passed. The two spec writers are sync-sc-status's, passed in
+ * so lib/ imports nothing from scripts/.
+ */
+export function recordRunProof(input: {
+  readonly reading: PrePrEvidenceReading;
+  readonly page: { readonly since: string; readonly limit: number };
+  readonly start: string | null;
+  readonly streak: number;
+  readonly date: string;
+  readonly specText: string;
+  readonly writer: (content: string, id: string, proof: string) => { wrote: boolean };
+  readonly flip: (id: string, proof: string) => number;
+}): RunProofRecording {
+  const { reading, page } = input;
+  const refusal = runProofRefusal(reading, { since: page.since, start: input.start, streak: input.streak });
+  if (refusal !== null) return { refusal };
+  const proof = runProofText(reading, {
+    date: input.date,
+    since: page.since,
+    until: reading.rows[reading.rows.length - 1]!.mergedAt,
+    limit: page.limit,
+  });
+  const unwritable = runProofWriteRefusal(input.specText, reading.criterion, proof, input.writer);
+  if (unwritable !== null) return { refusal: unwritable };
+  if (input.flip(reading.criterion, proof) === 0) return { refusal: `${reading.criterion} is not an unticked criterion` };
+  return { proof };
+}

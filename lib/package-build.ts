@@ -66,10 +66,20 @@ const TRANSPILER = new Bun.Transpiler({ loader: "ts" });
  * declare a dependency for and so refuses.
  */
 export function readImports(source: string): { specifiers: string[]; unread: number } {
-  const reported = TRANSPILER.scanImports(source.replace(/^#!.*/, ""));
-  const calls = (stripJsComments(source).match(/\b(?:import|require)\s*\(/g) ?? []).length;
-  const read = reported.filter(i => i.kind === "dynamic-import" || i.kind === "require-call").length;
-  return { specifiers: reported.map(i => i.path), unread: Math.max(0, calls - read) };
+  const stripped = source.replace(/^#!.*/, "");
+  const reported = TRANSPILER.scanImports(stripped);
+  // Both counts are taken on the type-erased output, so a call the transpiler drops (a type query, a dead branch, an unused
+  // import-equals) leaves neither count and cannot cancel a live call; `typeof import("x")` in value position survives it and is counted.
+  const erased = TRANSPILER.transformSync(stripped);
+  // Locate calls in the literal-blanked text (positions are preserved), then judge each one's argument in the unblanked text:
+  // no subtraction between two counts, so a reported literal call cannot cancel a live non-literal one.
+  const located = stripJsComments(erased, { blankLiterals: true });
+  const literalArg = /^\s*(["'`])[^"'`${}\\]*\1\s*\)/;
+  let unread = 0;
+  for (const m of located.matchAll(/\b(?:import|require)\s*(?:\?\.\s*)?\(/g)) {
+    if (!literalArg.test(erased.slice(m.index + m[0].length))) unread++;
+  }
+  return { specifiers: reported.map(i => i.path), unread };
 }
 
 /** Every non-relative module specifier a source file imports. */
