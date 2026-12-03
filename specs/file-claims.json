@@ -1898,6 +1898,27 @@
       "issue": 3488
     },
     {
+      "owner": "w/3368-rg-w274",
+      "paths": [
+        "package.json",
+        "SUCCESS.md",
+        ".github/workflows/adr-accepted.yml",
+        ".github/workflows/ai-review-unmeasured.yml",
+        ".github/workflows/ai-review.yml",
+        ".github/workflows/board-flow.yml",
+        ".github/workflows/board-intake.yml",
+        ".github/workflows/board-ready.yml",
+        ".github/workflows/ci-reading.yml",
+        ".github/workflows/closing-references.yml",
+        ".github/workflows/consumer-intake.yml",
+        ".github/workflows/criterion-label.yml",
+        ".github/workflows/gates.yml",
+        ".github/workflows/intake.yml",
+        ".github/workflows/specs-placed.yml"
+      ],
+      "issue": 3368
+    },
+    {
       "owner": "w/3478-rg-w268",
       "paths": [
         "config/package-boundaries.json",
@@ -1934,6 +1955,14 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3550
+    },
+    {
+      "owner": "w/3139-rg-w39",
+      "paths": [
+        "docs/adr/ADR-036-a-release-reaches-latest-after-this-repository-runs-it.md",
+        "docs/adr/ADR-036-flow.html"
+      ],
+      "issue": 3290
     }
   ]
 }
