@@ -15,6 +15,8 @@ import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { CLI_COMMANDS, UNKNOWN_COMMAND_EXIT, helpText, runCommandScript } from "../lib/cli-commands";
 import { harnessVersionLine } from "../lib/harness-identity";
+import { readBoundaryTable } from "../lib/package-boundaries";
+import { SPLIT_OUT_PACKAGES, forwardCommand } from "../lib/package-dispatch";
 import { INCOMPLETE_INSTALL_EXIT, incompleteInstallMessage, missingDependencies } from "../lib/install-integrity";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -67,6 +69,32 @@ if (rest.some(a => a === "--help" || a === "-h")) {
   process.exit(0);
 }
 
+// A command a split-out package owns runs from that package, at this version
+// (#3476, ADR-039). After `--help`, which answers from this registry, and before
+// the install check, because the script may no longer be in this package.
+// Nothing forwards until a package is published (`SPLIT_OUT_PACKAGES`), and the
+// table is read only then: the read throws on a damaged install, and that case
+// belongs to the install check below.
+let boundaryTable: ReturnType<typeof readBoundaryTable> | null = null;
+let boundaryTableUnreadable = false;
+if (Object.keys(SPLIT_OUT_PACKAGES).length > 0) {
+  const pkg = await import(join(PACKAGE_ROOT, "package.json"), { with: { type: "json" } });
+  try {
+    boundaryTable = readBoundaryTable(PACKAGE_ROOT);
+  } catch {
+    // Not "nothing forwards": the install check below reports it as damage.
+    boundaryTableUnreadable = true;
+  }
+  // The package defaults its root to its own install directory (#363), so the
+  // caller's directory goes with the command exactly as for a local script.
+  const callerGaveRoot = rest.some(a => a === "--project-root" || a.startsWith("--project-root="));
+  const forwardArgs = command.projectRootFlag && !callerGaveRoot ? [...rest, "--project-root", process.cwd()] : rest;
+  const forwarded = boundaryTable
+    ? forwardCommand(name, forwardArgs, { version: (pkg.default ?? pkg).version, table: boundaryTable })
+    : null;
+  if (forwarded !== null) process.exit(forwarded);
+}
+
 // #2479: a half-written install crashes inside the script on a missing
 // module, naming a temp path. Asked here, after the command is known and
 // before it runs, so `--version`, `--help` and an unknown command still work
@@ -81,6 +109,7 @@ const script = join(PACKAGE_ROOT, command.script);
 const missing = missingDependencies(PACKAGE_ROOT);
 const scriptMissing = !existsSync(script);
 if (scriptMissing) missing.push(command.script);
+if (boundaryTableUnreadable) missing.push("config/package-boundaries.json");
 if (missing.length > 0) {
   console.error(incompleteInstallMessage(PACKAGE_ROOT, missing));
   if (scriptMissing) {

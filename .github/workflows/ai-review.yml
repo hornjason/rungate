@@ -1,4 +1,4 @@
-# generated-sha: 4aee873e5e2a2b39
+# generated-sha: f4c1296b7b2d88e0
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1928,6 +1928,7 @@ jobs:
         id: ai-review-keep-execution-1
         env:
           AI_REVIEW_EXECUTION_FILE: ${{ steps.ai-review-action.outputs.execution_file }}
+          AI_REVIEW_KEEP_RUN_OUTCOME: ${{ steps.ai-review-action.outcome }}
           AI_REVIEW_FINDINGS_PATH: ${{ steps.ai-review-prepare.outputs.path }}
           AI_REVIEW_INPUTS_SHA: ${{ steps.ai-review-seal-inputs.outputs.inputs_sha }}
         run: |
@@ -1938,6 +1939,9 @@ jobs:
           kept_draft="$kept/ai-review-draft-1.json"
           kept_exec="$kept/ai-review-execution-1.json"
           src="${AI_REVIEW_EXECUTION_FILE:-}"
+          failed_first=false
+          if [ "${AI_REVIEW_KEEP_RUN_OUTCOME:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi
+          printf 'failed_first=%s\n' "$failed_first" >> "${GITHUB_OUTPUT}"
           draft_sha=""
           execution_sha=""
           manifest="$kept/ai-review-inputs.sha256"
@@ -2005,8 +2009,7 @@ jobs:
         id: ai-review-tree-check-after-run-1
         env:
           AI_REVIEW_MODE: ${{ steps.ai-review-auth.outputs.mode }}
-          AI_REVIEW_DRIFT_RUN_OUTCOME: ${{ steps.ai-review-action.outcome }}
-          AI_REVIEW_DRIFT_RUN_EXECUTION: ${{ steps.ai-review-action.outputs.execution_file }}
+          AI_REVIEW_DRIFT_FAILED_FIRST: ${{ steps.ai-review-keep-execution-1.outputs.failed_first }}
           AI_REVIEW_TREE_BEFORE: ${{ steps.ai-review-baseline.outputs.path }}
           AI_REVIEW_TREE_BEFORE_SHA: ${{ steps.ai-review-baseline.outputs.sha256 }}
           AI_REVIEW_BASE_REMOTE: ${{ steps.ai-review-restore-untrusted.outputs.base_remote }}
@@ -2271,8 +2274,8 @@ jobs:
             exit 0
           fi
 
-          if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
-            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
+          if [ "${AI_REVIEW_DRIFT_FAILED_FIRST:-}" = true ]; then
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED. The job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
             exit 1
           fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
@@ -2302,6 +2305,7 @@ jobs:
         id: ai-review-keep-execution-2
         env:
           AI_REVIEW_EXECUTION_FILE: ${{ steps.ai-review-action-2.outputs.execution_file }}
+          AI_REVIEW_KEEP_RUN_OUTCOME: ${{ steps.ai-review-action-2.outcome }}
           AI_REVIEW_FINDINGS_PATH: ${{ steps.ai-review-prepare.outputs.path }}
           AI_REVIEW_INPUTS_SHA: ${{ steps.ai-review-seal-inputs.outputs.inputs_sha }}
         run: |
@@ -2312,6 +2316,9 @@ jobs:
           kept_draft="$kept/ai-review-draft-2.json"
           kept_exec="$kept/ai-review-execution-2.json"
           src="${AI_REVIEW_EXECUTION_FILE:-}"
+          failed_first=false
+          if [ "${AI_REVIEW_KEEP_RUN_OUTCOME:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi
+          printf 'failed_first=%s\n' "$failed_first" >> "${GITHUB_OUTPUT}"
           draft_sha=""
           execution_sha=""
           manifest="$kept/ai-review-inputs.sha256"
@@ -2379,8 +2386,7 @@ jobs:
         id: ai-review-tree-check-after-run-2
         env:
           AI_REVIEW_MODE: ${{ steps.ai-review-auth.outputs.mode }}
-          AI_REVIEW_DRIFT_RUN_OUTCOME: ${{ steps.ai-review-action-2.outcome }}
-          AI_REVIEW_DRIFT_RUN_EXECUTION: ${{ steps.ai-review-action-2.outputs.execution_file }}
+          AI_REVIEW_DRIFT_FAILED_FIRST: ${{ steps.ai-review-keep-execution-2.outputs.failed_first }}
           AI_REVIEW_TREE_BEFORE: ${{ steps.ai-review-baseline.outputs.path }}
           AI_REVIEW_TREE_BEFORE_SHA: ${{ steps.ai-review-baseline.outputs.sha256 }}
           AI_REVIEW_BASE_REMOTE: ${{ steps.ai-review-restore-untrusted.outputs.base_remote }}
@@ -2645,8 +2651,8 @@ jobs:
             exit 0
           fi
 
-          if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
-            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
+          if [ "${AI_REVIEW_DRIFT_FAILED_FIRST:-}" = true ]; then
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED. The job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
             exit 1
           fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
@@ -2676,6 +2682,7 @@ jobs:
         id: ai-review-keep-execution-3
         env:
           AI_REVIEW_EXECUTION_FILE: ${{ steps.ai-review-action-3.outputs.execution_file }}
+          AI_REVIEW_KEEP_RUN_OUTCOME: ${{ steps.ai-review-action-3.outcome }}
           AI_REVIEW_FINDINGS_PATH: ${{ steps.ai-review-prepare.outputs.path }}
           AI_REVIEW_INPUTS_SHA: ${{ steps.ai-review-seal-inputs.outputs.inputs_sha }}
         run: |
@@ -2686,6 +2693,9 @@ jobs:
           kept_draft="$kept/ai-review-draft-3.json"
           kept_exec="$kept/ai-review-execution-3.json"
           src="${AI_REVIEW_EXECUTION_FILE:-}"
+          failed_first=false
+          if [ "${AI_REVIEW_KEEP_RUN_OUTCOME:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi
+          printf 'failed_first=%s\n' "$failed_first" >> "${GITHUB_OUTPUT}"
           draft_sha=""
           execution_sha=""
           manifest="$kept/ai-review-inputs.sha256"
@@ -2753,8 +2763,7 @@ jobs:
         id: ai-review-tree-check-after-run-3
         env:
           AI_REVIEW_MODE: ${{ steps.ai-review-auth.outputs.mode }}
-          AI_REVIEW_DRIFT_RUN_OUTCOME: ${{ steps.ai-review-action-3.outcome }}
-          AI_REVIEW_DRIFT_RUN_EXECUTION: ${{ steps.ai-review-action-3.outputs.execution_file }}
+          AI_REVIEW_DRIFT_FAILED_FIRST: ${{ steps.ai-review-keep-execution-3.outputs.failed_first }}
           AI_REVIEW_TREE_BEFORE: ${{ steps.ai-review-baseline.outputs.path }}
           AI_REVIEW_TREE_BEFORE_SHA: ${{ steps.ai-review-baseline.outputs.sha256 }}
           AI_REVIEW_BASE_REMOTE: ${{ steps.ai-review-restore-untrusted.outputs.base_remote }}
@@ -3019,8 +3028,8 @@ jobs:
             exit 0
           fi
 
-          if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
-            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
+          if [ "${AI_REVIEW_DRIFT_FAILED_FIRST:-}" = true ]; then
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED. The job stops here rather than review a tree nobody can attribute. That stop comes before the decision about a spare, so the spare run (CRC-B14) is not run: it would review a tree nobody sealed, and the next run's check would then blame the reviewer for the action's half-done restore. Paths: $(escape_annotation "${added}")" >&2
             exit 1
           fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
@@ -3497,6 +3506,7 @@ jobs:
         id: ai-review-keep-execution-4
         env:
           AI_REVIEW_EXECUTION_FILE: ${{ steps.ai-review-action-retry.outputs.execution_file }}
+          AI_REVIEW_KEEP_RUN_OUTCOME: ${{ steps.ai-review-action-retry.outcome }}
           AI_REVIEW_FINDINGS_PATH: ${{ steps.ai-review-prepare.outputs.path }}
           AI_REVIEW_INPUTS_SHA: ${{ steps.ai-review-seal-inputs.outputs.inputs_sha }}
         run: |
@@ -3507,6 +3517,9 @@ jobs:
           kept_draft="$kept/ai-review-draft-4.json"
           kept_exec="$kept/ai-review-execution-4.json"
           src="${AI_REVIEW_EXECUTION_FILE:-}"
+          failed_first=false
+          if [ "${AI_REVIEW_KEEP_RUN_OUTCOME:-}" = failure ] && [ -z "$src" ]; then failed_first=true; fi
+          printf 'failed_first=%s\n' "$failed_first" >> "${GITHUB_OUTPUT}"
           draft_sha=""
           execution_sha=""
           manifest="$kept/ai-review-inputs.sha256"
@@ -3821,8 +3834,7 @@ jobs:
         id: ai-review-drift
         env:
           AI_REVIEW_MODE: ${{ steps.ai-review-auth.outputs.mode }}
-          AI_REVIEW_DRIFT_RUN_OUTCOME: ${{ steps.ai-review-action-retry.outcome }}
-          AI_REVIEW_DRIFT_RUN_EXECUTION: ${{ steps.ai-review-action-retry.outputs.execution_file }}
+          AI_REVIEW_DRIFT_FAILED_FIRST: ${{ steps.ai-review-keep-execution-4.outputs.failed_first }}
           AI_REVIEW_TREE_BEFORE: ${{ steps.ai-review-baseline.outputs.path }}
           AI_REVIEW_TREE_BEFORE_SHA: ${{ steps.ai-review-baseline.outputs.sha256 }}
           AI_REVIEW_BASE_REMOTE: ${{ steps.ai-review-restore-untrusted.outputs.base_remote }}
@@ -4087,8 +4099,8 @@ jobs:
             exit 0
           fi
 
-          if [ "${AI_REVIEW_DRIFT_RUN_OUTCOME:-}" = failure ] && [ -z "${AI_REVIEW_DRIFT_RUN_EXECUTION:-}" ]; then
-            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED, and the job stops here rather than review a tree nobody can attribute. This is the check after the spare run (CRC-B14), which failed too: no further run exists. Paths: $(escape_annotation "${added}")" >&2
+          if [ "${AI_REVIEW_DRIFT_FAILED_FIRST:-}" = true ]; then
+            echo "::error title=AI review UNMEASURED::the review action failed and left no execution file: the run's outcome is failure and its execution_file output is empty. The action writes that file once the reviewer has run, so an empty one shows only that the action stopped before writing it. Whether the reviewer ran at all is UNMEASURED: the action may have failed before starting it, or the reviewer may have run and the action stopped before the write. The tree still differs from the baseline, and the action's own restore of the untrusted paths can stop halfway, as it did on a lost network (#2950). So these paths are not counted as a reviewer write; who changed them is UNMEASURED. The job stops here rather than review a tree nobody can attribute. This is the check after the spare run (CRC-B14), which failed too: no further run exists. Paths: $(escape_annotation "${added}")" >&2
             exit 1
           fi
           echo "::error title=AI review modified the tree::The reviewer modified the tree it was reviewing: $(escape_annotation "${added}"). A review that edits the code under review is not a result." >&2
@@ -5141,7 +5153,9 @@ jobs:
           if [ -s "${AI_REVIEW_FINDINGS_PATH:-}" ]; then
             route="The review action (#631) did not complete, and yet a findings payload IS present at the path this job gave the reviewer. So the reviewer ran and wrote a result, and the action failed around it. The payload is NOT adjudicated — the adjudicator reads a review that COMPLETED, and a partially written findings list is indistinguishable from a clean one — and a run whose action did not complete is not a run whose review can be trusted to be whole. Read the execution file and the action's own log before treating that file as a verdict. This check is UNMEASURED, not a passing review."
           elif [ -s "${AI_REVIEW_EXECUTION_FILE:-}" ]; then
-            if grep -qE '"subtype"[[:space:]]*:[[:space:]]*"success"' "${AI_REVIEW_EXECUTION_FILE}"; then
+            if [ -n "$(tr -d '\n' < "${AI_REVIEW_EXECUTION_FILE}" | grep -E '"subtype"[[:space:]]*:[[:space:]]*"success"([^{}]|[{][^{}]*[}])*"is_error"[[:space:]]*:[[:space:]]*true|"is_error"[[:space:]]*:[[:space:]]*true([^{}]|[{][^{}]*[}])*"subtype"[[:space:]]*:[[:space:]]*"success"')" ]; then
+              route="The review action (#631) did not complete, and its execution file reports a result of subtype success with is_error true: the action reported the reviewer's run as FAILED. That is not the turn budget — the action's turn accounting only rejects a run that is NOT an error — so raising the turn budget will not help. Read the execution file's result text and the action's own log for the error it reported; this job does not know the cause and says so. This check is UNMEASURED, not a passing review."
+            elif grep -qE '"subtype"[[:space:]]*:[[:space:]]*"success"' "${AI_REVIEW_EXECUTION_FILE}"; then
               route="The review action (#631) did not complete, and its execution file reports the reviewer reported a SUCCESSFUL result. So the CLI finished and the ACTION rejected the run afterwards — at the pinned SHA the one thing that does this is the action's own turn accounting, which throws when the completed run's turn count exceeds --max-turns. Read the execution file's num_turns against this job's maximum of 80. If they are close: ci.reviewDepth is standard (80 turns); a deeper ci.reviewDepth (deep is 160 turns) is the lever. The Claude Code GitHub App is NOT the cause here — the reviewer could not have run at all without it. This check is UNMEASURED, not a passing review."
             else
               route="The review action (#631) did not complete, and it DID write an execution file, so the reviewer executed and this is not the case where the action declined before running. The Claude Code GitHub App is installed — the agent could not have started otherwise — so that is not worth checking. Read the execution file for the result subtype, the turn count and the permission denials, and the action's own log for the error it exited on. This check is UNMEASURED, not a passing review."

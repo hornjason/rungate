@@ -158,6 +158,95 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: `Fixes #9\n\n${block}\n## Pre-PR review\n\n<!-- paste the findings here -->\n` })).toEqual([A2]);
   });
 
+  test("comments and fences are read in one pass: a fence line inside a comment is comment text (#3267)", () => {
+    // 1. the block after a comment that held a fence line is code, so it is the artefact
+    const first = `Fixes #9\n\n<!--\n${FENCE}\n-->\n${FENCE}\n<!-- $ bun test -->\n 1 pass\n${FENCE}\n${REVIEWED}`;
+    expect(named({ body: first })).toEqual([]);
+    // 2. a second comment opened after one holding a fence line hides the block inside it
+    const second = `Fixes #9\n\n<!-- note\n${FENCE}\n-->\n<!--\n${FENCE}\n$ bun test\n 1 pass\n${FENCE}\n-->\n${REVIEWED}`;
+    expect(named({ body: second })).toEqual([A1]);
+    // 3. a placeholder after a comment that held a fence line is still a placeholder
+    const third = `Fixes #9\n\n${BLOCK}\n<!--\n${FENCE}\n-->\n## Pre-PR review\n<!-- paste the findings here -->\n`;
+    expect(named({ body: third })).toEqual([A2]);
+  });
+
+  test("an inline comment ends at its paragraph: a heading or a fence line makes it literal text (#3267)", () => {
+    const heading = `Fixes #9 <!-- see\n## Pre-PR review\nNothing to fix.\n<!-- done -->\n`;
+    expect(named({ body: `${BLOCK}\n${heading}` })).toEqual([]);
+    const fence = `${BLOCK}\nFixes #9 <!-- see\n${FENCE}\n<!-- done -->\n${FENCE}\n${REVIEWED}`;
+    expect(named({ body: fence })).toEqual([]);
+    // a quote, a list item and a rule end it too, so the section after them is kept
+    for (const interrupter of ["> quote", "- item", "---"]) {
+      const body = `${BLOCK}\nFixes #9 <!-- see\n${interrupter}\n## Pre-PR review\nNothing to fix.\n<!-- done -->\n`;
+      expect(named({ body })).toEqual([]);
+    }
+  });
+
+  test("text after a block comment's closing marker is HTML, never a heading or a fence (#3267)", () => {
+    // a heading after the marker renders as no heading, so the review is not shown
+    expect(named({ body: `${BLOCK}\nFixes #9\n<!-- x -->## Pre-PR review\n\nNothing to fix.\n` })).toEqual([A2]);
+    expect(named({ body: `${BLOCK}\n<!--\npaste\n--> ## Pre-PR review\nNothing to fix.\n` })).toEqual([A2]);
+    // a fence opener after the marker opens no block, so the test output is not shown
+    const fence = `Fixes #9\n<!-- note --> ${FENCE}console\n$ bun test\n 3 pass\n${FENCE}\n${REVIEWED}`;
+    expect(named({ body: fence })).toEqual([A1, A2]);
+  });
+
+  test("a comment opened in a quote runs across quoted lines; one opened on a heading line closes on it (#3267)", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\n> <!-- paste the findings here\n> -->\n") })).toEqual([A2]);
+    expect(named({ body: `${BLOCK}\nFixes #9\n## Pre-PR review <!-- see\nNothing to fix. -->\n` })).toEqual([]);
+  });
+
+  test("one tokenizer reads every corner the review found in rounds 1 to 3 the way CommonMark does (#3267)", () => {
+    const review = (b: string) => `${BLOCK}\nFixes #9\n${b}`;
+    // an indented block comment's tail is HTML, not a heading or a fence
+    expect(named({ body: review("  <!-- x -->## Pre-PR review\n\nNothing to fix.\n") })).toEqual([A2]);
+    expect(named({ body: `Fixes #9\n  <!-- note --> ${FENCE}console\n$ bun test\n 3 pass\n${FENCE}\n${REVIEWED}` })).toEqual([A1, A2]);
+    // a comment's tail inside a paragraph is text, so it opens no fence
+    expect(named({ body: `Fixes #9 <!-- note\nx --> ${FENCE}\n$ bun test\n 12 pass\n${FENCE}\n${REVIEWED}` })).toEqual([A1, A2]);
+    // a blank quoted line keeps a quoted comment open
+    expect(named({ body: review("## Pre-PR review\n> <!--\n>\n> paste the findings here\n> -->\n") })).toEqual([A2]);
+    expect(named({ body: review("## Pre-PR review\n\n> <!-- paste the findings here\n>\n> -->\n") })).toEqual([A2]);
+    // a fence line inside an HTML block is raw HTML: it opens no block, so the output is not shown
+    expect(named({ body: `Fixes #9\n<details>\n${FENCE}\n$ bun test\n 3 pass\n${FENCE}\n${REVIEWED}` })).toEqual([A1]);
+    // the same <details> block after a blank line is text, and a fence after it is a real fence
+    expect(named({ body: `Fixes #9\n\n<details>\n\n${BLOCK}</details>\n${REVIEWED}` })).toEqual([]);
+  });
+
+  test("a fence the end of its quote cut short does not flip the next block's open and close (#3267)", () => {
+    const body = `Fixes #9\n\n> ${FENCE}\n> x\n\n${FENCE}\n$ bun test test/pre-pr-evidence.test.ts\n${FENCE}\n${REVIEWED}`;
+    expect(named({ body })).toEqual([A1]);
+    // a comment closed by `--!>` is a comment as a browser reads the HTML GitHub sends it (CommonMark closes only at `-->`)
+    expect(named({ body: withReview("## Pre-PR review\n\n<!-- paste the findings here --!>\n") })).toEqual([A2]);
+  });
+
+  test("`<!-->` and `<!--->` are complete comments, so they hide nothing after them (#3267)", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\nA <!--> paste the findings here\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<!--> paste\n\nNothing to fix.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<!--->\n") })).toEqual([A2]);
+  });
+
+  test("a review written as a table is read through its body cells (#3267)", () => {
+    expect(named({ body: withReview("## Pre-PR review\n\n| Finding | Result |\n|---|---|\n| none | nothing to fix |\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n| Finding | Result |\n|---|---|\n") })).toEqual([A2]);
+  });
+
+  test("a bold heading is the section's heading; an inline tag with no text shows nothing (#3267)", () => {
+    expect(named({ body: withReview("## **Pre-PR review**\n\nNothing to fix.\n") })).toEqual([]);
+    expect(named({ body: withReview("## Pre-PR review\n\n<span></span>\n") })).toEqual([A2]);
+    expect(named({ body: withReview("## Pre-PR review\n\n- <b></b>\n") })).toEqual([A2]);
+  });
+
+  test("a `>` inside a quoted attribute value does not end its tag (#3267)", () => {
+    expect(named({ body: withReview('## Pre-PR review\n\n<img src="x" alt=">">\n') })).toEqual([A2]);
+    expect(named({ body: withReview('## Pre-PR review\n\n<img src="x" alt=">"> Nothing to fix.\n') })).toEqual([]);
+  });
+
+  test("a test command with &, < or quotes matches its fenced block as written (#3267)", () => {
+    const cmd = 'bun run lint && bun test <x> "q"';
+    const body = `Fixes #9\n\n${FENCE}\n${cmd}\n 12 pass\n${FENCE}\n${REVIEWED}`;
+    expect(prePrEvidenceViolations(input({ body, testCommand: cmd }))).toEqual([]);
+  });
+
   test("a link reference definition, a bare list marker or a bare quote marker renders as nothing", () => {
     expect(named({ body: withReview("## Pre-PR review\n\n[//]: # (paste the findings here)\n") })).toEqual([A2]);
     expect(named({ body: withReview("## Pre-PR review\n\n-\n\n>\n\n1.\n") })).toEqual([A2]);
