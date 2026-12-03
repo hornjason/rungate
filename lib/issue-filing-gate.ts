@@ -930,10 +930,9 @@ function errorText(e: unknown): string {
  * - **Opened** is every issue created in the window, by anyone. Counting a
  *   stranger's issue can only push the cap DOWN.
  * - **Closed** is an issue closed in the window that `closedIssueCounts`
- *   accepts: closed as completed, opened by somebody who can merge, or by the
- *   plan or a criterion successor as the workflow bot (#2953, #2905). On a public repository anyone can open
- *   an issue and close it themselves, and a close that counted would be a
- *   stranger raising our cap.
+ *   accepts: closed as completed, by an author `trustedAuthored` trusts. On a
+ *   public repository anyone can open an issue and close it themselves, and a
+ *   close that counted would be a stranger raising our cap.
  *
  * A page that is not a list, a row without a readable `created_at`, or a walk
  * that has not finished at `maxPages` is UNMEASURED, never a partial count.
@@ -3553,19 +3552,8 @@ export function describeDrops(dropped: readonly CorpusDrop[]): string {
 }
 
 /**
- * Whether an issue's text may be used to suppress a filing: a trusted
- * association, or an issue an accepted ADR's plan filed (#2901).
- *
- * The plan files as this repository's workflow bot with association `NONE`,
- * so without the second arm a filing was never compared against the plan's
- * own issues. The bot's login is not enough on its own: the pinned status
- * issue (`scripts/status-view.ts`) is opened by the same bot and its text is
- * rebuilt from the tracker, issue titles anybody can write included, so a
- * login-only rule made outside text a suppressor (#2906 review). The plan's
- * text is a merged ADR's, and every issue it files carries
- * `PLANNED_ISSUE_FOOTER` directly after a `---` rule, which a title quoted
- * inside a list item cannot: a GitHub title holds no newline. Whether a body
- * is planned is `readPlannedIssue`'s reading, the one triage reads too (#2927).
+ * Whether an issue's text may be used to suppress a filing. The rule is
+ * `trustedAuthored` in `lib/issue-decomposition.ts`, described there once.
  */
 export function trustedAuthor(issue: Pick<OpenIssue, "authorAssociation" | "authorLogin" | "authorType" | "body">): boolean {
   return trustedAuthored({ association: issue.authorAssociation, login: issue.authorLogin ?? "", type: issue.authorType ?? "", body: issue.body });
