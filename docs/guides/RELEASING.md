@@ -76,8 +76,8 @@ npm view rungate version
 #    cannot tell an order-dependent failure from load. The workflow is
 #    .github/workflows/release-rehearsal.yml: release.yml's checkout, fetch,
 #    setup, install and test steps, byte for byte, with no tag, publish or
-#    write. Commit and push the branch first, so the run reads the commit
-#    step 5 will tag; it takes about 17 minutes. `gh workflow run` can only
+#    write. Commit and push the branch first, so the run reads the commit you
+#    are on; it takes about 17 minutes. `gh workflow run` can only
 #    dispatch a workflow that is on the default branch, which it is once #3421
 #    has merged.
 ( set -euo pipefail
@@ -115,7 +115,8 @@ npm view rungate version
 #    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts, one at a
 #    time with your own HOME (#3153). Any red there is this Mac's, not the tree's.
 
-# 5. Tag THAT commit (the one 4b read; a fix since 4b means 4b again), push the tag
+# 5. Tag the HEAD you are on, push the tag. If you committed since 4b, run 4b
+#    again first: nothing here checks that HEAD is the commit 4b read (#3542).
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
   git tag -a vX.Y.Z -m "rungate X.Y.Z"
