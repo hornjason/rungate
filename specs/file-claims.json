@@ -1625,6 +1625,16 @@
         "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md"
       ],
       "issue": 3524
+    },
+    {
+      "owner": "w/3548-rg-w258",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/issue-close-guard-account.test.ts"
+      ],
+      "issue": 3548
     }
   ]
 }
