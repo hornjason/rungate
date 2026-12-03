@@ -1443,5 +1443,6 @@ moves both numbers together, which is the same argument that produced
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-2829: `rungate adoption-issues` files at most three issues a run from a reader's candidates, none whose title an open issue already has, and each filed issue names the release note, the files the adoption would change and the criterion question (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-2830: `rungate intake --source bun-audit` reads `bun audit --json` against `bun.lock` and lists each advisory at `high` or above with its package, severity and the lowest version that fixes it; an advisory below `high` is counted, not listed, and a registry response it cannot read is UNMEASURED, never clean (ADR-031)
+- [x] SC-2830: `rungate intake --source bun-audit` reads `bun audit --json` against `bun.lock` and lists each advisory at `high` or above with its package, severity and the lowest version that fixes it; an advisory below `high` is counted, not listed, and a registry response it cannot read is UNMEASURED, never clean (ADR-031)
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/bun-audit.test.ts "SC-2830: the lowest version that fixes an advisory"

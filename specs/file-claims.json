@@ -1096,6 +1096,19 @@
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
       ],
       "issue": 3448
+    },
+    {
+      "owner": "w/3118-rg-w156",
+      "paths": [
+        "lib/bun-audit.ts",
+        "lib/intake-sources.ts",
+        "scripts/intake.ts",
+        "test/bun-audit.test.ts",
+        "test/intake-sources.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3118
     }
   ]
 }
