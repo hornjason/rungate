@@ -347,6 +347,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Print the head to pin a merge to, or confirm after a merge that the work is on main",
     usage: "rungate verify-merge-ref --pr <N> [--after-merge | --by-hand] [--repo <owner/name>] [--remote <name|path>]",
   },
+  // Step 8 of the work loop (#3498, Claim 5): one wait over REST that prints
+  // one named terminal state. No projectRootFlag: it reads the working
+  // directory's origin, as verify-merge-ref does.
+  "pr-wait": {
+    script: "scripts/pr-wait.ts",
+    summary: "Wait on a pull request over REST and print one terminal state: merged, red, closed, blocked or held-by-review",
+    usage: "rungate pr-wait --pr <N> [--repo <owner/name>] [--max-min <minutes>]",
+  },
   // Step 5 of ADR-003, as ADR-021 reworded it: the `blocked by` links an
   // accepted ADR's Decomposition declares, never the order of the milestones
   // (SC-2606). AGENTS.md rule 4 — ordering is data, not prose.

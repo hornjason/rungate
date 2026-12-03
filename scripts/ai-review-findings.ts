@@ -91,7 +91,7 @@
  * deviation from CRC-N4 as written — see the deviations table in
  * `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`.
  */
-import { aiReviewJuryGate } from "../lib/ai-review-jury";
+import { aiReviewJuryGate, recordIdentifierDemotions } from "../lib/ai-review-jury";
 import { productionSuppression, suppressionCheckoutRoot } from "../lib/ai-review-suppression";
 import { main, readAiReviewLineCounts } from "../lib/scaffold/ai-review-findings";
 import {
@@ -136,4 +136,4 @@ const {
 // NOT_SUPPLIED and nothing is judged on its line.
 const lineCounts = readAiReviewLineCounts(process.env[AI_REVIEW_LINE_COUNTS_PATH_VAR]);
 
-process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence));
+process.exit(main(process.argv.slice(2), jury, suppress, citedLines, lineCounts, populationOwed, findingsUnanswered, recurrence, recordIdentifierDemotions));

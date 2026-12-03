@@ -845,7 +845,13 @@ describe("the status reader does not leak the token on any hop", () => {
   const src = readFileSync(join(ROOT, "scripts/work-status.ts"), "utf-8");
 
   test("the paginating reader checks every hop before sending the token", () => {
-    expect(src).toContain('assertTokenMayReach(next[1], \'Link rel="next"\'');
+    // #3547: the list reader is conditionalList, and the hop check is the
+    // `checkNext` it is handed — asserted on the reader that carries it.
+    const restAll = /async function restAll[\s\S]*?\n\}\n/.exec(src)?.[0] ?? "";
+    expect(restAll, "restAll must hand conditionalList the hop check").toMatch(
+      /conditionalList\([\s\S]*assertTokenMayReach\(next, 'Link rel="next"', from\)/,
+    );
+    expect(src).toContain("assertTokenMayReach(next, 'Link rel=\"next\"', from)");
   });
   // The TOCTOU finding, as a case. Checking `r.url` after the fetch returns
   // is a log line, not a control: the request has been made and the token has
@@ -883,10 +889,14 @@ describe("the status reader does not leak the token on any hop", () => {
   // Asserted as "every reader of a Response checks ok" rather than against
   // the three that exist today.
   test("every response reader refuses a non-2xx before parsing it", () => {
+    // #3547: restAll became a conditionalList call, whose own non-2xx branch
+    // (lib/work-status.ts) cancels the body and throws; the two readers that
+    // parse a Response themselves still check r.ok here.
     const readers = [...src.matchAll(/async function (rest|restAll|gql)\b[\s\S]*?\n\}/g)].map(m => [m[1], m[0]] as const);
     expect(readers.map(([n]) => n).sort()).toEqual(["gql", "rest", "restAll"]);
     for (const [name, body] of readers) {
-      expect(body, `${name} parses a response without checking r.ok`).toMatch(/if \(!r\.ok\)/);
+      if (name === "restAll") expect(body).toMatch(/conditionalList\(/);
+      else expect(body, `${name} parses a response without checking r.ok`).toMatch(/if \(!r\.ok\)/);
     }
   });
   test("the hop count is bounded", () => {
@@ -958,9 +968,10 @@ describe("the status reader does not leak the token on any hop", () => {
     // the assertion below is ranging over nothing.
     expect(
       (code.match(/releaseAndThrow\(/g) ?? []).length,
-      "expected one definition plus four call sites of `releaseAndThrow` in " +
-        "scripts/work-status.ts — the four places a Response is thrown away.",
-    ).toBe(5);
+      "expected one definition plus three call sites of `releaseAndThrow` in " +
+        "scripts/work-status.ts — the places it throws a Response away itself " +
+        "(restAll's non-2xx went to conditionalList, #3547).",
+    ).toBe(4);
 
     // The defect, as source: a bare throw that still holds the response.
     const bare = [...code.matchAll(/^\s*(?:if \([^)]*\) )?throw new Error\(`\$\{r\.status\}/gm)];
@@ -1556,6 +1567,8 @@ describe("#1944: the report names local work every run, from the one decider", (
     "if (PROJECT === null)",
     'if ("why" in repoReading)',
     "if (!token)",
+    // #3464: the uncaught-error handler's reentrancy guard; it ends the whole report with exit 1.
+    "if (!exiting)",
     'if (focus.kind === "unknown")',
     'if (dir === undefined || dir.trim() === "" || dir.startsWith("--"))',
   ];

@@ -93,7 +93,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { dirname, join } from "path";
 
-import { relativeImports } from "./package-closure";
+import { relativeImports } from "./text-path-scan";
 import { commentMask, stripJsComments } from "./strip-js-comments";
 
 /**

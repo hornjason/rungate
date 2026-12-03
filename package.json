@@ -37,6 +37,7 @@
     "scripts/status-view.ts",
     "scripts/work-status.ts",
     "scripts/verify-merge-ref.ts",
+    "scripts/pr-wait.ts",
     "scripts/plan-deps.ts",
     "scripts/plan-issues.ts",
     "scripts/consumer-triage.ts",
@@ -93,6 +94,7 @@
     "typecheck": "bun scripts/typecheck.ts",
     "verify-merge": "bun scripts/verify-merge-content.ts",
     "build:launch": "bun scripts/build-workflow-launch.ts",
+    "build:packages": "bun scripts/build-packages.ts",
     "test:structure": "bun test test/structure.test.ts",
     "test:external-deps": "bun test test/external-deps.test.ts"
   },
