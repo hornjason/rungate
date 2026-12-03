@@ -62,6 +62,7 @@ import { buildBoardFlowWorkflow } from "./board-flow-workflow";
 import { buildBoardIntakeWorkflow } from "./board-intake-workflow";
 import { buildSecurityReviewWorkflow, codeqlEnabled } from "./security-review-workflow";
 import { buildRungateUpgradeWorkflow, pinsRungate } from "./rungate-upgrade-workflow";
+import { RENOVATE_CONFIG_PATH, renovateConfigJson } from "./renovate-config";
 import { CI_SUITE_FETCH_DEPTH, baseRefFetchDepth } from "../ci-history-depth";
 import { CLAUDE_CODE_ACTION } from "../claude-code-action";
 import { UPDATE_BOT_LOGIN } from "../github";
@@ -4929,6 +4930,11 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   } else {
     actions.push("SKIP: .github/workflows/rungate-upgrade.yml (package.json does not pin rungate, so there is no bump to complete)");
   }
+
+  // #3115, SC-2823, ADR-031 decision 2: the Renovate config, regenerated so a
+  // consumer's policy is restated by an upgrade and never drifts from rungate's.
+  // Written to .github/, which the workflows directory above already made.
+  regenerateOwned(join(root, RENOVATE_CONFIG_PATH), renovateConfigJson(), RENOVATE_CONFIG_PATH, actions, "regenerate");
 
   // #632 AC-14. One line, every scaffold, unconditional. `writeManagedFile`
   // above already reported that the FILE was written; this reports the thing
