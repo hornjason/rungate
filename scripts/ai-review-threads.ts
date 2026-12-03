@@ -195,13 +195,19 @@ const post: AiReviewThreadPoster = async request => {
 // empty review would sit on the pull request as a review nobody wrote.
 const clearPending: AiReviewPendingClearer = async () => {
   try {
-    const { data } = await client.rest.pulls.listReviews({
-      owner: parsed.owner,
-      repo: parsed.repo,
-      pull_number: parsed.pr,
-      per_page: 100,
-    });
-    const pending = (data as { id: number; state?: string }[]).filter(r => r.state === "PENDING");
+    // Paged to the end: reviews list oldest first, so the pending one is last.
+    const pending: { id: number }[] = [];
+    for (let page = 1; ; page++) {
+      const { data } = await client.rest.pulls.listReviews({
+        owner: parsed.owner,
+        repo: parsed.repo,
+        pull_number: parsed.pr,
+        per_page: 100,
+        page,
+      });
+      for (const r of data as { id: number; state?: string }[]) if (r.state === "PENDING") pending.push(r);
+      if (data.length < 100) break;
+    }
     for (const r of pending) {
       await client.rest.pulls.deletePendingReview({
         owner: parsed.owner,

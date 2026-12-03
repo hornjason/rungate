@@ -341,6 +341,20 @@ describe("postReviewThreads", () => {
     expect(r.outcome).toBe("FAILED");
   });
 
+  test("#3078 pending lock: a clear that finds nothing to delete refuses the round, saying so, without a retry", async () => {
+    const { sent, post } = recorder(() => PENDING);
+    const r = await postReviewThreads(reading([finding]), post, undefined, undefined, undefined, async () => ({ ok: true, cleared: 0 }));
+    expect(r.outcome).toBe("FAILED");
+    expect(sent).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain("nothing to clear");
+  });
+
+  test("#3078 conversation fallback: with the conversation unreadable, another changed file still takes the finding", async () => {
+    const post: AiReviewThreadPoster = async req => (req.path === "src/a.ts" ? refused() : { ok: true });
+    const r = await postReviewThreads(withScope([finding], ["src/a.ts", "src/other.ts"]), post);
+    expect(r.outcome).toBe("POSTED");
+  });
+
   test("#3078 fork token: stays non-refusing and declares the findings are not held to an answer", async () => {
     const { post } = recorder(() => ({ ok: false, status: 403, message: "Resource not accessible" }));
     const r = await postReviewThreads(reading([finding]), post, undefined, true);

@@ -596,7 +596,7 @@ export async function postReviewThreads(
     if (
       !answer.ok &&
       answer.status === UNPROCESSABLE &&
-      comment !== undefined &&
+      (comment !== undefined || otherFiles(request.path).length > 0) &&
       !isPendingReviewRefusal(answer) &&
       isOffDiffRefusal(answer)
     ) {
@@ -639,6 +639,12 @@ export async function postReviewThreads(
         }
         posted += 1;
         detail.push(`${where}: not in this pull request's diff, so it was placed on ${relocatedTo} as a file-level thread`);
+        continue;
+      }
+      if (comment === undefined) {
+        // The conversation could not be read, so it is not offered; no other file took it.
+        failed += 1;
+        detail.push(`${where}: not in this pull request's diff, and no other changed file took it as a file-level thread`);
         continue;
       }
       const viaConversation = await comment.post(
@@ -707,6 +713,7 @@ export async function postReviewThreads(
   // -review lock, and all three outrank a partial success — a round that
   // posted three of four comments has lost a finding and must say so.
   if (failed > 0) {
+    if (forbidden > 0) detail.push(`${forbidden} further review ${forbidden === 1 ? "thread" : "threads"} could not be posted by a read-only token, so not held to an answer (CRC-B8 residual: fork)`);
     return { outcome: "FAILED", attempted: threads.length, posted, demoted, pullComments, together, detail };
   }
   if (forbidden > 0) {
