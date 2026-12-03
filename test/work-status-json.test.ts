@@ -137,4 +137,12 @@ describe("#3188: the script renders each section from the object, and prints JSO
     expect(fill).toBeGreaterThan(0);
     expect(fill).toBeLessThan(src.indexOf("statusJson(view)"));
   });
+
+  test("the script fills plan, milestones and pullRequests, each once, before the JSON is written (round 6)", () => {
+    const out = src.indexOf("statusJson(view)");
+    for (const fill of ["view.plan = planView(", "view.milestones = milestoneViewRows(", "view.pullRequests.push("]) {
+      expect(src.split(fill).length - 1, fill).toBe(1);
+      expect(src.indexOf(fill), fill).toBeLessThan(out);
+    }
+  });
 });
