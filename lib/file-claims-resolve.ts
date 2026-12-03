@@ -73,14 +73,28 @@ export function mergeClaims(
 
 export type ResolveResult = { status: "resolved"; owners: number } | { status: "refused"; reason: string };
 
-function stage(project: string, n: 1 | 2 | 3): string | null {
+/** Which stages the index holds for the file; null when git could not say (UNMEASURED, not "none"). */
+function stagesPresent(project: string): Set<number> | null {
+  const r = spawnSync("git", ["-C", project, "ls-files", "-u", "--", FILE_CLAIMS_PATH], { encoding: "utf8" });
+  if (r.status !== 0) return null;
+  return new Set(r.stdout.split("\n").filter(l => l !== "").map(l => Number(l.split(/\s+/)[2])));
+}
+
+/** A stage's content: null when the stage is absent from the index, `unread` when it is there and git failed to show it. */
+function stage(project: string, n: 1 | 2 | 3, present: Set<number>): string | null | "unread" {
+  if (!present.has(n)) return null;
   const r = spawnSync("git", ["-C", project, "show", `:${n}:${FILE_CLAIMS_PATH}`], { encoding: "utf8" });
-  return r.status === 0 ? r.stdout : null;
+  return r.status === 0 ? r.stdout : "unread";
 }
 
 /** Read the conflicted index's stages, merge them, write the working file. Refuses rather than guessing. */
 export function resolveConflict(project: string): ResolveResult {
-  const [base, ours, theirs] = ([1, 2, 3] as const).map(n => stage(project, n));
+  const present = stagesPresent(project);
+  if (present === null) return { status: "refused", reason: `git could not list the index stages of ${FILE_CLAIMS_PATH}; nothing written` };
+  const [base, ours, theirs] = ([1, 2, 3] as const).map(n => stage(project, n, present));
+  if (base === "unread" || ours === "unread" || theirs === "unread") {
+    return { status: "refused", reason: `a stage of ${FILE_CLAIMS_PATH} is in the index but git could not read it; nothing written` };
+  }
   if (ours === null || theirs === null) {
     return { status: "refused", reason: `${FILE_CLAIMS_PATH} is not in conflict here (stages 2 and 3 are not both in the index); nothing to resolve` };
   }
@@ -94,7 +108,7 @@ export function resolveConflict(project: string): ResolveResult {
   if (bad !== undefined) return { status: "refused", reason: `a side of the conflict is unreadable — ${bad}` };
   const { claims: merged, conflicts } = mergeClaims(b as FileClaim[], o as FileClaim[], t as FileClaim[]);
   if (conflicts.length > 0) {
-    return { status: "refused", reason: `both sides changed the entry for ${conflicts.join(", ")} differently; nothing written — edit ${FILE_CLAIMS_PATH} by hand for those owners` };
+    return { status: "refused", reason: `${FILE_CLAIMS_PATH} lists an owner more than once, or both sides changed its entry differently; nothing written — edit ${FILE_CLAIMS_PATH} by hand for ${conflicts.join(", ")}` };
   }
   const bytes = JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: merged }, null, 2) + "\n";
   const back = readFileClaims(bytes, FILE_CLAIMS_PATH);

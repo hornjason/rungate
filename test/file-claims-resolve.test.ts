@@ -102,7 +102,7 @@ describe("#3408: claim-files --resolve on a real conflicted merge", () => {
       g("commit", "-qam", "o");
       g("merge", "other");
       const r = spawnSync("bun", [script, "--project", dir, "--resolve"], { encoding: "utf-8" });
-      expect(r.stdout).toContain("both sides changed the entry for a");
+      expect(r.stdout).toContain("lists an owner more than once, or both sides changed its entry differently; nothing written");
       expect(r.status).not.toBe(0);
       expect(readFileSync(join(dir, FILE_CLAIMS_PATH), "utf-8")).toContain("<<<<<<<");
     } finally {
