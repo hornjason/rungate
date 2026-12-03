@@ -453,6 +453,22 @@ export function plannedByUnmergedAdr(root: string, git: GitRunner): Map<string, 
 }
 
 /**
+ * Does an unreadable accepted plan name an open issue's title anywhere? #2951.
+ * Stricter than `unreadPlansThatMatter`, whose "declares no dependency" exemption
+ * is about Blocked by: a row with an empty Blocked by still has a Files cell, so
+ * any row naming an open issue makes the file lists unreadable.
+ */
+export function unreadPlanNamesOpenIssue(
+  unreadable: ReturnType<typeof readDeclaredPlans>["unreadable"],
+  issues: readonly { title: string; state: string }[],
+): boolean {
+  const titles = issues.filter(i => i.state === "OPEN" && i.title.trim() !== "").map(i => i.title.trim());
+  return unreadable.some(
+    u => u.statusUnmeasured !== undefined || titles.some(t => u.text.replaceAll("`", "").includes(t)),
+  );
+}
+
+/**
  * Each open issue placed from an accepted ADR row, with the row's Files cell
  * and the issue's own "Files this will change" — #2951.
  *
@@ -1211,7 +1227,7 @@ export async function main(
   // issue, omits the key, and `files-drift` reads UNMEASURED. A plan nobody
   // could read is not a plan with no placements.
   const placed =
-    adrPlans === null || unreadPlansThatMatter(adrPlans.unreadable, liveIssues).length > 0
+    adrPlans === null || unreadPlanNamesOpenIssue(adrPlans.unreadable, liveIssues)
       ? {}
       : { placedFiles: readPlacedFiles(adrPlans.plans, liveIssues) };
 

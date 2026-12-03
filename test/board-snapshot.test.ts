@@ -37,6 +37,7 @@ import {
   type BoardSnapshotGitHub,
   type GitSpawn,
   type ProducedSnapshot,
+  unreadPlanNamesOpenIssue,
 } from "../scripts/board-snapshot";
 import {
   GIT_AMBIENT_CONFIG_PREFIX,
@@ -2917,5 +2918,15 @@ describe("#2323 / SC-2752: a criterion an ADR this change accepts plans is plann
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#2951: unreadPlanNamesOpenIssue — an unreadable plan row naming an open issue unreads the file lists even when it declares no dependency", () => {
+  const open = [{ title: "Fix the parser", state: "OPEN" }];
+  const plan = (text: string) => [{ path: "docs/adr/ADR-1.md", text, reason: "x" }] as never;
+  test("a row with empty Blocked by and Blocks still counts; an unrelated plan does not", () => {
+    expect(unreadPlanNamesOpenIssue(plan("| CRC-1 | Fix the parser | lib/a.ts | — | — |\n| bad |"), open)).toBe(true);
+    expect(unreadPlanNamesOpenIssue(plan("| CRC-1 | Another title | lib/a.ts | — | — |"), open)).toBe(false);
+    expect(unreadPlanNamesOpenIssue([], open)).toBe(false);
   });
 });
