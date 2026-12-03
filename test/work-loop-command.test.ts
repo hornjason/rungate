@@ -336,7 +336,7 @@ describe("#3512: step 4 defers to the Rules line, which names the one command to
       const root = mkdtempSync(join(tmpdir(), "rg-3512-"));
       try {
         const scan = { ...scanProject(root), testCmd: FULL, agentTestCmd } as ProjectScan;
-        const rules = generateAgentsMd(scan).split("\n").filter(l => l.startsWith("- ") && /test/i.test(l) && /show real output/.test(l));
+        const rules = generateAgentsMd(scan).split("\n").filter(l => l.startsWith("- ") && /test/i.test(l) && /real output/i.test(l));
         expect(rules.length, "exactly one Rules line says what to run").toBe(1);
         expect(rules[0]).toContain(names);
         expect(step4()).toContain("with the test command in AGENTS.md's Rules section");
