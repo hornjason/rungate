@@ -31,11 +31,14 @@ const SHARED = "evals/scaffold-workspace.sh";
 const COPIES = readdirSync(join(ROOT, "evals"))
   .filter((d) => /^(marcus|quinn|rook|serena)-/.test(d) && existsSync(join(ROOT, "evals", d, "scaffold.sh")))
   .map((d) => `evals/${d}/scaffold.sh`);
-// The ten copies are one decider (asserted byte-identical below), so they run
-// the harness's own shape only, which proves each copy runs where the harness
-// runs it; the full table runs on the shared script and the two that source it.
-// sync-sc-status gives a test file 120 s, and all rows on all thirteen took 436 s.
-const SCAFFOLDS = [SHARED, "evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"];
+// The ten copies and the two sourcing scaffolds are one decider with the shared
+// script (asserted below: byte-identical, and sourced then called), so the full
+// table runs on the shared script alone. Each of the other twelve runs the
+// harness's own shape, which proves it runs where the harness runs it, and the
+// two sourcing ones also refuse a directory that holds a file. sync-sc-status
+// gives a test file 120 s, and all rows on all thirteen took 436 s.
+const SCAFFOLDS = [SHARED];
+const SOURCING = ["evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"];
 const IS_ROOT = process.getuid?.() === 0;
 
 const scratch: string[] = [];
@@ -158,6 +161,7 @@ exec "$REAL_GIT" "$@"
       return join(root, "tmp");
     },
     writes: false,
+    message: "history or staged work",
   },
   {
     // Every ref is gone, so for-each-ref is empty; only the detached HEAD is left.
@@ -171,6 +175,7 @@ exec "$REAL_GIT" "$@"
       return join(root, "tmp");
     },
     writes: false,
+    message: "history or staged work",
   },
   {
     name: "a directory that cannot be listed, holding a file",
@@ -193,8 +198,7 @@ exec "$REAL_GIT" "$@"
 
 for (const path of SCAFFOLDS) {
   describe(`#2751: ${path} writes only where the harness runs it`, () => {
-    test.each(ROWS.map((r) => [r.name, r] as const))("%s", (_name, row) => {
-      if (row.skip) { console.warn(`skipped: ${row.name}: ${row.skip}`); return; }
+    for (const row of ROWS) (row.skip ? test.skip : test)(row.skip ? `${row.name} (skipped: ${row.skip})` : row.name, () => {
       const root = mkdtempSync(join(tmpdir(), "rg-eval-scaffold-"));
       scratch.push(root);
       const cwd = row.setup(root);
@@ -226,21 +230,41 @@ describe("#3361: the ten older scaffolds are copies of the shared one", () => {
   test("the two newer scaffolds call the shared guard rather than carrying their own", () => {
     for (const c of ["evals/aditi-visual-review/scaffold.sh", "evals/discovery-finds-spec/scaffold.sh"]) {
       const body = readFileSync(join(ROOT, c), "utf-8");
-      expect(body, c).toContain("scaffold-workspace.sh");
+      expect(body, c).toContain('source "$(dirname "${BASH_SOURCE[0]}")/../scaffold-workspace.sh"');
+      expect(body, `${c} sources the guard and never calls it`).toMatch(/^scaffold_guard$/m);
       expect(body, `${c} carries its own for-each-ref guard`).not.toContain("for-each-ref");
     }
   });
 });
 
-describe("#3361: each older copy runs in the harness's shape", () => {
-  test.each(COPIES.map((c) => [c] as const))("%s", (path) => {
+describe("#3361: every other scaffold runs in the harness's shape", () => {
+  // One test, run side by side: each case spawns git, so run one after another
+  // they are the whole file's cost, and sync-sc-status gives the file 120 s.
+  test("each of the twelve writes its fixture where the harness runs it", async () => {
+    const runs = [...COPIES, ...SOURCING].map(async (path) => {
+      const root = mkdtempSync(join(tmpdir(), "rg-eval-scaffold-"));
+      scratch.push(root);
+      const cwd = ROWS[0].setup(root);
+      const proc = Bun.spawn(["bash", join(ROOT, path)], { cwd, stdout: "pipe", stderr: "pipe" });
+      const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+      return { path, root, cwd, err, code };
+    });
+    for (const r of await Promise.all(runs)) {
+      expect(r.code, `${r.path}: ${r.err}`).toBe(0);
+      expect(readdirSync(r.cwd).filter((e) => e !== ".git").length, `${r.path}: the fixture was not written`).toBeGreaterThan(0);
+      ROWS[0].after?.(r.root, r.cwd);
+    }
+  }, 120_000);
+
+  test.each(SOURCING.map((c) => [c] as const))("%s refuses a directory that holds a file", (path) => {
     const root = mkdtempSync(join(tmpdir(), "rg-eval-scaffold-"));
     scratch.push(root);
-    const cwd = ROWS[0].setup(root);
+    const row = ROWS.find((r) => r.name === "a directory that already holds a file")!;
+    const cwd = row.setup(root);
     const r = scaffold(path, cwd);
-    expect(r.code, r.err).toBe(0);
-    expect(readdirSync(cwd).filter((e) => e !== ".git").length, "the fixture was not written").toBeGreaterThan(0);
-    ROWS[0].after?.(root, cwd);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("scaffold.sh: refusing");
+    row.after?.(root, cwd);
   }, 120_000);
 });
 

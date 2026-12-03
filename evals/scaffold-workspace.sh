@@ -43,7 +43,7 @@ scaffold_guard() {
     # directory is empty, so it is asked from the top of the working tree.
     if ! refs="$(git for-each-ref --count=1 2>&1)" || [ -n "$refs" ] || git rev-parse --verify -q HEAD >/dev/null \
       || ! top="$(git rev-parse --show-toplevel 2>&1)" || ! staged="$(git -C "$top" ls-files --cached 2>&1)" || [ -n "$staged" ]; then
-      echo "scaffold.sh: refusing to write inside a git repository that has history or staged work: $(git rev-parse --show-toplevel 2>&1)" >&2
+      echo "scaffold.sh: refusing to write inside a git repository that has history or staged work, or that has no working tree: $PWD" >&2
       exit 1
     fi
   else
@@ -55,7 +55,7 @@ scaffold_guard() {
 }
 
 # Sourced: the guard is defined; the fixture below belongs to the direct run.
-if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+if [ "${BASH_SOURCE[0]:-$0}" != "$0" ]; then
   return 0
 fi
 
