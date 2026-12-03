@@ -206,6 +206,8 @@ export function buildPackage(
   if (missing.length > 0) throw new Error(`package-build: ${pkg} names ${missing.join(", ")}, which is not a script on disk`);
 
   const files = [...assembledFiles(root, table, pkg)].sort();
+  const escaping = files.filter(f => isAbsolute(f) || f === ".." || f.startsWith(`..${sep}`));
+  if (escaping.length > 0) throw new Error(`package-build: ${pkg} reaches ${escaping.join(", ")}, which is outside the checkout`);
   const manifest = manifestFor(root, pkg, files, opts);
 
   refuseUnsafeOutDir(root, outDir);

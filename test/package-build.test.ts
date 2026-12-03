@@ -123,6 +123,17 @@ describe("buildPackage", () => {
     expect(buildPackage(root, TABLE, "p", rel).files.length).toBeGreaterThan(0);
   });
 
+  test("a relative import that leaves the checkout is a refusal, and copies nothing outside", () => {
+    const root = miniRepo();
+    const sib = join(dirname(root), `sib-${Math.random().toString(36).slice(2)}`);
+    mkdirSync(sib);
+    made.push(sib);
+    writeFileSync(join(sib, "z.ts"), "export const z = 1;\n");
+    writeFileSync(join(root, "scripts/x.ts"), `import { z } from "../../${sib.split("/").pop()}/z.ts";\nconsole.log(z);\n`);
+    const o = out();
+    expect(() => buildPackage(root, TABLE, "p", o)).toThrow(/which is outside the checkout/);
+  });
+
   test("an interpolated template-literal import is a refusal too", () => {
     const root = miniRepo({ yBody: 'const m = await import(`zod/${sub}`);\nexport const y = m;\n' });
     expect(() => buildPackage(root, TABLE, "p", out())).toThrow(/non-literal specifier/);
