@@ -1,4 +1,4 @@
-# generated-sha: 683e40fa45326f7e
+# generated-sha: b6cccd2ebdd83422
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -286,11 +286,11 @@ jobs:
             since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)
           fi
           echo "since: $since" > "$dir/since.txt"
-          if gh pr list --state merged --author "app/renovate" --search "merged:>=$since" --limit 50 \
+          if gh pr list --state merged --author "app/renovate" --search "merged:>=$since" --limit 1000 \
               --json number,title,body,mergedAt > "$dir/merged-updates.json"; then
             echo "merged update pull requests since $since: $(jq length "$dir/merged-updates.json")"
-            if [ "$(jq length "$dir/merged-updates.json")" -ge 50 ]; then
-              echo "merged-updates: UNMEASURED — the list reached its limit of 50, so later merges may be missing" | tee -a "$dir/merged-updates.unmeasured"
+            if [ "$(jq length "$dir/merged-updates.json")" -ge 1000 ]; then
+              echo "merged-updates: UNMEASURED — the list reached its limit of 1000, so later merges may be missing" | tee -a "$dir/merged-updates.unmeasured"
             fi
           else
             echo "UNMEASURED — gh could not list the merged update pull requests; this file is not a list" > "$dir/merged-updates.json"
@@ -358,6 +358,9 @@ jobs:
             echo
             cat "$dir/since.txt" 2>/dev/null || echo "since: UNMEASURED — the inputs step did not run"
             if [ -s "$dir/merged-updates.unmeasured" ]; then echo; cat "$dir/merged-updates.unmeasured"; fi
+            echo
+            echo "### Merged update pull requests"
+            jq -r '.[] | "- #\(.number) \(.title)"' "$dir/merged-updates.json" 2>/dev/null || echo "merged-updates: UNMEASURED — no readable list"
             echo
             echo "### Reader's summary"
             if [ -s "$dir/summary.md" ]; then cat "$dir/summary.md"; else echo "reader: UNMEASURED — no summary.md was written"; fi

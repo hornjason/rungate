@@ -133,11 +133,11 @@ if [ -z "$since" ]; then
   since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)
 fi
 echo "since: $since" > "$dir/since.txt"
-if gh pr list --state merged --author "${author}" --search "merged:>=$since" --limit 50 \\
+if gh pr list --state merged --author "${author}" --search "merged:>=$since" --limit 1000 \\
     --json number,title,body,mergedAt > "$dir/merged-updates.json"; then
   echo "merged update pull requests since $since: $(jq length "$dir/merged-updates.json")"
-  if [ "$(jq length "$dir/merged-updates.json")" -ge 50 ]; then
-    echo "merged-updates: UNMEASURED — the list reached its limit of 50, so later merges may be missing" | tee -a "$dir/merged-updates.unmeasured"
+  if [ "$(jq length "$dir/merged-updates.json")" -ge 1000 ]; then
+    echo "merged-updates: UNMEASURED — the list reached its limit of 1000, so later merges may be missing" | tee -a "$dir/merged-updates.unmeasured"
   fi
 else
   echo "UNMEASURED — gh could not list the merged update pull requests; this file is not a list" > "$dir/merged-updates.json"
@@ -196,6 +196,9 @@ body="$dir/comment.md"
   cat "$dir/since.txt" 2>/dev/null || echo "since: UNMEASURED — the inputs step did not run"
   if [ -s "$dir/merged-updates.unmeasured" ]; then echo; cat "$dir/merged-updates.unmeasured"; fi
   echo
+  echo "### Merged update pull requests"
+  jq -r '.[] | "- #\\(.number) \\(.title)"' "$dir/merged-updates.json" 2>/dev/null || echo "merged-updates: UNMEASURED — no readable list"
+  echo
   echo "### Reader's summary"
   if [ -s "$dir/${DEPENDENCY_READ_SUMMARY}" ]; then cat "$dir/${DEPENDENCY_READ_SUMMARY}"; else echo "reader: UNMEASURED — no ${DEPENDENCY_READ_SUMMARY} was written"; fi
   echo
@@ -222,8 +225,8 @@ fi
 /**
  * Last step. A run whose merged-update window was not fully read is red, so it
  * is not a "successful run" and the next window still starts at the last full
- * read: the failed list is read again, not skipped. Findings never fail the
- * run; an unreadable input is not a finding.
+ * read: the failed list is read again, not skipped. What the reader finds never
+ * fails the run; an unreadable input window is not a finding, and does.
  */
 export function buildWindowRefusalScript(): string {
   return `dir="$RUNNER_TEMP/${DEPENDENCY_READ_DIR}"

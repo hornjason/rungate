@@ -209,11 +209,12 @@ describe("SC-2826: the generated intake workflow runs a weekly dependency read",
     const inputs = runs();
     expect(inputs, "a failed list must not be replaced by an empty JSON list").not.toContain("echo '[]'");
     expect(inputs).toContain("merged-updates.unmeasured");
-    expect(inputs).toContain('-ge 50');
+    expect(inputs).toContain('-ge 1000');
     expect(inputs).toContain("since: UNMEASURED");
     const last = steps()[steps().length - 1]!;
     expect(String(last.run)).toContain("merged-updates.unmeasured");
     expect(String(last.run)).toContain("exit 1");
+    expect(runs(), "the merged list is in the comment, so a failed reader does not lose the week's updates").toContain("### Merged update pull requests");
   });
 
   test("SC-2826: checkout leaves no token in .git/config for a reader that can Read the workspace", () => {
