@@ -136,7 +136,7 @@ export type SuccessorMode = "close" | "sweep";
 function howWeWillKnow(id: string, needs: string | null): string {
   if (needs?.trim() === "run") {
     return [
-      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, recorded by a tool as \`proved-by: run <date> <command>\` and never by hand (ADR-046, AGENTS.md rule 6).`,
+      `${id} is \`needs: run\`, so no test claim proves it and none should be written for it. It is known by a run proof: a command that ran, and a dated reading anyone can re-take, recorded by a tool as \`proved-by: run <date> <command>\` and never by hand (ADR-046).`,
       "Name the command that takes the reading, and what it must print for the criterion to be met.",
     ].join(" ");
   }
