@@ -1364,6 +1364,15 @@
         "test/status-view.test.ts"
       ],
       "issue": 2951
+    },
+    {
+      "owner": "w/3474-rg-w177",
+      "paths": [
+        "config/package-boundaries.json",
+        "lib/package-boundaries.ts",
+        "test/package-boundaries.test.ts"
+      ],
+      "issue": 3474
     }
   ]
 }
