@@ -1503,6 +1503,13 @@
         "test/filing-workflows-board-membership.test.ts"
       ],
       "issue": 3485
+    },
+    {
+      "owner": "w/3077-rg-w213",
+      "paths": [
+        "docs/adr/ADR-045-the-last-rounds-finding-threads-are-held-to-an-answer-by-a-commit-status.md"
+      ],
+      "issue": 3077
     }
   ]
 }
