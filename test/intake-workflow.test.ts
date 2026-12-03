@@ -248,7 +248,7 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
       const dir = mkdtempSync(join(tmpdir(), "rg-dep-cap-"));
       try {
         mkdirSync(join(dir, "dependency-read"));
-        const list = Array.from({ length: 130 }, (_, i) => ({ number: i + 1, title: `bump pkg-${i}`, body: "", mergedAt: "2026-12-01T00:00:00Z" }));
+        const list = Array.from({ length: 130 }, (_, i) => ({ number: i + 1, title: `bump pkg-${i} ${"t".repeat(256)}`, body: "", mergedAt: "2026-12-01T00:00:00Z" }));
         writeFileSync(join(dir, "dependency-read", "merged-updates.json"), JSON.stringify(list));
         const r = spawnSync("bash", ["-e", "-c", buildDependencyCommentScript()], {
           env: { PATH: process.env.PATH!, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, "s.md") },
@@ -257,6 +257,7 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
         expect(r.status).toBe(0);
         const body = readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8");
         expect(body.match(/^- #\d+ /gm)).toHaveLength(100);
+        expect(Math.max(...body.split("\n").filter(l => l.startsWith("- #")).map(l => l.length)), "a 256-character title is cut").toBeLessThan(140);
         expect(body).toContain("… and 30 more, not listed here");
         writeFileSync(join(dir, "dependency-read", "bun-audit.txt"), "x".repeat(100_000));
         writeFileSync(join(dir, "dependency-read", "model-pins.txt"), "y".repeat(100_000));
@@ -265,7 +266,7 @@ describe("#3119: the generated intake workflow runs a weekly dependency read", (
           encoding: "utf-8",
         });
         expect(r2.status).toBe(0);
-        expect(readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8").length, "under GitHub's 65536-character comment limit").toBeLessThan(60_000);
+        expect(readFileSync(join(dir, "dependency-read", "comment.md"), "utf-8").length, "under GitHub's 65536-character comment limit").toBeLessThan(45_000);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

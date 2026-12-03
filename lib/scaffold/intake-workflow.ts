@@ -150,7 +150,7 @@ if gh pr list --state merged --author "${author}" --search "merged:>=$since" --l
     # Not the refusal's file: a window past the cap never shrinks by itself, so
     # reddening it would keep the job red every week with no way back to green.
     echo "merged-updates: UNMEASURED — the list reached its limit of 1000, so later merges may be missing" | tee -a "$dir/merged-updates.capped"
-    echo "::warning::UNMEASURED — the merged update list reached its limit of 1000; the comment names the first 1000 only."
+    echo "::warning::UNMEASURED — the merged update list reached its limit of 1000; the comment names the first 100 only."
   fi
 else
   echo "UNMEASURED — gh could not list the merged update pull requests; this file is not a list" > "$dir/merged-updates.json"
@@ -196,17 +196,17 @@ body="$dir/comment.md"
   if [ -s "$dir/merged-updates.capped" ]; then echo; cat "$dir/merged-updates.capped"; fi
   echo
   echo "### Merged update pull requests"
-  # At most 100 titles and 20000 characters per reading: a comment over GitHub's
+  # At most 100 titles and 12000 characters per reading, titles cut to 120: a comment over GitHub's
   # 65536 characters is refused, and a refused post reds the run, which would
   # repeat with a larger window every week.
-  jq -r '.[:100][] | "- #\\(.number) \\(.title)"' "$dir/merged-updates.json" 2>/dev/null || echo "merged-updates: UNMEASURED — no readable list"
+  jq -r '.[:100][] | "- #\\(.number) \\(.title[:120])"' "$dir/merged-updates.json" 2>/dev/null || echo "merged-updates: UNMEASURED — no readable list"
   jq -r 'if length > 100 then "- … and \\(length - 100) more, not listed here"  else empty end' "$dir/merged-updates.json" 2>/dev/null || true
   echo
   echo "### model-pins"
-  echo '\`\`\`'; head -c 20000 "$dir/model-pins.txt" 2>/dev/null || echo "model-pins: UNMEASURED — the readings step did not run"; echo '\`\`\`'
+  echo '\`\`\`'; head -c 12000 "$dir/model-pins.txt" 2>/dev/null || echo "model-pins: UNMEASURED — the readings step did not run"; echo '\`\`\`'
   echo
   echo "### bun-audit"
-  echo '\`\`\`'; head -c 20000 "$dir/bun-audit.txt" 2>/dev/null || echo "bun-audit: UNMEASURED — the readings step did not run"; echo '\`\`\`'
+  echo '\`\`\`'; head -c 12000 "$dir/bun-audit.txt" 2>/dev/null || echo "bun-audit: UNMEASURED — the readings step did not run"; echo '\`\`\`'
 } > "$body"
 cat "$body" >> "$GITHUB_STEP_SUMMARY"
 if [ ! -s "$dir/dashboard-number.txt" ]; then
