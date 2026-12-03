@@ -20,8 +20,11 @@ import { bunxInvocations, CLI_COMMANDS } from "../lib/cli-commands";
 import { DOES_NOT_COMPLETE } from "../lib/closing-reference-audit";
 import { ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, DRY_RUN_COMMAND_PATH, processFiles, WORK_LOOP_COMMAND_PATH } from "../lib/scaffold/process-files";
 import { runScaffoldWriteSteps, writeProcessFiles } from "../lib/scaffold/write-steps";
+import { generateAgentsMd } from "../lib/generators/agents-md";
+import type { ProjectScan } from "../lib/generators/types";
+import { scanProject } from "../lib/scanner";
 import { structuralCut } from "../lib/source-slice";
-import { testCommandDecision } from "../lib/test-command";
+import { agentTestCommand, testCommandDecision, testRule } from "../lib/test-command";
 
 const ROOT = join(import.meta.dir, "..");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")) as { files: string[] };
@@ -165,7 +168,7 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   });
 
   test("this repository's copy is the rendered one", () => {
-    const ours = processFiles(true, undefined, testCommandDecision(ROOT).command).find(f => f.path === WORK_LOOP_COMMAND_PATH);
+    const ours = processFiles(true, undefined, testCommandDecision(ROOT).command, agentTestCommand(ROOT)).find(f => f.path === WORK_LOOP_COMMAND_PATH);
     expect(ours?.content, "processFiles renders no work loop").toBeTruthy();
     const onDisk = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8").replace(/^generated-sha: .*\n/m, "");
     expect(onDisk).toBe(ours!.content!);
@@ -271,5 +274,48 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     expect(pr).toContain("commit the tick, then run");
     expect(pr).toContain("in lowercase");
     expect(pr).not.toContain("closing-reference-audit");
+  });
+});
+
+// #3512: the work loop's step 4 and AGENTS.md's Rules line said what to run
+// in two producers, and the two disagreed (default Rules line: the full
+// suite; step 4: the touched tests). One producer, `testRule`, renders both.
+describe("#3512: the work loop's test step and the AGENTS.md Rules line agree on what to run", () => {
+  const FULL = "bun test --bail";
+  const BRANCHES: Array<{ branch: string; agentTestCmd: string | null; run: string }> = [
+    { branch: "default", agentTestCmd: null, run: "`" + FULL + "`" },
+    { branch: "agentTestCmd", agentTestCmd: "bun scripts/agent-test.ts", run: "`bun scripts/agent-test.ts`" },
+    { branch: "prose", agentTestCmd: "prose:the suites under test/foo/", run: "the suites under test/foo/" },
+    { branch: "bare prose", agentTestCmd: "prose:", run: "`" + FULL + "`" },
+  ];
+  const loopStep4 = (agentTestCmd: string | null) => {
+    const command = processFiles(false, undefined, FULL, agentTestCmd).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    return structuralCut(command, "4. **Test first:**", { endAnchor: "\n5. " }).replace(/\s+/g, " ");
+  };
+  const rulesLine = (agentTestCmd: string | null) => testRule(FULL, agentTestCmd).rulesLine;
+
+  for (const { branch, agentTestCmd, run } of BRANCHES) {
+    test(`${branch}: step 4 and the Rules line name the same thing to run`, () => {
+      expect(loopStep4(agentTestCmd)).toContain(`run ${run}, and see it fail`);
+      expect(rulesLine(agentTestCmd)).toContain(run);
+      expect(testRule(FULL, agentTestCmd).run).toBe(run);
+    });
+  }
+
+  test("a project that sets agentTestCmd is not told to run the full suite before it commits, in either place", () => {
+    expect(loopStep4("bun scripts/agent-test.ts")).not.toContain(`run \`${FULL}\``);
+    expect(rulesLine("bun scripts/agent-test.ts")).not.toContain("Run full test suite");
+  });
+
+  test("the rendered AGENTS.md Rules line is the producer's line", () => {
+    for (const { branch, agentTestCmd } of BRANCHES) {
+      const root = mkdtempSync(join(tmpdir(), "rg-3512-"));
+      try {
+        const scan = { ...scanProject(root), testCmd: FULL, agentTestCmd } as ProjectScan;
+        expect(generateAgentsMd(scan), branch).toContain(rulesLine(agentTestCmd));
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
   });
 });
