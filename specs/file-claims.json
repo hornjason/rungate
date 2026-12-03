@@ -79,6 +79,18 @@
         "test/sc-binding-split.test.ts"
       ],
       "issue": 3550
+    },
+    {
+      "owner": "w/3479-rg-w297",
+      "paths": [
+        "config/package-boundaries.json",
+        "test/package-board.test.ts",
+        "scripts/status-view.ts",
+        "test/behavioral-sc-ratchet.test.ts",
+        "test/behavioral-unmeasured-census.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3479
     }
   ]
 }
