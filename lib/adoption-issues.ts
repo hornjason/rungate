@@ -92,7 +92,7 @@ export function parseCandidates(text: string): ParsedCandidates {
 }
 
 /** A title compared the way a person would: case and runs of spaces do not make it new. */
-export const titleKey = (t: string): string => t.trim().replace(/\s+/g, " ").toLowerCase();
+export const titleKey = (t: string): string => t.trim().replace(/\u2011/g, "-").replace(/\s+/g, " ").toLowerCase();
 
 export interface FilingPlan {
   file: Candidate[];
@@ -144,7 +144,7 @@ export function issueBody(c: Candidate): string {
     "",
     "## Files this will change",
     "",
-    ...c.files.map(f => `- \`${f}\``),
+    ...c.files.map(f => `- \`${defuseCriterion(f)}\``),
     "",
     "## Criterion question",
     "",

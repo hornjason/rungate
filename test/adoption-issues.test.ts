@@ -76,6 +76,12 @@ describe("SC-2829: each filed issue names the release note, the files and the cr
     expect(criterionAnswer({ title: "t", body: b }, ["SC-1", "SC-2829"]).answered).toBe(false);
     expect(b).toContain("Fixes SC\u20112829 in the parser");
   });
+  test("a filed (defused) title still matches its candidate on the next run; a path naming a criterion does not answer", () => {
+    const c = cand(9, { title: "Adopt SC-2829 and TypeScript-5 follow-up", files: ["lib/SC-2829-shim.ts"] });
+    expect(titleKey(defuseCriterion(c.title))).toBe(titleKey(c.title));
+    expect(planFilings([c], [defuseCriterion(c.title)]).file.length).toBe(0);
+    expect(criterionAnswer({ title: "t", body: issueBody(c) }, ["SC-2829"]).answered).toBe(false);
+  });
   test("a candidate with no release note, or no files, is refused, never filed", () => {
     const parsed = parseCandidates(
       JSON.stringify([cand(1), { title: "x", releaseNote: "", files: ["a.ts"] }, { title: "y", releaseNote: "n", files: [] }, { title: "", releaseNote: "n", files: ["a"] }]),
