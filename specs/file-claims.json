@@ -1174,6 +1174,15 @@
       "issue": 3285
     },
     {
+      "owner": "w/3227-rg-w146",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "scripts/audit-closing-references.ts",
+        "test/closing-reference-audit.test.ts"
+      ],
+      "issue": 3227
+    },
+    {
       "owner": "w/3118-rg-w156",
       "paths": [
         "lib/bun-audit.ts",
@@ -1317,6 +1326,18 @@
       "issue": 3427
     },
     {
+      "owner": "w/2894-rg-w166",
+      "paths": [
+        "lib/scaffold/feature-map-step.ts",
+        "lib/scaffold/owned-files.ts",
+        "test/scaffold-feature-map.test.ts",
+        "lib/generators/agents-md.ts",
+        ".claude/rules/feature-map.md",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 2894
+    },
+    {
       "owner": "w/3361-rg-w153",
       "paths": [
         "evals/scaffold-workspace.sh",
@@ -1337,6 +1358,27 @@
         ".github/workflows/brief-evals.yml"
       ],
       "issue": 3361
+    },
+    {
+      "owner": "w/3491-rg-w171",
+      "paths": [
+        ".github/workflows/deprecate-probe.yml",
+        "test/distribution-contents-refusal.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3491
+    },
+    {
+      "owner": "w/3117-rg-w168",
+      "paths": [
+        "lib/adoption-issues.ts",
+        "scripts/adoption-issues.ts",
+        "lib/cli-commands.ts",
+        ".claude/rules/commands-routing.md",
+        "package.json",
+        "test/adoption-issues.test.ts"
+      ],
+      "issue": 3117
     },
     {
       "owner": "w/2951-rg-w141",
