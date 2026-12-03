@@ -1457,6 +1457,17 @@
         "test/board-id-reading.test.ts"
       ],
       "issue": 3515
+    },
+    {
+      "owner": "w/3517-rg-w193",
+      "paths": [
+        "lib/package-closure.ts",
+        "lib/package-boundaries.ts",
+        "test/package-closure.test.ts",
+        "test/package-boundaries.test.ts",
+        "specs/SCAFFOLD-DECOMPOSITION-SPEC.md"
+      ],
+      "issue": 3517
     }
   ]
 }
