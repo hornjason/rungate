@@ -188,7 +188,7 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: `${BLOCK}\n<!--\npaste\n--> ## Pre-PR review\nNothing to fix.\n` })).toEqual([A2]);
     // a fence opener after the marker opens no block, so the test output is not shown
     const fence = `Fixes #9\n<!-- note --> ${FENCE}console\n$ bun test\n 3 pass\n${FENCE}\n${REVIEWED}`;
-    expect(named({ body: fence })).toEqual([A1]);
+    expect(named({ body: fence })).toEqual([A1, A2]);
   });
 
   test("a comment opened in a quote runs across quoted lines; one opened on a heading line closes on it (#3267)", () => {
