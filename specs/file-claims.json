@@ -65,6 +65,23 @@
         "test/ai-review-answered.test.ts"
       ],
       "issue": 3574
+    },
+    {
+      "owner": "w/3574-rg-w298",
+      "paths": [
+        "lib/scaffold/ai-review-answered-workflow.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        ".claude/rules/commands-routing.md",
+        ".github/workflows/ai-review-answered.yml",
+        "test/ai-review-answered.test.ts",
+        "scripts/ai-review-answered.ts",
+        "lib/cli-commands.ts",
+        "package.json"
+      ],
+      "issue": 3574
     }
   ]
 }
