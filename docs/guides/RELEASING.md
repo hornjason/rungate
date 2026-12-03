@@ -82,7 +82,7 @@ npm view rungate version
 #    has merged.
 ( set -euo pipefail
   cd ~/Projects/rg-wt-rel-XYZ
-  git commit -am "release: X.Y.Z"
+  git diff --quiet || git commit -am "release: X.Y.Z"   # a clean tree (a re-run of 4b) skips the commit
   git push -u origin rg/release-XYZ
   git fetch -q origin main
   git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \

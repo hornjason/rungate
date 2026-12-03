@@ -1592,6 +1592,7 @@ export function step4bViolations(step: string): string[] {
   const out: string[] = [];
   const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
   if (/\bbun test\b/.test(code)) out.push("it runs the suite itself");
+  if (/^\s*git commit -am/m.test(code)) out.push("its commit is unconditional, so a re-run on a clean tree aborts before the dispatch");
   if (!code.includes("gh workflow run release-rehearsal.yml")) out.push("it does not dispatch the rehearsal");
   if (!/--json status,conclusion/.test(code)) out.push("it never prints the run's status and conclusion");
   if (/\)\s*\|\|\s*true/.test(code)) out.push("a trailing `|| true` covers the whole subshell, so an abort before the run exists exits 0");
@@ -1755,6 +1756,9 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
     const noRetry = real.replace(' || RUN=""\n', "\n");
     expect(noRetry).not.toBe(real);
     expect(step4bViolations(noRetry).join("\n")).toContain("failed poll");
+    const bareCommit = real.replace("git diff --quiet || git commit -am", "git commit -am");
+    expect(bareCommit).not.toBe(real);
+    expect(step4bViolations(bareCommit).join("\n")).toContain("unconditional");
     const wide = real.replace("sort -u || true )", "sort -u ) || true");
     expect(wide).not.toBe(real);
     expect(step4bViolations(wide).join("\n")).toContain("covers the whole subshell");
