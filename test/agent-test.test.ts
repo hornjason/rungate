@@ -32,8 +32,8 @@ function fixture(): string {
   const dir = mkdtempSync(join(tmpdir(), "rg-agent-test-"));
   dirs.push(dir);
   git(dir, "init", "-q");
-  git(dir, "config", "user.email", "t@example.com");
-  git(dir, "config", "user.name", "t");
+  Bun.spawnSync(["git", "-C", dir, "config", "user.email", "t@example.com"]);
+  Bun.spawnSync(["git", "-C", dir, "config", "user.name", "t"]);
   writeFileSync(join(dir, "notes.txt"), "base\n");
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "base");
