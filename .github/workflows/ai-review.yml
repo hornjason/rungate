@@ -1,4 +1,4 @@
-# generated-sha: f4c1296b7b2d88e0
+# generated-sha: 9d8a858434446aa6
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1715,8 +1715,10 @@ jobs:
           `population`, so never split one or hold instances back.
 
           `citedIdentifiers`, optional: one to five names the finding is about, as
-          spelled in the cited file at the head. A finding none of whose names is there
-          is recorded as such and still blocks, so list the names you SAW.
+          spelled in the cited file at the head. A finding none of whose names is in the
+          cited file at the head or at the base is demoted: it does not block and opens no
+          thread. So list only names you SAW in that file, and leave this field off when the
+          finding is about code that is missing or should have been added.
 
           `remedy` is optional too: the exact text that should replace the cited
           line, as the fixed code reads (several lines if the fix needs them). Code
@@ -3430,8 +3432,10 @@ jobs:
           `population`, so never split one or hold instances back.
 
           `citedIdentifiers`, optional: one to five names the finding is about, as
-          spelled in the cited file at the head. A finding none of whose names is there
-          is recorded as such and still blocks, so list the names you SAW.
+          spelled in the cited file at the head. A finding none of whose names is in the
+          cited file at the head or at the base is demoted: it does not block and opens no
+          thread. So list only names you SAW in that file, and leave this field off when the
+          finding is about code that is missing or should have been added.
 
           `remedy` is optional too: the exact text that should replace the cited
           line, as the fixed code reads (several lines if the fix needs them). Code
